@@ -13,7 +13,9 @@
 #include "SBFSolanaTestsDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/sbf/analysis/SBFCallXPath.h"
 #include "neverd/sbf/analysis/SBFCallXQualification.h"
+#include "neverd/sbf/analysis/SBFDataflow.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Endian.h"
@@ -21,6 +23,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace neverd::sbf {
@@ -32,7 +35,8 @@ using Text = std::vector<test::EncodedInstruction>;
 static void check(const Text &Code, size_t Site, CallXProofKind Expected,
                   const CallXQualificationOptions &Options = {},
                   llvm::ArrayRef<uint8_t> Data = {},
-                  std::optional<size_t> Target = std::nullopt) {
+                  std::optional<size_t> Target = std::nullopt,
+                  llvm::ArrayRef<size_t> Witness = {}) {
   SCOPED_TRACE(Site);
   auto Image = test::makeImage(Code, Data);
   if (!Data.empty()) {
@@ -50,6 +54,8 @@ static void check(const Text &Code, size_t Site, CallXProofKind Expected,
   ASSERT_NE(It, Q->Sites.end());
   EXPECT_EQ(It->Kind, Expected);
   EXPECT_EQ(It->TargetSlot, Target);
+  if (!Witness.empty())
+    EXPECT_EQ(llvm::ArrayRef<size_t>(It->Witness), Witness);
 }
 
 TEST(SBFCallXQualification, ReserveRequiresEveryGuardAndCaller) {
@@ -402,6 +408,256 @@ TEST(SBFCallXQualification, AscendingCursorMustAdvanceFromTheReturnedBase) {
     Copy[Broken] = encode(Opcode::MOV64_IMM, 4, 0, 0, 1);
     check(Copy, 4, CallXProofKind::Unresolved, {}, Data);
   }
+}
+
+// Give the final call a target independently of the guards. A rejected
+// candidate must report the inconsistent edge, not just lose that target.
+static void checkRoute(const Text &Code, llvm::ArrayRef<unsigned> Steps,
+                       std::optional<size_t> Conflict = std::nullopt) {
+  const auto Image = test::makeImage(Code, {});
+  AnalyzeOptions Options;
+  Options.StopAfter = AnalysisStage::MedIR;
+  auto Program = analyze(Image, Options);
+  ASSERT_TRUE(bool(Program)) << llvm::toString(Program.takeError());
+  MachineState Initial;
+  const auto Exit = Code.size() - 1;
+  Initial.Registers[9] = {RegisterValue::Kind::Constant,
+                          kBytecodeStart + Exit * kInstructionSize};
+  auto Result = proveCallXRoute(*Program, Steps, &Initial);
+  if (Conflict) {
+    ASSERT_FALSE(Result);
+    EXPECT_EQ(llvm::toString(Result.takeError()),
+              "inconsistent path successor after slot " +
+                  std::to_string(*Conflict));
+    return;
+  }
+  ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+  EXPECT_EQ(*Result, Exit);
+}
+
+TEST(SBFCallXQualification, RouteChecksTheSameValueAcrossGuards) {
+  Text Code{
+      encode(Opcode::JEQ64_IMM, 2, 0, 4), encode(Opcode::MOV64_REG, 6, 2),
+      encode(Opcode::MOV64_REG, 2, 1),    encode(Opcode::JNE64_IMM, 6, 0, 1),
+      encode(Opcode::CALL_REG, 9),        encode(Opcode::EXIT)};
+  const unsigned Steps[] = {0, 1, 2, 3, 4};
+  checkRoute(Code, Steps, 3);
+  Code[0] = encode(Opcode::JGE64_IMM, 2, 0, 4, 37);
+  Code[3] = encode(Opcode::JSLE64_IMM, 6, 0, 1, 37);
+  checkRoute(Code, Steps, 3); // x < 37 unsigned and x > 37 signed.
+  Code[3] = encode(Opcode::JSLE64_IMM, 6, 0, 1, 35);
+  checkRoute(Code, Steps); // 36 satisfies both.
+  Code[3] = encode(Opcode::JSLE64_IMM, 2, 0, 1, 37);
+  checkRoute(Code, Steps); // r2 was replaced.
+  Code[3] = encode(Opcode::JSLE64_IMM, 6, 0, 1, 37);
+  Code[0] = encode(Opcode::JGE64_IMM, 2, 0, 0, 37);
+  checkRoute(Code, Steps); // Same destination supplies no premise.
+}
+
+TEST(SBFCallXQualification, RouteOrdersOnlyTheComparedValues) {
+  Text Code{
+      encode(Opcode::JGE64_REG, 1, 2, 4), encode(Opcode::MOV64_REG, 6, 1),
+      encode(Opcode::MOV64_REG, 7, 2),    encode(Opcode::JGT64_REG, 7, 6, 1),
+      encode(Opcode::CALL_REG, 9),        encode(Opcode::EXIT)};
+  const unsigned Steps[] = {0, 1, 2, 3, 4};
+  checkRoute(Code, Steps, 3); // x < y, then y <= x.
+  Code[3] = encode(Opcode::JSGT64_REG, 7, 6, 1);
+  checkRoute(Code, Steps); // 0 and -1 have opposite signed order.
+  Code[1] = encode(Opcode::ADD64_IMM, 1, 0, 0, 1);
+  Code[2] = encode(Opcode::ADD64_IMM, 2, 0, 0, 1);
+  Code[3] = encode(Opcode::JGT64_REG, 2, 1, 1);
+  checkRoute(Code, Steps); // Only y may have wrapped.
+  Code[3] = encode(Opcode::JNE64_REG, 2, 1, 1);
+  checkRoute(Code, Steps, 3); // Equal displacement preserves disequality.
+}
+
+TEST(SBFCallXQualification, RouteDistinguishesBorrowFromAnEmptyCursor) {
+  Text Code{encode(Opcode::MOV64_REG, 2, 3),
+            encode(Opcode::ADD64_IMM, 2, 0, 0, -24),
+            encode(Opcode::JGT64_REG, 2, 3, 1),
+            encode(Opcode::MOV64_IMM, 5),
+            encode(Opcode::JNE64_IMM, 3, 0, 1),
+            encode(Opcode::CALL_REG, 9),
+            encode(Opcode::EXIT)};
+  const unsigned Fallthrough[] = {0, 1, 2, 3, 4, 5};
+  const unsigned Taken[] = {0, 1, 2, 4, 5};
+  checkRoute(Code, Fallthrough, 4);
+  checkRoute(Code, Taken);
+  Code[4] = encode(Opcode::JNE64_IMM, 3, 0, 1, 24);
+  checkRoute(Code, Fallthrough); // First cursor without a borrow.
+  // Zero minus 24 wraps in unsigned order, but not in signed order.
+  Code[2] = encode(Opcode::JSGT64_REG, 2, 3, 1);
+  Code[4] = encode(Opcode::JNE64_IMM, 3, 0, 1);
+  checkRoute(Code, Taken, 4);
+  checkRoute(Code, Fallthrough);
+}
+
+TEST(SBFCallXQualification, ReloadedGuardRequiresTheSameFrameWord) {
+  Text Code{encode(Opcode::LD_DW_REG, 1, 10, -8),
+            encode(Opcode::JLE64_REG, 1, 2, 4),
+            encode(Opcode::MOV64_REG, 1, 3),
+            encode(Opcode::LD_DW_REG, 4, 10, -8),
+            encode(Opcode::JNE64_REG, 2, 4, 1),
+            encode(Opcode::CALL_REG, 9),
+            encode(Opcode::EXIT)};
+  const unsigned Steps[] = {0, 1, 2, 3, 4, 5};
+  checkRoute(Code, Steps, 4); // Greater than r2, not equal to it.
+  Code[3] = encode(Opcode::LD_DW_REG, 4, 10, -16);
+  checkRoute(Code, Steps);
+  Code[3] = encode(Opcode::LD_DW_REG, 4, 10, -8);
+  Code[4] = encode(Opcode::JNE64_IMM, 4, 0, 1);
+  checkRoute(Code, Steps, 4); // Strictly greater implies nonzero.
+  Code[4] = encode(Opcode::JNE64_IMM, 4, 0, 1, 1);
+  checkRoute(Code, Steps);
+  Code[4] = encode(Opcode::JNE64_IMM, 4, 0, 1);
+  Code[2] = encode(Opcode::LD_DW_REG, 1, 10, -16);
+  checkRoute(Code, Steps, 4); // An unrelated load cannot change the word.
+  Code[2] = encode(Opcode::ST_DW_REG, 10, 5, -8);
+  checkRoute(Code, Steps); // The store ends the reload premise.
+}
+
+TEST(SBFCallXQualification, GuestChecksTheSavedValueBeforeReplacingIt) {
+  Text Code{encode(Opcode::CALL_IMM, 0, 1, 0, 3),
+            encode(Opcode::JNE64_IMM, 6, 0, 1),
+            encode(Opcode::CALL_REG, 9),
+            encode(Opcode::EXIT),
+            encode(Opcode::JEQ64_IMM, 6, 0, 1),
+            encode(Opcode::MOV64_IMM, 6),
+            encode(Opcode::EXIT)};
+  const unsigned Steps[] = {0, 4, 5, 6, 1, 2};
+  checkRoute(Code, Steps, 1);
+  checkRoute(Code, {0, 4, 6, 1, 2});
+  checkRoute(Code, {0, 1, 2}); // No guest guard on a summarized call.
+  Code[4] = encode(Opcode::JEQ64_IMM, 8, 0, 1);
+  checkRoute(Code, Steps); // Testing r8 says nothing about the saved r6.
+}
+
+TEST(SBFCallXQualification, LogicalRightShiftCannotKeepTheHighBit) {
+  Text Code{encode(Opcode::MOV64_IMM, 7, 0, 0, -1),
+            encode(Opcode::RSH64_IMM, 3, 0, 0, 1),
+            encode(Opcode::JNE64_REG, 7, 3, 1), encode(Opcode::CALL_REG, 9),
+            encode(Opcode::EXIT)};
+  const unsigned Steps[] = {0, 1, 2, 3};
+  checkRoute(Code, Steps, 2);
+  Code[1] = encode(Opcode::ARSH64_IMM, 3, 0, 0, 1);
+  checkRoute(Code, Steps); // A signed shift can preserve -1.
+  Code[1] = encode(Opcode::RSH64_IMM, 3);
+  checkRoute(Code, Steps);
+}
+
+TEST(SBFCallXQualification, ZeroUnionConstrainsOnlyUnmodifiedOperands) {
+  Text Code{encode(Opcode::MOV64_REG, 8, 7),
+            encode(Opcode::OR64_REG, 8, 1),
+            encode(Opcode::MOV64_REG, 1, 2),
+            encode(Opcode::JNE64_IMM, 8, 0, 2),
+            encode(Opcode::JEQ64_IMM, 7, 0, 1),
+            encode(Opcode::CALL_REG, 9),
+            encode(Opcode::EXIT)};
+  const unsigned Steps[] = {0, 1, 2, 3, 4, 5};
+  checkRoute(Code, Steps, 4);
+  Code[4] = encode(Opcode::JEQ64_IMM, 1, 0, 1);
+  checkRoute(Code, Steps); // The current r1 is not the earlier operand.
+  Code[4] = encode(Opcode::JEQ64_IMM, 7, 0, 1);
+  Code[2] = encode(Opcode::ADD64_IMM, 7, 0, 0, 1);
+  checkRoute(Code, Steps); // Now r7 has been incremented.
+}
+
+TEST(SBFCallXQualification, ARepeatedGuardMustHaveAConsistentOutcome) {
+  auto Code = test::loadImm64(7, 0x19280);
+  llvm::append_range(
+      Code, Text{encode(Opcode::JEQ64_IMM, 6, 0, 4), // 2 -> 7
+                 encode(Opcode::JEQ64_IMM, 6, 0, 1), // 3 -> 5
+                 encode(Opcode::EXIT), encode(Opcode::LD_DW_REG, 5, 7, 24),
+                 encode(Opcode::CALL_REG, 5), encode(Opcode::EXIT),
+                 encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  const auto Data = table(8, 9);
+  check(Code, 6, CallXProofKind::Unresolved, {}, Data);
+  Code[3] = encode(Opcode::JNE64_IMM, 6, 0, 1);
+  check(Code, 6, CallXProofKind::SelectedRoute, {}, Data, 9);
+}
+
+TEST(SBFCallXQualification, IncludeTheBranchThatSelectsTheProducer) {
+  // Both the table literal and the receiver are guarded by the same
+  // discriminant. Starting at the literal alone admits the wrong arm.
+  Text Code{encode(Opcode::JEQ64_IMM, 3, 0, 2, 2)};
+  llvm::append_range(Code, test::loadImm64(7, 0x19280));
+  llvm::append_range(Code,
+                     Text{encode(Opcode::LD_DW_REG, 2, 6, 8),
+                          encode(Opcode::JEQ64_IMM, 3, 0, 1, 2),
+                          encode(Opcode::MOV64_REG, 2, 6),
+                          encode(Opcode::LD_DW_REG, 7, 7, 24),
+                          encode(Opcode::CALL_REG, 7), encode(Opcode::EXIT),
+                          encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  const auto Data = table(9, 10);
+  check(Code, 7, CallXProofKind::SelectedRoute, {}, Data, 10,
+        {0, 1, 3, 4, 5, 6, 7});
+  Code[5] = encode(Opcode::MOV64_IMM, 7);
+  check(Code, 7, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, AReleasedMethodMustHaveAReturnToSkipIt) {
+  auto Code = test::loadImm64(7, 0x19280);
+  llvm::append_range(
+      Code, Text{encode(Opcode::LD_DW_REG, 3, 7, 24),
+                 encode(Opcode::CALL_REG, 3), encode(Opcode::LD_DW_REG, 4, 7),
+                 encode(Opcode::CALL_REG, 4), encode(Opcode::EXIT),
+                 encode(Opcode::JA, 0, 0, -1), encode(Opcode::EXIT)});
+  // The method has no direct callers. Entering it is possible but
+  // proceeding to the drop after it is not.
+  const auto Data = table(8, 7);
+  check(Code, 3, CallXProofKind::SelectedRoute, {}, Data, 7);
+  check(Code, 5, CallXProofKind::Unresolved, {}, Data);
+  Code[7] = encode(Opcode::EXIT);
+  check(Code, 5, CallXProofKind::SelectedRoute, {}, Data, 8);
+}
+
+TEST(SBFCallXQualification, PreferAnAvailableNormalContinuation) {
+  Text Code{encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -56),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 4),
+            encode(Opcode::LD_DW_REG, 2, 10, -48),
+            encode(Opcode::LD_DW_REG, 3, 2, 24),
+            encode(Opcode::CALL_REG, 3),
+            encode(Opcode::EXIT),
+            encode(Opcode::JEQ64_IMM, 2, 0, 4)};
+  // The shorter constructor path binds a method with no EXIT.
+  llvm::append_range(Code, test::loadImm64(3, 0x19280));
+  llvm::append_range(
+      Code, Text{encode(Opcode::ST_DW_REG, 1, 3, 8), encode(Opcode::EXIT)});
+  llvm::append_range(Code, test::loadImm64(3, 0x192a0));
+  llvm::append_range(Code,
+                     Text{encode(Opcode::ST_DW_REG, 1, 3, 8),
+                          encode(Opcode::MOV64_IMM, 0), encode(Opcode::EXIT),
+                          encode(Opcode::EXIT), encode(Opcode::JA, 0, 0, -1),
+                          encode(Opcode::EXIT)});
+  std::array<uint8_t, 64> Data{};
+  llvm::copy(table(17, 18), Data.begin());
+  llvm::copy(table(17, 19), Data.begin() + 32);
+  check(Code, 5, CallXProofKind::SelectedRoute, {}, Data, 19);
+  // When both methods can return, keep the shorter checked witness.
+  Code[18] = encode(Opcode::EXIT);
+  check(Code, 5, CallXProofKind::SelectedRoute, {}, Data, 18);
+}
+
+TEST(SBFCallXQualification, RevisitTheGuardBehindAConjunction) {
+  // The first conjunction must be false and the second true. Both
+  // include the same live operand: bypass its clear in both arms.
+  auto Code = test::loadImm64(7, 0x19280);
+  for (unsigned R : {2u, 3u})
+    llvm::append_range(
+        Code,
+        Text{encode(Opcode::MOV64_IMM, 4, 0, 0, 1),
+             encode(Opcode::JGT64_REG, R, 5, 1), encode(Opcode::MOV64_IMM, 4),
+             encode(Opcode::JEQ64_IMM, 6, 0, 1), encode(Opcode::MOV64_IMM, 4),
+             encode(Opcode::JNE64_IMM, 4, 0, R == 2 ? 9 : 1)});
+  llvm::append_range(
+      Code, Text{encode(Opcode::EXIT), encode(Opcode::LD_DW_REG, 5, 7, 24),
+                 encode(Opcode::CALL_REG, 5), encode(Opcode::EXIT),
+                 encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  const auto Data = table(18, 19);
+  check(Code, 16, CallXProofKind::SelectedRoute, {}, Data, 19);
+  Code[3] = encode(Opcode::JA, 0, 0, 1);
+  check(Code, 16, CallXProofKind::Unresolved, {}, Data);
 }
 
 TEST(SBFCallXQualification, DuplicatedTestReplaysThePredicateProducer) {

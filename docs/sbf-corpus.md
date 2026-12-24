@@ -119,9 +119,21 @@ edge requiring those copies to differ. A 32-bit move or comparison cannot
 establish full-width equality, and two edges with the same destination do
 not identify the comparison outcome.
 
-Overwriting one register leaves the other copies equal. A summarized return
-discards equalities for clobbered registers. Explicit guest entry and exit
-clear the path's register equalities.
+Overwriting one register leaves the other copies equal. Replay checks
+full-width comparisons on live copies, including constant displacements
+modulo 2^64. It distinguishes signed from unsigned order. For example,
+the unsigned test `x - 24 <= x` rules out a later `x == 0` on the same
+value. A logical right shift limits the high bits, and a zero OR result
+requires its unchanged operands to be zero. These restrictions can
+reject a path; an interval alone does not supply a target address.
+
+Repeated full-width loads at the same frame-pointer offset can refer to
+the same word. A store, call, return or frame-pointer write ends this
+reuse. A summarized call discards identities for clobbered registers.
+On explicit guest entry, the guest sees the incoming argument and saved
+registers. On return, predicates about saved values still apply to the
+restored r6–r9, not to replacements written in the guest. Replay can
+forget restrictions; accepting a path is not a feasibility proof.
 
 Use `--kind=callx-route` for a sequence that crosses a call boundary. The next
 slot can be the resolved guest entry, or the caller fallthrough after a normal
