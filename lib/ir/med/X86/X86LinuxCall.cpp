@@ -3185,6 +3185,9 @@ struct CallbackPath {
   // Distinguish a definition from a mutable slot even when the loaded
   // pointer happens to equal an address of code in the linked image.
   bool Definition = false;
+  // While tracing the index, Value is the register still to prove. Only
+  // after finding its byte extension does Value become the table address.
+  va_t ByteTable = InvalidVA;
   bool operator==(const CallbackPath &) const = default;
 };
 
@@ -3759,6 +3762,56 @@ bool reloadsLocalMethod(const BinaryImage &Image, const LowBlock &B,
   return false;
 }
 
+// A protocol number selects a mutable pointer, not an address constant
+// or a fixed element. Recognize the full SIB load before following its
+// index through predecessors. No part of the table is read for a target.
+bool traceProtocolIndex(const BinaryImage &Image, const LowBlock &B, size_t I,
+                        CallbackPath &Path, size_t &Work) {
+  if (I < 3 || Work < 3 || Path.Offsets.empty())
+    return false;
+  const auto &Scale = B.Ops[I - 3], &Copy = B.Ops[I - 2], &Add = B.Ops[I - 1],
+             &Load = B.Ops[I];
+  if (Scale.Addr != Load.Addr || Copy.Addr != Load.Addr ||
+      Add.Addr != Load.Addr || Scale.Opcode != NdOp::INT_MULT ||
+      Scale.NumInputs != 2 || !Scale.Inputs[0].isReg() ||
+      Scale.Inputs[0].Size != 8 || Scale.Inputs[1] != NdVar::scalar(8, 8) ||
+      !Scale.Output.isTemp() || Scale.Output.Size != 8 ||
+      Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
+      Copy.Inputs[0] != Scale.Output || !Copy.Output.isTemp() ||
+      Copy.Output.Size != 8 || Add.Opcode != NdOp::INT_ADD ||
+      Add.NumInputs != 2 || Add.Inputs[0] != Copy.Output ||
+      !Add.Inputs[1].isConst() || Add.Inputs[1].Size != 8 ||
+      Add.Output != Copy.Output || Load.Inputs[0] != Add.Output)
+    return false;
+  Work -= 3;
+  const auto *S = Image.findSymbolAt(Add.Inputs[1].Offset);
+  if (!S || (S->Name != "inet_offloads" && S->Name != "inet6_offloads") ||
+      S->Size != 256 * 8 || Image.hasBytePatchIn(S->Addr, S->Size))
+    return false;
+  Path.ByteTable = S->Addr;
+  Path.Value = Scale.Inputs[0];
+  return true;
+}
+
+// movzx r32, byte also defines its r64 view. A narrow write alone,
+// a sign extension or a wider source cannot bound this table index.
+bool extendsByte(const LowBlock &B, size_t I) {
+  const auto &Op = B.Ops[I];
+  if (Op.Opcode != NdOp::INT_ZEXT || Op.NumInputs != 1)
+    return false;
+  if (Op.Inputs[0].Size == 1)
+    return true;
+  if (I < 2 || Op.Inputs[0] != NdVar::reg(Op.Output.Offset, 4))
+    return false;
+  const auto &Ext = B.Ops[I - 2], &Copy = B.Ops[I - 1];
+  return Ext.Addr == Op.Addr && Copy.Addr == Op.Addr &&
+         Ext.Opcode == NdOp::INT_ZEXT && Ext.NumInputs == 1 &&
+         Ext.Inputs[0].Size == 1 && Ext.Output.isTemp() &&
+         Ext.Output.Size == 4 && Copy.Opcode == NdOp::COPY &&
+         Copy.NumInputs == 1 && Copy.Inputs[0] == Ext.Output &&
+         Copy.Output == Op.Inputs[0];
+}
+
 bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
                 const LowFunc &Func, const LowBlock &B, size_t End,
                 CallbackPath &Path, size_t &Work, bool GlobalRoot = false,
@@ -3791,8 +3844,8 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
         return false;
       // A direct SysV call can define the receiver in RAX. This ends
       // the path: never trace a caller-saved value through that call.
-      if (GlobalRoot && Calls.Callbacks && !Offsets.empty() &&
-          V == NdVar::reg(RAX, 8) && Op.Output == V &&
+      if (GlobalRoot && Calls.Callbacks && Path.ByteTable == InvalidVA &&
+          !Offsets.empty() && V == NdVar::reg(RAX, 8) && Op.Output == V &&
           Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst() && Op.Inputs[0].Size == 8) {
         V = Op.Inputs[0];
@@ -3855,6 +3908,12 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
     Whole = false;
     if (Out != V || !Op.NumInputs)
       return false;
+    if (Path.ByteTable != InvalidVA) {
+      if (!extendsByte(B, End))
+        return false;
+      V = NdVar::cst(Path.ByteTable, 8);
+      return true;
+    }
     if (Address) {
       // LowIR extends i386 effective addresses, not the loaded pointer.
       if (Op.Opcode != NdOp::INT_ZEXT || Op.NumInputs != 1 ||
@@ -3890,6 +3949,11 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
       if (GlobalRoot && Calls.Callbacks && Offsets.empty() &&
           reloadsLocalMethod(Image, B, End, V, Work))
         continue;
+      if (GlobalRoot && Calls.Callbacks && TRI.PointerSize == 8 &&
+          traceProtocolIndex(Image, B, End, Path, Work)) {
+        End -= 3;
+        continue;
+      }
       Offsets.push_back(0);
     } else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
                !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
@@ -3946,6 +4010,8 @@ bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
                     Unchanged))
       return false;
     if (Current.Value.isConst() || B->StartAddr == Func.Entry) {
+      if (Current.ByteTable != InvalidVA && !Current.Value.isConst())
+        return false;
       if (!Accept(Current))
         return false;
       Found = true;
@@ -4124,6 +4190,11 @@ driverCallback(const BinaryImage &Image,
     return types::btfRecordCallback(Types, "_intel_private", S->Size, Offsets,
                                     RegisterCount);
   }
+  if (Path.ByteTable != InvalidVA)
+    return types::btfIntegerCallback(
+        Types,
+        S->Name == "inet_offloads" ? "inet_add_offload" : "inet6_add_offload",
+        0, Path.Offsets, RegisterCount);
   if (S->Size != Image.getPointerSize())
     return std::nullopt;
   if (S->Name == "cpufreq_driver" && Caller.starts_with("cpufreq_"))

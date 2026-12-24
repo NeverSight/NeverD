@@ -20253,6 +20253,10 @@ For driver callbacks, use the linked private record or the registration
 prototype to establish a BTF root. Follow full-pointer loads only when
 all incoming paths agree; never fold a mutable dispatch slot to its
 initial target.
+For IPv4 and IPv6 offload tables on amd64, prove a pointer-scale load
+from the whole 256-slot object and a zero-extended protocol byte on
+every reaching path. Use the corresponding registration prototype for
+the loaded member signature, not the contents of any particular slot.
 
 For a Linux logger that permits a missing format, an explicit null
 consumes no variadic arguments and remains null in C. A per-CPU template

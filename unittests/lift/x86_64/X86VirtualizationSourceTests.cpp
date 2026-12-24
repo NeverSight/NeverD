@@ -16218,6 +16218,70 @@ static void addCallbackBTF(BinaryImage &I, const uint32_t (&Types)[N],
   I.Sections.push_back(BTF);
 }
 
+TEST(X86LinuxKernelSource, ProtocolDispatchNeedsABoundedIndexOnEveryPath) {
+  enum Case { Match, Moved, WideArm, Scale, Short, Other, WrongMember };
+  for (Case K : {Match, Moved, WideArm, Scale, Short, Other, WrongMember}) {
+    SCOPED_TRACE(K);
+    constexpr va_t Table = Entry + 0x2000;
+    const uint8_t Field = K == Moved ? 8 : 0;
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x0f, 0xb6,
+                    0x0f, // movzx ecx,byte [rdi]
+                    0x85, 0xf6,
+                    0x74, 4, // test esi,esi; jz lookup
+                    0x0f, uint8_t(K == WideArm ? 0xb7 : 0xb6),
+                    0x4f, 1,
+                    0x48, 0x8b,
+                    4,    uint8_t(K == Scale ? 0x8d : 0xcd),
+                    0,    0,
+                    0,    0, // mov rax,[table+rcx*8]
+                    0x48, 0x8b,
+                    0x40, Field, // mutable method
+                    0xba, 7,
+                    0,    0,
+                    0,    0xff,
+                    0xd0, 0xc3}); // scratch edx; call rax; ret
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 15,
+                                     Table);
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "inet_gso_segment";
+    Segment Data;
+    Data.VA = Table;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Size = Data.FileSz = 256 * 8;
+    Data.Data.resize(Data.Size);
+    I.Segments.push_back(std::move(Data));
+    I.addSymbol(K == Other ? "other" : "inet_offloads", Table,
+                (K == Short ? 255 : 256) * 8, false)
+        .Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0inet_add_offload\0net_offload\0gso_segment";
+    const uint32_t Types[] = {
+        0,  0x02000000, 0, // 1 void *
+        0,  0x0d000002, 1,  0,  1, 0,
+        1,                 // 2 method
+        0,  0x02000000, 2, // 3 method *
+        18, 0x04000001, 16, 30, 3, K == WrongMember ? 64u : unsigned(Field) * 8,
+        0,  0x02000000, 4, // 5 net_offload *
+        0,  0x0d000002, 0,  0,  5, 0,
+        1, // 6 registrar
+        1,  0x0c000001, 6};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      const bool Bound = K == Match || K == Moved;
+      ASSERT_EQ(bool(Op.IntegerCallSignature), Bound) << C.str();
+      if (Bound) {
+        EXPECT_EQ(CI.Args.size(), 2u);
+        EXPECT_EQ(Op.Output.Size, 8u);
+        EXPECT_FALSE(C.contains("no recovered"));
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, ForwardedParavirtSlotKeepsTheOutputPointer) {
   constexpr va_t Slot = Entry + 0x2000;
   enum Case { Full, Extend, Sibling, Clobber, WrongSite, WrongABI, NotReturn };
