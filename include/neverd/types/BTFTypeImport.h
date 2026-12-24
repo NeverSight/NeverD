@@ -76,6 +76,15 @@ btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
                    unsigned Parameter, llvm::ArrayRef<uint32_t> Offsets,
                    unsigned RegisterCount);
 
+/// The receiver points to an embedded base, not the beginning of its
+/// operations table. Require a unique embedding and a method accepting the
+/// same receiver. The caller supplies the independently known record pair.
+std::optional<BTFIntegerCallback>
+btfContainerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
+                     unsigned Parameter, llvm::StringRef Receiver,
+                     llvm::StringRef LinkName, llvm::StringRef Container,
+                     uint32_t Field, uint32_t Distance, unsigned Limit);
+
 /// Resolve a pointer field in a uniquely named struct. The caller must
 /// independently bind the object to the record and supply its byte size.
 std::optional<BTFIntegerCallback>

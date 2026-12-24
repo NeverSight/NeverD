@@ -19898,6 +19898,33 @@ method and a fallback member may instead have independent BTF proofs:
 their fixed argument widths and result must agree on every path. This
 establishes the call ABI, not a shared receiver type.
 
+In a linked x86 kernel the first argument of `vm_area_register_early`
+can name a static VM area. Only bind the stated data object on a matched
+direct call. Its alignment is a size, not a second address.
+
+For REP STOS and SCAS the full-word completion interface observes only
+the selected accumulator lane. Extend that lane without changing the
+architectural accumulator. LODS still needs its old value on a zero
+count. Keep scalar repeat counts distinct from coincident data addresses.
+
+For a saved amd64 operations table, follow the value written to the
+private slot, not the contents of the original field after an observer.
+Require a fixed allocation and a unique entry store. Check intervening
+stores, address escapes, stack changes and call contracts on every
+predecessor of the reload. Independently check that argument one forwards
+the receiver; methods that pass their context elsewhere need their own
+proof. Reuse of the slot after the reload is unrelated.
+
+For a method before an embedded base, the negative displacement is relative
+to the base. For example, an ahash request points at the transform through
+`tfm`. Verify the linked request type, pointer field, unique embedded type,
+method prototype and forwarded request instead of assuming a table layout.
+
+Keep an address-taken root even when it is a Linux caller-IP token.
+Only the typed receiver walk may cross the observed fallthrough: require
+the exact PC-relative occurrence, its immediate save and the matching
+`__local_bh_enable_ip` reload. A separate named entry is not such a token.
+
 On amd64 a complete register can also receive the address of a linked
 function, or the result of a direct call returning a record pointer.
 Use a unique ELF and BTF definition on each path. A literal function
