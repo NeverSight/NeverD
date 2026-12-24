@@ -1219,6 +1219,104 @@ TEST_F(DataSymbolBindingTest, TypeInfoStartsAtItsRuntimeVirtualTable) {
 #endif
 }
 
+// A unit declares each callee once, from the calls of all its definitions.
+// Callers can read the two registers a callee returns in different ways: as
+// one integer of both, or as a record of narrower fields. No one declaration
+// serves both, and the unit either failed whole on the disagreement or, where
+// the readings were of different kinds, printed C that does not compile. A
+// unit that names what it leaves out now leaves out the callers that read
+// the result another way than most, and keeps the rest; a view that leaves
+// nothing out still fails.
+TEST_F(DataSymbolBindingTest, CallersThatReadAResultAnotherWayAreLeftOut) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const char *Target = "x86_64-linux-gnu";
+  const auto Pair = sharedLibrary(
+      Target, "pair",
+      "struct pair { long a; long b; };\n"
+      "struct pair make(long v) { struct pair p = {v, v + 1}; return p; }\n");
+  auto Loaded = loadBinary(sharedLibrary(
+      Target, "readers",
+      "struct pair { long a; long b; };\n"
+      "struct pair make(long);\n"
+      "long whole(long v) { struct pair p = make(v); return p.a + p.b; }\n"
+      "long whole2(long v) { struct pair p = make(v + 1); return p.a - p.b; }\n"
+      "long whole3(long v) { struct pair p = make(v + 2); return p.a * p.b; }\n"
+      "int narrow(long v) {\n"
+      "  struct pair p = make(v);\n"
+      "  return (signed char)p.a + (int)p.b;\n"
+      "}\n",
+      {Pair.string()}));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  for (const char *Name : {"whole", "whole2", "whole3", "narrow"}) {
+    const auto *Symbol = Loaded->findSymbol(Name);
+    ASSERT_NE(Symbol, nullptr) << Name;
+    Options.OnlyFunctionEntries.insert(Symbol->Addr);
+  }
+  auto Result = Pipeline().run(*Loaded, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_EQ(Result.HighFuncs.size(), 4u);
+  CEmitterOptions Emit;
+  Emit.TheArch = Loaded->Arch;
+  Emit.Format = Loaded->Format;
+  Emit.Image = &*Loaded;
+  Emit.EmitIncludes = true;
+  // Plain C, as a whole program's file is written.
+  Emit.StructuredExceptionSyntax = false;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  Emit.RefusedDefinitions = &Refused;
+  std::string C;
+  llvm::raw_string_ostream OS(C);
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Emit));
+  // Three callers read both registers whole; the fourth reads less of each.
+  ASSERT_EQ(Refused.size(), 1u) << C;
+  EXPECT_EQ(Refused.front().Name, "narrow");
+  EXPECT_NE(Refused.front().Reason.find(
+                "disagree on register return fields: make returns"),
+            std::string::npos)
+      << Refused.front().Reason;
+  for (const char *Kept : {"whole(", "whole2(", "whole3("})
+    EXPECT_NE(C.find(Kept), std::string::npos) << Kept << '\n' << C;
+  EXPECT_EQ(C.find("narrow("), std::string::npos) << C;
+  // What is left compiles, and runs against the callee it was built for.
+  const auto Output = tmpFile("readers.c");
+  std::ofstream(Output) << C;
+  const auto Program = tmpFile("readers");
+  std::vector<std::string> Args = {"-O2", "-fno-strict-aliasing",
+                                   Output.string()};
+  if (CanRunX64ELF) {
+    const auto Harness = tmpFile("readers-main.c");
+    std::ofstream(Harness)
+        << "struct pair { long a; long b; };\n"
+           "struct pair make(long v) { struct pair p = {v, v + 1}; return p; "
+           "}\n"
+           "long whole(long); long whole2(long); long whole3(long);\n"
+           "int main(void) {\n"
+           "  return whole(3) != 7 || whole2(3) != -1 || whole3(3) != 30;\n"
+           "}\n";
+    Args.push_back(Harness.string());
+  } else {
+    Args.push_back("--target=" + std::string(Target));
+    Args.push_back("-ffreestanding");
+    Args.push_back("-c");
+  }
+  Args.push_back("-o");
+  Args.push_back(Program.string());
+  const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+  EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+  if (CanRunX64ELF && Compile.ok())
+    EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+  // A unit that leaves nothing out cannot serve both readings.
+  Emit.RefusedDefinitions = nullptr;
+  std::string Whole;
+  llvm::raw_string_ostream WholeOS(Whole);
+  EXPECT_THROW(HighCEmitter().emit(Result.HighFuncs, WholeOS, Emit),
+               std::runtime_error);
+}
+
 // A weak reference to a routine a header declares keeps its null test. The
 // header's declaration does not say the address may be null, so each view
 // says it: HighC tests a weak alias of the symbol, and LLVM C declares the
