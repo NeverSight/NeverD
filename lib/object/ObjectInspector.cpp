@@ -12,6 +12,7 @@
 #include "ObjectInspectorInternal.h"
 
 #include "neverd/evm/bytecode/EVMBytecode.h"
+#include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/ESP/ESPAppImage.h"
@@ -943,6 +944,14 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                      "Extract a disc image's file to inspect it on its own");
     if (auto Issue =
             XboxDisc ? inspectXboxDisc(File, Out) : inspectISO9660(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
+  if (img4::isImg4(arrayRefFromStringRef(File))) {
+    if (Request.get("member"))
+      return failure("invalid_selection",
+                     "Extract the payload to inspect it on its own");
+    if (auto Issue = inspectImg4(File, Out))
       return failure("malformed", toString(std::move(Issue)));
     return Out.finish();
   }

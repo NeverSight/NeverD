@@ -101,6 +101,17 @@ clear, and the values of its PARAM.SFO; an entry stored in the clear
 extracts by name or index, and an encrypted one, the PFS image of the
 title's files among them, is refused.
 
+An Image4 container, an IMG4 file or an IM4P, IM4M or IM4R on its own,
+gives its Payload table (the payload's type, description and size, how it
+is kept, plain, in a `complzss` header's LZSS or as LZFSE, the size it
+decodes to and its payload properties), the Keybags of an encrypted
+payload, the Manifest's MANP properties and each image's, and the Restore
+Info. Extract the payload decoded (`--member=payload`) or as the file keeps
+it (`--member=stored`); an encrypted payload extracts only as kept, since
+its keys are the device's. A payload that is a Mach-O image, as a kernel
+cache is, also loads for decompiling: `neverd decompile kernelcache.im4p
+--archive-member=com.apple.kernel` reads that image of its file set.
+
 The original PlayStation's pictures and sounds decode as the console's GPU
 and SPU read them. A TIM lists its pictures, one for each palette of a
 picture of 4-bit or 8-bit indices, and one picture of 16-bit or 24-bit
@@ -236,6 +247,7 @@ enabled. The executable reports availability for its own build.
 | native | esp / esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,esp32-h2 | xtensa,riscv32 | image | — | — | — | — | Checked segments loaded by neverd decompile |
 | native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | container | Yes | Yes | — | — | Files of the volume's tree; the boot file loaded by neverd decompile |
 | native | xbox-disc / xdvdfs | i386 | container | Yes | Yes | — | — | Files of the volume's tree; default.xbe loaded by neverd decompile |
+| native | img4 / img4,im4p,im4m,im4r | — | container | Yes | Yes | — | — | Payload, keybags, manifest and restore info; the payload decoded or as kept, a Mach-O one loaded |
 | native | iso9660 / iso9660,raw-mode1,raw-mode2 | — | container | Yes | Yes | — | — | Files of the primary volume's tree |
 | native | param-sfo / psf | — | metadata | Yes | — | — | — | Typed values of a PlayStation title's PARAM.SFO |
 | native | ps-pkg / ps3,psp-vita | — | container | Yes | Yes | — | — | Header and metadata; a debug package's entries and files, whose key stream needs no key |

@@ -16708,6 +16708,101 @@
       }
     },
     {
+      "id": "analysis.img4",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Apple Image4 containers: IMG4 files and IM4P, IM4M and IM4R on their own, read as their DER gives them: a payload's type, description, keybags, compression information and payload properties, a manifest's MANP properties and each image's, and restore info",
+        "A payload decoded as it is kept: plain, in a complzss header's LZSS (its size and Adler-32 checked) or as an LZFSE stream (the size its compression information gives checked)",
+        "A payload that is a Mach-O image, as a kernel cache is, loaded through the Mach-O loader: each image of a kernel collection's file set listed and loaded by its id",
+        "The Object Inspector's Payload, Keybags, Manifest and Restore Info tables, and the payload extracted decoded or as the file keeps it"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/object-inspector.md"
+      ],
+      "limitations": [
+        "An encrypted payload is not decrypted: its keys are the device's. It extracts only as the file keeps it.",
+        "A payload that is no Mach-O image, as iBoot's or a coprocessor's firmware, is listed and extracted but does not load for decompiling.",
+        "The manifest's signature and certificates are not verified."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.AnImage4KernelCacheLoadsItsImages",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.AnImage4PayloadThatDoesNotDecodeIsRefused",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.IdentifyListsTheImagesOfAnImage4Payload",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.AnImage4ContainerGivesItsPayloadAndManifest",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDAppleCompressionTests",
+          "source": "unittests/AppleCompressionTests.cpp",
+          "filter": "AppleCompression.LZFSEBlocksTheReferenceEncoderWrote",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDAppleCompressionTests",
+          "source": "unittests/AppleCompressionTests.cpp",
+          "filter": "AppleCompression.LZSSReadsItsRingOfSpaces",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.esp-app-image",
       "kind": "analysis",
       "status": "experimental",

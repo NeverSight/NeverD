@@ -11,6 +11,7 @@
 
 #include "neverd/support/BinaryLoading.h"
 
+#include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/Archive/StaticLibraryLoader.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ESP/ESPAppImage.h"
@@ -106,6 +107,11 @@ Error chooseArchiveMember(Loader &Target, const archive::MemberChoice &Member) {
   }
   if (auto *MachO = dynamic_cast<MachOLoader *>(&Target)) {
     MachO->setMember(Member);
+    return Error::success();
+  }
+  // An Image4 payload is a kernel collection's file set.
+  if (auto *Payload = dynamic_cast<img4::Img4Loader *>(&Target)) {
+    Payload->setMember(Member);
     return Error::success();
   }
   if (Member.empty())
@@ -229,6 +235,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     TheLoader = std::make_unique<xbe::XboxDiscLoader>();
   else if (esp::isAppImage(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<ESPImageLoader>();
+  else if (img4::isImg4(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<img4::Img4Loader>();
   else if (archive::hasArchiveMagic(Buffer.getBuffer()))
     TheLoader = std::make_unique<archive::StaticLibraryLoader>();
   else

@@ -25414,6 +25414,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | PS-X EXE (original PlayStation) | `lib/loader/PSX` | none |
 | PlayStation disc image (ISO 9660) | `lib/loader/ISO`, `lib/loader/PSX` | none |
 | Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
+| Image4 container (IMG4, IM4P) | `lib/loader/Apple`, `lib/loader/MachO` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 A hybrid PE image, ARM64EC or ARM64X, loads as AArch64 code
@@ -25488,6 +25489,21 @@ the table a table of ordinals that a zero ends, and refuses an image that no
 key, or more than one, reads so. The image's code is 32-bit x86 under the
 Windows conventions (`ConventionFormat` COFF), and `identify` names the title
 its certificate gives.
+
+An Image4 container (`img4::Img4Loader`, `lib/loader/Apple`) loads its
+payload when it is a Mach-O image, as a kernel cache is: an IM4P, or an
+IMG4 that holds one with its manifest. `img4::read` reads the DER as
+PyIMG4 does: an IM4P's type, description and payload, then its keybags,
+compression information and payload properties, each optional; an IM4M's
+MANP properties and each image's under its MANB property; an IM4R's
+properties; a property being a private tag whose number spells its name.
+`img4::decode` gives the payload as it is kept, plain, in a `complzss`
+header's LZSS (its size and Adler-32 checked) or as an LZFSE stream (the
+size its compression information gives checked), through
+`NeverDCompression`, and refuses an encrypted one, whose keys are the
+device's. The Mach-O loader then reads the payload, the image of a file
+set the load's member names; `identify` gives a row for each row of the
+payload, each image of a kernel collection.
 
 An original Xbox disc image loads its game (`xbe::XboxDiscLoader`), the
 `default.xbe` of the root of its XDVDFS volume, as the XBE loader loads it.

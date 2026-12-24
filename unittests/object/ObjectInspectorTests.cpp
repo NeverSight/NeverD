@@ -9,6 +9,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../loader/Img4Fixture.h"
 #include "../sbf/SBFFixtureBuilder.h"
 #include "ObjectInspectorFixture.h"
 #include "gtest/gtest.h"
@@ -1833,6 +1834,68 @@ TEST_F(ObjectInspector, XAAudioChannelsDecode) {
                 .getString("status"),
             "ok");
   EXPECT_EQ(Samples("intro2.xa", 0, Channels, Rate), Mono);
+}
+
+TEST_F(ObjectInspector, AnImage4ContainerGivesItsPayloadAndManifest) {
+  using namespace ::neverd::test::img4fx;
+  const Bytes Boot(100, 0x5A);
+  write("ibot.img4",
+        toStringRef(img4File(
+            im4p("ibot", complzss(Boot),
+                 {context(0, sequence({ia5("PAYP"),
+                                       set({property("mmap", integer(7))})}))}),
+            "ibot")));
+  const Bytes Keybags = sequence({sequence(
+      {integer(1), octets(Bytes(16, 0x11)), octets(Bytes(32, 0x22))})});
+  write("sepi.im4p",
+        toStringRef(im4p("sepi", Bytes(48, 0x33), {octets(Keybags)})));
+  using Row = std::pair<std::string, std::string>;
+  const auto Rows = [&](StringRef Name, StringRef Table) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found)
+        Out.push_back({R.getAsObject()->getString("name").value_or("").str(),
+                       R.getAsObject()->getString("value").value_or("").str()});
+    return Out;
+  };
+  EXPECT_EQ(Rows("ibot.img4", "payload"),
+            (std::vector<Row>{{"type", "ibot"},
+                              {"description", "NeverD test payload"},
+                              {"payload", "0x1f1"},
+                              {"decoded size", "0x64"},
+                              {"PAYP/mmap", "0x7"}}));
+  EXPECT_EQ(Rows("ibot.img4", "manifest"),
+            (std::vector<Row>{{"version", "0x0"},
+                              {"MANP/CHIP", "0x8103"},
+                              {"MANP/BNCH", "01020304"},
+                              {"ibot/DGST", "090807"}}));
+  EXPECT_EQ(Rows("ibot.img4", "restore"),
+            (std::vector<Row>{{"IM4R/BNCN", "0102030405060708"}}));
+  EXPECT_EQ(Rows("sepi.im4p", "keybags"),
+            (std::vector<Row>{{"production", std::string(32, '1') + ":" +
+                                                 std::string(64, '2')}}));
+  // The payload decoded, or as the file keeps it; an encrypted one only so.
+  const auto Extract = [&](StringRef Name, json::Value Member) {
+    const auto Done = query(Name, json::Object{{"action", "extract"},
+                                               {"member", std::move(Member)},
+                                               {"output", path("p.out")}});
+    std::string Bytes;
+    if (Done.getString("status") == "ok")
+      if (auto File = MemoryBuffer::getFile(path("p.out")))
+        Bytes = (*File)->getBuffer().str();
+    sys::fs::remove(path("p.out"));
+    return std::make_pair(Done.getString("status").value_or("").str(), Bytes);
+  };
+  EXPECT_EQ(Extract("ibot.img4", "payload"),
+            std::make_pair(std::string("ok"), std::string(100, 0x5A)));
+  EXPECT_EQ(Extract("sepi.im4p", "stored"),
+            std::make_pair(std::string("ok"), std::string(48, 0x33)));
+  EXPECT_EQ(code(query("sepi.im4p", json::Object{{"action", "extract"},
+                                                 {"member", "payload"},
+                                                 {"output", path("p.out")}})),
+            "invalid_selection");
 }
 
 } // namespace

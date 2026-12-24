@@ -13,17 +13,22 @@
 /// from another image's.
 //===----------------------------------------------------------------------===//
 
+#include "Img4Fixture.h"
 #include "gtest/gtest.h"
 
+#include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/LoadCandidate.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 
+#include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/MachO.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBufferRef.h"
 
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -358,4 +363,87 @@ TEST(MachOFileset, APointerIntoAnotherCollectionIsRefused) {
   EXPECT_NE(Why.find("another kernel collection"), std::string::npos) << Why;
 }
 
+llvm::Expected<BinaryImage> loadImg4(const std::vector<uint8_t> &Bytes,
+                                     archive::MemberChoice Member) {
+  img4::Img4Loader Loader;
+  Loader.setMember(std::move(Member));
+  return Loader.loadBuffer(llvm::MemoryBufferRef(
+      llvm::StringRef(reinterpret_cast<const char *>(Bytes.data()),
+                      Bytes.size()),
+      "kernelcache.im4p"));
+}
+
+// A kernel cache an Image4 payload holds, plain, in LZSS, in LZFSE or in an
+// IMG4 with its manifest, loads each image as the collection itself does.
+TEST(MachOFileset, AnImage4KernelCacheLoadsItsImages) {
+  using namespace test::img4fx;
+  const auto KC = collection();
+  for (const Bytes &File : {im4p("krnl", KC), im4p("krnl", complzss(KC)),
+                            im4p("krnl", lzfseRaw(KC),
+                                 {sequence({integer(1), integer(KC.size())})}),
+                            img4File(im4p("krnl", complzss(KC)), "krnl")}) {
+    auto Driver = loadImg4(File, {"com.example.driver", std::nullopt});
+    ASSERT_TRUE(static_cast<bool>(Driver))
+        << llvm::toString(Driver.takeError());
+    EXPECT_EQ(Driver->ArchiveMember, "com.example.driver");
+    bool Named = false;
+    for (const Symbol &S : Driver->Symbols)
+      Named |= S.Addr == DriverFn && S.Name == "_driver_entry";
+    EXPECT_TRUE(Named);
+    EXPECT_EQ(word(*Driver, Base + Data + 8), KernelFn);
+  }
+}
+
+// A payload that is encrypted, whose LZSS or LZFSE decodes to other than it
+// says, or that is no Mach-O image, does not load and says why.
+TEST(MachOFileset, AnImage4PayloadThatDoesNotDecodeIsRefused) {
+  using namespace test::img4fx;
+  const auto KC = collection();
+  auto Damaged = complzss(KC);
+  Damaged[8] ^= 1;
+  for (const auto &[File, Why] :
+       {std::pair<Bytes, std::string>{
+            im4p("krnl", KC,
+                 {octets(sequence({sequence({integer(1), octets(Bytes(16, 1)),
+                                             octets(Bytes(32, 2))})}))}),
+            "encrypted"},
+        {im4p("krnl", Damaged), "Adler-32"},
+        {im4p("krnl", lzfseRaw(KC),
+              {sequence({integer(1), integer(KC.size() + 1)})}),
+         "compression information"},
+        {im4p("ibot", Bytes(64, 0x41)), "no Mach-O image"}}) {
+    auto Image = loadImg4(File, {"", 0});
+    ASSERT_FALSE(static_cast<bool>(Image)) << Why;
+    const std::string Reason = llvm::toString(Image.takeError());
+    EXPECT_NE(Reason.find(Why), std::string::npos) << Reason;
+  }
+}
+
+// The load dialog lists each image of the payload's file set.
+TEST(MachOFileset, IdentifyListsTheImagesOfAnImage4Payload) {
+  using namespace test::img4fx;
+  const auto File = img4File(im4p("krnl", complzss(collection())), "krnl");
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("kernelcache", "img4", Path));
+  {
+    std::ofstream Out(Path.str().str(), std::ios::binary);
+    Out.write(reinterpret_cast<const char *>(File.data()), File.size());
+  }
+  // Besides the rows of a binary file that any file has.
+  std::vector<LoadCandidate> Rows;
+  for (LoadCandidate &Row : identifyFile(Path.str().str()))
+    if (Row.Row == LoadRow::Img4)
+      Rows.push_back(std::move(Row));
+  llvm::sys::fs::remove(Path);
+  ASSERT_EQ(Rows.size(), 2u);
+  EXPECT_EQ(Rows[0].ArchiveMember, "com.apple.kernel");
+  EXPECT_EQ(Rows[1].ArchiveMember, "com.example.driver");
+  for (const LoadCandidate &Row : Rows) {
+    EXPECT_EQ(Row.Row, LoadRow::Img4);
+    EXPECT_TRUE(Row.Loadable) << Row.Reason;
+    EXPECT_EQ(Row.TheArch, Arch::AArch64);
+    EXPECT_NE(Row.Description.find("Image4 krnl payload"), std::string::npos)
+        << Row.Description;
+  }
+}
 } // namespace

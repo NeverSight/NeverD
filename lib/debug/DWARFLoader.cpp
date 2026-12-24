@@ -19,8 +19,10 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/types/DWARFCallingConvention.h"
 
@@ -723,6 +725,26 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
     if (!Member)
       return Ctx;
     Ctx->PImpl->BinaryBuf = std::move(Member);
+  }
+  // An Image4 container: the payload the image was read from, decoded.
+  if (img4::isImg4(
+          llvm::arrayRefFromStringRef(Ctx->PImpl->BinaryBuf->getBuffer()))) {
+    llvm::Expected<img4::Container> Container = img4::read(
+        llvm::arrayRefFromStringRef(Ctx->PImpl->BinaryBuf->getBuffer()));
+    if (!Container || !Container->Image) {
+      if (!Container)
+        llvm::consumeError(Container.takeError());
+      return Ctx;
+    }
+    llvm::Expected<std::vector<uint8_t>> Payload =
+        img4::decode(*Container->Image, limits::loader::kMaxImg4PayloadBytes);
+    if (!Payload) {
+      llvm::consumeError(Payload.takeError());
+      return Ctx;
+    }
+    Ctx->PImpl->BinaryBuf = llvm::MemoryBuffer::getMemBufferCopy(
+        llvm::toStringRef(*Payload),
+        Ctx->PImpl->BinaryBuf->getBufferIdentifier());
   }
 
   auto Obj = getObjectFromBuffer(*Ctx->PImpl->BinaryBuf, RequiredArch,
