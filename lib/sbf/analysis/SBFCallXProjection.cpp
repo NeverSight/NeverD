@@ -57,8 +57,12 @@ static bool demands(Graph &G, const MedInstruction &Call, Slots &Offsets) {
         return false;
       const auto &I = *G.Index.find(PC);
       if (R < 0) {
-        if (I.Op != Operation::Store || I.Dst != kFramePointerRegister ||
-            I.Offset >= R + int(Word) ||
+        // A store through another register can still use a copy of
+        // the frame pointer. Without an exact destination, demand all
+        // fields instead of reading past a possible overwrite.
+        if (I.Op == Operation::Store && I.Dst != kFramePointerRegister)
+          return false;
+        if (I.Op != Operation::Store || I.Offset >= R + int(Word) ||
             I.Offset + int(I.Semantics.MemoryWidth / kBitsPerByte) <= R) {
           Work.emplace_back(PC, R);
           continue;

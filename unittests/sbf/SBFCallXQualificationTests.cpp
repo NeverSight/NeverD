@@ -27,6 +27,7 @@ static void check(const Text &Code, size_t Site, CallXProofKind Expected,
                   const CallXQualificationOptions &Options = {},
                   llvm::ArrayRef<uint8_t> Data = {},
                   std::optional<size_t> Target = std::nullopt) {
+  SCOPED_TRACE(Site);
   auto Image = test::makeImage(Code, Data);
   if (!Data.empty()) {
     Image.Sections[1].VA = 0x19280;
@@ -940,6 +941,30 @@ TEST(SBFCallXQualification, SeparateGuardSlicesRevisitTheSameJoinedState) {
   Code[2] = encode(Opcode::JA, 0, 0, 6);
   check(Code, 10, CallXProofKind::Unresolved);
   check(Code, 12, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, ProjectionRespectsAliasedSpillOverwrites) {
+  // Both methods are in the same table. A store through a frame copy
+  // replaces the original drop word before the reload and indirect call.
+  auto Code = test::loadImm64(5, 0x19280);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::MOV64_REG, 2, 5),
+                          encode(Opcode::LD_DW_REG, 4, 2, 0),
+                          encode(Opcode::ST_DW_REG, 10, 4, -8),
+                          encode(Opcode::MOV64_REG, 6, 10),
+                          encode(Opcode::LD_DW_REG, 3, 2, 24),
+                          encode(Opcode::ST_DW_REG, 6, 3, -8),
+                          encode(Opcode::LD_DW_REG, 4, 10, -8),
+                          encode(Opcode::CALL_REG, 4), encode(Opcode::EXIT),
+                          encode(Opcode::EXIT), // drop
+                          encode(Opcode::LD_DW_REG, 3, 1, 24),
+                          encode(Opcode::CALL_REG, 3), encode(Opcode::EXIT)});
+  const auto Data = table(11, 12);
+  check(Code, 9, CallXProofKind::SelectedRoute, {}, Data, 12);
+  check(Code, 13, CallXProofKind::Unresolved, {}, Data);
+  // A direct write has the same effect.
+  Code[7] = encode(Opcode::ST_DW_REG, 10, 3, -8);
+  check(Code, 13, CallXProofKind::Unresolved, {}, Data);
 }
 
 } // namespace
