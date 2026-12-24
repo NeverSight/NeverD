@@ -310,7 +310,10 @@ bool isWeb(const Json &request) {
 }
 struct State {
   std::mutex mutex;
-  std::condition_variable changed;
+  // A request wakes only the executor. The heartbeat has its own deadline
+  // and only needs an early wake when the executor exits.
+  std::condition_variable requestReady;
+  std::condition_variable executorFinished;
   std::deque<std::shared_ptr<Request>> queue;
   std::shared_ptr<Request> active;
   std::set<std::string> pending;
@@ -638,7 +641,7 @@ void collectPagesAfterIdle(State &state, std::unique_lock<std::mutex> &lock) {
       now.time_since_epoch() > Clock::duration::max() - duration
           ? Clock::time_point::max()
           : now + duration;
-  if (!state.changed.wait_until(lock, deadline, [&] {
+  if (!state.requestReady.wait_until(lock, deadline, [&] {
         return state.stopping || !state.queue.empty();
       })) {
     // Free pages belong to this process; every live SDK allocation stays.
@@ -704,7 +707,7 @@ void executeLoop(State &state, Transport &transport) {
         // opening a file does not queue behind it.  Each step is bounded so
         // interactive requests keep their latency.
         if (!state.stopping && state.queue.empty() && engine.hasIdleWork())
-          state.changed.wait_for(lock, IdleGracePeriod, [&] {
+          state.requestReady.wait_for(lock, IdleGracePeriod, [&] {
             return state.stopping || !state.queue.empty();
           });
         while (!state.stopping && state.queue.empty() && engine.hasIdleWork()) {
@@ -729,11 +732,11 @@ void executeLoop(State &state, Transport &transport) {
             lock.lock();
             if (!sent)
               throw Error("transport_closed", "Cannot publish discovery state");
-            state.changed.wait_for(lock, IdleGracePeriod, [&] {
+            state.requestReady.wait_for(lock, IdleGracePeriod, [&] {
               return state.stopping || !state.queue.empty();
             });
           } else if (!advanced)
-            state.changed.wait_for(
+            state.requestReady.wait_for(
                 lock,
                 std::chrono::milliseconds(
                     ::neverd::limits::worker::kMainExecuteLoopMilliseconds),
@@ -743,7 +746,7 @@ void executeLoop(State &state, Transport &transport) {
         if (!state.stopping && state.queue.empty())
           collectPagesAfterIdle(state, lock);
 #endif
-        state.changed.wait(
+        state.requestReady.wait(
             lock, [&] { return state.stopping || !state.queue.empty(); });
         if (state.stopping && state.queue.empty())
           break;
@@ -909,7 +912,7 @@ void executeLoop(State &state, Transport &transport) {
     std::lock_guard lock(state.mutex);
     state.finished = true;
   }
-  state.changed.notify_all();
+  state.executorFinished.notify_one();
 }
 
 void cancelQueued(State &state, Transport &transport) {
@@ -949,7 +952,7 @@ int main(int argc, char **argv) {
     std::thread heartbeat([&] {
       std::unique_lock lock(state.mutex);
       while (!state.finished) {
-        if (state.changed.wait_for(
+        if (state.executorFinished.wait_for(
                 lock,
                 std::chrono::seconds(
                     ::neverd::limits::worker::kMainMainHeartbeatSeconds),
@@ -1045,7 +1048,6 @@ int main(int argc, char **argv) {
                 response(value, state.revision, state.projectId, "ok",
                          {{"stopped", !state.active},
                           {"requires_restart", state.active != nullptr}}));
-            state.changed.notify_all();
             break;
           } else {
             if (state.queue.size() >= MaxQueueRequests ||
@@ -1056,7 +1058,8 @@ int main(int argc, char **argv) {
                 std::make_shared<Request>(std::move(value), bytes));
             state.pending.insert(id);
             state.queuedBytes += bytes;
-            state.changed.notify_all();
+            lock.unlock();
+            state.requestReady.notify_one();
           }
         } catch (const Error &error) {
           std::string revision, project;
@@ -1089,7 +1092,7 @@ int main(int argc, char **argv) {
       state.stopping = true;
       cancelQueued(state, transport);
     }
-    state.changed.notify_all();
+    state.requestReady.notify_one();
     executor.join();
     heartbeat.join();
     return exitCode;

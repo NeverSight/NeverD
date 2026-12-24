@@ -3816,6 +3816,11 @@ and caches that page rather than fetching every intervening row or independently
 sorting it. Navigation callbacks retire on session or navigation changes.
 The listing may reveal an item from already fetched rows only when
 their request serial, project revision and listing generation still match.
+
+The native worker queues requests under a mutex and wakes only the executor
+after releasing it. The heartbeat thread waits separately for its periodic
+deadline or the executor's exit. Both wait predicates use the same mutex.
+
 The native executor publishes background state with each terminal reply as
 well as heartbeats. Its monotonic publication sequence orders these channels;
 listing generations and revisions remain opaque. The query dispatcher validates
