@@ -118,6 +118,13 @@ clang's syntax check of each):
   only the filter reads. The view now knows its filters' form
   (`CEmitterOptions::KnownCallees`) and passes the frame as the whole image's
   export does.
+- An x64 exception with an error code enters its handler with RSP on a 16-byte
+  boundary, not 8 past one as after a call. The handler's own unwind record
+  says so where a machine frame with the error-code bit is all that precedes
+  its first instruction (`x64EntersBelowAnErrorCode`), and the function is
+  then entered like a process: aligned, on no return address. The `movaps`
+  saves of 18 kernel entries (`KiPageFault`) failed their alignment check
+  before, 132 checks in HighC, and LLVM C ended each function there.
 - A block of a range that the optimizer laid out behind the range's end marker
   printed behind the `__try` in LLVM C. Four kernel functions raised
   `ExRaiseDatatypeMisalignment` outside the `__try` that catches it, three of
@@ -155,10 +162,13 @@ Open:
 - Where ordinary code of the parent calls such a handler directly, LLVM C ignores
   the address it returns, and HighC prints the runtime call. The corpus and the
   kernel hold no such call.
-- An x64 exception entry with an error code begins with RSP on a 16-byte boundary,
-  not 8 past one as after a call. The frame is laid out as for a call, so the
-  `movaps` saves of 19 kernel entries (`KiPageFault`) fail their alignment check,
-  and LLVM C ends the function there.
+- Two kernel routines the context-restore code jumps into (`HalpLMStubForVM`
+  and a part of `RtlRestoreContext`) still fail the alignment check of their
+  `movaps`: their records lay a saved context out, which says nothing of where
+  the stack pointer stands.
+- LLVM C prints 0 for a word of the processor's frame that a small entry only
+  reads (`neverd_interrupt_return(…, 0, 0, 0, 0)` in one kernel function):
+  the storage that stands for the frame holds no incoming word.
 - Not covered: a switch only a `_local_unwind` target leads to, and a `__finally`
   whose handler unwinds into the middle of a try that lies in pieces.
 
