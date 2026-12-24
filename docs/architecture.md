@@ -5199,6 +5199,10 @@ with the macro lookup. Macro expansion carries the replacement tokens' roles,
 not the invocation's. Only fixed spellings have lexical roles. The parser
 still resolves typedefs in the current library and decides whether a builtin
 alias can name a declarator at that position.
+A single word needs no C++ spelling lookup unless a projected name can
+redirect it. A bare declarator ending at a field or parameter delimiter
+has no modifiers to apply. Qualified names, pointers, attributes, arrays
+and function declarators still use the full grammar.
 
 A library's record ABI (`RecordABIs.def`) says what its data model does not:
 whether bit-fields go as Microsoft's compilers or the Itanium ABI place them,

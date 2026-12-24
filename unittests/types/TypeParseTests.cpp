@@ -2109,6 +2109,32 @@ TEST(TypeParse, AnEnumerationOfNoValuesReadsBackWithItsType) {
   }
 }
 
+TEST(TypeParse, BareNamesKeepTheirRolesBesideCompoundDeclarators) {
+  const auto Library = parsed(R"(
+    #define LABEL item
+    typedef unsigned int Word;
+    struct Row { Word LABEL, *next; Word uint32_t : 2; Word cells[3]; };
+    enum State { Active };
+    void visit(Word Word, struct Row row, enum State state, Word (*fn)(Word));
+  )");
+  const auto &Fields = recordOf(Library, "Row").Members;
+  ASSERT_EQ(Fields.size(), 4u);
+  EXPECT_EQ(Fields[0].Name, "item");
+  EXPECT_EQ(Fields[1].Type->Kind, TypeExprKind::Pointer);
+  EXPECT_EQ(Fields[2].Name, "uint32_t");
+  EXPECT_EQ(Fields[2].BitWidth, 2u);
+  EXPECT_EQ(Fields[3].Type->Kind, TypeExprKind::Array);
+  const auto *Visit = Library.findPrototype("visit");
+  ASSERT_TRUE(Visit);
+  ASSERT_EQ(Visit->Params.size(), 4u);
+  EXPECT_EQ(Visit->Params[0].Name, "Word");
+  EXPECT_EQ(Visit->Params[1].Type->Name, "Row");
+  EXPECT_EQ(Visit->Params[2].Type->Name, "State");
+  EXPECT_EQ(Visit->Params[3].Name, "fn");
+  EXPECT_FALSE(
+      parseFunctionDeclaration("void bad(Word sizeof);", Library).ok());
+}
+
 TEST(TypeParse, FreshHeaderSharesOnlyUnqualifiedLeavesWithinTheLibrary) {
   constexpr auto Source =
       "typedef unsigned long Count; int first(Count n, const Count *p);"
