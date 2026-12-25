@@ -244,6 +244,16 @@ public:
   /// The keyword the unit spells record \p Name's tag with, where it spells
   /// the record by its tag (TagRecords); none otherwise.
   const char *recordTagKeyword(llvm::StringRef Name) const;
+  /// The C name of the record a type names \p Name, where the unit spells
+  /// it another way than the name reads: the caller's mapping
+  /// (CEmitterOptions::RecordTypeName), and the bare name of a record the
+  /// unit's headers name by a typedef alone.
+  std::string recordTypeName(llvm::StringRef Name) const;
+  /// \p Declaration, a C library routine's as its prototype spells it, with
+  /// each record the unit's headers name by a typedef alone spelled by that
+  /// name: the prototype's model gives such a record a tag (`struct glob_t`),
+  /// which beside <glob.h> names another type than its glob_t.
+  std::string headerTypedefSpelling(llvm::StringRef Declaration) const;
   /// Whether the unit can spell \p Type, a pointer to a named record, by
   /// the record's name alone.
   bool spellsRecordPointer(const TypeRef &Type) const;

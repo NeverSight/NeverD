@@ -3179,7 +3179,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
           Identifier == Name && Declared == Identifier && LinkLabel.empty() &&
           c_library::selfContainedDeclaration(Library.PrototypeDeclaration,
                                               Name))
-        OS << "extern " << Library.PrototypeDeclaration;
+        OS << "extern " << headerTypedefSpelling(Library.PrototypeDeclaration);
       else
         OS << debugExternPrototype(Library, Declared, Name,
                                    PairIntegerResults.count(Name) != 0)
@@ -6250,9 +6250,41 @@ bool HighCWriter::isOutOfLineSEHCallback(va_t Entry) const {
   return OutOfLineSEHCallbacks->count(Entry) != 0;
 }
 
+std::string
+HighCWriter::headerTypedefSpelling(llvm::StringRef Declaration) const {
+  std::string Text = Declaration.str();
+  const auto Word = [](char Ch) { return llvm::isAlnum(Ch) || Ch == '_'; };
+  for (const std::string &Name : RecordDefinitions.HeaderTypedefs)
+    for (llvm::StringRef Keyword : {"struct ", "union "}) {
+      const std::string Tagged = (Keyword + Name).str();
+      for (size_t At = Text.find(Tagged); At != std::string::npos;
+           At = Text.find(Tagged, At + 1)) {
+        const size_t End = At + Tagged.size();
+        if ((At && Word(Text[At - 1])) ||
+            (End < Text.size() && Word(Text[End])))
+          continue;
+        Text.erase(At, Keyword.size());
+      }
+    }
+  return Text;
+}
+
+std::string HighCWriter::recordTypeName(llvm::StringRef Name) const {
+  // A record the unit's headers name by a typedef alone has no tag there,
+  // whatever a C library prototype's model calls it: `struct glob_t *`
+  // declared another type than <glob.h>'s glob_t, and the unit's
+  // declaration of glob contradicted the header's.
+  for (const char *Keyword : {"struct ", "union "})
+    if (llvm::StringRef Tagged = Name;
+        Tagged.consume_front(Keyword) &&
+        llvm::is_contained(RecordDefinitions.HeaderTypedefs, Tagged))
+      return Tagged.str();
+  return Opts.RecordTypeName ? Opts.RecordTypeName(Name) : std::string();
+}
+
 void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   const auto TypeName = [this](llvm::StringRef Name) {
-    return Opts.RecordTypeName ? Opts.RecordTypeName(Name) : std::string();
+    return recordTypeName(Name);
   };
   CRecordNameSpelling Names(TypeName);
   c_memory::applyMIPSVectorAlignment(Opts, Opts.Image);
@@ -6482,7 +6514,7 @@ bool HighCWriter::writeFunctionsInParallel(const std::vector<HighFunc> &Funcs) {
     };
     CRecordTagSpelling Tags(TagKeyword);
     const auto TypeName = [this](llvm::StringRef Name) {
-      return Opts.RecordTypeName ? Opts.RecordTypeName(Name) : std::string();
+      return recordTypeName(Name);
     };
     CRecordNameSpelling Names(TypeName);
     for (size_t I = Claim(); I < Total; I = Claim()) {
@@ -6777,6 +6809,27 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
             FinallyBodies.insert(Scope.FilterOrFinallyVA);
   std::vector<CEmitterOptions::RefusedDefinition> Unmet;
   std::vector<bool> LeftOut(Funcs.size(), false);
+  // An ELF image's entry for an import in its procedure linkage table is the
+  // linker's, not the program's: every call of it is the import's, by the
+  // import's name, and the link of the rebuilt program makes its own. A
+  // whole program's unit leaves it out as it leaves out a PE veneer, with no
+  // note, where it wrote one function a stub, hundreds in a C++ program:
+  // each called a name nothing defined, so no such program linked again,
+  // and one whose import returns in two registers failed its conversion.
+  // It stays readable on its own.
+  if (Opts.WholeProgram && Funcs.size() > 1 && Opts.Image &&
+      Opts.Image->isELF()) {
+    for (size_t I = 0; I < Funcs.size(); ++I) {
+      const HighFunc &F = Funcs[I];
+      if (!isSynthesizedFuncName(F.Name) || Opts.userName(F.Entry) ||
+          Opts.Image->findExportAt(F.Entry) ||
+          !Opts.Image->statedFunctionNameAt(F.Entry).empty())
+        continue;
+      const Import *Imported = Opts.Image->findImportStubAt(F.Entry);
+      if (Imported && !Imported->Name.empty())
+        LeftOut[I] = true;
+    }
+  }
   const auto Check = [&](size_t I, const auto &Requirements) {
     try {
       Requirements(Funcs[I]);
@@ -6788,7 +6841,9 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
       LeftOut[I] = true;
     }
   };
-  for (size_t I = 0; I < Funcs.size(); ++I)
+  for (size_t I = 0; I < Funcs.size(); ++I) {
+    if (LeftOut[I])
+      continue;
     Check(I, [&](const HighFunc &Func) {
       if (!Func.ConversionFailure.empty())
         throw std::invalid_argument("HighIR conversion failed: " +
@@ -6807,6 +6862,7 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
           CheckRequirement(Clause.FilterValue);
       });
     });
+  }
   for (size_t I = 0; I < Funcs.size(); ++I)
     if (!LeftOut[I])
       Check(I, [&](const HighFunc &Func) {
