@@ -1850,6 +1850,9 @@ public:
   /// Whether the signature \p Func is emitted with is one C takes for a
   /// hosted program's main.
   bool takesMainSignature(const HighFunc &Func) const;
+  /// Whether \p Func is the main of the whole program the unit is: C allows
+  /// its declaration no function specifier, `_Noreturn` among them.
+  bool isProgramMain(const HighFunc &Func) const;
   /// Whether an indirect call's raw machine target takes the AArch64
   /// pointer authentication wrapper (__neverd_aarch64_raw_call).
   bool wrapsRawAArch64Calls() const {

@@ -8935,6 +8935,36 @@ TEST_F(SessionCAPITest, ADynamicELFProgramBuildsAgainFromItsWholeProgramC) {
                                       &Message),
             10)
       << Message << Unit;
+  // A main that never returns is still the program's main. C allows its
+  // declaration no function specifier, so the unit named it otherwise to
+  // keep `_Noreturn`, and the program it builds had no main.
+  const std::string Leaves = buildProgram(
+      "leaves", "#include <stdlib.h>\n"
+                "#include <string.h>\n"
+                "int main(int argc, char **argv) {\n"
+                "  exit(4 + (int)strlen(argc > 5 ? argv[5] : \"abc\"));\n"
+                "}\n");
+  ASSERT_FALSE(Leaves.empty());
+  ASSERT_EQ(neverd_session_load(Session, Leaves.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  const std::string LeavesUnit =
+      takeString(neverd_decompile_all(Session, Leaves.c_str(), 0, 0, 0));
+  ASSERT_FALSE(LeavesUnit.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_EQ(LeavesUnit.find("_Noreturn int32_t main"), std::string::npos)
+      << LeavesUnit;
+  const std::string LeavesSource = write("leaves-again.c", LeavesUnit);
+  const std::string LeavesAgain = (Directory / "leaves-again").string();
+  ASSERT_EQ(llvm::sys::ExecuteAndWait(NEVERD_RUNTIME_FIXTURE_COMPILER,
+                                      {NEVERD_RUNTIME_FIXTURE_COMPILER, "-O1",
+                                       "-fno-strict-aliasing", "-w",
+                                       LeavesSource, "-o", LeavesAgain},
+                                      std::nullopt, {}, 60, 0, &Message),
+            0)
+      << Message << LeavesUnit;
+  EXPECT_EQ(llvm::sys::ExecuteAndWait(LeavesAgain, {LeavesAgain}, std::nullopt,
+                                      {}, 60, 0, &Message),
+            7)
+      << Message << LeavesUnit;
 #else
   GTEST_SKIP() << "builds and runs an x86-64 Linux program";
 #endif

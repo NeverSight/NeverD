@@ -8007,7 +8007,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         Func.UsesNativeVariadicStack && Opts.TheArch == Arch::AArch64;
     if (NativeEntry || EntryStack)
       OS << c_stack::kRetainStackFrame;
-    if (Func.DoesNotReturn)
+    if (Func.DoesNotReturn && !isProgramMain(Func))
       OS << "_Noreturn ";
     OS << conventionPrefix(Func, DebugFn);
     CProjectionIdentifierAllocator ParameterIdentifiers;

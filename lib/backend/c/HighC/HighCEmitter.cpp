@@ -322,8 +322,11 @@ bool intrinsicCNameNeedsHeader(Intrinsic Id) {
 
 /// Whether C takes the signature \p Func is emitted with, its debug
 /// information's where it has any (\p Declared), for a hosted program's
-/// main: an int result and no parameter, or argc and argv, and maybe envp,
-/// with no function specifier (C11 5.1.2.2.1, 6.7.4).
+/// main: an int result and no parameter, or argc and argv, and maybe envp
+/// (C11 5.1.2.2.1). A main that never returns is still main: the unit
+/// declares it with no function specifier, which C allows none of there
+/// (6.7.4), where it stepped aside under another name and the program the
+/// unit builds had no main.
 bool hasMainSignature(const HighFunc &Func,
                       const std::optional<FunctionSym> &Declared) {
   auto Int = [](const TypeRef &Type) {
@@ -337,8 +340,6 @@ bool hasMainSignature(const HighFunc &Func,
            Type->Pointee->Pointee->Size == 1 &&
            Type->Pointee->Pointee->SourceName == "char";
   };
-  if (Func.DoesNotReturn)
-    return false;
   std::vector<TypeRef> Params;
   TypeRef Result = Func.ReturnType;
   if (Declared && Declared->ReturnType) {
@@ -369,6 +370,14 @@ bool HighCWriter::useMsvcSegmentedRead(const TypeRef &Ty) const {
           !exceptionEncodingIsOutsideWindows(
               CurrentFunc->ExceptionMetadata->Encoding)) ||
          (Opts.Image && Opts.Image->abiFormat() == BinaryFormat::COFF);
+}
+
+bool HighCWriter::isProgramMain(const HighFunc &Func) const {
+  if (!Opts.WholeProgram)
+    return false;
+  const auto Identifier = FunctionIdentifiers.find(&Func);
+  return Identifier != FunctionIdentifiers.end() &&
+         Identifier->second == "main";
 }
 
 bool HighCWriter::takesMainSignature(const HighFunc &Func) const {
@@ -2829,7 +2838,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       continue;
     WriteDefinitionAttributes(*Function);
     OS << conventionPrefix(*Function, debugFunction(*Function));
-    if (Function->DoesNotReturn)
+    if (Function->DoesNotReturn && !isProgramMain(*Function))
       OS << "_Noreturn ";
     std::string Declarator = Name + "(";
     const size_t ParamCount = emittedParamCount(*Function);
