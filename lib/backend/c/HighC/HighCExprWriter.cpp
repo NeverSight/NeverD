@@ -95,6 +95,7 @@
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -10221,13 +10222,13 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (E.ConstProvenance == ConstantAddressProvenance::Scalar ||
         E.ConstProvenance == ConstantAddressProvenance::AddressFragment)
       return constStr(E.ConstVal, E.Type);
-    // An indexed section can start at zero (e.g. Linux per-CPU data).
-    // Another function collecting that backing must not turn a null
-    // argument or arithmetic zero into its address. An explicit address
-    // or relocation owner still follows the normal object rules below.
-    if (!E.ConstVal &&
-        E.ConstProvenance == ConstantAddressProvenance::Unknown &&
-        E.AddressOwnerVA == InvalidVA)
+    // Another function can materialize a shared backing at zero. Neither
+    // null nor a number that coincides with a per-CPU offset names that
+    // backing. Keep explicit addresses and relocation owners distinct.
+    if (E.ConstProvenance == ConstantAddressProvenance::Unknown &&
+        E.AddressOwnerVA == InvalidVA &&
+        (!E.ConstVal ||
+         (Opts.Image && isLinkedPerCpuOffset(*Opts.Image, E.ConstVal))))
       return constStr(E.ConstVal, E.Type);
     // A narrow integer occurrence is not a complete machine pointer. Its
     // bits may coincide with an image string, including after a register

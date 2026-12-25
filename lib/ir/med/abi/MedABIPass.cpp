@@ -4038,11 +4038,10 @@ void recoverCallAbi(
       // not give it the frame local stored beside the last push.
       const bool OpenKernelTail = KernelRegparm && !CI.IsIndirect &&
                                   (HeaderVariadic || OpenVariadicArity);
-      auto CallRelativeStackOffset =
-          [&](const MedVar &Address) -> std::optional<int64_t> {
-        if (OpenKernelTail &&
-            addressedBelowItsStackPointer(Func, TRI, Address, &DefSites))
-          return std::nullopt;
+      auto IsFrameLocal = [&](const MedVar &Address) {
+        return addressedBelowItsStackPointer(Func, TRI, Address, &DefSites);
+      };
+      auto CallRelativeStackOffset = [&](const MedVar &Address) {
         if (HaveCallSpDelta)
           if (auto Delta = StackDeltas.query(Address))
             return safety::detail::checkedStackOffset(*Delta, CallSpDelta,
@@ -4121,6 +4120,8 @@ void recoverCallAbi(
                          MaxArgs,
                          CallRelativeStackOffset,
                          &BlockIds};
+      if (OpenKernelTail)
+        Ctx.IsFrameLocal = IsFrameLocal;
 
       // A variadic routine of the image keeps its arity open for the
       // overflow its callers pass (callRecoveryTotalArity), which says
@@ -4171,6 +4172,7 @@ void recoverCallAbi(
           if (auto Rel = CallRelativeStackOffset(Prev.Inputs[0]);
               Rel && *Rel >= 0) {
             if (*Rel < CallLayout.CallStackBase ||
+                (OpenKernelTail && IsFrameLocal(Prev.Inputs[0])) ||
                 UndefinedScratchSlot(Prev.Inputs[1]))
               continue;
             HasStackArg = true;
@@ -5024,7 +5026,8 @@ void recoverCallAbi(
 
         const auto &AddrVar = Prev.Inputs[0];
         const auto RelativeOffset = CallRelativeStackOffset(AddrVar);
-        if (!RelativeOffset || *RelativeOffset < 0)
+        if (!RelativeOffset || *RelativeOffset < 0 ||
+            (OpenKernelTail && IsFrameLocal(AddrVar)))
           continue;
         const int64_t StackOff = *RelativeOffset;
 

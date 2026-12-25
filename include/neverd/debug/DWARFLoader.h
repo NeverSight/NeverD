@@ -131,6 +131,11 @@ public:
   embeddedVoidDefinitions(const BinaryImage &Image,
                           std::span<const va_t> Entries);
 
+  /// Matching definitions returning an integer of the specified byte width.
+  static std::vector<va_t>
+  embeddedIntegerDefinitions(const BinaryImage &Image,
+                             std::span<const va_t> Entries, uint16_t Bytes);
+
   /// As above, but require an explicit C (void) parameter list. This
   /// does not classify a hidden result pointer or any other ABI carrier.
   static std::vector<va_t>

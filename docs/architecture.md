@@ -19790,6 +19790,26 @@ store only through the very stack pointer value its load reads. A word
 pushed before that value keeps its load: the kernel call binders match
 that load after ABI recovery and bind the stored word.
 
+Keep stack location and argument eligibility separate. A known local
+write kills only the slots it overlaps; it does not supply a variadic
+argument. The return PC below the argument area leaves all prior pushes
+intact. The LLVM C writer can rebase a merged format when the only other
+use is a dead frame store or the same cdecl argument store. For a live
+copy, require the exact descending prefix in the same block, not just a
+matching constant elsewhere in the frame. A co-selected i386 logger may
+use a word for its format parameter. In that case require a linked
+variadic definition and the exact format index, with or without a
+pointer-to-word round trip. This does not license changing a numeric
+argument or an address passed to `%p`.
+
+The i386 verifier can pass the first anonymous word's address directly
+to a register-based list consumer. In contrast, `logfc` can initialize
+`{fmt, &ap}` before assigning `ap`. Require distinct local slots, the
+named format, a pointer to the actual list home, and the pair forwarded
+to a recognized logger. Start the native list at the original assignment
+and end it on each normal return. The local synthetic frame is not the
+caller's argument list.
+
 A bit scan's zero-source path can retain its old destination. LowIR
 removes this read before computing call summaries only if every incoming
 edge establishes a nonzero source. A loop can test the original count
@@ -19918,6 +19938,12 @@ Such a definition outranks a libc name match, including when the last
 transfer is a tail jump. Explicit prototypes retain priority.
 A void exit does not observe a dead EAX merge. Calls that feed the merge
 still execute.
+
+For a linked i386 kernel, a matching C definition of an eight-byte integer
+result can supply the caller demand missing from an isolated selection.
+It cannot supply the value of EDX. The same all-exit proof as for a
+register-pair helper must still succeed, including on shared returns.
+An eight-byte aggregate or float does not establish an integer pair.
 
 On i386, a byte write can preserve bits that a later word shift and OR
 carry only as scratch. Check byte demand before counting regparm inputs,
@@ -20722,8 +20748,20 @@ In `__inet_hash_connect`, both the port offset and the following callback
 are stacked. In `iommu_dma_alloc_iova`, domain and size occupy EAX and
 EDX. Both halves of the u64 DMA limit and the trailing device pointer
 are stacked; the configured width of `dma_addr_t` governs only the result.
+The return width is independent of the register prefix. For example,
+`passthru_features_check` ignores its two pointer inputs and returns the
+stacked pair. Even when selected alone, the two inputs still occupy EAX
+and EDX. When projecting the stack words as C scalars, keep ECX unused.
 Check the recompiled caller against the original ABI without a
 register-to-stack adapter.
+
+The i386 BPF event wrappers receive five u64 inputs. Only the first
+fits in EDX:EAX. The call to `bpf_event_output` instead takes a map
+and the two flag words in EAX, EDX and ECX, followed by seven stack
+words. Bind the copy callback to its own final stack slot, tracing
+the load back through the actual push sequence. Equal bits in a size
+field are not a relocation. Both the forwarded result and the local
+negative errors must retain the entire EDX:EAX pair.
 
 A bit scan in an x86 loop can reload a previously tested word from
 a private stack slot. Remove the old destination from the zero-source
@@ -20902,7 +20940,10 @@ every path. The mask proves a bound, not a constant target.
 
 For a Linux logger that permits a missing format, an explicit null
 consumes no variadic arguments and remains null in C. A per-CPU template
-can occupy address zero without supplying a format string.
+can occupy address zero without supplying a format string. In a combined
+unit, collecting an object at a nonzero offset within that zero-based
+template does not turn an unowned integer on a return edge into the
+address of the object. An explicit address still names the object.
 When the definition is selected too, object-name wrappers still access
 their first argument as a context. A variadic wrapper can dispatch a
 fixed-prototype callback through a named parameter, as when forwarding
