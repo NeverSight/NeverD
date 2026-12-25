@@ -446,8 +446,8 @@ struct DWARFDebugContext::Impl {
                                                 va_t Entry) const;
   static DeclaredTypeResolution resolveDeclaredType(llvm::DWARFDie Die);
   llvm::DWARFDie declaredTypeDie(llvm::DWARFDie Die) const;
-  AuthenticatedReturnValueState classifyReturnValue(llvm::DWARFDie Die,
-                                                    int Depth = 0) const;
+  static AuthenticatedReturnValueState classifyReturnValue(llvm::DWARFDie Die,
+                                                           int Depth = 0);
   /// What the DWARF of the Go function \p Die, entered at \p Entry, says it
   /// returns, where Go's DWARF differs from C's: the type, null where the
   /// DWARF does not say, and how it comes back.  None for a function of
@@ -2133,6 +2133,18 @@ DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
   });
 }
 
+std::vector<va_t> DWARFDebugContext::embeddedIntegerDefinitions(
+    const BinaryImage &Image, std::span<const va_t> Entries, uint16_t Bytes) {
+  return embeddedCDefinitions(Image, Entries, [Bytes](llvm::DWARFDie Die) {
+    const auto Type = Impl::resolveDeclaredType(Die);
+    if (Type.TheStatus != Impl::DeclaredTypeResolution::Status::Found)
+      return false;
+    const auto Result = Impl::classifyReturnValue(Type.TypeDie);
+    return Result.Kind == AuthenticatedReturnKind::Integer &&
+           Result.Size == Bytes;
+  });
+}
+
 std::vector<va_t> DWARFDebugContext::embeddedParameterlessDefinitions(
     const BinaryImage &Image, std::span<const va_t> Entries) {
   return embeddedCDefinitions(Image, Entries, [](llvm::DWARFDie Die) {
@@ -2166,8 +2178,7 @@ DWARFDebugContext::Impl::declaredTypeDie(llvm::DWARFDie Die) const {
 }
 
 AuthenticatedReturnValueState
-DWARFDebugContext::Impl::classifyReturnValue(llvm::DWARFDie Die,
-                                             int Depth) const {
+DWARFDebugContext::Impl::classifyReturnValue(llvm::DWARFDie Die, int Depth) {
   using Kind = AuthenticatedReturnKind;
   if (!Die.isValid() ||
       Depth >

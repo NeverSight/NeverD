@@ -9192,6 +9192,24 @@ on each incoming edge, not only the number of emitted arguments. Recompile
 the i386 caller with regparm(3) and inspect the stack at the callback: the
 ellipsis moves even its two named parameters off the register bank.
 
+For a split i386 logger push, vary both format pointers, include a
+disjoint frame spill between the shared pushes and check the format
+bytes at the relocated callback. Check an adjacent local is not passed.
+For a fixed grant-table call check EAX, the domain in DX, ECX and the
+stack word independently. For a 64-bit result compare EDX:EAX against
+the binary, using the same machine body with word, double-word and
+malformed return descriptions as controls. A matching low word alone
+is not a passing execution. For i386 BPF events, cover null input, invalid
+flags, lengths on both sides of the bound, and a successful transfer
+with nonzero upper halves. Check all ten words at the output helper,
+including the relocated copy callback (or its explicit null).
+
+Test the same variadic call with the logger selected and unselected.
+Inspect the actual format bytes after relinking and two distinct words
+from the native list. For `%pV`, follow both the pair and the pointer to
+the list home. Negative cases include an address one word too far, a
+pointer to a different local, and an unrelated sink.
+
 In a specialized Xen machine-log reader, compare the
 guest handle passed to the fetch operation even when the compiler has
 eliminated the converter's original pointer argument.

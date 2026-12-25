@@ -167,6 +167,8 @@ struct AbiCallContext {
   llvm::function_ref<std::optional<int64_t>(const MedVar &)> CallStackOffset;
   /// Func's blocks by id, when the caller keeps them; null builds them.
   const MedBlockIdIndex *Blocks = nullptr;
+  /// A known frame store can kill a slot without supplying an argument.
+  llvm::function_ref<bool(const MedVar &)> IsFrameLocal = nullptr;
 };
 
 /// The common call SP where one path stores a doubleword and others

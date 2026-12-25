@@ -469,10 +469,19 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         break;
       }
       const int64_t StoreEnd = *Offset + Op.Inputs[1].Size;
+      // CALL's return PC below the arguments and spills above them do
+      // not hide earlier pushes. A local still kills each byte it covers.
+      if (StoreEnd <= Base || *Offset >= Limit)
+        continue;
+      const bool FrameLocal = C.IsFrameLocal && C.IsFrameLocal(Op.Inputs[0]);
       for (int64_t Slot = Base; Slot < Limit; Slot += Word) {
         if (*Offset >= Slot + Word || StoreEnd <= Slot ||
             !Overwritten.insert(Slot).second)
           continue;
+        if (FrameLocal) {
+          markIncomplete();
+          continue;
+        }
         // An aligned scalar keeps its actual width (a Win64 int store is
         // four bytes in an eight-byte slot). Never complete its upper bytes
         // from another store or reinterpret an interior byte as a new slot.
