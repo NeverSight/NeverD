@@ -303,6 +303,31 @@ class JUnitParsingTests(unittest.TestCase):
             with self.subTest(labels=labels), self.assertRaises(ResultError):
                 parse_junit(root)
 
+    def test_label_properties_are_direct_children_and_unique(self):
+        root = junit((record("a", "suite"),))
+        case = root[0]
+        props = case.find("properties")
+        ET.SubElement(props, "property", name="unrelated", value="ignored")
+        group = ET.SubElement(props, "group")
+        ET.SubElement(group, "property", name="cmake_labels", value="nested")
+        self.assertEqual(parse_junit(root)[0].test.labels, frozenset({"suite"}))
+        duplicate = ET.SubElement(props, "property", name="cmake_labels", value="other")
+        with self.assertRaisesRegex(ResultError, "malformed or duplicate cmake_labels"):
+            parse_junit(root)
+        props.remove(duplicate)
+        ET.SubElement(case, "properties")
+        with self.assertRaisesRegex(ResultError, "multiple properties"):
+            parse_junit(root)
+
+    def test_missing_or_unrelated_properties_have_no_labels(self):
+        root = junit((record("a"),))
+        case = root[0]
+        props = case.find("properties")
+        ET.SubElement(props, "property", name="unrelated", value="ignored")
+        self.assertEqual(parse_junit(root)[0].test.labels, frozenset())
+        case.remove(props)
+        self.assertEqual(parse_junit(root)[0].test.labels, frozenset())
+
     def test_non_ctest_skip_reason_is_not_treated_as_optional_skip(self):
         test = record("a", "optional")
         for reason in (
