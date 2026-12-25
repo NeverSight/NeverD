@@ -7,6 +7,7 @@ add_library(NeverDUpdate STATIC
   PortableApply.cpp
   ReleaseVersion.cpp
   Sha256.cpp
+  UpdateCheck.cpp
   UpdateManifest.cpp
 )
 target_include_directories(NeverDUpdate PUBLIC

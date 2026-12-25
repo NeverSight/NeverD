@@ -2103,6 +2103,38 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>利用可能: %1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>インストールコマンドをコピー</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>現在のバージョン: %1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>ダウンロード</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>あとで</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>このバージョンをスキップ</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>ソフトウェアアップデート</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>更新があります</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>履歴で前の会話に戻る</translation>
     </message>
@@ -5922,6 +5954,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>更新を確認…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>起動時に更新を確認</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>確認のみです。NeverD はバックグラウンドで更新をダウンロードしません。</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>現在のバージョン: %1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>ナイトリー</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>安定版</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>更新チャネル</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>更新</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>システムプロンプト</translation>
     </message>
@@ -7427,6 +7491,59 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>一部のリクエストには使用量データがありません。</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>新しい NeverD があります。</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>更新を確認しています…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>ダウンロードしたパッケージ: %1
+インストール: %2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>更新をダウンロードしています…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>リリースページを開きました。</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>検証済みパッケージをインストーラで開きました。</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>ダウンロードに失敗しました: %1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>ダウンロードしたファイルが SHA256SUMS と一致しません。</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>パッケージの署名を検証できませんでした。</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>更新をインストールできます。</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>このビルドには有効なリリース識別子がありません。</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>最新の状態です。</translation>
     </message>
 </context>
 </TS>

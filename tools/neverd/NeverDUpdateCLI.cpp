@@ -1,0 +1,395 @@
+//===- NeverDUpdateCLI.cpp - Check and apply NeverD updates from the CLI --===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "NeverDCLI.h"
+#include "NeverDSymbolDownload.h"
+
+#include "neverd/ReleaseIdentity.h"
+#include "neverd/support/Checksum.h"
+#include "neverd/support/FilePath.h"
+#include "neverd/update/Update.h"
+
+#include "llvm/Support/WithColor.h"
+#include "llvm/Support/raw_ostream.h"
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <io.h>
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace neverd::cli {
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr long long UpdateArchiveMaxBytes = 8LL * 1024 * 1024 * 1024;
+constexpr long UpdateArchiveTimeoutSeconds = 4 * 60 * 60;
+constexpr long long UpdateMetadataMaxBytes = 32LL * 1024 * 1024;
+constexpr long UpdateMetadataTimeoutSeconds = 60;
+
+std::string readFile(const fs::path &Path) {
+  std::ifstream In(Path, std::ios::binary);
+  if (!In)
+    return {};
+  return std::string(std::istreambuf_iterator<char>(In),
+                     std::istreambuf_iterator<char>());
+}
+
+std::string runCapture(const std::vector<std::string> &Command) {
+  if (Command.empty())
+    return {};
+  std::string Line;
+  for (const auto &Part : Command) {
+    if (!Line.empty())
+      Line.push_back(' ');
+    Line += '\'';
+    for (char Char : Part) {
+      if (Char == '\'')
+        Line += "'\\''";
+      else
+        Line.push_back(Char);
+    }
+    Line += '\'';
+  }
+#ifdef _WIN32
+  FILE *Pipe = _popen(Line.c_str(), "r");
+#else
+  FILE *Pipe = popen(Line.c_str(), "r");
+#endif
+  if (!Pipe)
+    return {};
+  std::string Output;
+  std::array<char, 512> Buffer{};
+  while (fgets(Buffer.data(), static_cast<int>(Buffer.size()), Pipe))
+    Output += Buffer.data();
+#ifdef _WIN32
+  _pclose(Pipe);
+#else
+  pclose(Pipe);
+#endif
+  return Output;
+}
+
+int runWait(const std::vector<std::string> &Command) {
+  if (Command.empty())
+    return 1;
+#ifdef _WIN32
+  std::string Line;
+  for (const auto &Part : Command) {
+    if (!Line.empty())
+      Line.push_back(' ');
+    Line += '"';
+    Line += Part;
+    Line += '"';
+  }
+  return std::system(Line.c_str());
+#else
+  std::string Line;
+  for (const auto &Part : Command) {
+    if (!Line.empty())
+      Line.push_back(' ');
+    Line += '\'';
+    for (char Char : Part) {
+      if (Char == '\'')
+        Line += "'\\''";
+      else
+        Line.push_back(Char);
+    }
+    Line += '\'';
+  }
+  return std::system(Line.c_str());
+#endif
+}
+
+bool headless() {
+  if (const char *Flag = std::getenv("NEVERD_UPDATE_HEADLESS");
+      Flag && *Flag && Flag[0] != '0')
+    return true;
+#ifdef _WIN32
+  return !_isatty(_fileno(stdout));
+#else
+  return !isatty(STDOUT_FILENO);
+#endif
+}
+
+bool fetchText(std::string_view Url, std::string &Body, std::string *Error) {
+  const auto Cache = update::defaultUpdateCacheDirectory();
+  if (Cache.empty()) {
+    if (Error)
+      *Error = "cannot resolve the user update directory";
+    return false;
+  }
+  std::error_code EC;
+  fs::create_directories(pathFromUTF8(Cache), EC);
+  const auto File = pathFromUTF8(Cache) / "update-metadata.json";
+  const std::vector<std::string> Headers = {
+      "Accept: application/vnd.github+json"};
+  const auto Result =
+      fetchURL(std::string(Url), File, {}, UpdateMetadataMaxBytes,
+               UpdateMetadataTimeoutSeconds, "NeverD-Update", Headers);
+  if (Result.Status != 200) {
+    if (Error)
+      *Error = Result.Error.empty() ? "HTTP " + std::to_string(Result.Status)
+                                    : Result.Error;
+    return false;
+  }
+  Body = readFile(File);
+  return !Body.empty();
+}
+
+void printCheck(const update::UpdateCheck &Check) {
+  llvm::outs() << "Release ID: " << Check.Installed.ReleaseId << "\n"
+               << "Install mode: " << update::installModeName(Check.Mode)
+               << "\n"
+               << "Channel: " << update::channelName(Check.Selected) << "\n";
+  if (Check.Newer && Check.Available) {
+    llvm::outs() << "Update available: yes\n"
+                 << "Available: " << Check.Available->Version.ReleaseId << "\n";
+  } else {
+    llvm::outs() << "Update available: no\n";
+  }
+}
+
+bool downloadAndVerify(const update::UpdateRelease &Release,
+                       update::InstallMode Mode, std::string &PackagePath,
+                       std::string *Error) {
+  const auto *Asset = update::assetForMode(Release, Mode);
+  if (!Asset) {
+    if (Error)
+      *Error = "no matching archive for this install";
+    return false;
+  }
+  const auto Cache = update::defaultUpdateCacheDirectory();
+  if (Cache.empty()) {
+    if (Error)
+      *Error = "cannot resolve the user update directory";
+    return false;
+  }
+  std::error_code EC;
+  fs::create_directories(pathFromUTF8(Cache), EC);
+  const auto Destination = pathFromUTF8(Cache) / Asset->Name;
+  llvm::errs() << "Downloading " << Asset->Url << "\n";
+  const auto Result =
+      fetchURL(Asset->Url, Destination, {}, UpdateArchiveMaxBytes,
+               UpdateArchiveTimeoutSeconds, "NeverD-Update");
+  if (Result.Status != 200) {
+    if (Error)
+      *Error = Result.Error.empty()
+                   ? "download failed: HTTP " + std::to_string(Result.Status)
+                   : Result.Error;
+    return false;
+  }
+
+  std::string Sums;
+  if (!support::isSha256Hex(Asset->Sha256)) {
+    const auto *SumsAsset = update::sumsAsset(Release);
+    if (!SumsAsset) {
+      if (Error)
+        *Error = "SHA256SUMS is missing";
+      return false;
+    }
+    const auto SumsFile = pathFromUTF8(Cache) / "SHA256SUMS";
+    const auto SumsResult =
+        fetchURL(SumsAsset->Url, SumsFile, {}, UpdateMetadataMaxBytes,
+                 UpdateMetadataTimeoutSeconds, "NeverD-Update");
+    if (SumsResult.Status != 200) {
+      if (Error)
+        *Error = "could not download SHA256SUMS";
+      return false;
+    }
+    Sums = readFile(SumsFile);
+  }
+  const auto Expected = update::expectedAssetDigest(*Asset, Sums);
+  const auto Actual = update::sha256File(pathToUTF8(Destination));
+  if (!Expected || !Actual ||
+      support::lowerSha256Hex(*Actual) != support::lowerSha256Hex(*Expected)) {
+    fs::remove(Destination, EC);
+    if (Error)
+      *Error = "the downloaded file does not match SHA256SUMS";
+    return false;
+  }
+  PackagePath = pathToUTF8(Destination);
+  return true;
+}
+
+#ifdef __APPLE__
+bool verifyMacPackage(const std::string &PackagePath, std::string *Error) {
+  const auto Signature =
+      runCapture({"pkgutil", "--check-signature", PackagePath});
+  if (!update::macPackageSignatureAccepted(Signature)) {
+    if (Error)
+      *Error = "the package signature could not be verified";
+    return false;
+  }
+  if (runWait({"xcrun", "stapler", "validate", PackagePath}) != 0) {
+    if (Error)
+      *Error = "stapler validate failed";
+    return false;
+  }
+  return true;
+}
+#endif
+
+int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
+                    const update::UpdateRelease &Release) {
+  if (Mode == update::InstallMode::MacOSSignedPkg) {
+#ifdef __APPLE__
+    std::string Error;
+    if (!verifyMacPackage(PackagePath, &Error)) {
+      llvm::WithColor::error() << Error << "\n";
+      return 1;
+    }
+    llvm::outs() << "Verified package: " << PackagePath << "\n";
+    if (headless()) {
+      llvm::outs() << "Open this package with Installer to finish:\n  "
+                   << PackagePath << "\n";
+      return 0;
+    }
+    if (runWait({"open", "-a", "Installer", PackagePath}) != 0) {
+      llvm::outs() << "Open this package with Installer to finish:\n  "
+                   << PackagePath << "\n";
+    }
+    return 0;
+#else
+    llvm::outs() << "Verified package: " << PackagePath << "\n";
+    return 0;
+#endif
+  }
+
+  if (update::installModeIsPortable(Mode)) {
+    update::PortableApplyRequest Request;
+    Request.Mode = Mode;
+    Request.ArchivePath = PackagePath;
+    Request.ArchiveSha256 =
+        update::sha256File(PackagePath).value_or(std::string());
+    Request.InstallRoot =
+        update::portableInstallRoot(update::currentExecutablePath());
+    Request.HelperDirectory = update::defaultUpdateCacheDirectory();
+    Request.Relaunch = false;
+    Request.GuiPid =
+#ifdef _WIN32
+        static_cast<std::int64_t>(_getpid());
+#else
+        static_cast<std::int64_t>(getpid());
+#endif
+    std::string Error;
+    if (Request.InstallRoot.empty() ||
+        !update::portableApplyRequestIsSafe(Request, &Error)) {
+      llvm::outs() << "Verified archive: " << PackagePath << "\n";
+      if (!Release.HtmlUrl.empty())
+        llvm::outs() << "Release page: " << Release.HtmlUrl << "\n";
+      if (!Error.empty())
+        llvm::outs() << Error << "\n";
+      return 0;
+    }
+    const auto Helper = update::writePortableApplyHelper(Request, &Error);
+    if (!Helper) {
+      llvm::WithColor::error() << Error << "\n";
+      return 1;
+    }
+    const auto Plan = update::planPortableApply(Request, &Error);
+    if (!Plan) {
+      llvm::WithColor::error() << Error << "\n";
+      return 1;
+    }
+    llvm::outs() << "Verified archive: " << PackagePath << "\n"
+                 << "Applying the portable update after this process exits.\n";
+#ifdef _WIN32
+    std::string Launch = "start \"\" ";
+    for (const auto &Part : Plan->LaunchCommand) {
+      Launch += '"';
+      Launch += Part;
+      Launch += "\" ";
+    }
+    std::system(Launch.c_str());
+#else
+    if (fork() == 0) {
+      std::vector<char *> Argv;
+      std::vector<std::string> Storage = Plan->LaunchCommand;
+      for (auto &Part : Storage)
+        Argv.push_back(Part.data());
+      Argv.push_back(nullptr);
+      execv(Argv[0], Argv.data());
+      _exit(127);
+    }
+#endif
+    return 0;
+  }
+
+  if (update::installModeIsSystemPackage(Mode)) {
+    llvm::outs() << "Downloaded package: " << PackagePath << "\n"
+                 << "Install with: "
+                 << update::systemPackageInstallCommand(Mode, PackagePath)
+                 << "\n";
+    return 0;
+  }
+
+  const auto Url = Release.HtmlUrl.empty()
+                       ? "https://github.com/NeverSight/NeverD/releases"
+                       : Release.HtmlUrl;
+  llvm::outs() << "Release page: " << Url << "\n";
+  return 0;
+}
+
+} // namespace
+
+int runUpdate(bool CheckOnly) {
+  if (!UpdateChannel.empty() && UpdateChannel != "stable" &&
+      UpdateChannel != "nightly") {
+    llvm::WithColor::error() << "--channel must be stable or nightly\n";
+    return 1;
+  }
+  const auto Channel = update::selectedChannel(UpdateChannel);
+  const auto Mode = update::detectInstallMode();
+  std::string Error;
+  const auto Check = update::checkForUpdate(Channel, Mode, fetchText, &Error);
+  if (!Check) {
+    llvm::WithColor::error()
+        << (Error.empty() ? "update check failed" : Error) << "\n";
+    return 1;
+  }
+  printCheck(*Check);
+  if (CheckOnly || !Check->Newer || !Check->Available)
+    return 0;
+
+  if (!update::installModeCanDownload(Mode)) {
+    const auto Url = Check->Available->HtmlUrl.empty()
+                         ? "https://github.com/NeverSight/NeverD/releases"
+                         : Check->Available->HtmlUrl;
+    llvm::outs() << "Release page: " << Url << "\n";
+    return 0;
+  }
+
+  std::string PackagePath;
+  if (!downloadAndVerify(*Check->Available, Mode, PackagePath, &Error)) {
+    if (Error == "no matching archive for this install") {
+      const auto Url = Check->Available->HtmlUrl.empty()
+                           ? "https://github.com/NeverSight/NeverD/releases"
+                           : Check->Available->HtmlUrl;
+      llvm::outs() << "Release page: " << Url << "\n";
+      return 0;
+    }
+    llvm::WithColor::error() << Error << "\n";
+    return 1;
+  }
+  llvm::outs() << "Verified download: " << PackagePath << "\n";
+  (void)UpdateYes;
+  (void)UpdateApply;
+  return applyDownloaded(Mode, PackagePath, *Check->Available);
+}
+
+} // namespace neverd::cli

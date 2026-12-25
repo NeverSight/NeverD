@@ -11,6 +11,7 @@
 
 #include "Config.h"
 #include "DesktopFonts.h"
+#include "app/HarnessUpdate.h"
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
 #include "app/ProjectGit.h"
@@ -211,6 +212,7 @@ int main(int argc, char **argv) {
   LogPath = QDir(directory).filePath("harness.log");
   qInstallMessageHandler(logMessage);
   neverd::harness::WorkspaceClient controller(directory);
+  neverd::harness::HarnessUpdate updater;
   controller.initialize(parser.value("project"), startupError,
                         /*automaticTitles=*/true);
 
@@ -234,6 +236,7 @@ int main(int argc, char **argv) {
   QQmlApplicationEngine engine;
   engine.setNetworkAccessManagerFactory(&offline);
   engine.rootContext()->setContextProperty("controller", &controller);
+  engine.rootContext()->setContextProperty("updater", &updater);
   engine.rootContext()->setContextProperty("windowFrame", &frame);
   engine.rootContext()->setContextProperty("appearance", &appearance);
   engine.rootContext()->setContextProperty("startupError", startupError);
@@ -283,6 +286,7 @@ int main(int argc, char **argv) {
                      controller.setLanguage(appearance.language());
                    });
   window->show();
+  updater.maybeCheckAtStartup();
   openSettingsFrom(*window, action);
 
   if (parser.isSet("capture")) {

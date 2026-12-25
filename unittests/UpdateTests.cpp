@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "neverd/ReleaseIdentity.h"
 #include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
@@ -12,13 +13,18 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iterator>
+#include <map>
+#include <string>
 
 using neverd::update::applyPortableArchive;
 using neverd::update::assetForMode;
 using neverd::update::Channel;
+using neverd::update::checkForUpdate;
 using neverd::update::compareRelease;
 using neverd::update::defaultChannel;
 using neverd::update::detectInstallMode;
+using neverd::update::expectedAssetDigest;
+using neverd::update::fetchAvailableRelease;
 using neverd::update::InstallMode;
 using neverd::update::installModeCanApply;
 using neverd::update::installModeCanDownload;
@@ -26,16 +32,23 @@ using neverd::update::installModeIsSystemPackage;
 using neverd::update::InstallProbe;
 using neverd::update::isNewerRelease;
 using neverd::update::macPackageSignatureAccepted;
+using neverd::update::macTeamId;
+using neverd::update::manifestUrl;
 using neverd::update::parseGitHubReleases;
 using neverd::update::parseManifest;
 using neverd::update::parseReleaseId;
 using neverd::update::PortableApplyRequest;
 using neverd::update::portableApplyRequestIsSafe;
+using neverd::update::portableInstallRoot;
+using neverd::update::releasesApiUrl;
+using neverd::update::selectedChannel;
 using neverd::update::sha256File;
 using neverd::update::sha256FromSums;
 using neverd::update::sha256Hex;
+using neverd::update::sumsAsset;
 using neverd::update::swapPortableDirectories;
 using neverd::update::systemPackageInstallCommand;
+using neverd::update::UpdateAsset;
 using neverd::update::updatePathIsSafe;
 using neverd::update::UpdateRelease;
 using neverd::update::writePortableApplyHelper;
@@ -182,12 +195,26 @@ TEST(UpdateInstallMode, DetectsPackageAndPortableLayouts) {
 #endif
 }
 
-TEST(UpdateMacPackage, AcceptsPinnedDeveloperIdInstaller) {
+TEST(UpdateMacPackage, PinsConfiguredTeamIdAndSkipsWhenUnset) {
+  constexpr std::string_view Placeholder = "TEAMID1234";
   EXPECT_TRUE(macPackageSignatureAccepted(
-      "Developer ID Installer: NeverSight (S2Y55Z888N)"));
+      "Developer ID Installer: NeverSight (TEAMID1234)", Placeholder));
   EXPECT_FALSE(macPackageSignatureAccepted(
-      "Developer ID Installer: Other (TEAMIDTEAM)"));
-  EXPECT_FALSE(macPackageSignatureAccepted("Apple Development"));
+      "Developer ID Installer: Other (TEAMIDTEAM)", Placeholder));
+  EXPECT_FALSE(macPackageSignatureAccepted("Apple Development", Placeholder));
+
+  EXPECT_TRUE(macPackageSignatureAccepted(
+      "Developer ID Installer: Other (TEAMIDTEAM)", {}));
+  EXPECT_FALSE(macPackageSignatureAccepted("Apple Development", {}));
+  EXPECT_EQ(macTeamId(), neverd::MacTeamId);
+  if (macTeamId().empty()) {
+    EXPECT_TRUE(macPackageSignatureAccepted(
+        "Developer ID Installer: Other (TEAMIDTEAM)"));
+  } else {
+    EXPECT_TRUE(macPackageSignatureAccepted(
+        std::string("Developer ID Installer: NeverSight (") +
+        std::string(macTeamId()) + ")"));
+  }
 }
 
 TEST(UpdateSums, MatchesDebianNightlyTildeAndDotSpellings) {
@@ -385,3 +412,100 @@ TEST(UpdatePortableApply, ExtractsTarAndReplacesThePortableRoot) {
   EXPECT_EQ(Text, "new-gui");
 }
 #endif
+
+TEST(UpdatePortableApply, HelperCanSkipRelaunchForCliUpdates) {
+  const auto Root = makeTempDir("cli-helper");
+  PortableApplyRequest Request;
+#ifdef __APPLE__
+  Request.Mode = InstallMode::MacOSPortableTar;
+  Request.ArchivePath = (Root / "update.tar.xz").string();
+  Request.InstallRoot = (Root / "install").string();
+#elif defined(_WIN32)
+  Request.Mode = InstallMode::WindowsPortableZip;
+  Request.ArchivePath = (Root / "update.zip").string();
+  Request.InstallRoot = (Root / "install").string();
+#else
+  Request.Mode = InstallMode::LinuxPortableTar;
+  Request.ArchivePath = (Root / "update.tar.xz").string();
+  Request.InstallRoot = (Root / "install").string();
+#endif
+  Request.ArchiveSha256 =
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  Request.HelperDirectory = (Root / "cache").string();
+  Request.GuiPid = 99;
+  Request.Relaunch = false;
+  std::filesystem::create_directories(Request.InstallRoot);
+  std::string Error;
+  ASSERT_TRUE(portableApplyRequestIsSafe(Request, &Error)) << Error;
+  const auto Helper = writePortableApplyHelper(Request, &Error);
+  ASSERT_TRUE(Helper) << Error;
+  std::ifstream In(*Helper);
+  std::string Script((std::istreambuf_iterator<char>(In)),
+                     std::istreambuf_iterator<char>());
+#ifdef _WIN32
+  EXPECT_NE(Script.find("IsNullOrWhiteSpace($Relaunch)"), std::string::npos);
+#else
+  EXPECT_NE(Script.find("if [ -n \"$RELAUNCH\" ]"), std::string::npos);
+#endif
+}
+
+TEST(UpdatePortableRoot, FindsTheTreeFromCliAndHarnessBinaries) {
+#ifdef _WIN32
+  EXPECT_EQ(portableInstallRoot("C:\\NeverD\\bin\\neverd.exe"), "C:\\NeverD");
+#else
+  EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd"), "/tmp/NeverD");
+  EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd-harness-gui"),
+            "/tmp/NeverD");
+#endif
+}
+
+TEST(UpdateCheck, FetchesManifestThenFallsBackToReleases) {
+  std::map<std::string, std::string> Pages;
+  Pages[manifestUrl(Channel::Stable)] = R"({
+      "tag":"v3389.0.9","release_id":"3389.0.9","commit":"abc",
+      "notes":"n","html_url":"https://example.test","assets":[]
+    })";
+  auto Fetch = [&](std::string_view Url, std::string &Body, std::string *) {
+    const auto Found = Pages.find(std::string(Url));
+    if (Found == Pages.end())
+      return false;
+    Body = Found->second;
+    return true;
+  };
+  std::string Error;
+  const auto Manifest = fetchAvailableRelease(Channel::Stable, Fetch, &Error);
+  ASSERT_TRUE(Manifest) << Error;
+  EXPECT_EQ(Manifest->Version.ReleaseId, "3389.0.9");
+
+  Pages.clear();
+  Pages[releasesApiUrl()] = R"([
+      {"tag_name":"v3389.0.8","draft":false,"body":"api",
+       "html_url":"https://example.test/api","assets":[]}
+    ])";
+  const auto Fallback = fetchAvailableRelease(Channel::Stable, Fetch, &Error);
+  ASSERT_TRUE(Fallback) << Error;
+  EXPECT_EQ(Fallback->Version.ReleaseId, "3389.0.8");
+}
+
+TEST(UpdateDigest, PrefersAssetShaThenSums) {
+  UpdateAsset Asset;
+  Asset.Name = "NeverD.pkg";
+  Asset.Sha256 =
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const auto Direct = expectedAssetDigest(Asset);
+  ASSERT_TRUE(Direct);
+  EXPECT_EQ(*Direct, Asset.Sha256);
+  Asset.Sha256.clear();
+  const char *Sums =
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  "
+      "NeverD.pkg\n";
+  const auto FromSums = expectedAssetDigest(Asset, Sums);
+  ASSERT_TRUE(FromSums);
+  EXPECT_EQ(*FromSums,
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+}
+
+TEST(UpdateChannel, SelectedChannelHonorsOverride) {
+  EXPECT_EQ(selectedChannel("nightly"), Channel::Nightly);
+  EXPECT_EQ(selectedChannel("stable"), Channel::Stable);
+}

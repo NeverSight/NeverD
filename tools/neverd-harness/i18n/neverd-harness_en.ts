@@ -2103,6 +2103,38 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>Available: %1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>Copy Install Command</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Current version: %1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Later</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Skip this version</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>Software Update</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Update available</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>Back to visited conversation</translation>
     </message>
@@ -5922,6 +5954,38 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>Check for Updates…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Check for updates on startup</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Check only; NeverD never downloads an update in the background.</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Current version: %1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Nightly</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Stable</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>Update channel</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Updates</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>System prompt</translation>
     </message>
@@ -7427,6 +7491,59 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>Some requests have no usage data.</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>A newer NeverD is available.</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Checking for updates…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>Downloaded package: %1
+Install with: %2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>Downloading the update…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>Opened the release page.</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>Opened the verified package in Installer.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>The download failed: %1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>The downloaded file does not match SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>The package signature could not be verified.</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>The update is ready to install.</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>This build has no valid release identity.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>You are up to date.</translation>
     </message>
 </context>
 </TS>

@@ -2103,6 +2103,38 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>Доступно: %1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>Скопировать команду установки</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Текущая версия: %1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Загрузить</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Позже</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Пропустить эту версию</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>Обновление ПО</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Доступно обновление</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>Назад к предыдущему диалогу в истории</translation>
     </message>
@@ -5922,6 +5954,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>Проверить обновления…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Проверять обновления при запуске</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Только проверка; NeverD никогда не загружает обновление в фоне.</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Текущая версия: %1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Ночная</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Стабильная</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>Канал обновлений</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Обновления</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>Системный промпт</translation>
     </message>
@@ -7427,6 +7491,59 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>Для некоторых запросов нет данных об использовании.</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>Доступна более новая версия NeverD.</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Проверка обновлений…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>Загруженный пакет: %1
+Установить командой: %2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>Загрузка обновления…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>Открыта страница выпуска.</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>Проверенный пакет открыт в Установщике.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Не удалось загрузить: %1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>Загруженный файл не совпадает с SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>Не удалось проверить подпись пакета.</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>Обновление готово к установке.</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>У этой сборки нет допустимого идентификатора выпуска.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>Установлена последняя версия.</translation>
     </message>
 </context>
 </TS>

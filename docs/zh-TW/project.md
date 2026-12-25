@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: da759a237e4aa0cec0349cb982dc19da358d0df4d7f59a3ffadfb9ae2f17739b -->
+<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
 
 <div align="center">
 
@@ -193,6 +193,7 @@ neverd <command> [options] <binary>
 ```
 
 `neverd --help` 會列出所有命令，`neverd <command> --help` 則列出該命令的選項。
+`neverd --check-update` 會報告目前的發行識別以及是否有較新版本。`neverd update` 會下載並驗證適用於此安裝的發行檔。
 
 <!-- i18n-section: pipeline -->
 

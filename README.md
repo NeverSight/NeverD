@@ -191,6 +191,8 @@ neverd <command> [options] <binary>
 ```
 
 `neverd --help` lists every command, and `neverd <command> --help` its options.
+`neverd --check-update` reports the current release and whether a newer one is
+available. `neverd update` downloads and verifies that release for this install.
 
 <!-- i18n-section: pipeline -->
 

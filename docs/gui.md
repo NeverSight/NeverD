@@ -299,6 +299,16 @@ package. When a newer release is found, the status bar shows **Update
 available**; click it to open **Software Update**. Development builds leave
 the startup check off.
 
+The command line uses the same check: `neverd --check-update` or
+`neverd update --check` prints the current release identity, install mode,
+channel and whether a newer release is available. `neverd update` downloads
+the matching archive into the user update directory, verifies `SHA256SUMS`,
+and then follows the detected install mode. `--channel stable|nightly`
+overrides the channel. NeverD Harness reads the same channel, startup-check
+and skipped-version settings. **Workspace settings → General → Check for
+Updates…** opens Software Update; a title-bar mark appears only after a
+newer release is found.
+
 **Software Update** downloads the archive that matches this install into the
 user NeverD data directory and checks it against `SHA256SUMS`. A signed
 macOS `/Applications/NeverD.app` install then opens the verified `.pkg` in

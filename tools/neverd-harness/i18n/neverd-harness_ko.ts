@@ -2103,6 +2103,38 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>사용 가능: %1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>설치 명령 복사</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>현재 버전: %1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>다운로드</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>나중에</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>이 버전 건너뛰기</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>소프트웨어 업데이트</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>업데이트 있음</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>방문 기록에서 이전 대화로 이동</translation>
     </message>
@@ -5922,6 +5954,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>업데이트 확인…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>시작할 때 업데이트 확인</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>확인만 합니다. NeverD는 백그라운드에서 업데이트를 받지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>현재 버전: %1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>나이틀리</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>안정</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>업데이트 채널</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>업데이트</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>시스템 프롬프트</translation>
     </message>
@@ -7427,6 +7491,59 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>일부 요청의 사용량 정보가 없습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>새 NeverD를 사용할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>업데이트를 확인하는 중…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>받은 패키지: %1
+설치 명령: %2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>업데이트를 받는 중…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>릴리스 페이지를 열었습니다.</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>검증된 패키지를 설치 프로그램에서 열었습니다.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>다운로드에 실패했습니다: %1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>받은 파일이 SHA256SUMS와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>패키지 서명을 확인할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>업데이트를 설치할 준비가 되었습니다.</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>이 빌드에는 유효한 릴리스 식별자가 없습니다.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>최신 상태입니다.</translation>
     </message>
 </context>
 </TS>

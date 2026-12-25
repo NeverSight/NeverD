@@ -7823,7 +7823,9 @@ covers version order, SHA256SUMS lookup, including Debian `~nightly` and
 `.nightly` names, portable path checks, helper script generation, and a
 local tar swap with rollback. `NeverDGuiUpdate` covers the Software Update
 dialog against local HTTP fixtures, including Debian Open Package / Copy
-Install Command and a portable archive download.
+Install Command and a portable archive download. `NeverDUpdateCLI` checks
+`neverd --check-update` and `neverd update` against the same kind of local
+HTTP fixture. `NeverDHarness.Update` covers the Harness update bridge.
 
 `generationCreatesIndependentWindows` checks the shared desktop controller's
 F5/Tab and IR commands: independent functions, repeated generation of the same

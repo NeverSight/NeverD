@@ -1,8 +1,19 @@
 cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(NeverDHarnessGui VERSION 0.1.0 LANGUAGES CXX)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDReleaseIdentity.cmake")
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   include(CTest)
+endif()
+
+if(NOT TARGET NeverDUpdate)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDChecksum.cmake")
+  if(NOT LLVM_INCLUDE_DIRS)
+    find_package(LLVM REQUIRED CONFIG)
+  endif()
+  neverd_add_checksum()
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../lib/update"
+    "${CMAKE_CURRENT_BINARY_DIR}/update")
 endif()
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
@@ -23,7 +34,7 @@ set(harness_client_sources
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")
 qt_add_executable(neverd-harness-gui WIN32 MACOSX_BUNDLE
-  main.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
+  main.cpp app/HarnessUpdate.cpp ${harness_document_sources} platform/HarnessAppearance.cpp ${harness_desktop_fonts}
   platform/HarnessWindowFrame.cpp ${harness_client_sources} ${harness_editor_sources})
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_CLIENT_SOURCES "${harness_client_sources}")
 set_property(TARGET neverd-harness-gui PROPERTY NEVERD_DOCUMENT_SOURCES "${harness_document_sources}")
@@ -31,7 +42,8 @@ target_compile_features(neverd-harness-gui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${harness_dir}")
 target_include_directories(neverd-harness-gui PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
 target_link_libraries(neverd-harness-gui PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Svg
-  Qt6::Network Qt6::Concurrent neverd-harness-translations neverd-harness-model-defaults)
+  Qt6::Network Qt6::Concurrent neverd-harness-translations neverd-harness-model-defaults
+  NeverDUpdate)
 add_dependencies(neverd-harness-gui neverd-harness)
 if(MSVC)
   target_compile_options(neverd-harness-gui PRIVATE /utf-8 /W4)
@@ -208,6 +220,17 @@ if(BUILD_TESTING)
   add_test(NAME NeverDHarness.Offline COMMAND NeverDHarnessOfflineTests)
   set_tests_properties(NeverDHarness.Offline PROPERTIES
     LABELS "NeverDHarness" TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  qt_add_executable(NeverDHarnessUpdateTests tests/HarnessUpdateTests.cpp
+    app/HarnessUpdate.cpp)
+  target_compile_features(NeverDHarnessUpdateTests PRIVATE cxx_std_20)
+  target_include_directories(NeverDHarnessUpdateTests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
+  target_link_libraries(NeverDHarnessUpdateTests PRIVATE Qt6::Core Qt6::Gui
+    Qt6::Network Qt6::Test NeverDUpdate)
+  add_test(NAME NeverDHarness.Update COMMAND NeverDHarnessUpdateTests)
+  set_tests_properties(NeverDHarness.Update PROPERTIES
+    LABELS "NeverDHarness;Update" TIMEOUT 30
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   if(WIN32)
     qt_add_executable(NeverDHarnessFrameTests tests/WindowFrameTests.cpp
       platform/HarnessWindowFrame.cpp ../neverd-gui/app/platform/WindowFrameWindows.cpp)
