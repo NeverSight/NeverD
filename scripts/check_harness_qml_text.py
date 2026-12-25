@@ -56,19 +56,23 @@ def skip(source: str, index: int) -> int | None:
     return None
 
 
+# Only these prefixes can start a string or comment. Copy the intervening
+# source in spans instead of calling skip once for every ordinary character.
+SPECIAL = re.compile(r"""["'`]|//|/\*""")
+
+
 def code(source: str, *, blank_literals: bool = False) -> str:
     """Blank comments and optionally strings, preserving source positions."""
     out, index = [], 0
-    while index < len(source):
-        after = skip(source, index)
-        if after is None:
-            out.append(source[index])
-            index += 1
-        else:
-            text = source[index:after]
-            literal = text[0] in "\"'`"
-            out.append(text if literal and not blank_literals else re.sub(r"[^\n]", " ", text))
-            index = after
+    while match := SPECIAL.search(source, index):
+        start = match.start()
+        out.append(source[index:start])
+        after = skip(source, start)
+        text = source[start:after]
+        literal = text[0] in "\"'`"
+        out.append(text if literal and not blank_literals else re.sub(r"[^\n]", " ", text))
+        index = after
+    out.append(source[index:])
     return "".join(out)
 
 
