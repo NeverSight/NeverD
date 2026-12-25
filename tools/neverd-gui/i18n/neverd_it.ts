@@ -128,8 +128,8 @@
         <translation>&amp;Applica le firme incluse</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>Applica tutti i pacchetti corrispondenti della cartella signature accanto al file eseguibile, senza scegliere una directory</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>Applica tutti i pacchetti corrispondenti della cartella firme risolta, senza scegliere una directory</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16346,6 +16346,56 @@ Il grafo precedente è ancora disponibile.</translation>
     <message>
         <source>Unknown</source>
         <translation>Sconosciuto</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>Impossibile creare %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>Impossibile risolvere la directory firme dell'utente.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>Impossibile scrivere %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>Lo SHA-256 dell'archivio firme non corrisponde.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>L'archivio firme supera il limite di download.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>Il download delle firme non è riuscito con HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>Scarica firme</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>Download delle firme…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>Nessuna libreria firme trovata. Scaricarla in %1?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>Download firme</translation>
     </message>
 </context>
 </TS>

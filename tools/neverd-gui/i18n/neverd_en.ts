@@ -128,8 +128,8 @@
         <translation>Apply &amp;bundled signatures</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>Apply every matching pack of the signature folder beside the executable, without choosing a directory</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>Apply every matching pack of the resolved signature folder, without choosing a directory</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16346,6 +16346,56 @@ Your previous graph is still available.</translation>
     <message>
         <source>Unknown</source>
         <translation>Unknown</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>Cannot create %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>Cannot resolve the user signature directory.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>Cannot write %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>The signature archive SHA-256 does not match.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>The signature archive exceeds the download limit.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>The signature download failed with HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>Download signatures</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>Downloading signatures…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>No signature library was found. Download it into %1?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>Signature download</translation>
     </message>
 </context>
 </TS>

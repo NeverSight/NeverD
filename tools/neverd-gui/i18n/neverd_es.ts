@@ -128,8 +128,8 @@
         <translation>Aplicar las firmas &amp;incluidas</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>Aplicar todos los paquetes coincidentes de la carpeta signature junto al ejecutable, sin elegir un directorio</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>Aplicar todos los paquetes coincidentes de la carpeta de firmas resuelta, sin elegir un directorio</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16346,6 +16346,56 @@ Su grafo anterior sigue disponible.</translation>
     <message>
         <source>Unknown</source>
         <translation>Desconocido</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>No se puede crear %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>No se puede resolver el directorio de firmas del usuario.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>No se puede escribir %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>El SHA-256 del archivo de firmas no coincide.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>El archivo de firmas supera el límite de descarga.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>La descarga de firmas falló con HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>Descargar firmas</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>Descargando firmas…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>No se encontró la biblioteca de firmas. ¿Descargarla en %1?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>Descarga de firmas</translation>
     </message>
 </context>
 </TS>

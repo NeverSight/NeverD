@@ -128,8 +128,8 @@
         <translation>&amp;Appliquer les signatures fournies</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>Appliquer tous les packs correspondants du dossier signature à côté de l’exécutable, sans choisir de répertoire</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>Appliquer tous les packs correspondants du dossier de signatures résolu, sans choisir de répertoire</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16346,6 +16346,56 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>Unknown</source>
         <translation>Inconnu</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>Impossible de créer %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>Impossible de résoudre le répertoire de signatures de l’utilisateur.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>Impossible d’écrire %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>Le SHA-256 de l’archive de signatures ne correspond pas.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>L’archive de signatures dépasse la limite de téléchargement.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>Le téléchargement des signatures a échoué avec HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>Télécharger les signatures</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>Téléchargement des signatures…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>Aucune bibliothèque de signatures n’a été trouvée. La télécharger dans %1 ?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>Téléchargement des signatures</translation>
     </message>
 </context>
 </TS>

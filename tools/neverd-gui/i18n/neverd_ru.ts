@@ -128,8 +128,8 @@
         <translation>Применить &amp;встроенные сигнатуры</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>Применить все подходящие пакеты из папки signature рядом с исполняемым файлом, не выбирая каталог</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>Применить все подходящие пакеты из найденной папки сигнатур, не выбирая каталог</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16383,6 +16383,56 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>Неизвестно</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>Не удалось создать %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>Не удалось определить пользовательский каталог сигнатур.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>Не удалось записать %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>SHA-256 архива сигнатур не совпадает.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>Архив сигнатур превышает лимит загрузки.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>Загрузка сигнатур завершилась ошибкой HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>Скачать сигнатуры</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>Загрузка сигнатур…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>Библиотека сигнатур не найдена. Скачать её в %1?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>Загрузка сигнатур</translation>
     </message>
 </context>
 </TS>

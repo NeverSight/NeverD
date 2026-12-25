@@ -128,8 +128,8 @@
         <translation>تطبيق التوقيعات المرفقة(&amp;B)</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>تطبيق كل الحزم المطابقة من مجلد signature بجانب الملف التنفيذي، دون اختيار مجلد</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>تطبيق كل الحزم المطابقة من مجلد التوقيعات المحلول دون اختيار دليل</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16494,6 +16494,56 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>غير معروف</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>تعذر إنشاء %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>تعذر تحديد دليل توقيعات المستخدم.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>تعذرت كتابة %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>قيمة SHA-256 لأرشيف التوقيعات غير متطابقة.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>أرشيف التوقيعات يتجاوز حد التنزيل.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>فشل تنزيل التوقيعات برمز HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>تنزيل التوقيعات</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>جارٍ تنزيل التوقيعات…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها إلى %1؟</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>تنزيل التوقيعات</translation>
     </message>
 </context>
 </TS>

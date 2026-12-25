@@ -128,8 +128,8 @@
         <translation>付属のシグネチャを適用(&amp;B)</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>ディレクトリを選ばずに、実行ファイルと同じ場所にある signature フォルダーから一致するすべてのパックを適用します</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>ディレクトリを選ばずに、解決済みのシグネチャフォルダ内の一致するパックをすべて適用します</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16309,6 +16309,56 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>不明</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>%1 を作成できません</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>ユーザーのシグネチャディレクトリを解決できません。</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>%1 に書き込めません</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>シグネチャアーカイブの SHA-256 が一致しません。</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>シグネチャアーカイブがダウンロード上限を超えています。</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>シグネチャのダウンロードが HTTP %1 で失敗しました。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>シグネチャをダウンロード</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>シグネチャをダウンロードしています…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>シグネチャライブラリが見つかりません。%1 にダウンロードしますか？</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>シグネチャのダウンロード</translation>
     </message>
 </context>
 </TS>

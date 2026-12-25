@@ -128,8 +128,8 @@
         <translation>기본 제공 시그니처 적용(&amp;B)</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>디렉터리를 선택하지 않고 실행 파일 옆의 signature 폴더에서 일치하는 모든 팩을 적용합니다</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>디렉터리를 고르지 않고 확인된 시그니처 폴더의 일치하는 팩을 모두 적용합니다</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16309,6 +16309,56 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>알 수 없음</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>%1을(를) 만들 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>사용자 시그니처 디렉터리를 확인할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>%1에 쓸 수 없습니다</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>시그니처 아카이브 SHA-256이 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>시그니처 아카이브가 다운로드 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>시그니처 다운로드가 HTTP %1(으)로 실패했습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>시그니처 다운로드</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>시그니처를 다운로드하는 중…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>시그니처 라이브러리를 찾지 못했습니다. %1에 다운로드할까요?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>시그니처 다운로드</translation>
     </message>
 </context>
 </TS>

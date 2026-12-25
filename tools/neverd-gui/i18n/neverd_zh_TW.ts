@@ -128,8 +128,8 @@
         <translation>載入內建簽章庫(&amp;B)</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>無需選擇目錄，直接套用執行檔旁 signature 資料夾中所有相符的簽章套件</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>無需選擇目錄，直接套用已解析簽名資料夾中所有符合的簽名包</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -16309,6 +16309,56 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>未知</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>無法建立 %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>無法解析使用者簽名目錄。</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>無法寫入 %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>簽名封存的 SHA-256 不相符。</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>簽名封存超過下載上限。</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>簽名下載失敗，HTTP %1。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>下載簽名庫</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>正在下載簽名庫…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>找不到簽名庫。要下載到 %1 嗎？</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>簽名下載</translation>
     </message>
 </context>
 </TS>
