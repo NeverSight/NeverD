@@ -7894,7 +7894,38 @@ of its page pointer read that pointer as a local nothing assigns, and
 for its own use counts as set: every call of `sqlite3OsSleep`, which takes
 two, loads RDX for a conditional move into ESI, so it takes three. A
 forwarder no call of the run reaches, as one decompiled alone without the
-image's summaries, keeps what it reads. An unknown jump that
+image's summaries, keeps what it reads. A function that calls its routine
+and returns at once forwards as one that jumps does: only the stack pointer
+is restored before the return, so the routine's result is the function's.
+The routine may come from a stack argument as well as from a register, which
+the walk tells by the entry's stack pointer: the function must leave that
+word as its caller stored it, and each of its stores must go through the
+stack pointer or a copy of it at a known distance (`mov rax, rsp`), since a
+store through anything else may reach the word. On x64 Windows the call may
+be of a Control Flow Guard dispatcher (`LocalRegisterEffect::ForwardsThrough`,
+which `forwarderEntryReads` checks against the dispatchers the solve knows).
+The kernel's verifier thunks are `sub rsp,38h; mov rax,[rsp+60h]; call
+_guard_dispatch_icall; add rsp,38h; ret`. A dispatcher's call counts the
+registers the function set before it, and such a thunk sets none: its call
+passed nothing, or, where it copied stack arguments, the wrong registers
+beside them. Call recovery hands on the registers the thunk's own read
+summary names and takes the stack arguments from what the thunk stores,
+since a call it returns from has a frame of its own. Where the routine's own
+register lies below others handed on, it stays an argument so those keep
+their places. On Windows each argument has a position
+(`CallArgumentConvention::PositionalArgumentSlots`), so a stack argument lies
+behind all four registers: a thunk that reads one takes them all, and a
+caller that reads one of its own holds the registers it was entered with as
+parameters and passes on those it leaves alone, as the kernel's
+`IovBuildAsynchronousFsdRequest` leaves RCX to R9 for the thunk it hands two
+more words. Only a read
+at one known offset from the entry's stack pointer shows such an argument
+(`LocalRegisterEffect::ExactStackArgs`); a read somewhere in a range of
+addresses does not. The solve's decision is the only one: `argumentForwarders`
+names the functions, `PipelineResult::CallArgumentForwarders` carries them
+to `MedFunc::ForwardsArguments`, and call recovery passes a function's
+parameters through its call only there, so a thunk hands on what its callers
+were told to pass and no more. An unknown jump that
 follows a load of the stack pointer from memory in its block resumes state
 saved elsewhere, on that state's stack (`RegisterStep::ResumesContext`,
 `loadsStackPointerBefore`): it reads no register as the routine was entered

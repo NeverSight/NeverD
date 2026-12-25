@@ -706,6 +706,12 @@ struct MedFunc {
   /// call recovery promotes no register the function passes on beyond them,
   /// and forwarder propagation raises no arity of it.
   bool ExactRegisterParameters = false;
+  /// The function only hands the arguments it is entered with on to a
+  /// routine one of them names, as the call-register solve decided for the
+  /// whole image (argumentForwarders): its callers pass what they set for
+  /// that routine, so its one call passes its parameters through
+  /// (forwardsIndirectly).
+  bool ForwardsArguments = false;
   /// Number of register words before a proven i386 Linux stack suffix
   /// that starts early because a complete pair or record did not fit.
   std::optional<uint8_t> I386Regparm;

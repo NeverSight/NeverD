@@ -532,6 +532,10 @@ struct PipelineResult {
   /// Entries of indirect-call dispatchers (`_guard_dispatch_icall`): a call to
   /// one passes the argument registers its caller set.
   SharedValue<std::set<va_t>> CallDispatchThunks;
+  /// Entries of the functions that only hand the arguments they are entered
+  /// with on to a routine one of them names (argumentForwarders): call
+  /// recovery passes such a function's parameters through its call.
+  SharedValue<std::set<va_t>> CallArgumentForwarders;
   /// Register position of the first variadic argument of each lifted Win64
   /// variadic callee, keyed by callee entry: a call to one passes the fixed
   /// arguments and the variadic argument registers its caller set.

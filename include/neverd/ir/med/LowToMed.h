@@ -245,6 +245,12 @@ public:
   void setCallDispatchThunks(const std::set<va_t> *S) {
     CallDispatchThunks = S;
   }
+  /// The functions that hand their arguments on
+  /// (PipelineResult::CallArgumentForwarders): a converted function among
+  /// them has MedFunc::ForwardsArguments set.
+  void setCallArgumentForwarders(const std::set<va_t> *S) {
+    CallArgumentForwarders = S;
+  }
   /// Collects in \p Keys every key the call summaries above (write, entry
   /// read, stack argument, stack slot and argument count) are read under.
   void setCallSummaryKeysRead(std::set<va_t> *Keys) {
@@ -636,6 +642,7 @@ private:
       *CallSiteFloatingArguments = nullptr;
   const std::set<va_t> *UserPrototypeCallees = nullptr;
   const std::set<va_t> *CallDispatchThunks = nullptr;
+  const std::set<va_t> *CallArgumentForwarders = nullptr;
   std::set<va_t> *CallSummaryKeysRead = nullptr;
   const std::map<va_t, int> *CallVariadicFrom = nullptr;
   const std::map<va_t, std::vector<uint16_t>> *CallEntryVariadicArguments =

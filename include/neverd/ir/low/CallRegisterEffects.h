@@ -265,12 +265,20 @@ struct LocalRegisterEffect {
   /// it reads at its entry is not.
   bool OnlyResumesContext = false;
   /// The function only passes the integer arguments it is entered with on to
-  /// a routine it loads through one of them: it writes no argument register
-  /// of its convention, and its one call is an indirect tail jump whose
-  /// target comes from an argument register through loads, constant offsets
-  /// and copies (sqlite's `sqlite3OsRead`, `mov rax,[rdi]; jmp [rax+0x10]`).
+  /// a routine one of them names: it writes no argument register of its
+  /// convention, and its one call is an indirect tail jump, or an indirect
+  /// call it returns from at once, whose target comes from an argument
+  /// register or a stack argument through loads, constant offsets and copies
+  /// (sqlite's `sqlite3OsRead`, `mov rax,[rdi]; jmp [rax+0x10]`; a Win64
+  /// thunk's `sub rsp,38h; mov rax,[rsp+60h]; call rax; add rsp,38h; ret`).
   /// What that routine reads its callers show (forwarderEntryReads).
   bool ForwardsArguments = false;
+  /// As ForwardsArguments, where the one call is a direct call the function
+  /// returns from at once and the result register holds a pointer from an
+  /// argument by then.  The function forwards where that callee dispatches
+  /// to the routine the register names, as a Control Flow Guard dispatcher
+  /// does, which the solve knows and this body does not.
+  va_t ForwardsThrough = InvalidVA;
   /// Independent entries, exceptional edges or malformed successors are not
   /// represented by the ordinary register-flow graph. They forbid an absence
   /// of observations proof without changing the argument-inference contract.
@@ -281,6 +289,12 @@ struct LocalRegisterEffect {
   /// body reads (0 when it reads none). Meaningful only without
   /// UnknownStackReads.
   int StackArgs = 0;
+  /// Those a read at one known offset from the entry's stack pointer
+  /// implies (0 when there is none): the slot holds an argument of the
+  /// function whatever else the body reads, so this stands with
+  /// UnknownStackReads too, where StackArgs also counts a slot some address
+  /// of a range may reach.
+  int ExactStackArgs = 0;
   /// The body may read incoming stack arguments that this summary cannot
   /// bound: the stack pointer is lost, a pointer into the incoming arguments
   /// escapes, or control leaves for code no summary describes.
@@ -411,8 +425,16 @@ CallRegisterSummaries solveCallRegisterEffects(
 /// a cache of callee effects does).
 using LocalRegisterEffectRefs = std::map<va_t, const LocalRegisterEffect *>;
 
-/// What each function of \p Funcs that forwards its arguments
-/// (LocalRegisterEffect::ForwardsArguments) reads at entry, as the calls of
+/// The functions of \p Funcs that forward their arguments
+/// (LocalRegisterEffect::ForwardsArguments, or ForwardsThrough one of
+/// \p DispatchThunks) and whose body is whole: the one decision call
+/// recovery follows when it passes a function's parameters through its call
+/// (forwardsIndirectly) and its callers follow when they pass what they set
+/// (forwarderEntryReads).
+std::set<va_t> argumentForwarders(const LocalRegisterEffectRefs &Funcs,
+                                  const std::set<va_t> &DispatchThunks = {});
+
+/// What each of \p Funcs' argumentForwarders reads at entry, as the calls of
 /// \p Funcs show it: the integer argument registers \p ArgumentRegisters
 /// names, in order, up to the most leading ones any call sets on every way
 /// into it.  A register holding the value the caller was entered with counts
@@ -421,12 +443,16 @@ using LocalRegisterEffectRefs = std::map<va_t, const LocalRegisterEffect *>;
 /// (RegisterStep::RunTimeVectorCount), the first register some way into any
 /// of its calls leaves holding only what an earlier call left there (one of
 /// \p VolatileFamilies, which a call clobbers) ends them: calls of a
-/// variadic routine pass different registers.  A forwarder no call of
-/// \p Funcs reaches is left out.
-std::map<va_t, GPRReadWidths>
-forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
-                    llvm::ArrayRef<uint64_t> ArgumentRegisters,
-                    GPRFamilyMask VolatileFamilies);
+/// variadic routine pass different registers.  With \p PositionalSlots each
+/// argument has a position, so a stack argument lies behind every register:
+/// a caller that reads one of its own (LocalRegisterEffect::ExactStackArgs)
+/// holds each register it was entered with as a parameter, and a forwarder
+/// that reads one takes them all.  A forwarder no call of \p Funcs reaches
+/// is left out.
+std::map<va_t, GPRReadWidths> forwarderEntryReads(
+    const LocalRegisterEffectRefs &Funcs, Arch TheArch,
+    llvm::ArrayRef<uint64_t> ArgumentRegisters, GPRFamilyMask VolatileFamilies,
+    const std::set<va_t> &DispatchThunks = {}, bool PositionalSlots = false);
 
 /// Prove unobserved incoming GPR families from the same register-flow bodies.
 /// Opaque effects, partial writes and exhausted work retain the input. Argument

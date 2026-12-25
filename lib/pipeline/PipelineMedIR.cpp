@@ -2072,6 +2072,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         &Result.CallEntryVariadicArguments.get());
     Local.setUserPrototypeCallees(&Result.CallUserPrototypes.get());
     Local.setCallDispatchThunks(&Result.CallDispatchThunks.get());
+    Local.setCallArgumentForwarders(&Result.CallArgumentForwarders.get());
     Local.setCallVariadicFrom(&Result.CallVariadicFrom.get());
     Local.setStackProbeIndex(Result.StackProbeIndex.get());
     Local.setFormattedCalls(&Result.FormattedCalls);
@@ -2610,6 +2611,7 @@ neverd::PipelineResult neverd::Pipeline::rebuildSourceCalls(
   copyCallSignatureFacts(Original, Result);
 #define COPY_SOURCE_FACT(Field) Result.Field = Original.Field
   COPY_SOURCE_FACT(CallDispatchThunks);
+  COPY_SOURCE_FACT(CallArgumentForwarders);
   COPY_SOURCE_FACT(CallEntryStackPops);
   COPY_SOURCE_FACT(CallRegisterLeaves);
   COPY_SOURCE_FACT(CallArgumentTransfers);

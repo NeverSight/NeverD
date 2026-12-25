@@ -83,9 +83,10 @@ static bool callKeepsArgumentRegister(const AbiCallContext &C, const MedOp &Op,
 
 namespace {
 /// The shape forwardsIndirectly takes, over the argument registers of
-/// \p Layout: no write to one of them, and one call, an indirect tail call
-/// whose target comes from one through loads, constant offsets and copies.
-bool forwardsThroughArgument(const MedFunc &Func,
+/// \p Layout: no write to one of them, and one call, an indirect one the
+/// function returns from at once, whose target comes from one of them or
+/// from a parameter through loads, constant offsets and copies.
+bool forwardsThroughArgument(const MedFunc &Func, const TargetRegInfo &TRI,
                              const IntegerArgumentLayout &Layout) {
   if (Func.SourceTypeHint || Func.ExactRegisterParameters)
     return false;
@@ -95,6 +96,18 @@ bool forwardsThroughArgument(const MedFunc &Func,
   };
   const auto IsArgument = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && Layout.registerIndex(V.RegOff) >= 0;
+  };
+  // Only the stack pointer is restored between the call and the return.
+  const auto ReturnsAtOnce = [&](const MedBlock &Block, size_t Call) {
+    for (size_t I = Call + 1; I < Block.Ops.size(); ++I) {
+      const MedOp &Op = Block.Ops[I];
+      if (Op.Opcode == NdOp::RETURN)
+        return true;
+      if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::COPY) ||
+          Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != TRI.StackPointer)
+        return false;
+    }
+    return false;
   };
   // Where the function defines each value, and its one call.
   std::map<Key, const MedOp *> Defs;
@@ -108,8 +121,7 @@ bool forwardsThroughArgument(const MedFunc &Func,
       if (Op.Opcode == NdOp::CALL)
         return false;
       if (Op.Opcode == NdOp::INDIR_CALL) {
-        if (Call || Op.NumInputs < 1 || I + 1 == Block.Ops.size() ||
-            Block.Ops[I + 1].Opcode != NdOp::RETURN)
+        if (Call || Op.NumInputs < 1 || !ReturnsAtOnce(Block, I))
           return false;
         Call = &Op;
         continue;
@@ -128,9 +140,11 @@ bool forwardsThroughArgument(const MedFunc &Func,
     return false;
   // The target back through loads, constant offsets and copies to the
   // argument register it comes from, which still holds the value the
-  // function was entered with; each definition is taken at most once.
+  // function was entered with, or to a parameter the stack passes; each
+  // definition is taken at most once.
   MedVar Value = Call->Inputs[0];
-  for (size_t Steps = Defs.size(); !IsArgument(Value); --Steps) {
+  for (size_t Steps = Defs.size();
+       !IsArgument(Value) && Value.Kind != MedVar::Param; --Steps) {
     const auto Def = Defs.find(KeyOf(Value));
     if (!Steps || Value.isConst() || Def == Defs.end())
       return false;
@@ -211,12 +225,14 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
 }
 
 bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
-  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::ELF ||
+  const BinaryFormat Format = Img.abiFormat();
+  if (!Func.ForwardsArguments || Img.Arch != Arch::X64 ||
+      (Format != BinaryFormat::ELF && Format != BinaryFormat::COFF) ||
       Img.ExceptionMetadata.GoModule)
     return false;
-  return forwardsThroughArgument(
-             Func, getTargetRegInfo(Img.Arch).integerArgumentLayout(
-                       BinaryFormat::ELF)) &&
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  return forwardsThroughArgument(Func, TRI,
+                                 TRI.integerArgumentLayout(Format)) &&
          !Img.findImportAt(Func.Entry);
 }
 

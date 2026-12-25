@@ -1198,6 +1198,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         Reconv.setCallEntryFloatingArguments(
             &Result.CallEntryFloatingArguments.get());
         Reconv.setCallDispatchThunks(&Result.CallDispatchThunks.get());
+        Reconv.setCallArgumentForwarders(&Result.CallArgumentForwarders.get());
         Reconv.setCallVariadicFrom(&Result.CallVariadicFrom.get());
         Reconv.setCallEntryVariadicArguments(
             &Result.CallEntryVariadicArguments.get());

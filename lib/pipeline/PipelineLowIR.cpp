@@ -4229,6 +4229,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::CallEntryIntegerArguments) EntryIntegerArguments;
   decltype(PipelineResult::CallEntryVariadicArguments) EntryVariadicArguments;
   decltype(PipelineResult::CallDispatchThunks) DispatchThunks;
+  decltype(PipelineResult::CallArgumentForwarders) ArgumentForwarders;
   decltype(PipelineResult::CallMayWriteGPRs) MayWrite;
   decltype(PipelineResult::CallBodyMayWriteGPRs) BodyMayWrite;
   decltype(PipelineResult::CallExitConstants) ExitConstants;
@@ -4257,6 +4258,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.EntryIntegerArguments = std::move(Solved.CallEntryIntegerArguments);
   Image.EntryVariadicArguments = std::move(Solved.CallEntryVariadicArguments);
   Image.DispatchThunks = std::move(Solved.CallDispatchThunks);
+  Image.ArgumentForwarders = std::move(Solved.CallArgumentForwarders);
   Image.MayWrite = std::move(Solved.CallMayWriteGPRs);
   Image.BodyMayWrite = std::move(Solved.CallBodyMayWriteGPRs);
   Image.ExitConstants = std::move(Solved.CallExitConstants);
@@ -4286,6 +4288,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallEntryIntegerArguments = Image.EntryIntegerArguments;
   Result.CallEntryVariadicArguments = Image.EntryVariadicArguments;
   Result.CallDispatchThunks = Image.DispatchThunks;
+  Result.CallArgumentForwarders = Image.ArgumentForwarders;
   Result.CallMayWriteGPRs = Image.MayWrite;
   Result.CallBodyMayWriteGPRs = Image.BodyMayWrite;
   Result.CallExitConstants = Image.ExitConstants;
@@ -6210,16 +6213,21 @@ bool computeCallRegisterEffects(
       It->second = &*Preempt;
       FixedEntryReads.try_emplace(Target, GPRReadWidths{});
     }
-  // A System V function that only passes the arguments it is entered with
-  // on to a routine it loads through one of them reads what its callers set
-  // (forwarderEntryReads), where no prototype says what it reads.  Call
-  // recovery passes them through its jump on ELF images alone
-  // (forwardsIndirectly), so only there may its callers pass them.
-  if (Img.abiFormat() == BinaryFormat::ELF && !Img.ExceptionMetadata.GoModule) {
-    const IntegerArgumentLayout SysV =
+  // A function that only passes the arguments it is entered with on to a
+  // routine one of them names (argumentForwarders) reads what its callers
+  // set (forwarderEntryReads), where no prototype says what it reads, and
+  // call recovery passes them through its call (forwardsIndirectly) on ELF
+  // images and on PE ones.  A Windows thunk may reach its routine through a
+  // dispatcher, and its arguments have positions.
+  Result.CallArgumentForwarders.clear();
+  if ((Img.abiFormat() == BinaryFormat::ELF || Win64) &&
+      !Img.ExceptionMetadata.GoModule) {
+    Result.CallArgumentForwarders = argumentForwarders(Effects, DispatchThunks);
+    const IntegerArgumentLayout Own =
         getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
-    for (auto &[Entry, Reads] :
-         forwarderEntryReads(Effects, Img.Arch, SysV.Registers, Volatile))
+    for (auto &[Entry, Reads] : forwarderEntryReads(
+             Effects, Img.Arch, Own.Registers, Volatile, DispatchThunks,
+             VectorConvention && VectorConvention->PositionalArgumentSlots))
       FixedEntryReads.try_emplace(Entry, Reads);
   }
   CallRegisterSummaries Summaries = solveCallRegisterEffects(

@@ -2712,6 +2712,8 @@ MedFunc LowToMedConverter::convertFunction(
     Func.RegistrationSEH4PhysicalFrame = std::move(SEHPhysical->Frame);
   Func.CalleePopBytes = Low.CalleePopBytes;
   Func.ConsumesX87Argument = Low.ConsumesX87Argument;
+  Func.ForwardsArguments =
+      CallArgumentForwarders && CallArgumentForwarders->count(Low.Entry);
   bool HasReturn = false, AllX87Returns = true;
   for (const LowBlock &Block : Low.Blocks)
     for (const LowOp &Op : Block.Ops)

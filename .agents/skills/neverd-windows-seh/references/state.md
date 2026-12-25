@@ -191,6 +191,22 @@ Open:
   code-slot role") and two address a table of pointers it cannot tell apart
   ("ambiguous pointer-table address"). HighC prints all five. Three others
   LLVM C refused before now come out.
+- A thunk that only hands its arguments on to a routine one of them names
+  (`sub rsp,38h; mov rax,[rsp+60h]; call _guard_dispatch_icall; add rsp,38h;
+  ret`, the kernel's `Xdv*` verifier thunks) passes its registers through:
+  `forwardsIndirectly` and `forwarderEntryReads` take the call form, a stack
+  argument as the routine, and a dispatcher's call
+  (`Win64CallContract.AThunkHandsOnWhatItsCallersPass`). Before, both views
+  called the routine with no register argument, or with the copied stack
+  arguments in the registers' places. A stack argument stands behind all
+  four registers on Windows, so a thunk that reads one takes them all and a
+  caller that reads one of its own passes on the registers it leaves alone
+  (`LocalRegisterEffect::ExactStackArgs`; the kernel's
+  `IovBuildAsynchronousFsdRequest`). The
+  call-register solve alone says which functions forward
+  (`argumentForwarders`, `MedFunc::ForwardsArguments`); call recovery only
+  follows it. A function that calls its routine and then does more
+  (`return routine(a, b, c, d) + 1`) still passes what it sets itself.
 - LLVM C refuses a function that passes "the address of a read-only table's
   element, or null" as an argument (`ambiguous reachable read-only table-base
   address`); HighC prints it. Seen in a test program's `main`.
