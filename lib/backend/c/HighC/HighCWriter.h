@@ -318,6 +318,17 @@ public:
   /// there and subtracts from it, leaving an address before the section
   /// (i386 `table@GOTOFF - 1`; BinaryImage::RodataAnchorSeg).
   std::optional<va_t> anchoredOwner(const HighExpr &Const) const;
+  /// The address constants a walk's cursor starts at and the one a
+  /// comparison holds it against, each with the object walked: the unit
+  /// spells all of them as that object's address and an offset
+  /// (imageBackingAddressWith), one past its end among them, not as what
+  /// else is declared at those bytes or begins after them.  The comparison
+  /// then holds in the unit exactly where it did in the image.
+  std::map<const HighExpr *, va_t> WalkAddresses;
+  /// \p Address as an address of the backing that holds \p From, its bytes
+  /// or one past their end.
+  std::optional<std::string> imageBackingAddressWith(va_t Address,
+                                                     va_t From) const;
   /// \p Const as the address of its anchored section's first object less
   /// the distance to it, as an integer.
   std::optional<std::string> anchoredOwnerAddress(const HighExpr &Const) const;

@@ -3924,10 +3924,27 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     va_t Address;
     bool Written;
   };
-  auto ReadCursorStorage = [&](const HighFunc &Func) {
+  // A comparison of a cursor with the address constant that is its operand
+  // \p Side, and the address constants \p Starts that are all the cursor
+  // starts at: constants alone move it from them. \p Shared holds those of
+  // these constants that another operation takes too.
+  struct CursorBound {
+    const HighExpr *Comparison;
+    unsigned Side;
+    llvm::SmallVector<const HighExpr *, 2> Starts;
+    llvm::SmallVector<const HighExpr *, 1> Shared;
+  };
+  // What one function's cursors say: the image storage they start in, and
+  // the comparisons that may bound their walks (WalkAddresses).
+  struct CursorStorageFacts {
     llvm::SmallVector<CursorStorageRoot, 4> Roots;
+    llvm::SmallVector<CursorBound, 2> Bounds;
+  };
+  auto ReadCursorStorage = [&](const HighFunc &Func) {
+    CursorStorageFacts Facts;
+    auto &Roots = Facts.Roots;
     if (Func.AArch64SVEContextRestore)
-      return Roots;
+      return Facts;
     struct Use {
       const HighExpr *Expr;
       bool Moved = false;
@@ -3935,14 +3952,36 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       bool ThroughVariable = false;
     };
     VarKeyMap<llvm::SmallVector<const HighExpr *, 2>> Definitions;
+    // Variables something other than a whole assignment may write: a
+    // narrower or a member's assignment, an operation's further outputs,
+    // and whatever holds their address.
+    VarKeySet WrittenOtherwise;
+    // Comparisons with an address constant.
+    llvm::SmallVector<const HighExpr *, 4> Comparisons;
     llvm::SmallVector<const HighExpr *, 16> Expressions;
     llvm::SmallVector<Use, 16> Pending;
     const unsigned PointerBytes = Opts.Image->getPointerSize();
+    const auto NoteVariables = [&](const HighExpr &Within) {
+      llvm::SmallVector<const HighExpr *, 4> Work{&Within};
+      while (!Work.empty()) {
+        const HighExpr *At = Work.pop_back_val();
+        if (At->Kind == ExprKind::Var || At->Kind == ExprKind::Phi)
+          WrittenOtherwise.insert(varKey(At->Var));
+        At->forEachChildExpr([&](const ExprPtr &Child) {
+          if (Child)
+            Work.push_back(Child.get());
+        });
+      }
+    };
     walkStmts(Func.Body, [&](const HighStmt &S) {
-      if (S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Dst->Type &&
+      const bool WholeVariable =
+          S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Dst->Type &&
           S.Dst->Type->Size == PointerBytes &&
-          (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
+          (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi);
+      if (WholeVariable)
         Definitions[varKey(S.Dst->Var)].push_back(S.Val.get());
+      else if (S.Kind == StmtKind::Assign && S.Dst)
+        NoteVariables(*S.Dst);
       if (S.Kind == StmtKind::Store && S.StoreAddr &&
           S.MemoryAddressSpace == NdMemoryAddressSpace::Default)
         Pending.push_back({S.StoreAddr.get(), false, true});
@@ -3952,7 +3991,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       });
     });
     if (Definitions.empty())
-      return Roots;
+      return Facts;
     HighExprSet Inspected;
     while (!Expressions.empty()) {
       const HighExpr *E = Expressions.pop_back_val();
@@ -3963,11 +4002,124 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           !E->Operands.empty() && E->Operands[0])
         Pending.push_back(
             {E->Operands[0].get(), false, E->Kind == ExprKind::Store});
+      for (const MedVar &Output : E->IntrinsicOutputs)
+        WrittenOtherwise.insert(varKey(Output));
+      if (E->Kind == ExprKind::Addr)
+        NoteVariables(*E);
+      if (E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
+          E->Operands[0] && E->Operands[1] &&
+          (E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL ||
+           E->Op == NdOp::INT_LESS || E->Op == NdOp::INT_LESSEQUAL) &&
+          (isImageCursorBase(*E->Operands[0]) ||
+           isImageCursorBase(*E->Operands[1])))
+        Comparisons.push_back(E);
       E->forEachChildExpr([&](const ExprPtr &Child) {
         if (Child)
           Expressions.push_back(Child.get());
       });
     }
+    // How many operands and statements take each expression, where a
+    // comparison may bound a walk: most functions have none.
+    llvm::DenseMap<const HighExpr *, unsigned> Takers;
+    if (!Comparisons.empty()) {
+      llvm::SmallVector<const HighExpr *, 16> Taken;
+      walkStmts(Func.Body, [&](const HighStmt &S) {
+        forEachExpr(S, [&](const ExprPtr &E) {
+          if (E)
+            Taken.push_back(E.get());
+        });
+      });
+      while (!Taken.empty()) {
+        const HighExpr *E = Taken.pop_back_val();
+        if (++Takers[E] > 1)
+          continue;
+        E->forEachChildExpr([&](const ExprPtr &Child) {
+          if (Child)
+            Taken.push_back(Child.get());
+        });
+      }
+    }
+    // The address constants every value \p Cursor may hold starts at,
+    // where constants alone move it from them: each of its assignments,
+    // through the variables it copies. A register or a temporary has no
+    // other writer; a parameter is its caller's, and a variable in memory
+    // may be written through another view of its bytes. \p Shared gets the
+    // constants an operation outside those assignments takes too.
+    const auto CursorStarts =
+        [&](const HighExpr &Cursor,
+            llvm::SmallVectorImpl<const HighExpr *> &Shared)
+        -> std::optional<llvm::SmallVector<const HighExpr *, 2>> {
+      llvm::SmallVector<std::pair<const HighExpr *, bool>, 8> Work{
+          {&Cursor, false}};
+      HighExprSet Traced;
+      VarKeySet TracedVariables;
+      llvm::SmallVector<const HighExpr *, 2> Starts;
+      while (!Work.empty()) {
+        const auto [At, TakenAbove] = Work.pop_back_val();
+        const HighExpr &E = *At;
+        if (!Traced.insert(&E).second)
+          continue;
+        if (!E.Type || E.Type->Size != PointerBytes ||
+            (E.Type->Kind != NdTypeKind::Int &&
+             E.Type->Kind != NdTypeKind::Ptr))
+          return std::nullopt;
+        // The compared operand itself is the comparison's alone.
+        const bool Taken =
+            TakenAbove || (&E != &Cursor && Takers.lookup(&E) > 1);
+        if (E.Kind == ExprKind::Var) {
+          const VarKey Key = varKey(E.Var);
+          const auto Found = Definitions.find(Key);
+          if ((E.Var.Kind != MedVar::Temp && E.Var.Kind != MedVar::Reg) ||
+              WrittenOtherwise.count(Key) || Found == Definitions.end())
+            return std::nullopt;
+          if (TracedVariables.insert(Key).second)
+            for (const HighExpr *Value : Found->second)
+              Work.push_back({Value, false});
+        } else if (E.Kind == ExprKind::Const) {
+          if (!isImageCursorBase(E) || E.AddressOwnerVA != InvalidVA)
+            return std::nullopt;
+          Starts.push_back(&E);
+          if (Taken)
+            Shared.push_back(&E);
+        } else if (E.Operands.size() == 1 && E.Operands[0] &&
+                   (E.Kind == ExprKind::Cast || E.Kind == ExprKind::BitCast)) {
+          Work.push_back({E.Operands[0].get(), Taken});
+        } else if (E.Kind == ExprKind::BinOp && E.Operands.size() == 2 &&
+                   E.Operands[0] && E.Operands[1] &&
+                   (E.Op == NdOp::INT_ADD || E.Op == NdOp::INT_SUB)) {
+          const auto Step = [](const HighExpr &Offset) {
+            return Offset.Kind == ExprKind::Const &&
+                   !isExactAddressProvenance(Offset.ConstProvenance);
+          };
+          if (Step(*E.Operands[1]))
+            Work.push_back({E.Operands[0].get(), Taken});
+          else if (E.Op == NdOp::INT_ADD && Step(*E.Operands[0]))
+            Work.push_back({E.Operands[1].get(), Taken});
+          else
+            return std::nullopt;
+        } else {
+          return std::nullopt;
+        }
+      }
+      if (Starts.empty())
+        return std::nullopt;
+      return Starts;
+    };
+    for (const HighExpr *Comparison : Comparisons)
+      for (unsigned I = 0; I < 2; ++I) {
+        const HighExpr &Side = *Comparison->Operands[I];
+        if (!isImageCursorBase(Side) || Side.AddressOwnerVA != InvalidVA)
+          continue;
+        CursorBound Bound{Comparison, I, {}, {}};
+        if (auto Starts =
+                CursorStarts(*Comparison->Operands[1 - I], Bound.Shared)) {
+          Bound.Starts = std::move(*Starts);
+          if (Takers.lookup(&Side) > 1)
+            Bound.Shared.push_back(&Side);
+          Facts.Bounds.push_back(std::move(Bound));
+          break;
+        }
+      }
     llvm::DenseMap<const HighExpr *, unsigned> Seen;
     VarKeyMap<unsigned> SeenVariables;
     while (!Pending.empty()) {
@@ -4015,13 +4167,12 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       // A loaded pointer, narrowing conversion or non-address arithmetic
       // supplies no storage identity for its result.
     }
-    return Roots;
+    return Facts;
   };
   // Independent function walks use the existing worker scheduler. Only the
   // ordered merge below consults the shared image/debug object owner and
   // changes its canonical storage declarations.
-  std::vector<llvm::SmallVector<CursorStorageRoot, 4>> CursorStorage(
-      Funcs.size());
+  std::vector<CursorStorageFacts> CursorStorage(Funcs.size());
   std::vector<uint64_t> CursorWeight;
   // Without a possible root no cursor can name image storage. In
   // particular, avoid dispatching a large-stack worker just to prove the
@@ -4755,7 +4906,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                                  : analyzeVoidReturn(Func);
     Reading = &Func;
     ReadImageLoads(Func);
-    for (const auto &[Address, Written] : CursorStorage[I])
+    for (const auto &[Address, Written] : CursorStorage[I].Roots)
       if (isImageDataAddress(Address))
         if (const auto Object = indexedObjectAt(Address)) {
           NoteWhole(Address, nullptr, Written);
@@ -4854,6 +5005,59 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       UnbackedEscapes.try_emplace(Exposer, Addr);
     }
   };
+  // The address constants of a cursor's walk: those it starts at and the
+  // one a comparison holds it against (ReadCursorStorage), where exactly one
+  // object, as the unit bounds it (indexedObjectAt), holds them all among
+  // its bytes or one past their end. The unit writes each as that object's
+  // address and an offset (WalkAddresses), so the cursor is as far from the
+  // address it is compared with as it was in the image, which it is not
+  // from the address of whatever else the unit declares at the same bytes
+  // or after them. The address where one object ends and the next begins is
+  // either's until then: a constant there that another operation takes too
+  // keeps the reading of what begins there, and proves nothing.
+  WalkAddresses.clear();
+  std::vector<va_t> WalkedObjects;
+  for (const CursorStorageFacts &Facts : CursorStorage)
+    for (const CursorBound &Bound : Facts.Bounds) {
+      using Object = std::pair<va_t, uint64_t>;
+      llvm::SmallVector<const HighExpr *, 4> Addresses(Bound.Starts.begin(),
+                                                       Bound.Starts.end());
+      Addresses.push_back(Bound.Comparison->Operands[Bound.Side].get());
+      // The objects that hold every address: one that begins at or before
+      // it, and one that ends at it.
+      llvm::SmallVector<Object, 2> Walked;
+      for (const HighExpr *Address : Addresses) {
+        const va_t At = Address->ConstVal;
+        llvm::SmallVector<Object, 2> Holders;
+        if (isImageDataAddress(At))
+          if (const auto Begins = indexedObjectAt(At))
+            Holders.push_back(*Begins);
+        if (At && isImageDataAddress(At - 1))
+          if (const auto Ends = indexedObjectAt(At - 1);
+              Ends && Ends->second <= InvalidVA - Ends->first &&
+              Ends->first + Ends->second == At)
+            Holders.push_back(*Ends);
+        if (Address == Addresses.front())
+          Walked = Holders;
+        else
+          llvm::erase_if(Walked, [&](const Object &Held) {
+            return !llvm::is_contained(Holders, Held);
+          });
+        if (Walked.empty())
+          break;
+      }
+      if (Walked.size() != 1)
+        continue;
+      const va_t Start = Walked.front().first;
+      const va_t End = Start + Walked.front().second;
+      if (llvm::any_of(Bound.Shared, [&](const HighExpr *Address) {
+            return Address->ConstVal == End;
+          }))
+        continue;
+      for (const HighExpr *Address : Addresses)
+        WalkAddresses.emplace(Address, Start);
+      WalkedObjects.push_back(Start);
+    }
   std::function<void(const HighExpr &, bool)> NoteValues =
       [&](const HighExpr &E, bool Addressing) {
         if (MsvcThrowOperands.count(&E))
@@ -4868,7 +5072,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           return;
         }
         if (E.Kind == ExprKind::Const) {
-          if (!Addressing) {
+          // An address of a walk is the walked object's, which is declared
+          // whole below.
+          if (!Addressing && !WalkAddresses.count(&E)) {
             Values.push_back(E.ConstVal);
             ValueExpressions.insert(&E);
           }
@@ -4929,8 +5135,12 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       });
     });
   }
+  for (const va_t Walked : WalkedObjects)
+    NoteWhole(Walked, nullptr, false);
   for (const HighExpr *Constant : ImageConstants) {
     const HighExpr &E = *Constant;
+    if (WalkAddresses.count(Constant))
+      continue;
     const HighFunc *Exposer = ImageConstantFunctions.lookup(Constant);
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,

@@ -1360,6 +1360,206 @@ int main(void) {
   }
 }
 
+// A walk over a table ends at the address where the table does and what
+// follows it begins. To the cursor, which stays in the table it walks, that
+// address is one past the table's end, and the unit spells it so. Read as
+// the object that begins there, it was the address of another object of the
+// unit, which no pointer into the table equals: bzip2's walk over its suffix
+// table, which ends where .dynamic begins, ran off the table. A value that
+// is no such cursor meets the same address as what begins there, in the
+// same function too.
+TEST(CImageObjects, AWalksBoundIsOnePastTheObjectItWalks) {
+  constexpr va_t TableVA = DataVA, NextVA = DataVA + 32;
+  // The table ends its section, a named object follows it in one, or its
+  // bytes are text, which an address of them alone would print as a string
+  // of its own.
+  enum class Table { EndsSection, Named, Text };
+  for (const Table Kind : {Table::EndsSection, Table::Named, Table::Text}) {
+    SCOPED_TRACE(int(Kind));
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::ELF;
+    const std::string Text = "abcdefghijklmnopqrstuvwxyz01234";
+    std::vector<uint8_t> Bytes(32);
+    const uint64_t Values[] = {9, 21, 35, 57};
+    for (unsigned I = 0; I < 4; ++I)
+      putPointer(Bytes, I * 8, Values[I]);
+    if (Kind == Table::Text)
+      std::copy(Text.begin(), Text.end(), Bytes.begin());
+    Img.Segments = {segment(".text", TextVA, std::vector<uint8_t>(0x20),
+                            SegmentFlags::Readable | SegmentFlags::Executable)};
+    if (Kind == Table::Named) {
+      Bytes.resize(64, 0xa5);
+      Img.Segments.push_back(
+          segment(".data", TableVA, std::move(Bytes),
+                  SegmentFlags::Readable | SegmentFlags::Writable));
+      Img.Symbols.push_back(dataSymbol("table", TableVA, 32));
+      Img.Symbols.push_back(dataSymbol("after", NextVA, 32));
+    } else {
+      Img.Segments.push_back(
+          segment(Kind == Table::Text ? ".rodata" : ".data.rel.ro", TableVA,
+                  std::move(Bytes), SegmentFlags::Readable));
+      Img.Segments.push_back(
+          segment(".dynamic", NextVA, std::vector<uint8_t>(32, 0xa5),
+                  SegmentFlags::Readable | SegmentFlags::Writable));
+    }
+    for (const Segment &Seg : llvm::drop_begin(Img.Segments)) {
+      Section Holder;
+      Holder.Name = Seg.Name;
+      Holder.VA = Seg.VA;
+      Holder.Size = Seg.Size;
+      Holder.Flags = Seg.Flags;
+      Img.Sections.push_back(std::move(Holder));
+    }
+    const TypeRef U64 = NdType::makeInt(8, false);
+    const auto Next = [&] {
+      return HighExpr::makeConst(NextVA, 8,
+                                 ConstantAddressProvenance::DataAddress);
+    };
+    const auto Meets = [&](ExprPtr Value) {
+      ExprPtr Test =
+          HighExpr::makeBinop(NdOp::INT_EQUAL, std::move(Value), Next());
+      Test->Type = NdType::makeInt(1, false);
+      auto Wide = std::make_shared<HighExpr>();
+      Wide->Kind = ExprKind::UnaryOp;
+      Wide->Op = NdOp::INT_ZEXT;
+      Wide->Type = U64;
+      Wide->Operands = {std::move(Test)};
+      return Wide;
+    };
+    // Each word read, and that one was: a walk that ends anywhere else
+    // counts another number of them, whatever the bytes it runs into hold.
+    const auto Counted = [&](ExprPtr Address) {
+      return cursorArithmetic(
+          NdOp::INT_ADD,
+          cursorArithmetic(NdOp::INT_ADD, cursorTemp(2),
+                           HighExpr::makeLoad(std::move(Address), U64)),
+          HighExpr::makeConst(uint64_t(1) << 40, 8));
+    };
+    // walk(p): the sum of the table's words, and one more where p is the
+    // address of what follows it.
+    HighFunc Walk = function("walk", U64, TextVA);
+    Walk.Params = {{"arg0", U64}};
+    Walk.Body = {
+        cursorAssignment(
+            0, HighExpr::makeConst(TableVA, 8,
+                                   ConstantAddressProvenance::DataAddress)),
+        cursorAssignment(2, HighExpr::makeConst(0, 8))};
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, cursorTemp(0), Next());
+    Loop.Cond->Type = NdType::makeInt(1, false);
+    Loop.Body = {
+        cursorAssignment(3, cursorTemp(0)),
+        cursorAssignment(2, Counted(cursorTemp(3))),
+        cursorAssignment(0, cursorArithmetic(NdOp::INT_ADD, cursorTemp(3),
+                                             HighExpr::makeConst(8, 8)))};
+    Walk.Body.push_back(std::move(Loop));
+    Walk.Body.push_back(returnStatement(
+        cursorArithmetic(NdOp::INT_ADD, cursorTemp(2), Meets(dataParam(0)))));
+    // A cursor that may hold a caller's pointer too proves nothing of
+    // where it is: the address it meets is what begins there.
+    HighFunc Mixed = function("mixed", U64, TextVA + 0x8);
+    Mixed.Params = {{"arg0", U64}, {"arg1", U64}};
+    HighStmt Given;
+    Given.Kind = StmtKind::If;
+    Given.Cond = dataParam(1);
+    Given.Body = {cursorAssignment(0, dataParam(0))};
+    Mixed.Body = {
+        cursorAssignment(
+            0, HighExpr::makeConst(TableVA + 24, 8,
+                                   ConstantAddressProvenance::DataAddress)),
+        std::move(Given),
+        returnStatement(Meets(cursorArithmetic(NdOp::INT_ADD, cursorTemp(0),
+                                               HighExpr::makeConst(8, 8))))};
+    HighFunc Begins = function("next_begins", U64, TextVA + 0x10);
+    Begins.Body = {returnStatement(Next())};
+    // back(): the same sum from the table's end down to its start. The
+    // cursor starts where the table ends and what follows begins; it is
+    // the table's end, since the address it is held against is the table's.
+    HighFunc Back = function("back", U64, TextVA + 0x14);
+    Back.Body = {cursorAssignment(0, Next()),
+                 cursorAssignment(2, HighExpr::makeConst(0, 8))};
+    HighStmt Down;
+    Down.Kind = StmtKind::DoWhile;
+    Down.Cond = HighExpr::makeBinop(
+        NdOp::INT_NOTEQUAL, cursorTemp(0),
+        HighExpr::makeConst(TableVA, 8,
+                            ConstantAddressProvenance::DataAddress));
+    Down.Cond->Type = NdType::makeInt(1, false);
+    Down.Body = {
+        cursorAssignment(3, cursorArithmetic(NdOp::INT_SUB, cursorTemp(0),
+                                             HighExpr::makeConst(8, 8))),
+        cursorAssignment(2, Counted(cursorTemp(3))),
+        cursorAssignment(0, cursorTemp(3))};
+    Back.Body.push_back(std::move(Down));
+    Back.Body.push_back(returnStatement(cursorTemp(2)));
+    // Neither does a cursor kept in the frame, which another view of its
+    // bytes may write.
+    HighFunc Spilled = function("spilled", U64, TextVA + 0x18);
+    MedVar Slot;
+    Slot.Kind = MedVar::Stack;
+    Slot.Id = 7;
+    Slot.StackOff = -16;
+    Slot.Size = 8;
+    Slot.TheArch = Arch::X64;
+    HighStmt Keep;
+    Keep.Kind = StmtKind::Assign;
+    Keep.Dst = HighExpr::makeVar(Slot, U64);
+    Keep.Val = HighExpr::makeConst(TableVA + 24, 8,
+                                   ConstantAddressProvenance::DataAddress);
+    Spilled.Body = {std::move(Keep),
+                    returnStatement(Meets(cursorArithmetic(
+                        NdOp::INT_ADD, HighExpr::makeVar(Slot, U64),
+                        HighExpr::makeConst(8, 8))))};
+    DataAccessWidths Widths;
+    const std::string Source =
+        emitWithImage({Walk, Mixed, Begins, Back, Spilled}, Img, &Widths);
+    // The whole table; the walk reads nothing of what follows it.
+    EXPECT_NE(Source.find("[32]"), NotFound) << Source;
+    // What the last definition of \p Name returns.
+    const auto Returned = [&](llvm::StringRef Name) {
+      const size_t Begin = Source.rfind((Name + "(").str());
+      const size_t Value =
+          Begin == NotFound ? NotFound : Source.find("return ", Begin);
+      const size_t End = Value == NotFound ? NotFound : Source.find(';', Value);
+      return End == NotFound ? std::string()
+                             : Source.substr(Value + 7, End - Value - 7);
+    };
+    const std::string Follows = Returned("next_begins");
+    ASSERT_FALSE(Follows.empty()) << Source;
+    EXPECT_NE(Returned("spilled").find("== " + Follows), NotFound) << Source;
+    EXPECT_NE(Returned("mixed").find("== " + Follows), NotFound) << Source;
+    const std::string Harness = Source +
+                                "\n#include <string.h>\n#define TEXT " +
+                                (Kind == Table::Text ? "1" : "0") + R"(
+int main(void) {
+  uint64_t sum = 122;
+  if (TEXT) {
+    static const char text[32] = "abcdefghijklmnopqrstuvwxyz01234";
+    sum = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+      uint64_t word;
+      memcpy(&word, text + 8 * i, 8);
+      sum += word;
+    }
+  }
+  sum += 4ull << 40;
+  if (walk(0) != sum || walk(next_begins()) != sum + 1)
+    return 1;
+  if (back() != sum)
+    return 3;
+  return mixed(next_begins() - 8, 1) != 1 ? 2 : 0;
+}
+)";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Harness,
+          {Level, "-fsanitize=address,undefined", "-fno-sanitize-recover=all"});
+  }
+}
+
 TEST(CImageObjects, CursorStorageIsIndependentOfFunctionAndWorkerOrder) {
   BinaryImage Img = dataImage({}, std::vector<uint8_t>(56, 0x80));
   std::vector<HighFunc> Funcs;
