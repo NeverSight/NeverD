@@ -6396,13 +6396,21 @@ the typed callee, including immutable import identities absent from libc tables.
 Windows x64 and ARM64 publish these operands before SSA and record the scalar
 return width; later call setup recovery preserves them. Writable import slots
 retain their runtime target even when the declaration establishes its ABI.
-A C library routine of only floating arguments that no header declares for
-the image, as an MSVC image's UCRT math is, takes the declaration its arity
-table gives (`arityFloatPrototype`): its arguments and its floating return of
-the row's width. Its calls passed `log` and `exp` no argument, the double in
-XMM0 being no integer register a Win64 call takes by position. A row with an
-integer or a pointer among its arguments gives none: no count tells the two
-apart.
+A C library routine of floating arguments that no header declares for the
+image, as an MSVC image's UCRT math is, takes the declaration its arity table
+gives (`arityFloatPrototype`): its arguments, and its floating return of the
+row's width or the other result the row names (`LibCMathResult`), as `lrint`'s
+`long` or `sincos`'s none. Its calls passed `log` and `exp` no argument, the
+double in XMM0 being no integer register a Win64 call takes by position. An
+integer or a pointer after the floating arguments, as `ldexp`'s exponent is,
+is a word on a target where an int, a long and a pointer are one alike;
+elsewhere such a row gives none, since no count tells them apart. A routine
+the table lacks is an integer one to its callers: `x = sinf(y)` passed no
+argument and read RAX. `kMathArity` leaves out only the routines its fields
+cannot describe, which pass an integer before a float (`jn`), take a long
+double, or take one floating type and return another (`fadd`). The GNU C
+Library's `__exp_finite`, which programs built with `-ffast-math` against 2.30
+and older import, is `exp` (`routineOfSymbol`).
 A routine of the C library's prototype table that no header declares for the
 image, with a parameter wider than an argument word, takes the table's
 declaration (`tablePrototype`): each spelling's own type, a pointer for any

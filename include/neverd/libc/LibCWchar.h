@@ -49,6 +49,17 @@ inline constexpr auto kWcharArity = std::to_array<LibCArityEntry>({
     {"wcwidth", {1, 0}}, {"wcswidth", {2, 0}},   {"__mbrlen", {3, 0}},
 });
 
+/// The wchar.h conversions to a floating value, as stdlib.h's strtod.
+/// {IntArgs, FpArgs, FpIsFloat, FpFirst, FpRet, FpRetLongDouble}.
+inline constexpr auto kWcharFloatArity = std::to_array<LibCArityEntry>({
+    {"wcstod", {2, 0, false, false, true}},
+    {"wcstod_l", {3, 0, false, false, true}},
+    {"wcstof", {2, 0, true, false, true}},
+    {"wcstof_l", {3, 0, true, false, true}},
+    {"wcstold", {2, 0, false, false, false, true}},
+    {"wcstold_l", {3, 0, false, false, false, true}},
+});
+
 } // namespace neverd::libc
 
 #endif // NEVERD_LIBC_LIBCWCHAR_H

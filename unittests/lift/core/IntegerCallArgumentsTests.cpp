@@ -145,10 +145,11 @@ TEST(FixedIntegerCallArguments, I386UsesDeclaredStackWidthsWithoutRegparm) {
   }
 }
 
-TEST(FloatingCallArguments, I386MixedParametersRetainSingleRegisterResults) {
+TEST(FloatingCallArguments, I386MixedParametersRetainIntegerResults) {
   for (auto Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO}) {
-    for (uint16_t Bytes : {1u, 2u, 4u}) {
+    // EAX holds a result of up to four bytes, EDX:EAX one of eight.
+    for (uint16_t Bytes : {1u, 2u, 4u, 8u}) {
       const auto Layout = floatingCallArguments(
           Arch::X86, Format, NdType::makeInt(Bytes),
           {NdType::makeInt(4), NdType::makeFloat(4), NdType::makeFloat(8)});
@@ -163,8 +164,9 @@ TEST(FloatingCallArguments, I386MixedParametersRetainSingleRegisterResults) {
         EXPECT_EQ(Layout->Scalars[I].Floating, I != 0);
       }
       EXPECT_TRUE(floatingCallTypes(Arch::X86, Format, *Layout));
+      EXPECT_EQ(integerResultInTemporary(Arch::X86, *Layout), Bytes == 8);
     }
-    EXPECT_FALSE(floatingCallArguments(Arch::X86, Format, NdType::makeInt(8),
+    EXPECT_FALSE(floatingCallArguments(Arch::X86, Format, NdType::makeInt(16),
                                        {NdType::makeFloat(4)}));
   }
 }

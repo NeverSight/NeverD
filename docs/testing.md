@@ -28385,6 +28385,18 @@ routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either
 word at O0/O2 with undefined-behavior traps. The fixed import ABI, rather than
 the store's vector transport, determines its scalar argument positions.
+
+`LibCArity.FloatMathIsWhatItsHeaderDeclares` compares each row of the math
+table with the type the platform's `<math.h>` gives the routine, and
+`FloatAndDoubleMathAreOneShape` the `float` form of each with the `double` one.
+`MathResultsFollowThePlatformsIntegerWidths` checks the declarations made of
+the rows that return an integer, a pointer or nothing.
+`SysVCallContract.MathImportsTakeAndReturnWhatTheirHeadersDeclare` and
+`I386CallContract.MathImportsReturnWhatTheirHeadersDeclare` run the C of
+callers of `sinf`, `lrint`, `sincos`, `ldexp`, `ilogb` and `llrint` on both
+routes. They fail where a routine the table lacks passes no argument or
+returns RAX.
+
 `MedCachedCallTarget.CapturedScalarImportsKeepTheirDeclaredPointerType`
 checks x64 and ARM64 Windows pointer declarations and executes their scalar
 source projection on the host, including replacement of the import slot after

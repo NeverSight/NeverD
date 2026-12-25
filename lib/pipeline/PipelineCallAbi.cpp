@@ -3085,10 +3085,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
             if (!Sig->FpRetComplex) {
               IntArgs = Sig->IntArgs;
               FpArgs = Sig->FpArgs;
-              bool ScalarFPRet = (Sig->FpArgs > 0 && Sig->IntArgs == 0) ||
-                                 Sig->FpRet || Sig->FpRetLongDouble;
-              if (ScalarFPRet)
-                FpRetSize = Sig->FpIsFloat ? 4 : 8;
+              FpRetSize = Sig->FpRetLongDouble ? sizeof(double)
+                                               : libc::floatReturnBytes(*Sig);
             }
           }
         } else if (auto It = ByEntry.find(Target); It != ByEntry.end()) {

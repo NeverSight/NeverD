@@ -53,7 +53,8 @@ struct FloatingCallArguments {
   /// An o32 double in a GPR pair occupies one logical entry at its first word.
   std::vector<ScalarParameter> Scalars;
   /// AArch64/x64 integer and pointer results use their native result register;
-  /// MIPS results use v0 or the ordered v0/v1 pair.
+  /// MIPS results use v0 or the ordered v0/v1 pair, i386 and ARM ones EAX or
+  /// r0, or the pair with EDX or r1.
   /// A void call has no result. HFA descriptors keep
   /// their existing ReturnElements and floating element convention.
   NdTypeKind ReturnKind = NdTypeKind::Float;
@@ -80,6 +81,12 @@ floatingCallArguments(Arch A, BinaryFormat F, const TypeRef &ReturnType,
                       llvm::ArrayRef<TypeRef> Parameters,
                       std::optional<unsigned> FixedCount = std::nullopt,
                       InstructionMode EntryMode = InstructionMode::Default);
+
+/// Whether the integer result of \p Signature is no one whole result
+/// register, so that a bound call defines a temporary and its result
+/// registers read their words of it: any width but a register's on MIPS, and
+/// a 64-bit integer in the register pair of i386 or ARM.
+bool integerResultInTemporary(Arch A, const FloatingCallArguments &Signature);
 
 struct FloatingCallTypes {
   TypeRef Result;

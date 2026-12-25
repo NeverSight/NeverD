@@ -157,11 +157,10 @@ floatingCallArguments(Arch A, BinaryFormat F, const TypeRef &ReturnType,
     const bool IntegerPair =
         isMIPS(A) && ReturnType && ReturnType->Kind == NdTypeKind::Int &&
         ReturnType->Size == 2 * getTargetRegInfo(A).integerReturnWordBytes();
-    const bool ScalarIntegerResult =
-        (A == Arch::X64 || A == Arch::AArch64 ||
-         ((A == Arch::X86 || A == Arch::ARM) && ReturnType &&
-          ReturnType->Size <= getTargetRegInfo(A).FullRegWidth)) &&
-        ScalarParameter(ReturnType);
+    // A 64-bit integer returns in a register pair on i386 and ARM (`llrint`).
+    const bool ScalarIntegerResult = (A == Arch::X64 || A == Arch::AArch64 ||
+                                      A == Arch::X86 || A == Arch::ARM) &&
+                                     ScalarParameter(ReturnType);
     if ((!isMIPS(A) && !VoidReturn && !ScalarIntegerResult) || !ReturnType ||
         (!isMIPS(A) && !llvm::any_of(Parameters, Scalar)) ||
         (ReturnType->Kind != NdTypeKind::Void && !IntegerPair &&
@@ -254,6 +253,17 @@ floatingCallArguments(Arch A, BinaryFormat F, const TypeRef &ReturnType,
     Result.ParameterBytes.push_back(Parameters[I]->Size);
   }
   return Result;
+}
+
+bool integerResultInTemporary(Arch A, const FloatingCallArguments &Signature) {
+  if (!Signature.ReturnBytes || Signature.ReturnElements ||
+      Signature.ReturnKind == NdTypeKind::Float ||
+      Signature.ReturnKind == NdTypeKind::Void)
+    return false;
+  const unsigned Word = getTargetRegInfo(A).integerReturnWordBytes();
+  return isMIPS(A) ? Signature.ReturnBytes != Word
+                   : (A == Arch::X86 || A == Arch::ARM) &&
+                         Signature.ReturnBytes == 2 * Word;
 }
 
 std::optional<FloatingCallTypes>

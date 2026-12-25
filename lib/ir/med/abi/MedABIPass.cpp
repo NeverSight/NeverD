@@ -2221,7 +2221,7 @@ boundFloatingCallArguments(const MedOp &Op, Arch A, BinaryFormat F) {
         (Signature.ReturnKind == NdTypeKind::Void
              ? Op.Output.Size != 0
              : Op.Output.Size != Signature.ReturnBytes ||
-                   (isMIPS(A) && Signature.ReturnBytes != Registers.FullRegWidth
+                   (integerResultInTemporary(A, Signature)
                         ? Op.Output.Kind != MedVar::Temp
                         : Op.Output.Kind != MedVar::Reg ||
                               Op.Output.RegOff != Registers.IntReturnReg)))

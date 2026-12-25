@@ -1840,9 +1840,13 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         }
 
       // A selected caller can omit the body that established this complete
-      // scalar FP signature. Its declaration must keep that recovered ABI;
-      // machine vector operands do not make the callee return an integer.
-      if (!Callee && CI && !CI->IsIndirect) {
+      // scalar FP signature, and an import has none. Its declaration must keep
+      // that recovered ABI; machine vector operands do not make the callee
+      // return an integer. A call through the import's own slot names it only
+      // where the signature is bound to the call.
+      if (!Callee && CI &&
+          (!CI->IsIndirect ||
+           (Op.ScalarCallSignature && !IndirectImportName.empty()))) {
         if (const auto Signature = recoveredFloatingCallArguments(
                 Op, *CI, TargetArch, TargetFormat)) {
           const std::string Name =
@@ -1905,11 +1909,13 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         // `_Complex` result (csqrt/cexp/cpow -- FpRetComplex): a 2-element FP
         // aggregate returned in two FP registers, declared as a `{fp,fp}`
         // struct return so the struct-return flatten below packs both result
-        // registers.
+        // registers.  A routine that takes FP arguments and returns an
+        // integer or nothing (lrint, isnan, sincos -- Result) keeps the
+        // call's integer return.
         bool LongDoubleAsDouble = Arity && Arity->FpRetLongDouble && Img &&
                                   Img->isMachO() && TargetArch == Arch::AArch64;
-        bool ReturnsFp = Arity && (Arity->FpArgs > 0 || Arity->FpRet ||
-                                   LongDoubleAsDouble || Arity->FpRetComplex);
+        bool UsesFp = Arity && (Arity->FpArgs > 0 || Arity->FpRet ||
+                                LongDoubleAsDouble || Arity->FpRetComplex);
         bool ArgsModelled = Arity && (Arity->FpArgs == 0 ||
                                       Arity->IntArgs == 0 || Arity->FpFirst);
         bool IsPlainInteger =
@@ -1926,7 +1932,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           Callee = llvm::Function::Create(
               FT, llvm::GlobalValue::ExternalLinkage, CalleeName, Mod);
           Callee->setCallingConv(llvm::CallingConv::C);
-        } else if (Arity && ReturnsFp && ArgsModelled) {
+        } else if (UsesFp && ArgsModelled) {
           auto *FpTy = Arity->FpIsFloat ? llvm::Type::getFloatTy(*Ctx)
                                         : llvm::Type::getDoubleTy(*Ctx);
           const int NFp = Arity->FpArgs, NInt = Arity->IntArgs;
@@ -1947,7 +1953,9 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           // back correctly via the S0/S1 sub-register views.  If only the
           // real part was used (output stayed a single register), a scalar FP
           // return (real part in d0) is exactly right, so fall through.
-          llvm::Type *RetTy2 = FpTy;
+          llvm::Type *RetTy2 =
+              Arity->Result == libc::LibCMathResult::ByArguments ? FpTy
+                                                                 : IntegerRetTy;
           if (Arity->FpRetComplex && Op.Output.Kind == MedVar::Temp &&
               Op.Output.Size >= 2) {
             unsigned Half = static_cast<unsigned>(Op.Output.Size) / 2;
@@ -2026,15 +2034,14 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       if (Callee && Callee->isDeclaration() && !Callee->isVarArg() &&
           !PrototypeArguments && !Op.IntegerCallSignature &&
           !Op.ScalarCallSignature && !Op.SourceCallHint && !Op.ExactArguments &&
-          Callee->getReturnType()->isFloatingPointTy() &&
-          Callee->arg_size() >= 2 && Args.size() == Callee->arg_size()) {
+          Callee->arg_size() >= 2 && Args.size() == Callee->arg_size() &&
+          Callee->getFunctionType()->getParamType(0)->isFloatingPointTy()) {
         if (const auto Arity = libc::libcArityForSymbol(
                 CalleeName, TargetLibC,
                 getTargetRegInfo(TargetArch).PointerSize);
             Arity && Arity->FpFirst && Arity->IntArgs > 0 &&
             Arity->FpArgs > 0 &&
-            Arity->IntArgs + Arity->FpArgs == static_cast<int>(Args.size()) &&
-            Callee->getFunctionType()->getParamType(0)->isFloatingPointTy())
+            Arity->IntArgs + Arity->FpArgs == static_cast<int>(Args.size()))
           std::rotate(Args.begin(), Args.begin() + Arity->IntArgs, Args.end());
       }
 

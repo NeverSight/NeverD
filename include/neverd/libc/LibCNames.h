@@ -31,6 +31,17 @@ struct BinaryImage;
 
 namespace neverd::libc {
 
+/// What a routine with floating arguments returns, where they do not say it.
+enum class LibCMathResult : uint8_t {
+  ByArguments, ///< A float, as the row's other fields say, or an integer or a
+               ///< pointer where they name none.
+  Int,         ///< int (ilogb, isnan).
+  Long,        ///< long (lrint).
+  LongLong,    ///< long long (llrint).
+  Pointer,     ///< A pointer (ecvt).
+  Void,        ///< Nothing (sincos).
+};
+
 /// Integer/pointer and floating-point argument counts of a non-variadic libc
 /// function with a fixed, well-known signature.
 struct LibCArity {
@@ -69,14 +80,19 @@ struct LibCArity {
              ///< conservative `(...)->i64` fallback reads only the
              ///< integer return register, so the real part is garbage
              ///< and the imaginary part is 0.
+  /// The result of a routine whose floating arguments would say it returns a
+  /// float and which returns none.
+  LibCMathResult Result = LibCMathResult::ByArguments;
 };
 
 /// The bytes of the scalar float a routine of \p Arity returns: the tables
 /// list a routine with only floating arguments, or its floating arguments
-/// first, by its floating return, and mark one without (FpRet); a long
-/// double or complex return is no scalar in the vector register.
+/// first, by its floating return, and mark one without floating arguments
+/// (FpRet) and one that returns no float (Result); a long double or complex
+/// return is no scalar in the vector register.
 constexpr uint16_t floatReturnBytes(const LibCArity &Arity) {
-  if (Arity.FpRetLongDouble || Arity.FpRetComplex ||
+  if (Arity.Result != LibCMathResult::ByArguments || Arity.FpRetLongDouble ||
+      Arity.FpRetComplex ||
       !(Arity.FpRet || Arity.FpFirst ||
         (Arity.FpArgs > 0 && Arity.IntArgs == 0)))
     return 0;
@@ -87,10 +103,11 @@ constexpr uint16_t floatReturnBytes(const LibCArity &Arity) {
 /// fixed base AAPCS32 routine. A mixed signature without FP-first order
 /// needs a placement proof for alignment gaps, which arity cannot give.
 constexpr int aapcs32FloatingArgumentWords(const LibCArity &Arity) {
-  if (Arity.FpArgs <= 0 || (Arity.IntArgs != 0 && !Arity.FpFirst))
+  if (Arity.FpArgs <= 0 || (Arity.IntArgs != 0 && !Arity.FpFirst) ||
+      Arity.FpRetLongDouble || Arity.FpRetComplex)
     return 0;
-  const int Words = floatReturnBytes(Arity) / sizeof(uint32_t);
-  return Arity.FpArgs * Words;
+  const size_t Bytes = Arity.FpIsFloat ? sizeof(float) : sizeof(double);
+  return Arity.FpArgs * static_cast<int>(Bytes / sizeof(uint32_t));
 }
 
 /// A single (name, arity) row of a per-header arity table (kStdioArity,
