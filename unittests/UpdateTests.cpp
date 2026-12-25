@@ -186,6 +186,17 @@ TEST(UpdateSums, ReadsSha256Sums) {
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 }
 
+TEST(UpdateSums, MatchesOnlyEquivalentDebianNightlyNames) {
+  const std::string Digest(64, 'a');
+  const auto Sums = Digest + "  packages/NeverD.nightly.deb\n";
+  EXPECT_EQ(sha256FromSums(Sums, "NeverD~nightly.deb"), Digest);
+  EXPECT_EQ(sha256FromSums(Sums, "NeverD.nightly.deb"), Digest);
+  EXPECT_FALSE(sha256FromSums(Sums, "NeverD.deb"));
+  EXPECT_FALSE(sha256FromSums(Digest + "  NeverD.deb\n",
+                            "NeverD.nightly.deb"));
+  EXPECT_FALSE(sha256FromSums(Sums, "NeverD~nightly-other.deb"));
+}
+
 TEST(UpdateInstallMode, DetectsPackageAndPortableLayouts) {
   InstallProbe Probe;
   Probe.ExecutablePath = "/Applications/NeverD.app/Contents/MacOS/NeverD";
