@@ -24,6 +24,7 @@
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedSwitchNorm.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86AddressIndex.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -11145,6 +11146,86 @@ TEST(MedParamTypes, AnX86AccessAddsAnIndexToItsBasePointer) {
               Mode == 1 ? NdTypeKind::Int : NdTypeKind::Ptr);
     EXPECT_EQ(Func.TypedParams[1].Type->Kind,
               Mode == 0 ? NdTypeKind::Int : NdTypeKind::Ptr);
+  }
+}
+
+TEST(MedParamTypes, AWordAddedToAConstantAddressIsItsOffset) {
+  // `movzx eax, byte [table+rcx]` reads an object the code holds the address
+  // of: the incoming word is the offset into it. Added to a number, the word
+  // is the pointer and the number a displacement. The access may read the
+  // sum through a copy of it, and a register may hold the address, as
+  // `lea rax, [rip+table]` leaves it for `movzx eax, byte [rdi+rax]`.
+  enum {
+    ToAnAddress,
+    ToANumber,
+    ThroughACopy,
+    AlsoAlone,
+    ToAHeldAddress,
+    ToAHeldNumber,
+    // A register whose number a temporary that holds an address shares.
+    ToAnotherValue,
+    Modes
+  };
+  for (unsigned Mode = 0; Mode < Modes; ++Mode) {
+    SCOPED_TRACE(Mode);
+    MedFunc Func;
+    Func.CC = CallingConv::Win64;
+    Func.Entry = 0x9800;
+    Func.Name = "indexed_table";
+    Func.Blocks.resize(1);
+    Func.Blocks[0].Id = 0;
+    MedVar Param;
+    Param.Kind = MedVar::Param;
+    Param.Id = 4;
+    Param.RegOff = kNoParamReg;
+    Param.Size = 8;
+    Param.TheArch = Arch::X64;
+    Func.Params.push_back(Param);
+    const bool Number = Mode == ToANumber || Mode == ToAHeldNumber;
+    MedVar Fixed =
+        MedVar::makeConst(0x140003000, 8,
+                          Number ? ConstantAddressProvenance::Scalar
+                                 : ConstantAddressProvenance::DataAddress);
+    if (Mode == ToAHeldAddress || Mode == ToAHeldNumber ||
+        Mode == ToAnotherValue) {
+      const MedVar Held = temp(14, 1, 8, Arch::X64);
+      MedOp Hold = unary(NdOp::COPY, Held, Fixed);
+      Hold.Addr = 0x9804;
+      Func.Blocks[0].Ops.push_back(Hold);
+      Fixed = Held;
+      if (Mode == ToAnotherValue)
+        Fixed.Kind = MedVar::Reg;
+    }
+    const MedVar Sum = temp(10, 1, 8, Arch::X64);
+    MedOp Add = Mode == ToAHeldAddress
+                    ? binary(NdOp::INT_ADD, Sum, Param, Fixed)
+                    : binary(NdOp::INT_ADD, Sum, Fixed, Param);
+    Add.Addr = 0x9808;
+    Func.Blocks[0].Ops.push_back(Add);
+    MedVar Address = Sum;
+    if (Mode == ThroughACopy) {
+      Address = temp(13, 1, 8, Arch::X64);
+      MedOp Copy = unary(NdOp::COPY, Address, Sum);
+      Copy.Addr = 0x9808;
+      Func.Blocks[0].Ops.push_back(Copy);
+    }
+    MedOp Load = unary(NdOp::LOAD, temp(11, 1, 1, Arch::X64), Address);
+    Load.Addr = 0x9808;
+    Func.Blocks[0].Ops.push_back(Load);
+    if (Mode == AlsoAlone) {
+      MedOp Alone = unary(NdOp::LOAD, temp(12, 1, 8, Arch::X64), Param);
+      Alone.Addr = 0x980C;
+      Func.Blocks[0].Ops.push_back(Alone);
+    }
+    inferMedTypes(Func, Arch::X64);
+    ASSERT_EQ(Func.TypedParams.size(), 1u);
+    const bool Pointer = Number || Mode == AlsoAlone || Mode == ToAnotherValue;
+    EXPECT_EQ(Func.TypedParams[0].Type->Kind,
+              Pointer ? NdTypeKind::Ptr : NdTypeKind::Int);
+    const std::set<int> Pointers = detectPtrParamIds(Func);
+    EXPECT_EQ(Pointers.count(Param.Id), Pointer ? 1u : 0u);
+    // The layers above ask for the index words themselves.
+    EXPECT_EQ(llvm::count(x86AddressIndexValues(Func), Param), Pointer ? 0 : 1);
   }
 }
 

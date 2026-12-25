@@ -1546,6 +1546,57 @@ int pick_checked(const char *xs, unsigned long n, unsigned long i) {
   }
 }
 
+TEST_F(ELFFunctionListingTest, ATableReadTakesItsIndexAsAnInteger) {
+  // `movzx eax, byte [rdi+rax]` with the table's address in RAX reads an
+  // object the code holds the address of: the incoming word is the offset
+  // into it, not a pointer.
+  const fs::path Source = tmpFile("table.c");
+  std::ofstream(Source) << R"(
+static const unsigned char weights[64] = {3, 1, 4, 1, 5, 9, 2, 6};
+static unsigned long totals[64];
+unsigned char weight(unsigned long i) { return weights[i]; }
+unsigned long add_total(unsigned long i, unsigned long n) {
+  return totals[i] += n;
+}
+)";
+  const fs::path Library = tmpFile("table.so");
+  const auto Built =
+      exec("clang", {"--target=x86_64-linux-gnu", "-O2", "-fPIC", "-shared",
+                     "-nostdlib", "-o", Library.string(), Source.string()});
+  ASSERT_EQ(Built.exitCode, 0) << Built.err;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const fs::path C = tmpFile(LLVM ? "table-llvm.c" : "table.c.out");
+    std::vector<std::string> Args = {"decompile", "-o", C.string(),
+                                     Library.string()};
+    if (LLVM)
+      Args.insert(Args.begin() + 1, "--llvm");
+    const auto Decompiled = exec(ndBin(), Args);
+    ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+    std::ifstream Input(C);
+    const std::string Text((std::istreambuf_iterator<char>(Input)), {});
+    // The line that opens a definition.
+    const auto Signature = [&](llvm::StringRef Name) -> std::string {
+      const std::string Key = " " + Name.str() + "(";
+      for (size_t At = Text.find(Key); At != std::string::npos;
+           At = Text.find(Key, At + 1)) {
+        const size_t Begin = Text.rfind('\n', At) + 1;
+        const std::string Line =
+            Text.substr(Begin, Text.find('\n', At) - Begin);
+        if (llvm::StringRef(Line).ends_with("{"))
+          return Line;
+      }
+      return {};
+    };
+    const std::string WeightLine = Signature("weight");
+    const std::string TotalLine = Signature("add_total");
+    ASSERT_FALSE(WeightLine.empty()) << Text;
+    ASSERT_FALSE(TotalLine.empty()) << Text;
+    EXPECT_EQ(WeightLine.find("void*"), std::string::npos) << WeightLine;
+    EXPECT_EQ(TotalLine.find("void*"), std::string::npos) << TotalLine;
+  }
+}
+
 TEST_F(ELFFunctionListingTest, AGoStringNoteEndsWhereItsLengthSays) {
   // Go keeps its strings back to back with no terminator and passes each as
   // its address and its length: the note beside a string argument reads that

@@ -63,8 +63,9 @@ std::vector<MedVar> x86AddressIndexValues(const MedFunc &Func) {
       if (Op.Output.Id >= 0 && Op.Output.Size)
         Definitions[{Op.Output.Id, Op.Output.SSAVer}] = &Op;
   std::map<Key, MedVar> Words;
-  // Words used as pointers on their own, and the bases of the pairs.
-  std::set<Key> Pointers, Bases;
+  // Words used as pointers on their own, the bases of the pairs, and the
+  // words added to an address the code holds as a constant.
+  std::set<Key> Pointers, Bases, Offsets;
   std::vector<std::pair<Key, Key>> Pairs;
   for (const auto &Block : Func.Blocks)
     for (const auto &Op : Block.Ops) {
@@ -80,18 +81,50 @@ std::vector<MedVar> x86AddressIndexValues(const MedFunc &Func) {
       }
       if (Address->Kind != MedVar::Temp || Address->Id < 0)
         continue;
-      const auto It = Definitions.find({Address->Id, Address->SSAVer});
+      // The sum the access reads through, past the copies of it.
+      auto It = Definitions.find({Address->Id, Address->SSAVer});
+      for (size_t Copies = 0;
+           Copies < Definitions.size() && It != Definitions.end() &&
+           It->second->Opcode == NdOp::COPY && It->second->NumInputs == 1 &&
+           It->second->Inputs[0].Kind == MedVar::Temp;
+           ++Copies)
+        It = Definitions.find(
+            {It->second->Inputs[0].Id, It->second->Inputs[0].SSAVer});
       if (It == Definitions.end() || It->second->Opcode != NdOp::INT_ADD ||
           It->second->NumInputs != 2)
         continue;
       const MedOp &Add = *It->second;
       const MedVar &Base = Add.Inputs[0], &Index = Add.Inputs[1];
-      if (incoming(Base) && Index.isConst()) {
-        Pointers.insert(keyOf(Base));
+      // The constant a term is, written out or copied into the register or
+      // temporary the instruction adds.
+      const auto Constant = [&](const MedVar &Term) -> const MedVar * {
+        if (Term.isConst())
+          return &Term;
+        const auto Def = Definitions.find({Term.Id, Term.SSAVer});
+        return Def != Definitions.end() && Def->second->Output == Term &&
+                       Def->second->Opcode == NdOp::COPY &&
+                       Def->second->NumInputs == 1 &&
+                       Def->second->Inputs[0].isConst()
+                   ? &Def->second->Inputs[0]
+                   : nullptr;
+      };
+      // A constant address is what the access is based on, and the word
+      // added to it the offset into that object. A number is a displacement
+      // from what the word points to.
+      const auto WithConstant = [&](const MedVar &Word, const MedVar &Fixed) {
+        if (!isAddressProvenance(Fixed.Provenance)) {
+          Pointers.insert(keyOf(Word));
+        } else if (x86(Word)) {
+          Words.emplace(keyOf(Word), Word);
+          Offsets.insert(keyOf(Word));
+        }
+      };
+      if (const MedVar *Fixed = Constant(Index); Fixed && incoming(Base)) {
+        WithConstant(Base, *Fixed);
         continue;
       }
-      if (incoming(Index) && Base.isConst()) {
-        Pointers.insert(keyOf(Index));
+      if (const MedVar *Fixed = Constant(Base); Fixed && incoming(Index)) {
+        WithConstant(Index, *Fixed);
         continue;
       }
       // The access's own sum: the instruction computes it where it reads
@@ -115,6 +148,9 @@ std::vector<MedVar> x86AddressIndexValues(const MedFunc &Func) {
       continue;
     Indices.push_back(Words.at(Offset));
   }
+  for (const Key &Offset : Offsets)
+    if (!Pointers.count(Offset) && Listed.insert(Offset).second)
+      Indices.push_back(Words.at(Offset));
   return Indices;
 }
 
