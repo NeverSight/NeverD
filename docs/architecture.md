@@ -7196,7 +7196,9 @@ value there, whatever the body loaded and popped (`LowFunc::ReturnsNoX87Value`):
 the function's proved call contract says so, or, where a callee it cannot
 follow hides the depth, the values the return's own block wrote and has not
 popped. A function that ended in `fstp` was typed `double` from the value it
-had stored, and returned it.
+had stored, and returned it. Where the depth is hidden and each block that
+returns pushed a value after its last call to such a callee, those values are
+the result (`bindReturn`): the x87 stack holds nothing else at a return.
 A tail call that forwards a float is rewired to the vector register after
 its arguments are recovered. Where the call's result was already moved to
 the value the caller's SSA holds for that register after the call

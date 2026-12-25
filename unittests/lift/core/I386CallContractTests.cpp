@@ -1412,7 +1412,7 @@ TEST(I386CallContract, AFunctionThatPopsItsX87ValueReturnsNoFloat) {
   // pointer hides how deep the x87 stack is after it, and with it the depth
   // at the return.
   for (const bool CallsUnknown : {false, true})
-    for (const bool Returns : {false, !CallsUnknown}) {
+    for (const bool Returns : {false, true}) {
       SCOPED_TRACE(CallsUnknown);
       SCOPED_TRACE(Returns);
       std::vector<uint8_t> Code;
@@ -1444,6 +1444,36 @@ int main(void) {
               EXPECT_NE(Source.find("void wrap("), std::string::npos) << Source;
           });
     }
+}
+
+TEST(I386CallContract, AFloatPushedOnEachWayOutIsTheResult) {
+  // double wrap(double *p, void (*call)(void)) {
+  //   call(); return signbit(*p) ? -*p : *p; }
+  // The callee behind the pointer hides how deep the x87 stack is, but each
+  // return leaves a value its own block pushed after the call.
+  const std::vector<uint8_t> Code = {
+      0xFF, 0x54, 0x24, 0x08, // call dword ptr [esp+8]
+      0x8B, 0x4C, 0x24, 0x04, // mov ecx, [esp+4]
+      0x83, 0x79, 0x04, 0x00, // cmp dword ptr [ecx+4], 0
+      0x78, 0x03,             // js to the negation
+      0xDD, 0x01, 0xC3,       // fld qword ptr [ecx]; ret
+      0xDD, 0x01, 0xD9, 0xE0, // fld qword ptr [ecx]; fchs
+      0xC3};                  // ret
+  runOnI386(makeELFImage(Code, {}), "", R"(
+static int called;
+static void call(void) { ++called; }
+int main(void) {
+  double (*magnitude)(double *, void (*)(void)) =
+      (double (*)(double *, void (*)(void)))wrap;
+  double values[] = {-1.5, 2.5};
+  return magnitude(&values[0], call) != 1.5 ||
+         magnitude(&values[1], call) != 2.5 || called != 2;
+}
+)",
+            [](const std::string &Source) {
+              EXPECT_NE(Source.find("double wrap("), std::string::npos)
+                  << Source;
+            });
 }
 
 TEST(I386CallContract, AStoredDoubleFillsBothOfItsArgumentWords) {

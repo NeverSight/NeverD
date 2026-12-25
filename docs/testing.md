@@ -28425,7 +28425,9 @@ that ends by storing a call's floating result, and
 `AFunctionThatPopsItsX87ValueReturnsNoFloat` one that loads, stores and pops a
 double, with and without a callee that hides the depth of the x87 stack. Both
 return nothing. They fail where such a function is given an integer or a
-`double` result.
+`double` result. Its variants that keep the double, and
+`AFloatPushedOnEachWayOutIsTheResult`, fail where a hidden depth turns the
+result into the EAX the callee left.
 `MedCachedCallTarget.CapturedScalarImportsKeepTheirDeclaredPointerType`
 checks x64 and ARM64 Windows pointer declarations and executes their scalar
 source projection on the host, including replacement of the import slot after
