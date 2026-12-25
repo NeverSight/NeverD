@@ -17,6 +17,7 @@ Lines starting with `#` and blank lines in the mapping file are ignored.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -30,7 +31,7 @@ SKIP_DIR_PREFIXES = ("build", "third_party", ".git", "corpus")
 
 def load_mapping(path: Path) -> dict[str, str]:
     mapping: dict[str, str] = {}
-    for lineno, raw in enumerate(path.read_text().splitlines(), 1):
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -52,13 +53,16 @@ def iter_sources():
         base = REPO / root
         if not base.is_dir():
             continue
-        for path in base.rglob("*"):
-            if path.suffix not in SUFFIXES or not path.is_file():
-                continue
-            rel_parts = path.relative_to(REPO).parts
-            if any(part.startswith(SKIP_DIR_PREFIXES) for part in rel_parts):
-                continue
-            yield path
+        # Prune excluded subtrees before visiting their contents.
+        for directory, subdirs, filenames in os.walk(base):
+            subdirs[:] = [name for name in subdirs
+                          if not name.startswith(SKIP_DIR_PREFIXES)]
+            for name in filenames:
+                if name.startswith(SKIP_DIR_PREFIXES):
+                    continue
+                path = Path(directory) / name
+                if path.suffix in SUFFIXES and path.is_file():
+                    yield path
 
 
 def build_pattern(mapping: dict[str, str]) -> re.Pattern[str]:
@@ -85,7 +89,8 @@ def main() -> int:
     changed: list[tuple[str, int]] = []
     for path in iter_sources():
         try:
-            text = path.read_text()
+            # Keep the original newline bytes, including mixed CRLF/LF.
+            text = path.read_bytes().decode("utf-8")
         except UnicodeDecodeError:
             continue
         new_text, count = pattern.subn(
@@ -94,7 +99,7 @@ def main() -> int:
         if count:
             changed.append((path.relative_to(REPO).as_posix(), count))
             if not args.check:
-                path.write_text(new_text)
+                path.write_bytes(new_text.encode("utf-8"))
 
     if not changed:
         print("no include paths matched the mapping")
