@@ -98,14 +98,13 @@ void projectProtectedSources(const LowFunc &Low, const MedFunc &Med,
     *Calls = std::move(ProjectedCalls);
 }
 
-std::optional<uint64_t>
-proveSEHEstablisherFrame(const LowFunc &Low, const MedFunc &Med, va_t Handler,
-                         const TargetRegInfo &TRI, bool OrdinaryEntry,
-                         llvm::StringRef LocalUnwindDigest,
-                         bool CxxContinuation,
-                         std::vector<int> *ProtectedSources,
-                         std::map<int, std::set<va_t>> *ProtectedCalls,
-                         LowSEHFrameUse Use, bool *UnresolvedEntries) {
+std::optional<uint64_t> proveSEHEstablisherFrame(
+    const LowFunc &Low, const MedFunc &Med, va_t Handler,
+    const TargetRegInfo &TRI, bool OrdinaryEntry,
+    llvm::StringRef LocalUnwindDigest, bool CxxContinuation,
+    std::vector<int> *ProtectedSources,
+    std::map<int, std::set<va_t>> *ProtectedCalls, LowSEHFrameUse Use,
+    bool *UnresolvedEntries, const std::set<LowOpSite> *ProbedAllocations) {
   auto Fail = [](const std::string &Why) -> void {
     throw LowToMedConversionError(
         std::string("Windows SEH establisher frame: ") + Why);
@@ -120,9 +119,9 @@ proveSEHEstablisherFrame(const LowFunc &Low, const MedFunc &Med, va_t Handler,
           {Exit.CallAddr, Exit.CallSeq, Exit.Target, Exit.TargetFrame});
   for (va_t Target : Med.SEHHandlerUnwindTargets)
     Exits.push_back({InvalidVA, -1, Target, 0});
-  auto Proof = proveLowSEHEstablisherFrame(Low, Handler, TRI, OrdinaryEntry,
-                                           WorkRemaining, LocalUnwindDigest,
-                                           CxxContinuation, Use, Exits);
+  auto Proof = proveLowSEHEstablisherFrame(
+      Low, Handler, TRI, OrdinaryEntry, WorkRemaining, LocalUnwindDigest,
+      CxxContinuation, Use, Exits, ProbedAllocations);
   if (!Proof)
     Fail(llvm::toString(Proof.takeError()));
   auto Charge = [&](size_t Amount = 1) {

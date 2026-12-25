@@ -454,7 +454,8 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
                 bool OrdinaryEntry, size_t &WorkRemaining,
                 llvm::StringRef LocalUnwindDigest, bool CxxContinuation,
                 std::optional<FrameCFG> &CachedCFG, LowSEHFrameUse Use,
-                llvm::ArrayRef<LowSEHLocalUnwindExitSource> Exits = {}) {
+                llvm::ArrayRef<LowSEHLocalUnwindExitSource> Exits = {},
+                const std::set<LowOpSite> *ProbedAllocations = nullptr) {
   auto Fail = [](const std::string &Why) {
     return llvm::createStringError(llvm::errc::not_supported, Why);
   };
@@ -1015,10 +1016,34 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
   // A branch that constants of the handler's own path decide reaches only
   // its selected successor: a handler that clears a pointer and then tests
   // it never runs the ordinary path's stack argument stores.
+  //
+  // A step of SP by a constant, as around a call that makes room for its
+  // callee, moves it without telling where it stands. What such a step
+  // computes besides, its flags, carries the unknown position until it is
+  // written again: nothing may store, branch on or pass on such a value.
   auto HandlerRestoresSPBeforeReading = [&]() -> std::optional<bool> {
     if (!Charge(N))
       return std::nullopt;
+    const NdVar SP = NdVar::reg(TRI.StackPointer, TRI.PointerSize);
+    // What a path into a block does not yet know: where SP stands, and the
+    // registers and temporaries computed from it.
+    struct Unknown {
+      bool StackPointer = true;
+      std::vector<NdVar> Derived;
+      /// SP has just stepped down by a run-time amount: it is the address of
+      /// the block that step allocated, which nothing else names.
+      bool AtNewBlock = false;
+    };
+    const auto Covers = [](const NdVar &Whole, const NdVar &Part) {
+      return Whole.Space == Part.Space && Whole.Offset <= Part.Offset &&
+             Whole.Offset + Whole.Size >= Part.Offset + Part.Size;
+    };
+    const auto Meets = [](const NdVar &A, const NdVar &B) {
+      return A.Space == B.Space && A.Size && B.Size &&
+             A.Offset < B.Offset + B.Size && B.Offset < A.Offset + A.Size;
+    };
     std::vector<std::optional<LowPathConstants>> Entry(N);
+    std::vector<Unknown> Reaching(N);
     Entry[HandlerId].emplace();
     std::vector<int> Pending{HandlerId};
     while (!Pending.empty()) {
@@ -1026,32 +1051,115 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
         return std::nullopt;
       const int B = Pending.back();
       Pending.pop_back();
-      bool Restored = false;
+      Unknown State = Reaching[B];
+      const auto Reads = [&](const NdVar &V) {
+        return (State.StackPointer && OverlapsSP(V)) ||
+               llvm::any_of(State.Derived,
+                            [&](const NdVar &D) { return Meets(D, V); });
+      };
+      bool Settled = false;
       for (const LowOp &Op : Low.Blocks[B].Ops) {
-        if (!Charge(Op.NumInputs + 1))
+        if (!Charge(Op.NumInputs + State.Derived.size() + 1))
           return std::nullopt;
+        if (State.StackPointer &&
+            (Op.Opcode == NdOp::INT_SUB || Op.Opcode == NdOp::INT_ADD) &&
+            Op.NumInputs == 2 && Op.Output == SP && Op.Inputs[0] == SP &&
+            Op.Inputs[1].isConst()) {
+          State.AtNewBlock = false;
+          continue;
+        }
+        // A step down by a size a page probe has walked allocates a block
+        // below whatever SP was. A full copy of SP right there is that
+        // block's address: new storage, which names nothing of the frame.
+        if (State.StackPointer && Op.Opcode == NdOp::INT_SUB &&
+            Op.NumInputs == 2 && Op.Output == SP && Op.Inputs[0] == SP &&
+            !Op.Inputs[1].isConst() && !Reads(Op.Inputs[1]) &&
+            ProbedAllocations && ProbedAllocations->count({Op.Addr, Op.Seq})) {
+          State.AtNewBlock = true;
+          continue;
+        }
+        if (State.StackPointer && State.AtNewBlock && Op.Opcode == NdOp::COPY &&
+            Op.NumInputs == 1 && Op.Inputs[0] == SP && Op.Output.isReg() &&
+            Op.Output.Size == TRI.PointerSize && !OverlapsSP(Op.Output)) {
+          llvm::erase_if(State.Derived,
+                         [&](const NdVar &D) { return Meets(Op.Output, D); });
+          continue;
+        }
+        bool ReadsUnknown = false;
         for (unsigned I = 0; I < Op.NumInputs; ++I)
-          if (OverlapsSP(Op.Inputs[I]))
+          ReadsUnknown |= Reads(Op.Inputs[I]);
+        const bool Calls =
+            Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+        if (ReadsUnknown) {
+          // Only a computation into a register or a temporary carries the
+          // unknown on. A realignment of SP is no step by a constant.
+          if (Calls || Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::LOAD ||
+              Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::BRANCH ||
+              Op.Opcode == NdOp::COND_BR || Op.Opcode == NdOp::INDIR_BR ||
+              Op.Opcode == NdOp::INTRINSIC ||
+              opcodeSupportsMemoryAddressSpace(Op.Opcode) ||
+              (!Op.Output.isReg() && !Op.Output.isTemp()) || !Op.Output.Size ||
+              OverlapsSP(Op.Output))
             return false;
-        if (Op.Opcode == NdOp::RETURN)
+          State.Derived.push_back(Op.Output);
+          continue;
+        }
+        if (Op.Opcode == NdOp::RETURN && State.StackPointer)
           return false;
-        if (Op.Output == NdVar::reg(TRI.StackPointer, TRI.PointerSize)) {
-          Restored = true;
+        if (Calls) {
+          // The callee reads the registers it is passed. Its return leaves
+          // the flags and every temporary behind.
+          if (llvm::any_of(State.Derived, [&](const NdVar &D) {
+                return D.isReg() && !TRI.isFlag(D.Offset, D.Size);
+              }))
+            return false;
+          State.Derived.clear();
+        } else if (Op.Output == SP) {
+          State.StackPointer = false;
+        } else if (Op.Output.Size) {
+          if (OverlapsSP(Op.Output) && State.StackPointer)
+            return false;
+          llvm::erase_if(State.Derived,
+                         [&](const NdVar &D) { return Covers(Op.Output, D); });
+        }
+        if (!State.StackPointer && State.Derived.empty()) {
+          Settled = true;
           break;
         }
       }
-      if (Restored)
+      if (Settled)
         continue;
       LowPathConstants Facts = *Entry[B];
       for (int S : decidedLowSuccessors(Low, Low.Blocks[B], Facts)) {
         if (S < 0 || static_cast<size_t>(S) >= N || !Charge())
           return std::nullopt;
-        // A block runs again only when fewer facts reach it.
-        if (!Entry[S])
+        // A block runs again only when fewer facts reach it, or more that
+        // is unknown.
+        bool Again = false;
+        if (!Entry[S]) {
           Entry[S] = Facts;
-        else if (!Entry[S]->meet(Facts))
-          continue;
-        Pending.push_back(S);
+          Reaching[S] = State;
+          Again = true;
+        } else {
+          Again = Entry[S]->meet(Facts);
+          if (State.StackPointer && !Reaching[S].StackPointer) {
+            Reaching[S].StackPointer = true;
+            Again = true;
+          }
+          if (!State.AtNewBlock && Reaching[S].AtNewBlock) {
+            Reaching[S].AtNewBlock = false;
+            Again = true;
+          }
+          for (const NdVar &D : State.Derived)
+            if (llvm::none_of(Reaching[S].Derived, [&](const NdVar &Have) {
+                  return Covers(Have, D);
+                })) {
+              Reaching[S].Derived.push_back(D);
+              Again = true;
+            }
+        }
+        if (Again)
+          Pending.push_back(S);
       }
     }
     return true;
@@ -1102,7 +1210,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
             !InPrologue[B] || Boundary.Address + Boundary.Size > PrologueEnd;
         if (HasFrameRegister && AfterPrologue &&
             (ProtectedBlock[B] || OrdinaryEntry) &&
-            Use == LowSEHFrameUse::SourceProjection &&
+            lowSEHFrameUseAdmitsUnreadEntrySP(Use, CxxContinuation) &&
             !Result.HasVaryingEntrySP) {
           const auto Unobserved = HandlerRestoresSPBeforeReading();
           if (!Unobserved)
@@ -1162,10 +1270,12 @@ llvm::Expected<LowSEHEstablisherFrame> proveLowSEHEstablisherFrame(
     const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
     bool OrdinaryEntry, size_t &WorkRemaining,
     llvm::StringRef LocalUnwindDigest, bool CxxContinuation, LowSEHFrameUse Use,
-    llvm::ArrayRef<LowSEHLocalUnwindExitSource> Exits) {
+    llvm::ArrayRef<LowSEHLocalUnwindExitSource> Exits,
+    const std::set<LowOpSite> *ProbedAllocations) {
   std::optional<FrameCFG> CFG;
   return proveInFrameCFG(Low, Handler, TRI, OrdinaryEntry, WorkRemaining,
-                         LocalUnwindDigest, CxxContinuation, CFG, Use, Exits);
+                         LocalUnwindDigest, CxxContinuation, CFG, Use, Exits,
+                         ProbedAllocations);
 }
 
 namespace {

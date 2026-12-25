@@ -827,6 +827,55 @@ throughput, branch and state benchmarks, each row validated, and
   behind an addition, LAHF) showed which ones the native loop lowering
   does not admit: those loops run in ordinary translated code, several
   times slower than the admitted ones.
+- **Keep cold code out of a hot translation unit.** A few lines added to
+  the wrapper of the helper stores changed what the compiler inlined into
+  the helper of translated 32-bit stores, which lies in the same file: a
+  hooked store took 205 instructions where it had taken 197, and the
+  hooked rows of every board ran 2% to 5% slower. Moving the new lines to
+  a function in another file restored them. Prove it by comparing the
+  object's functions with addresses and line numbers stripped: 317 of 321
+  were identical afterwards.
+- **A helper that calls itself costs every caller.** A new case of the
+  flag helper computed its answer by calling the helper again. Every other
+  call paid one instruction for it until the case moved to a function of
+  its own.
+- **Count on a loop that mimics the row.** A board row takes twenty
+  minutes under the single-step profiler. A loop of the row's one
+  operation (a hooked store and a hooked load, say) gives the same count
+  per iteration in twenty seconds.
+- **Quote instruction counts and performance-core times for loops that
+  live in helpers.** On an efficiency core such a loop moved by a fifth
+  with the link of the library, while the translated code was the same
+  byte for byte.
+- **Break a fast path on purpose before trusting its test.** A lowered
+  loop falls back to translated code and a short store path to the long
+  one, so a test that compares results passes when the new code is never
+  reached. Mutate each line and each rule in turn and require a failure.
+  What the mutations found in the tests themselves: a loop reached
+  through a leading NOP runs its first trip, and takes its fault, in the
+  entry block; the last trip of a lowered loop runs in translated code
+  and repairs what a wrong store before it left stale, so a bound is
+  pinned only by a run that ends in a fault right behind it; the first
+  pass runs MOV, ADD and CMP without translating them, so a function that
+  must be a block starts with an instruction it does not take; with a
+  block hook a block does not outlive a change of the run's end address,
+  so a routine is kept in translated code with a redundant segment
+  prefix; and a generator whose low bit alternates gave every run the
+  same carry.
+- **Vary where the data lies, not only what the loop does.** A decoder
+  loop took 0.6 ns a byte with its buffer in a mapping of its own and
+  62 ns with the buffer on its own page, where every store looked for
+  translated code under it. The boards had no such row. Time each shape
+  with the buffer apart, on the next page and on the code's page.
+- **Let the counts name the avoidable work.** A store beside code took 634
+  instructions. By function, 194 of them were two lookups of the same
+  mapping, 135 a bitmap test behind a page walk, and 170 a helper written
+  for stores that need hooks. A check of the page's tag and bitmap in
+  front of all that left 130.
+- **Time the case a new fast path still refuses.** Making byte loops
+  eligible for lowering sent each trip of a loop that could not be
+  entered through the entry check first: 77 ns where it had been 62,
+  until the entry was made to succeed there.
 
 ## When the number does not move
 

@@ -28,11 +28,15 @@ namespace x86_seh {
 /// Ranges of the CALL stack pointers in \p Stacks that a handler's resumed SP
 /// reaches, from every SP its protected scope can fault with. \p Allocations
 /// bound those below a dynamic allocation, such as a probed one in the scope.
+/// \p Lowering names every probed allocation: one that starts from the SP a
+/// handler resumed with, as an `_alloca` between two scopes does, takes its
+/// range once that handler has one, and so bounds the next scope's handler.
 std::map<const MedOp *, EntryStackOffsetRange> sourceHandlerCallStackRanges(
     const MedFunc &Func, const LowFunc &Source, const BinaryImage &Image,
     const std::map<const MedOp *, MedVar> &Stacks,
     const std::map<int, MedVar> &BlockEntries,
-    llvm::ArrayRef<ProvenStackOffsetRange> Allocations, size_t &Remaining);
+    llvm::ArrayRef<ProvenStackOffsetRange> Allocations,
+    llvm::ArrayRef<ProvenStackAllocation> Lowering, size_t &Remaining);
 } // namespace x86_seh
 } // namespace neverd
 

@@ -271,6 +271,18 @@ TEST(SEHSourceRuns, FiltersReadTheFrameOfTheirFunction) {
   }
 }
 
+/// Allocations of a computed size in functions with scopes. Clang makes room
+/// around each call of such a function, in its handlers too, so a handler
+/// resumes with one of several stack pointers and only the frame register
+/// says where the frame is. One allocation lies between two scopes.
+TEST(SEHSourceRuns, AnAllocationOfAComputedSizeKeepsItsScopes) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_alloca.c", "seh_chkstk.s"}, "  = 999", Level});
+  }
+}
+
 /// x87 code in a function, in its handler and at a jump out of its `__try`:
 /// the state it hands over at each call leaves the frame facts alone.
 TEST(SEHSourceRuns, X87CodeKeepsTheFrameItsHandlersRead) {
