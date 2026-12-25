@@ -6866,6 +6866,22 @@ TEST(X86LinuxKernelSource, I386ThreePairsHaveOnlyTwoRegisterWords) {
   EXPECT_FALSE(x86LinuxCalls(I)->Direct.contains(Entry + 27));
 }
 
+TEST(X86LinuxKernelSource, I386FeatureMasksLeaveECXUnused) {
+  // Return the low half of the second mask and high half of the third.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x8b, 0x44, 0x24, 4, 0x8b, 0x54, 0x24, 16, 0xc3});
+  I.Symbols.front().Name = "netdev_increment_features";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+    EXPECT_EQ(F.I386Regparm, 2u) << C.str();
+    EXPECT_EQ(F.Params.size(), 6u) << C.str();
+    EXPECT_TRUE(C.contains("regparm(2)")) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386StackedPairCanBeTheEntireResult) {
   // The third argument occupies both stack words even if the first two
   // parameters are unused. Do not return EDX:EAX or put a half in ECX.

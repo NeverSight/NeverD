@@ -1132,6 +1132,8 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
             // The DMA limit is always u64. Only the result is dma_addr_t.
             .Case("iommu_dma_alloc_iova", {3, false, WidePhysical})
             .Cases({"calc_pmtimer_ref", "memtype_reserve"}, {4, true, false})
+            // Three netdev_features_t masks; ECX cannot hold half a mask.
+            .Case("netdev_increment_features", {4, true, true})
             // sk, u32, stacked u64, u32 and another stacked u64.
             .Case("bpf_kfunc_call_test1", {5, false, true})
             // BPF_CALL_5 receives five u64 registers. The first lives
