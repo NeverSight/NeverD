@@ -12,7 +12,9 @@
 
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
@@ -757,12 +759,36 @@ std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
   const auto Frame =
       Image.Arch == Arch::X64 ? entryFrame(Name) : EntryFrame::None;
   const bool Xen = Image.Arch == Arch::X64 && Name == "__SCT__xen_hypercall";
-  if ((!Restore && !StackJump && !Trace && !Xen && Frame == EntryFrame::None) ||
+  const bool Probe = Name == "__fentry__" && Image.X86LinuxSites &&
+                     Image.X86LinuxSites->hasFtraceSites(Image);
+  if ((!Restore && !StackJump && !Trace && !Xen && !Probe &&
+       Frame == EntryFrame::None) ||
       !Image.isELF() || Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
     return {};
   const auto *S = linked(Image, Entry);
   if (!S || S->Name != Name)
     return {};
+  // CONFIG_DYNAMIC_FTRACE initially uses a bare return. A C empty body
+  // lets a compiler delete calls to the probe in the same translation
+  // unit. Keep the actual register-preserving return or its linked thunk.
+  if (Probe) {
+    const auto Len = getDirectBranchLength(Image.Arch);
+    if (!S->IsFunc || (S->Size != 1 && S->Size != Len) ||
+        !isX86LinuxPlainReturn(Image, Entry))
+      return {};
+    const auto *Code = Image.readVA(Entry, S->Size);
+    if (!Code)
+      return {};
+    if (S->Size == 1)
+      return Code[0] == 0xc3 ? "ret" : "";
+    const auto Jump = decodeDirectBranch(Image.Arch, Image.Mode, Code, Len,
+                                         Entry, {.Jumps = true});
+    if (Jump && Jump->target())
+      if (const auto *To = linked(Image, *Jump->target());
+          To && To->Name == "__x86_return_thunk")
+        return "jmp __x86_return_thunk";
+    return {};
+  }
   if (Xen) {
     const auto Target = x86LinuxXenTarget(Image, *S);
     if (Target.empty())

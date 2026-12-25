@@ -20171,6 +20171,14 @@ poison or remove a call to a locally empty body. Treat referenced external
 definitions as interposable during source optimization and restore their
 linkage before publishing the module.
 
+On linked x86 Linux, the return PC of an entry call to `__fentry__`
+identifies the traced function. Index direct calls to the stated probe
+in the linked mcount table. Both C writers retain the function boundary
+with `noinline` at such an entry, including after ENDBR. A NOP or an
+unlisted call does not qualify. When the initial probe is selected too,
+preserve a proved plain return or jump to the return thunk as a native
+frame. An empty C body would let recompilation erase the probe.
+
 When LLVM combines adjacent x86 kernel frame stores into a nonvolatile
 constant-length fill, LLVMC uses an inline fill for the proved subrange
 of the local allocation. An external call to `memset`, a dynamic count

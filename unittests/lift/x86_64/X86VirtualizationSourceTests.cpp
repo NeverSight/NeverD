@@ -8901,6 +8901,77 @@ BinaryImage linkedSiteImage(Arch A, std::vector<uint8_t> Code,
   return I;
 }
 
+TEST(X86LinuxKernelSource, TracedEntryKeepsItsOwnProbeWhenRecompiled) {
+  // A nested __fentry__ must still observe the traced function's own
+  // return PC. A call to an unrelated routine or an unlisted site is not
+  // an ftrace contract.
+  for (auto A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    for (bool Listed : {true, false}) {
+      for (bool Probe : {true, false}) {
+        auto I =
+            linkedSiteImage(A, {0xe8, 1, 0, 0, 0, 0xc3, 0xc3}, ".rodata", 8);
+        I.Symbols.front().Size = 6;
+        I.addSymbol(Probe ? "__fentry__" : "log", Entry + 6, 1, true).Origin =
+            NameOrigin::Stated;
+        I.addSymbol("__start_mcount_loc", SiteTable, 0, false).Origin =
+            NameOrigin::Stated;
+        I.addSymbol("__stop_mcount_loc", SiteTable + I.getPointerSize(), 0,
+                    false)
+            .Origin = NameOrigin::Stated;
+        llvm::support::endian::write32le(I.Segments.back().Data.data(),
+                                         Listed ? Entry : Entry + 1);
+        readX86LinuxPatchSites(I);
+        checkKernelProjection(
+            I,
+            [&](const MedFunc &, llvm::StringRef C) {
+              if (Probe && Listed)
+                EXPECT_TRUE(C.contains("void __fentry__(")) << C.str();
+              EXPECT_EQ(C.contains("__attribute__((noinline))"),
+                        Probe && Listed)
+                  << C.str();
+              EXPECT_EQ(C.contains("__attribute__((naked))"), Probe && Listed)
+                  << C.str();
+            },
+            Entry + 6);
+      }
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, TracedEndbrNeedsUnpatchedSiteAndTable) {
+  // ENDBR64; CALL __fentry__; RET. The probe jumps to a plain RET.
+  auto I = linkedSiteImage(
+      Arch::X64,
+      {0xf3, 0x0f, 0x1e, 0xfa, 0xe8, 1, 0, 0, 0, 0xc3, 0xe9, 0, 0, 0, 0, 0xc3},
+      ".rodata", 8);
+  I.Symbols.front().Size = 10;
+  I.addSymbol("__fentry__", Entry + 10, 5, true).Origin = NameOrigin::Stated;
+  I.addSymbol("__x86_return_thunk", Entry + 15, 1, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("__start_mcount_loc", SiteTable, 0, false).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("__stop_mcount_loc", SiteTable + 8, 0, false).Origin =
+      NameOrigin::Stated;
+  llvm::support::endian::write64le(I.Segments.back().Data.data(), Entry + 4);
+  readX86LinuxPatchSites(I);
+  EXPECT_TRUE(isX86LinuxTracedEntry(I, Entry));
+  EXPECT_FALSE(isX86LinuxTracedEntry(I, Entry + 1));
+  const auto Probe = [&] {
+    return x86LinuxNativeFrame(I, Entry + 10, "__fentry__");
+  };
+  EXPECT_EQ(Probe(), "jmp __x86_return_thunk");
+  I.BytePatchRanges.emplace_back(Entry + 15, 1);
+  EXPECT_TRUE(Probe().empty());
+  I.BytePatchRanges.clear();
+  I.BytePatchRanges.emplace_back(Entry + 5, 1);
+  EXPECT_FALSE(isX86LinuxTracedEntry(I, Entry));
+  I.BytePatchRanges.clear();
+  I.BytePatchRanges.emplace_back(SiteTable + 1, 1);
+  EXPECT_FALSE(isX86LinuxTracedEntry(I, Entry));
+  EXPECT_TRUE(Probe().empty());
+}
+
 TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsRegparmHoleBeforePushedWord) {
   // ECX is ignored in this build. The callee uses EAX, EDX and the
   // incoming stack slot, not a three-operand register-only convention.
