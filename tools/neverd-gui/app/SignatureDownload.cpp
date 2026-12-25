@@ -50,6 +50,20 @@ SignatureDownload::SignatureDownload(QNetworkAccessManager *network,
 
 SignatureDownload::~SignatureDownload() { cancel(); }
 
+QNetworkRequest SignatureDownload::githubRequest(const QUrl &url,
+                                                 bool json) const {
+  QNetworkRequest Request(url);
+  Request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                       QNetworkRequest::NoLessSafeRedirectPolicy);
+  Request.setHeader(
+      QNetworkRequest::UserAgentHeader,
+      QString::fromStdString(
+          neverd::sigs::signatureGitHubUserAgent(NEVERD_VERSION_STRING)));
+  if (json)
+    Request.setRawHeader("Accept", neverd::sigs::SignatureGitHubJSONAccept);
+  return Request;
+}
+
 void SignatureDownload::start() {
   cancel();
   destination_ = fromPath(neverd::sigs::signatureInstallDirectory());
@@ -63,7 +77,10 @@ void SignatureDownload::start() {
     return;
   }
   running_ = true;
-  fetchSums();
+  if (neverd::sigs::signatureDownloadNeedsReleaseQuery())
+    fetchReleases();
+  else
+    beginResolvedDownload({});
 }
 
 void SignatureDownload::cancel() {
@@ -83,14 +100,43 @@ void SignatureDownload::cancel() {
   fetchingSums_ = false;
 }
 
+void SignatureDownload::fetchReleases() {
+  reply_ = network_->get(githubRequest(
+      QUrl(QString::fromStdString(neverd::sigs::signatureReleasesAPIURL())),
+      true));
+  connect(reply_, &QNetworkReply::finished, this,
+          &SignatureDownload::finishReleases);
+}
+
+void SignatureDownload::finishReleases() {
+  auto *Reply = reply_.data();
+  reply_.clear();
+  if (!Reply)
+    return;
+  Reply->deleteLater();
+  if (!running_)
+    return;
+  std::string JSON;
+  if (Reply->error() == QNetworkReply::NoError)
+    JSON = Reply->readAll().toStdString();
+  beginResolvedDownload(JSON);
+}
+
+void SignatureDownload::beginResolvedDownload(const std::string &releasesJSON) {
+  source_ = neverd::sigs::resolveSignatureDownload(NEVERD_VERSION_STRING,
+                                                   releasesJSON);
+  fetchSums();
+}
+
 void SignatureDownload::fetchSums() {
   fetchingSums_ = true;
-  QNetworkRequest Request(
-      QUrl(QString::fromStdString(
-          neverd::sigs::signatureSumsURL(NEVERD_VERSION_STRING))));
-  Request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                       QNetworkRequest::NoLessSafeRedirectPolicy);
-  reply_ = network_->get(Request);
+  if (source_.SumsURL.empty()) {
+    fetchingSums_ = false;
+    fetchArchive();
+    return;
+  }
+  reply_ = network_->get(
+      githubRequest(QUrl(QString::fromStdString(source_.SumsURL)), false));
   connect(reply_, &QNetworkReply::finished, this,
           &SignatureDownload::finishSums);
 }
@@ -110,20 +156,16 @@ void SignatureDownload::finishSums() {
 }
 
 void SignatureDownload::fetchArchive() {
-  const auto Name = neverd::sigs::signatureArchiveName(NEVERD_VERSION_STRING);
   archivePath_ = QFileInfo(destination_).absolutePath() + QLatin1Char('/') +
-                 QString::fromStdString(Name) + QStringLiteral(".download");
+                 QString::fromStdString(source_.ArchiveName) +
+                 QStringLiteral(".download");
   file_ = new QFile(archivePath_, this);
   if (!file_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     fail(tr("Cannot write %1").arg(archivePath_));
     return;
   }
-  QNetworkRequest Request(QUrl(
-      QString::fromStdString(
-          neverd::sigs::signatureArchiveURL(NEVERD_VERSION_STRING))));
-  Request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                       QNetworkRequest::NoLessSafeRedirectPolicy);
-  reply_ = network_->get(Request);
+  reply_ = network_->get(
+      githubRequest(QUrl(QString::fromStdString(source_.ArchiveURL)), false));
   connect(reply_, &QNetworkReply::readyRead, this, &SignatureDownload::consume);
   connect(reply_, &QNetworkReply::downloadProgress, this,
           [this](qint64 Received, qint64 Total) {
@@ -168,9 +210,8 @@ void SignatureDownload::finishArchive() {
     fail(tr("The signature download failed with HTTP %1.").arg(Status));
     return;
   }
-  const auto Name = neverd::sigs::signatureArchiveName(NEVERD_VERSION_STRING);
   const auto Expected = neverd::sigs::expectedSignatureDigest(
-      sums_.toStdString(), Name);
+      sums_.toStdString(), source_.ArchiveName);
   if (!Expected.empty()) {
     const auto Actual = fileSHA256(archivePath_).toStdString();
     if (Actual != Expected) {

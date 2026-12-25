@@ -12,6 +12,9 @@
 
 #pragma once
 
+#include "neverd/sigs/SignatureInstall.h"
+
+#include <QNetworkRequest>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -40,12 +43,16 @@ signals:
   void failed(const QString &message);
 
 private:
+  void fetchReleases();
+  void finishReleases();
+  void beginResolvedDownload(const std::string &releasesJSON);
   void fetchSums();
   void fetchArchive();
   void consume();
   void finishSums();
   void finishArchive();
   void fail(const QString &message);
+  QNetworkRequest githubRequest(const QUrl &url, bool json) const;
 
   QNetworkAccessManager *network_;
   QPointer<QNetworkReply> reply_;
@@ -53,6 +60,7 @@ private:
   QString sums_;
   QString archivePath_;
   QString destination_;
+  neverd::sigs::SignatureDownloadSource source_;
   bool running_ = false;
   bool fetchingSums_ = false;
 };

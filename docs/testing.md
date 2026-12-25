@@ -7814,7 +7814,11 @@ folder and the worker gets no request. Run it with and without a staged
 `signature/` after changing the bundled tree. `NeverDSignatureTests` covers
 relative lookup, dangling symlinks, fallback validation and archive install.
 `NeverDSignatureFetchCLI` downloads a fixture archive from a local HTTP
-server.
+server, including discovery of the newest nightly `*-signatures.tar.xz`
+asset from a releases listing. `NeverDGuiSignatureDownload` repeats that
+discovery through the workbench downloader. `NeverDSignatureTests` covers
+the shared releases JSON parser: drafts are skipped, prereleases are kept,
+and a release without a signatures asset is ignored.
 
 `generationCreatesIndependentWindows` checks the shared desktop controller's
 F5/Tab and IR commands: independent functions, repeated generation of the same

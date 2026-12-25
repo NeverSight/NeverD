@@ -9,7 +9,9 @@
 #include "neverd/support/FilePath.h"
 
 #include <cstdlib>
+#include <optional>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -85,6 +87,335 @@ std::filesystem::path findExtractedTree(const std::filesystem::path &Root) {
 void removeTree(const std::filesystem::path &Path) {
   std::error_code EC;
   std::filesystem::remove_all(Path, EC);
+}
+
+bool envSet(const char *Name) {
+  const char *Value = std::getenv(Name);
+  return Value && *Value;
+}
+
+bool endsWith(std::string_view Text, std::string_view Suffix) {
+  return Text.size() >= Suffix.size() &&
+         Text.substr(Text.size() - Suffix.size()) == Suffix;
+}
+
+/// Minimal JSON DOM for the GitHub Releases listing. SignatureInstall is
+/// compiled into the standalone workbench, which does not link LLVM.
+struct JSONValue {
+  enum class Kind { Null, Bool, Number, String, Array, Object };
+  Kind Type = Kind::Null;
+  bool Flag = false;
+  std::string Text;
+  std::vector<JSONValue> Items;
+  std::vector<std::pair<std::string, JSONValue>> Fields;
+};
+
+class JSONParser {
+public:
+  explicit JSONParser(std::string_view Input) : Input(Input) {}
+
+  std::optional<JSONValue> parse() {
+    skip();
+    auto Value = parseValue();
+    skip();
+    if (!Value || Pos != Input.size())
+      return std::nullopt;
+    return Value;
+  }
+
+private:
+  static constexpr int MaxDepth = 64;
+
+  void skip() {
+    while (Pos < Input.size()) {
+      const char C = Input[Pos];
+      if (C != ' ' && C != '\t' && C != '\n' && C != '\r')
+        break;
+      ++Pos;
+    }
+  }
+
+  bool consume(char Expected) {
+    skip();
+    if (Pos >= Input.size() || Input[Pos] != Expected)
+      return false;
+    ++Pos;
+    return true;
+  }
+
+  std::optional<JSONValue> parseValue() {
+    skip();
+    if (Pos >= Input.size() || Depth > MaxDepth)
+      return std::nullopt;
+    const char C = Input[Pos];
+    if (C == 'n')
+      return parseLiteral("null", JSONValue::Kind::Null);
+    if (C == 't') {
+      auto Value = parseLiteral("true", JSONValue::Kind::Bool);
+      if (Value)
+        Value->Flag = true;
+      return Value;
+    }
+    if (C == 'f')
+      return parseLiteral("false", JSONValue::Kind::Bool);
+    if (C == '"')
+      return parseStringValue();
+    if (C == '[')
+      return parseArray();
+    if (C == '{')
+      return parseObject();
+    if (C == '-' || (C >= '0' && C <= '9'))
+      return parseNumber();
+    return std::nullopt;
+  }
+
+  std::optional<JSONValue> parseLiteral(std::string_view Literal,
+                                        JSONValue::Kind Type) {
+    if (Input.substr(Pos, Literal.size()) != Literal)
+      return std::nullopt;
+    Pos += Literal.size();
+    JSONValue Value;
+    Value.Type = Type;
+    return Value;
+  }
+
+  std::optional<std::string> parseString() {
+    if (Pos >= Input.size() || Input[Pos] != '"')
+      return std::nullopt;
+    ++Pos;
+    std::string Out;
+    while (Pos < Input.size()) {
+      const unsigned char C = static_cast<unsigned char>(Input[Pos++]);
+      if (C == '"')
+        return Out;
+      if (C < 0x20)
+        return std::nullopt;
+      if (C != '\\') {
+        Out.push_back(static_cast<char>(C));
+        continue;
+      }
+      if (Pos >= Input.size())
+        return std::nullopt;
+      const char Esc = Input[Pos++];
+      switch (Esc) {
+      case '"':
+      case '\\':
+      case '/':
+        Out.push_back(Esc);
+        break;
+      case 'b':
+        Out.push_back('\b');
+        break;
+      case 'f':
+        Out.push_back('\f');
+        break;
+      case 'n':
+        Out.push_back('\n');
+        break;
+      case 'r':
+        Out.push_back('\r');
+        break;
+      case 't':
+        Out.push_back('\t');
+        break;
+      case 'u': {
+        auto readHex4 = [&](unsigned &OutCode) {
+          if (Pos + 4 > Input.size())
+            return false;
+          OutCode = 0;
+          for (int I = 0; I < 4; ++I) {
+            const char H = Input[Pos++];
+            OutCode <<= 4;
+            if (H >= '0' && H <= '9')
+              OutCode |= static_cast<unsigned>(H - '0');
+            else if (H >= 'a' && H <= 'f')
+              OutCode |= static_cast<unsigned>(H - 'a' + 10);
+            else if (H >= 'A' && H <= 'F')
+              OutCode |= static_cast<unsigned>(H - 'A' + 10);
+            else
+              return false;
+          }
+          return true;
+        };
+        unsigned Code = 0;
+        if (!readHex4(Code))
+          return std::nullopt;
+        if (Code >= 0xD800 && Code <= 0xDBFF) {
+          if (Pos + 6 > Input.size() || Input[Pos] != '\\' ||
+              Input[Pos + 1] != 'u')
+            return std::nullopt;
+          Pos += 2;
+          unsigned Low = 0;
+          if (!readHex4(Low) || Low < 0xDC00 || Low > 0xDFFF)
+            return std::nullopt;
+          Code = 0x10000 + (((Code - 0xD800) << 10) | (Low - 0xDC00));
+        } else if (Code >= 0xDC00 && Code <= 0xDFFF) {
+          return std::nullopt;
+        }
+        if (Code < 0x80) {
+          Out.push_back(static_cast<char>(Code));
+        } else if (Code < 0x800) {
+          Out.push_back(static_cast<char>(0xC0 | (Code >> 6)));
+          Out.push_back(static_cast<char>(0x80 | (Code & 0x3F)));
+        } else if (Code < 0x10000) {
+          Out.push_back(static_cast<char>(0xE0 | (Code >> 12)));
+          Out.push_back(static_cast<char>(0x80 | ((Code >> 6) & 0x3F)));
+          Out.push_back(static_cast<char>(0x80 | (Code & 0x3F)));
+        } else {
+          Out.push_back(static_cast<char>(0xF0 | (Code >> 18)));
+          Out.push_back(static_cast<char>(0x80 | ((Code >> 12) & 0x3F)));
+          Out.push_back(static_cast<char>(0x80 | ((Code >> 6) & 0x3F)));
+          Out.push_back(static_cast<char>(0x80 | (Code & 0x3F)));
+        }
+        break;
+      }
+      default:
+        return std::nullopt;
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::optional<JSONValue> parseStringValue() {
+    auto Text = parseString();
+    if (!Text)
+      return std::nullopt;
+    JSONValue Value;
+    Value.Type = JSONValue::Kind::String;
+    Value.Text = std::move(*Text);
+    return Value;
+  }
+
+  std::optional<JSONValue> parseNumber() {
+    const size_t Start = Pos;
+    if (Input[Pos] == '-')
+      ++Pos;
+    if (Pos >= Input.size() || Input[Pos] < '0' || Input[Pos] > '9')
+      return std::nullopt;
+    if (Input[Pos] == '0') {
+      ++Pos;
+    } else {
+      while (Pos < Input.size() && Input[Pos] >= '0' && Input[Pos] <= '9')
+        ++Pos;
+    }
+    if (Pos < Input.size() && Input[Pos] == '.') {
+      ++Pos;
+      if (Pos >= Input.size() || Input[Pos] < '0' || Input[Pos] > '9')
+        return std::nullopt;
+      while (Pos < Input.size() && Input[Pos] >= '0' && Input[Pos] <= '9')
+        ++Pos;
+    }
+    if (Pos < Input.size() && (Input[Pos] == 'e' || Input[Pos] == 'E')) {
+      ++Pos;
+      if (Pos < Input.size() && (Input[Pos] == '+' || Input[Pos] == '-'))
+        ++Pos;
+      if (Pos >= Input.size() || Input[Pos] < '0' || Input[Pos] > '9')
+        return std::nullopt;
+      while (Pos < Input.size() && Input[Pos] >= '0' && Input[Pos] <= '9')
+        ++Pos;
+    }
+    JSONValue Value;
+    Value.Type = JSONValue::Kind::Number;
+    Value.Text = std::string(Input.substr(Start, Pos - Start));
+    return Value;
+  }
+
+  std::optional<JSONValue> parseArray() {
+    ++Pos;
+    ++Depth;
+    JSONValue Value;
+    Value.Type = JSONValue::Kind::Array;
+    skip();
+    if (consume(']')) {
+      --Depth;
+      return Value;
+    }
+    while (true) {
+      auto Item = parseValue();
+      if (!Item) {
+        --Depth;
+        return std::nullopt;
+      }
+      Value.Items.push_back(std::move(*Item));
+      skip();
+      if (consume(']')) {
+        --Depth;
+        return Value;
+      }
+      if (!consume(',')) {
+        --Depth;
+        return std::nullopt;
+      }
+    }
+  }
+
+  std::optional<JSONValue> parseObject() {
+    ++Pos;
+    ++Depth;
+    JSONValue Value;
+    Value.Type = JSONValue::Kind::Object;
+    skip();
+    if (consume('}')) {
+      --Depth;
+      return Value;
+    }
+    while (true) {
+      skip();
+      auto Key = parseString();
+      if (!Key || !consume(':')) {
+        --Depth;
+        return std::nullopt;
+      }
+      auto Field = parseValue();
+      if (!Field) {
+        --Depth;
+        return std::nullopt;
+      }
+      Value.Fields.emplace_back(std::move(*Key), std::move(*Field));
+      skip();
+      if (consume('}')) {
+        --Depth;
+        return Value;
+      }
+      if (!consume(',')) {
+        --Depth;
+        return std::nullopt;
+      }
+    }
+  }
+
+  std::string_view Input;
+  size_t Pos = 0;
+  int Depth = 0;
+};
+
+const JSONValue *field(const JSONValue &Object, std::string_view Key) {
+  if (Object.Type != JSONValue::Kind::Object)
+    return nullptr;
+  for (const auto &Entry : Object.Fields)
+    if (Entry.first == Key)
+      return &Entry.second;
+  return nullptr;
+}
+
+std::string stringField(const JSONValue &Object, std::string_view Key) {
+  const JSONValue *Value = field(Object, Key);
+  if (!Value || Value->Type != JSONValue::Kind::String)
+    return {};
+  return Value->Text;
+}
+
+bool boolField(const JSONValue &Object, std::string_view Key) {
+  const JSONValue *Value = field(Object, Key);
+  return Value && Value->Type == JSONValue::Kind::Bool && Value->Flag;
+}
+
+SignatureDownloadSource pinnedSignatureDownload(std::string_view Version) {
+  SignatureDownloadSource Source;
+  Source.ArchiveName = signatureArchiveName(Version);
+  Source.ArchiveURL = signatureArchiveURL(Version);
+  Source.SumsURL = signatureSumsURL(Version);
+  return Source;
 }
 
 bool runTarExtract(const std::filesystem::path &Archive,
@@ -246,6 +577,80 @@ std::string signatureSumsURL(std::string_view Version) {
   if (Slash == std::string::npos)
     return "SHA256SUMS";
   return Archive.substr(0, Slash + 1) + "SHA256SUMS";
+}
+
+bool signatureDownloadNeedsReleaseQuery() {
+  return !envSet("NEVERD_SIGNATURE_URL") && !envSet("NEVERD_SIGNATURE_TAG");
+}
+
+std::string signatureReleasesAPIURL() {
+  if (const char *URL = std::getenv("NEVERD_SIGNATURE_RELEASES_API_URL");
+      URL && *URL)
+    return URL;
+  return "https://api.github.com/repos/NeverSight/NeverD/releases?per_page=20";
+}
+
+std::string signatureGitHubUserAgent(std::string_view Version) {
+  std::string Agent = "NeverD";
+  if (!Version.empty()) {
+    Agent += "/";
+    Agent += Version;
+  }
+  return Agent;
+}
+
+SignatureDownloadSource signatureAssetsFromReleasesJSON(std::string_view JSON) {
+  SignatureDownloadSource Source;
+  JSONParser Parser(JSON);
+  const auto Root = Parser.parse();
+  if (!Root || Root->Type != JSONValue::Kind::Array)
+    return Source;
+  for (const JSONValue &Release : Root->Items) {
+    if (Release.Type != JSONValue::Kind::Object)
+      continue;
+    if (boolField(Release, "draft"))
+      continue;
+    const JSONValue *Assets = field(Release, "assets");
+    if (!Assets || Assets->Type != JSONValue::Kind::Array)
+      continue;
+    std::string ArchiveName;
+    std::string ArchiveURL;
+    std::string SumsURL;
+    for (const JSONValue &Asset : Assets->Items) {
+      if (Asset.Type != JSONValue::Kind::Object)
+        continue;
+      const std::string Name = stringField(Asset, "name");
+      const std::string URL = stringField(Asset, "browser_download_url");
+      if (Name.empty() || URL.empty())
+        continue;
+      if (ArchiveURL.empty() && endsWith(Name, "-signatures.tar.xz")) {
+        ArchiveName = Name;
+        ArchiveURL = URL;
+      } else if (Name == "SHA256SUMS") {
+        SumsURL = URL;
+      }
+    }
+    if (ArchiveURL.empty())
+      continue;
+    Source.ArchiveName = std::move(ArchiveName);
+    Source.ArchiveURL = std::move(ArchiveURL);
+    Source.SumsURL = std::move(SumsURL);
+    return Source;
+  }
+  return Source;
+}
+
+SignatureDownloadSource
+resolveSignatureDownload(std::string_view Version,
+                         std::string_view ReleasesJSON) {
+  if (!signatureDownloadNeedsReleaseQuery())
+    return pinnedSignatureDownload(Version);
+  auto Discovered = signatureAssetsFromReleasesJSON(ReleasesJSON);
+  if (Discovered.ArchiveURL.empty())
+    return pinnedSignatureDownload(Version);
+  if (envSet("NEVERD_SIGNATURE_SUMS_URL"))
+    Discovered.SumsURL = signatureSumsURL(Version);
+  return Discovered;
 }
 
 std::string sha256FromSums(std::string_view Sums, std::string_view FileName) {

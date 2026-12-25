@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace neverd::cli {
 
@@ -38,10 +39,15 @@ struct TransferResult {
 /// limits of common/symbols/SymbolDownloadABI.def.  One transport is built per
 /// platform.  \p MaxBytes and \p TimeoutSeconds override those limits when
 /// they are positive; signature archives use the larger values.
+/// \p UserAgent replaces the default NeverD-Symbols agent when it is not
+/// empty.  \p Headers are extra request lines such as
+/// "Accept: application/vnd.github+json".
 TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
                         const TransferProgress &Progress,
-                        long long MaxBytes = 0, long TimeoutSeconds = 0);
+                        long long MaxBytes = 0, long TimeoutSeconds = 0,
+                        const std::string &UserAgent = {},
+                        const std::vector<std::string> &Headers = {});
 
 /// Download the PDB the PE at \p Input names when no local copy matches it,
 /// as \p SymbolPath (in _NT_SYMBOL_PATH syntax, or null for the
