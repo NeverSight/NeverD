@@ -53,18 +53,24 @@ def access_key(text):
 
 def messages(path):
     tree = ET.parse(path)
+    root = tree.getroot()
+    if root.tag != "TS":
+        raise ValueError(f"{path.name}: expected TS root element")
     entries = {}
-    for context in tree.getroot().findall("context"):
+    for context in root.findall("context"):
+        name = context.findtext("name")
+        if not name or not name.strip():
+            raise ValueError(f"{path.name}: missing translation context name")
         for message in context.findall("message"):
             translation = message.find("translation")
             if translation is not None and translation.get("type") in ("vanished", "obsolete"):
                 continue
-            key = (context.findtext("name"), message.findtext("source") or "",
+            key = (name, message.findtext("source") or "",
                    message.findtext("comment") or "", message.get("numerus", "no"))
             if key in entries:
                 raise ValueError(f"{path.name}: duplicate translation key {key!r}")
             entries[key] = translation
-    return tree.getroot(), entries
+    return root, entries
 
 
 def main():
