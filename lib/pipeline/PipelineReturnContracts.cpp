@@ -1724,6 +1724,14 @@ private:
       }
       if (!S.Settles)
         continue;
+      // An i386 callee can overwrite its first argument with a literal
+      // used for a machine side effect. That final EAX is not necessarily
+      // a result. Ask the same embedded definition that proved the inputs.
+      if (Img.Arch == Arch::X86 &&
+          Result.CallEntryArgumentCounts.contains(Entry)) {
+        Entries.push_back(Entry);
+        continue;
+      }
       if (llvm::any_of(S.Facts.Returns, [&](const auto &Site) {
             return Site.Origin == ReturnRegister::Origin::Entry ||
                    Site.Origin == ReturnRegister::Origin::Unresolved ||
@@ -1733,13 +1741,23 @@ private:
           }))
         Entries.push_back(Entry);
     }
+    // An omitted callee has no State. Its directly forwarded result is
+    // still governed by the same definition as in a joint selection.
+    if (Img.Arch == Arch::X86 && !Result.CallEntryArgumentCounts.empty()) {
+      for (const auto &[Entry, Count] : Result.CallEntryArgumentCounts)
+        if (!IndexOf.contains(Entry))
+          Entries.push_back(Entry);
+      llvm::sort(Entries);
+    }
     for (va_t Entry :
          DWARFDebugContext::embeddedVoidDefinitions(Img, Entries)) {
-      State &S = States[IndexOf.at(Entry)];
-      S.Declared = true;
-      S.NameOnly = false;
-      S.Settles = false;
       Declared.insert_or_assign(Entry, true);
+      if (const auto It = IndexOf.find(Entry); It != IndexOf.end()) {
+        State &S = States[It->second];
+        S.Declared = true;
+        S.NameOnly = false;
+        S.Settles = false;
+      }
     }
   }
 

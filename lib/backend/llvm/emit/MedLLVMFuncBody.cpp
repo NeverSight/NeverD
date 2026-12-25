@@ -462,6 +462,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     if (!Assembly.empty()) {
       // Source inspection keeps the physical interface intact. In particular,
       // a C prologue cannot run on the guest's interrupted or changing stack.
+      if (!Dispatch && Func.ReturnsNoValue)
+        llvm_value_provenance::markReturnsNoValue(*LLVMFunc);
       LLVMFunc->addFnAttr(llvm::Attribute::Naked);
       LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
       if (Dispatch)

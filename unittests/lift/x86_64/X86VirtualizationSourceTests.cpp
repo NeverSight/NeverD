@@ -8901,6 +8901,198 @@ BinaryImage linkedSiteImage(Arch A, std::vector<uint8_t> Code,
   return I;
 }
 
+TEST(X86LinuxKernelSource, TracedEntryKeepsItsOwnProbeWhenRecompiled) {
+  // A nested __fentry__ must still observe the traced function's own
+  // return PC. A call to an unrelated routine or an unlisted site is not
+  // an ftrace contract.
+  for (auto A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    for (bool Listed : {true, false}) {
+      for (bool Probe : {true, false}) {
+        auto I =
+            linkedSiteImage(A, {0xe8, 1, 0, 0, 0, 0xc3, 0xc3}, ".rodata", 8);
+        I.Symbols.front().Size = 6;
+        I.addSymbol(Probe ? "__fentry__" : "log", Entry + 6, 1, true).Origin =
+            NameOrigin::Stated;
+        I.addSymbol("__start_mcount_loc", SiteTable, 0, false).Origin =
+            NameOrigin::Stated;
+        I.addSymbol("__stop_mcount_loc", SiteTable + I.getPointerSize(), 0,
+                    false)
+            .Origin = NameOrigin::Stated;
+        llvm::support::endian::write32le(I.Segments.back().Data.data(),
+                                         Listed ? Entry : Entry + 1);
+        readX86LinuxPatchSites(I);
+        checkKernelProjection(
+            I,
+            [&](const MedFunc &, llvm::StringRef C) {
+              if (Probe && Listed)
+                EXPECT_TRUE(C.contains("void __fentry__(")) << C.str();
+              EXPECT_EQ(C.contains("__attribute__((noinline))"),
+                        Probe && Listed)
+                  << C.str();
+              EXPECT_EQ(C.contains("__attribute__((naked))"), Probe && Listed)
+                  << C.str();
+            },
+            Entry + 6);
+      }
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, TracedEndbrNeedsUnpatchedSiteAndTable) {
+  // ENDBR64; CALL __fentry__; RET. The probe jumps to a plain RET.
+  auto I = linkedSiteImage(
+      Arch::X64,
+      {0xf3, 0x0f, 0x1e, 0xfa, 0xe8, 1, 0, 0, 0, 0xc3, 0xe9, 0, 0, 0, 0, 0xc3},
+      ".rodata", 8);
+  I.Symbols.front().Size = 10;
+  I.addSymbol("__fentry__", Entry + 10, 5, true).Origin = NameOrigin::Stated;
+  I.addSymbol("__x86_return_thunk", Entry + 15, 1, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("__start_mcount_loc", SiteTable, 0, false).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("__stop_mcount_loc", SiteTable + 8, 0, false).Origin =
+      NameOrigin::Stated;
+  llvm::support::endian::write64le(I.Segments.back().Data.data(), Entry + 4);
+  readX86LinuxPatchSites(I);
+  EXPECT_TRUE(isX86LinuxTracedEntry(I, Entry));
+  EXPECT_FALSE(isX86LinuxTracedEntry(I, Entry + 1));
+  const auto Probe = [&] {
+    return x86LinuxNativeFrame(I, Entry + 10, "__fentry__");
+  };
+  EXPECT_EQ(Probe(), "jmp __x86_return_thunk");
+  I.BytePatchRanges.emplace_back(Entry + 15, 1);
+  EXPECT_TRUE(Probe().empty());
+  I.BytePatchRanges.clear();
+  I.BytePatchRanges.emplace_back(Entry + 5, 1);
+  EXPECT_FALSE(isX86LinuxTracedEntry(I, Entry));
+  I.BytePatchRanges.clear();
+  I.BytePatchRanges.emplace_back(SiteTable + 1, 1);
+  EXPECT_FALSE(isX86LinuxTracedEntry(I, Entry));
+  EXPECT_TRUE(Probe().empty());
+}
+
+void addRegparmDefinition(BinaryImage &I, uint8_t Offset, uint8_t Length,
+                          llvm::ArrayRef<uint8_t> RegisterLocations,
+                          llvm::ArrayRef<uint8_t> StackOffsets, bool IsVoid) {
+  I.Symbols.front().Size = Offset;
+  I.addSymbol("consume", Entry + Offset, Length, true).Origin =
+      NameOrigin::Stated;
+  auto Add = [&](const char *Name, std::vector<uint8_t> Bytes) {
+    Section S;
+    S.Name = Name;
+    S.FileOff = I.Raw.size();
+    S.FileSz = S.Size = Bytes.size();
+    I.Raw.insert(I.Raw.end(), Bytes.begin(), Bytes.end());
+    I.Sections.push_back(std::move(S));
+  };
+  // DWARF 4 C definition with CFA frame base. Each concrete formal
+  // supplies a type and an expression locating the input at the entry.
+  std::vector<uint8_t> Abbrev = {1, 0x11, 1, 0x13, 5, 0,    0, 2,    0x2e,
+                                 1, 3,    8, 0x11, 1, 0x12, 6, 0x27, 0x19};
+  if (!IsVoid)
+    Abbrev.insert(Abbrev.end(), {0x49, 0x13});
+  Abbrev.insert(Abbrev.end(),
+                {0x40, 0x18, 0,    0, 3,    5,    0,    0x49, 0x13, 2, 0x18, 0,
+                 0,    4,    0x24, 0, 0x0b, 0x0b, 0x3e, 0x0b, 0,    0, 0});
+  Add(".debug_abbrev", std::move(Abbrev));
+  std::vector<uint8_t> Info = {0, 0, 0, 0, 4, 0, 0, 0, 0,
+                               0, 4, 1, 2, 0, 4, 4, 7, 2};
+  for (char C : "consume")
+    Info.push_back(C);
+  Info.insert(Info.end(), {Offset, 0x10, 0, 0, Length, 0, 0, 0});
+  if (!IsVoid)
+    Info.insert(Info.end(), {14, 0, 0, 0});
+  Info.insert(Info.end(), {1, 0x9c});
+  for (uint8_t Op : RegisterLocations)
+    Info.insert(Info.end(), {3, 14, 0, 0, 0, 1, Op});
+  for (uint8_t Slot : StackOffsets)
+    Info.insert(Info.end(), {3, 14, 0, 0, 0, 2, 0x91, Slot});
+  Info.insert(Info.end(), {0, 0});
+  Info[0] = Info.size() - 4;
+  Add(".debug_info", std::move(Info));
+  std::vector<uint8_t> Aranges(32);
+  Aranges[0] = 28;
+  Aranges[4] = 2;
+  Aranges[10] = 4;
+  Aranges[16] = Offset;
+  Aranges[17] = 0x10;
+  Aranges[20] = Length;
+  Add(".debug_aranges", std::move(Aranges));
+}
+
+TEST(X86LinuxKernelSource, RegparmLiveThroughDoesNotNeedASetupMove) {
+  // The caller uses EAX as an address and passes it on unchanged. Its
+  // callee ignores the parameter and writes a segment selector via EAX.
+  // Neither the selector nor the forwarded argument is a return value.
+  // clang-format off
+  auto I = linkedSiteImage(Arch::X86, {
+      0xc7, 0x00, 1, 0, 0, 0, 0xe8, 1, 0, 0, 0, 0xc3,
+      0xb8, 0xd8, 0, 0, 0, 0x8e, 0xe0, 0xc3}, ".rodata", 8);
+  // clang-format on
+  constexpr uint8_t Offset = 12;
+  addRegparmDefinition(I, Offset, 8, {0x50}, {}, true);
+  for (bool Selected : {true, false}) {
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          EXPECT_TRUE(F.ReturnsNoValue) << C.str();
+          if (Selected)
+            EXPECT_TRUE(C.contains("void consume(")) << C.str();
+          EXPECT_TRUE(C.contains("consume(arg0)") ||
+                      C.contains("consume((uintptr_t)arg0)") ||
+                      C.contains("consume((uint32_t)(void*)arg0)"))
+              << C.str();
+        },
+        Selected ? Entry + Offset : InvalidVA);
+  }
+}
+
+TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsRegparmHoleBeforePushedWord) {
+  // ECX is ignored in this build. The callee uses EAX, EDX and the
+  // incoming stack slot, not a three-operand register-only convention.
+  // clang-format off
+  std::vector<uint8_t> Code = {
+      0x6a, 7, 0xb9, 5, 0, 0, 0, 0xba, 3, 0, 0, 0, 0xb8, 1, 0, 0, 0,
+      0xe8, 4, 0, 0, 0, 0x83, 0xc4, 4, 0xc3,
+      0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0xc3};
+  // clang-format on
+  constexpr uint8_t Offset = 26, Length = 7;
+  auto I = linkedSiteImage(Arch::X86, Code, ".rodata", 8);
+  addRegparmDefinition(I, Offset, Length, {0x50, 0x52, 0x51}, {0}, false);
+  for (bool Selected : {true, false}) {
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &, llvm::StringRef C) {
+          EXPECT_TRUE(C.contains("consume(1, 3, 5, 7)")) << C.str();
+        },
+        Selected ? Entry + Offset : InvalidVA);
+  }
+  // A gap in the stack locations is not a consecutive regparm layout.
+  auto Other = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 8);
+  addRegparmDefinition(Other, Offset, Length, {0x50, 0x52, 0x51}, {4}, false);
+  checkKernelProjection(Other, [&](const MedFunc &, llvm::StringRef C) {
+    EXPECT_FALSE(C.contains("consume(1, 3, 5, 7)")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, RegparmCallbackKeepsUnusedPrefixBeforeEcx) {
+  // The externally callable definition reads only its third parameter.
+  // Four unused words would ordinarily permit signature compaction.
+  auto I = linkedSiteImage(Arch::X86, {0xc3, 0x89, 0xc8, 0xc3}, ".rodata", 8);
+  addRegparmDefinition(I, 1, 3, {0x50, 0x52, 0x51}, {0, 4}, false);
+  checkKernelProjection(
+      I,
+      [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_TRUE(C.contains(" arg2,") && C.contains(" arg4)")) << C.str();
+        EXPECT_TRUE(C.contains("return arg2;") || C.contains(")arg2;"))
+            << C.str();
+      },
+      Entry + 1);
+}
+
 TEST(X86LinuxKernelSource, I386DevresRelocatesOnlyTheCallbackAndStackName) {
   // Two pairs of operands carry identical bits: release == size and
   // flags == name. Only the callback and the final push are addresses.

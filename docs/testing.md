@@ -9241,6 +9241,22 @@ on each incoming edge, not only the number of emitted arguments. Recompile
 the i386 caller with regparm(3) and inspect the stack at the callback: the
 ellipsis moves even its two named parameters off the register bank.
 
+For i386 regparm recovery, give the caller three distinct registers and
+one pushed word. Have the callee ignore ECX but use the stack input.
+Check all four positions with and without its definition selected, then
+move the stack location one word beyond the CFA as a negative control.
+Also test an unchanged EAX across a call with no setup move. A segment
+load in a void callee must not turn the selector into a returned integer.
+Check the guest descriptor table and segment base, not just the C spelling.
+For a five-word callback that consumes only ECX, pass different values
+in all three registers and check that the third value reaches its user.
+
+For dynamic ftrace, check both the number of probes and the function
+containing each return PC when caller, callee and probe are compiled
+together. A missing table entry or a different call target must not
+impose that contract. Compare both C routes, including LLVMC NoOpt,
+after recompilation at `-O0` and `-O2`.
+
 For a split i386 logger push, vary both format pointers, include a
 disjoint frame spill between the shared pushes and check the format
 bytes at the relocated callback. Check an adjacent local is not passed.

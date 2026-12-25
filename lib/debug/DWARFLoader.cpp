@@ -445,6 +445,9 @@ struct DWARFDebugContext::Impl {
   SourceABIValueLocation parameterEntryLocation(llvm::DWARFDie Param,
                                                 va_t Entry) const;
   static DeclaredTypeResolution resolveDeclaredType(llvm::DWARFDie Die);
+  static bool visitWordParameters(
+      llvm::DWARFDie Die, unsigned Word,
+      llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit);
   llvm::DWARFDie declaredTypeDie(llvm::DWARFDie Die) const;
   static AuthenticatedReturnValueState classifyReturnValue(llvm::DWARFDie Die,
                                                            int Depth = 0);
@@ -2217,47 +2220,122 @@ static bool hasOrderedCPrototype(llvm::DWARFDie Die) {
                     });
 }
 
-std::map<va_t, std::vector<bool>>
-DWARFDebugContext::embeddedWordPointerParameters(
-    const BinaryImage &Image, std::span<const va_t> Entries) {
+bool DWARFDebugContext::Impl::visitWordParameters(
+    llvm::DWARFDie Die, unsigned Word,
+    llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit) {
   using namespace llvm::dwarf;
   using Status = Impl::DeclaredTypeResolution::Status;
   using Kind = AuthenticatedReturnKind;
+  if (!hasOrderedCPrototype(Die))
+    return false;
+  const auto Result = Impl::resolveDeclaredType(Die);
+  if (Result.TheStatus == Status::Malformed)
+    return false;
+  if (Result.TheStatus == Status::Found) {
+    const auto R = Impl::classifyReturnValue(Result.TypeDie);
+    if (!(R.Kind == Kind::Integer && R.Size <= 8) &&
+        !(R.Kind == Kind::Pointer && R.Size == Word))
+      return false;
+  }
+  for (auto Child : Die.children()) {
+    if (Child.getTag() == DW_TAG_unspecified_parameters)
+      return false;
+    if (Child.getTag() != DW_TAG_formal_parameter)
+      continue;
+    const auto T = Impl::resolveDeclaredType(Child);
+    if (Child.find(DW_AT_artificial) || T.TheStatus != Status::Found)
+      return false;
+    const auto V = Impl::classifyReturnValue(T.TypeDie);
+    // A split argument or a separate FP bank invalidates the
+    // positional correspondence, even if the total count matches.
+    const bool Pointer = V.Kind == Kind::Pointer && V.Size == Word;
+    if (!Pointer && !(V.Kind == Kind::Integer && V.Size <= Word &&
+                      llvm::isPowerOf2_64(V.Size)))
+      return false;
+    if (!Visit(Child, V.Size, Pointer))
+      return false;
+  }
+  return true;
+}
+
+static bool entryLocationIs(llvm::DWARFDie Die, llvm::dwarf::Attribute Attr,
+                            va_t Entry, llvm::ArrayRef<uint8_t> Expression) {
+  auto Locations = Die.getLocations(Attr);
+  if (!Locations) {
+    llvm::consumeError(Locations.takeError());
+    return false;
+  }
+  bool Found = false;
+  for (const auto &L : *Locations) {
+    if (L.Range && !(L.Range->LowPC <= Entry && Entry < L.Range->HighPC))
+      continue;
+    if (!llvm::equal(L.Expr, Expression))
+      return false;
+    Found = true;
+  }
+  return Found;
+}
+
+std::map<va_t, std::vector<uint16_t>>
+DWARFDebugContext::embeddedI386RegparmParameters(
+    const BinaryImage &Image, std::span<const va_t> Entries) {
+  using namespace llvm::dwarf;
+  if (Image.Arch != Arch::X86)
+    return {};
+  // A C prototype alone cannot distinguish regparm, asmlinkage or a
+  // local specialization. Require the actual entry locations, not the
+  // locations of spills later in the body.
+  constexpr uint8_t Regs[] = {DW_OP_reg0, DW_OP_reg2, DW_OP_reg1};
+  std::map<va_t, std::vector<uint16_t>> Candidates;
+  const auto Found =
+      embeddedCDefinitions(Image, Entries, [&](va_t Entry, llvm::DWARFDie Die) {
+        std::vector<uint16_t> Widths;
+        const auto Visit = [&](llvm::DWARFDie Param, uint16_t Bytes, bool) {
+          const auto I = Widths.size();
+          if (I < std::size(Regs)) {
+            if (!entryLocationIs(Param, DW_AT_location, Entry, {Regs[I]}))
+              return false;
+          } else {
+            if (I == std::size(Regs) &&
+                !entryLocationIs(Die, DW_AT_frame_base, Entry,
+                                 {DW_OP_call_frame_cfa}))
+              return false;
+            // CFA is the caller's ESP before CALL. A location in a local
+            // or a later argument slot cannot fill a hole in this suffix.
+            uint8_t Expr[1 + 10] = {DW_OP_fbreg};
+            const auto N =
+                llvm::encodeSLEB128((I - std::size(Regs)) * 4, Expr + 1);
+            if (!entryLocationIs(Param, DW_AT_location, Entry, {Expr, N + 1}))
+              return false;
+          }
+          Widths.push_back(Bytes);
+          return true;
+        };
+        if (!Impl::visitWordParameters(Die, 4, Visit) || Widths.empty())
+          return false;
+        Candidates.emplace(Entry, std::move(Widths));
+        return true;
+      });
+  std::map<va_t, std::vector<uint16_t>> Accepted;
+  for (va_t Entry : Found)
+    Accepted.insert(Candidates.extract(Entry));
+  return Accepted;
+}
+
+std::map<va_t, std::vector<bool>>
+DWARFDebugContext::embeddedWordPointerParameters(
+    const BinaryImage &Image, std::span<const va_t> Entries) {
   const auto Word = Image.getPointerSize();
   std::map<va_t, std::vector<bool>> Candidates;
   const auto Found =
       embeddedCDefinitions(Image, Entries, [&](va_t Entry, llvm::DWARFDie Die) {
-        if (!hasOrderedCPrototype(Die))
-          return false;
-        const auto Result = Impl::resolveDeclaredType(Die);
-        if (Result.TheStatus == Status::Malformed)
-          return false;
-        if (Result.TheStatus == Status::Found) {
-          const auto R = Impl::classifyReturnValue(Result.TypeDie);
-          if (!(R.Kind == Kind::Integer && R.Size <= 8) &&
-              !(R.Kind == Kind::Pointer && R.Size == Word))
-            return false;
-        }
         std::vector<bool> Pointers;
-        for (auto Child : Die.children()) {
-          if (Child.getTag() == DW_TAG_unspecified_parameters)
-            return false;
-          if (Child.getTag() != DW_TAG_formal_parameter)
-            continue;
-          const auto T = Impl::resolveDeclaredType(Child);
-          if (Child.find(DW_AT_artificial) || T.TheStatus != Status::Found)
-            return false;
-          const auto V = Impl::classifyReturnValue(T.TypeDie);
-          // A split argument or a separate FP bank invalidates the
-          // positional correspondence, even if the total count matches.
-          if (V.Kind == Kind::Pointer && V.Size == Word)
-            Pointers.push_back(true);
-          else if (V.Kind == Kind::Integer && V.Size <= Word &&
-                   llvm::isPowerOf2_64(V.Size))
-            Pointers.push_back(false);
-          else
-            return false;
-        }
+        if (!Impl::visitWordParameters(
+                Die, Word, [&](llvm::DWARFDie, uint16_t, bool Pointer) {
+                  Pointers.push_back(Pointer);
+                  return true;
+                }))
+          return false;
         if (!llvm::is_contained(Pointers, true))
           return false;
         Candidates.emplace(Entry, std::move(Pointers));
