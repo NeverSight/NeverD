@@ -27480,7 +27480,9 @@ NeverD native-profile tests so linked compiler tools do not change mid-run.
 
 `NeverDMedStackAlignmentTests` checks pointer-width stack arithmetic with
 nonnegative narrow constants on all four scalar architectures. Negative narrow
-constants, address occurrences and wider operands remain unproved.
+constants, address occurrences and wider operands remain unproved. Joins of
+overlapping loops answer the same from whichever of their values a query starts,
+except below an alignment, which only the nested proof follows.
 `NeverDAAPCS64CallContractTests` retains narrow stack values across real frames.
 The corpus SEH source checks execute both normal and exception paths at O0/O2
 with UBSan and separately compile the emitted Windows protected scopes.

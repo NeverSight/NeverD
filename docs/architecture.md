@@ -1226,6 +1226,17 @@ The proof shares the existing depth/work limits and immutable definition index.
 `MedScalarSelection` owns the exact-width complementary-mask shape shared with
 LLVM pointer projection. These ranges do not prove pointer noncapture, remove
 exceptional observers or supply missing source arguments.
+An exact offset from the entry stack pointer passes a join of stack pointers in
+one of two ways. The nested proof takes the join's inputs one inside another,
+which lets it follow the forms that depend on what is around them, such as an
+alignment. It gives up on a definition it meets again inside its own proof, as
+in the overlapping loops of a parser whose states all join the stack pointer,
+each with other outgoing arguments, and when it has used up its steps, as on a
+long run of joins. `cyclicStackOffset` then solves all the copies, constant
+displacements and joins the value depends on together: every edge into a join
+must agree, and every loop of joins needs a way in from the entry. One solution
+answers for each value of its system, so the queries of a function visit a
+definition once (`kMedStackAlignmentMaxJointSteps`).
 GCC's stack clash protection allocates a frame larger than a page in a loop
 (`lea -SIZE(%rsp), %r11; L: sub $PAGE, %rsp; orq $0, (%rsp); cmp %r11, %rsp;
 jne L`), whose RSP no constant offset describes. The loop falls out only where

@@ -439,6 +439,9 @@ inline constexpr size_t kMedMutableSourceMaxPropagationWords = 16 * 1024 * 1024;
 
 // lib/ir/med/pass/MedStackAlignment.cpp
 inline constexpr size_t kMedStackAlignmentMaxProofSteps = 1 << 16;
+// The work of solving the stack pointer's joins together. A definition costs
+// about fifty steps, and a function solves each of its definitions once.
+inline constexpr size_t kMedStackAlignmentMaxJointSteps = 1 << 22;
 // The failed proofs of joins that one proof object keeps for its later
 // queries: for a join, one for each set of a query's own definitions that the
 // failed proof looked at; and in all, the definitions those proofs looked at,

@@ -243,112 +243,36 @@ public:
   }
 
   /// The offset of \p Value from the authenticated entry stack pointer.
+  /// resolve() proves the inputs of a join one inside another. It charges
+  /// each way to a shared input again, so a run of joins, such as the one
+  /// every protected scope of a function adds to its frame pointer, uses up
+  /// its allowance, and it gives up on a definition it meets again inside its
+  /// own proof, as the loops of a parser, whose states all join the stack
+  /// pointer, make it do. cyclicStackOffset() answers for both.
   std::optional<int64_t> offset(const MedVar &Value) {
     Steps = 0;
-    Exhausted = false;
     llvm::SaveAndRestore Exact(ExactQuery, true);
-    const auto Offset = resolve(Value, 0);
-    return Offset || !Exhausted ? Offset : displacement(Value);
-  }
-
-  /// offset() for a value that only copies, constant displacements and joins
-  /// separate from the entry stack pointer. resolve() proves the inputs of a
-  /// join one inside another and charges each way to a shared input again, so
-  /// a run of joins, such as the one every protected scope of a function adds
-  /// to its frame pointer, uses up its allowance. Here each definition has
-  /// one distance to \p Value and is visited once: a second way to it must
-  /// agree, and every way must end at the entry stack pointer. A join cycle
-  /// that nothing enters defines no value an execution reads.
-  std::optional<int64_t> displacement(const MedVar &Value) {
-    if (!FollowJoins || OnlySeededRoots || AllowedDefinitions)
-      return std::nullopt;
-    Steps = 0;
-    std::map<Key, int64_t> Distances;
-    std::vector<MedVar> Work;
-    const auto Follow = [&](const MedVar &From,
-                            std::optional<int64_t> Distance) {
-      if (!Distance || !fitsPointerOffset(*Distance))
-        return false;
-      const auto [At, New] = Distances.try_emplace(key(From), *Distance);
-      if (New)
-        Work.push_back(From);
-      return At->second == *Distance;
-    };
-    std::optional<int64_t> Entry;
-    if (!Follow(Value, 0))
-      return std::nullopt;
-    while (!Work.empty()) {
-      const MedVar Current = Work.back();
-      Work.pop_back();
-      if (++Steps > kMaxProofSteps || Current.Size != AddressBytes ||
-          (Current.Kind != MedVar::Reg && Current.Kind != MedVar::Temp))
-        return std::nullopt;
-      const int64_t Distance = Distances.at(key(Current));
-      const auto Found = Definitions.find(key(Current));
-      ValueDefinition *Definition =
-          Found == Definitions.end() ? nullptr : &Found->second;
-      if (Definition && Definition->Ambiguous)
-        return std::nullopt;
-      if (Current.Kind == MedVar::Reg && Current.RegOff == TRI.StackPointer &&
-          authenticatedEntryLiveIn(Current, Definition)) {
-        if (Entry && *Entry != Distance)
-          return std::nullopt;
-        Entry = Distance;
-        continue;
-      }
-      if (!Definition || Definition->ProvenOffset || Definition->ProvenRange)
-        return std::nullopt;
-      if (const PhiNode *Phi = Definition->Join) {
-        if (!sameOccurrence(Phi->Output, Current) || Phi->Args.empty() ||
-            Phi->ExceptionalEntry)
-          return std::nullopt;
-        for (const auto &[Pred, Arg] : Phi->Args)
-          if (!Follow(Arg, Distance))
-            return std::nullopt;
-        continue;
-      }
-      const MedOp *Op = Definition->Op;
-      if (!Op || !sameOccurrence(Op->Output, Current) || Op->Dead ||
-          Op->RegistrationRoot != MedOp::RegistrationRootKind::None ||
-          Op->MemoryOrdering != NdMemoryOrdering::None ||
-          Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-          !Op->IntrinsicOutputs.empty())
-        return std::nullopt;
-      if (Op->Opcode == NdOp::COPY && Op->NumInputs == 1) {
-        if (!Follow(Op->Inputs[0], Distance))
-          return std::nullopt;
-        continue;
-      }
-      if ((Op->Opcode != NdOp::INT_ADD && Op->Opcode != NdOp::INT_SUB) ||
-          Op->NumInputs != 2)
-        return std::nullopt;
-      const unsigned BaseIndex =
-          Op->Opcode == NdOp::INT_ADD && Op->Inputs[0].isConst() ? 1 : 0;
-      const MedVar &Delta = Op->Inputs[1 - BaseIndex];
-      const auto Signed = safety::detail::signedStackConstant(Delta);
-      // A narrow immediate as in resolve(): only a nonnegative one has the
-      // same value under either extension.
-      if (!Signed || (Delta.Size != AddressBytes &&
-                      (Delta.Size > AddressBytes || *Signed < 0)))
-        return std::nullopt;
-      if (!Follow(Op->Inputs[BaseIndex],
-                  safety::detail::checkedStackOffset(
-                      Distance, *Signed, Op->Opcode == NdOp::INT_SUB)))
-        return std::nullopt;
-    }
-    return Entry;
+    if (const auto Offset = resolve(Value, 0))
+      return Offset;
+    return FollowJoins && !OnlySeededRoots && !AllowedDefinitions
+               ? cyclicStackOffset(Value)
+               : std::nullopt;
   }
 
   // A join of SP versions may close over several overlapping loops, each
   // with different outgoing stack arguments. Solve the reachable equations
   // together: all incoming edges must agree, every component needs an entry
   // origin, and even an adjustment cancelled later must fit the pointer.
+  // One solution answers for every value of its system, so all queries of a
+  // function visit each definition once; a system over the limit refuses its
+  // values.
   std::optional<int64_t> cyclicStackOffset(const MedVar &Root) {
     using Frame = detail::AffineFrameState;
-    size_t Remaining = kMaxProofSteps;
+    size_t Remaining = kMaxJointSteps;
+    bool Complete = true;
     auto Charge = [&](size_t N) {
       if (N > Remaining)
-        return false;
+        return Complete = false;
       Remaining -= N;
       return true;
     };
@@ -370,6 +294,9 @@ public:
       if (!Def || (!Def->Join && !Def->Op) ||
           !sameOccurrence(Def->Join ? Def->Join->Output : Def->Op->Output, V))
         return Frame::invalid();
+      if (const auto Known = JointOffsets.find(K); Known != JointOffsets.end())
+        return Known->second ? Frame::constant(*Known->second)
+                             : Frame::invalid();
       auto [At, New] = Nodes.try_emplace(K);
       if (New) {
         At->second = State.reference();
@@ -401,28 +328,38 @@ public:
           Op.Opcode == NdOp::INT_ADD && Op.Inputs[0].isConst() ? 1 : 0;
       const auto &Amount = Op.Inputs[1 - Base];
       const auto Delta = safety::detail::signedStackConstant(Amount);
-      if (!Delta || Amount.Size != AddressBytes ||
-          !stableScalarConstant(Amount))
+      // A narrow immediate as in resolve(): only a nonnegative one has the
+      // same value under either extension.
+      if (!Delta || !stableScalarConstant(Amount) ||
+          (Amount.Size != AddressBytes &&
+           (Amount.Size > AddressBytes || *Delta < 0)))
         return Frame::invalid();
       return State.adjust(Input(Op.Inputs[Base]), *Delta,
                           Op.Opcode == NdOp::INT_SUB);
     };
     const auto Result = Input(Root);
-    while (!Pending.empty()) {
+    while (Complete && !Pending.empty()) {
       auto [Def, Node] = Pending.pop_back_val();
-      if (!State.define(Node, Transfer(*Def)))
-        return std::nullopt;
+      State.define(Node, Transfer(*Def));
     }
-    const auto Value = State.value(Result);
-    if (Value.K != Frame::Kind::Value)
-      return std::nullopt;
+    const auto Answer =
+        [&](const Frame::Result &Node) -> std::optional<int64_t> {
+      const auto At = Complete ? State.value(Node) : Frame::invalid();
+      return At.K == Frame::Kind::Value && Complete ? std::optional(At.Offset)
+                                                    : std::nullopt;
+    };
+    if (Result.K != Frame::Kind::Reference)
+      return Answer(Result);
+    // Solving charges too: ask for the root before any answer is kept.
+    Answer(Result);
     if (AddressBytes < 8)
-      for (const auto &Entry : Nodes) {
-        const auto At = State.value(Entry.second);
-        if (At.K != Frame::Kind::Value || !fitsPointerOffset(At.Offset))
-          return std::nullopt;
-      }
-    return Value.Offset;
+      for (const auto &Entry : Nodes)
+        if (const auto Offset = Answer(Entry.second);
+            Offset && !fitsPointerOffset(*Offset))
+          Complete = false;
+    for (const auto &Entry : Nodes)
+      JointOffsets.try_emplace(Entry.first, Answer(Entry.second));
+    return JointOffsets.lookup(key(Root));
   }
 
   std::optional<int64_t> independentOffset(const MedVar &Value) {
@@ -1303,10 +1240,8 @@ private:
                            std::optional<Key> Parent) -> bool {
       Deepest = std::max(Deepest, AtDepth);
       if (++Steps > kMaxProofSteps ||
-          AtDepth > limits::ir::kMedStackAlignmentResolveDepthLimit) {
-        Exhausted = true;
+          AtDepth > limits::ir::kMedStackAlignmentResolveDepthLimit)
         return false;
-      }
       if (Value.Size != AddressBytes ||
           (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp))
         return false;
@@ -1488,10 +1423,8 @@ private:
       for (const FailedRoot &Failed : Known->second)
         if (sameOccurrence(Value, Failed.Occurrence) && Depth == Failed.Depth &&
             (!Failed.OutOfSteps || Steps >= Failed.Steps) &&
-            OuterLookedAt(Failed.LookedAt) == Failed.Outer) {
-          Exhausted |= Failed.Exhausted;
+            OuterLookedAt(Failed.LookedAt) == Failed.Outer)
           return std::nullopt;
-        }
     if (RootLookedAt.size() != Definitions.size())
       RootLookedAt.resize(Definitions.size());
     RootLooking = true;
@@ -1520,7 +1453,6 @@ private:
     Failed.Depth = Depth;
     Failed.OutOfSteps = Steps > kMaxProofSteps;
     Failed.Steps = EntrySteps;
-    Failed.Exhausted = Exhausted;
     Failed.LookedAt.assign(RootLookedAtList.begin(), RootLookedAtList.end());
     llvm::sort(Failed.LookedAt);
     Failed.Outer = OuterLookedAt(Failed.LookedAt);
@@ -1567,10 +1499,8 @@ private:
           FollowJoins && AddressBytes == 4 && Value.Size == sizeof(uint64_t);
       // Keep the per-query work limit even when shared inputs reuse a proof.
       if (++Steps > kMaxProofSteps ||
-          Depth > ::neverd::limits::ir::kMedStackAlignmentResolveDepthLimit) {
-        Exhausted = true;
+          Depth > ::neverd::limits::ir::kMedStackAlignmentResolveDepthLimit)
         return std::nullopt;
-      }
       if ((Value.Size != AddressBytes && !WideAddress) ||
           (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp) ||
           (AllowedDefinitions && Value.TheArch != Architecture))
@@ -1753,16 +1683,15 @@ private:
     /// Whether the proof ran out of steps, and the steps taken before it.
     bool OutOfSteps = false;
     size_t Steps = 0;
-    bool Exhausted = false;
     llvm::SmallVector<unsigned, 4> Outer;
     std::vector<unsigned> LookedAt;
   };
   llvm::DenseMap<Key, llvm::SmallVector<FailedRoot, 1>> FailedRoots;
   /// The definitions the kept failed proofs looked at, in all.
   size_t FailedRootDefinitions = 0;
+  /// What cyclicStackOffset answered for each value of a system it solved.
+  llvm::DenseMap<Key, std::optional<int64_t>> JointOffsets;
   bool ExactQuery = false;
-  /// Whether the current exact query met its limit of steps or depth.
-  bool Exhausted = false;
   unsigned ActiveJoins = 0;
   /// The single-input definitions active above the first join of an exact
   /// query, outermost first.
@@ -1779,6 +1708,8 @@ private:
   bool JoiningComponent = false;
   static constexpr size_t kMaxProofSteps =
       ::neverd::limits::ir::kMedStackAlignmentMaxProofSteps;
+  static constexpr size_t kMaxJointSteps =
+      ::neverd::limits::ir::kMedStackAlignmentMaxJointSteps;
   size_t Steps = 0;
   const MedCallReturnRanges *CallReturns;
   const BinaryImage *RangeImage;
