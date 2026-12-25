@@ -8901,6 +8901,70 @@ BinaryImage linkedSiteImage(Arch A, std::vector<uint8_t> Code,
   return I;
 }
 
+TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsRegparmHoleBeforePushedWord) {
+  // ECX is ignored in this build. The callee uses EAX, EDX and the
+  // incoming stack slot, not a three-operand register-only convention.
+  // clang-format off
+  std::vector<uint8_t> Code = {
+      0x6a, 7, 0xb9, 5, 0, 0, 0, 0xba, 3, 0, 0, 0, 0xb8, 1, 0, 0, 0,
+      0xe8, 4, 0, 0, 0, 0x83, 0xc4, 4, 0xc3,
+      0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0xc3};
+  // clang-format on
+  constexpr uint8_t Offset = 26, Length = 7;
+  auto I = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 8);
+  I.Symbols.front().Size = Offset;
+  I.addSymbol("consume", Entry + Offset, Length, true).Origin =
+      NameOrigin::Stated;
+  auto Add = [&](const char *Name, std::vector<uint8_t> Bytes) {
+    Section S;
+    S.Name = Name;
+    S.FileOff = I.Raw.size();
+    S.FileSz = S.Size = Bytes.size();
+    I.Raw.insert(I.Raw.end(), Bytes.begin(), Bytes.end());
+    I.Sections.push_back(std::move(S));
+  };
+  // DWARF 4 C definition with CFA frame base. Each concrete formal
+  // supplies a type and an expression locating the input at the entry.
+  Add(".debug_abbrev",
+      {1, 0x11, 1, 0x13, 5,    0,    0,    2,    0x2e, 1,    3,
+       8, 0x11, 1, 0x12, 6,    0x27, 0x19, 0x49, 0x13, 0x40, 0x18,
+       0, 0,    3, 5,    0,    0x49, 0x13, 2,    0x18, 0,    0,
+       4, 0x24, 0, 0x0b, 0x0b, 0x3e, 0x0b, 0,    0,    0});
+  std::vector<uint8_t> Info = {0, 0, 0, 0, 4, 0, 0, 0, 0,
+                               0, 4, 1, 2, 0, 4, 4, 7, 2};
+  for (char C : "consume")
+    Info.push_back(C);
+  Info.insert(Info.end(),
+              {Offset, 0x10, 0, 0, Length, 0, 0, 0, 14, 0, 0, 0, 1, 0x9c});
+  for (uint8_t Op : {0x50, 0x52, 0x51})
+    Info.insert(Info.end(), {3, 14, 0, 0, 0, 1, Op});
+  Info.insert(Info.end(), {3, 14, 0, 0, 0, 2, 0x91, 0, 0, 0});
+  Info[0] = Info.size() - 4;
+  const auto Location = I.Raw.size() + Info.size() - 3;
+  Add(".debug_info", std::move(Info));
+  std::vector<uint8_t> Aranges(32);
+  Aranges[0] = 28;
+  Aranges[4] = 2;
+  Aranges[10] = 4;
+  Aranges[16] = Offset;
+  Aranges[17] = 0x10;
+  Aranges[20] = Length;
+  Add(".debug_aranges", std::move(Aranges));
+  for (bool Selected : {true, false}) {
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &, llvm::StringRef C) {
+          EXPECT_TRUE(C.contains("consume(1, 3, 5, 7)")) << C.str();
+        },
+        Selected ? Entry + Offset : InvalidVA);
+  }
+  // A gap in the stack locations is not a consecutive regparm layout.
+  I.Raw[Location] = 4;
+  checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+    EXPECT_FALSE(C.contains("consume(1, 3, 5, 7)")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386DevresRelocatesOnlyTheCallbackAndStackName) {
   // Two pairs of operands carry identical bits: release == size and
   // flags == name. Only the callback and the final push are addresses.

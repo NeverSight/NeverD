@@ -25,6 +25,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
+#include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/Limits.h"
@@ -2166,6 +2167,52 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
       for (va_t Entry : VoidPolls)
         SourceCalleeHints.emplace(Entry, *Hint);
+    }
+  }
+  // Recover the complete physical plan before SSA: a register that this
+  // build of the callee ignores still occupies its slot before the first
+  // pushed argument. Query only the selection and its direct callees.
+  if (LinuxCalls && Img.Arch == Arch::X86 && Opts.usesSourceDeclarations() &&
+      Img.hasSection(".debug_aranges")) {
+    std::vector<va_t> Targets;
+    Targets.reserve(Result.LowFuncs.size());
+    for (const auto &Low : Result.LowFuncs) {
+      Targets.push_back(Low.Entry);
+      for (const auto &Block : Low.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst())
+            Targets.push_back(Op.Inputs[0].Offset);
+    }
+    llvm::sort(Targets);
+    Targets.erase(std::unique(Targets.begin(), Targets.end()), Targets.end());
+    std::erase_if(Targets, [&](va_t Entry) {
+      return SourceCalleeHints.contains(Entry) ||
+             Result.CallPrototypeArguments.count(Entry) ||
+             LinuxCalls->Direct.contains(Entry) ||
+             (Dbg && Dbg->resolveFunction(Entry));
+    });
+    const auto Order = callArgumentConvention(Img.Arch, Img.abiFormat())
+                           ->AlternateRegisterOrder;
+    for (const auto &[Entry, Widths] :
+         DWARFDebugContext::embeddedI386RegparmParameters(Img, Targets)) {
+      if (Widths.size() > limits::kMaxBoundSourceCallArgs)
+        continue;
+      // The stack stores, not speculative loads from the caller's frame,
+      // supply the actual operands. Keep the counts for omitted callees too.
+      Result.CallEntryArgumentCounts.emplace(Entry, Widths.size());
+      if (!SourceCalleeFunctions.contains(Entry))
+        continue;
+      FixedIntegerCallArguments Args;
+      Args.Parameters.reserve(Widths.size());
+      for (auto [I, Width] : llvm::enumerate(Widths)) {
+        if (I < Order.size())
+          Args.Parameters.push_back(
+              {SourceABICarrierKind::IntegerRegister, Order[I], 0, Width});
+        else
+          Args.Parameters.push_back({SourceABICarrierKind::Stack, 0,
+                                     int64_t(I - Order.size() + 1) * 4, 4});
+      }
+      KernelEntryArguments.emplace(Entry, std::move(Args));
     }
   }
   // A projected LowIR body must remain alive until the source stack checks.

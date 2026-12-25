@@ -3203,6 +3203,22 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       CalleeConsumesVaList, CalleeIntRegs, VectorArgumentCallees,
       PointerCallees, Result.CallPrototypeArguments, RelocationSymbols);
 
+  // Unused incoming registers still precede the stack suffix. The
+  // locations proved at entry outrank a partial body in both passes.
+  const bool KernelRegparm = Img.Arch == Arch::X86 &&
+                             !Result.CallEntryArgumentCounts.empty() &&
+                             isLinuxKernelTypeImage(Img);
+  const auto ApplyRegparm = [&](auto &Registers, auto &Words) {
+    if (!KernelRegparm)
+      return;
+    for (auto [Entry, Count] : Result.CallEntryArgumentCounts) {
+      Registers[Entry] =
+          std::min<int>(Count, Convention->AlternateRegisterOrder.size());
+      Words[Entry] = Count;
+    }
+  };
+  ApplyRegparm(CalleeRegArity, CalleeTotalArity);
+
   const auto FrameLocalLeafCallees =
       Convention && Convention->TargetSpillsSurviveLeafCalls
           ? findFrameLocalLeafCallees(Result.MedFuncs, Img.Arch)
@@ -3503,6 +3519,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
           CalleeIntRegs2[Entry] = Callee.Kept->IntegerArgumentRegisters;
       }
     }
+    ApplyRegparm(CRA2, CTA2);
     auto recoverAgain = [&](MedFunc &MF, std::vector<va_t> *Keys) {
       recoverCallAbi(MF, Img.Arch, AllFuncNames, &Img, &CRA2, &CTA2,
                      &CalleeFPArity, &CalleeFPReturnSize, &CalleeFPRegs,
@@ -3652,6 +3669,11 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // forwarder promotion, so incidental live registers do not become extra
   // arguments merely because output was restricted to its caller.
   std::map<va_t, RecoveredArgumentBound> SignatureBounds;
+  // The body probe can only see a shorter live prefix. Bound the setup
+  // scan by the complete proven layout, not that prefix or local spills.
+  if (KernelRegparm)
+    for (auto [Entry, Count] : Result.CallEntryArgumentCounts)
+      SignatureBounds.emplace(Entry, RecoveredArgumentBound{size_t(Count), {}});
   std::map<va_t, ArgumentSlots> UnreadStack;
   std::map<va_t, TypeRef> SourceCalleeTypes;
   std::set<va_t> DirectTargets, DeclaredTargets;
@@ -3699,6 +3721,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         Omitted[I].Bounds && Omitted[I].PreservesDeclaration &&
         Omitted[I].Parameters == F.Params.size() &&
         DirectTargets.count(F.Entry) && !DeclaredTargets.count(F.Entry) &&
+        !(KernelRegparm && Result.CallEntryArgumentCounts.contains(F.Entry)) &&
         !Result.CallPrototypeArguments.count(F.Entry) &&
         !Result.CallUserPrototypes.count(F.Entry);
     const auto Words = Stable ? platformStackWords(F, Img) : ArgumentSlots{};

@@ -9192,6 +9192,11 @@ on each incoming edge, not only the number of emitted arguments. Recompile
 the i386 caller with regparm(3) and inspect the stack at the callback: the
 ellipsis moves even its two named parameters off the register bank.
 
+For i386 regparm recovery, give the caller three distinct registers and
+one pushed word. Have the callee ignore ECX but use the stack input.
+Check all four positions with and without its definition selected, then
+move the stack location one word beyond the CFA as a negative control.
+
 For a split i386 logger push, vary both format pointers, include a
 disjoint frame spill between the shared pushes and check the format
 bytes at the relocated callback. Check an adjacent local is not passed.
