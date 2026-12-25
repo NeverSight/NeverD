@@ -10,6 +10,7 @@
 #include "neverd/ReleaseIdentity.h"
 #include "neverd/support/Checksum.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/SHA256.h"
 #include "neverd/update/Update.h"
 
 #include "llvm/Support/WithColor.h"
@@ -166,7 +167,7 @@ void printCheck(const update::UpdateCheck &Check) {
 
 bool downloadAndVerify(const update::UpdateRelease &Release,
                        update::InstallMode Mode, std::string &PackagePath,
-                       std::string *Error) {
+                       std::string &PackageDigest, std::string *Error) {
   const auto *Asset = update::assetForMode(Release, Mode);
   if (!Asset) {
     if (Error)
@@ -183,9 +184,10 @@ bool downloadAndVerify(const update::UpdateRelease &Release,
   fs::create_directories(pathFromUTF8(Cache), EC);
   const auto Destination = pathFromUTF8(Cache) / Asset->Name;
   llvm::errs() << "Downloading " << Asset->Url << "\n";
-  const auto Result =
-      fetchURL(Asset->Url, Destination, {}, UpdateArchiveMaxBytes,
-               UpdateArchiveTimeoutSeconds, "NeverD-Update");
+  neverd::SHA256Stream ArchiveDigest;
+  const auto Result = fetchURL(
+      Asset->Url, Destination, {}, UpdateArchiveMaxBytes,
+      UpdateArchiveTimeoutSeconds, "NeverD-Update", {}, &ArchiveDigest);
   if (Result.Status != 200) {
     if (Error)
       *Error = Result.Error.empty()
@@ -214,15 +216,16 @@ bool downloadAndVerify(const update::UpdateRelease &Release,
     Sums = readFile(SumsFile);
   }
   const auto Expected = update::expectedAssetDigest(*Asset, Sums);
-  const auto Actual = update::sha256File(pathToUTF8(Destination));
-  if (!Expected || !Actual ||
-      support::lowerSha256Hex(*Actual) != support::lowerSha256Hex(*Expected)) {
+  const auto Actual = support::sha256StreamHex(ArchiveDigest);
+  if (!Expected || Actual.empty() ||
+      support::lowerSha256Hex(Actual) != support::lowerSha256Hex(*Expected)) {
     fs::remove(Destination, EC);
     if (Error)
       *Error = "the downloaded file does not match SHA256SUMS";
     return false;
   }
   PackagePath = pathToUTF8(Destination);
+  PackageDigest = support::lowerSha256Hex(Actual);
   return true;
 }
 
@@ -245,6 +248,7 @@ bool verifyMacPackage(const std::string &PackagePath, std::string *Error) {
 #endif
 
 int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
+                    const std::string &PackageDigest,
                     const update::UpdateRelease &Release) {
   if (Mode == update::InstallMode::MacOSSignedPkg) {
 #ifdef __APPLE__
@@ -274,8 +278,7 @@ int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
     update::PortableApplyRequest Request;
     Request.Mode = Mode;
     Request.ArchivePath = PackagePath;
-    Request.ArchiveSha256 =
-        update::sha256File(PackagePath).value_or(std::string());
+    Request.ArchiveSha256 = PackageDigest;
     Request.InstallRoot =
         update::portableInstallRoot(update::currentExecutablePath());
     Request.HelperDirectory = update::defaultUpdateCacheDirectory();
@@ -375,7 +378,9 @@ int runUpdate(bool CheckOnly) {
   }
 
   std::string PackagePath;
-  if (!downloadAndVerify(*Check->Available, Mode, PackagePath, &Error)) {
+  std::string PackageDigest;
+  if (!downloadAndVerify(*Check->Available, Mode, PackagePath, PackageDigest,
+                         &Error)) {
     if (Error == "no matching archive for this install") {
       const auto Url = Check->Available->HtmlUrl.empty()
                            ? "https://github.com/NeverSight/NeverD/releases"
@@ -389,7 +394,7 @@ int runUpdate(bool CheckOnly) {
   llvm::outs() << "Verified download: " << PackagePath << "\n";
   (void)UpdateYes;
   (void)UpdateApply;
-  return applyDownloaded(Mode, PackagePath, *Check->Available);
+  return applyDownloaded(Mode, PackagePath, PackageDigest, *Check->Available);
 }
 
 } // namespace neverd::cli

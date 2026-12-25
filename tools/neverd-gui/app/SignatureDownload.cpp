@@ -7,6 +7,7 @@
 #include "SignatureDownload.h"
 
 #include "../ResourceLimits.h"
+#include "HashingDownload.h"
 
 #include "neverd/sigs/SignatureInstall.h"
 #include "neverd/support/Checksum.h"
@@ -28,11 +29,6 @@ namespace {
 
 QString fromPath(const std::filesystem::path &Path) {
   return QString::fromStdString(neverd::pathToUTF8(Path));
-}
-
-QString fileSHA256(const QString &Path) {
-  return QString::fromStdString(
-      neverd::support::sha256FileHex(neverd::pathFromUTF8(Path.toStdString())));
 }
 
 } // namespace
@@ -85,10 +81,8 @@ void SignatureDownload::cancel() {
     reply_.clear();
   }
   if (file_) {
-    file_->close();
-    file_->remove();
-    file_->deleteLater();
-    file_ = nullptr;
+    file_->abort();
+    file_.reset();
   }
   running_ = false;
   fetchingSums_ = false;
@@ -153,13 +147,16 @@ void SignatureDownload::fetchArchive() {
   archivePath_ = QFileInfo(destination_).absolutePath() + QLatin1Char('/') +
                  QString::fromStdString(source_.ArchiveName) +
                  QStringLiteral(".download");
-  file_ = new QFile(archivePath_, this);
-  if (!file_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+  file_ = std::make_unique<neverd::support::Sha256FileWriter>(
+      neverd::pathFromUTF8(archivePath_.toStdString()));
+  if (!file_->ok()) {
     fail(tr("Cannot write %1").arg(archivePath_));
     return;
   }
   reply_ = network_->get(
       githubRequest(QUrl(QString::fromStdString(source_.ArchiveURL)), false));
+  reply_->setReadBufferSize(neverd::limits::gui::kArchiveDownloadReadBytes);
+  progressClock_.invalidate();
   connect(reply_, &QNetworkReply::readyRead, this, &SignatureDownload::consume);
   connect(reply_, &QNetworkReply::downloadProgress, this,
           [this](qint64 Received, qint64 Total) {
@@ -168,6 +165,12 @@ void SignatureDownload::fetchArchive() {
               fail(tr("The signature archive exceeds the download limit."));
               return;
             }
+            const bool Done = Total > 0 && Received >= Total;
+            if (!Done && progressClock_.isValid() &&
+                progressClock_.elapsed() <
+                    neverd::limits::gui::kDownloadProgressIntervalMs)
+              return;
+            progressClock_.restart();
             emit progress(Received, Total);
           });
   connect(reply_, &QNetworkReply::finished, this,
@@ -177,8 +180,7 @@ void SignatureDownload::fetchArchive() {
 void SignatureDownload::consume() {
   if (!reply_ || !file_)
     return;
-  const auto Bytes = reply_->readAll();
-  if (file_->write(Bytes) != Bytes.size())
+  if (!consumeReply(reply_, *file_))
     fail(tr("Cannot write %1").arg(archivePath_));
 }
 
@@ -191,9 +193,10 @@ void SignatureDownload::finishArchive() {
   Reply->deleteLater();
   if (!running_)
     return;
-  if (file_) {
-    file_->close();
-  }
+  std::string Actual;
+  if (file_)
+    Actual = file_->finishHex();
+  file_.reset();
   if (Reply->error() != QNetworkReply::NoError) {
     fail(Reply->errorString());
     return;
@@ -207,7 +210,6 @@ void SignatureDownload::finishArchive() {
   const auto Expected = neverd::sigs::expectedSignatureDigest(
       sums_.toStdString(), source_.ArchiveName);
   if (!Expected.empty()) {
-    const auto Actual = fileSHA256(archivePath_).toStdString();
     if (Actual != Expected) {
       fail(tr("The signature archive SHA-256 does not match."));
       return;
@@ -224,16 +226,14 @@ void SignatureDownload::finishArchive() {
   }
   QFile::remove(archivePath_);
   running_ = false;
-  if (file_) {
-    file_->deleteLater();
-    file_ = nullptr;
-  }
   emit installed(destination_);
 }
 
 void SignatureDownload::fail(const QString &message) {
   const bool WasRunning = running_;
   cancel();
+  if (!archivePath_.isEmpty())
+    QFile::remove(archivePath_);
   if (WasRunning)
     emit failed(message);
 }

@@ -13,16 +13,18 @@
 #pragma once
 
 #include "neverd/sigs/SignatureInstall.h"
+#include "neverd/support/Checksum.h"
 
+#include <QElapsedTimer>
 #include <QNetworkRequest>
 #include <QObject>
 #include <QPointer>
 #include <QString>
 #include <QUrl>
+#include <memory>
 
 class QNetworkAccessManager;
 class QNetworkReply;
-class QFile;
 
 namespace neverd::gui {
 
@@ -56,13 +58,14 @@ private:
 
   QNetworkAccessManager *network_;
   QPointer<QNetworkReply> reply_;
-  QFile *file_ = nullptr;
+  std::unique_ptr<neverd::support::Sha256FileWriter> file_;
   QString sums_;
   QString archivePath_;
   QString destination_;
   neverd::sigs::SignatureDownloadSource source_;
   bool running_ = false;
   bool fetchingSums_ = false;
+  QElapsedTimer progressClock_;
 };
 
 } // namespace neverd::gui

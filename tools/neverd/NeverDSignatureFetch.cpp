@@ -10,9 +10,10 @@
 
 #include "neverd/Common.h"
 #include "neverd/sigs/SignatureInstall.h"
+#include "neverd/support/Checksum.h"
 #include "neverd/support/FilePath.h"
+#include "neverd/support/SHA256.h"
 
-#include "llvm/Support/SHA256.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -27,23 +28,6 @@ constexpr long long SignatureArchiveMaxBytes = 8LL * 1024 * 1024 * 1024;
 constexpr long SignatureArchiveTimeoutSeconds = 4 * 60 * 60;
 constexpr long long SignatureReleasesMaxBytes = 32LL * 1024 * 1024;
 constexpr long SignatureReleasesTimeoutSeconds = 60;
-
-std::string fileSHA256(const std::filesystem::path &Path) {
-  std::ifstream In(Path, std::ios::binary);
-  if (!In)
-    return {};
-  llvm::SHA256 Hash;
-  std::vector<char> Buffer(64 * 1024);
-  while (In) {
-    In.read(Buffer.data(), static_cast<std::streamsize>(Buffer.size()));
-    const auto Got = In.gcount();
-    if (Got > 0)
-      Hash.update(llvm::ArrayRef<uint8_t>(
-          reinterpret_cast<const uint8_t *>(Buffer.data()),
-          static_cast<size_t>(Got)));
-  }
-  return llvm::toHex(Hash.final(), true);
-}
 
 std::string readFile(const std::filesystem::path &Path) {
   std::ifstream In(Path, std::ios::binary);
@@ -129,9 +113,10 @@ int fetchSignatureLibrary() {
   }
 
   llvm::errs() << "Downloading " << Source.ArchiveURL << "\n";
+  neverd::SHA256Stream ArchiveDigest;
   const auto ArchiveResult = fetchURL(
       Source.ArchiveURL, ArchiveFile, reportProgress, SignatureArchiveMaxBytes,
-      SignatureArchiveTimeoutSeconds, UserAgent);
+      SignatureArchiveTimeoutSeconds, UserAgent, {}, &ArchiveDigest);
   llvm::errs() << "\n";
   if (ArchiveResult.Status != 200) {
     llvm::WithColor::error()
@@ -149,7 +134,7 @@ int fetchSignatureLibrary() {
   const auto Expected =
       neverd::sigs::expectedSignatureDigest(Sums, Source.ArchiveName);
   if (!Expected.empty()) {
-    const auto Actual = fileSHA256(ArchiveFile);
+    const auto Actual = neverd::support::sha256StreamHex(ArchiveDigest);
     if (Actual != Expected) {
       llvm::WithColor::error()
           << "signature archive SHA-256 mismatch: expected " << Expected

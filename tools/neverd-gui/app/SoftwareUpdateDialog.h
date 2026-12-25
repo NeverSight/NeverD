@@ -12,11 +12,13 @@
 #ifndef NEVERD_TOOLS_NEVERD_GUI_APP_SOFTWAREUPDATEDIALOG_H
 #define NEVERD_TOOLS_NEVERD_GUI_APP_SOFTWAREUPDATEDIALOG_H
 
+#include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QString>
+#include <memory>
 #include <optional>
 
 class QLabel;
@@ -62,6 +64,9 @@ private:
   void copyInstallCommand();
   void skipVersion();
   void updateProgress(qint64 received, qint64 total);
+  bool consumeDownload();
+  void beginInstallModeDetect();
+  void ensureInstallMode();
   QString installModeLabel() const;
   QString downloadDirectory() const;
   QString installCommand() const;
@@ -85,10 +90,17 @@ private:
   std::optional<neverd::update::UpdateRelease> available_;
   QString packagePath_;
   QString sumsUrl_;
+  QString downloadDigest_;
   State state_ = State::Idle;
   bool manual_ = true;
+  bool modeReady_ = false;
+  bool modeDetectStarted_ = false;
   QElapsedTimer speedClock_;
+  QElapsedTimer progressClock_;
   qint64 lastReceived_ = 0;
+  qint64 lastProgressMs_ = 0;
+  qint64 smoothedSpeed_ = 0;
+  std::unique_ptr<neverd::support::Sha256FileWriter> downloadFile_;
 };
 
 } // namespace neverd::gui

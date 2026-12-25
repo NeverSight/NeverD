@@ -6,13 +6,18 @@
 
 #include "app/HarnessUpdate.h"
 
+#include "HashingDownload.h"
+
 #include "neverd/ReleaseIdentity.h"
+#include "neverd/support/Checksum.h"
+#include "neverd/support/FilePath.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -20,6 +25,7 @@
 #include <QProcess>
 #include <QSettings>
 #include <QUrl>
+#include <QtConcurrent/QtConcurrentRun>
 
 #ifdef Q_OS_DARWIN
 #include <unistd.h>
@@ -52,8 +58,9 @@ bool defaultAutoCheck() {
 
 HarnessUpdate::HarnessUpdate(QObject *parent, QNetworkAccessManager *network)
     : QObject(parent),
-      network_(network ? network : new QNetworkAccessManager(this)),
-      mode_(update::detectInstallMode()) {}
+      network_(network ? network : new QNetworkAccessManager(this)) {
+  beginInstallModeDetect();
+}
 
 QString HarnessUpdate::currentReleaseId() const {
   return QString::fromLatin1(ReleaseId);
@@ -236,6 +243,7 @@ void HarnessUpdate::downloadAndApply() {
     check(true);
     return;
   }
+  ensureInstallMode();
   const auto *asset = update::assetForMode(*release_, mode_);
   if (!asset || !update::installModeCanDownload(mode_)) {
     applyVerified();
@@ -245,40 +253,90 @@ void HarnessUpdate::downloadAndApply() {
   packagePath_ =
       cacheDirectory() + QLatin1Char('/') + QString::fromStdString(asset->Name);
   QFile::remove(packagePath_);
+  downloadFile_ = std::make_unique<neverd::support::Sha256FileWriter>(
+      neverd::pathFromUTF8(packagePath_.toStdString()));
+  if (!downloadFile_->ok()) {
+    busy_ = false;
+    setStatus(tr("The download failed: %1").arg(packagePath_));
+    return;
+  }
   QNetworkRequest request(QUrl(QString::fromStdString(asset->Url)));
   request.setHeader(QNetworkRequest::UserAgentHeader,
                     QStringLiteral("NeverD-Update"));
   reply_ = network_->get(request);
+  reply_->setReadBufferSize(neverd::limits::gui::kArchiveDownloadReadBytes);
+  downloadDigest_.clear();
   busy_ = true;
   setStatus(tr("Downloading the update…"));
+  connect(reply_, &QNetworkReply::readyRead, this,
+          [this] { consumeDownload(); });
   connect(reply_, &QNetworkReply::finished, this, [this] {
+    const bool wrote = consumeDownload();
     auto *reply = reply_;
     reply_ = nullptr;
     reply->deleteLater();
-    if (reply->error() != QNetworkReply::NoError) {
+    if (downloadFile_) {
+      downloadDigest_ = QString::fromStdString(downloadFile_->finishHex());
+      downloadFile_.reset();
+    }
+    if (!wrote || reply->error() != QNetworkReply::NoError) {
       QFile::remove(packagePath_);
       busy_ = false;
-      setStatus(tr("The download failed: %1").arg(reply->errorString()));
+      setStatus(tr("The download failed: %1")
+                    .arg(wrote ? reply->errorString() : packagePath_));
       return;
     }
-    QFile file(packagePath_);
-    if (!file.open(QIODevice::WriteOnly) || file.write(reply->readAll()) < 0) {
+    if (downloadDigest_.isEmpty()) {
       QFile::remove(packagePath_);
       busy_ = false;
-      setStatus(tr("The download failed: %1").arg(file.errorString()));
+      setStatus(tr("The download failed: %1").arg(packagePath_));
       return;
     }
-    file.close();
     verifyDownload();
   });
+}
+
+bool HarnessUpdate::consumeDownload() {
+  if (!reply_ || !downloadFile_)
+    return false;
+  if (!neverd::gui::consumeReply(reply_, *downloadFile_)) {
+    downloadFile_->abort();
+    downloadFile_.reset();
+    if (reply_)
+      reply_->abort();
+    return false;
+  }
+  return true;
+}
+
+void HarnessUpdate::beginInstallModeDetect() {
+  if (modeReady_ || modeDetectStarted_)
+    return;
+  modeDetectStarted_ = true;
+  auto *watcher = new QFutureWatcher<update::InstallMode>(this);
+  connect(watcher, &QFutureWatcher<update::InstallMode>::finished, this,
+          [this, watcher] {
+            mode_ = watcher->result();
+            modeReady_ = true;
+            watcher->deleteLater();
+            emit changed();
+          });
+  watcher->setFuture(
+      QtConcurrent::run([] { return update::detectInstallMode(); }));
+}
+
+void HarnessUpdate::ensureInstallMode() {
+  if (modeReady_)
+    return;
+  mode_ = update::detectInstallMode();
+  modeReady_ = true;
 }
 
 void HarnessUpdate::verifyDownload() {
   const auto *asset =
       release_ ? update::assetForMode(*release_, mode_) : nullptr;
   auto finish = [this, asset](const QString &digest) {
-    const auto actual = QString::fromStdString(
-        update::sha256File(packagePath_.toStdString()).value_or(std::string()));
+    const auto actual = downloadDigest_;
     if (digest.isEmpty() || actual.isEmpty() ||
         actual.compare(digest, Qt::CaseInsensitive) != 0) {
       QFile::remove(packagePath_);
@@ -350,6 +408,7 @@ void HarnessUpdate::verifyDownload() {
 }
 
 void HarnessUpdate::applyVerified() {
+  ensureInstallMode();
   if (mode_ == update::InstallMode::MacOSSignedPkg && !packagePath_.isEmpty()) {
     QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath_));
     setStatus(tr("Opened the verified package in Installer."));
@@ -366,8 +425,7 @@ void HarnessUpdate::applyVerified() {
     update::PortableApplyRequest request;
     request.Mode = mode_;
     request.ArchivePath = packagePath_.toStdString();
-    request.ArchiveSha256 =
-        update::sha256File(request.ArchivePath).value_or(std::string());
+    request.ArchiveSha256 = downloadDigest_.toStdString();
     request.InstallRoot = update::portableInstallRoot(
         QCoreApplication::applicationFilePath().toStdString());
     request.HelperDirectory = update::defaultUpdateCacheDirectory();

@@ -7,19 +7,24 @@
 #include "SoftwareUpdateDialog.h"
 
 #include "../Config.h"
+#include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
+#include "HashingDownload.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
 #include "UpdateSettings.h"
 #include "WorkbenchStyle.h"
 
 #include "neverd/ReleaseIdentity.h"
+#include "neverd/support/Checksum.h"
+#include "neverd/support/FilePath.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -35,6 +40,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 
 namespace neverd::gui {
@@ -55,7 +61,10 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
     std::optional<update::InstallMode> mode)
     : QDialog(parent),
       network_(network ? network : new QNetworkAccessManager(this)),
-      mode_(mode ? *mode : update::detectInstallMode()) {
+      mode_(mode ? *mode : update::InstallMode::Unknown),
+      modeReady_(mode.has_value()) {
+  if (!modeReady_)
+    beginInstallModeDetect();
   setObjectName(QStringLiteral("softwareUpdateDialog"));
   setWindowTitle(tr("Software Update"));
   setFixedWidth(config::kPdbPromptDialogDialogWidth + 80);
@@ -233,6 +242,8 @@ void SoftwareUpdateDialog::handlePayload(const QByteArray &body,
     showUpToDate();
     return;
   }
+  if (!modeReady_)
+    beginInstallModeDetect();
   showRelease();
   emit updateAvailable(QString::fromStdString(available_->Version.ReleaseId));
 }
@@ -263,6 +274,10 @@ void SoftwareUpdateDialog::showUpToDate() {
 }
 
 void SoftwareUpdateDialog::fail(const QString &message) {
+  if (downloadFile_) {
+    downloadFile_->abort();
+    downloadFile_.reset();
+  }
   status_->setText(message);
   setState(State::Failed);
 }
@@ -270,6 +285,7 @@ void SoftwareUpdateDialog::fail(const QString &message) {
 void SoftwareUpdateDialog::download() {
   if (!available_)
     return;
+  ensureInstallMode();
   const auto *asset = update::assetForMode(*available_, mode_);
   if (!asset) {
     applyOrOpen();
@@ -279,39 +295,76 @@ void SoftwareUpdateDialog::download() {
   packagePath_ = downloadDirectory() + QLatin1Char('/') +
                  QString::fromStdString(asset->Name);
   QFile::remove(packagePath_);
+  downloadFile_ = std::make_unique<neverd::support::Sha256FileWriter>(
+      neverd::pathFromUTF8(packagePath_.toStdString()));
+  if (!downloadFile_->ok()) {
+    fail(tr("The download failed: %1").arg(packagePath_));
+    return;
+  }
   QNetworkRequest request(QUrl(QString::fromStdString(asset->Url)));
   request.setHeader(QNetworkRequest::UserAgentHeader,
                     QStringLiteral("NeverD-Update"));
   reply_ = network_->get(request);
+  reply_->setReadBufferSize(neverd::limits::gui::kArchiveDownloadReadBytes);
   speedClock_.start();
+  progressClock_.invalidate();
   lastReceived_ = 0;
+  lastProgressMs_ = 0;
+  smoothedSpeed_ = 0;
+  downloadDigest_.clear();
   setState(State::Downloading);
+  connect(reply_, &QNetworkReply::readyRead, this,
+          &SoftwareUpdateDialog::consumeDownload);
   connect(reply_, &QNetworkReply::downloadProgress, this,
           &SoftwareUpdateDialog::updateProgress);
   connect(reply_, &QNetworkReply::finished, this, [this] {
+    const bool wrote = consumeDownload();
     auto *reply = reply_;
     reply_ = nullptr;
     reply->deleteLater();
+    if (!wrote) {
+      QFile::remove(packagePath_);
+      fail(tr("The download failed: %1").arg(packagePath_));
+      return;
+    }
+    if (downloadFile_) {
+      downloadDigest_ = QString::fromStdString(downloadFile_->finishHex());
+      downloadFile_.reset();
+    }
     if (reply->error() != QNetworkReply::NoError) {
       QFile::remove(packagePath_);
       fail(tr("The download failed: %1").arg(reply->errorString()));
       return;
     }
-    QFile file(packagePath_);
-    if (!file.open(QIODevice::WriteOnly) || file.write(reply->readAll()) < 0) {
+    if (downloadDigest_.isEmpty()) {
       QFile::remove(packagePath_);
-      fail(tr("The download failed: %1").arg(file.errorString()));
+      fail(tr("The download failed: %1").arg(packagePath_));
       return;
     }
-    file.close();
     verifyDownload();
   });
+}
+
+bool SoftwareUpdateDialog::consumeDownload() {
+  if (!reply_ || !downloadFile_)
+    return false;
+  if (!consumeReply(reply_, *downloadFile_)) {
+    downloadFile_->abort();
+    downloadFile_.reset();
+    fail(tr("The download failed: %1").arg(packagePath_));
+    return false;
+  }
+  return true;
 }
 
 void SoftwareUpdateDialog::cancelDownload() {
   if (reply_) {
     reply_->abort();
     reply_ = nullptr;
+  }
+  if (downloadFile_) {
+    downloadFile_->abort();
+    downloadFile_.reset();
   }
   if (!packagePath_.isEmpty())
     QFile::remove(packagePath_);
@@ -323,8 +376,7 @@ void SoftwareUpdateDialog::verifyDownload() {
       available_ ? update::assetForMode(*available_, mode_) : nullptr;
   QString expected = asset ? QString::fromStdString(asset->Sha256) : QString();
   auto finish = [this, expected](const QString &digest) {
-    const auto actual = QString::fromStdString(
-        update::sha256File(packagePath_.toStdString()).value_or(std::string()));
+    const auto actual = downloadDigest_;
     if (digest.isEmpty() || actual.isEmpty() ||
         actual.compare(digest, Qt::CaseInsensitive) != 0) {
       QFile::remove(packagePath_);
@@ -433,14 +485,49 @@ void SoftwareUpdateDialog::skipVersion() {
 }
 
 void SoftwareUpdateDialog::updateProgress(qint64 received, qint64 total) {
+  const bool done = total > 0 && received >= total;
+  if (!done && progressClock_.isValid() &&
+      progressClock_.elapsed() <
+          neverd::limits::gui::kDownloadProgressIntervalMs)
+    return;
+  progressClock_.restart();
   progress_->setMaximum(total > 0 ? 1000 : 0);
   if (total > 0)
     progress_->setValue(static_cast<int>(received * 1000 / total));
-  const auto elapsed = std::max<qint64>(1, speedClock_.elapsed());
-  const auto speed = received * 1000 / elapsed;
-  progressText_->setText(
-      tr("%1 of %2 · %3/s")
-          .arg(formatBytes(received), formatBytes(total), formatBytes(speed)));
+  const auto now = std::max<qint64>(1, speedClock_.elapsed());
+  const auto dt = std::max<qint64>(1, now - lastProgressMs_);
+  const auto instant = (received - lastReceived_) * 1000 / dt;
+  smoothedSpeed_ =
+      smoothedSpeed_ == 0 ? instant : (smoothedSpeed_ * 3 + instant) / 4;
+  lastReceived_ = received;
+  lastProgressMs_ = now;
+  progressText_->setText(tr("%1 of %2 · %3/s")
+                             .arg(formatBytes(received), formatBytes(total),
+                                  formatBytes(smoothedSpeed_)));
+}
+
+void SoftwareUpdateDialog::beginInstallModeDetect() {
+  if (modeReady_ || modeDetectStarted_)
+    return;
+  modeDetectStarted_ = true;
+  auto *watcher = new QFutureWatcher<update::InstallMode>(this);
+  connect(watcher, &QFutureWatcher<update::InstallMode>::finished, this,
+          [this, watcher] {
+            mode_ = watcher->result();
+            modeReady_ = true;
+            watcher->deleteLater();
+            if (available_ && state_ == State::Ready)
+              showRelease();
+          });
+  watcher->setFuture(
+      QtConcurrent::run([] { return update::detectInstallMode(); }));
+}
+
+void SoftwareUpdateDialog::ensureInstallMode() {
+  if (modeReady_)
+    return;
+  mode_ = update::detectInstallMode();
+  modeReady_ = true;
 }
 
 void SoftwareUpdateDialog::setState(State state) {

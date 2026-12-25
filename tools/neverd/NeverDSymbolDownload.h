@@ -22,6 +22,10 @@
 #include <string>
 #include <vector>
 
+namespace neverd {
+class SHA256Stream;
+}
+
 namespace neverd::cli {
 
 /// Bytes received and expected so far; Total is 0 while unknown.
@@ -41,13 +45,16 @@ struct TransferResult {
 /// they are positive; signature archives use the larger values.
 /// \p UserAgent replaces the default NeverD-Symbols agent when it is not
 /// empty.  \p Headers are extra request lines such as
-/// "Accept: application/vnd.github+json".
+/// "Accept: application/vnd.github+json".  When \p Digest is set, every
+/// written byte is also fed to NeverDDigest so the caller can finish the
+/// SHA-256 without re-reading the file.
 TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
                         const TransferProgress &Progress,
                         long long MaxBytes = 0, long TimeoutSeconds = 0,
                         const std::string &UserAgent = {},
-                        const std::vector<std::string> &Headers = {});
+                        const std::vector<std::string> &Headers = {},
+                        neverd::SHA256Stream *Digest = nullptr);
 
 /// Download the PDB the PE at \p Input names when no local copy matches it,
 /// as \p SymbolPath (in _NT_SYMBOL_PATH syntax, or null for the
