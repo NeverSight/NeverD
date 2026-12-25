@@ -473,6 +473,9 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           if (!HiVar)
             if (const auto *Phi = aggregateReturnPhi(*Writes, HiRetOff))
               HiVar = &Phi->Output;
+          if (I386Pair && !HiVar && Writes->Preds.size() > 1)
+            if (const auto *Blocks = uniqueBlocksById())
+              HiVar = commonI386HighLiteral(*CurMedFunc, *Writes, *Blocks);
           if ((SawReturnView && HiVar) || Writes->Preds.size() != 1 ||
               !Writes->ExceptionalPreds.empty() ||
               Writes->isFunctionEntry(CurMedFunc->Entry) ||
@@ -574,6 +577,18 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               Phi.Output.RegOff == HiRetOff)
             if (!HiVar || Phi.Output.Size > HiVar->Size)
               HiVar = &Phi.Output;
+      }
+      // A shared exit can join just EDX. EAX is then the single SSA
+      // operand of RETURN, not a local write or a second PHI. Recover it
+      // before combining the pair, not in the later scalar fallback.
+      if (I386Pair && HiVar && !SawReturnView && !RetVar && CanInheritPair &&
+          !CurMedFunc->SkippedSSA &&
+          hasExplicitIntegerReturnValue(Op, TargetArch, WordBytes)) {
+        const MedVar &Low = Op.Inputs[0];
+        if (hasPropagatedIntegerReturnWord(Op, TargetArch) ||
+            (Low.Kind == MedVar::Reg && Low.RegOff == IntRetOff &&
+             Low.Size == WordBytes && Low.Id >= 0))
+          RetVar = &Low;
       }
       if (RetVar) {
         rejectEscapingAddressFragment(*RetVar, "a return value");

@@ -9204,6 +9204,15 @@ flags, lengths on both sides of the bound, and a successful transfer
 with nonzero upper halves. Check all ten words at the output helper,
 including the relocated copy callback (or its explicit null).
 
+For i386 guarded pair returns, test the shared maximum-time exit, a
+computed value with nonzero upper bits, and both directions of sequence
+wrap. Poison ECX when a second pair has to be stacked. Compare both
+result words for HighC and LLVMC with and without LLVM optimization.
+For linked read-only arguments, pass the same bits as a pointer and an
+integer, then move the storage. Only the pointer follows the move.
+Compare the widths and order of volatile image accesses, not just their
+final bytes. A sequence of byte stores is not one word store.
+
 For checked i386 seeks, vary the high halves of the offset, size and
 helper result independently. Compare the three register words and all
 five stack words at the generic helper. Try both sides of the whence

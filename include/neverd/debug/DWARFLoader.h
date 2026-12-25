@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -141,6 +142,12 @@ public:
   static std::vector<va_t>
   embeddedParameterlessDefinitions(const BinaryImage &Image,
                                    std::span<const va_t> Entries);
+
+  /// Pointer positions in fixed C signatures with one integer carrier per
+  /// parameter and no hidden result. Entries must be sorted as above.
+  static std::map<va_t, std::vector<bool>>
+  embeddedWordPointerParameters(const BinaryImage &Image,
+                                std::span<const va_t> Entries);
 
   /// \p RequiredArch picks the slice of a universal file, a .dSYM's among
   /// them, and refuses an object of another architecture.

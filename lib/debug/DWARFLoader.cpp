@@ -1988,7 +1988,7 @@ DWARFDebugContext::Impl::resolveDeclaredType(llvm::DWARFDie Die) {
 // of one function should not materialize every DIE in a kernel.
 static std::vector<va_t>
 embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
-                     llvm::function_ref<bool(llvm::DWARFDie)> Matches) {
+                     llvm::function_ref<bool(va_t, llvm::DWARFDie)> Matches) {
   if (Entries.empty() || !Image.isELF() || Image.IsRelocatable ||
       Image.Raw.empty() || !Image.BytePatchRanges.empty())
     return {};
@@ -2109,10 +2109,10 @@ embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
       const Symbol *S = Symbols.lookup(Low);
       if (!S || S->Size != High - Low ||
           Die.find(llvm::dwarf::DW_AT_declaration) ||
-          Die.find(llvm::dwarf::DW_AT_entry_pc) || !Matches(Die))
+          Die.find(llvm::dwarf::DW_AT_entry_pc))
         continue;
       const char *Name = Die.getName(llvm::DINameKind::ShortName);
-      if (Name && Name == S->Name)
+      if (Name && Name == S->Name && Matches(Low, Die))
         Found.push_back(Low);
     }
   }
@@ -2126,7 +2126,7 @@ embeddedCDefinitions(const BinaryImage &Image, std::span<const va_t> Entries,
 std::vector<va_t>
 DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
                                            std::span<const va_t> Entries) {
-  return embeddedCDefinitions(Image, Entries, [](llvm::DWARFDie Die) {
+  return embeddedCDefinitions(Image, Entries, [](va_t, llvm::DWARFDie Die) {
     return Impl::resolveDeclaredType(Die).TheStatus ==
                Impl::DeclaredTypeResolution::Status::Absent &&
            describesOwnSignature(Die);
@@ -2135,19 +2135,20 @@ DWARFDebugContext::embeddedVoidDefinitions(const BinaryImage &Image,
 
 std::vector<va_t> DWARFDebugContext::embeddedIntegerDefinitions(
     const BinaryImage &Image, std::span<const va_t> Entries, uint16_t Bytes) {
-  return embeddedCDefinitions(Image, Entries, [Bytes](llvm::DWARFDie Die) {
-    const auto Type = Impl::resolveDeclaredType(Die);
-    if (Type.TheStatus != Impl::DeclaredTypeResolution::Status::Found)
-      return false;
-    const auto Result = Impl::classifyReturnValue(Type.TypeDie);
-    return Result.Kind == AuthenticatedReturnKind::Integer &&
-           Result.Size == Bytes;
-  });
+  return embeddedCDefinitions(
+      Image, Entries, [Bytes](va_t, llvm::DWARFDie Die) {
+        const auto Type = Impl::resolveDeclaredType(Die);
+        if (Type.TheStatus != Impl::DeclaredTypeResolution::Status::Found)
+          return false;
+        const auto Result = Impl::classifyReturnValue(Type.TypeDie);
+        return Result.Kind == AuthenticatedReturnKind::Integer &&
+               Result.Size == Bytes;
+      });
 }
 
 std::vector<va_t> DWARFDebugContext::embeddedParameterlessDefinitions(
     const BinaryImage &Image, std::span<const va_t> Entries) {
-  return embeddedCDefinitions(Image, Entries, [](llvm::DWARFDie Die) {
+  return embeddedCDefinitions(Image, Entries, [](va_t, llvm::DWARFDie Die) {
     // No children alone is insufficient (line tables, K&R declarations,
     // and concrete instances inheriting their declaration's parameters).
     using namespace llvm::dwarf;
@@ -2175,6 +2176,62 @@ DWARFDebugContext::Impl::declaredTypeDie(llvm::DWARFDie Die) const {
   return Declared.TheStatus == DeclaredTypeResolution::Status::Found
              ? Declared.TypeDie
              : llvm::DWARFDie();
+}
+
+std::map<va_t, std::vector<bool>>
+DWARFDebugContext::embeddedWordPointerParameters(
+    const BinaryImage &Image, std::span<const va_t> Entries) {
+  using namespace llvm::dwarf;
+  using Status = Impl::DeclaredTypeResolution::Status;
+  using Kind = AuthenticatedReturnKind;
+  const auto Word = Image.getPointerSize();
+  std::map<va_t, std::vector<bool>> Candidates;
+  const auto Found =
+      embeddedCDefinitions(Image, Entries, [&](va_t Entry, llvm::DWARFDie Die) {
+        if (toUnsigned(Die.find(DW_AT_prototyped), 0) != 1 ||
+            Die.find(DW_AT_abstract_origin) || Die.find(DW_AT_specification) ||
+            Die.find(DW_AT_calling_convention))
+          return false;
+        const auto Result = Impl::resolveDeclaredType(Die);
+        if (Result.TheStatus == Status::Malformed)
+          return false;
+        if (Result.TheStatus == Status::Found) {
+          const auto R = Impl::classifyReturnValue(Result.TypeDie);
+          if (!(R.Kind == Kind::Integer && R.Size <= 8) &&
+              !(R.Kind == Kind::Pointer && R.Size == Word))
+            return false;
+        }
+        std::vector<bool> Pointers;
+        for (auto Child : Die.children()) {
+          if (Child.getTag() == DW_TAG_unspecified_parameters)
+            return false;
+          if (Child.getTag() != DW_TAG_formal_parameter)
+            continue;
+          const auto T = Impl::resolveDeclaredType(Child);
+          if (Child.find(DW_AT_artificial) || T.TheStatus != Status::Found)
+            return false;
+          const auto V = Impl::classifyReturnValue(T.TypeDie);
+          // A split argument or a separate FP bank invalidates the
+          // positional correspondence, even if the total count matches.
+          if (V.Kind == Kind::Pointer && V.Size == Word)
+            Pointers.push_back(true);
+          else if (V.Kind == Kind::Integer && V.Size <= Word &&
+                   llvm::isPowerOf2_64(V.Size))
+            Pointers.push_back(false);
+          else
+            return false;
+        }
+        if (!llvm::is_contained(Pointers, true))
+          return false;
+        Candidates.emplace(Entry, std::move(Pointers));
+        return true;
+      });
+  // The extent registry checks overlapping definitions after visiting
+  // all matching units. Never publish a provisional or partial result.
+  std::map<va_t, std::vector<bool>> Accepted;
+  for (va_t Entry : Found)
+    Accepted.insert(Candidates.extract(Entry));
+  return Accepted;
 }
 
 AuthenticatedReturnValueState

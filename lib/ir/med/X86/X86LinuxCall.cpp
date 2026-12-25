@@ -1006,12 +1006,13 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // pointer forwarded unchanged to tz->ops->get_temp.
     if (Name == "__thermal_zone_get_temp")
       return registers({RAX, RDX}, RAX, Volatile);
-    // kernel/time/timekeeping.c and drivers/rtc/lib.c return a scalar
+    // kernel/time/ and drivers/rtc/lib.c return a scalar
     // ktime_t or time64_t in DX:AX. The high word can be the only word
     // read, or be forwarded immediately as part of the next argument.
     if (Name == "acpi_os_get_timer" || Name == "get_jiffies_64" ||
         Name == "ktime_get" || Name == "ktime_get_raw" ||
-        Name == "ktime_get_seconds" || Name == "ktime_get_real_seconds") {
+        Name == "ktime_get_seconds" || Name == "ktime_get_real_seconds" ||
+        Name == "ntp_get_next_leap") {
       Pair = true;
       return registers({}, RAX, Volatile);
     }
@@ -1122,7 +1123,9 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     };
     const auto Stack =
         llvm::StringSwitch<StackedABI>(Name)
-            .Cases({"ktime_add_safe", "to_ratio", "div64_u64"}, {2, true, true})
+            .Cases({"ktime_add_safe", "to_ratio", "div64_u64",
+                    "__mptcp_expand_seq"},
+                   {2, true, true})
             .Cases({"is_ISA_range", "memtype_free", "memtype_erase"},
                    {2, true, false})
             .Cases({"xxh64", "__blkg_prfill_u64", "passthru_features_check"},

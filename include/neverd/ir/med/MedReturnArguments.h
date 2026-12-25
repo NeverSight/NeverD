@@ -18,6 +18,7 @@
 #include "neverd/ir/med/MedIR.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 
 namespace neverd {
@@ -45,6 +46,13 @@ inline bool isRegisterLowView(const MedOp &Op) {
 /// bytes of the incoming register.
 bool registerUntouchedFromEntry(const MedFunc &Med, const MedBlock &Block,
                                 uint64_t Reg, uint16_t Width, Arch TheArch);
+
+/// A join needs no PHI when every edge retains a single definition of
+/// the high word. Only accept a full literal write, not an incoming
+/// register, a saved stack word or a value left behind by a call.
+const MedVar *
+commonI386HighLiteral(const MedFunc &Func, const MedBlock &Join,
+                      const std::map<int, const MedBlock *> &Blocks);
 
 /// For an independently established i386 double-word result, both
 /// argument words can reach a bare exit. The low word can also have

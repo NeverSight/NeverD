@@ -20070,6 +20070,21 @@ a pointer or an `unsigned long` is still one word. The i386 time namespace
 conversion takes a clock ID in EAX, a duration in EDX and ECX, and the
 offsets pointer on the stack. Its result is a new EDX:EAX pair.
 
+At a shared i386 exit, the two words need not both have PHIs. For a
+declared double word, several guards can retain one full literal write
+to EDX. Require the same reaching definition on every normal predecessor;
+a call, partial overwrite or exceptional predecessor is not a proof.
+Conversely, when only EDX has a PHI, pair it with the full low word
+carried by the SSA return operand before using a scalar fallback.
+
+For fixed x86 Linux calls, a matched embedded C definition can distinguish
+an immutable data pointer from an integer with the same bits. Bind the
+occurrence in both the direct operands and the recovered argument list,
+not every occurrence of the address. Require exact arity, one integer
+carrier per formal and no hidden return, mixed bank or variadic tail.
+Explicit provenance and user declarations take precedence. This lookup
+uses the CU address index for the selection, not a full debug import.
+
 For a declared byte predicate, narrow the return read before subregister
 repair. In `setne cl; mov eax, ecx; ret`, AL comes from the new EAX.
 It is neither an independent live-in nor a use of ECX's upper bytes.
