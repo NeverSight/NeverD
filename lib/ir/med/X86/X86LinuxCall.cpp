@@ -143,6 +143,10 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
     if (TheArch == Arch::X64)
       return Grant64;
   }
+  // kernel/time/timer.c: the lockdep name and key follow the flags even
+  // when the selected definition was built without lockdep and ignores them.
+  const bool Timer =
+      Name == "init_timer_key" || Name == "init_timer_on_stack_key";
   if (TheArch == Arch::X86) {
     // fs/seq_file.c: a u64 cannot use just ECX under regparm(3).
     // The optional width follows both halves on the stack.
@@ -171,7 +175,7 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
         {Kind::Stack, 0, 12, 4}};
     if (Name == "trace_seq_puts")
       return llvm::ArrayRef(Words).take_front(2);
-    if (Name == "on_each_cpu_cond_mask")
+    if (Timer || Name == "on_each_cpu_cond_mask")
       return llvm::ArrayRef(Words).take_front(5);
     // drivers/base/core.c passes level, device and a va_format pointer.
     // kernel/trace/trace_seq.c and fs/seq_file.c pass seq, fmt and a
@@ -187,6 +191,15 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
         Name == "pcpu_memcg_post_alloc_hook")
       return llvm::ArrayRef(Words).take_front(4);
   } else if (TheArch == Arch::X64) {
+    if (Timer) {
+      static constexpr Param Timer64[] = {
+          {Kind::IntegerRegister, x86reg::RDI, 0, 8},
+          {Kind::IntegerRegister, x86reg::RSI, 0, 8},
+          {Kind::IntegerRegister, x86reg::RDX, 0, 4},
+          {Kind::IntegerRegister, x86reg::RCX, 0, 8},
+          {Kind::IntegerRegister, x86reg::R8, 0, 8}};
+      return Timer64;
+    }
     if (Name == "ZSTD_customFree")
       return zstdMemoryParameters(Name);
     if (Name == "on_each_cpu_cond_mask") {

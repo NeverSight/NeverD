@@ -5757,6 +5757,53 @@ TEST(X86LinuxKernelSource, I386SysctlKeepsBufferAndBothStackWords) {
         Other);
 }
 
+TEST(X86LinuxKernelSource, I386TimerKeepsUnusedLockdepArguments) {
+  // With lockdep disabled the callee ignores both stack arguments. Their
+  // zeroes still belong to this call, not to stores in the caller's frame.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x6a, 0,    0x6a, 0, 0x31, 0xc9, 0xe8, 6,    0,    0,
+                  0,    0x83, 0xc4, 8, 0x31, 0xc0, 0xc3, 0x89, 0x10, 0xc3});
+  I.Symbols.front().Size = 17;
+  I.addSymbol("init_timer_key", Entry + 17, 3, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 17})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &CI = F.CallInfos.front();
+          ASSERT_EQ(CI.Args.size(), 5u) << C.str();
+          const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+          ASSERT_TRUE(Op.IntegerCallSignature);
+          const auto &Args = Op.IntegerCallSignature->Parameters;
+          ASSERT_EQ(Args.size(), 5u);
+          EXPECT_EQ(Args[3].StackOffset, 4);
+          EXPECT_EQ(Args[4].StackOffset, 8);
+          EXPECT_EQ(Op.Output.Size, 0u);
+          EXPECT_TRUE(C.contains("void init_timer_key(")) << C.str();
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Other);
+}
+
+TEST(X86LinuxKernelSource, X64TimerKeepsWordFlagsAndBothLockdepPointers) {
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0xbf, 7, 0, 0, 0, 0xbe, 9,    0,    0,    0,
+                  0xba, 1, 0, 0, 0, 0x31, 0xc9, 0x45, 0x31, 0xc0,
+                  0xe8, 3, 0, 0, 0, 0x31, 0xc0, 0xc3, 0xc3});
+  I.Symbols.front().Size = 28;
+  I.addSymbol("init_timer_on_stack_key", Entry + 28, 1, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+    EXPECT_TRUE(C.contains("void init_timer_on_stack_key(uint64_t, uint64_t, "
+                           "uint32_t, uint64_t, uint64_t)"))
+        << C.str();
+    EXPECT_TRUE(C.contains("init_timer_on_stack_key(7, 9, 1, 0, 0)"))
+        << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386WarningHasAFixedKernelPrototype) {
   // __warn(file, line, caller, taint, regs, args), not libc warn(fmt, ...).
   auto I = image(Arch::X86, BinaryFormat::ELF,
