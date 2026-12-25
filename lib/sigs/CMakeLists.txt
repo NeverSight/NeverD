@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDChecksum.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDJson.cmake")
 neverd_add_checksum()
 
 add_neverd_component_library(NeverDSigs
@@ -25,5 +26,6 @@ add_neverd_component_library(NeverDSigs
 
   LINK_LIBS
   NeverDChecksum
+  nlohmann_json::nlohmann_json
 )
 target_link_libraries(NeverDSigs PUBLIC NeverDChecksum)
