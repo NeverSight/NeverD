@@ -9179,6 +9179,105 @@ TEST(Win64CallContract, ASelectedCallerUsesTheOmittedRoutinesWin64WordPair) {
   }
 }
 
+TEST(Win64CallContract, ALocalInAnArgumentsHomeSlotIsNoParameter) {
+  // MSVC gives wait()'s counter the home slot of R8, which the function does
+  // not take, and stores the register there first:
+  //   wait(cell): mov [rsp+18h], r8; ...; and dword [rsp+40h], 0
+  //               lea rcx, [rsp+40h]; call spin; return *cell + counter
+  // spin() counts in the four bytes, so nothing reads what R8 held.  use()
+  // calls an import before it, which leaves nothing in R8 to pass.  In both()
+  // a structure of two ints comes by value and has its second member set to
+  // 0, one its routine reads: that one is a parameter.
+  constexpr va_t Wait = Text + 0x40, Spin = Text + 0x80;
+  constexpr va_t Both = Text + 0x90, Sum = Text + 0xC0;
+  std::vector<uint8_t> Code(0xD0, 0xCC);
+  std::vector<uint8_t> Use = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+  const auto Cell = throughSlot(Text + 4, slot(0));    // call [cell_of]
+  Use.insert(Use.end(), Cell.begin(), Cell.end());
+  Use.insert(Use.end(), {0x48, 0x89, 0xC1, 0xE8}); // mov rcx, rax; call wait
+  for (uint8_t B : rel32(Text + Use.size() + 4, Wait))
+    Use.push_back(B);
+  Use.insert(Use.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Text, Use);
+  std::vector<uint8_t> W = {0x4C, 0x89, 0x44, 0x24, 0x18, // mov [rsp+18h], r8
+                            0x53,                         // push rbx
+                            0x48, 0x83, 0xEC, 0x20,       // sub rsp, 20h
+                            0x48, 0x89, 0xCB,             // mov rbx, rcx
+                            0x83, 0x64, 0x24, 0x40,       // and dword
+                            0x00,                         //   [rsp+40h], 0
+                            0x48, 0x8D, 0x4C, 0x24, 0x40, // lea rcx, [rsp+40h]
+                            0xE8};                        // call spin
+  for (uint8_t B : rel32(Wait + W.size() + 4, Spin))
+    W.push_back(B);
+  W.insert(W.end(), {0x8B, 0x03,             // mov eax, [rbx]
+                     0x03, 0x44, 0x24, 0x40, // add eax, [rsp+40h]
+                     0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+  put(Code, Wait, W);
+  put(Code, Spin, {0xFF, 0x01, 0xC3}); // inc dword [rcx]; ret
+  std::vector<uint8_t> S = {0x48, 0x89, 0x4C, 0x24, 0x08, // mov [rsp+8], rcx
+                            0x48, 0x83, 0xEC, 0x28,       // sub rsp, 28h
+                            0x83, 0x64, 0x24, 0x34, 0x00, // and dword [rsp+34h]
+                            0x48, 0x8D, 0x4C, 0x24, 0x30, // lea rcx, [rsp+30h]
+                            0xE8};                        // call sum
+  for (uint8_t B : rel32(Both + S.size() + 4, Sum))
+    S.push_back(B);
+  S.insert(S.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Both, S);
+  // mov eax, [rcx]; add eax, [rcx+4]; ret
+  put(Code, Sum, {0x8B, 0x01, 0x03, 0x41, 0x04, 0xC3});
+  const BinaryImage Img = makeImage(std::move(Code),
+                                    {{Text, "use"},
+                                     {Wait, "wait_for"},
+                                     {Spin, "spin"},
+                                     {Both, "both"},
+                                     {Sum, "sum"}},
+                                    {"cell_of"});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    OS.flush();
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    const auto Parameters = [&](const char *Name) {
+      const std::string Text = body(Source, Name);
+      const std::string Head = Text.substr(0, Text.find('\n'));
+      return Head.find("(void)") != std::string::npos
+                 ? 0
+                 : 1 + llvm::count(Head.substr(Head.find('(')), ',');
+    };
+    EXPECT_EQ(Parameters("wait_for"), 1) << Source;
+    EXPECT_EQ(Parameters("both"), 1) << Source;
+    // The LLVM C view declares no import it has no prototype for.
+    source_call_execution_test::compileAndRun(
+        (LLVM ? "#include <stdint.h>\nuint64_t cell_of(void) "
+                "__asm__(\"cell_of\");\n"
+              : "") +
+        Source + R"C(
+static int32_t cell = 41;
+uint64_t cell_provider(void) __asm__("cell_of");
+uint64_t cell_provider(void) { return (uintptr_t)&cell; }
+int main(void) {
+  return (uint32_t)use() != 42 ||
+         (uint32_t)both(UINT64_C(0x2A00000007)) != 7;
+}
+)C");
+  }
+}
+
 TEST(Win64CallContract, ARegisterPairAnImageRoutineReturnsIsItsCallsResult) {
   // pair() returns what an import gives in RAX and that plus 2 in RDX on
   // every path, as rustc's internal ABI returns a scalar pair on Windows

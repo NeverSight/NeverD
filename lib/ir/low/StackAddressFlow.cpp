@@ -1,0 +1,105 @@
+//===- StackAddressFlow.cpp - Addresses derived from one root ------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "StackAddressFlow.h"
+
+#include "neverd/ir/low/BlockRegisterConstant.h"
+
+namespace neverd {
+
+void StackAddressFlow::set(StackState &S, const NdVar &V,
+                           StackValue Value) const {
+  const auto Key = stackKeyOf(V);
+  if (!Key)
+    return;
+  if (!wholeWord(V))
+    // A byte or word register write leaves the rest of a stack address
+    // intact. Its new offset is unknown, not unrelated to the stack.
+    // The lifter emits a separate whole-register ZEXT for 32-bit writes.
+    Value = V.isReg() && S.count(*Key) ? StackValue::unknown() : StackValue{};
+  // The stack pointer always addresses the stack.
+  if (Kept && *Key == *Kept && Value.K == StackValue::Unrelated)
+    Value = StackValue::unknown();
+  if (Value.K == StackValue::Unrelated)
+    S.erase(*Key);
+  else
+    S[*Key] = Value;
+}
+
+bool StackAddressFlow::compute(const LowOp &Op, StackState &S) {
+  const auto In = [&](unsigned K) {
+    return K < Op.NumInputs ? stackValueOf(S, Op.Inputs[K]) : StackValue{};
+  };
+  const auto Offset =
+      [&](unsigned K) -> std::optional<std::pair<int64_t, int64_t>> {
+    if (Op.NumInputs != 2 || Op.Output.Size != 8 || Op.Inputs[0].Size != 8 ||
+        Op.Inputs[1].Size != 8)
+      return std::nullopt;
+    if (Op.Inputs[K].isConst()) {
+      const auto Bits = static_cast<int64_t>(Op.Inputs[K].Offset);
+      return std::pair{Bits, Bits};
+    }
+    if (!ScalarOffsets)
+      ScalarOffsets = finiteCallStackOffsets(Body);
+    if (const auto At = ScalarOffsets->find({&Op, K});
+        At != ScalarOffsets->end())
+      return At->second;
+    return std::nullopt;
+  };
+  // Reuse the register-read proof: a whole absorbing write has no old
+  // address dependence. set still retains untouched bytes of a partial
+  // destination, so clearing AL cannot erase RAX's surviving high bits.
+  if (isLowSelfXor(Op) || lowAbsorbingConstant(Op)) {
+    set(S, Op.Output, {});
+    return true;
+  }
+  switch (Op.Opcode) {
+  case NdOp::COPY:
+    set(S, Op.Output, In(0));
+    return true;
+  case NdOp::SELECT:
+    set(S, Op.Output, joinStack(In(1), In(2)));
+    return true;
+  case NdOp::INT_ADD: {
+    const StackValue A = In(0), B = In(1);
+    StackValue Result;
+    if (A.K != StackValue::Unrelated || B.K != StackValue::Unrelated)
+      Result = StackValue::unknown();
+    if (A.K == StackValue::Range && B.K == StackValue::Unrelated) {
+      if (const auto Bounds = Offset(1))
+        Result = A.shifted(Bounds->first, Bounds->second);
+    } else if (B.K == StackValue::Range && A.K == StackValue::Unrelated)
+      if (const auto Bounds = Offset(0))
+        Result = B.shifted(Bounds->first, Bounds->second);
+    set(S, Op.Output, Result);
+    return true;
+  }
+  case NdOp::INT_SUB: {
+    const StackValue A = In(0);
+    StackValue Result;
+    if (A.K != StackValue::Unrelated || In(1).K != StackValue::Unrelated)
+      Result = StackValue::unknown();
+    if (A.K == StackValue::Range && In(1).K == StackValue::Unrelated)
+      if (const auto Bounds = Offset(1))
+        Result = A.shifted(Bounds->first, Bounds->second, true);
+    set(S, Op.Output, Result);
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+void StackAddressFlow::obscure(const LowOp &Op, StackState &S) const {
+  StackValue Result;
+  if (wholeWord(Op.Output))
+    for (unsigned K = 0; K < Op.NumInputs; ++K)
+      if (stackValueOf(S, Op.Inputs[K]).K != StackValue::Unrelated)
+        Result = StackValue::unknown();
+  set(S, Op.Output, Result);
+}
+
+} // namespace neverd

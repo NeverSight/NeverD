@@ -1261,7 +1261,8 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       markUnreadStackArgumentStores(Func, Image,
                                     Result.CallUserPrototypes.get());
     }
-    markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat());
+    markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat(),
+                               Result.UnreadHomeSpills.get());
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
     // Some lockdep builds never consume the historical nested argument
     // in x1, but still consume the return address in x2. Keep its position.

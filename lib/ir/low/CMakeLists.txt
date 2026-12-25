@@ -14,6 +14,7 @@ add_neverd_component_library(NeverDIRLowValidation
   Windows/SEHScalarFormat.cpp
   Windows/SEHImageFormat.cpp
   X86/X64EntryFrame.cpp
+  X86/X64HomeSlots.cpp
   X86/X87PartialRemainder.cpp
   X86/X87Arithmetic.cpp
   X86/X87PortableContext.cpp
@@ -143,6 +144,7 @@ add_neverd_component_library(NeverDIRLow
   GoInlinedRoutine.cpp
   MachineOutlinedRoutine.cpp
   CallStackOffsets.cpp
+  StackAddressFlow.cpp
   CallRegisterUnread.cpp
   CircleRange.cpp
   FuncDetector.cpp

@@ -5292,16 +5292,27 @@ void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format) {
 }
 
 void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
-                                BinaryFormat Format) {
+                                BinaryFormat Format,
+                                const std::set<va_t> &Unread) {
   // A variadic prologue spills what its callers pass in argument registers,
   // AL's vector count among them.
   if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
-      Func.FrameSize <= 0 || Func.IsVariadic)
+      Func.IsVariadic)
     return;
   const CallArgumentConvention *Convention =
       callArgumentConvention(Architecture, Format);
   if (!Convention || !Convention->UndefinedIncomingScratchRegisters ||
       keepsInterruptedRegisters(Func, Architecture, Format))
+    return;
+  if (!Unread.empty())
+    for (MedOp &Op : Func.Blocks.front().Ops)
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          Unread.count(Op.Addr) &&
+          isEntryLiveInValue(Func, Op.Inputs[1], Op.Inputs[1].RegOff) &&
+          isUnknownSourceInput(Func, getTargetRegInfo(Architecture),
+                               Architecture, Format, Op.Inputs[1]))
+        Op.PrologueSave = true;
+  if (Func.FrameSize <= 0)
     return;
   // An exception dispatcher enters blocks with registers no predecessor
   // sets. Where one may, only the block the function begins in still holds

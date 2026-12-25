@@ -297,7 +297,8 @@ TEST(CallStackRange, VariadicSaveAreasRequireWholeArgumentWords) {
     const auto Effect = localRegisterEffect(image(), Function);
     EXPECT_TRUE(Effect.UnknownStackReads);
     EXPECT_EQ(Effect.VariadicFrom, Bytes == 8 ? 1 : -1);
-    EXPECT_EQ(Effect.Blocks.front().Steps.front().Reads[x86reg::R8 / 8],
+    EXPECT_EQ(solveCallRegisterEffects({{Function.Entry, Effect}}, 0xF07, 0x306)
+                  .EntryReads.at(Function.Entry)[x86reg::R8 / 8],
               Bytes == 8 ? 0u : Bytes);
 
     // Returning the same address lets the caller observe the saved bytes;

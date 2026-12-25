@@ -115,6 +115,17 @@ std::optional<std::pair<unsigned, unsigned>> registerFamilyOf(Arch A,
 bool callPreservesRegisterBytes(Arch A, uint32_t Preserved, uint64_t RegOff,
                                 uint16_t Size);
 
+/// Bytes of a frame slot that still hold an argument register where a call
+/// hands their neighbourhood's address to a routine.
+struct AddressedSlotRead {
+  va_t Callee = InvalidVA;
+  /// The integer argument that holds the address.
+  uint8_t Position = 0;
+  /// The bytes, relative to that address.
+  int64_t Begin = 0, End = 0;
+  bool operator==(const AddressedSlotRead &) const = default;
+};
+
 /// A push of an argument register into this function's own frame that no
 /// code of the function loads back and that no frame address the function
 /// lets out can reach: GCC's alignment `push %r8`.  It reads the register
@@ -130,6 +141,13 @@ struct StackSlotArgumentRead {
   /// routine a function-pointer variable starts at), or InvalidVA where no
   /// count does; and the positional argument the slot would be to it.
   std::vector<std::pair<va_t, int>> Observers;
+  /// A spill to the register's own home slot instead (x64HomeSpills): the
+  /// routines this function hands an address of the caller's argument area,
+  /// any of which may read what is left of the register there.  The pipeline
+  /// drops each it proves reads none (X64ArgumentReads).
+  std::vector<AddressedSlotRead> Readers;
+  /// The address of that spill's instruction.
+  va_t Spill = InvalidVA;
 };
 
 /// One straight-line step of a function, for register liveness.
@@ -326,6 +344,9 @@ struct LocalRegisterEffect {
   /// The pushes of argument registers whose reads depend on what calls read
   /// of the stack (RegisterStep::SlotRead).
   std::vector<StackSlotArgumentRead> SlotReads;
+  /// The instructions that spill an argument register to its home slot where
+  /// nothing reads a byte of it before other values take the slot.
+  std::vector<va_t> UnreadHomeSpills;
 };
 
 /// Summarize \p F.  A call into a function \p NoReturnTargets names as
