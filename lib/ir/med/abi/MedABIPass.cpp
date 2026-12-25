@@ -6548,7 +6548,12 @@ void recoverCallAbi(
           const bool LeftByCall =
               PartialSetup ||
               callLeftovers().containsForRegister(Argument, Register) ||
-              (LoggerBank && leftOnlyGarbage(Argument, Register));
+              // A register no way into an indirect call sets passes nothing
+              // to it, whatever joins bring its leftovers there: a loop
+              // whose last call leaves RDX passes no RDX to the callback at
+              // its head.
+              ((LoggerBank || UnboundIndirect) &&
+               leftOnlyGarbage(Argument, Register));
           // A compiler sets each argument of a call on every way to it, so a
           // direct callee nothing describes reads no register that every way
           // into the call leaves holding only what an earlier call left

@@ -16735,7 +16735,13 @@ register, since one call instruction can serve calls of different arity
 incoming value, which the function may pass on. sqlite's `parse.o` called
 `sqlite3ErrorMsg(pParse, "too many terms in compound SELECT")` with two more
 unknown values from such joins, and `printf.o` passed `sqlite3_value_int64`,
-which takes one pointer, two. The first register is different: a callee that
+which takes one pointer, two. An indirect call nothing describes ends its
+integer registers at such a one on every target: the Windows Go runtime called
+`poll.CloseFunc`, which takes the descriptor, with an RBX that a call had left
+on one way and the function had been entered with on the other. A loop whose
+last call leaves RDX has such a join at its head, and the search for registers
+below a stack argument reaches it where a local lies at `[rsp+0x28]`.
+The first register is different: a callee that
 takes an argument takes its first on every call, a variadic one its first
 named parameter, so where some way into the call leaves only an earlier
 call's leftover there, the call takes no argument at all

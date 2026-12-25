@@ -9797,6 +9797,93 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
   }
 }
 
+TEST(SummarizedCallArguments, ALoopsLastCallPassesItsNextCallbackNothing) {
+  // `for (...) { fn_t f = handler; f(17); log(); }` with `f` in the frame at
+  // [rsp+0x28], where a sixth argument would lie. RDX comes to the loop's head
+  // from the caller on the first turn and from `log` on every other, and
+  // nothing sets it for the handler. A write before the loop does.
+  for (bool SetBefore : {false, true}) {
+    SCOPED_TRACE(SetBefore);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits64;
+    MedFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "callback_loop";
+    Function.CC = CallingConv::Win64;
+    Function.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      Function.Blocks[I].Id = I;
+      Function.Blocks[I].StartAddr = Function.Entry + 0x20 * I;
+    }
+    Function.Blocks[0].Succs = {1};
+    Function.Blocks[1].Preds = {0, 2};
+    Function.Blocks[1].Succs = {2};
+    Function.Blocks[2].Preds = {1};
+    Function.Blocks[2].Succs = {1, 3};
+    Function.Blocks[3].Preds = {2};
+    auto Register = [](int Id, int Version, uint64_t Offset) {
+      MedVar V;
+      V.Kind = MedVar::Reg;
+      V.Id = Id;
+      V.SSAVer = Version;
+      V.RegOff = Offset;
+      V.Size = 8;
+      V.TheArch = Arch::X64;
+      return V;
+    };
+    auto Add = [&](int BlockIndex, NdOp Opcode, MedVar Out,
+                   std::initializer_list<MedVar> Inputs) -> MedOp & {
+      auto &Block = Function.Blocks[BlockIndex];
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Out;
+      Op.Addr = Block.StartAddr + Block.Ops.size();
+      for (const auto &In : Inputs)
+        Op.addInput(In);
+      Block.Ops.push_back(Op);
+      return Block.Ops.back();
+    };
+    const auto Temporary = [&](int Id) {
+      MedVar V = Register(Id, 1, 0);
+      V.Kind = MedVar::Temp;
+      return V;
+    };
+    const MedVar Frame = Register(70, 1, x86reg::RSP);
+    Add(0, NdOp::INT_SUB, Frame,
+        {Register(70, 0, x86reg::RSP), MedVar::makeConst(0x38, 8)});
+    // Version -1 is the register as the function was entered.
+    const MedVar Before = Register(60, SetBefore ? 3 : -1, x86reg::RDX);
+    if (SetBefore)
+      Add(0, NdOp::COPY, Before, {MedVar::makeConst(29, 8)});
+    PhiNode Head;
+    Head.Output = Register(60, 4, x86reg::RDX);
+    Head.Args = {{0, Before}, {2, Register(60, 2, x86reg::RDX)}};
+    Function.Blocks[1].Phis = {Head};
+    Add(1, NdOp::INT_ADD, Temporary(80), {Frame, MedVar::makeConst(0x28, 8)});
+    Add(1, NdOp::STORE, {}, {Temporary(80), MedVar::makeConst(0x3000, 8)});
+    Add(2, NdOp::COPY, Register(50, 1, x86reg::RCX),
+        {MedVar::makeConst(17, 8)});
+    Add(2, NdOp::LOAD, Temporary(81), {Temporary(80)});
+    auto &Handler =
+        Add(2, NdOp::INDIR_CALL, Register(10, 1, x86reg::RAX), {Temporary(81)});
+    Handler.CallSiteId = 1;
+    Function.CallClobbers.push_back({Register(60, 1, x86reg::RDX), 1});
+    auto &Log = Add(2, NdOp::CALL, Register(10, 2, x86reg::RAX),
+                    {MedVar::makeConst(0x2000, 8)});
+    Log.CallSiteId = 2;
+    Log.CalleeRegisterArgs = Log.CalleeStackArgs = 0;
+    Function.CallClobbers.push_back({Register(60, 2, x86reg::RDX), 2});
+    Add(2, NdOp::COND_BR, {},
+        {MedVar::makeConst(0x1020, 8), Register(10, 2, x86reg::RAX)});
+    Add(3, NdOp::RETURN, {}, {});
+    recoverCallAbi(Function, Arch::X64, {}, &Image);
+    ASSERT_EQ(Function.CallInfos.size(), 2u);
+    EXPECT_EQ(Function.CallInfos.front().Args.size(), SetBefore ? 2u : 1u);
+  }
+}
+
 TEST(SummarizedCallArguments, Win64SetupSurvivesACallBlockSplit) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
