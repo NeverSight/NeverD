@@ -65,13 +65,22 @@ bool endsWith(std::string_view Text, std::string_view Suffix) {
 
 /// Minimal JSON DOM for the GitHub Releases listing. SignatureInstall is
 /// compiled into the standalone workbench, which does not link LLVM.
+struct JSONField;
+
 struct JSONValue {
   enum class Kind { Null, Bool, Number, String, Array, Object };
   Kind Type = Kind::Null;
   bool Flag = false;
   std::string Text;
   std::vector<JSONValue> Items;
-  std::vector<std::pair<std::string, JSONValue>> Fields;
+  std::vector<JSONField> Fields;
+};
+
+/// Not a std::pair: libstdc++ 15 asks whether a pair of a JSONValue can be
+/// constructed while it is instantiating that pair, which needs it complete.
+struct JSONField {
+  std::string Key;
+  JSONValue Value;
 };
 
 class JSONParser {
@@ -335,7 +344,7 @@ private:
         --Depth;
         return std::nullopt;
       }
-      Value.Fields.emplace_back(std::move(*Key), std::move(*Field));
+      Value.Fields.push_back({std::move(*Key), std::move(*Field)});
       skip();
       if (consume('}')) {
         --Depth;
@@ -357,8 +366,8 @@ const JSONValue *field(const JSONValue &Object, std::string_view Key) {
   if (Object.Type != JSONValue::Kind::Object)
     return nullptr;
   for (const auto &Entry : Object.Fields)
-    if (Entry.first == Key)
-      return &Entry.second;
+    if (Entry.Key == Key)
+      return &Entry.Value;
   return nullptr;
 }
 
