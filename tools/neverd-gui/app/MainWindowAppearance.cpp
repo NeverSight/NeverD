@@ -17,6 +17,7 @@
 #include "MainWindow.h"
 #include "SettingsKeys.h"
 #include "ThemePalette.h"
+#include "UpdateSettings.h"
 #include "WorkbenchStyle.h"
 
 #include <QAbstractItemView>
@@ -296,9 +297,8 @@ void MainWindow::chooseFont() {
   if (grid && buttons && grid->indexOf(buttons) >= 0) {
     auto *restore = buttons->addButton(QDialogButtonBox::RestoreDefaults);
     styleCommandButton(*restore, QStringLiteral("undo"));
-    connect(restore, &QPushButton::clicked, &dialog, [&dialog] {
-      dialog.setCurrentFont(Theme::defaultCodeFont());
-    });
+    connect(restore, &QPushButton::clicked, &dialog,
+            [&dialog] { dialog.setCurrentFont(Theme::defaultCodeFont()); });
     const int originalHeight = grid->sizeHint().height();
     auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
     // Keep room for the style name and Qt's own writing-system sample
@@ -432,6 +432,24 @@ void MainWindow::showOptions() {
       QSettings().value(settings::OpenInNewInstance, true).toBool());
   opening->addWidget(newInstance);
 
+  auto *updates = optionSection(dialog, QStringLiteral("sync"), tr("Updates"));
+  layout->addLayout(updates);
+  auto *autoCheck = new QCheckBox(tr("Check for updates on startup"), &dialog);
+  autoCheck->setObjectName(QStringLiteral("optionsAutoCheckUpdates"));
+  autoCheck->setToolTip(
+      tr("Check only; NeverD never downloads an update in the background."));
+  autoCheck->setChecked(autoCheckUpdates());
+  updates->addWidget(autoCheck);
+  auto *channelForm = new QFormLayout;
+  updates->addLayout(channelForm);
+  auto *channel = new QComboBox(&dialog);
+  channel->setObjectName(QStringLiteral("optionsUpdateChannel"));
+  channel->addItem(tr("Stable"), QStringLiteral("stable"));
+  channel->addItem(tr("Nightly"), QStringLiteral("nightly"));
+  channel->setCurrentIndex(channel->findData(QString::fromLatin1(
+      neverd::update::channelName(updateChannel()).data())));
+  channelForm->addRow(tr("Update channel:"), channel);
+
   if (!accepted(dialog, *layout))
     return;
   QSettings().setValue(OpcodeBytesKey, bytes->value());
@@ -444,6 +462,8 @@ void MainWindow::showOptions() {
   SourceDefaults::instance().setStartsFast(fast->isChecked());
   QSettings().setValue(settings::AutoSignatures, signatures->isChecked());
   QSettings().setValue(settings::OpenInNewInstance, newInstance->isChecked());
+  QSettings().setValue(settings::AutoCheckUpdates, autoCheck->isChecked());
+  QSettings().setValue(settings::UpdateChannel, channel->currentData());
 }
 
 } // namespace neverd::gui

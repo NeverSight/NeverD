@@ -128,8 +128,8 @@
         <translation>Применить &amp;встроенные сигнатуры</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>Применить все подходящие пакеты из папки signature рядом с исполняемым файлом, не выбирая каталог</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>Применить все подходящие пакеты из найденной папки сигнатур, не выбирая каталог</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -866,6 +866,14 @@
     <message>
         <source>Open the NeverD documentation</source>
         <translation>Открыть документацию NeverD</translation>
+    </message>
+    <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>Обно&amp;вления…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>Проверить, доступна ли более новая версия NeverD</translation>
     </message>
     <message>
         <source>&amp;About NeverD</source>
@@ -7128,6 +7136,38 @@ After:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>Отменить проверенное переименование?</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>Проверить обновления…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Доступно обновление</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Обновления</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Проверять обновления при запуске</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Только проверка; NeverD никогда не скачивает обновление в фоне.</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Стабильный</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Ночная сборка</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>Канал обновлений:</translation>
     </message>
 </context>
 <context>
@@ -16220,6 +16260,179 @@ Your previous graph is still available.</source>
     <message>
         <source>Copy</source>
         <translation>Копировать</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>Обновление программы</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>неизвестный размер</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Пропустить эту версию</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Позже</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Скачать</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Проверка обновлений…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Текущая версия: %1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>У этой сборки нет допустимого идентификатора выпуска.</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>неизвестно</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>Коммит %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>Доступна более новая версия NeverD.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>Установлена последняя версия.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Не удалось скачать: %1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>Загрузка отменена.</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>Скачанный файл не совпадает с SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>Не удалось проверить подпись пакета: %1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>Обновление готово к установке.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 из %2 · %3/с</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>Открыть страницу выпуска</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>Установить и перезапустить</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>Подписанный пакет macOS</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>Переносимый архив macOS</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Переносимый архив Windows</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Переносимый архив Linux</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Пакет Debian</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Пакет Arch</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Неизвестно</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>Не удалось создать %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>Не удалось определить пользовательский каталог сигнатур.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>Не удалось записать %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>SHA-256 архива сигнатур не совпадает.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>Архив сигнатур превышает лимит загрузки.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>Загрузка сигнатур завершилась ошибкой HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>Скачать сигнатуры</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>Загрузка сигнатур…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>Библиотека сигнатур не найдена. Скачать её в %1?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>Загрузка сигнатур</translation>
     </message>
 </context>
 </TS>

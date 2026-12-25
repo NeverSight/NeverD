@@ -128,8 +128,8 @@
         <translation>加载内置签名库(&amp;B)</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>无需选择目录，直接应用可执行文件旁 signature 文件夹中所有匹配的签名包</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>无需选择目录，直接应用已解析签名文件夹中所有匹配的签名包</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -866,6 +866,14 @@
     <message>
         <source>Open the NeverD documentation</source>
         <translation>打开 NeverD 文档</translation>
+    </message>
+    <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>检查更新(&amp;C)…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>检查是否有更新的 NeverD 版本</translation>
     </message>
     <message>
         <source>&amp;About NeverD</source>
@@ -7116,6 +7124,38 @@ After:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>撤销已审阅的重命名？</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>检查更新…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>有可用更新</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>启动时检查更新</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>仅检查；NeverD 不会在后台下载更新。</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>稳定版</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>每夜版</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>更新通道：</translation>
     </message>
 </context>
 <context>
@@ -16146,6 +16186,179 @@ Your previous graph is still available.</source>
     <message>
         <source>Copy</source>
         <translation>复制</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>软件更新</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>未知大小</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>跳过此版本</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>稍后</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>下载</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>正在检查更新…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>当前版本：%1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>此构建没有有效的版本标识。</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>未知</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>提交 %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>有更新的 NeverD 可用。</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>已是最新版本。</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>下载失败：%1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>下载已取消。</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>下载的文件与 SHA256SUMS 不符。</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>无法验证软件包签名：%1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>更新已准备好安装。</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 / %2 · %3/秒</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>打开发布页面</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>安装并重新启动</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>macOS 签名软件包</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>macOS 便携归档</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Windows 便携归档</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Linux 便携归档</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Debian 软件包</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Arch 软件包</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>未知</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>无法创建 %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>无法解析用户签名目录。</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>无法写入 %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>签名归档的 SHA-256 不匹配。</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>签名归档超过下载上限。</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>签名下载失败，HTTP %1。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>下载签名库</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>正在下载签名库…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>未找到签名库。要下载到 %1 吗？</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>签名下载</translation>
     </message>
 </context>
 </TS>

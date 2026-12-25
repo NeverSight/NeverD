@@ -39,6 +39,7 @@ class PackageReviewDialog;
 
 class AnalysisIndicator;
 class AnalysisProgress;
+class SoftwareUpdateDialog;
 class AnalysisPlugins;
 class JVMRecoveryDialog;
 class ScriptRecoveryDialog;
@@ -359,6 +360,7 @@ private:
   void stepFunction(bool forward);
   void showCalculator();
   void showAbout();
+  void showCheckUpdates(bool manual = true);
   void showOptions();
   /// Options -> String literals: the engine's encodings and the minimum
   /// length, applied to the listing and the Strings window.
@@ -525,6 +527,10 @@ private:
   StatusLabel *directionLabel_ = nullptr;
   StatusLabel *diskLabel_ = nullptr;
   StatusLabel *fileLabel_ = nullptr;
+  StatusLabel *updateLabel_ = nullptr;
+  SoftwareUpdateDialog *updateDialog_ = nullptr;
+  void applyAvailableUpdate(const QString &packagePath);
+  void maybeCheckUpdatesAtStartup();
   QMenu *recentMenu_ = nullptr;
   QMenu *windowsMenu_ = nullptr;
   QString layoutPath_;

@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Write update-manifest.json for a NeverD GitHub release."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+INSTALL_MODES = (
+    "MacOSSignedPkg",
+    "MacOSPortableTar",
+    "WindowsPortableZip",
+    "LinuxPortableTar",
+    "LinuxDeb",
+    "LinuxArch",
+    "Unknown",
+)
+
+
+def release_id_from_tag(tag: str) -> str:
+    tag = tag.strip()
+    if tag[:1] in "vV":
+        tag = tag[1:]
+    if not tag:
+        raise ValueError("release tag is empty")
+    return tag
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def infer_modes(name: str) -> list[str]:
+    lower = name.lower()
+    if lower.endswith(".pkg"):
+        return ["MacOSSignedPkg"]
+    if "macos" in lower or lower.endswith(".tar.xz") and "darwin" in lower:
+        return ["MacOSPortableTar"]
+    if lower.endswith(".zip"):
+        return ["WindowsPortableZip"]
+    if lower.endswith(".deb"):
+        return ["LinuxDeb"]
+    if lower.endswith(".pkg.tar.zst"):
+        return ["LinuxArch"]
+    if lower.endswith(".tar.xz"):
+        return ["LinuxPortableTar"]
+    return []
+
+
+def build_manifest(*, channel: str, tag: str, commit: str, notes: str,
+                   html_url: str, assets: list[dict]) -> dict:
+    if channel not in ("stable", "nightly"):
+        raise ValueError("channel must be stable or nightly")
+    release_id = release_id_from_tag(tag)
+    if channel == "stable" and "-nightly." in release_id:
+        raise ValueError("stable channel cannot publish a nightly release_id")
+    if channel == "nightly" and "-nightly." not in release_id:
+        raise ValueError("nightly channel requires a nightly release_id")
+    return {
+        "schema": 1,
+        "channel": channel,
+        "tag": tag if tag[:1] in "vV" else f"v{tag}",
+        "release_id": release_id,
+        "commit": commit,
+        "notes": notes,
+        "html_url": html_url,
+        "assets": assets,
+    }
+
+
+def parse_asset(value: str, base_url: str) -> dict:
+    parts = value.split(":")
+    path = Path(parts[0])
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    modes = parts[1].split(",") if len(parts) > 1 and parts[1] else infer_modes(path.name)
+    for mode in modes:
+        if mode not in INSTALL_MODES:
+            raise ValueError(f"unknown install mode {mode}")
+    url = f"{base_url.rstrip('/')}/{path.name}" if base_url else path.name
+    return {
+        "name": path.name,
+        "url": url,
+        "size": path.stat().st_size,
+        "sha256": sha256_file(path),
+        "install_modes": modes,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--channel", required=True, choices=("stable", "nightly"))
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--commit", default="")
+    parser.add_argument("--notes", default="")
+    parser.add_argument("--notes-file", type=Path)
+    parser.add_argument("--html-url", default="")
+    parser.add_argument("--base-url", default="")
+    parser.add_argument("--asset", action="append", default=[],
+                        help="PATH or PATH:Mode,Mode")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+
+    notes = args.notes
+    if args.notes_file:
+        notes = args.notes_file.read_text(encoding="utf-8")
+    html_url = args.html_url or (
+        f"https://github.com/NeverSight/NeverD/releases/tag/"
+        f"{args.tag if args.tag[:1] in 'vV' else 'v' + args.tag}")
+    try:
+        assets = [parse_asset(item, args.base_url) for item in args.asset]
+        manifest = build_manifest(channel=args.channel, tag=args.tag,
+                                  commit=args.commit, notes=notes,
+                                  html_url=html_url, assets=assets)
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

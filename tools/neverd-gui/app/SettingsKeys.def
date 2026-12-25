@@ -43,6 +43,13 @@ NEVERD_SETTINGS_KEY(InstancesDisabled, "instances/disabled")
 NEVERD_SETTINGS_KEY(OpenInNewInstance, "instances/openInNewInstance")
 // Whether opening an image applies the signature tree beside the workbench.
 NEVERD_SETTINGS_KEY(AutoSignatures, "analysis/autoSignatures")
+// Whether the workbench checks for a newer release at startup. Check only;
+// it never downloads in the background. Defaults on for release builds.
+NEVERD_SETTINGS_KEY(AutoCheckUpdates, "updates/autoCheck")
+// Stable or nightly. Empty follows the installed build's channel.
+NEVERD_SETTINGS_KEY(UpdateChannel, "updates/channel")
+// The release tag the user asked the status bar to ignore.
+NEVERD_SETTINGS_KEY(SkippedUpdateTag, "updates/skippedTag")
 
 NEVERD_SETTINGS_KEY(PatchAssemblerDialect, "patch/assemblerDialect")
 NEVERD_SETTINGS_KEY(PatchFillNops, "patch/fillNops")

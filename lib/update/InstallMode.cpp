@@ -1,0 +1,190 @@
+//===- InstallMode.cpp - Detect how this NeverD copy was installed --------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "neverd/update/Update.h"
+
+#include <array>
+#include <cstdio>
+#include <filesystem>
+
+#ifdef _WIN32
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <limits.h>
+#include <mach-o/dyld.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace neverd::update {
+namespace {
+
+namespace fs = std::filesystem;
+
+bool defaultExists(std::string_view Path) {
+  std::error_code Error;
+  return fs::exists(fs::path(std::string(Path)), Error);
+}
+
+std::string defaultRun(const std::vector<std::string> &Command) {
+  if (Command.empty())
+    return {};
+  std::string Line;
+  for (const auto &Part : Command) {
+    if (!Line.empty())
+      Line.push_back(' ');
+    Line += '\'';
+    for (char Char : Part) {
+      if (Char == '\'')
+        Line += "'\\''";
+      else
+        Line.push_back(Char);
+    }
+    Line += '\'';
+  }
+#ifdef _WIN32
+  FILE *Pipe = _popen(Line.c_str(), "r");
+#else
+  FILE *Pipe = popen(Line.c_str(), "r");
+#endif
+  if (!Pipe)
+    return {};
+  std::string Output;
+  std::array<char, 512> Buffer{};
+  while (fgets(Buffer.data(), static_cast<int>(Buffer.size()), Pipe))
+    Output += Buffer.data();
+#ifdef _WIN32
+  _pclose(Pipe);
+#else
+  pclose(Pipe);
+#endif
+  return Output;
+}
+
+std::string currentExecutable() {
+#ifdef _WIN32
+  std::string Path(MAX_PATH, '\0');
+  const DWORD Size = GetModuleFileNameA(nullptr, Path.data(), MAX_PATH);
+  Path.resize(Size);
+  return Path;
+#elif defined(__APPLE__)
+  char Buffer[PATH_MAX];
+  uint32_t Size = sizeof(Buffer);
+  if (_NSGetExecutablePath(Buffer, &Size) == 0)
+    return fs::weakly_canonical(Buffer).string();
+  return {};
+#else
+  std::error_code Error;
+  auto Path = fs::read_symlink("/proc/self/exe", Error);
+  if (!Error)
+    return Path.string();
+  return {};
+#endif
+}
+
+bool contains(std::string_view Haystack, std::string_view Needle) {
+  return Haystack.find(Needle) != std::string_view::npos;
+}
+
+std::string macBundleFrom(std::string_view Executable) {
+  const auto Marker = std::string("/NeverD.app/");
+  const auto At = Executable.find(Marker);
+  if (At == std::string_view::npos)
+    return {};
+  return std::string(Executable.substr(0, At + Marker.size() - 1));
+}
+
+} // namespace
+
+std::string_view installModeName(InstallMode Mode) {
+  switch (Mode) {
+  case InstallMode::MacOSSignedPkg:
+    return "MacOSSignedPkg";
+  case InstallMode::MacOSPortableTar:
+    return "MacOSPortableTar";
+  case InstallMode::WindowsPortableZip:
+    return "WindowsPortableZip";
+  case InstallMode::LinuxPortableTar:
+    return "LinuxPortableTar";
+  case InstallMode::LinuxDeb:
+    return "LinuxDeb";
+  case InstallMode::LinuxArch:
+    return "LinuxArch";
+  case InstallMode::Unknown:
+    break;
+  }
+  return "Unknown";
+}
+
+bool installModeCanApply(InstallMode Mode) {
+  return Mode == InstallMode::MacOSSignedPkg;
+}
+
+bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput) {
+  return contains(CheckSignatureOutput, "Developer ID Installer") &&
+         contains(CheckSignatureOutput, MacDeveloperTeamId);
+}
+
+InstallProbe currentInstallProbe() {
+  InstallProbe Probe;
+  Probe.Exists = defaultExists;
+  Probe.Run = defaultRun;
+  Probe.ExecutablePath = currentExecutable();
+  Probe.BundlePath = macBundleFrom(Probe.ExecutablePath);
+  return Probe;
+}
+
+InstallMode detectInstallMode(const InstallProbe &Probe) {
+  const auto Exists = Probe.Exists ? Probe.Exists : defaultExists;
+  const auto Run = Probe.Run ? Probe.Run : defaultRun;
+  const auto &Exe = Probe.ExecutablePath;
+
+#ifdef __APPLE__
+  std::string Bundle = Probe.BundlePath;
+  if (Bundle.empty())
+    Bundle = macBundleFrom(Exe);
+  if (Bundle == "/Applications/NeverD.app" ||
+      Bundle.ends_with("/Applications/NeverD.app")) {
+    const auto Signature = Run({"codesign", "-dv", "--verbose=4", Bundle});
+    const auto Receipts = Run({"pkgutil", "--pkgs"});
+    const bool DeveloperId = contains(Signature, "Developer ID Application") ||
+                             contains(Signature, "Developer ID Installer");
+    const bool Receipt = contains(Receipts, "neverd") ||
+                         contains(Receipts, "NeverD") ||
+                         contains(Receipts, "dev.neversight.neverd");
+    if (DeveloperId || Receipt)
+      return InstallMode::MacOSSignedPkg;
+  }
+  if (!Bundle.empty() || Exists(Exe))
+    return InstallMode::MacOSPortableTar;
+  return InstallMode::Unknown;
+#elif defined(_WIN32)
+  (void)Exists;
+  (void)Run;
+  if (!Exe.empty())
+    return InstallMode::WindowsPortableZip;
+  return InstallMode::Unknown;
+#else
+  if (!Exe.empty()) {
+    const auto Deb = Run({"dpkg", "-S", Exe});
+    if (!Deb.empty() && Deb.find("no path found") == std::string::npos &&
+        Deb.find("dpkg-query:") == std::string::npos)
+      return InstallMode::LinuxDeb;
+    const auto Arch = Run({"pacman", "-Qo", Exe});
+    if (!Arch.empty() && Arch.find("No package owns") == std::string::npos &&
+        Arch.find("error:") == std::string::npos)
+      return InstallMode::LinuxArch;
+    return InstallMode::LinuxPortableTar;
+  }
+  return InstallMode::Unknown;
+#endif
+}
+
+InstallMode detectInstallMode() {
+  return detectInstallMode(currentInstallProbe());
+}
+
+} // namespace neverd::update

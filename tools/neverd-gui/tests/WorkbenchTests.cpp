@@ -67,6 +67,8 @@
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
 
+#include "neverd/ReleaseIdentity.h"
+
 #include <QAction>
 #include <QApplication>
 #include <QBackingStore>
@@ -16458,7 +16460,7 @@ private slots:
     QCOMPARE(product->y(), version->y());
     QCOMPARE(description->y(), runtime->y());
     QCOMPARE(version->geometry().right(), runtime->geometry().right());
-    QCOMPARE(version->geometry().right(), buttons->geometry().right());
+    QVERIFY(dialog->findChild<QPushButton *>("aboutCheckUpdates"));
     QVERIFY(description->geometry().right() < runtime->x());
     auto *logo = dialog->findChild<QLabel *>("aboutLogo");
     QVERIFY(logo && !logo->pixmap().isNull());
@@ -16493,10 +16495,11 @@ private slots:
       ok->setFocus();
       QTest::keySequence(ok, QKeySequence::Copy);
       QCOMPARE(QApplication::clipboard()->text(),
-               QStringLiteral("NeverD %1\nQt %2 · %3")
+               QStringLiteral("NeverD %1\nQt %2 · %3 · %4")
                    .arg(QCoreApplication::applicationVersion(),
                         QString::fromLatin1(qVersion()),
-                        QSysInfo::buildCpuArchitecture()));
+                        QSysInfo::buildCpuArchitecture(),
+                        QString::fromLatin1(neverd::GitCommit).left(12)));
       runtime->setFocus();
       runtime->setSelection(runtime->text().indexOf(QLatin1String("Qt")), 2);
       QTest::keySequence(runtime, QKeySequence::Copy);

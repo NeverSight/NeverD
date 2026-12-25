@@ -299,6 +299,7 @@ NEVERD_MENU_ITEM(Help, HelpInstruction)
 NEVERD_MENU_ITEM(Help, HelpIRReference)
 NEVERD_MENU_ITEM(Help, HelpX87Capabilities)
 NEVERD_MENU_SEPARATOR(Help)
+NEVERD_MENU_ITEM(Help, HelpCheckUpdates)
 NEVERD_MENU_ITEM(Help, HelpAbout)
 
 #undef NEVERD_MENU

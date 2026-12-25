@@ -13,6 +13,8 @@
 #ifndef NEVERD_COMMON_H
 #define NEVERD_COMMON_H
 
+#include "neverd/ReleaseIdentity.h"
+
 #include "llvm/ADT/StringExtras.h"
 
 #include <cstdint>

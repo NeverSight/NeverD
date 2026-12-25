@@ -90,6 +90,13 @@ if(TARGET NeverDProjectDatabase)
   target_include_directories(NeverDProjectDatabaseTests PRIVATE ${LLVM_INCLUDE_DIRS})
 endif()
 
+add_neverd_unittest(NeverDUpdateTests
+  UpdateTests.cpp
+  LINK_LIBS NeverDUpdate
+)
+target_include_directories(NeverDUpdateTests PRIVATE
+  "${CMAKE_SOURCE_DIR}/include")
+
 add_neverd_unittest(NeverDSupportThreadTests
   SupportThreadTests.cpp
   LINK_LIBS neverd_task_scheduler

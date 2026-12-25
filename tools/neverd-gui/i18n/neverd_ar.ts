@@ -128,8 +128,8 @@
         <translation>تطبيق التوقيعات المرفقة(&amp;B)</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>تطبيق كل الحزم المطابقة من مجلد signature بجانب الملف التنفيذي، دون اختيار مجلد</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>تطبيق كل الحزم المطابقة من مجلد التوقيعات المحلول دون اختيار دليل</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -866,6 +866,14 @@
     <message>
         <source>Open the NeverD documentation</source>
         <translation>فتح وثائق NeverD</translation>
+    </message>
+    <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>التحقق من التحديثات(&amp;C)…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>التحقق مما إذا كان إصدار أحدث من NeverD متاحًا</translation>
     </message>
     <message>
         <source>&amp;About NeverD</source>
@@ -7146,6 +7154,38 @@ After:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>هل تريد التراجع عن إعادة التسمية التي تمت مراجعتها؟</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>التحقق من التحديثات…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>يتوفر تحديث</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>التحديثات</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>التحقق من التحديثات عند بدء التشغيل</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>تحقق فقط؛ لا يقوم NeverD بتنزيل تحديث في الخلفية.</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>مستقر</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>ليلي</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>قناة التحديث:</translation>
     </message>
 </context>
 <context>
@@ -16331,6 +16371,179 @@ Your previous graph is still available.</source>
     <message>
         <source>Copy</source>
         <translation>نسخ</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>تحديث البرنامج</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>حجم غير معروف</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>تخطي هذا الإصدار</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>لاحقًا</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>تنزيل</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>جارٍ التحقق من التحديثات…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>الإصدار الحالي: %1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>لا يحتوي هذا البناء على هوية إصدار صالحة.</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>غير معروف</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>الإيداع %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>يتوفر إصدار أحدث من NeverD.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>أنت تستخدم أحدث إصدار.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>فشل التنزيل: %1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>أُلغي التنزيل.</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>الملف المنزَّل لا يطابق SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>تعذر التحقق من توقيع الحزمة: %1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>التحديث جاهز للتثبيت.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 من %2 · %3/ث</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>فتح صفحة الإصدار</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>التثبيت وإعادة التشغيل</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>حزمة macOS موقّعة</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>أرشيف macOS محمول</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>أرشيف Windows محمول</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>أرشيف Linux محمول</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>حزمة Debian</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>حزمة Arch</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>غير معروف</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>تعذر إنشاء %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>تعذر تحديد دليل توقيعات المستخدم.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>تعذرت كتابة %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>قيمة SHA-256 لأرشيف التوقيعات غير متطابقة.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>أرشيف التوقيعات يتجاوز حد التنزيل.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>فشل تنزيل التوقيعات برمز HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>تنزيل التوقيعات</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>جارٍ تنزيل التوقيعات…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها إلى %1؟</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>تنزيل التوقيعات</translation>
     </message>
 </context>
 </TS>

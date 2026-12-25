@@ -69,12 +69,14 @@
 #include "ShortcutHint.h"
 #include "SignatureLibrary.h"
 #include "SingleLineText.h"
+#include "SoftwareUpdateDialog.h"
 #include "SymbolTablePromptDialog.h"
 #include "Theme.h"
 #include "TitleBar.h"
 #include "TypeLibrariesView.h"
 #include "TypePickerDialog.h"
 #include "UnwindInfoDialog.h"
+#include "UpdateSettings.h"
 #include "WindowActivation.h"
 #include "WindowFrame.h"
 #include "WorkbenchStyle.h"
@@ -84,6 +86,7 @@
 #include "mcp/McpConnectionManager.h"
 #include "web/PackageReviewDialog.h"
 
+#include "neverd/ReleaseIdentity.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/SupportNote.h"
 #include "neverd/support/NumericInput.h"
@@ -1132,6 +1135,11 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
     if (event->type() == QEvent::Hide && code->text()->loading())
       code->text()->cancel(true);
   }
+  if (updateLabel_ && object->objectName() == QLatin1String("updateStatus") &&
+      event->type() == QEvent::MouseButtonRelease) {
+    showCheckUpdates(true);
+    return true;
+  }
   return KDDockWidgets::QtWidgets::MainWindow::eventFilter(object, event);
 }
 
@@ -1899,6 +1907,7 @@ void MainWindow::showEvent(QShowEvent *event) {
   KDDockWidgets::QtWidgets::MainWindow::showEvent(event);
   if (defaultSizesPending_)
     applyDefaultSizes();
+  maybeCheckUpdatesAtStartup();
 }
 
 void MainWindow::showOverview() {
@@ -1994,6 +2003,11 @@ void MainWindow::buildStatusBar() {
                                QStringLiteral("drive"));
   fileLabel_ = new StatusLabel(bar, QStringLiteral("fileStatus"),
                                QStringLiteral("bytes"), true);
+  updateLabel_ = new StatusLabel(bar, QStringLiteral("updateStatus"),
+                                 QStringLiteral("sync"));
+  updateLabel_->setCursor(Qt::PointingHandCursor);
+  updateLabel_->hide();
+  updateLabel_->installEventFilter(this);
   analysisIndicator_->setIdleToolTip(
       tr("Background analysis: references and labels are indexed while you "
          "browse"));
@@ -2007,6 +2021,7 @@ void MainWindow::buildStatusBar() {
           [this](const QString &text) { output_->append(text, 0); });
   bar->addWidget(directionLabel_);
   bar->addWidget(diskLabel_);
+  bar->addPermanentWidget(updateLabel_);
   bar->addPermanentWidget(fileLabel_);
 }
 
@@ -3353,6 +3368,7 @@ void MainWindow::connectActions() {
   on(ActionId::HelpContents, [] {
     QDesktopServices::openUrl(QUrl(QString::fromLatin1(DocumentationUrl)));
   });
+  on(ActionId::HelpCheckUpdates, [this] { showCheckUpdates(true); });
   on(ActionId::HelpAbout, [this] { showAbout(); });
   // One inspector holds what is known of an instruction. Inspect opens it on
   // the page the user left it on; Help > Explain instruction on the page that
@@ -5196,9 +5212,10 @@ void MainWindow::showAbout() {
   description->setAlignment(Qt::AlignLeading | Qt::AlignTop);
 
   const auto version = QCoreApplication::applicationVersion();
-  const QString runtime = QStringLiteral("Qt %1 · %2")
+  const auto commit = QString::fromLatin1(neverd::GitCommit).left(12);
+  const QString runtime = QStringLiteral("Qt %1 · %2 · %3")
                               .arg(QString::fromLatin1(qVersion()),
-                                   QSysInfo::buildCpuArchitecture());
+                                   QSysInfo::buildCpuArchitecture(), commit);
   auto *release = new QLabel(leftToRight(version), dialog);
   release->setObjectName(QStringLiteral("aboutVersion"));
   font.setWeight(QFont::Medium);
@@ -5259,12 +5276,20 @@ void MainWindow::showAbout() {
   repository->setOpenExternalLinks(true);
   footer->addWidget(repository);
   footer->addStretch();
+  auto *checkUpdates = new QPushButton(tr("Check for Updates…"), dialog);
+  checkUpdates->setObjectName(QStringLiteral("aboutCheckUpdates"));
+  connect(checkUpdates, &QPushButton::clicked, this, [this, dialog] {
+    dialog->close();
+    showCheckUpdates(true);
+  });
+  footer->addWidget(checkUpdates);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, dialog);
   connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
   footer->addWidget(buttons);
   layout->addLayout(footer);
 
-  keepTranslated(*dialog, [dialog, layout, description, credits] {
+  keepTranslated(*dialog, [dialog, layout, description, credits, checkUpdates] {
+    checkUpdates->setText(tr("Check for Updates…"));
     dialog->setWindowTitle(tr("About NeverD"));
     description->setText(
         tr("Interactive disassembler and decompiler workbench."));
@@ -5289,6 +5314,61 @@ void MainWindow::showAbout() {
   ok->setFocus();
 
   showModelessDialog(dialog, dialog->parentWidget());
+}
+
+void MainWindow::maybeCheckUpdatesAtStartup() {
+  static bool started = false;
+  if (started || !autoCheckUpdates())
+    return;
+  started = true;
+  QTimer::singleShot(0, this, [this] { showCheckUpdates(false); });
+}
+
+void MainWindow::showCheckUpdates(bool manual) {
+  if (!updateDialog_) {
+    updateDialog_ = new SoftwareUpdateDialog(this);
+    connect(updateDialog_, &SoftwareUpdateDialog::updateAvailable, this,
+            [this](const QString &releaseId) {
+              if (!updateLabel_)
+                return;
+              if (releaseId.isEmpty()) {
+                updateLabel_->hide();
+                return;
+              }
+              updateLabel_->setText(tr("Update available"));
+              updateLabel_->setToolTip(releaseId);
+              updateLabel_->show();
+            });
+    connect(updateDialog_, &SoftwareUpdateDialog::upToDate, this, [this] {
+      if (updateLabel_)
+        updateLabel_->hide();
+    });
+    connect(updateDialog_, &SoftwareUpdateDialog::installRequested, this,
+            &MainWindow::applyAvailableUpdate);
+  }
+  updateDialog_->startCheck(manual);
+  if (manual)
+    showModelessDialog(updateDialog_, this);
+}
+
+void MainWindow::applyAvailableUpdate(const QString &packagePath) {
+  close();
+  if (isVisible())
+    return;
+#ifdef Q_OS_MACOS
+  QProcess harness;
+  harness.start(QStringLiteral("pgrep"),
+                {QStringLiteral("-f"), QStringLiteral("NeverD Harness")});
+  harness.waitForFinished(3000);
+  if (harness.exitCode() == 0) {
+    QProcess::execute(
+        QStringLiteral("osascript"),
+        {QStringLiteral("-e"),
+         QStringLiteral("tell application \"NeverD Harness\" to quit")});
+  }
+  QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath));
+#endif
+  QApplication::quit();
 }
 
 void MainWindow::showStringOptions() {

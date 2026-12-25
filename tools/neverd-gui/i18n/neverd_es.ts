@@ -128,8 +128,8 @@
         <translation>Aplicar las firmas &amp;incluidas</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>Aplicar todos los paquetes coincidentes de la carpeta signature junto al ejecutable, sin elegir un directorio</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>Aplicar todos los paquetes coincidentes de la carpeta de firmas resuelta, sin elegir un directorio</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -866,6 +866,14 @@
     <message>
         <source>Open the NeverD documentation</source>
         <translation>Abrir la documentación de NeverD</translation>
+    </message>
+    <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>&amp;Buscar actualizaciones…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>Comprobar si hay una versión más reciente de NeverD</translation>
     </message>
     <message>
         <source>&amp;About NeverD</source>
@@ -7122,6 +7130,38 @@ Después:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>¿Deshacer el cambio de nombre revisado?</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>Buscar actualizaciones…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Actualización disponible</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Actualizaciones</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Buscar actualizaciones al iniciar</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Solo comprobar; NeverD nunca descarga una actualización en segundo plano.</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Estable</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Nightly</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>Canal de actualización:</translation>
     </message>
 </context>
 <context>
@@ -16183,6 +16223,179 @@ Su grafo anterior sigue disponible.</translation>
     <message>
         <source>Copy</source>
         <translation>Copiar</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>Actualización de software</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>tamaño desconocido</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Omitir esta versión</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Más tarde</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Reintentar</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Descargar</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Buscando actualizaciones…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Versión actual: %1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>Esta compilación no tiene una identidad de versión válida.</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>desconocido</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>Commit %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>Hay una versión más reciente de NeverD.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>Está actualizado.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Error de descarga: %1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>Se canceló la descarga.</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>El archivo descargado no coincide con SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>No se pudo verificar la firma del paquete: %1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>La actualización está lista para instalarse.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 de %2 · %3/s</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>Abrir la página de la versión</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>Instalar y reiniciar</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>Paquete firmado de macOS</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>Archivo portable de macOS</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Archivo portable de Windows</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Archivo portable de Linux</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Paquete Debian</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Paquete Arch</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Desconocido</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>No se puede crear %1</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>No se puede resolver el directorio de firmas del usuario.</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>No se puede escribir %1</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>El SHA-256 del archivo de firmas no coincide.</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>El archivo de firmas supera el límite de descarga.</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>La descarga de firmas falló con HTTP %1.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>Descargar firmas</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>Descargando firmas…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>No se encontró la biblioteca de firmas. ¿Descargarla en %1?</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>Descarga de firmas</translation>
     </message>
 </context>
 </TS>

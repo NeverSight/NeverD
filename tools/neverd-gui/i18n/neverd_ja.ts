@@ -128,8 +128,8 @@
         <translation>付属のシグネチャを適用(&amp;B)</translation>
     </message>
     <message>
-        <source>Apply every matching pack of the signature folder beside the executable, without choosing a directory</source>
-        <translation>ディレクトリを選ばずに、実行ファイルと同じ場所にある signature フォルダーから一致するすべてのパックを適用します</translation>
+        <source>Apply every matching pack of the resolved signature folder, without choosing a directory</source>
+        <translation>ディレクトリを選ばずに、解決済みのシグネチャフォルダ内の一致するパックをすべて適用します</translation>
     </message>
     <message>
         <source>Create &amp;LST file...</source>
@@ -866,6 +866,14 @@
     <message>
         <source>Open the NeverD documentation</source>
         <translation>NeverD のドキュメントを開きます</translation>
+    </message>
+    <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>更新を確認(&amp;C)…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>より新しい NeverD リリースがあるか確認します</translation>
     </message>
     <message>
         <source>&amp;About NeverD</source>
@@ -7116,6 +7124,38 @@ After:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>レビュー済みの名前変更を元に戻しますか？</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>更新を確認…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>更新があります</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>起動時に更新を確認</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>確認のみです。NeverD はバックグラウンドで更新をダウンロードしません。</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>安定版</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>ナイトリー</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>更新チャネル:</translation>
     </message>
 </context>
 <context>
@@ -16146,6 +16186,179 @@ Your previous graph is still available.</source>
     <message>
         <source>Copy</source>
         <translation>コピー</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>ソフトウェアアップデート</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>サイズ不明</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>このバージョンをスキップ</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>後で</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>再試行</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>ダウンロード</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>更新を確認しています…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>現在のバージョン: %1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>このビルドには有効なリリース識別子がありません。</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>不明</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>コミット %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>より新しい NeverD があります。</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>最新の状態です。</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>ダウンロードに失敗しました: %1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>ダウンロードをキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>ダウンロードしたファイルが SHA256SUMS と一致しません。</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>パッケージ署名を検証できませんでした: %1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>更新をインストールできます。</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 / %2 · %3/秒</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>リリースページを開く</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>インストールして再起動</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>macOS 署名パッケージ</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>macOS ポータブルアーカイブ</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Windows ポータブルアーカイブ</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Linux ポータブルアーカイブ</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Debian パッケージ</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Arch パッケージ</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>不明</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureDownload</name>
+    <message>
+        <source>Cannot create %1</source>
+        <translation>%1 を作成できません</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the user signature directory.</source>
+        <translation>ユーザーのシグネチャディレクトリを解決できません。</translation>
+    </message>
+    <message>
+        <source>Cannot write %1</source>
+        <translation>%1 に書き込めません</translation>
+    </message>
+    <message>
+        <source>The signature archive SHA-256 does not match.</source>
+        <translation>シグネチャアーカイブの SHA-256 が一致しません。</translation>
+    </message>
+    <message>
+        <source>The signature archive exceeds the download limit.</source>
+        <translation>シグネチャアーカイブがダウンロード上限を超えています。</translation>
+    </message>
+    <message>
+        <source>The signature download failed with HTTP %1.</source>
+        <translation>シグネチャのダウンロードが HTTP %1 で失敗しました。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SignatureLibrary</name>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Download signatures</source>
+        <translation>シグネチャをダウンロード</translation>
+    </message>
+    <message>
+        <source>Downloading signatures…</source>
+        <translation>シグネチャをダウンロードしています…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it into %1?</source>
+        <translation>シグネチャライブラリが見つかりません。%1 にダウンロードしますか？</translation>
+    </message>
+    <message>
+        <source>Signature download</source>
+        <translation>シグネチャのダウンロード</translation>
     </message>
 </context>
 </TS>

@@ -286,10 +286,18 @@ Without an open file, **NeverD View-A** stays blank. Choose **File → Open**,
 use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
-**Help → About NeverD** lists the product version, Qt runtime and build
-architecture above the license and credits. Select text in either build line
-to copy it. With no selection, **Ctrl+C** (**⌘C** on macOS) copies both
-lines without the open file, paths or machine name.
+**Help → Check for Updates…** asks whether a newer NeverD release is
+available. The check is also on **Help → About NeverD**, which lists the
+release identity, short commit, Qt runtime and build architecture above the
+license and credits. Select text in a build line to copy it. With no
+selection, **Ctrl+C** (**⌘C** on macOS) copies those lines without the open
+file, paths or machine name.
+
+**Options → General → Updates** turns the startup check on or off and
+chooses the Stable or Nightly channel. The startup check never downloads a
+package. When a newer release is found, the status bar shows **Update
+available**; click it to open **Software Update**. Development builds leave
+the startup check off.
 
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
