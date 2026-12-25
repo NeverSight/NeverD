@@ -20097,6 +20097,9 @@ For a concrete copy of an inlined definition, require the same unit and
 a one-to-one, in-order origin for every formal. A matching count alone
 does not establish the positions. Outside read-only storage require an
 exact stated object, not just a value in a writable range.
+An exact symbol in a zero-based per-CPU template is still an offset.
+A pointer formal alone does not authorize rebasing it: the callee can
+add the CPU base, as in `this_cpu_ptr`.
 Explicit provenance and user declarations take precedence. This lookup
 uses the CU address index for the selection, not a full debug import.
 

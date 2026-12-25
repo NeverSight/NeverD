@@ -8949,7 +8949,8 @@ TEST(X86LinuxKernelSource, I386DevresRelocatesOnlyTheCallbackAndStackName) {
 
 enum class ParameterOrigin { Direct, Inherited, Reordered };
 
-static void checkPointerOccurrence(ParameterOrigin Origin) {
+static void checkPointerOccurrence(ParameterOrigin Origin,
+                                   bool PerCpu = false) {
   for (auto A : {Arch::X86, Arch::X64}) {
     SCOPED_TRACE(static_cast<int>(A));
     const bool Wide = A == Arch::X64;
@@ -8959,6 +8960,11 @@ static void checkPointerOccurrence(ParameterOrigin Origin) {
         Wide ? std::vector<uint8_t>{0x48, 0xc7, 0xc7, 0, 0x20, 0, 0,
                                     0x48, 0xc7, 0xc6, 0, 0x20, 0, 0}
              : std::vector<uint8_t>{0xb8, 0, 0x20, 0, 0, 0xba, 0, 0x20, 0, 0};
+    constexpr uint32_t Cursor = 0x40;
+    if (PerCpu) {
+      llvm::support::endian::write32le(Code.data() + (Wide ? 3 : 1), Cursor);
+      llvm::support::endian::write32le(Code.data() + (Wide ? 10 : 6), Cursor);
+    }
     Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xc3});
     const auto Offset = uint8_t(Code.size());
     if (Wide)
@@ -8976,6 +8982,21 @@ static void checkPointerOccurrence(ParameterOrigin Origin) {
     I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
     I.Symbols.front().Size = Offset;
     I.addSymbol("label", SiteTable, 8, false).Origin = NameOrigin::Stated;
+    if (PerCpu) {
+      Segment Area;
+      Area.VA = 0;
+      Area.Size = Area.FileSz = 2 * Cursor;
+      Area.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      Area.Data.resize(Area.Size);
+      Section Template;
+      Template.Name = ".data..percpu";
+      Template.VA = Area.VA;
+      Template.Size = Template.FileSz = Area.Size;
+      Template.Flags = Area.Flags;
+      I.Segments.insert(I.Segments.begin(), std::move(Area));
+      I.Sections.push_back(Template);
+      I.addSymbol("cpu_queue", Cursor, Word, false).Origin = NameOrigin::Stated;
+    }
     I.addSymbol("consume", Entry + Offset, Length, true).Origin =
         NameOrigin::Stated;
     auto Add = [&](const char *Name, std::vector<uint8_t> Bytes) {
@@ -9034,7 +9055,8 @@ static void checkPointerOccurrence(ParameterOrigin Origin) {
     Aranges[16 + Word] = Length;
     Add(".debug_aranges", std::move(Aranges));
     for (bool ExtentMatches : {true, false}) {
-      const bool Match = ExtentMatches && Origin != ParameterOrigin::Reordered;
+      const bool Match =
+          !PerCpu && ExtentMatches && Origin != ParameterOrigin::Reordered;
       if (!ExtentMatches)
         --I.Symbols.back().Size;
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
@@ -9056,6 +9078,11 @@ static void checkPointerOccurrence(ParameterOrigin Origin) {
             << C.str();
         EXPECT_NE(Args[1].Provenance, ConstantAddressProvenance::DataAddress)
             << C.str();
+        if (PerCpu) {
+          const auto Body = C.substr(C.find("neverd.entry:"));
+          EXPECT_FALSE(Body.contains("unk_0")) << C.str();
+          EXPECT_FALSE(Body.contains("cpu_queue")) << C.str();
+        }
         if (Match) {
           EXPECT_EQ(Args[1].Provenance, ConstantAddressProvenance::Scalar);
           EXPECT_TRUE(
@@ -9075,6 +9102,10 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfRelocatesOnlyThePointerOccurrence) {
 TEST(X86LinuxKernelSource, EmbeddedDwarfRequiresOrderedInheritedParameters) {
   checkPointerOccurrence(ParameterOrigin::Inherited);
   checkPointerOccurrence(ParameterOrigin::Reordered);
+}
+
+TEST(X86LinuxKernelSource, EmbeddedDwarfPreservesPerCpuPointerOffsets) {
+  checkPointerOccurrence(ParameterOrigin::Inherited, true);
 }
 
 TEST(X86LinuxKernelSource, SplitFormatSurvivesDisjointStackStores) {
