@@ -601,7 +601,7 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
       Invoke = At(std::move(Invoke));
       RegisterCallSlot = 0;
       CallArgumentsFrom = 0;
-      DispatchCallDefinedArgs = 0;
+      DispatchCallSetup = {};
       MedBlock Setup;
       applyCallRegisterEffect(Setup, Invoke, Source, /*TailCall=*/false);
       // A handler that ignores the flag still receives it: an unread slot's

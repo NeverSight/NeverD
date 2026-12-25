@@ -9212,6 +9212,84 @@ TEST(Win64CallContract, ADeclaredRoutineReturnsWhatItsPrototypeSays) {
   }
 }
 
+TEST(Win64CallContract, AnArgumentSetInItsLowByteIsThatByte) {
+  // `mov dl, 1` before a call leaves the rest of RDX as the last call left
+  // it.  The compiler passes a BOOLEAN there, so the callback behind the
+  // control-flow-guard dispatcher takes one byte, not a word whose upper
+  // bytes nothing set.  pick() writes the whole register on one of the two
+  // ways to its call, and the callback reads no more there.
+  constexpr va_t Pick = Text + 0x40, Dispatch = Text + 0x80;
+  std::vector<uint8_t> Code(0x90, 0xCC);
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup) {
+    std::vector<uint8_t> F = {0x53,                   // push rbx
+                              0x48, 0x83, 0xEC, 0x20, // sub rsp, 20h
+                              0x48, 0x89, 0xCB};      // mov rbx, rcx
+    const auto Value = throughSlot(At + F.size(), slot(0));
+    F.insert(F.end(), Value.begin(), Value.end()); // call [value_of]
+    F.insert(F.end(), Setup.begin(), Setup.end());
+    F.insert(F.end(), {0x48, 0x89, 0xC1, // mov rcx, rax
+                       0x48, 0x8B, 0x03, // mov rax, [rbx]
+                       0xE8});           // call _guard_dispatch_icall
+    for (uint8_t B : rel32(At + F.size() + 4, Dispatch))
+      F.push_back(B);
+    F.insert(F.end(), {0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+    put(Code, At, F);
+  };
+  Calls(Text, {0xB2, 0x01});                 // mov dl, 1
+  Calls(Pick, {0x83, 0xF8, 0x29,             // cmp eax, 41
+               0x74, 0x07,                   // je past the next two
+               0xBA, 0x02, 0x00, 0x00, 0x00, // mov edx, 2
+               0xEB, 0x02,                   // jmp past the next
+               0xB2, 0x01});                 // mov dl, 1
+  put(Code, Dispatch, {0xFF, 0xE0});         // jmp rax
+  const BinaryImage Img = makeImage(
+      std::move(Code),
+      {{Text, "notify"}, {Pick, "pick"}, {Dispatch, "_guard_dispatch_icall"}},
+      {"value_of"});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text, Pick};
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    OS.flush();
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    // The LLVM C view declares no import it has no prototype for.
+    source_call_execution_test::compileAndRun(
+        (LLVM ? "#include <stdint.h>\nuint64_t value_of(uint64_t) "
+                "__asm__(\"value_of\");\n"
+              : "") +
+        Source + R"C(
+static uint64_t value;
+uint64_t value_provider(void) __asm__("value_of");
+uint64_t value_provider(void) { return value; }
+static uint64_t callback(uint64_t first, uint8_t flag) { return first + flag; }
+int main(void) {
+  uintptr_t object = (uintptr_t)&callback;
+  value = 41;
+  if ((uint32_t)((uint64_t (*)(void *))notify)(&object) != 42 ||
+      (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42)
+    return 1;
+  value = 40;
+  return (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42;
+}
+)C");
+  }
+}
+
 TEST(Win64CallContract, ALocalInAnArgumentsHomeSlotIsNoParameter) {
   // MSVC gives wait()'s counter the home slot of R8, which the function does
   // not take, and stores the register there first:
