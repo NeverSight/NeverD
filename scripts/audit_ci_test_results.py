@@ -143,7 +143,10 @@ def _labels(case: ET.Element) -> frozenset[str]:
     properties = case.findall("properties")
     if len(properties) > 1:
         raise ResultError("testcase has multiple properties elements")
-    values = case.findall("./properties/property[@name='cmake_labels']")
+    if not properties:
+        return frozenset()
+    values = [prop for prop in properties[0].findall("property")
+              if prop.get("name") == "cmake_labels"]
     if not values:
         return frozenset()
     if len(values) != 1 or not values[0].get("value"):
