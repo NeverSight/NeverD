@@ -503,7 +503,8 @@ TEST(UpdateCheck, FetchesManifestThenFallsBackToReleases) {
   std::map<std::string, std::string> Pages;
   Pages[manifestUrl(Channel::Stable)] = R"({
       "tag":"v3389.0.9","release_id":"3389.0.9","commit":"abc",
-      "notes":"n","html_url":"https://example.test","assets":[]
+      "notes":"n","html_url":"https://example.test",
+      "assets":[{"name":"NeverD.pkg","url":"https://example.test/channel.pkg"}]
     })";
   auto Fetch = [&](std::string_view Url, std::string &Body, std::string *) {
     const auto Found = Pages.find(std::string(Url));
@@ -516,15 +517,28 @@ TEST(UpdateCheck, FetchesManifestThenFallsBackToReleases) {
   const auto Manifest = fetchAvailableRelease(Channel::Stable, Fetch, &Error);
   ASSERT_TRUE(Manifest) << Error;
   EXPECT_EQ(Manifest->Version.ReleaseId, "3389.0.9");
+  ASSERT_EQ(Manifest->Assets.size(), 1u);
+  EXPECT_EQ(Manifest->Assets[0].Url, "https://example.test/channel.pkg");
 
   Pages.clear();
   Pages[releasesApiUrl()] = R"([
       {"tag_name":"v3389.0.8","draft":false,"body":"api",
-       "html_url":"https://example.test/api","assets":[]}
+       "html_url":"https://example.test/api","assets":[
+         {"name":"NeverD.pkg","url":"https://example.test/api/assets/1",
+          "browser_download_url":"https://example.test/download/NeverD.pkg"},
+         {"name":"SHA256SUMS","url":"https://example.test/api/assets/2",
+          "browser_download_url":"https://example.test/download/SHA256SUMS"}
+       ]},
+      {"tag_name":"v3389.0.7","draft":false,"assets":[]}
     ])";
   const auto Fallback = fetchAvailableRelease(Channel::Stable, Fetch, &Error);
   ASSERT_TRUE(Fallback) << Error;
   EXPECT_EQ(Fallback->Version.ReleaseId, "3389.0.8");
+  ASSERT_EQ(Fallback->Assets.size(), 2u);
+  EXPECT_EQ(Fallback->Assets[0].Url, "https://example.test/download/NeverD.pkg");
+  ASSERT_NE(sumsAsset(*Fallback), nullptr);
+  EXPECT_EQ(sumsAsset(*Fallback)->Url,
+            "https://example.test/download/SHA256SUMS");
 }
 
 TEST(UpdateDigest, PrefersAssetShaThenSums) {
