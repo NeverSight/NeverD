@@ -281,7 +281,8 @@ struct MedOp {
   /// This access counts as such, beyond the value it moves: a LOAD that
   /// re-observes a machine word on a guarded path, a LOAD whose value nobody
   /// reads but which may fault where the program notices, and the STORE of a
-  /// touch, which writes back what it read (MedProbingLoads.h). Keep every
+  /// touch, which writes back what it read (MedProbingLoads.h), or both
+  /// halves of a bit update that could shrink to a byte. Keep every
   /// occurrence without adding an atomic ordering or alignment.
   bool SourceObserved = false;
   /// Source views only: a neutral atomic transaction whose unread old value

@@ -36,6 +36,7 @@
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/support/StringScan.h"
 #include "neverd/types/BTFTypeImport.h"
 #include "neverd/types/Limits.h"
 
@@ -6715,6 +6716,131 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
   return std::nullopt;
 }
 
+// x86 may give the same address a fresh temporary at each instruction.
+// Peel the instruction's own address calculation only. Keep the actual
+// base SSA version, the displacement and the address arithmetic width.
+struct MemoryOperand {
+  const MedVar *Base;
+  const MedVar *Offset = nullptr;
+  bool operator==(const MemoryOperand &Other) const {
+    return Base->Size == Other.Base->Size && *Base == *Other.Base &&
+           ((!Offset && !Other.Offset) ||
+            (Offset && Other.Offset && *Offset == *Other.Offset));
+  }
+};
+
+MemoryOperand memoryOperand(const MedBlock &B, size_t I) {
+  const auto &Op = B.Ops[I];
+  const MedVar *Address = &Op.Inputs[0];
+  while (I && Address->Kind == MedVar::Temp) {
+    const auto &Def = B.Ops[--I];
+    if (Def.Addr != Op.Addr)
+      break;
+    if (Def.Dead || Def.Output != *Address)
+      continue;
+    if (Def.Opcode == NdOp::INT_ADD && Def.Inputs[1].isConst())
+      return {&Def.Inputs[0], &Def.Inputs[1]};
+    if (Def.Opcode != NdOp::COPY && Def.Opcode != NdOp::INT_ZEXT)
+      break;
+    Address = &Def.Inputs[0];
+  }
+  return {Address};
+}
+
+// Kernel name fields publish a pointer, not a copy of the text. Only bind
+// the stored word itself, never the address arithmetic or another use of
+// the same integer. A writable suffix of .rodata is not string storage.
+void bindStoredText(const BinaryImage &Image, const MedFunc &Func, MedBlock &B,
+                    size_t I) {
+  auto &V = B.Ops[I].Inputs[1];
+  if (!V.isConst() || V.Size != Image.getPointerSize() ||
+      V.Provenance != ConstantAddressProvenance::Unknown ||
+      V.AddressOwnerVA != InvalidVA || !Image.LoadsAtLinkAddress ||
+      !Image.X86LinuxSites || !Image.isDataAddress(V.ConstVal))
+    return;
+  // A local spill belongs to its consumer's ABI proof, not to a field
+  // publication. Only consider memory reached through an incoming argument.
+  const auto &Base = *memoryOperand(B, I).Base;
+  if (Base.Kind != MedVar::Reg || Base.Size != V.Size ||
+      !isEntryLiveInValue(Func, Base, Base.RegOff) ||
+      !llvm::any_of(Func.Params, [&](const MedVar &P) {
+        return P.RegOff == Base.RegOff && P.Size == Base.Size;
+      }))
+    return;
+  const auto *Sec = Image.getSectionFor(V.ConstVal);
+  const auto *Seg = Image.getSegmentFor(V.ConstVal);
+  if (!Sec || Sec->Name != ".rodata" || !Seg || Seg->isWritable() ||
+      V.ConstVal - Seg->VA >= Seg->Data.size())
+    return;
+  const auto Tail = llvm::ArrayRef(Seg->Data)
+                        .drop_front(V.ConstVal - Seg->VA)
+                        .take_front(limits::kMaxStringScanLen);
+  auto Text = strings::scanAt(Tail, {});
+  if (Text && strings::encodingUnitBytes(Text->Kind) == 1 &&
+      Text->Bytes < Tail.size() && !Tail[Text->Bytes] &&
+      isX86LinuxLogData(Image, V.ConstVal, Text->Bytes + 1))
+    V.Provenance = ConstantAddressProvenance::DataAddress;
+}
+
+// Recompiling an ordinary C mask update can shrink a dword read/write to
+// a byte at a different address. Preserve both machine accesses, not an
+// atomic RMW. Walk the stored low bytes only as far as the preceding effect:
+// successive stores never rescan the same interval.
+void preserveBitUpdate(MedBlock &B, size_t I) {
+  const size_t StoreIndex = I;
+  auto &Store = B.Ops[I];
+  if (Store.Addr == InvalidVA || Store.PrologueSave ||
+      Store.MemoryOrdering != NdMemoryOrdering::None ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return;
+  const MedVar *Value = &Store.Inputs[1];
+  const auto Width = Value->Size;
+  if (Value->isConst() || (Width != 2 && Width != 4 && Width != 8))
+    return;
+  bool Masked = false;
+  while (I) {
+    auto &Op = B.Ops[--I];
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode == NdOp::LOAD) {
+      // x86's single memory operand can be lowered with separate address
+      // temporaries for the two halves of one instruction. Across instructions
+      // require the exact same address, not just equal displacements.
+      if (Masked && Op.NumInputs == 1 && Op.Output == *Value &&
+          Op.Output.Size == Width && !Op.ReturnAddressRead &&
+          Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          (Op.Addr == Store.Addr ||
+           memoryOperand(B, I) == memoryOperand(B, StoreIndex)))
+        Op.SourceObserved = Store.SourceObserved = true;
+      return;
+    }
+    if (medReadsInputsWhole(Op))
+      return;
+    if (Op.Output != *Value)
+      continue;
+    switch (Op.Opcode) {
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+      Masked = true;
+      break;
+    case NdOp::COPY:
+    case NdOp::INT_ZEXT:
+      break;
+    case NdOp::SUBBYTES:
+      if (!Op.Inputs[1].isConst() || Op.Inputs[1].ConstVal)
+        return;
+      break;
+    default:
+      return;
+    }
+    Value = &Op.Inputs[0];
+    if (Value->isConst() || Value->Size < Width)
+      return;
+  }
+}
+
 // Some drivers complete a posted write by reading a different device
 // register before dropping the lock. The call kills the scratch register,
 // not the access. Walk only to the preceding store or effect in this block.
@@ -6843,7 +6969,8 @@ void preserveWarnCompare(MedBlock &B, MedBlock &Pred) {
 }
 } // namespace
 
-void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch) {
+void preserveX86LinuxObservations(MedFunc &Func, const BinaryImage &Image) {
+  const Arch TheArch = Image.Arch;
   if (Func.SkippedSSA)
     return;
   llvm::DenseMap<int, MedBlock *> Sparse;
@@ -6863,13 +6990,21 @@ void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch) {
   size_t Count = 0;
   for (auto &B : Func.Blocks) {
     Count += B.Ops.size() + B.Phis.size();
-    if (Func.CallClobbers.empty() || !B.ExceptionalPreds.empty() ||
-        !B.ExceptionalSuccs.empty())
-      continue;
+    const bool CheckReadbacks = !Func.CallClobbers.empty() &&
+                                B.ExceptionalPreds.empty() &&
+                                B.ExceptionalSuccs.empty();
     for (size_t I = 0; I < B.Ops.size(); ++I) {
-      const auto &Call = B.Ops[I];
-      if (Call.Opcode != NdOp::CALL || Call.Dead || Call.Output.Size ||
-          !Call.IntegerCallSignature)
+      auto &Op = B.Ops[I];
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::STORE) {
+        if (!Op.PrologueSave &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+          bindStoredText(Image, Func, B, I);
+        preserveBitUpdate(B, I);
+      }
+      if (!CheckReadbacks || Op.Opcode != NdOp::CALL || Op.Output.Size ||
+          !Op.IntegerCallSignature)
         continue;
       if (auto *Read = readbackBeforeCall(B, I, getTargetRegInfo(TheArch)))
         Readbacks.push_back(Read);

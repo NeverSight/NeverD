@@ -248,9 +248,10 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
-/// Preserve repeated guard reads, post-write readbacks and linked
+/// Preserve stored text addresses, bit-update widths, repeated guard reads,
+/// post-write readbacks and linked
 /// warning checks whose predicates can fold away during source emission.
-void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch);
+void preserveX86LinuxObservations(MedFunc &Func, const BinaryImage &Image);
 
 /// After binding actual call operands, the unread high bytes of a
 /// byte or word merge no longer require the previous whole register.

@@ -10314,7 +10314,9 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
                    : *Interior;
     } else if (!objectOutgrowsLiteral(E.ConstVal, *Literal) &&
                (Aligned == ImageObjects.end() ||
-                Aligned->second.AlignedBytes <= 1)) {
+                (Aligned->second.AlignedBytes <= 1 &&
+                 !(Aligned->second.AddressTaken && Aligned->second.String &&
+                   Opts.Image && Opts.Image->X86LinuxSites)))) {
       return LiteralAddressOperands.count(&E)
                  ? PointerInteger("(uintptr_t)" + *Literal)
                  : *Literal;

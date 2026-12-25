@@ -9224,6 +9224,16 @@ register callbacks. Where a bitmap search and an SMP dispatch share a
 mask, check both uses against the relocated address. The bit count stays
 numeric. In a named Xen suspend hook, popping the wait word into EAX
 during stack cleanup does not make it an integer result.
+
+For a memory mask, compare the ordered write addresses, widths and final
+bytes after compiling each projection at both O0 and O2. A byte write can
+leave the same bits as a word update. Include nonzero high bytes, separate
+load and store instructions and a neighboring-field negative control.
+For indexed atomics, test a nonzero element. For an escaped text address,
+check the linked object and the bytes through its terminator. Report a
+relocated pointer separately from an identical raw write: matching string
+contents alone do not establish pointer identity.
+
 For the i386 eight-byte user load, vary both halves of the signal mask
 and check them at the consumer. Run a zero- and a nonzero-length list
 through the actual indirect successor, not a returning stub. For the
