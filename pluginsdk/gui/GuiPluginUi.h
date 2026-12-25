@@ -98,7 +98,8 @@ protected:
 /// workbench sends to every widget when its interface language changes.
 class AppearanceContext {
 public:
-  /// The role's color in the current theme; invalid for an unknown role.
+  /// ChromeColors.def and ThemeColors.def roles in the active theme;
+  /// invalid for an unknown name.
   virtual QColor themeColor(const QString &role) const = 0;
   /// The workbench's interface language: "en", "zh-CN", "ar", ...
   virtual QString language() const = 0;

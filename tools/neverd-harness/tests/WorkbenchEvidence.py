@@ -135,6 +135,10 @@ def run(cli, root, server, context, attachment):
         assert until("analysis_ready")["options"] == expected
         invoke("send", "Unsupported setting", context, "xhigh")
         assert not until("error")["running"] and not server.requests
+        # A rejected submission already has a terminal error. A trailing
+        # idle state would clear the error and finish the next turn early.
+        invoke("modelOptions")
+        assert until("model_options", "state")["type"] == "model_options"
         invoke("send", "Read the disassembly of ValidatePacket.", context, "high")
         while until("state")["running"]:
             pass

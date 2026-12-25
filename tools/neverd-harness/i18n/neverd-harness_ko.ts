@@ -4405,6 +4405,10 @@ Notes, scripts and reports appear here.</source>
         <source>Captured workbench context</source>
         <translation>캡처한 워크벤치 컨텍스트</translation>
     </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>대기열이 변경되었습니다. 대기 중인 메시지를 확인한 후 다시 시도하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkspace</name>
@@ -6256,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>줄 편집</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>채팅 맨 아래로</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>반 페이지 아래로 스크롤</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>반 페이지 위로 스크롤</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>채팅 맨 위로</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>입력란이 비어 있을 때</translation>
     </message>
 </context>
 <context>

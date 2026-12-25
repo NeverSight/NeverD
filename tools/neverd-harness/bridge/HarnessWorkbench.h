@@ -35,11 +35,17 @@ private:
   void finishPreparation();
   void prepare(const QString &attachment);
   void publishMessages();
+  void publishPrompts(const QString &method, const QString &id);
   void manageChat(const QString &method, const QJsonArray &args);
   void publishExecution(const QString &runId, qsizetype first,
                         const QJsonArray &rows);
   void readExecution(const QString &runId);
   void navigateEvidence(const QString &id);
+  void publishQueue();
+  bool changeQueue(const QJsonArray &args);
+  bool submit(const QString &text, const QJsonObject &context,
+              const QString &mode,
+              const QJsonValue &effort = QJsonValue::Undefined);
   void publishState();
 
   HarnessController Controller;
@@ -48,6 +54,10 @@ private:
   QJsonArray Published;
   // Parallel to Published: a changed suffix invalidates just its edit keys.
   QList<QUuid> EditKeys;
+  // As for transcript edits, queue operations use opaque display handles.
+  QJsonArray PublishedQueue;
+  QStringList QueueKeys;
+  bool QueuePaused = false;
   std::optional<WorkbenchConversation> Preview;
   bool Prepared = false;
   bool AnalysisReady = false;

@@ -114,6 +114,34 @@
         <source>Conversation</source>
         <translation>对话</translation>
     </message>
+    <message>
+        <source>Code block</source>
+        <translation>代码块</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>回复末尾</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>完整回复</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>回到最新消息</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>回复目录</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>回复开头</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -132,10 +160,6 @@
     <message>
         <source>Delete chat?</source>
         <translation>删除会话？</translation>
-    </message>
-    <message>
-        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
-        <translation>将删除当前文件的所有会话，包括置顶会话和草稿。此操作无法撤销。</translation>
     </message>
     <message>
         <source>“%1” and its draft will be deleted. This cannot be undone.</source>
@@ -208,10 +232,6 @@
     <message>
         <source>Chat name</source>
         <translation>会话名称</translation>
-    </message>
-    <message>
-        <source>No matches</source>
-        <translation>没有匹配项</translation>
     </message>
     <message>
         <source>Edit message</source>
@@ -358,10 +378,6 @@
         <translation>询问 NeverD Harness</translation>
     </message>
     <message>
-        <source>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</source>
-        <translation>询问你正在阅读的函数。拖动按钮或对话标题即可移动它们；%1 打开对话。</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>知道了</translation>
     </message>
@@ -473,6 +489,70 @@
         <source>Send selection to linked investigation…</source>
         <translation>将选区发送到已连接的调查…</translation>
     </message>
+    <message>
+        <source>%1 to queue · Shift+Enter for a new line</source>
+        <translation>%1 加入队列 · Shift+Enter 换行</translation>
+    </message>
+    <message>
+        <source>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</source>
+        <translation>将删除此文件的所有未归档会话，包括置顶会话和草稿。已归档的会话会保留。此操作无法撤销。</translation>
+    </message>
+    <message>
+        <source>Archive chat</source>
+        <translation>归档会话</translation>
+    </message>
+    <message>
+        <source>Archived chats</source>
+        <translation>已归档会话</translation>
+    </message>
+    <message>
+        <source>Export chat…</source>
+        <translation>导出会话…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>本会话的模型</translation>
+    </message>
+    <message>
+        <source>More actions</source>
+        <translation>更多操作</translation>
+    </message>
+    <message>
+        <source>Navigate chat</source>
+        <translation>会话导航</translation>
+    </message>
+    <message>
+        <source>New chat from…</source>
+        <translation>从消息新建会话…</translation>
+    </message>
+    <message>
+        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>按 %1 询问当前函数。按钮和标题栏都可以拖动。点「⋯」可独立打开聊天或重置窗口位置。</translation>
+    </message>
+    <message>
+        <source>Reset chat position</source>
+        <translation>重置窗口位置</translation>
+    </message>
+    <message>
+        <source>Restore chat</source>
+        <translation>恢复会话</translation>
+    </message>
+    <message>
+        <source>Save as Markdown…</source>
+        <translation>另存为 Markdown…</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <translation>搜索会话</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>文字大小</translation>
+    </message>
+    <message>
+        <source>View queued messages</source>
+        <translation>查看待发送消息</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -495,6 +575,320 @@
     <message>
         <source>Ask NeverD Harness about %1 (%2)</source>
         <translation>就 %1 询问 NeverD Harness (%2)</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>复制最新回复</translation>
+    </message>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>复制回复、代码或引用 · [N]</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>恢复草稿</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>取回上次提问</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>回到某次提问之前</translation>
+    </message>
+    <message>
+        <source>Search commands</source>
+        <translation>搜索命令</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>暂存草稿</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>交换草稿</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>All messages</source>
+        <translation>全部消息</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>区分大小写</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一个匹配项</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一个匹配项</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>仅提问</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>仅回复</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>查找选项</translation>
+    </message>
+</context>
+<context>
+    <name>ChatTranscript</name>
+    <message>
+        <source>Copied</source>
+        <translation>已复制</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>将已完成的对话复制到独立聊天，不复制任务和授权，也不会发送请求。</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>创建独立聊天</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>分叉为独立聊天</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>新会话只带入此前的公开文字，这个问题会放回草稿，不会自动发送。原会话和项目文件保持不变。</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>回复目录</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>回退</translation>
+    </message>
+</context>
+<context>
+    <name>ContextMeter</name>
+    <message>
+        <source>Chat usage</source>
+        <translation>会话用量</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>上下文</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>已上报：输入 %1 / 输出 %2</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>本会话共 %1 次请求 · 其中标题 %2 次</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>无法读取会话用量</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>用量未知：%1 次</translation>
+    </message>
+</context>
+<context>
+    <name>Conversation</name>
+    <message>
+        <source>Add to the current task</source>
+        <translation>补充当前任务</translation>
+    </message>
+    <message>
+        <source>Queue for the next round</source>
+        <translation>排到下一轮</translation>
+    </message>
+</context>
+<context>
+    <name>InputQueue</name>
+    <message>
+        <source>Edit queued message</source>
+        <translation>编辑待发送消息</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>暂停队列</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>暂停队列并编辑</translation>
+    </message>
+    <message>
+        <source>Queued: %1</source>
+        <translation>待发送 %1 条</translation>
+    </message>
+    <message>
+        <source>Queued: %1 · Paused</source>
+        <translation>待发送 %1 条 · 已暂停</translation>
+    </message>
+    <message>
+        <source>Remove from queue</source>
+        <translation>移出队列</translation>
+    </message>
+    <message>
+        <source>Resume queue</source>
+        <translation>继续发送</translation>
+    </message>
+</context>
+<context>
+    <name>MarkdownView</name>
+    <message>
+        <source>Copy code</source>
+        <translation>复制代码</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+</context>
+<context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>跳转到问题</translation>
+    </message>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>搜索本次对话中提过的问题</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>End of chat</source>
+        <translation>跳到会话末尾</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>键盘快捷键</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>放大文字</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>下一个会话</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>上一个会话</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>重置字号</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>向下滚动半页</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>向上滚动半页</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>搜索操作或按键</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>缩小文字</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>跳到会话开头</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>输入框为空时</translation>
+    </message>
+</context>
+<context>
+    <name>SidePanel</name>
+    <message>
+        <source>Analysis progress</source>
+        <translation>分析进度</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>证据</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>没有匹配的结果</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>恢复默认</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>系统提示词</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPrompts</name>
+    <message>
+        <source>Enter instructions before replacing the inherited prompt.</source>
+        <translation>请先输入指令，再覆盖上级提示词。</translation>
+    </message>
+    <message>
+        <source>Instructions for all chats with this file…</source>
+        <translation>用于此文件的所有会话…</translation>
+    </message>
+    <message>
+        <source>Instructions for this chat only…</source>
+        <translation>仅用于当前会话…</translation>
+    </message>
+    <message>
+        <source>Replace inherited instructions</source>
+        <translation>覆盖上级提示词</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>当前会话</translation>
+    </message>
+    <message>
+        <source>This file</source>
+        <translation>当前文件</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MarkdownDocument</name>
+    <message>
+        <source>Image</source>
+        <translation>图片</translation>
     </message>
 </context>
 </TS>

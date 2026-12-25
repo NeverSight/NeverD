@@ -38,6 +38,7 @@ def harness_sources():
 def plugin_sources():
     """The plugin's sources and the Harness client code it compiles."""
     return [*(str(path) for path in sorted(PLUGIN.glob("*.cpp"))),
+            str(HARNESS_GUI / "app" / "MarkdownDocument.cpp"),
             str(AGENT / "client" / "HarnessProcess.cpp"),
             str(AGENT / "platform" / "AppPaths.cpp")]
 

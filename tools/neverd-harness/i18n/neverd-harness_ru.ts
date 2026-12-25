@@ -4405,6 +4405,10 @@ Notes, scripts and reports appear here.</source>
         <source>Captured workbench context</source>
         <translation>Захваченный контекст рабочей области</translation>
     </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>Очередь изменилась. Проверьте ожидающие сообщения и повторите попытку.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkspace</name>
@@ -6256,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>Редактирование строк</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>В конец чата</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>Прокрутить на полстраницы вниз</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>Прокрутить на полстраницы вверх</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>В начало чата</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>При пустом поле ввода</translation>
     </message>
 </context>
 <context>

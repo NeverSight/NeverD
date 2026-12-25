@@ -4405,6 +4405,10 @@ Notes, scripts and reports appear here.</source>
         <source>Captured workbench context</source>
         <translation>سياق مساحة العمل الملتقط</translation>
     </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>تغيّرت قائمة الانتظار. راجع الرسائل المعلّقة وحاول مجددًا.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkspace</name>
@@ -6256,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>تحرير الأسطر</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>نهاية المحادثة</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>تمرير نصف صفحة لأسفل</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>تمرير نصف صفحة لأعلى</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>بداية المحادثة</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>عندما يكون حقل الكتابة فارغًا</translation>
     </message>
 </context>
 <context>

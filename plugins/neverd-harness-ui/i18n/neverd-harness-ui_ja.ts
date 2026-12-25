@@ -114,6 +114,34 @@
         <source>Conversation</source>
         <translation>会話</translation>
     </message>
+    <message>
+        <source>Code block</source>
+        <translation>コードブロック</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>回答の末尾</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>返信全体</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>最新のメッセージに移動</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>引用</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>回答の目次</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>回答の先頭</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -132,10 +160,6 @@
     <message>
         <source>Delete chat?</source>
         <translation>チャットを削除しますか？</translation>
-    </message>
-    <message>
-        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
-        <translation>このファイルのチャットを、固定したチャットと下書きも含めてすべて削除します。この操作は取り消せません。</translation>
     </message>
     <message>
         <source>“%1” and its draft will be deleted. This cannot be undone.</source>
@@ -208,10 +232,6 @@
     <message>
         <source>Chat name</source>
         <translation>チャット名</translation>
-    </message>
-    <message>
-        <source>No matches</source>
-        <translation>一致なし</translation>
     </message>
     <message>
         <source>Edit message</source>
@@ -358,10 +378,6 @@
         <translation>NeverD Harness に質問</translation>
     </message>
     <message>
-        <source>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</source>
-        <translation>閲覧中の関数について質問できます。ボタンや会話のタイトルはドラッグして移動できます。%1 で会話を開きます。</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>わかりました</translation>
     </message>
@@ -473,6 +489,70 @@
         <source>Send selection to linked investigation…</source>
         <translation>連携中の調査に選択範囲を送信…</translation>
     </message>
+    <message>
+        <source>%1 to queue · Shift+Enter for a new line</source>
+        <translation>%1 でキューに追加 · Shift+Enter で改行</translation>
+    </message>
+    <message>
+        <source>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</source>
+        <translation>このファイルの表示中のチャットを、ピン留めしたものや下書きも含めてすべて削除します。アーカイブ済みのチャットは残ります。この操作は取り消せません。</translation>
+    </message>
+    <message>
+        <source>Archive chat</source>
+        <translation>チャットをアーカイブ</translation>
+    </message>
+    <message>
+        <source>Archived chats</source>
+        <translation>アーカイブ済みチャット</translation>
+    </message>
+    <message>
+        <source>Export chat…</source>
+        <translation>チャットをエクスポート…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>このチャットのモデル</translation>
+    </message>
+    <message>
+        <source>More actions</source>
+        <translation>その他の操作</translation>
+    </message>
+    <message>
+        <source>Navigate chat</source>
+        <translation>チャット内を移動</translation>
+    </message>
+    <message>
+        <source>New chat from…</source>
+        <translation>メッセージから新しいチャット…</translation>
+    </message>
+    <message>
+        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>%1 でこの関数について質問できます。ボタンとタイトルバーはドラッグで移動できます。「⋯」からチャットを別ウィンドウで開いたり、位置をリセットしたりできます。</translation>
+    </message>
+    <message>
+        <source>Reset chat position</source>
+        <translation>ウィンドウの位置をリセット</translation>
+    </message>
+    <message>
+        <source>Restore chat</source>
+        <translation>チャットを復元</translation>
+    </message>
+    <message>
+        <source>Save as Markdown…</source>
+        <translation>Markdown として保存…</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <translation>チャットを検索</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>文字サイズ</translation>
+    </message>
+    <message>
+        <source>View queued messages</source>
+        <translation>送信待ちのメッセージを表示</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -495,6 +575,320 @@
     <message>
         <source>Ask NeverD Harness about %1 (%2)</source>
         <translation>%1 について NeverD Harness に質問（%2）</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>最新の返信をコピー</translation>
+    </message>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>返信またはブロックをコピー · [N]</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>下書きを復元</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>直前の質問を呼び戻す</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>質問の直前に戻る</translation>
+    </message>
+    <message>
+        <source>Search commands</source>
+        <translation>コマンドを検索</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>下書きを退避</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>下書きを入れ替え</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>All messages</source>
+        <translation>すべてのメッセージ</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>大文字と小文字を区別</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>次の一致項目</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>前の一致項目</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>質問のみ</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>回答のみ</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>検索オプション</translation>
+    </message>
+</context>
+<context>
+    <name>ChatTranscript</name>
+    <message>
+        <source>Copied</source>
+        <translation>コピーしました</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>完了したやり取りだけを独立したチャットにコピーします。タスクや承認は引き継がれず、送信も行いません。</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>チャットを分岐</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>独立したチャットに分岐</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>以前の公開テキストだけをコピーし、質問を新しいチャットの未送信の下書きに戻します。元の会話とファイルは変更しません。</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>回答の目次</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>巻き戻す</translation>
+    </message>
+</context>
+<context>
+    <name>ContextMeter</name>
+    <message>
+        <source>Chat usage</source>
+        <translation>チャットの使用量</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>コンテキスト</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>報告済み: 入力 %1 / 出力 %2</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>セッションのリクエスト数：%1 · うちタイトル用：%2</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>セッションの使用量を取得できません</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>使用量不明: %1 件</translation>
+    </message>
+</context>
+<context>
+    <name>Conversation</name>
+    <message>
+        <source>Add to the current task</source>
+        <translation>現在のタスクに追加</translation>
+    </message>
+    <message>
+        <source>Queue for the next round</source>
+        <translation>次のラウンドに回す</translation>
+    </message>
+</context>
+<context>
+    <name>InputQueue</name>
+    <message>
+        <source>Edit queued message</source>
+        <translation>送信待ちのメッセージを編集</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>下へ移動</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>上へ移動</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>キューを一時停止</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>キューを一時停止して編集</translation>
+    </message>
+    <message>
+        <source>Queued: %1</source>
+        <translation>送信待ち：%1</translation>
+    </message>
+    <message>
+        <source>Queued: %1 · Paused</source>
+        <translation>送信待ち：%1 · 一時停止中</translation>
+    </message>
+    <message>
+        <source>Remove from queue</source>
+        <translation>キューから削除</translation>
+    </message>
+    <message>
+        <source>Resume queue</source>
+        <translation>キューを再開</translation>
+    </message>
+</context>
+<context>
+    <name>MarkdownView</name>
+    <message>
+        <source>Copy code</source>
+        <translation>コードをコピー</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+</context>
+<context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>質問に移動</translation>
+    </message>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>このチャットでの質問を検索</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>End of chat</source>
+        <translation>チャットの末尾</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>キーボードショートカット</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>文字を拡大</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>次の会話</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>前の会話</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>文字サイズをリセット</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>半ページ下にスクロール</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>半ページ上にスクロール</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>操作またはキーを検索</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>文字を縮小</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>チャットの先頭</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>入力欄が空のとき</translation>
+    </message>
+</context>
+<context>
+    <name>SidePanel</name>
+    <message>
+        <source>Analysis progress</source>
+        <translation>解析の進捗</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>証拠</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>一致する項目はありません</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>既定に戻す</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>システムプロンプト</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPrompts</name>
+    <message>
+        <source>Enter instructions before replacing the inherited prompt.</source>
+        <translation>継承したプロンプトを置き換える前に指示を入力してください。</translation>
+    </message>
+    <message>
+        <source>Instructions for all chats with this file…</source>
+        <translation>このファイルのすべてのチャットへの指示…</translation>
+    </message>
+    <message>
+        <source>Instructions for this chat only…</source>
+        <translation>このチャットだけに適用する指示…</translation>
+    </message>
+    <message>
+        <source>Replace inherited instructions</source>
+        <translation>上位の指示を置き換える</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>このチャット</translation>
+    </message>
+    <message>
+        <source>This file</source>
+        <translation>このファイル</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MarkdownDocument</name>
+    <message>
+        <source>Image</source>
+        <translation>画像</translation>
     </message>
 </context>
 </TS>

@@ -2372,6 +2372,27 @@ the workbench.
   the host edge, move across the desktop, close/reopen, lend the view to
   focus mode, return and reset. Keep the same draft, process and stream.
   Leave the title grabbable between its grip and four quiet commands.
+- Keep New, History, More and Close in the heading. Use a horizontal
+  ellipsis for secondary actions. Group reading and export above settings,
+  then put detach/return and reset last. Show only one window direction;
+  returning to the workbench is not resetting placement. Leave the transfer
+  arrow in the composer next to its context. Test opening the menu twice:
+  no orphan submenus, stale state or changes to the draft.
+- Use the same titles, shortcut spellings and rendered Markdown as the
+  full chat. Keep history, queue and private settings in their own scope.
+  The command picker floats above the composer, which stays put. Hide an
+  obstructed welcome message, never half-cover it. Test an empty input,
+  selected draft, IME preedit, code block, RTL and a short, narrow panel.
+- Match a shortcut exactly in native and portable notation. A focused
+  chat can own Save for draft exchange, but the host must still own Save
+  outside the panel. Make empty-input reading keys discoverable without
+  taking caret keys away from a nonempty draft. Check that selected text
+  starts Find on the occurrence the reader was looking at.
+- In the workbench, show Restore draft beside the current selection only
+  while text is set aside. Change it to Swap drafts when typing again.
+  Keep the full caption when space permits. Slash completion consumes
+  its input, unlike a menu action; never stash a command as its own draft.
+  The plugin slot is in memory, not the standalone chat's durable slot.
 - Preserve the chat's opaque reading surface when it becomes a tool
   window. Don't turn on `WA_TranslucentBackground` as a mounted card
   changes roles: its styled fill can vanish and stay missing on return.

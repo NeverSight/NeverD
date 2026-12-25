@@ -8,10 +8,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "Config.h"
-#include "app/MarkdownDocument.h"
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
 #include "app/ProjectGit.h"
+#include "app/QuickMarkdownDocument.h"
 #include "app/SourceSyntax.h"
 #include "client/WorkspaceClient.h"
 #include "platform/HarnessAppearance.h"
@@ -194,8 +194,8 @@ private slots:
     qmlRegisterType<ProjectGit>("NeverD.Harness", 1, 0, "ProjectGit");
     qmlRegisterType<ProjectDocument>("NeverD.Harness", 1, 0, "ProjectDocument");
     qmlRegisterType<PathDirectory>("NeverD.Harness", 1, 0, "PathDirectory");
-    qmlRegisterType<MarkdownDocument>("NeverD.Harness", 1, 0,
-                                      "MarkdownDocument");
+    qmlRegisterType<QuickMarkdownDocument>("NeverD.Harness", 1, 0,
+                                           "MarkdownDocument");
   }
 
   // A conversation of several turns used to open at its first message, and
@@ -5269,6 +5269,13 @@ private:
         search->setProperty("text", "commands");
         QTRY_COMPARE(list->property("count").toInt(), 1);
         QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        // An empty composer also routes keys to prompt history and the
+        // transcript. Explain these in both main and side chat.
+        search->setProperty("text", "Ctrl + Up");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(find("shortcut:Ctrl+Up"));
+        search->setProperty("text", "PgDown");
+        QTRY_VERIFY(find("shortcut:PgDown"));
         // A literal slash is part of the binding, not an alternative.
         search->setProperty("text", "Ctrl+/");
         QTRY_VERIFY(find("shortcut:Ctrl+/"));

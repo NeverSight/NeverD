@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatReplay import Handler, Workspace, response_item
@@ -279,6 +280,163 @@ def workbench(cli, root):
     assert (home / "config.json").read_bytes() == config
 
 
+def local_preferences(cli, root):
+    # Metadata and preferences for this binding do not require a configured
+    # model, a worker attachment, or opening a standalone investigation.
+    home = root / "preferences"
+    home.mkdir()
+    note = root / "first.txt"
+    note.write_text("Local test", encoding="utf-8")
+    context = dict(input_path=str(note), project_path="", loaded=True, epoch="1",
+                   project_id="prompt-test")
+    blank = dict(text="", replace=False)
+    file_rule = dict(text="Write short paragraphs.", replace=False)
+    chat_rule = dict(text="Answer in Italian.", replace=True)
+    initial = dict(file=blank, chat=blank)
+    both = dict(file=file_rule, chat=chat_rule)
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["localPromptControls"] and ready["archiveControls"]
+        # An out-of-date Queue click must never turn into a new send or
+        # create a workbench. Even the original (empty) session key is exact.
+        assert ready["queueControls"]
+        for mode in ("queue", "steer", "invalid"):
+            invoke("followUp", "", mode, "Follow up", context)
+            assert not until("error")["running"]
+        invoke("changeQueue", "", "resume", "stale", "")
+        assert not until("error")["running"]
+        invoke("chatPrompts", "")
+        assert until("chat_prompts")["layers"] == initial
+        assert not (home / "workbench").exists()
+        invoke("setChatPrompts", "", initial, both)
+        assert until("chat_prompts")["layers"] == both
+        # Reject stale editors, unknown fields and empty replacement layers.
+        for before, after in [(initial, initial), (both, dict(both, **{"global": chat_rule})),
+                              (both, dict(file=blank, chat=dict(text="  ", replace=True)))]:
+            invoke("setChatPrompts", "", before, after)
+            assert not until("error")["fatal"]
+        invoke("newChat", "")
+        second = until("chats")["active"]
+        invoke("chatPrompts", second)
+        assert until("chat_prompts")["layers"] == dict(file=file_rule, chat=blank)
+        invoke("setChatPrompts", "", both, initial)
+        assert not until("error")["fatal"]
+        invoke("archiveChat", second, "")
+        result = until("chats")
+        assert result["active"] == second
+        assert [row["id"] for row in result["items"]] == [second]
+        invoke("deleteChat", second, "")
+        assert not until("error")["fatal"]
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["session"] == second and "layers" not in ready
+        invoke("listArchivedChats")
+        result = until("chats")
+        assert [row["id"] for row in result["items"]] == [""]
+        assert set(result["items"][0]) == {"id", "title", "number", "pinned"}
+        invoke("restoreChat", second, "")
+        assert until("chats")["active"] == second
+        invoke("archiveChat", second, second)
+        assert until("chats")["active"] == ""
+        invoke("chatPrompts", "")
+        assert until("chat_prompts")["layers"] == both
+        invoke("setChatPrompts", "", both, initial)
+        assert until("chat_prompts")["layers"] == initial
+        # Even the last visible chat can be archived without losing drafts
+        # from the other rows or reusing an archived ID.
+        invoke("archiveChat", "", "")
+        fresh = until("chats")["active"]
+        assert fresh and fresh != second
+        invoke("listArchivedChats")
+        assert {row["id"] for row in until("chats")["items"]} == {"", second}
+        invoke("setChatPrompts", fresh, initial, both)
+        assert until("chat_prompts")["layers"] == both
+        invoke("deleteChat", fresh, fresh)
+        replacement = until("chats")["active"]
+        invoke("chatPrompts", replacement)
+        assert until("chat_prompts")["layers"] == dict(file=file_rule, chat=blank)
+        path, = (home / "workbench-prompts").glob("*.json")
+        assert chat_rule["text"] not in path.read_text(encoding="utf-8")
+    twin = root / "twin.txt"
+    twin.write_bytes(note.read_bytes())
+    with conversation(cli, home, dict(context, input_path=str(twin))) as (invoke, until, _):
+        invoke("chatPrompts", "")
+        assert until("chat_prompts")["layers"] == initial
+        invoke("listArchivedChats")
+        assert not until("chats")["items"]
+    assert not (home / "config.json").exists()
+
+
+def workbench_copies(cli, root):
+    home = root / "copies"
+    home.mkdir()
+    note = root / "copy.txt"
+    note.write_text("A note", encoding="utf-8")
+    context = dict(input_path=str(note), project_path="", loaded=True, epoch="1",
+                   project_id="copy-test")
+    with conversation(cli, home, context) as (invoke, until, _):
+        invoke("renameChat", "", "Original")
+        until("chats")
+    # A local saved transcript, no live analysis or provider. Hidden fields
+    # are deliberately distinguishable from the public question and reply.
+    path, = (home / "workbench").glob("*/.nd-harness/router/conversation.json")
+    transcript = json.loads(path.read_text(encoding="utf-8"))
+    def row(role, text, status):
+        return dict(role=role, text=text, status=status, id=str(uuid4()), objectId="",
+                    createdAt="2026-01-01T12:00:00.000Z")
+    messages = [row("user", "First question", "saved"),
+                row("assistant", "First reply", "succeeded"),
+                row("user", "Second question", "saved"),
+                row("assistant", "Second reply", "succeeded")]
+    messages[0]["context"] = [dict(kind="selection", title="Note", text="Not inherited")]
+    messages[1]["runId"] = str(uuid4())
+    transcript["messages"] = messages
+    path.write_text(json.dumps(transcript), encoding="utf-8")
+    totals = dict(requests=3, titles=1, unknown=1, failed=0, cutoffs=0,
+                  input=128, output=16)
+    path.with_name("session-usage.json").write_text(
+        json.dumps(dict(version=1, **totals, private="Not a counter")), encoding="utf-8")
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["threadControls"]
+        visible = until("messages")["entries"]
+        assert ready.get("usageControls")
+        invoke("chatUsage", "")
+        assert until("response")["result"] == {"session": "", "totals": totals}
+        invoke("chatUsage", "different")
+        assert not until("error")["fatal"]
+        assert until("response")["result"] is False
+        assert all("id" not in row and "context" not in row for row in visible)
+        for session, key in [("", messages[1]["id"]), ("", visible[0]["editKey"]),
+                             ("wrong", visible[1]["editKey"])]:
+            invoke("forkChat", session, key)
+            assert not until("error")["fatal"]
+        invoke("forkChat", "", visible[1]["editKey"])
+        copy = until("chats")["active"]
+        assert copy
+        invoke("rewindChat", copy, visible[2]["editKey"])
+        assert not until("error")["fatal"]
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["session"] == copy
+        first = until("messages")["entries"]
+        assert [m["text"] for m in first] == ["First question", "First reply"]
+        assert all(not m.get("runId") for m in first)
+        invoke("chatUsage", copy)
+        assert until("response")["result"] == {"session": copy, "totals": {}}
+        invoke("switchChat", copy, "")
+        until("chats")
+    with conversation(cli, home, context) as (invoke, until, ready):
+        original = until("messages")["entries"]
+        assert [m["text"] for m in original] == [m["text"] for m in messages]
+        invoke("rewindChat", "", original[2]["editKey"])
+        rewind = until("chats")["active"]
+        assert rewind and rewind != copy
+    for created in (copy, rewind):
+        target = path.parent.parent / "sessions" / created / "router"
+        for name in ("conversation", "context"):
+            saved = (target / (name + ".json")).read_text(encoding="utf-8")
+            assert "Not inherited" not in saved and messages[1]["runId"] not in saved
+            assert "First reply" in saved and "Second reply" not in saved
+    assert not (home / "config.json").exists()
+
+
 if __name__ == "__main__":
     cli = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as server:
@@ -290,6 +448,8 @@ if __name__ == "__main__":
         try:
             standalone(cli, Path(tmp), server)
             workbench(cli, Path(tmp))
+            local_preferences(cli, Path(tmp))
+            workbench_copies(cli, Path(tmp))
         finally:
             server.shutdown()
             thread.join()

@@ -1038,7 +1038,12 @@ bool HarnessController::changeSession(const SessionKey &session,
                                       SessionAction action) {
   const auto *project = findProject(session.ProjectId);
   auto index = SessionIndexes.value(session.ProjectId);
-  if (!project || !WorkbenchAttachment.isEmpty() ||
+  // A bound chat can archive/restore a row of its own index only. Deletion
+  // uses the stricter workbench path with the exact confirmed set of IDs.
+  const bool attached = WorkbenchClient || !WorkbenchAttachment.isEmpty();
+  if (!project ||
+      (attached && (!WorkbenchClient || session.ProjectId != ActiveId ||
+                    action == SessionAction::Delete)) ||
       !index.Ids.contains(session.Id))
     return false;
   if (sessionBusy(session)) {
@@ -1140,12 +1145,20 @@ bool HarnessController::createSessionWithHistory(const QString &projectId,
                                                  const QJsonObject &context,
                                                  QString *detachedId) {
   const auto *project = findProject(projectId);
-  // The plugin may start an empty sibling, never seed a branch or
-  // create a session in another project.
+  // Never accept an externally supplied branch, detached thread or
+  // cross-project session from the workbench.
   if (!project ||
       (WorkbenchClient && (projectId != ActiveId || !seed.isEmpty() ||
                            !context.isEmpty() || detachedId)))
     return false;
+  return commitNewSession(*project, seed, context, detachedId);
+}
+
+bool HarnessController::commitNewSession(const Project &project,
+                                         const QJsonObject &seed,
+                                         const QJsonObject &context,
+                                         QString *detachedId) {
+  const auto &projectId = project.Id;
   auto index = SessionIndexes.value(projectId);
   const SessionKey session{projectId,
                            QUuid::createUuid().toString(QUuid::WithoutBraces)};
@@ -1154,7 +1167,7 @@ bool HarnessController::createSessionWithHistory(const QString &projectId,
     index.Active = session.Id;
   QString error;
   QJsonObject empty;
-  if (!ProjectStore::readConversation(*project, empty, error, session.Id)) {
+  if (!ProjectStore::readConversation(project, empty, error, session.Id)) {
     emit operationError(error);
     return false;
   }
@@ -1164,10 +1177,10 @@ bool HarnessController::createSessionWithHistory(const QString &projectId,
     for (auto it = seed.begin(); it != seed.end(); ++it)
       empty.insert(it.key(), it.value());
     if (!ProjectStore::writeJson(
-            QDir(ProjectStore::sessionDirectory(*project, session.Id))
+            QDir(ProjectStore::sessionDirectory(project, session.Id))
                 .filePath("router/context.json"),
             context, error) ||
-        !ProjectStore::saveConversation(*project, empty, error, session.Id)) {
+        !ProjectStore::saveConversation(project, empty, error, session.Id)) {
       emit operationError(error);
       return false;
     }
@@ -1177,14 +1190,14 @@ bool HarnessController::createSessionWithHistory(const QString &projectId,
   if (detachedId) {
     // A tool may finish in an inactive chat. Publish its sibling without
     // switching the user's project, clearing a draft or starting a turn.
-    if (index.save(*project, error)) {
+    if (index.save(project, error)) {
       *detachedId = session.Id;
       SessionIndexes[projectId] = std::move(index);
       emit workspaceChanged();
       return true;
     }
     emit operationError(error);
-  } else if (activateSession(*project, index))
+  } else if (activateSession(project, index))
     return true;
   Goals.remove(session);
   Conversations.remove(session);

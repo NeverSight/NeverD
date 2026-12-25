@@ -49,8 +49,15 @@ public:
   bool openWorkbenchChats(const WorkbenchConversation &conversation,
                           QString &error);
   QJsonObject workbenchChats(const WorkbenchConversation *preview,
-                             QString &error) const;
+                             bool archived, QString &error) const;
+  QJsonObject workbenchUsage(const WorkbenchConversation *preview,
+                             const QString &id, QString &error) const;
+  QJsonObject workbenchPromptSettings(const WorkbenchConversation *preview,
+                                      const QString &id, QString &error) const;
+  bool updateWorkbenchPromptSettings(const QJsonObject &before,
+                                     const QJsonObject &layers, QString &error);
   bool activateWorkbenchChat(QString &error);
+  bool copyWorkbenchChat(qsizetype row, bool rewind);
   bool deleteWorkbenchChats(const QStringList &ids, bool clear);
   bool initializeWorkbench(const WorkbenchConversation &conversation,
                            const QString &attachment, QString &error);
@@ -62,6 +69,8 @@ public:
                             QString &error);
   bool reloadWorkbenchModel(QString &error);
   bool setWorkbenchEffort(const QString &level, QString &error);
+  bool submitWorkbenchInput(const QString &text, const QString &selection,
+                            const QString &title, const QString &mode);
   bool flush(QString &error);
   ShutdownStatus prepareShutdown();
   bool prepareClose();
@@ -349,6 +358,8 @@ private:
     return Conversations.value(activeSession());
   }
   bool loadSession(const Project &project, const QString &id, QString &error);
+  bool commitNewSession(const Project &project, const QJsonObject &seed,
+                        const QJsonObject &context, QString *detachedId);
   bool createSessionWithHistory(const QString &projectId,
                                 const QJsonObject &seed,
                                 const QJsonObject &context,
@@ -451,6 +462,7 @@ private:
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {});
   bool commitConversation(const SessionKey &session, const QJsonObject &value);
+  bool submitCapturedInput(const ConversationInput &input, const QString &mode);
   bool dispatchQueuedInput(const SessionKey &session);
   bool setQueuePaused(const SessionKey &session, bool paused);
   bool appendContext(const QJsonObject &reference, bool side);
@@ -463,6 +475,11 @@ private:
   QString WorkbenchAttachment;
   std::optional<QString> WorkbenchEffort;
   bool WorkbenchClient = false;
+  QJsonObject WorkbenchPrompts;
+  bool readWorkbenchPrompts(const Project &project, QJsonObject &entry,
+                            QString &error) const;
+  bool writeWorkbenchPrompts(const Project &project, QJsonObject entry,
+                             QString &error);
   // A listed folder that did not open: its name as far as it is known,
   // and the reason.
   struct UnavailableProject {

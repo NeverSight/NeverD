@@ -12,6 +12,7 @@
 #include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
 #include "runtime/ExecutionTrace.h"
+#include "runtime/SessionUsage.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -130,6 +131,32 @@ bool HarnessController::reloadWorkbenchModel(QString &error) {
   return true;
 }
 
+bool HarnessController::submitWorkbenchInput(const QString &text,
+                                             const QString &selection,
+                                             const QString &title,
+                                             const QString &mode) {
+  const auto *project = findProject(ActiveId);
+  if (!WorkbenchClient || !project || project->Objects.isEmpty() ||
+      text.trimmed().isEmpty())
+    return false;
+  // Workbench drafts live in the editor. Capture this selection with this
+  // turn, not via a second autosave that could leak it into a later draft.
+  QJsonArray context;
+  if (!selection.isEmpty()) {
+    const QJsonObject item{
+        {"kind", "selection"}, {"title", title}, {"text", selection}};
+    QString error;
+    if (!EvidenceStore::validateReference(item, error)) {
+      emit operationError(error);
+      return false;
+    }
+    context.append(item);
+  }
+  return submitCapturedInput(
+      ConversationInput::capture(text, project->Objects.front().Id, context),
+      mode);
+}
+
 bool HarnessController::initializeWorkbench(
     const WorkbenchConversation &conversation, const QString &attachment,
     QString &error) {
@@ -190,6 +217,8 @@ bool HarnessController::openWorkbenchChats(
                                            conversation.Input, error)) {
     return false;
   }
+  if (!readWorkbenchPrompts(*bound, WorkbenchPrompts, error))
+    return false;
   // A read-only preview doesn't hold the editor lock. Don't redirect a
   // pending action if another client switched conversations in the meantime.
   if (SessionIndexes.value(bound->Id).Active != conversation.Index.Active ||
@@ -248,18 +277,37 @@ bool HarnessController::deleteWorkbenchChats(const QStringList &ids,
 }
 
 QJsonObject
+HarnessController::workbenchUsage(const WorkbenchConversation *preview,
+                                  const QString &id, QString &error) const {
+  // Read only the saved numeric counters. Opening a historical chat must
+  // not start a runtime or expose checkpoint text from contextUsage().
+  if (ActiveId.isEmpty() && preview && id == preview->Index.Active) {
+    if (!preview->Snapshot)
+      return {};
+    return SessionUsage::saved(
+        ProjectStore::sessionDirectory(*preview->Snapshot, id));
+  }
+  if (WorkbenchClient && !ActiveId.isEmpty() && id == activeSession().Id)
+    if (const auto *project = findProject(ActiveId))
+      return SessionUsage::saved(ProjectStore::sessionDirectory(*project, id));
+  error = tr("This conversation is no longer available.");
+  return {};
+}
+
+QJsonObject
 HarnessController::workbenchChats(const WorkbenchConversation *preview,
-                                  QString &error) const {
+                                  bool archived, QString &error) const {
   // Keep history read-only until an explicit write. The client gets names
   // and opaque session keys in this one binding, never project paths,
-  // context, object lists, archived/side chats or other transcripts.
+  // context, object lists, side chats or other transcripts. An archive
+  // request is explicit and never mixed into a clear-history confirmation.
   const bool snapshot = ActiveId.isEmpty();
   const auto index = snapshot ? preview->Index : SessionIndexes.value(ActiveId);
   QJsonArray pinned, items;
   int number = 0;
   for (const auto &id : index.Ids) {
     ++number;
-    if (index.Archived.contains(id))
+    if (index.Archived.contains(id) != archived)
       continue;
     QJsonObject conversation;
     if (!snapshot)

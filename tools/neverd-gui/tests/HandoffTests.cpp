@@ -10,7 +10,7 @@
 #include "ListingView.h"
 #include "MainWindow.h"
 #include "PluginServices.h"
-#include "app/MarkdownDocument.h"
+#include "app/QuickMarkdownDocument.h"
 #include "client/WorkspaceClient.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -81,8 +81,8 @@ private slots:
     configureDocking();
     qmlRegisterSingletonType(QUrl::fromLocalFile(TEST_QML "Theme.qml"),
                              "NeverD.Harness", 1, 0, "Theme");
-    qmlRegisterType<neverd::harness::MarkdownDocument>("NeverD.Harness", 1, 0,
-                                                       "MarkdownDocument");
+    qmlRegisterType<neverd::harness::QuickMarkdownDocument>(
+        "NeverD.Harness", 1, 0, "MarkdownDocument");
     input = root.filePath("sample.dll");
     const auto fixture = qEnvironmentVariable("NEVERD_HARNESS_FIXTURE");
     if (!fixture.isEmpty())

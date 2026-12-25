@@ -727,12 +727,20 @@ bool HarnessController::submitRequest(const QString &objectId,
   if (!project || draft().trimmed().isEmpty() ||
       (!objectId.isEmpty() && !findObject(*project, objectId)))
     return false;
+  return submitCapturedInput(
+      ConversationInput::capture(draft(), objectId,
+                                 activeConversation()["context"].toArray(),
+                                 verbatim),
+      mode);
+}
+
+bool HarnessController::submitCapturedInput(const ConversationInput &input,
+                                            const QString &mode) {
   if (mode != "queue" && mode != "steer") {
     emit operationError(tr("Unknown message send mode."));
     return false;
   }
-  const auto input = ConversationInput::capture(
-      draft(), objectId, activeConversation()["context"].toArray(), verbatim);
+  const auto &objectId = input.ObjectId;
   auto value = activeConversation();
   value["draft"] = "";
   value["context"] = QJsonArray{};

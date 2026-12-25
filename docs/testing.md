@@ -7698,6 +7698,20 @@ missing, truncated or modified source artifacts.
 <!-- i18n-section: desktop-gui-workflow -->
 ## Desktop GUI checks on Windows, Linux and macOS
 
+For the compact workbench chat, build `neverd-gui-native-ui-tests`,
+`NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
+`NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.
+Run CTest with
+`-R '^(NeverDGuiNativeUi|NeverDHarness\.(SessionModels|Handoff|Markdown|Interactions|Appearance))$'`.
+Use a disposable home and the local fixtures. The native UI test includes
+the attached-worker row when `NEVERD_HARNESS_ND_WORKER` and
+`NEVERD_HARNESS_FIXTURE` name the built worker and the compiled message
+codec fixture. Set `NEVERD_HARNESS_UI_CAPTURES` to an empty directory to
+inspect the panel and menus, including the separate window. Repeat with
+`QT_SCALE_FACTOR=2` in a different directory. Exercise the ⋯ menu from
+both window modes and check that a rejected submission doesn't finish
+the next turn. Do not use a real model or the user's chat data.
+
 Run `gh workflow run gui.yml --ref BRANCH` with the branch under review.
 Use the defaults for the full desktop suite with the fixture SDK.
 It exercises native pointer gestures before offscreen CTest: a system

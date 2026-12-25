@@ -76,16 +76,6 @@ MarkdownDocument::MarkdownDocument(QObject *parent) : QObject(parent) {
   Document.setDocumentMargin(0);
   Document.setIndentWidth(24);
 }
-void MarkdownDocument::setDocument(QQuickTextDocument *document) {
-  if (Target == document)
-    return;
-  Target = document;
-  if (Target) {
-    Document.setDefaultFont(Target->textDocument()->defaultFont());
-    Target->setTextDocument(&Document);
-  }
-  emit documentChanged();
-}
 QString MarkdownDocument::fileLanguage(const QString &name,
                                        const QString &source) const {
   return syntax::detect(name, source);
@@ -139,7 +129,8 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
           ? QString("JetBrains Mono NL")
           : QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
   const auto codeStyle = [&](QTextCharFormat &character) {
-    character.setFontFamilies({mono});
+    character.setFontFamilies(CodeFamilies.isEmpty() ? QStringList{mono}
+                                                     : CodeFamilies);
     character.setFontFixedPitch(true);
     if (codePointSize > 0)
       character.setFontPointSize(codePointSize);

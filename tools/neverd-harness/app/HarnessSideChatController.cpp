@@ -252,6 +252,42 @@ QJsonArray HarnessController::completedHistory(bool side) const {
   return kept;
 }
 
+bool HarnessController::copyWorkbenchChat(qsizetype row, bool rewind) {
+  const auto *project = findProject(ActiveId);
+  if (!WorkbenchClient || !project || sessionBusy(activeSession(), true))
+    return false;
+  const auto source = activeConversation()["messages"].toArray();
+  const auto selected = source.at(row).toObject();
+  const auto id = selected["id"].toString();
+  if (id.isEmpty() ||
+      (rewind && (selected["role"] != "user" || selected["status"] != "saved")))
+    return false;
+
+  // Workbench copies can only start from a displayed row in the bound
+  // conversation. Never accept a client-supplied seed or router checkpoint.
+  // For rewind the editor restores the selected question as an unsent draft.
+  QJsonArray kept;
+  if (rewind) {
+    QJsonArray earlier;
+    for (qsizetype i = 0; i < row; ++i)
+      earlier.append(source.at(i));
+    threadPrefix(ActiveId, activeSession().Id, earlier, {}, kept);
+  } else if (threadPrefix(ActiveId, activeSession().Id, source, id, kept)
+                 .isEmpty()) {
+    return false;
+  }
+  const auto label =
+      rewind ? tr("Rewind · %1")
+                   .arg(conversationTitle({{"messages", QJsonArray{selected}}}))
+             : tr("Fork · %1").arg(conversationTitle({{"messages", kept}}));
+  const QJsonObject seed{
+      {"messages", kept},
+      {"customTitle", label},
+      {"branchOrigin", branchOrigin(false, rewind ? "rewind" : "thread", id)}};
+  return commitNewSession(*project, seed,
+                          HarnessLoop::publicHistory(Profile, kept), nullptr);
+}
+
 QVariantMap HarnessController::previewThread(const QString &id, bool side) {
   const auto *chat = side ? sideChat() : nullptr;
   if (!WorkbenchAttachment.isEmpty() || !findProject(ActiveId) ||

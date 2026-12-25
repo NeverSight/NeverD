@@ -13,6 +13,7 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Svg Netw
 qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_document_sources
+  "${CMAKE_CURRENT_SOURCE_DIR}/app/QuickMarkdownDocument.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/app/MarkdownDocument.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/app/SourceSyntax.cpp")
 set(harness_editor_sources app/PathDirectory.cpp app/ProjectDocument.cpp app/ProjectGit.cpp)

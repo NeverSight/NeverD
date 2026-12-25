@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "Config.h"
+#include "app/ConversationTitle.h"
 #include "app/HarnessController.h"
 #include "app/HarnessWorkbenchController.h"
 #include "client/HarnessProcess.h"
@@ -1525,6 +1526,27 @@ private slots:
       QCOMPARE(messages().last().toMap()["text"].toString(), "Four");
     }
     QVERIFY(workspace.prepareClose());
+  }
+
+  void fallbackTitlesShowWhenTheQuestionContinues() {
+    const auto title = [](const QString &question) {
+      const QJsonObject message{{"role", "user"}, {"text", question}};
+      return conversationTitle({{"messages", QJsonArray{message}}});
+    };
+    QCOMPARE(title("Inspect the current instruction"),
+             QStringLiteral("Inspect the current…"));
+    const auto exact = QString(kChatTitleCharacters, 'x');
+    QCOMPARE(title(exact), exact);
+    const auto stem = exact.left(kChatTitleCharacters - 2);
+    QCOMPARE(title(stem + QStringLiteral("e\u0301a")),
+             stem + QStringLiteral("…"));
+    QCOMPARE(title(stem + QStringLiteral("🌦️a")), stem + QStringLiteral("…"));
+    QCOMPARE(title(QString(kChatTitleCharacters + 1, QChar(0x4e00))),
+             QString(kChatTitleCharacters - 1, QChar(0x4e00)) +
+                 QStringLiteral("…"));
+    QCOMPARE(
+        conversationTitle({{"customTitle", "Inspect the current instruction"}}),
+        QStringLiteral("Inspect the current instruction"));
   }
 
   void firstQuestionTitlesStayWithTheirConversation() {

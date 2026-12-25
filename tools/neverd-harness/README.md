@@ -1191,34 +1191,68 @@ the shortcut, and closing returns the keyboard to the view that had it.
 
 Drag the conversation by its title, as VS Code moves its quick input, and
 resize it from any edge. Pull the title past a workbench edge or choose
-**Open chat in a separate window** to move it anywhere on the desktop. This
-moves the same chat, including a running response and unsent text. **Return
-chat to the workbench** restores its in-workbench placement. Each mode keeps
-its own position; double-click the title to reset both and put the chat back
-beside the button. Drag the button to move it; let go at the side
+**⋯ → Open chat in a separate window** to move it anywhere on the desktop.
+**⋯ → Return chat to the workbench** brings it back. Both keep the same
+conversation, running response and unsent text. Each mode remembers its
+position. Double-click the title or choose **⋯ → Reset chat position** to
+reset both and put the chat back beside the button. The arrow **inside
+the composer** is a different action: preview a selection for a linked
+investigation. Moving the chat never transfers a selection.
+
+Drag the button to move it; let go at the side
 and it docks there as its mark alone. Its context menu docks, undocks, resets
 the position or hides the button. **Plugins → NeverD Harness → Show Ask Harness
 button** brings a hidden button back, and the shortcut keeps working while it
 is hidden. A new conversation offers first questions about the current
 function. Use **Stop** to cancel an answer.
 
-With the chat focused, **+** or **Ctrl+N** (**⌘N**) starts another conversation
-for the open analysis. **Chat history** switches between these conversations
-and lets you pin or rename the current one. These are not the standalone
-project list. The open panel remembers unsent drafts and the selection
-toggle separately until it closes. Right-click a history item to **Delete
-chat…** without first switching to it. **Clear chat history…** removes all
-chats in this file's workbench history, including pinned ones and drafts.
-Both actions ask for confirmation. Removing the last chat leaves a fresh
-one. These controls are unavailable during a response.
+With the chat focused, **+** or **Ctrl+N** (**⌘N**) starts a conversation
+for the open analysis. **Chat history** lets you switch, pin and rename;
+**Ctrl+K** searches those titles, not the standalone project list.
+**Control+Tab** and **Control+Shift+Tab** step forward and back in menu
+order (physical Control even on macOS). Drafts and their selection toggles
+stay with their chat while the plugin is open.
+Use **Ctrl+S** (**⌘S**) to set text aside. The **Restore draft** control
+appears next to the context; start a different draft and it becomes
+**Swap drafts**. Neither action sends a message. The temporary slot is
+local to this chat and lasts only while the plugin is open.
 
-Use **Ctrl+F** (**⌘F**) to find text in the displayed messages. **Enter** and
-**Shift+Enter** wrap through the matches; **Esc** closes the search first.
-Copy a message, quote an answer or reuse a question in the composer. **Edit
-message** replaces a saved message in the conversation without sending a
-request, replaying tools or rewriting subsequent replies. **Save** and
-**Cancel edit** both restore the draft that was there before editing.
-**Copy chat as Markdown** copies message text, not the execution log.
+Right-click a history item to archive or delete it without switching to it.
+**Archived chats** lets you restore a chat. **Clear chat history…** removes
+the visible chats for this file, including pinned chats and drafts, not
+the archive. Delete and clear ask for confirmation. Removing the last
+visible chat leaves a fresh one. Finish the response and empty the queue
+before managing history.
+
+Choose **⋯ → Keyboard shortcuts** or press **Ctrl+/** to search actions
+and keys. Use **Ctrl+Shift+P** for commands without replacing the draft,
+or start the input with a slash. Use Command for these Ctrl shortcuts
+on macOS unless noted otherwise.
+
+| In the workbench conversation | Action |
+| --- | --- |
+| Ctrl+S | Stash, restore or swap the draft in this chat, in memory only |
+| Ctrl+R / Ctrl+Shift+O | Reuse a question / jump to it without changing the draft |
+| Ctrl+Shift+J | Browse the reply outline |
+| Ctrl+Shift+C | Copy the latest reply as Markdown |
+| Ctrl+F, then Enter / Shift+Enter | Find in rendered messages, then move forward / back |
+| Ctrl++ / Ctrl+- / Ctrl+0 | Adjust or reset reading size |
+| Up / Ctrl+Up in empty input | Browse prompts / recall the last question |
+| Home, End, PgUp, PgDown in empty input | Start, end or half-page scroll |
+
+**Search options** filters by speaker or case. **Esc** closes search first.
+Copy an individual code block with its header button. **⋯ → Export chat…**
+offers Markdown for the clipboard or a file; it excludes the execution log.
+Use **⋯ → Navigate chat** to revisit questions, the reply outline,
+execution entries and evidence. Evidence still needs a matching workbench
+session before navigation.
+
+**Edit message** changes the saved text in place without making a request,
+replaying tools or rewriting later replies. Saving or cancelling restores
+the draft. To keep the original, choose **⋯ → New chat from…** or use the
+message context menu. Start after a reply or return to a question as an
+unsent draft. Only the public messages up to that point are copied, not
+attachments, execution state or permissions.
 
 Open an analysis object and send a question with **Enter**. **Shift+Enter**
 inserts a new line. **Attach current selection** adds
@@ -1229,9 +1263,21 @@ model for this file or **Set model for this chat…** to enter an ID. Use
 **Effort** to set reasoning independently. Both choices persist across
 restarts. **Follow global** clears just that choice; **Auto** asks Harness to
 decide the effort. **Global model settings…** opens the standalone connection
-form. The plugin does not store a second key. Hover over the
-small ring after an answer to see context usage against the compaction
-threshold. It is absent until there is a measurement or estimate.
+form. The plugin does not store a second key.
+
+**⋯ → System prompt** edits this file or just this chat. Instructions
+normally follow the global settings, then the file settings. Override or
+reset only the selected layer and save. The plugin cannot edit global
+instructions or browse another project's prompts. These preferences are
+private to the Harness home, not files beside the open input.
+
+While a reply is running, press **Ctrl+Enter** to queue another question
+or **Alt+Enter** to add guidance to the current task. Plain Enter does
+neither. The queue shows its count and pause state; open it to reorder,
+edit or remove a pending question. Finish editing and resume explicitly.
+The context ring appears when a measurement or estimate is available.
+Click it or choose **⋯ → Chat usage** to see the current chat's saved
+request and token totals without starting a request.
 
 Opening the panel starts `neverd-harness serve --stdio` to read saved
 messages. A new chat can display a model name and available levels without a
@@ -2227,7 +2273,8 @@ The text is sent to the selected model. Do not put passwords or keys in it.
 
 Expand a project to see **Analysis objects** and **Conversations**. Fold either
 group independently. Click **+** beside **Conversations** to start with an empty
-history. The first question supplies a temporary title. Pinned conversations
+history. The first question supplies a temporary title. An ellipsis marks a
+shortened question; it doesn't change the question itself. Pinned conversations
 come first within each project, then other conversations. Each group is
 newest first. Click a title or its icon to resume that discussion.
 The project remembers

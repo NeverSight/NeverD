@@ -6,6 +6,11 @@
 //===----------------------------------------------------------------------===//
 #include "ConversationTitle.h"
 #include "HarnessController.h"
+#include "HarnessWorkbenchController.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <algorithm>
 
 namespace neverd::harness {
 namespace {
@@ -49,7 +54,92 @@ void setProject(QJsonObject &projects, const Project &project,
     projects.insert(project.Directory, entry);
   }
 }
+// The directory name is WorkbenchConversation's own file identity. Store
+// preferences in the private data directory, outside both the input's
+// directory and the project. No lookup consults the standalone registry.
+QString promptPath(const QString &home, const Project &project) {
+  return QDir(home).filePath("workbench-prompts/" +
+                             QFileInfo(project.Directory).fileName() + ".json");
+}
+
+QJsonObject localLayers(const QJsonObject &entry, const QString &session) {
+  return {{"file", layer(readLayer(entry["project"]))},
+          {"chat", layer(readLayer(entry["sessions"].toObject()[session]))}};
+}
 } // namespace
+
+bool HarnessController::readWorkbenchPrompts(const Project &project,
+                                             QJsonObject &entry,
+                                             QString &error) const {
+  if (!ProjectStore::readJson(promptPath(DataDirectory, project), entry, error,
+                              true))
+    return false;
+  if (entry["projectId"] != project.Id) {
+    entry = {};
+    return true;
+  }
+  if ((!entry.contains("project") || validLayer(entry["project"])) &&
+      (!entry.contains("sessions") || entry["sessions"].isObject())) {
+    const auto sessions = entry.value("sessions").toObject();
+    if (std::all_of(sessions.constBegin(), sessions.constEnd(), validLayer))
+      return true;
+  }
+  error = tr("Invalid system prompt. Enter text to replace the prompt or "
+             "restore defaults.");
+  return false;
+}
+
+bool HarnessController::writeWorkbenchPrompts(const Project &project,
+                                              QJsonObject entry,
+                                              QString &error) {
+  entry["projectId"] = project.Id;
+  if (!ProjectStore::writeJson(promptPath(DataDirectory, project), entry,
+                               error))
+    return false;
+  WorkbenchPrompts = std::move(entry);
+  return true;
+}
+
+QJsonObject
+HarnessController::workbenchPromptSettings(const WorkbenchConversation *preview,
+                                           const QString &id,
+                                           QString &error) const {
+  if (ActiveId.isEmpty() && preview && id == preview->Index.Active) {
+    QJsonObject entry;
+    if (preview->Snapshot &&
+        !readWorkbenchPrompts(*preview->Snapshot, entry, error))
+      return {};
+    return localLayers(entry, id);
+  }
+  if (WorkbenchClient && !ActiveId.isEmpty() && id == activeSession().Id)
+    return localLayers(WorkbenchPrompts, id);
+  error = tr("This conversation is no longer available.");
+  return {};
+}
+
+bool HarnessController::updateWorkbenchPromptSettings(const QJsonObject &before,
+                                                      const QJsonObject &layers,
+                                                      QString &error) {
+  const auto *project = findProject(ActiveId);
+  if (!WorkbenchClient || !project ||
+      localLayers(WorkbenchPrompts, activeSession().Id) != before) {
+    error = tr(
+        "The project or conversation changed. Reopen settings and try again.");
+    return false;
+  }
+  if (layers.size() != 2 || !validLayer(layers["file"]) ||
+      !validLayer(layers["chat"])) {
+    error = tr("Invalid system prompt. Enter text to replace the prompt or "
+               "restore defaults.");
+    return false;
+  }
+  auto entry = WorkbenchPrompts;
+  setLayer(entry, "project", readLayer(layers["file"]));
+  auto sessions = entry["sessions"].toObject();
+  setLayer(sessions, activeSession().Id, readLayer(layers["chat"]));
+  entry["sessions"] = sessions;
+  return writeWorkbenchPrompts(*project, entry, error);
+}
 
 bool HarnessController::loadPromptSettings(const QJsonObject &config) {
   const auto text = config["additionalInstructions"];
@@ -78,6 +168,8 @@ bool HarnessController::loadPromptSettings(const QJsonObject &config) {
 // Private preferences never come from a project's files. Match both the
 // directory and ID so neither a copy nor a new project at an old path inherits.
 QJsonObject HarnessController::projectPrompts(const Project &project) const {
+  if (WorkbenchClient)
+    return WorkbenchPrompts;
   const auto entry = ProjectPrompts[project.Directory].toObject();
   return entry["projectId"].toString() == project.Id ? entry : QJsonObject{};
 }
@@ -215,8 +307,15 @@ void HarnessController::forgetSessionPrompt(const Project &project,
   if (!sessions.contains(id))
     return;
   sessions.remove(id);
-  setProject(ProjectPrompts, project, entry, sessions);
   QString error;
+  if (WorkbenchClient) {
+    auto updated = entry;
+    updated["sessions"] = sessions;
+    if (!writeWorkbenchPrompts(project, updated, error))
+      emit operationError(error);
+    return;
+  }
+  setProject(ProjectPrompts, project, entry, sessions);
   if (!saveSettings(error))
     emit operationError(error);
 }

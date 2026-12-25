@@ -274,7 +274,17 @@ public:
   }
 
   QColor themeColor(const QString &role) const override {
-    return Theme::instance().chrome(role);
+    const auto &theme = Theme::instance();
+    if (const auto chrome = theme.chrome(role); chrome.isValid())
+      return chrome;
+    // A plugin rendering code should not have to guess the active theme
+    // column from the editor background or bundle another color table.
+    static const QHash<QString, ColorRole> roles = {
+#define NEVERD_THEME_COLOR(Name, ...) {QStringLiteral(#Name), ColorRole::Name},
+#include "ThemeColors.def"
+    };
+    const auto it = roles.constFind(role);
+    return it == roles.cend() ? QColor{} : theme.color(it.value());
   }
   QString language() const override { return currentLanguage(); }
   QFont codeFont() const override { return Theme::instance().codeFont(); }

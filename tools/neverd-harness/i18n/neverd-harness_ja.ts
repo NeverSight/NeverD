@@ -4405,6 +4405,10 @@ Notes, scripts and reports appear here.</source>
         <source>Captured workbench context</source>
         <translation>取得したワークベンチのコンテキスト</translation>
     </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>キューが変更されました。送信待ちのメッセージを確認してから再試行してください。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkspace</name>
@@ -6256,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>行の編集</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>チャットの末尾</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>半ページ下にスクロール</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>半ページ上にスクロール</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>チャットの先頭</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>入力欄が空のとき</translation>
     </message>
 </context>
 <context>

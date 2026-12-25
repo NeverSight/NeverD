@@ -5,7 +5,7 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.129"
+  version: "1.130"
   qt-version: "6.x"
   category: conceptual
   changelog: "Edit a Harness prompt from its heading or sidebar menu without navigating away from the current chat."
@@ -27,6 +27,10 @@ Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Can you tell a jump from a list without color? Narrow the list until the
 addresses shorten. Check two rows with the same prefix. Compare Simplified
 Chinese on Traditional and Simplified Chinese desktops at the same scale.
+In the workbench chat, use **⋯** to detach, return, find, change text size
+and reopen the menu. Compare a long conversation and an empty card. Does
+the same draft survive? Try the chat's shortcut with focus inside, then
+outside. Check [the compact chat rules](references/neverd-desktop.md#plugin-views-and-the-agent).
 In Harness, open side chat and resize until it floats. Fold the projects
 pane. Can you send from the main conversation when both columns now fit?
 Check **Reset desktop** with an open pane and with its closed placeholder.

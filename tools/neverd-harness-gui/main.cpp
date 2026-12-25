@@ -11,10 +11,10 @@
 
 #include "Config.h"
 #include "DesktopFonts.h"
-#include "app/MarkdownDocument.h"
 #include "app/PathDirectory.h"
 #include "app/ProjectDocument.h"
 #include "app/ProjectGit.h"
+#include "app/QuickMarkdownDocument.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppPaths.h"
 #include "platform/HarnessAppearance.h"
@@ -227,8 +227,8 @@ int main(int argc, char **argv) {
                                                     "ProjectDocument");
   qmlRegisterType<neverd::harness::PathDirectory>("NeverD.Harness", 1, 0,
                                                   "PathDirectory");
-  qmlRegisterType<neverd::harness::MarkdownDocument>("NeverD.Harness", 1, 0,
-                                                     "MarkdownDocument");
+  qmlRegisterType<neverd::harness::QuickMarkdownDocument>(
+      "NeverD.Harness", 1, 0, "MarkdownDocument");
   // Declared before the engine, which asks it for a manager while it lives.
   neverd::harness::OfflineAccessFactory offline;
   QQmlApplicationEngine engine;

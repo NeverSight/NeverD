@@ -20,6 +20,22 @@ In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-acce
 
 Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
 
+The [workbench chat](../tools/neverd-harness/README.md#chat-in-neverd-gui)
+and standalone chat share a Qt text document for Markdown, not a QML
+workspace or a session. Detaching reuses the panel and its process. The
+runtime owns the queue, chat history and counters. The workbench picker
+works on the displayed messages; queue and branch actions use temporary
+row keys, not caller-supplied message offsets. Branches start with public
+text, not execution records or previous attachments. Archived rows are
+outside the visible clear-history set.
+
+File and chat instructions for a workbench binding live under
+`workbench-prompts/` in the private Harness home. The client receives only
+the selected file and chat layers, not global instructions. The writer
+checks the active chat and the layers as read before saving. Opening an
+editor does not start analysis, change the standalone selection or grant
+access to investigation data.
+
 [HarnessProcess](../tools/neverd-harness/client/HarnessProcess.cpp) assembles a large update before displaying any of it; the plugin receives only the public chat fields. The private desktop protocol is not MCP. The gateway and `neverd-mcp` share [version negotiation](../tools/common/transport/McpProtocol.h), not tools or permissions.
 
 **[Background experts](../tools/neverd-harness/README.md#expert-checks).** The standalone runtime owns the queue, named transcripts, usage and per-chat results. A foreground turn can finish while a worker continues. A user-authorized local checker evaluates a staged text file; rejection returns diagnostics to the same expert. Only the runtime can publish that candidate after a pass. Approval is single-use and not restored from a project. The desktop is a client, not a second runner. These assignments are not workbench edits or ToolHub grants.

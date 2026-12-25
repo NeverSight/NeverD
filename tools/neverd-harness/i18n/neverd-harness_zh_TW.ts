@@ -4405,6 +4405,10 @@ Notes, scripts and reports appear here.</source>
         <source>Captured workbench context</source>
         <translation>擷取的工作台上下文</translation>
     </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>佇列已變更，請檢查待傳送訊息後再試一次。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkspace</name>
@@ -6256,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>行編輯</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>跳到對話結尾</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>向下捲動半頁</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>向上捲動半頁</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>跳到對話開頭</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>輸入框為空時</translation>
     </message>
 </context>
 <context>

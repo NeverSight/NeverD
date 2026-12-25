@@ -1226,6 +1226,19 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 
 ## Keyboard
 
+With the optional [Harness plugin](../tools/neverd-harness/README.md#chat-in-neverd-gui),
+**Ctrl+Alt+I** (**⌘⌥I** on macOS) opens or focuses **Ask Harness**. While
+chat has focus, **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists
+shortcuts, **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
+instead of saving the analysis. Focus a workbench view for its shortcuts.
+
+The chat header holds **New chat**, **Chat history**, **⋯** and **Close**.
+Use **⋯** for reading size, history navigation, Markdown export, local
+system prompts and window controls. Drag the title past the workbench edge
+or choose **⋯ → Open chat in a separate window**. Return it from the same
+menu. Double-click the title to reset its position. Neither action sends
+a selection: the arrow in the composer opens a separate transfer preview.
+
 | Key | Action |
 | --- | --- |
 | G | Jump to an address, name or expression |

@@ -4405,6 +4405,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Captured workbench context</source>
         <translation>Contexto capturado del entorno de trabajo</translation>
     </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>La cola ha cambiado. Revisa los mensajes pendientes y vuelve a intentarlo.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkspace</name>
@@ -6256,6 +6260,26 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Line editing</source>
         <translation>Edición de líneas</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>Final del chat</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>Bajar media página</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>Subir media página</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>Inicio del chat</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>Con el campo de texto vacío</translation>
     </message>
 </context>
 <context>

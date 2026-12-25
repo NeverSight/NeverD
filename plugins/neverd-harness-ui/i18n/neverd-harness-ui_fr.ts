@@ -114,6 +114,34 @@
         <source>Conversation</source>
         <translation>Conversation</translation>
     </message>
+    <message>
+        <source>Code block</source>
+        <translation>Bloc de code</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>Fin de la réponse</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Réponse entière</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>Aller au dernier message</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Citation</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Plan de la réponse</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Début de la réponse</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -132,10 +160,6 @@
     <message>
         <source>Delete chat?</source>
         <translation>Supprimer la discussion ?</translation>
-    </message>
-    <message>
-        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
-        <translation>Toutes les discussions de ce fichier seront supprimées, y compris les discussions épinglées et les brouillons. Cette action est irréversible.</translation>
     </message>
     <message>
         <source>“%1” and its draft will be deleted. This cannot be undone.</source>
@@ -208,10 +232,6 @@
     <message>
         <source>Chat name</source>
         <translation>Nom de la discussion</translation>
-    </message>
-    <message>
-        <source>No matches</source>
-        <translation>Aucun résultat</translation>
     </message>
     <message>
         <source>Edit message</source>
@@ -358,10 +378,6 @@
         <translation>Demander à NeverD Harness</translation>
     </message>
     <message>
-        <source>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</source>
-        <translation>Posez des questions sur la fonction que vous lisez. Faites glisser le bouton ou le titre de la conversation pour les déplacer ; %1 ouvre la conversation.</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>J’ai compris</translation>
     </message>
@@ -473,6 +489,70 @@
         <source>Send selection to linked investigation…</source>
         <translation>Envoyer la sélection à l’enquête liée…</translation>
     </message>
+    <message>
+        <source>%1 to queue · Shift+Enter for a new line</source>
+        <translation>%1 pour mettre en attente · Maj+Entrée pour un retour à la ligne</translation>
+    </message>
+    <message>
+        <source>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</source>
+        <translation>Toutes les conversations visibles de ce fichier, y compris les conversations épinglées et les brouillons, seront supprimées. Les conversations archivées seront conservées. Cette action est irréversible.</translation>
+    </message>
+    <message>
+        <source>Archive chat</source>
+        <translation>Archiver la discussion</translation>
+    </message>
+    <message>
+        <source>Archived chats</source>
+        <translation>Discussions archivées</translation>
+    </message>
+    <message>
+        <source>Export chat…</source>
+        <translation>Exporter la discussion…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>Modèle de cette discussion</translation>
+    </message>
+    <message>
+        <source>More actions</source>
+        <translation>Autres actions</translation>
+    </message>
+    <message>
+        <source>Navigate chat</source>
+        <translation>Parcourir la conversation</translation>
+    </message>
+    <message>
+        <source>New chat from…</source>
+        <translation>Nouvelle conversation à partir d’un message…</translation>
+    </message>
+    <message>
+        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Appuyez sur %1 pour poser une question sur cette fonction. Faites glisser le bouton ou la barre de titre pour les déplacer. Le menu Plus (⋯) permet de détacher la discussion ou de réinitialiser sa position.</translation>
+    </message>
+    <message>
+        <source>Reset chat position</source>
+        <translation>Réinitialiser la position de la fenêtre</translation>
+    </message>
+    <message>
+        <source>Restore chat</source>
+        <translation>Restaurer la discussion</translation>
+    </message>
+    <message>
+        <source>Save as Markdown…</source>
+        <translation>Enregistrer au format Markdown…</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <translation>Rechercher des discussions</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>Taille du texte</translation>
+    </message>
+    <message>
+        <source>View queued messages</source>
+        <translation>Voir les messages en attente</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -495,6 +575,320 @@
     <message>
         <source>Ask NeverD Harness about %1 (%2)</source>
         <translation>Demander à NeverD Harness au sujet de %1 (%2)</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Copier la dernière réponse</translation>
+    </message>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Copier la réponse ou un bloc · [N]</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Restaurer le brouillon</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>Reprendre la dernière question</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Revenir avant une question</translation>
+    </message>
+    <message>
+        <source>Search commands</source>
+        <translation>Rechercher des commandes</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>Mettre le brouillon de côté</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Échanger les brouillons</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>All messages</source>
+        <translation>Tous les messages</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Respecter la casse</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Résultat suivant</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Résultat précédent</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Questions uniquement</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Réponses uniquement</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Options de recherche</translation>
+    </message>
+</context>
+<context>
+    <name>ChatTranscript</name>
+    <message>
+        <source>Copied</source>
+        <translation>Copié</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>Copie les échanges terminés dans une discussion indépendante, sans les tâches ni les autorisations. Aucun envoi.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Créer la discussion</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Créer une discussion indépendante</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Seul le texte public précédent est copié. Cette question devient un brouillon dans une nouvelle discussion. La discussion initiale et les fichiers ne changent pas.</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Plan de la réponse</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Revenir</translation>
+    </message>
+</context>
+<context>
+    <name>ContextMeter</name>
+    <message>
+        <source>Chat usage</source>
+        <translation>Utilisation de la conversation</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>Contexte</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>Déclarés : %1 en entrée / %2 en sortie</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Requêtes de la session : %1 · Pour les titres : %2</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>Utilisation de la session indisponible</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Consommation inconnue : %1</translation>
+    </message>
+</context>
+<context>
+    <name>Conversation</name>
+    <message>
+        <source>Add to the current task</source>
+        <translation>Ajouter à la tâche en cours</translation>
+    </message>
+    <message>
+        <source>Queue for the next round</source>
+        <translation>Mettre en file d’attente pour le tour suivant</translation>
+    </message>
+</context>
+<context>
+    <name>InputQueue</name>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Modifier le message en attente</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Descendre</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Monter</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Suspendre la file</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Suspendre la file et modifier</translation>
+    </message>
+    <message>
+        <source>Queued: %1</source>
+        <translation>En file d’attente : %1</translation>
+    </message>
+    <message>
+        <source>Queued: %1 · Paused</source>
+        <translation>En file d’attente : %1 · En pause</translation>
+    </message>
+    <message>
+        <source>Remove from queue</source>
+        <translation>Retirer de la file d’attente</translation>
+    </message>
+    <message>
+        <source>Resume queue</source>
+        <translation>Reprendre la file d’attente</translation>
+    </message>
+</context>
+<context>
+    <name>MarkdownView</name>
+    <message>
+        <source>Copy code</source>
+        <translation>Copier le code</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Save</source>
+        <translation>Enregistrer</translation>
+    </message>
+</context>
+<context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>Aller à une question</translation>
+    </message>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>Rechercher mes questions dans cette discussion</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>End of chat</source>
+        <translation>Fin de la conversation</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Raccourcis clavier</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Agrandir le texte</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Conversation suivante</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Conversation précédente</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Rétablir la taille du texte</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>Descendre d’une demi-page</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>Remonter d’une demi-page</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Rechercher une action ou une touche</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Réduire le texte</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>Début de la conversation</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>Quand le champ de saisie est vide</translation>
+    </message>
+</context>
+<context>
+    <name>SidePanel</name>
+    <message>
+        <source>Analysis progress</source>
+        <translation>Progression de l’analyse</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>Preuves</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>Aucun résultat</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>Valeurs par défaut</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>Invite système</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPrompts</name>
+    <message>
+        <source>Enter instructions before replacing the inherited prompt.</source>
+        <translation>Saisissez des instructions avant de remplacer celles héritées.</translation>
+    </message>
+    <message>
+        <source>Instructions for all chats with this file…</source>
+        <translation>Instructions pour toutes les discussions de ce fichier…</translation>
+    </message>
+    <message>
+        <source>Instructions for this chat only…</source>
+        <translation>Instructions pour cette discussion uniquement…</translation>
+    </message>
+    <message>
+        <source>Replace inherited instructions</source>
+        <translation>Remplacer les instructions héritées</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>Cette discussion</translation>
+    </message>
+    <message>
+        <source>This file</source>
+        <translation>Ce fichier</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MarkdownDocument</name>
+    <message>
+        <source>Image</source>
+        <translation>Image</translation>
     </message>
 </context>
 </TS>
