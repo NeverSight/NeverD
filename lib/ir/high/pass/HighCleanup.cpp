@@ -333,7 +333,7 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
   };
   std::function<void(const HighStmt &)> CollectStmtRefsPE;
   CollectStmtRefsPE = [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Val)
+    if (S.Val)
       CollectVarRefs(S.Val);
     if (S.Kind == StmtKind::Store) {
       CollectVarRefs(S.StoreAddr);

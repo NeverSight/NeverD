@@ -13,9 +13,9 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
-#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "ReportTable.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
@@ -90,7 +90,7 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   auto *Split = new QSplitter(Qt::Vertical, this);
   Split->setChildrenCollapsible(false);
   Changes = new ComparisonModel(Session, ComparisonModel::Kind::Changes, this);
-  auto *List = new ComparisonTable(Split, Changes, "changesTable", {3, 4});
+  auto *List = new ReportTable(Split, Changes, "changesTable", {3, 4});
   List->setInitialWidth(0, 80);
   List->setInitialWidth(1, 184);
   List->setInitialWidth(2, 136);
@@ -109,7 +109,7 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   SliceStatus->setText(tr("Select a change, then trace its inputs or uses."));
   SliceLayout->addWidget(SliceStatus);
   Slice = new ComparisonModel(Session, ComparisonModel::Kind::FlowSlice, this);
-  SliceTable = new ComparisonTable(SlicePane, Slice, "changesSlice");
+  SliceTable = new ReportTable(SlicePane, Slice, "changesSlice");
   SliceTable->horizontalHeader()->setStretchLastSection(true);
   SliceTable->setColumnWidth(0, 70);
   SliceTable->setColumnWidth(1, 150);

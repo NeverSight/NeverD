@@ -576,19 +576,15 @@ llvm::Expected<Dialog> decodeDialog(llvm::ArrayRef<uint8_t> Bytes,
     if (!Text)
       return Text.takeError();
     C.Text = nameText(*Text);
-    // The control's creation data. DLGITEMTEMPLATE's size word, when not
-    // zero, counts the data with itself; DLGITEMTEMPLATEEX's extraCount
-    // counts the bytes after it.
+    // The control's creation data: its size word, then the words it counts,
+    // in either form, as the dialog managers of Wine and ReactOS step over
+    // it (DIALOG_GetControl32); Microsoft's page for DLGITEMTEMPLATE says
+    // the word counts itself, its page for DLGITEMTEMPLATEEX that it does
+    // not.
     if (!F.fits(At, 2))
       return malformed("a dialog's control runs past its data");
     const uint16_t Extra = F.u16(At);
-    size_t Skip = 2 + size_t(Extra);
-    if (!D.Extended && Extra) {
-      if (Extra < 2)
-        return malformed("a dialog control's creation data is shorter than "
-                         "its size");
-      Skip = Extra;
-    }
+    const size_t Skip = 2 + size_t(Extra & ~1u);
     if (!F.fits(At, Skip))
       return malformed("a dialog control's data runs past its data");
     At += Skip;

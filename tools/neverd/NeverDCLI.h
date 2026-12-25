@@ -308,6 +308,12 @@ extern llvm::cl::SubCommand SymbolsCmd;
 extern llvm::cl::SubCommand RelocsCmd;
 extern llvm::cl::SubCommand HeadersCmd;
 extern llvm::cl::SubCommand ObjdumpCmd, ObjeditCmd;
+extern llvm::cl::SubCommand DebugCmd;
+extern llvm::cl::opt<std::string> DebugConnect, DebugBinary, DebugLoadBias,
+    DebugLoadAddress, DebugModule, DebugOperations, DebugByteOrder;
+extern llvm::cl::opt<bool> DebugAdvance, DebugNoPseudocode;
+extern llvm::cl::list<std::string> DebugCommand;
+extern llvm::cl::opt<unsigned> DebugReplyMs, DebugRunMs;
 extern llvm::cl::opt<std::string> ObjectDumpInput;
 extern llvm::cl::SubCommand EntryPointsCmd;
 extern llvm::cl::SubCommand SwitchesCmd;
@@ -851,6 +857,8 @@ extern llvm::cl::opt<std::string> UnpackOptions;
 int runInfo(neverd_session_t Sess);
 int runHeaders(neverd_session_t Sess);
 int runObjdump();
+/// The debug command: operations on a GDB remote stub.
+int runDebug();
 int runObjedit();
 int runDashboard(neverd_session_t Sess);
 

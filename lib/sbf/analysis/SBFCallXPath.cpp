@@ -6,80 +6,344 @@
 
 #include "neverd/sbf/analysis/SBFCallXPath.h"
 
+#include "SBFCallXRouteFacts.h"
+
 #include "neverd/sbf/SBFConstants.h"
+#include "neverd/sbf/analysis/SBFAnalysisLimits.h"
 #include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/sbf/runtime/SBFSemantics.h"
 #include "neverd/sbf/runtime/SBFSyscalls.h"
 
+#include "llvm/ADT/APInt.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/IR/ConstantRange.h"
+#include "llvm/IR/InstrTypes.h"
+#include "llvm/IR/Instructions.h"
 
 #include <algorithm>
 #include <array>
-#include <bitset>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <utility>
 
 namespace neverd::sbf {
 namespace {
 
-/// Equalities between unknown register values along this particular path.
-/// Each member carries the complete set, so overwriting the register that
-/// introduced a copy doesn't break equality between the surviving copies.
-class PathEqualities {
-  using Members = std::bitset<kRegisterCount>;
-  std::array<Members, kRegisterCount> Groups{};
+using Cmp = llvm::CmpInst;
+using Range = llvm::ConstantRange;
+using Kind = RegisterValue::Kind;
+
+Cmp::Predicate predicate(Operation Op) {
+  switch (Op) {
+  case Operation::Eq:
+    return Cmp::ICMP_EQ;
+  case Operation::Ne:
+    return Cmp::ICMP_NE;
+  case Operation::UGt:
+    return Cmp::ICMP_UGT;
+  case Operation::UGe:
+    return Cmp::ICMP_UGE;
+  case Operation::ULt:
+    return Cmp::ICMP_ULT;
+  case Operation::ULe:
+    return Cmp::ICMP_ULE;
+  case Operation::SGt:
+    return Cmp::ICMP_SGT;
+  case Operation::SGe:
+    return Cmp::ICMP_SGE;
+  case Operation::SLt:
+    return Cmp::ICMP_SLT;
+  case Operation::SLe:
+    return Cmp::ICMP_SLE;
+  default:
+    return Cmp::BAD_ICMP_PREDICATE;
+  }
+}
+
+/// A live register is a copy of one value, possibly displaced modulo 2^64.
+/// Restrict the original value, not just the register used by the branch.
+/// Keeping a copy of the domain on each live view avoids retaining dead
+/// definitions. An inexact intersection can only lose a contradiction.
+class PathConditions {
+  struct View {
+    size_t Origin = 0;
+    uint64_t Offset = 0;
+    std::optional<Range> Domain;
+    std::optional<size_t> RestrictedAt;
+    // Zero in this OR result implies zero in this view, not in a
+    // later value assigned to the same register.
+    size_t ZeroIf = 0;
+
+    bool sameValue(const View &Other) const {
+      return Origin && Origin == Other.Origin && Offset == Other.Offset;
+    }
+  };
+
+  // A repeated frame load reads the same bits until a possible
+  // memory effect or a change of frame. No assumption about aliasing
+  // is needed: even an unknown store ends this interval.
+  llvm::SmallDenseMap<int, View, 4> Loads;
+
+  struct Comparison {
+    size_t Left;
+    size_t Right;
+    uint64_t LeftOffset;
+    uint64_t RightOffset;
+    Cmp::Predicate Predicate;
+    size_t Step;
+
+    bool contradicts(const View &A, const View &B, Cmp::Predicate Pred) const {
+      if (Left != A.Origin || Right != B.Origin)
+        return false;
+      if (LeftOffset == A.Offset && RightOffset == B.Offset)
+        return llvm::ICmpInst::isImpliedByMatchingCmp(Predicate, Pred) == false;
+      // Equal displacements preserve disequality, not ordering.
+      return Pred == Cmp::ICMP_EQ && Cmp::isFalseWhenEqual(Predicate) &&
+             LeftOffset - RightOffset == A.Offset - B.Offset;
+    }
+  };
+  std::optional<Comparison> Previous;
+  std::array<View, kRegisterCount> Views{};
+  using Saved = std::array<View, kCalleeSavedRegisterCount>;
+  llvm::SmallVector<Saved, 4> Callers;
+  size_t Next = 1;
+
+  View &view(unsigned Reg) {
+    View &V = Views[Reg];
+    if (!V.Origin)
+      V.Origin = Next++;
+    return V;
+  }
+
+  static llvm::APInt bits(uint64_t Value) {
+    return llvm::APInt(kDoubleWordBitWidth, Value);
+  }
+
+  template <typename Fn> void update(size_t Origin, Fn F) {
+    auto Apply = [&](View &V) {
+      if (V.Origin == Origin)
+        F(V);
+    };
+    llvm::for_each(Views, Apply);
+    for (auto &Frame : Callers)
+      llvm::for_each(Frame, Apply);
+    for (auto &Load : Loads)
+      Apply(Load.second);
+  }
+
+  static Range domain(const View &V) {
+    return V.Domain ? V.Domain->subtract(bits(-V.Offset))
+                    : Range::getFull(kDoubleWordBitWidth);
+  }
+
+  bool constrain(unsigned Reg, Range Allowed, size_t Step) {
+    const View &V = view(Reg);
+    Allowed = Allowed.subtract(bits(V.Offset));
+    if (V.Domain)
+      Allowed = Allowed.intersectWith(*V.Domain);
+    if (Allowed.isEmptySet()) {
+      if (V.RestrictedAt && *V.RestrictedAt < Step)
+        Reconsider = V.RestrictedAt;
+      return false;
+    }
+    if (V.Domain == Allowed || Allowed.isFullSet())
+      return true;
+    update(V.Origin, [&](View &Other) {
+      Other.Domain = Allowed;
+      Other.RestrictedAt = Step;
+    });
+    return true;
+  }
+
+  bool join(unsigned Left, unsigned Right, size_t Step) {
+    const View &A = view(Left);
+    const View B = view(Right);
+    if (B.Domain && !constrain(Left, domain(B), Step))
+      return false;
+    update(B.Origin, [&](View &V) {
+      V.Origin = A.Origin;
+      V.Offset += A.Offset - B.Offset;
+      V.Domain = A.Domain;
+      V.RestrictedAt = A.RestrictedAt;
+    });
+    return true;
+  }
+
+  // Project the comparison on each operand. Intervals alone cannot
+  // distinguish x < y followed by y <= x when both are unknown.
+  bool relate(unsigned Left, unsigned Right, Cmp::Predicate Pred, size_t Step) {
+    const View &A = Views[Left], &B = Views[Right];
+    const auto Swapped = Cmp::getSwappedPredicate(Pred);
+    if (Previous && (Previous->contradicts(A, B, Pred) ||
+                     Previous->contradicts(B, A, Swapped))) {
+      Reconsider = Previous->Step;
+      return false;
+    }
+    if (Pred == Cmp::ICMP_EQ)
+      return join(Left, Right, Step);
+    Previous = Comparison{A.Origin, B.Origin, A.Offset, B.Offset, Pred, Step};
+    return constrain(Left, Range::makeAllowedICmpRegion(Pred, domain(B)),
+                     Step) &&
+           constrain(Right, Range::makeAllowedICmpRegion(Swapped, domain(A)),
+                     Step);
+  }
 
 public:
-  void forget(unsigned Reg) {
-    if (Groups[Reg].none())
-      return;
-    for (auto &Group : Groups)
-      Group.reset(Reg);
-    Groups[Reg].reset();
+  std::optional<size_t> Reconsider;
+
+  // Save the identities, not a snapshot of what we knew at entry. A
+  // guard in the guest can constrain a saved value before replacing it.
+  void enter() {
+    auto &Caller = Callers.emplace_back();
+    for (unsigned R = 0; R < Caller.size(); ++R)
+      Caller[R] = view(kFirstCalleeSavedRegister + R);
+    forget(kReturnRegister);
+    forget(kFramePointerRegister);
   }
 
-  void join(unsigned A, unsigned B) {
-    Members Group = Groups[A] | Groups[B];
-    Group.set(A).set(B);
-    for (unsigned R = 0; R < kRegisterCount; ++R)
-      if (Group[R])
-        Groups[R] = Group;
+  void leave() {
+    Views = {};
+    llvm::copy(Callers.pop_back_val(),
+               Views.begin() + kFirstCalleeSavedRegister);
   }
 
-  void bind(MachineState &State, unsigned Reg, RegisterValue Constant) {
-    Members Group = Groups[Reg];
-    Group.set(Reg);
-    for (unsigned R = 0; R < kRegisterCount; ++R)
-      if (Group[R]) {
-        State.Registers[R] = Constant;
-        Groups[R].reset();
-      }
-  }
+  void forgetLoads() { Loads.clear(); }
+  void forget(unsigned Reg) { Views[Reg] = {}; }
 
   std::optional<bool> reflexiveResult(const MedInstruction &I) const {
+    const View &A = Views[I.Dst];
     if (I.Semantics.Source != OperandSourceKind::SourceRegister ||
-        !Groups[I.Dst][I.Src])
+        !A.sameValue(Views[I.Src]))
       return I.reflexiveComparisonResult();
-    // Use the same predicate rules as a self-comparison. JSET still
-    // depends on the bits of the shared value.
     MedInstruction Same = I;
     Same.Src = Same.Dst;
     return Same.reflexiveComparisonResult();
   }
 
+  bool assume(const MedInstruction &I, MachineState &State, RegisterValue Right,
+              bool Taken, size_t Step) {
+    auto Pred = predicate(I.Op);
+    if (Pred == Cmp::BAD_ICMP_PREDICATE)
+      return true; // JSET is not an integer relation.
+    if (!Taken)
+      Pred = Cmp::getInversePredicate(Pred);
+    RegisterValue Left = State[I.Dst];
+    unsigned Reg = I.Dst;
+    if (Left.ValueKind == Kind::Constant) {
+      Reg = I.Src;
+      std::swap(Left, Right);
+      Pred = Cmp::getSwappedPredicate(Pred);
+    }
+    if (Right.ValueKind == Kind::Constant) {
+      if (!constrain(Reg, Range::makeExactICmpRegion(Pred, bits(Right.Value)),
+                     Step))
+        return false;
+      // Only an explicit full-width equality supplies a register value.
+      if (Pred == Cmp::ICMP_EQ && Left.ValueKind == Kind::Unknown) {
+        const View &A = Views[Reg];
+        for (unsigned R = 0; R < kRegisterCount; ++R) {
+          if (!A.Offset && !Right.Value && Views[R].ZeroIf == A.Origin &&
+              !constrain(R, Range(bits(0)), Step))
+            return false;
+          if (Views[R].sameValue(A) && State[R].ValueKind == Kind::Unknown)
+            State.Registers[R] = Right;
+        }
+      }
+      return true;
+    }
+    const View &A = view(I.Dst);
+    const View &B = view(I.Src);
+    if (A.Origin != B.Origin)
+      return Left.ValueKind != Kind::Unknown ||
+             Right.ValueKind != Kind::Unknown ||
+             relate(I.Dst, I.Src, Pred, Step);
+
+    // With a nonzero displacement, (x + d) < x iff the addition wraps.
+    // Signed order is unsigned order after toggling the sign bit.
+    uint64_t Delta = A.Offset - B.Offset;
+    if (Cmp::isEquality(Pred))
+      return (Pred == Cmp::ICMP_EQ) == (Delta == 0);
+    if (!Delta)
+      return evaluateBranchCondition(I.Op, I.Width, 0, 0) == Taken;
+    const bool Less = Pred == Cmp::ICMP_ULT || Pred == Cmp::ICMP_ULE ||
+                      Pred == Cmp::ICMP_SLT || Pred == Cmp::ICMP_SLE;
+    Range Allowed = Range::makeExactICmpRegion(
+        Less ? Cmp::ICMP_UGE : Cmp::ICMP_ULT, bits(-Delta));
+    if (Cmp::isSigned(Pred))
+      Allowed =
+          Allowed.subtract(bits(uint64_t{1} << (kDoubleWordBitWidth - 1)));
+    return constrain(I.Src, Allowed, Step);
+  }
+
   void transfer(const MedInstruction &I, const MachineState &Before) {
     if (!I.Semantics.WritesDestination)
       return;
-    const bool Copy = I.Op == Operation::Mov &&
-                      I.Width == kDoubleWordBitWidth &&
-                      I.Semantics.Source == OperandSourceKind::SourceRegister;
-    if (Copy && I.Dst == I.Src)
+    if (I.Dst == kFramePointerRegister)
+      forgetLoads();
+    if (I.Op == Operation::Load && I.Src == kFramePointerRegister &&
+        I.Dst != kFramePointerRegister &&
+        I.Semantics.MemoryWidth == kDoubleWordBitWidth) {
+      // Applying a guard visits every remembered alias. Use the ordinary
+      // scratch byte budget for reload identities, independently of the
+      // much larger route table of words with proven contents.
+      if (Loads.size() >= kMaxModeledScratchBytes / sizeof(uint64_t) &&
+          !Loads.contains(I.Offset)) {
+        forget(I.Dst);
+        return;
+      }
+      auto &Old = Loads[I.Offset];
+      if (!Old.Origin)
+        Old.Origin = Next++;
+      Views[I.Dst] = Old;
       return;
+    }
+    if (I.Width == kDoubleWordBitWidth) {
+      const bool FromReg =
+          I.Semantics.Source == OperandSourceKind::SourceRegister;
+      if (FromReg && I.Op == Operation::Mov) {
+        Views[I.Dst] = view(I.Src);
+        return;
+      }
+      if (I.Op == Operation::Or && FromReg) {
+        const View &A = view(I.Dst);
+        const View &B = view(I.Src);
+        const size_t Result = Next++;
+        for (auto &V : Views)
+          if (V.sameValue(A) || V.sameValue(B))
+            V.ZeroIf = Result;
+        forget(I.Dst);
+        Views[I.Dst].Origin = Result;
+        return;
+      }
+      if (!FromReg || Before[I.Src].ValueKind == Kind::Constant) {
+        const uint64_t Amount =
+            FromReg ? Before[I.Src].Value
+                    : normalizeImmediate(I.Immediate, I.Semantics.Immediate);
+        if (I.Op == Operation::Add ||
+            (I.Op == Operation::Sub && !I.Semantics.SwapOperands)) {
+          auto &V = view(I.Dst);
+          V.Offset += I.Op == Operation::Add ? Amount : -Amount;
+          V.ZeroIf = 0;
+          return;
+        }
+        if (I.Op == Operation::RSh) {
+          // A logical shift cannot leave any high bits set. A zero
+          // shift preserves the original identity and all its guards.
+          const auto Upper =
+              *evaluateScalarALU(I.Op, I.Width, UINT64_MAX, Amount);
+          if (Upper != UINT64_MAX) {
+            forget(I.Dst);
+            view(I.Dst).Domain =
+                Range::makeExactICmpRegion(Cmp::ICMP_ULE, bits(Upper));
+          }
+          return;
+        }
+      }
+    }
     forget(I.Dst);
-    if (Copy && Before[I.Src].ValueKind == RegisterValue::Kind::Unknown)
-      join(I.Dst, I.Src);
   }
 };
 
@@ -190,11 +454,10 @@ public:
     // Arithmetic keeps every frame either operand may address, including
     // 32-bit halves that a later combination can reassemble.
     if (I.Semantics.WritesDestination)
-      Masks[I.Dst] =
-          of(Before, I.Dst) |
-          (I.Semantics.Source == OperandSourceKind::SourceRegister
-               ? of(Before, I.Src)
-               : 0);
+      Masks[I.Dst] = of(Before, I.Dst) |
+                     (I.Semantics.Source == OperandSourceKind::SourceRegister
+                          ? of(Before, I.Src)
+                          : 0);
   }
 
   /// A store through an undetermined address: a frame-derived base stays in
@@ -228,9 +491,10 @@ public:
   /// transfer), but one that reads and writes memory can copy a stored frame
   /// pointer anywhere. A cross-program invocation runs in another VM.
   void hostCall(const MedInstruction &I) {
-    if (!I.Syscall || (hasEffect(I.Syscall->Effects, SyscallEffect::ReadsMemory) &&
-                       hasEffect(I.Syscall->Effects, SyscallEffect::WritesMemory) &&
-                       !hasEffect(I.Syscall->Effects, SyscallEffect::CPI)))
+    if (!I.Syscall ||
+        (hasEffect(I.Syscall->Effects, SyscallEffect::ReadsMemory) &&
+         hasEffect(I.Syscall->Effects, SyscallEffect::WritesMemory) &&
+         !hasEffect(I.Syscall->Effects, SyscallEffect::CPI)))
       for (const auto &[Word, Mask] : Stored)
         Exposed |= Mask;
     for (unsigned Register = 0; Register <= kArgumentRegisters.back();
@@ -282,12 +546,13 @@ llvm::Expected<std::optional<size_t>>
 replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
            MachineState &State, bool AcrossCalls,
            std::optional<size_t> AssumedCallbackStep,
-           bool AssumeFrameDiscipline = false) {
+           bool AssumeFrameDiscipline = false,
+           callx::RouteFacts *Conditions = nullptr) {
   if (AssumedCallbackStep &&
       (Slots.empty() || *AssumedCallbackStep >= Slots.size() - 1))
     return llvm::createStringError(
         "callback step must precede the final CALLX");
-  PathEqualities Equalities;
+  PathConditions Predicates;
   std::optional<FrameDiscipline> Frames;
   if (AssumeFrameDiscipline) {
     // The premise is checked on traces of programs whose automatic frames
@@ -299,8 +564,9 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         versionHasFeature(Program.Low.TheVersion,
                           VersionFeature::ManualStackFrames) ||
         Program.Config.MaxCallDepth > 64)
-      return llvm::createStringError("frame discipline requires gapped "
-                                     "automatic frames and no assumed callback");
+      return llvm::createStringError(
+          "frame discipline requires gapped "
+          "automatic frames and no assumed callback");
     Frames.emplace(Program, State);
     if (!Frames->usable())
       return llvm::createStringError(
@@ -323,15 +589,22 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
     State.Scratch.Memory.clear();
     State.Scratch.Values.invalidate(*Base, Size);
   };
-  for (size_t Step = 0; Step < Slots.size(); ++Step) {
-    const size_t Slot = Slots[Step];
+  // The multi-route query already has a bounded index. Ordinary path
+  // clients still need no image-sized allocation for a short route.
+  auto instruction = [&](size_t Slot) -> const MedInstruction * {
+    if (Conditions)
+      return Conditions->instruction(Slot);
     const auto &Instructions = Program.Med.Instructions;
     auto It = llvm::lower_bound(Instructions, Slot,
                                 [](const MedInstruction &I, size_t Position) {
                                   return I.Slot < Position;
                                 });
-    if (It == Instructions.end() || It->Slot != Slot ||
-        Program.Low.Instructions[Slot].isInvalid())
+    return It != Instructions.end() && It->Slot == Slot ? &*It : nullptr;
+  };
+  for (size_t Step = 0; Step < Slots.size(); ++Step) {
+    const size_t Slot = Slots[Step];
+    const auto *It = instruction(Slot);
+    if (!It || Program.Low.Instructions[Slot].isInvalid())
       return llvm::createStringError(
           "invalid instruction in CALLX path at step %zu", Step);
     const bool AssumeEntry = AssumedCallbackStep == Step;
@@ -360,11 +633,16 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
 
     const size_t Next = Slots[Step + 1];
     const size_t Fallthrough = Slot + It->SlotWidth;
+    if (It->Call != CallKind::None || It->Op == Operation::Exit) {
+      Predicates.forgetLoads();
+      if (Conditions)
+        Conditions->boundary();
+    }
     if (It->Op == Operation::Exit) {
       if (Callers.empty() || Callers.back().ReturnSlot != Next)
         return llvm::createStringError("unmatched return at slot %zu", Slot);
       // Restored registers name caller values, not their callee copies.
-      Equalities = {};
+      Predicates.leave();
       ForgetFrame();
       llvm::copy(Callers.back().Saved,
                  State.Registers.begin() + kFirstCalleeSavedRegister);
@@ -374,6 +652,10 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       continue;
     }
     if (It->Call != CallKind::None) {
+      if (Conditions &&
+          !Conditions->permitsCall(*It, State, Next == Fallthrough))
+        return llvm::createStringError(
+            "impossible CALLX route transition at slot %zu", Slot);
       std::optional<size_t> Target = It->CallTarget;
       if (AssumeEntry) {
         // The next iteration validates the instruction boundary. Even on
@@ -387,6 +669,8 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
                      : std::nullopt;
       }
       if (Next == Fallthrough) {
+        if (Conditions)
+          Conditions->skip(Step, *It, Target, State);
         if (Target == Fallthrough)
           return llvm::createStringError("ambiguous call edge at slot %zu",
                                          Slot);
@@ -394,11 +678,15 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
             It->Call != CallKind::Syscall)
           return llvm::createStringError("unresolved call at slot %zu", Slot);
         for (unsigned R = 0; R < callClobberedRegisterCount(It->Call); ++R)
-          Equalities.forget(R);
+          Predicates.forget(R);
         // The contract supplies a normal return. The shared transfer applies
         // the appropriate clobbers and retains only certified scratch facts.
         // Under frame discipline a passed-over guest keeps unexposed frames.
-        if (Frames && It->Call != CallKind::Syscall) {
+        if (Conditions && It->Call != CallKind::Syscall &&
+            Conditions->preserve(*It, State)) {
+          applyRegisterTransfer(*It, State.Registers, Program.ExecutableImage,
+                                &State.Scratch.Values);
+        } else if (Frames && It->Call != CallKind::Syscall) {
           Frames->forgetCall(State);
           applyRegisterTransfer(*It, State.Registers, Program.ExecutableImage,
                                 &State.Scratch.Values);
@@ -416,16 +704,18 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         if (Callers.size() + 1 >= Program.Config.MaxCallDepth)
           return llvm::createStringError(
               "route exceeds the VM call depth at slot %zu", Slot);
-        // A guest descent starts a separate set of path-local equalities.
-        Equalities = {};
         Caller &Frame = Callers.emplace_back();
+        Predicates.enter();
         Frame.ReturnSlot = Fallthrough;
         std::copy(State.Registers.begin() + kFirstCalleeSavedRegister,
                   State.Registers.end(), Frame.Saved.begin());
         // Legacy dispatch may perform a host operation before guest entry.
         if (It->Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
-            Program.isSyscallRegistered(static_cast<uint32_t>(It->Immediate)))
+            Program.isSyscallRegistered(static_cast<uint32_t>(It->Immediate))) {
           State = {};
+          for (unsigned R = 0; R < kRegisterCount; ++R)
+            Predicates.forget(R);
+        }
         State.Registers[kReturnRegister] = {};
         pushAbstractFrame(State.Registers, Program);
         ForgetFrame();
@@ -450,7 +740,13 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
               : RegisterValue{
                     RegisterValue::Kind::Constant,
                     normalizeImmediate(It->Immediate, It->Semantics.Immediate)};
-      if (auto Reflexive = Equalities.reflexiveResult(*It))
+      const auto Selected =
+          Conditions ? Conditions->branch(*It, State) : std::nullopt;
+      if (Conditions && !Selected && It->BranchTarget != Fallthrough)
+        Conditions->Choices.push_back(Step);
+      if (Selected)
+        Allowed = *Selected ? It->BranchTarget == Next : Next == Fallthrough;
+      else if (auto Reflexive = Predicates.reflexiveResult(*It))
         Allowed = *Reflexive ? It->BranchTarget == Next : Next == Fallthrough;
       else if (Left.ValueKind == RegisterValue::Kind::Constant &&
                Right.ValueKind == RegisterValue::Kind::Constant)
@@ -465,25 +761,22 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         // cannot supply the high bits of a guest address.
         if (Allowed && It->Width == kDoubleWordBitWidth &&
             It->BranchTarget != Fallthrough &&
-            ((It->Op == Operation::Eq && It->BranchTarget == Next) ||
-             (It->Op == Operation::Ne && Next == Fallthrough))) {
-          if (Left.ValueKind == RegisterValue::Kind::Unknown &&
-              Right.ValueKind == RegisterValue::Kind::Constant)
-            Equalities.bind(State, It->Dst, Right);
-          else if (RegisterSource &&
-                   Right.ValueKind == RegisterValue::Kind::Unknown &&
-                   Left.ValueKind == RegisterValue::Kind::Constant)
-            Equalities.bind(State, It->Src, Left);
-          else if (RegisterSource &&
-                   Left.ValueKind == RegisterValue::Kind::Unknown &&
-                   Right.ValueKind == RegisterValue::Kind::Unknown)
-            Equalities.join(It->Dst, It->Src);
+            !Predicates.assume(*It, State, Right, It->BranchTarget == Next,
+                               Step)) {
+          if (Conditions)
+            Conditions->Reconsider = Predicates.Reconsider;
+          Allowed = false;
         }
       }
     }
-    if (!Allowed)
+    if (!Allowed) {
+      if (Conditions)
+        Conditions->Conflict = Step;
       return llvm::createStringError(
           "inconsistent path successor after slot %zu", Slot);
+    }
+    if (It->Op == Operation::Store)
+      Predicates.forgetLoads();
     if (Frames) {
       Frames->transfer(*It, State);
       if (It->Op == Operation::Store &&
@@ -492,8 +785,10 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         continue;
       }
     }
-    Equalities.transfer(*It, State);
-    if (AcrossCalls)
+    Predicates.transfer(*It, State);
+    if (Conditions)
+      Conditions->transfer(*It, State);
+    else if (AcrossCalls)
       applyTransfer(*It, State, Program.ExecutableImage,
                     ScratchLoadPolicy::ProvenValues);
     else
@@ -502,6 +797,13 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
   return llvm::createStringError("empty CALLX path");
 }
 } // namespace
+
+llvm::Expected<std::optional<size_t>>
+callx::verifyRoute(const SBFProgram &P, llvm::ArrayRef<unsigned> Route,
+                   MachineState &State, callx::RouteFacts &Facts) {
+  const ScopedRouteScratchCells Cells(kCallXRouteModeledScratchCells);
+  return replayPath(P, Route, State, true, std::nullopt, false, &Facts);
+}
 
 llvm::Expected<std::optional<size_t>>
 proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {

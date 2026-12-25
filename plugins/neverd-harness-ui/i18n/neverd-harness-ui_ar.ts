@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>معدّلة</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>نسخ الرسالة</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>تعديل الرسالة</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>استخدام كمسودة</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>اقتباس في الرد</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>سجلات تنفيذ الأدوات</translation>
     </message>
@@ -94,9 +114,221 @@
         <source>Conversation</source>
         <translation>المحادثة</translation>
     </message>
+    <message>
+        <source>Code block</source>
+        <translation>كتلة كود</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>نهاية الرد</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>الرد الكامل</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>الانتقال إلى أحدث رسالة</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>اقتباس</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>فهرس الرد</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>بداية الرد</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>استخدام في هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>معرّف النموذج لهذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>هل تريد مسح سجل المحادثات؟</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>هل تريد حذف المحادثة؟</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>ستُحذف محادثة «%1» ومسودتها. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>مسح السجل</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>حذف المحادثة</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>حذف المحادثة…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>مسح سجل المحادثات…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>الإعداد العام · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>تحديد نموذج هذه المحادثة…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>إعدادات النموذج العامة…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>محادثة جديدة</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>سجل المحادثات</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>التطابق السابق</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>التطابق التالي</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>إعادة تسمية المحادثة</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>إلغاء التعديل</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>تعديل · حفظ دون إرسال</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>بحث في المحادثة</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>اسم المحادثة</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>تعديل الرسالة</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter للحفظ · Esc للإلغاء</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>محادثة جديدة %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>مثبّتة</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>المحادثات الأخيرة</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>إلغاء تثبيت المحادثة</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>تثبيت المحادثة</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>نسخ المحادثة بصيغة Markdown</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>فتح المحادثة في نافذة منفصلة</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>إعادة المحادثة إلى بيئة العمل</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>جهد الاستدلال</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>إيقاف</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>منخفض</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>متوسط</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>مرتفع</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>مرتفع جدًا</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>الحد الأقصى</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>الجهد: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>تلقائي</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>إعدادات النموذج… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 رمز مميز</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 رمز مميز · تقديري</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>تغيّر النموذج. اختر مستوى الاستدلال من جديد.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>تطبيق NeverD Harness المستقل غير متاح.</translation>
@@ -144,10 +376,6 @@
     <message>
         <source>Ask NeverD Harness</source>
         <translation>اسأل NeverD Harness</translation>
-    </message>
-    <message>
-        <source>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</source>
-        <translation>اسأل عن الدالة التي تقرؤها. اسحب الزر أو عنوان المحادثة لنقلهما؛ ويفتح %1 المحادثة.</translation>
     </message>
     <message>
         <source>Got it</source>
@@ -261,6 +489,70 @@
         <source>Send selection to linked investigation…</source>
         <translation>إرسال التحديد إلى التحقيق المرتبط…</translation>
     </message>
+    <message>
+        <source>%1 to queue · Shift+Enter for a new line</source>
+        <translation>%1 للإضافة إلى قائمة الانتظار · Shift+Enter لسطر جديد</translation>
+    </message>
+    <message>
+        <source>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</source>
+        <translation>ستُحذف كل المحادثات الظاهرة لهذا الملف، بما فيها المثبّتة والمسودات. ستبقى المحادثات المؤرشفة. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>Archive chat</source>
+        <translation>أرشفة المحادثة</translation>
+    </message>
+    <message>
+        <source>Archived chats</source>
+        <translation>المحادثات المؤرشفة</translation>
+    </message>
+    <message>
+        <source>Export chat…</source>
+        <translation>تصدير المحادثة…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>نموذج هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>More actions</source>
+        <translation>إجراءات أخرى</translation>
+    </message>
+    <message>
+        <source>Navigate chat</source>
+        <translation>التنقّل في المحادثة</translation>
+    </message>
+    <message>
+        <source>New chat from…</source>
+        <translation>بدء محادثة من رسالة…</translation>
+    </message>
+    <message>
+        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>اضغط على %1 للسؤال عن هذه الدالة. يمكنك سحب الزر أو شريط العنوان لتحريكه. من «المزيد» (⋯) يمكنك فتح المحادثة في نافذة مستقلة أو إعادة ضبط موضعها.</translation>
+    </message>
+    <message>
+        <source>Reset chat position</source>
+        <translation>إعادة ضبط موضع النافذة</translation>
+    </message>
+    <message>
+        <source>Restore chat</source>
+        <translation>استعادة المحادثة</translation>
+    </message>
+    <message>
+        <source>Save as Markdown…</source>
+        <translation>حفظ بصيغة Markdown…</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <translation>البحث في المحادثات</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>حجم النص</translation>
+    </message>
+    <message>
+        <source>View queued messages</source>
+        <translation>عرض الرسائل في قائمة الانتظار</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -283,6 +575,320 @@
     <message>
         <source>Ask NeverD Harness about %1 (%2)</source>
         <translation>اسأل NeverD Harness عن %1 (%2)</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>نسخ أحدث رد</translation>
+    </message>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>نسخ رد أو مقطع · [N]</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>استعادة المسودة</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>استرجاع السؤال الأخير</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>العودة إلى ما قبل سؤال</translation>
+    </message>
+    <message>
+        <source>Search commands</source>
+        <translation>البحث عن الأوامر</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>حفظ المسودة جانبًا</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>تبديل المسودتين</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>All messages</source>
+        <translation>كل الرسائل</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>مطابقة حالة الأحرف</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>النتيجة التالية</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>النتيجة السابقة</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>الأسئلة فقط</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>الردود فقط</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>خيارات البحث</translation>
+    </message>
+</context>
+<context>
+    <name>ChatTranscript</name>
+    <message>
+        <source>Copied</source>
+        <translation>تم النسخ</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>تُنسخ التبادلات المكتملة إلى محادثة مستقلة دون المهام أو الموافقات. لن يُرسل أي طلب.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>تفريع المحادثة</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>تفريع إلى محادثة جديدة</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>يُنسخ النص العام السابق فقط. يصبح السؤال مسودة غير مرسلة في محادثة جديدة. لا تتغير المحادثة الأصلية ولا ملفات المشروع.</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>فهرس الرد</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>رجوع</translation>
+    </message>
+</context>
+<context>
+    <name>ContextMeter</name>
+    <message>
+        <source>Chat usage</source>
+        <translation>استخدام المحادثة</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>السياق</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>المبلّغ عنه: %1 إدخال / %2 إخراج</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>طلبات الجلسة: %1 · منها للعناوين: %2</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>استهلاك الجلسة غير متاح</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>استهلاك غير معروف: %1</translation>
+    </message>
+</context>
+<context>
+    <name>Conversation</name>
+    <message>
+        <source>Add to the current task</source>
+        <translation>إضافة إلى المهمة الحالية</translation>
+    </message>
+    <message>
+        <source>Queue for the next round</source>
+        <translation>إدراج في قائمة الانتظار للجولة التالية</translation>
+    </message>
+</context>
+<context>
+    <name>InputQueue</name>
+    <message>
+        <source>Edit queued message</source>
+        <translation>تعديل الرسالة في قائمة الانتظار</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>نقل لأسفل</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>نقل لأعلى</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>إيقاف قائمة الانتظار مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>إيقاف قائمة الانتظار مؤقتًا والتعديل</translation>
+    </message>
+    <message>
+        <source>Queued: %1</source>
+        <translation>في قائمة الانتظار: %1</translation>
+    </message>
+    <message>
+        <source>Queued: %1 · Paused</source>
+        <translation>في قائمة الانتظار: %1 · متوقفة مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Remove from queue</source>
+        <translation>إزالة من قائمة الانتظار</translation>
+    </message>
+    <message>
+        <source>Resume queue</source>
+        <translation>استئناف قائمة الانتظار</translation>
+    </message>
+</context>
+<context>
+    <name>MarkdownView</name>
+    <message>
+        <source>Copy code</source>
+        <translation>نسخ الكود</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+</context>
+<context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>الانتقال إلى سؤال</translation>
+    </message>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>البحث في أسئلتي في هذه المحادثة</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>End of chat</source>
+        <translation>نهاية المحادثة</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>اختصارات لوحة المفاتيح</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>تكبير النص</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>المحادثة التالية</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>المحادثة السابقة</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>إعادة ضبط حجم النص</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>تمرير نصف صفحة لأسفل</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>تمرير نصف صفحة لأعلى</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>البحث عن إجراء أو مفتاح</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>تصغير النص</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>بداية المحادثة</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>عندما يكون حقل الكتابة فارغًا</translation>
+    </message>
+</context>
+<context>
+    <name>SidePanel</name>
+    <message>
+        <source>Analysis progress</source>
+        <translation>تقدّم التحليل</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>الأدلة</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>لا توجد نتائج مطابقة</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>استعادة الإعدادات الافتراضية</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>تعليمات النظام</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPrompts</name>
+    <message>
+        <source>Enter instructions before replacing the inherited prompt.</source>
+        <translation>أدخل تعليمات قبل استبدال التوجيه الموروث.</translation>
+    </message>
+    <message>
+        <source>Instructions for all chats with this file…</source>
+        <translation>تعليمات لكل محادثات هذا الملف…</translation>
+    </message>
+    <message>
+        <source>Instructions for this chat only…</source>
+        <translation>تعليمات لهذه المحادثة فقط…</translation>
+    </message>
+    <message>
+        <source>Replace inherited instructions</source>
+        <translation>استبدال التعليمات الموروثة</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>This file</source>
+        <translation>هذا الملف</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MarkdownDocument</name>
+    <message>
+        <source>Image</source>
+        <translation>صورة</translation>
     </message>
 </context>
 </TS>

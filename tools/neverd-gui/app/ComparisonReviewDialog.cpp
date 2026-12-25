@@ -13,11 +13,11 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
-#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "EmptyState.h"
 #include "Icons.h"
 #include "RecordDetails.h"
+#include "ReportTable.h"
 #include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
@@ -74,7 +74,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   auto *Split = new QSplitter(Qt::Vertical, this);
   Split->setChildrenCollapsible(false);
   History = new ComparisonModel(Session, ComparisonModel::Kind::Reviews, this);
-  auto *List = new ComparisonTable(Split, History, "reviewHistory", {5});
+  auto *List = new ReportTable(Split, History, "reviewHistory", {5});
   // Leave the remaining width to the note instead of the five short fields.
   List->setInitialWidth(0, 64);
   List->setInitialWidth(1, 144);

@@ -1014,7 +1014,15 @@ resolveMedCallTargetImpl(const MedBlock &Block, size_t Before,
                                    Architecture, Image, Depth + 1);
       if (!Base || !Base->ThroughSlot || !consumeCallTargetWork(WorkRemaining))
         return std::nullopt;
-      const auto Pointer = readImmutableImagePointer(*Image, Base->Address);
+      auto Pointer = readImmutableImagePointer(*Image, Base->Address);
+      // A linked ELF image's cell the loader binds to an object of the
+      // image holds that object's address (BinaryImage::BoundObjectCells):
+      // the GOT cell position-independent code loads an exported function
+      // pointer's address from, before it loads the pointer to call it.
+      if (!Pointer)
+        if (const auto Cell = Image->BoundObjectCells.find(Base->Address);
+            Cell != Image->BoundObjectCells.end())
+          Pointer = Cell->second;
       if (Pointer) {
         llvm::APInt Slot(Address->Offset.getBitWidth(), *Pointer, false, true);
         Slot += Address->Offset;
@@ -1988,6 +1996,34 @@ std::optional<int64_t> relStackOff(const MedFunc &Func,
   if (!Base)
     return std::nullopt;
   return safety::detail::checkedStackOffset(*Base, Step->Delta, Step->Subtract);
+}
+
+bool addressedBelowItsStackPointer(const MedFunc &Func,
+                                   const TargetRegInfo &TRI, MedVar Address,
+                                   MedDefSiteIndex *Defs) {
+  int64_t Displacement = 0;
+  for (int Depth = 0;
+       Depth <= ::neverd::limits::ir::kMedABIPassSupportRelStackOffDepthLimit;
+       ++Depth) {
+    if (Address.isConst())
+      return false;
+    if (Address.Kind == MedVar::Reg && Address.RegOff == TRI.StackPointer)
+      return Displacement < 0;
+    const MedDefSite Site =
+        Defs ? Defs->find(Address) : findFuncDef(Func, Address);
+    if (Site.Ambiguous || Site.Phi || !Site.Op)
+      return false;
+    const auto Step = parseStackAddressStep(*Site.Op);
+    if (!Step)
+      return false;
+    const auto Next = safety::detail::checkedStackOffset(
+        Displacement, Step->Delta, Step->Subtract);
+    if (!Next)
+      return false;
+    Displacement = *Next;
+    Address = *Step->Base;
+  }
+  return false;
 }
 
 std::pair<va_t, va_t> RelocationSymbolIndex::kernelLogData() const {

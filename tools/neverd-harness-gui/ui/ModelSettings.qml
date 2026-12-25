@@ -51,7 +51,7 @@ SheetDialog {
         text: qsTr("Model and analysis settings")
     }
     function values() {
-        return {protocol: selectedProtocol, url: endpoint.text.trim(), model: modelName.text.trim(),
+        const result = {protocol: selectedProtocol, url: endpoint.text.trim(), model: modelName.text.trim(),
             contextTokens: Number(contextSize.text), followModelContext: followLimit.checked,
             outputTokens: Number(outputSize.text), useModelDefaults: usingDefaults,
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
@@ -59,6 +59,8 @@ SheetDialog {
             completionTokenField: selectedProtocol === "chat-completions"
                                   ? tokenFields[tokenField.currentIndex] : (baseline.completionTokenField || "auto"),
             capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""}
+        if (steerReplies.currentIndex > 0) result.steerReplies = steerReplies.currentIndex === 1
+        return result
     }
     function serverSettings() {
         return {protocol: selectedProtocol, url: endpoint.text.trim(),
@@ -158,6 +160,7 @@ SheetDialog {
         usingDefaults = !!baseline.useModelDefaults && defaults.known
         serverWindow = usingDefaults ? baseline.contextTokens : 0
         selectedEffort = baseline.reasoningEffort || ""
+        steerReplies.currentIndex = baseline.steerReplies === undefined ? 0 : baseline.steerReplies ? 1 : 2
         mcp.text = text(backend.mcpPath); secret.clear(); removeKey.checked = false; reveal.checked = false
         followLimit.checked = !!baseline.followModelContext || !modelName.text
         checkLimit()
@@ -520,7 +523,7 @@ SheetDialog {
                     onClicked: expanded = !expanded
                     Layout.maximumWidth: form.availableWidth
                 }
-                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
             }
             GridLayout {
                 visible: advanced.expanded
@@ -559,6 +562,28 @@ SheetDialog {
                     selection: dialog.selectedEffort
                     onPicked: key => dialog.selectedEffort = key
                     Layout.fillWidth: true
+                }
+                FormLabel {
+                    id: steerRepliesLabel
+                    Layout.columnSpan: 2
+                    text: qsTr("Brief replies to updates")
+                }
+                ChoiceField {
+                    id: steerReplies
+                    objectName: "steerReplies"
+                    Accessible.name: steerRepliesLabel.text
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    model: [qsTr("Automatic"), qsTr("On"), qsTr("Off")]
+                }
+                Label {
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: qsTr("Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.")
+                    color: Theme.secondary
+                    wrapMode: Text.Wrap
+                    font.pointSize: Theme.smallPointSize
                 }
                 FormLabel {
                     id: versionLabel

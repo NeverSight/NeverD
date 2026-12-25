@@ -11,6 +11,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "Theme.h"
@@ -194,7 +195,7 @@ void ComparisonValidationDialog::run() {
           return;
         Pending = false;
         if (Message["status"].toString() != "ok") {
-          Status->setText(Message["error"].toObject()["message"].toString());
+          Status->setText(workerFailureText(Message));
           controls();
           return;
         }

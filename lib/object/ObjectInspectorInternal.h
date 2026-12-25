@@ -175,9 +175,17 @@ extractPlayStationPackageFile(llvm::StringRef File,
 bool isPlayStationMedia(llvm::StringRef File);
 llvm::Error inspectPlayStationMedia(llvm::StringRef File, Report &);
 llvm::Error inspectPlayStationMediaScan(llvm::StringRef File, Report &);
+/// Why the media table does not read \p File: an image of raw sectors, or
+/// a stream of XA sectors, whose framing lies between their data.
+std::optional<std::string> mediaScanRefusal(llvm::StringRef File);
 llvm::Expected<std::vector<uint8_t>>
 decodePlayStationMedia(llvm::StringRef File, const llvm::json::Value &Member,
                        bool WithinFile);
+/// An Image4 container (IMG4, IM4P, IM4M or IM4R) and its payload, decoded
+/// ("payload" or 0) or as the file keeps it ("stored").
+llvm::Error inspectImg4(llvm::StringRef File, Report &);
+llvm::Expected<std::vector<uint8_t>>
+extractImg4Payload(llvm::StringRef File, const llvm::json::Value &Member);
 /// A stream of CD-ROM XA sectors, as sector bodies of 2336 bytes or raw
 /// sectors of 2352, by every subheader; its audio channels; and the WAV
 /// file one decodes to, by its index in the channels table.

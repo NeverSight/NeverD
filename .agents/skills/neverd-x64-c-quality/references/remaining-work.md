@@ -1599,8 +1599,28 @@ conditional memory, invocation lifetime and both C routes remain open.
   surplus stack suffix of literal integer zeros is omitted in C. Never trim
   from the shortened comment, count '%' characters or discard frame stores.
   Floating, positional and count-writing conversions keep the machine tail.
+  At a same-width raw integer read, use the format's signedness. A saved
+  load with one consumer can use it in its C declaration too. Do not change
+  the width of the memory access or retype a shared arithmetic input.
   The preview does not authorize a native relocation or select a Windows
   `swprintf` signature by name.
+- For system calls, a declared enum supplies its own names, including the
+  first valid spelling of same-value aliases. Do not infer a mask just
+  because constants are powers of two. Match name, arity and parameter
+  roles in `CallArgumentConstants.cpp` on both C routes. Keep `POOL_TYPE`
+  separate from 64-bit `POOL_FLAGS`; check unknown bits and macro scope.
+  Check assignments and mask operations through copies and joins, including
+  a conflicting raw use. Test both orders of equality, an inverted branch,
+  low-byte AND tests and switch cases (including aliases and unknown values).
+  Do not replace a mask's zero test with a zero-valued enum. Bind the meaning
+  to the owner, not an interned constant. Settle LLVM-C domains before
+  inlining can cache operand text.
+  Exercise wrappers with the caller alone and with the definition present,
+  including reordered parameters, a second layer and an arithmetic negative
+  control. Compare cold, reused and prepared Win64 summaries. A transfer is
+  evidence for a display domain, never a new arity or register read.
+  For integer tags check literal order and spaces against the numeric
+  value; leave pointer tags and raw WDF dispatches with hidden globals alone.
 - The i386 `_setjmp3` runtime prototype now owns its two fixed stack words
   and open DWORD tail before SSA. Both C routes preserve the buffer pointer,
   count and every recovered tail argument through direct, loaded-IAT and

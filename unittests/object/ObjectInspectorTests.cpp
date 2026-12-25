@@ -9,6 +9,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../loader/Img4Fixture.h"
 #include "../sbf/SBFFixtureBuilder.h"
 #include "ObjectInspectorFixture.h"
 #include "gtest/gtest.h"
@@ -326,8 +327,8 @@ TEST_F(ObjectInspector, APEsDialogsAndMenusReadInEitherForm) {
                               "A\0",
                               24));
   write("keys.bin", StringRef("\1\0\x41\0\x64\0\0\0", 8));
-  // Two dialogs of two controls, the first with four bytes of creation data:
-  // a DLGTEMPLATE's size word counts itself, a DLGTEMPLATEEX's does not.
+  // Two dialogs of two controls, the first with four bytes of creation data,
+  // its size word counting the bytes after it in either form.
   struct Bytes {
     std::string S;
     Bytes &w(uint16_t V) {
@@ -350,7 +351,7 @@ TEST_F(ObjectInspector, APEsDialogsAndMenusReadInEitherForm) {
   Bytes Classic;
   Classic.d(0).d(0).w(2).w(0).w(0).w(0x20).w(0x20).w(0).w(0).text("T");
   Classic.align().d(0x50000000).d(0).w(1).w(2).w(3).w(4).w(0x10);
-  Classic.w(0xFFFF).w(0x80).text("A").w(6).d(0xDEADBEEF);
+  Classic.w(0xFFFF).w(0x80).text("A").w(4).d(0xDEADBEEF);
   Classic.align().d(0x50000000).d(0).w(5).w(6).w(7).w(8).w(0x11);
   Classic.w(0xFFFF).w(0x82).text("B").w(0);
   write("classic.bin", Classic.S);
@@ -1121,7 +1122,8 @@ TEST_F(ObjectInspector, ADiscImageListsItsTreeAndGivesItsFiles) {
       {"/MOVIES/LOOP", "", "Directory, sector 19"},
       {"/MOVIES/PART.BIN", "0x800",
        "File whose data goes on in the next record, sector 25"},
-      {"/MOVIES/PART.BIN", "0x64", "File, sector 26"},
+      {"/MOVIES/PART.BIN", "0x64",
+       "Later part of a file an earlier record begins, sector 26"},
       {"/MOVIES/TRACK.DA", "0x800", "CD-DA audio track, sector 24"}};
   const std::vector<std::string> Loop{
       "/MOVIES/LOOP at sector 19 is a directory listed before; it is not "
@@ -1171,7 +1173,7 @@ TEST_F(ObjectInspector, ADiscImageListsItsTreeAndGivesItsFiles) {
               "/MOVIES/INTRO.STR",
               Name == "disc.iso" ? "CD-ROM XA sectors" : ""},
           {"/MOVIES/TRACK.DA", "CD-DA audio track"},
-          {"/MOVIES/PART.BIN", "goes on in another record"},
+          {"/MOVIES/PART.BIN", "recorded in more than one record"},
           {"/MOVIES", "is a directory"},
           {"/MOVIES/NONE.BIN", "no NONE.BIN"}}) {
       if (Why.empty())
@@ -1187,6 +1189,11 @@ TEST_F(ObjectInspector, ADiscImageListsItsTreeAndGivesItsFiles) {
           << Member.str();
       EXPECT_FALSE(sys::fs::exists(path("refused.out")));
     }
+    // The file's last record, by its index, is no file of its own either.
+    EXPECT_EQ(code(query(Name, json::Object{{"action", "extract"},
+                                            {"member", 6},
+                                            {"output", path("tail.out")}})),
+              "invalid_selection");
   }
   // A file's bytes lie in one run of a cooked image only.
   const auto Rows = query("disc.iso", json::Object{{"table", "files"}});
@@ -1225,7 +1232,10 @@ TEST_F(ObjectInspector, AnXboxDiscListsItsTreeAndGivesItsFiles) {
     Volume.text(At + 14, Name);
   };
   Entry(33 * kDiscSector, 5, 0, 34, kDiscSector, 0x10, "media");
-  Entry(33 * kDiscSector + 20, 0, 0, 35, 100, 0x20, "default.xbe");
+  Entry(33 * kDiscSector + 20, 0, 12, 35, 100, 0x20, "default.xbe");
+  // Two empty directories, which name no table.
+  Entry(33 * kDiscSector + 48, 0, 16, 0, 0, 0x10, "e1");
+  Entry(33 * kDiscSector + 64, 0, 0, 0, 0, 0x10, "e2");
   Entry(34 * kDiscSector, 0, 7, 36, 50, 0x20, "intro.xmv");
   Entry(34 * kDiscSector + 28, 0, 0, 33, kDiscSector, 0x10, "loop");
   for (size_t K = 0; K < 50; ++K)
@@ -1240,6 +1250,8 @@ TEST_F(ObjectInspector, AnXboxDiscListsItsTreeAndGivesItsFiles) {
                     R.getAsObject()->getString("value").value_or("").str()});
   EXPECT_EQ(Rows, (std::vector<std::pair<std::string, std::string>>{
                       {"/default.xbe", "0x64"},
+                      {"/e1", ""},
+                      {"/e2", ""},
                       {"/media", ""},
                       {"/media/intro.xmv", "0x32"},
                       {"/media/loop", ""}}));
@@ -1250,7 +1262,7 @@ TEST_F(ObjectInspector, AnXboxDiscListsItsTreeAndGivesItsFiles) {
       "not listed again");
   unsigned Out = 0;
   for (json::Value Member : {json::Value("/MEDIA/INTRO.XMV"),
-                             json::Value("media\\intro.xmv"), json::Value(2)}) {
+                             json::Value("media\\intro.xmv"), json::Value(4)}) {
     const std::string Output = path(("xbox.out" + Twine(Out++)).str());
     const auto Done = query("xbox.iso", json::Object{{"action", "extract"},
                                                      {"member", Member},
@@ -1522,9 +1534,9 @@ std::string timPicture(unsigned Mode) {
 
 // A VAG of three blocks: silence, the samples 1 to 7 and -8 to -1 shifted
 // to full scale, and one of filter 1 that only carries the last sample on.
-std::string vagSound(unsigned SecondFilter = 1) {
+std::string vagSound(unsigned SecondFilter = 1, unsigned LastFlags = 1) {
   PSBytes V;
-  V.raw("VAGp").be32(0x20).be32(0).be32(48).be32(22050).padTo(0x20);
+  V.raw("VAGp").be32(0x20).be32(0).be32(80).be32(22050).padTo(0x20);
   V.raw("probe").padTo(0x30);
   V.padTo(0x40);
   // Shift 0 and filter 0: each nibble is a sample at full scale.
@@ -1533,8 +1545,16 @@ std::string vagSound(unsigned SecondFilter = 1) {
   for (unsigned K = 0; K < 14; ++K)
     V.S.push_back(char((2 * K + 1) % 16 | ((2 * K + 2) % 16) << 4));
   V.S.push_back(char(SecondFilter << 4));
-  V.S.push_back(1);
+  V.S.push_back(char(LastFlags));
   V.padTo(0x60);
+  // The block VAG files end with, flags 7 and loud nibbles, which no sound
+  // reaches, and one past it.
+  V.S.push_back(0);
+  V.S.push_back(7);
+  V.S.append(14, char(0x77));
+  V.S.push_back(0);
+  V.S.push_back(0);
+  V.S.append(14, char(0x77));
   return V.S;
 }
 
@@ -1583,7 +1603,8 @@ TEST_F(ObjectInspector, PlayStationPicturesAndSoundsDecode) {
   write("indexed.tim", timPicture(0));
   write("direct.tim", timPicture(2));
   write("probe.vag", vagSound());
-  write("bad.vag", vagSound(5));
+  write("marked.vag", vagSound(1, 0));
+  write("unpredicted.vag", vagSound(5));
   const auto Rows = [&](StringRef Name, StringRef Table) {
     std::vector<std::pair<std::string, std::string>> Out;
     const auto Report = query(Name, json::Object{{"table", Table}});
@@ -1621,12 +1642,14 @@ TEST_F(ObjectInspector, PlayStationPicturesAndSoundsDecode) {
   ASSERT_EQ(Width, 8u);
   ASSERT_EQ(Height, 2u);
   ASSERT_EQ(Pixels.size(), 8u * 2 * 4);
+  // Its colours ask for semi-transparency: half transparent, as the GPU's
+  // first blending mode draws them.
   for (unsigned K = 0; K < 16; ++K) {
     const uint8_t *P = &Pixels[K * 4];
     EXPECT_EQ(P[0], 0);
     EXPECT_EQ(P[1], 0);
     EXPECT_EQ(P[2], uint8_t(K << 3 | K >> 2)) << K;
-    EXPECT_EQ(P[3], 255) << K;
+    EXPECT_EQ(P[3], 128) << K;
   }
   // Palette 0's index 0 is the colour 0x0000, which draws nothing.
   Pixels = pngPixels(Decode("indexed.tim", 0), Width, Height);
@@ -1649,13 +1672,16 @@ TEST_F(ObjectInspector, PlayStationPicturesAndSoundsDecode) {
   }
   int Last = Samples[55];
   for (unsigned K = 0; K < 28; ++K) {
-    Last = (Last * 60 + 32) >> 6;
+    Last = (Last * 60) >> 6;
     EXPECT_EQ(Samples[56 + K], Last) << K;
   }
-  EXPECT_EQ(code(query("bad.vag", json::Object{{"action", "extract"},
-                                               {"member", 0},
-                                               {"output", path("bad.out")}})),
-            "invalid_selection");
+  // Without the end flag, the block of flags 7 ends it as well.
+  EXPECT_EQ(Decode("marked.vag", 0), Wave);
+  // A filter past the SPU's five predicts nothing.
+  const std::string Unpredicted = Decode("unpredicted.vag", 0);
+  ASSERT_EQ(Unpredicted.size(), Wave.size());
+  for (size_t At = 44 + 56 * 2; At < Unpredicted.size(); At += 2)
+    EXPECT_EQ(support::endian::read16le(Unpredicted.data() + At), 0u);
   // Both kinds within another file, by their index in the media table.
   std::string Archive(0x100, 'x');
   Archive += timPicture(0);
@@ -1672,6 +1698,26 @@ TEST_F(ObjectInspector, PlayStationPicturesAndSoundsDecode) {
   EXPECT_EQ(Media, (std::vector<std::pair<std::string, std::string>>{
                        {"0x100", "TIM"}, {"0x400", "VAG"}}));
   EXPECT_EQ(Decode("archive.bin", 1, json::Object{{"table", "media"}}), Wave);
+  // On a disc image of 2048-byte sectors the media table is the media's, not
+  // the files table; a raw image's framing lies between its sectors' data.
+  auto Cooked = playStationImage();
+  const std::string Picture = timPicture(2);
+  std::copy(Picture.begin(), Picture.end(), Cooked.begin() + 25 * kDiscSector);
+  write("media.iso", toStringRef(Cooked));
+  write("media.bin", toStringRef(rawImage(Cooked)));
+  const auto OnDisc = query("media.iso", json::Object{{"table", "media"}});
+  ASSERT_EQ(OnDisc.getString("status"), "ok");
+  ASSERT_EQ(OnDisc.getArray("rows")->size(), 1u);
+  EXPECT_EQ(row(OnDisc).getString("name"), "0xc800");
+  EXPECT_EQ(Decode("media.iso", 0, json::Object{{"table", "media"}}),
+            Decode("direct.tim", 0));
+  EXPECT_EQ(code(query("media.bin", json::Object{{"table", "media"}})),
+            "unsupported_input");
+  EXPECT_EQ(code(query("media.bin", json::Object{{"action", "extract"},
+                                                 {"table", "media"},
+                                                 {"member", 0},
+                                                 {"output", path("m.out")}})),
+            "invalid_selection");
 }
 
 // The body of a Form 2 sector of CD-ROM XA audio: its subheader twice and
@@ -1761,14 +1807,11 @@ TEST_F(ObjectInspector, XAAudioChannelsDecode) {
       EXPECT_EQ(Stereo[2 * Frame + 1],
                 int16_t(Nibble(0, 2 * Pair + 1, K) << 12));
     }
-  int Old = Stereo[2 * 111], Older = Stereo[2 * 110];
+  int Old = Stereo[2 * 111];
   for (unsigned K = 0; K < 28; ++K) {
-    const int Sample = (Old * 60 + 32) >> 6;
-    Older = Old;
-    Old = Sample;
-    EXPECT_EQ(Stereo[2 * (112 + K)], Sample) << K;
+    Old = (Old * 60) >> 6;
+    EXPECT_EQ(Stereo[2 * (112 + K)], Old) << K;
   }
-  (void)Older;
   auto Mono = Samples("movie.xa", 1, Channels, Rate);
   EXPECT_EQ(Channels, 1u);
   EXPECT_EQ(Rate, 18900u);
@@ -1791,6 +1834,68 @@ TEST_F(ObjectInspector, XAAudioChannelsDecode) {
                 .getString("status"),
             "ok");
   EXPECT_EQ(Samples("intro2.xa", 0, Channels, Rate), Mono);
+}
+
+TEST_F(ObjectInspector, AnImage4ContainerGivesItsPayloadAndManifest) {
+  using namespace ::neverd::test::img4fx;
+  const Bytes Boot(100, 0x5A);
+  write("ibot.img4",
+        toStringRef(img4File(
+            im4p("ibot", complzss(Boot),
+                 {context(0, sequence({ia5("PAYP"),
+                                       set({property("mmap", integer(7))})}))}),
+            "ibot")));
+  const Bytes Keybags = sequence({sequence(
+      {integer(1), octets(Bytes(16, 0x11)), octets(Bytes(32, 0x22))})});
+  write("sepi.im4p",
+        toStringRef(im4p("sepi", Bytes(48, 0x33), {octets(Keybags)})));
+  using Row = std::pair<std::string, std::string>;
+  const auto Rows = [&](StringRef Name, StringRef Table) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found)
+        Out.push_back({R.getAsObject()->getString("name").value_or("").str(),
+                       R.getAsObject()->getString("value").value_or("").str()});
+    return Out;
+  };
+  EXPECT_EQ(Rows("ibot.img4", "payload"),
+            (std::vector<Row>{{"type", "ibot"},
+                              {"description", "NeverD test payload"},
+                              {"payload", "0x1f1"},
+                              {"decoded size", "0x64"},
+                              {"PAYP/mmap", "0x7"}}));
+  EXPECT_EQ(Rows("ibot.img4", "manifest"),
+            (std::vector<Row>{{"version", "0x0"},
+                              {"MANP/CHIP", "0x8103"},
+                              {"MANP/BNCH", "01020304"},
+                              {"ibot/DGST", "090807"}}));
+  EXPECT_EQ(Rows("ibot.img4", "restore"),
+            (std::vector<Row>{{"IM4R/BNCN", "0102030405060708"}}));
+  EXPECT_EQ(Rows("sepi.im4p", "keybags"),
+            (std::vector<Row>{{"production", std::string(32, '1') + ":" +
+                                                 std::string(64, '2')}}));
+  // The payload decoded, or as the file keeps it; an encrypted one only so.
+  const auto Extract = [&](StringRef Name, json::Value Member) {
+    const auto Done = query(Name, json::Object{{"action", "extract"},
+                                               {"member", std::move(Member)},
+                                               {"output", path("p.out")}});
+    std::string Bytes;
+    if (Done.getString("status") == "ok")
+      if (auto File = MemoryBuffer::getFile(path("p.out")))
+        Bytes = (*File)->getBuffer().str();
+    sys::fs::remove(path("p.out"));
+    return std::make_pair(Done.getString("status").value_or("").str(), Bytes);
+  };
+  EXPECT_EQ(Extract("ibot.img4", "payload"),
+            std::make_pair(std::string("ok"), std::string(100, 0x5A)));
+  EXPECT_EQ(Extract("sepi.im4p", "stored"),
+            std::make_pair(std::string("ok"), std::string(48, 0x33)));
+  EXPECT_EQ(code(query("sepi.im4p", json::Object{{"action", "extract"},
+                                                 {"member", "payload"},
+                                                 {"output", path("p.out")}})),
+            "invalid_selection");
 }
 
 } // namespace

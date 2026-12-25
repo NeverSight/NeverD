@@ -18,7 +18,25 @@ The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both g
 
 In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-access) is the default. The model can fetch URLs and run commands as your OS account without per-call confirmation, including outside the project. Output can reach the model provider. The workbench chat, subtasks and MCP gateway do not inherit these tools.
 
-Each client restores its own chat. [HarnessProcess](../tools/neverd-harness/client/HarnessProcess.cpp) assembles a large update before displaying any of it; the plugin receives only the public chat fields. The private desktop protocol is not MCP. The gateway and `neverd-mcp` share [version negotiation](../tools/common/transport/McpProtocol.h), not tools or permissions.
+Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
+
+The [workbench chat](../tools/neverd-harness/README.md#chat-in-neverd-gui)
+and standalone chat share a Qt text document for Markdown, not a QML
+workspace or a session. Detaching reuses the panel and its process. The
+runtime owns the queue, chat history and counters. The workbench picker
+works on the displayed messages; queue and branch actions use temporary
+row keys, not caller-supplied message offsets. Branches start with public
+text, not execution records or previous attachments. Archived rows are
+outside the visible clear-history set.
+
+File and chat instructions for a workbench binding live under
+`workbench-prompts/` in the private Harness home. The client receives only
+the selected file and chat layers, not global instructions. The writer
+checks the active chat and the layers as read before saving. Opening an
+editor does not start analysis, change the standalone selection or grant
+access to investigation data.
+
+[HarnessProcess](../tools/neverd-harness/client/HarnessProcess.cpp) assembles a large update before displaying any of it; the plugin receives only the public chat fields. The private desktop protocol is not MCP. The gateway and `neverd-mcp` share [version negotiation](../tools/common/transport/McpProtocol.h), not tools or permissions.
 
 **[Background experts](../tools/neverd-harness/README.md#expert-checks).** The standalone runtime owns the queue, named transcripts, usage and per-chat results. A foreground turn can finish while a worker continues. A user-authorized local checker evaluates a staged text file; rejection returns diagnostics to the same expert. Only the runtime can publish that candidate after a pass. Approval is single-use and not restored from a project. The desktop is a client, not a second runner. These assignments are not workbench edits or ToolHub grants.
 
@@ -27,6 +45,8 @@ Each client restores its own chat. [HarnessProcess](../tools/neverd-harness/clie
 **[Batch series](../tools/neverd-harness/README.md#continue-across-batches).** Version 2 keeps a single approved plan, foreground slot, name reservations and per-item budgets until completion. All inputs are pinned at the start. A step takes the toolchain from its verified predecessor and checks the cumulative input set. The original worker can inspect its last published correction separately from a pending proposal. A sole successful proposal write hands off to local testing without asking the provider for an acknowledgement. One repair per logical item enters an update; a full replay decides whether more work is needed. Every step has its own receipt and atomic publication. A failed step stops the series without undoing earlier releases. Neither reopening a conversation nor reading a receipt authorizes another step.
 
 The optional [CLI restart boundary](../tools/neverd-harness/README.md#restart-before-another-repair) is a completed scan with no work in flight. A fresh invocation must supply the previous process's checkpoint digest. The runtime checks the plan, working tree, original native transcripts, profile and limits before claiming the checkpoint. It restores the repair ledger and rechecks each transcript when its worker acquires a slot. It does not replay tool side effects or resume an ambiguous write.
+
+[Supervised CLI series](../tools/neverd-harness/README.md#recover-a-worker-during-a-check) instead keep one local trial or staging update alive in the caller. The worker owns the model, expert audit and publication. The caller retains the continuation and local result in memory until the worker consumes them. A replacement must match the interrupted receipt, transcript, audit and approved plan. Only the CLI can opt into this single-flight path. No outstanding operation means no automatic restart.
 
 **[Independent chat forks](../tools/neverd-harness/README.md#independent-chat-forks).** A fork copies completed public history into a new conversation without starting a model turn. Files remain shared within the project. Workers, pending commands and approvals stay with the source.
 
@@ -115,6 +135,12 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 **Locate by fragment ID (off by default).** [`--locator-read-study`](../tools/neverd-harness/README.md#locating-answers-by-fragment-id) asks the private reader for a fragment number or a directed pair `[sourceID,targetID]`, never a value. `[2,2]` names both roles in one statement; `[2,3]` links an explicit topic to its next property. Local code checks the complete answer and ordered file evidence. Ambiguity preserves the reply. Only a proven conflict permits one paid recheck. Four rounds, 256 turns: all 14 lookup selections parsed, but none passed local proof. No recheck. On 125 comparable pairs, visible correct 94 → 97, strict passes 88 → 91, P90 +2.60%, tokens +1.48%.
 
 **Select a verified candidate (off by default).** [`--choice-read-study`](../tools/neverd-harness/README.md#selecting-locally-verified-candidate-ids) checks all complete claims and adjacent topic–property pairs against the entire answer and ordered file evidence. No qualifying candidate means no extra request. Otherwise a private reader may return only a listed ID such as `C1`, or `?` to abstain. Only a proven conflict allows one paid recheck. Selecting a candidate does not earn credit. All 18 candidate sets were empty (15 lookups, three filters). No reader call or recheck. Four rounds, 128 fully metered pairs: correct 103 → 102, strict passes 98 → 95, P90 +7.02%, tokens +1.46%.
+
+**Directed evidence from file reads (off by default).** [`--graph-read-study`](../tools/neverd-harness/README.md#building-a-directed-evidence-graph-during-reads) records the ordered call and file chain, field roles, column positions and record numbers while reading a lookup table. Roles follow the query, not the column order. Only an explicit binding supported by the whole draft can go to the private ID selector. Ambiguous sources or directions do not trigger a recheck. Only a proven conflict permits one paid recheck. In four rounds (256 attempts), direct lookups went from 20/32 to 25/32 correct. Seven remained ambiguous; there were no rechecks. On 127 fully metered pairs, correct answers rose from 106 to 111 and strict passes from 100 to 105. P90 fell 11.85% and token use fell 3.42%. These changes cannot be attributed to the graph. After dev changed the system instructions, both arms were checked again offline. The live figures refer to the frozen build.
+
+**Binding answers to read evidence (off by default).** [`--binding-read-study`](../tools/neverd-harness/README.md#binding-natural-answers-to-directed-evidence) checks a named property and its subject against the directed graph. Every supporting row must hold and repeated answers must agree. A lone value with overlapping roles needs an explicit one-field request and a distinct, witnessed reverse edge to establish a conflict. Unclear direction or an unsupported claim does not justify a recheck. No public answer format or extra classifier is required. Four rounds, 256 attempts: direct lookups stayed at 22/32. Ten replies were unresolved; no private selections or rechecks occurred. On 126 comparable pairs, exact answers fell from 108 to 105 and strict passes from 103 to 101. P90 rose 7.91% and tokens 0.84%.
+
+**Generation-time references (off by default).** [`--citation-read-study`](../tools/neverd-harness/README.md#citing-a-file-record-during-answer-generation) invites one optional, private reference to the final table record in the same response. Harness checks the key, field direction, public conclusion and every supporting claim against ordered read receipts. The user sees only the answer. A missing or invalid reference is not itself a contradiction. Only a proven conflict permits one tool-free recheck. The 10 unresolved historical answers were simulated at their recorded clause counts; their original text was unavailable.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 

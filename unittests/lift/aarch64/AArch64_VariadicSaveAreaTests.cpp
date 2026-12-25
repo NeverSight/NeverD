@@ -226,14 +226,13 @@ protected:
               ReferenceSource.string(), "-o", ReferenceObject.string()});
     ASSERT_EQ(ReferenceBuilt.exitCode, 0) << ReferenceBuilt.err;
     const auto Built =
-        exec(NEVERD_TEST_CLANG,
-             {"-std=gnu11", "-O2", "-fno-strict-aliasing", HostSource.string(),
-              ReferenceObject.string(),
+        exec(NEVERD_TEST_CLANG, {"-std=gnu11", "-O2", "-fno-strict-aliasing",
+                                 HostSource.string(), ReferenceObject.string(),
 #if defined(__linux__)
-              // A target FMA may lower to a host libm call.
-              "-lm",
+                                 // A target FMA may lower to a host libm call.
+                                 "-lm",
 #endif
-              "-o", Program.string()});
+                                 "-o", Program.string()});
     ASSERT_EQ(Built.exitCode, 0) << Built.err << "\n" << C;
     EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << C;
   }
@@ -335,13 +334,22 @@ int fixed_e(int x) {
   return fixed(x, x + 1, x + 2, x + 3, p, q, r, x + 9, x + 10);
 }
 )C";
-  const auto Object = compile("aarch64-linux-gnu", Kernel, "fixed", {"-O0"});
-  const auto High = decompileToHighC(Object);
-  ASSERT_EQ(High.exitCode, 0) << High.err;
-  const auto C = readText(tmpFile("decompiled_high.c"));
-  ASSERT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
-  expectRunsLikeKernel(C, Kernel, "fixed_e", {"fixed_e", "fixed"},
-                       {0, 1, -1, 7, -19, 127});
+  // Darwin packs r.z and s into opposite halves of the same stack word;
+  // Clang can store one from a GPR and the other from a vector register.
+  for (const char *Target : {"aarch64-linux-gnu", "arm64-apple-macos11"}) {
+    SCOPED_TRACE(Target);
+    const auto Object = compile(Target, Kernel, "fixed", {"-O0"});
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+      const auto Built = LLVM ? decompileToC(Object) : decompileToHighC(Object);
+      ASSERT_EQ(Built.exitCode, 0) << Built.err;
+      const auto C =
+          readText(tmpFile(LLVM ? "decompiled.c" : "decompiled_high.c"));
+      ASSERT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+      expectRunsLikeKernel(C, Kernel, "fixed_e", {"fixed_e", "fixed"},
+                           {0, 1, -1, 7, -19, 127});
+    }
+  }
 }
 
 // With no vector half, the integer save area and the va_list that addresses

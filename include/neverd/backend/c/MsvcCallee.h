@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -78,11 +79,11 @@ inline bool msvcMatchIdentifier(const MsvcCallee &Row,
   case MsvcMatchKind::Suffix:
   case MsvcMatchKind::SuffixOrDtorAlias:
     if (Row.MatchKind == MsvcMatchKind::SuffixOrDtorAlias &&
-        Identifier.contains("::~"))
+        Identifier.contains(':') && Identifier.contains("::~"))
       return true;
     return Identifier.size() > Row.Match.size() &&
-           Identifier.ends_with(Row.Match) &&
-           Identifier[Identifier.size() - Row.Match.size() - 1] == '_';
+           Identifier[Identifier.size() - Row.Match.size() - 1] == '_' &&
+           Identifier.ends_with(Row.Match);
   }
   return false;
 }
@@ -153,6 +154,11 @@ inline TypeRef msvcSyntheticThis(llvm::StringRef Identifier,
     return NdType::makePtr(NdType::makeInt(1));
   return NdType::makePtr(NdType::makeNamedRecord(Class.str(), 8));
 }
+
+/// The arguments a call of the MSVC member function \p Symbol passes,
+/// `this` first, as its decorated name states them: ??0Derived@@QEAA@H@Z
+/// states Derived::Derived(int). None for a name that does not decode so.
+std::optional<unsigned> msvcMemberArgCount(llvm::StringRef Symbol);
 
 template <typename IsUnknown, typename KeepExtra>
 size_t msvcPrintedArgLimit(const MsvcCallee &Row, size_t Have,

@@ -174,7 +174,8 @@ bool appendGSCookie(CanonicalBytes &Bytes, llvm::StringRef Domain,
 
 std::optional<std::array<uint8_t, 32>>
 getSEHGraphDigest(const ExceptionFunction &EH, Arch TargetArch,
-                  bool AllowRepeatedRanges, bool AllowCookieCheck) {
+                  bool AllowRepeatedRanges, bool AllowCookieCheck,
+                  bool AllowFragments) {
   // `__GSHandlerCheck_SEH` checks the frame's stack cookie and hands the
   // same table to `__C_specific_handler`.
   const bool CookieChecked =
@@ -203,7 +204,9 @@ getSEHGraphDigest(const ExceptionFunction &EH, Arch TargetArch,
         !getStableSEHScopeKind(Scope.Kind))
       return std::nullopt;
     const std::optional<ExceptionAddressRange> SemanticRange =
-        getSemanticSEHGuardedRange(Scope, TargetArch, EH.CodeRange);
+        AllowFragments
+            ? getSemanticSEHGuardedRange(Scope, TargetArch, EH)
+            : getSemanticSEHGuardedRange(Scope, TargetArch, EH.CodeRange);
     if (!SemanticRange)
       return std::nullopt;
     SemanticRanges.push_back(*SemanticRange);
@@ -480,7 +483,7 @@ makeToken(const std::array<uint8_t, 32> &GraphDigest,
 std::optional<llvm::mc_rewrite::RewriteWinEHSemanticToken>
 getSEHScopeSemanticToken(const ExceptionFunction &EH, Arch TargetArch,
                          uint32_t ScopeIndex, bool AllowRepeatedRanges,
-                         bool AllowCookieCheck) {
+                         bool AllowCookieCheck, bool AllowFragments) {
   const bool Registration = TargetArch == Arch::X86 && EH.Registration;
   if (Registration ? ScopeIndex >= EH.Registration->Scopes.size()
                    : (!EH.SEH || ScopeIndex >= EH.SEH->Scopes.size()))
@@ -488,7 +491,7 @@ getSEHScopeSemanticToken(const ExceptionFunction &EH, Arch TargetArch,
   const std::optional<std::array<uint8_t, 32>> GraphDigest =
       Registration ? getRegistrationSEHGraphDigest(EH)
                    : getSEHGraphDigest(EH, TargetArch, AllowRepeatedRanges,
-                                       AllowCookieCheck);
+                                       AllowCookieCheck, AllowFragments);
   if (!GraphDigest)
     return std::nullopt;
   return makeToken(*GraphDigest,

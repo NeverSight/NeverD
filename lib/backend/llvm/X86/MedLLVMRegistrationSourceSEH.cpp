@@ -27,7 +27,9 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../eh/MedLLVMBlockHomes.h"
 #include "../eh/MedLLVMEHHelpers.h"
+#include "../eh/MedLLVMGuardedAccesses.h"
 #include "MedLLVMSourceSEHFilter.h"
 
 #include "neverd/backend/ExceptionRewriteContract.h"
@@ -215,11 +217,6 @@ std::optional<uint64_t> constantFilterValue(const MedBlock &Block) {
   return std::nullopt;
 }
 
-bool mayUnwind(const llvm::CallInst &Call) {
-  return !Call.doesNotThrow() && !Call.isMustTailCall() &&
-         !llvm::isa<llvm::IntrinsicInst>(Call);
-}
-
 /// Whether every value \p Blocks define is read only inside them, so a copy of
 /// the blocks reads its own.
 bool keepsItsValues(llvm::ArrayRef<llvm::BasicBlock *> Blocks) {
@@ -293,7 +290,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   const llvm::StringRef PersonalityName =
       EH4 ? "_except_handler4" : "_except_handler3";
   if (const llvm::GlobalValue *Named = Mod->getNamedValue(PersonalityName);
-      Named && !llvm::isa<llvm::Function>(Named))
+      Named && !llvm::isa<llvm::Function>(Named) &&
+      !importPlaceholder(PersonalityName))
     return false;
 
   const RegistrationChainInfo &Chain = *EH.Registration;
@@ -345,41 +343,15 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
 
   // The Med block each LLVM block emits: a block's own, a PHI copy on an edge
   // out of it, or one emission split off it.
-  std::map<const llvm::BasicBlock *, int> HomeOf;
-  std::map<int, llvm::BasicBlock *> Mapped;
-  for (const auto &[Id, Block] : BlockMap)
-    if (Block && Block->getParent() == &Parent && ById.count(Id)) {
-      HomeOf.emplace(Block, Id);
-      Mapped.emplace(Id, Block);
-    }
-  for (const auto &[Block, Edge] : PHICopyEdges)
-    if (Block && Block->getParent() == &Parent && ById.count(Edge.first))
-      HomeOf.emplace(Block, Edge.first);
-  for (llvm::BasicBlock *Start : Layout) {
-    if (!Mapped.count(HomeOf.count(Start) ? HomeOf.at(Start) : -1) ||
-        Mapped.at(HomeOf.at(Start)) != Start)
-      continue;
-    std::vector<const llvm::BasicBlock *> Work{Start};
-    while (!Work.empty()) {
-      const llvm::BasicBlock *Block = Work.back();
-      Work.pop_back();
-      for (const llvm::BasicBlock *Succ : llvm::successors(Block))
-        if (HomeOf.emplace(Succ, HomeOf.at(Block)).second)
-          Work.push_back(Succ);
-    }
-  }
+  auto Homes = med_llvm_eh::BlockHomes::build(Parent, BlockMap);
+  if (!Homes)
+    return false;
+  const llvm::DenseMap<const llvm::BasicBlock *, int> &HomeOf = Homes->homes();
+  const std::map<int, llvm::BasicBlock *> &Mapped = Homes->entries();
   std::map<int, unsigned> EmittedBlocks;
   for (const auto &[Block, Id] : HomeOf)
     if (!PHICopyEdges.count(const_cast<llvm::BasicBlock *>(Block)))
       ++EmittedBlocks[Id];
-  auto LLVMBlocksOf = [&](const std::set<int> &Ids) {
-    std::vector<llvm::BasicBlock *> Blocks;
-    for (llvm::BasicBlock *Block : Layout)
-      if (const auto Home = HomeOf.find(Block);
-          Home != HomeOf.end() && Ids.count(Home->second))
-        Blocks.push_back(Block);
-    return Blocks;
-  };
 
   std::map<va_t, llvm::CallInst *> CallAt;
   for (const auto &[Call, Address] : CallSiteAddrs)
@@ -825,7 +797,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       R.Closed = Exits.empty();
       if (!AllKnown)
         R.NormalResult.reset();
-      R.Body = LLVMBlocksOf(Body);
+      R.Body = Homes->blocksOf(Body);
       R.BodyEntry = Mapped.at(RootId);
       if (!llvm::pred_empty(R.BodyEntry) ||
           llvm::isa<llvm::PHINode>(R.BodyEntry->front()) ||
@@ -897,7 +869,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       }
     if (!Body.count(Filter->second->Id))
       return false;
-    R.FilterBlocks = LLVMBlocksOf(Body);
+    R.FilterBlocks = Homes->blocksOf(Body);
     if (!keepsItsValues(R.FilterBlocks))
       return false;
     const auto Value =
@@ -1017,7 +989,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     // Only markers need an exceptional edge in this stretch.
     for (const llvm::Instruction &Inst : *R.NestedTry)
       if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
-          Call && mayUnwind(*Call))
+          Call && med_llvm_eh::callMayUnwind(*Call))
         return false;
     for (const auto *Block : Child.Body) {
       for (const auto *Succ : llvm::successors(Block))
@@ -1025,7 +997,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
           return false;
       for (const auto &Inst : *Block)
         if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
-            Call && mayUnwind(*Call))
+            Call && med_llvm_eh::callMayUnwind(*Call))
           return false;
     }
   }
@@ -1118,6 +1090,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   }
 
   // Commit.  Nothing below refuses.
+  Homes->layOutTogether();
   // A function without synthetic storage can begin directly in its protected
   // block. New capture homes must be initialized before a try-begin invoke,
   // whose exceptional edge already uses them. Keep static allocas in entry.
@@ -1133,7 +1106,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       if (llvm::isa<llvm::AllocaInst>(Instruction))
         Instruction.moveBefore(Branch->getIterator());
   }
-  llvm::FunctionCallee Personality = Mod->getOrInsertFunction(
+  llvm::FunctionCallee Personality = declareRuntimeRoutine(
       PersonalityName,
       llvm::FunctionType::get(llvm::Type::getInt32Ty(*Ctx), {}, true));
   Parent.setPersonalityFn(llvm::cast<llvm::Constant>(Personality.getCallee()));
@@ -1391,7 +1364,7 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     for (llvm::BasicBlock *Block : Blocks)
       for (llvm::Instruction &Inst : *Block)
         if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
-            Call && mayUnwind(*Call) && Call->getNextNode())
+            Call && med_llvm_eh::callMayUnwind(*Call) && Call->getNextNode())
           Calls.push_back(Call);
     return Calls;
   };
@@ -1440,7 +1413,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
         };
         Mark(R.NestedTry->getSinglePredecessor(), TryBegin);
         Mark(R.NestedTry, TryEnd);
-        med_llvm_eh::makeProtectedAccessesVolatile({R.NestedTry}, FrameAlloca);
+        med_llvm_eh::makeGuardedAccessesVolatile(
+            {R.NestedTry}, FrameAlloca, med_llvm_eh::FrameReaders::Callbacks);
       }
       // The funclet follows its pad, past the function's own code.
       for (llvm::BasicBlock *Block : R.Body)
@@ -1509,7 +1483,8 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
     std::set<llvm::BasicBlock *> Protected;
     for (const Region &R : Regions)
       Protected.insert(R.Blocks.begin(), R.Blocks.end());
-    med_llvm_eh::makeProtectedAccessesVolatile(Protected, FrameAlloca);
+    med_llvm_eh::makeGuardedAccessesVolatile(
+        Protected, FrameAlloca, med_llvm_eh::FrameReaders::Callbacks);
   }
   auto IsNormalSuccessor = [](llvm::Instruction *Term, unsigned Index) {
     if (auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term))

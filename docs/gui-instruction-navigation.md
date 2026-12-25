@@ -52,6 +52,49 @@ neverd disasm app.exe --func 140001000 --instruction 140001020 --register-flow u
 neverd disasm app.exe --func 140001000 --instruction 140001020 --register-flow value --register rax --json
 ```
 
+## Instruction sequences
+
+`neverd_search_page` with `kind: "instructions"` finds sequences of
+instructions a pattern describes, and `neverd search --insns` asks it:
+
+```console
+neverd search app --insns "mov reg64, imm; ...4; call ->malloc"
+neverd search app --insns "cmp reg32, -1; j*" --json
+neverd search app --insns "mov *, [rbp - 0x10]" --from 401200 --max-results 50
+```
+
+A pattern is steps parted by `;`. A step is a mnemonic and its operands
+parted by `,`, or `...` for up to eight instructions of any kind, `...N`
+for up to N (at most 64). A mnemonic and an operand's text are globs (`*`
+any run, `?` one character) over what the listing prints, without regard to
+case or spaces. A step without operands takes an instruction whatever its
+operands; with operands it takes one of exactly that many.
+
+| Operand | Takes |
+| --- | --- |
+| `*` | any operand |
+| `reg`, `reg8` to `reg512` | a register, of that many bits |
+| `imm` | an immediate |
+| `42`, `-1`, `0x10` | an immediate of that value within its operand's bits, as the immediate search reads one: `-1` is `0xFF` in a byte |
+| `mem` | a memory operand |
+| `->NAME` | an address named `NAME`, a glob: the function a transfer goes to, or the import whose slot or stub it names, as `call qword ptr [rip + ...]` reads an import's slot |
+| anything else | the operand's text: `rax`, `[rbp - 0x10]`, `[rip + *]`; the size x86 prints before a memory operand (`qword ptr`) may be left out |
+
+A sequence lies within one function: instructions that follow each other
+in address order with no known function entry and no undecoded range
+between them. A gap takes as few instructions as let the rest match, and
+each first instruction is reported once. Code is decoded in address order
+from each known function entry, as for immediates, with the same
+`building`, `coverage` and `undecoded_ranges`; an item gives the first
+instruction's `addr`, the `end` after the last, the `instructions` the
+steps took and their texts joined as `context`. Classes, values and names
+read typed operands, which x86, x64, ARM and AArch64 images give; on other
+architectures a pattern that uses them fails and says so, while mnemonics
+and operand text match on every architecture the decoder reads. ARM and
+AArch64 operands are typed by how the listing spells them (`#5` an
+immediate, a bare number a label, `[x1]` memory, a register by its name).
+Without `--json` the command prints each sequence on a line.
+
 The immediate CLI completes bounded index work before printing a page. Its
 `next_address` remains exclusive, as in the GUI/worker transport. JSON register
 queries preserve unknown/boundary diagnostics in every frontend. Tests cover

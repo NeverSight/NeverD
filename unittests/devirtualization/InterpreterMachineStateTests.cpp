@@ -27,6 +27,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Loader.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/StackSizeMain.h"
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/IR/LLVMContext.h"

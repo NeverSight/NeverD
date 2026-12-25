@@ -1701,6 +1701,68 @@ int main(void) { return invoke_typed_callback() != (37 ^ UINT64_C(0xFEDCBA987654
                           "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(Win64CallContract, OmittedWrapperTransfersSurviveSummaryReuse) {
+  constexpr va_t Wrap = Text + 0x40;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  // allocate(64, 0) without emitting a definition of allocate.
+  put(Code, Text,
+      framed({{0xB9, 64, 0, 0, 0, 0x31, 0xD2, 0xE8}, rel32(Text + 16, Wrap)}));
+  // mov rax,rcx; mov ecx,edx; mov rdx,rax; mov r8d,1; call [slot]
+  put(Code, Wrap,
+      framed({{0x48, 0x89, 0xC8, 0x89, 0xD1, 0x48, 0x89, 0xC2, 0x41, 0xB8, 1, 0,
+               0, 0},
+              throughSlot(Wrap + 18, slot(0))}));
+  auto Img = makeImage(Code, {{Text, "caller"}, {Wrap, "allocate"}},
+                       {"ExAllocatePoolWithTag"});
+  Img.Imports.front().Module = "ntoskrnl.exe";
+  PipelineAnalysisCache Cache;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.OnlyFunctionEntries = {Text};
+  Opts.SourceProjection = true;
+  for (unsigned Round = 0; Round < 4; ++Round) {
+    SCOPED_TRACE(Round);
+    llvm::LLVMContext Context;
+    Opts.LiftMode = Round % 2;
+    if (Round)
+      Opts.AnalysisCache = &Cache;
+    if (Round == 3)
+      ASSERT_TRUE(Pipeline().prepareCallSummaries(Img, Opts, nullptr));
+    auto Result = Pipeline().run(Img, Context, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.LowFuncs.size(), 1u);
+    ASSERT_TRUE(Result.CallArgumentTransfers.count(Wrap));
+    const auto &T = Result.CallArgumentTransfers.at(Wrap);
+    EXPECT_TRUE(T.ThroughSlot);
+    EXPECT_EQ(T.Target, slot(0));
+    EXPECT_EQ(T.Arguments[0].Index, 1u);
+    EXPECT_EQ(T.Arguments[0].Bytes, 4u);
+    EXPECT_EQ(T.Arguments[1].Index, 0u);
+    EXPECT_EQ(T.Arguments[1].Bytes, 8u);
+    EXPECT_EQ(T.Arguments[2].Bytes, 0u);
+
+    CEmitterOptions C;
+    C.TheArch = Img.Arch;
+    C.Format = Img.Format;
+    C.Image = &Img;
+    C.ArgumentTransfers = &Result.CallArgumentTransfers.get();
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (Opts.LiftMode) {
+      ASSERT_NE(Result.LlvmModule, nullptr);
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(*Result.LlvmModule, Out, C, nullptr, &Img));
+    } else {
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+    }
+    const auto At = Source.rfind("allocate(");
+    ASSERT_NE(At, std::string::npos) << Source;
+    const auto Call = llvm::StringRef(Source).drop_front(At).split(';').first;
+    EXPECT_TRUE(Call.split(',').second.contains("NonPagedPool")) << Source;
+    EXPECT_FALSE(Call.split(',').first.contains("NonPagedPool")) << Source;
+  }
+}
+
 TEST(Win64CallContract, SelectedWordCalleesKeepTheirPointerDeclarations) {
   constexpr va_t Target = Text + 0x80;
   for (Arch Architecture : {Arch::X64, Arch::AArch64})
@@ -2711,9 +2773,6 @@ TEST(Win64CallContract, JoinedSourceObservationsKeepTheirCallCoordinates) {
 
 TEST(Win64CallContract, SourceCanBindOneOriginalOutgoingWordAtItsCall) {
   constexpr va_t Target = Text + 0x80;
-  constexpr llvm::StringLiteral StackLink =
-      ", take_stack) __asm__(__NEVERD_WIN64_STR(__USER_LABEL_PREFIX__) "
-      "\"take_stack\")";
   for (bool Stored : {false, true}) {
     std::vector<uint8_t> Code(0xa0, 0xcc);
     std::vector<uint8_t> Caller = {0x48, 0x83, 0xec, 0x38}; // sub rsp,38h
@@ -2767,7 +2826,15 @@ TEST(Win64CallContract, SourceCanBindOneOriginalOutgoingWordAtItsCall) {
                     std::string::npos,
                 !Stored);
       EXPECT_NE(Source.find("take_stack("), std::string::npos);
-      EXPECT_EQ(llvm::StringRef(Source).contains(StackLink), !LLVM);
+      // The callee body proves the fixed signature even where its fifth
+      // word needs an external provider. Do not give it an open alias.
+      const llvm::StringRef Declaration =
+          LLVM ? "uint64_t take_stack(uint64_t, uint64_t, uint64_t, uint64_t, "
+                 "uint64_t, uint64_t);"
+               : "extern int64_t take_stack(int64_t, int64_t, int64_t, "
+                 "int64_t, int64_t, int64_t);";
+      EXPECT_TRUE(llvm::StringRef(Source).contains(Declaration)) << Source;
+      EXPECT_FALSE(llvm::StringRef(Source).contains(", take_stack) __asm__("));
       for (llvm::StringRef Dialect : {"-std=gnu11", "-std=gnu2x"})
         source_call_execution_test::checkSyntax(
             Source, {"--target=x86_64-w64-windows-gnu", "-ffreestanding",
@@ -2813,7 +2880,8 @@ TEST(Win64CallContract, SourceCanBindOneOriginalOutgoingWordAtItsCall) {
             "__neverd_read_precall_word(&__neverd_precall, 0x" +
             llvm::utohexstr(Site) + "ULL, 32U";
         EXPECT_EQ(llvm::StringRef(Bound).contains(Read), !Stored);
-        EXPECT_EQ(llvm::StringRef(Bound).contains(StackLink), !LLVM);
+        EXPECT_TRUE(llvm::StringRef(Bound).contains(Declaration)) << Bound;
+        EXPECT_FALSE(llvm::StringRef(Bound).contains(", take_stack) __asm__("));
         EXPECT_EQ(llvm::StringRef(Bound).contains(
                       "const uint64_t link_base = 0x" +
                       llvm::utohexstr(Image.Base) + "ULL;"),

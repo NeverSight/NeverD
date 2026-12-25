@@ -375,7 +375,8 @@ NEVERD_API const char *neverd_search_bytes(neverd_session_t Sess,
 NEVERD_API const char *neverd_search_string(neverd_session_t Sess,
                                             const char *Pattern,
                                             int CaseSensitive, int MaxResults);
-/// Bounded search in address order. Options: kind (bytes/text/immediate),
+/// Bounded search in address order. Options: kind
+/// (bytes/text/immediate/instructions),
 /// pattern, limit (1..4096), optional exclusive from address, backward and
 /// case_sensitive booleans. A bytes pattern is hexadecimal pairs, where `?`
 /// stands for a digit of any value: `48 8B ?? 24` and `4?` match any byte
@@ -388,6 +389,18 @@ NEVERD_API const char *neverd_search_string(neverd_session_t Sess,
 /// operand width. Matches stay within one segment's initialized bytes. Invalid
 /// options fail with null and a session error. Legacy search uses the same
 /// matcher.
+/// An instructions pattern is a sequence of instructions as
+/// neverd/decode/InstructionPattern.h reads one: steps parted by `;`, each a
+/// mnemonic with operand classes (reg, reg64, imm, mem), immediate values,
+/// operand text or `->NAME` for the function or import a transfer or a slot
+/// names, and `...N` for up to N instructions between, as
+/// `mov reg64, imm; ...4; call ->malloc`. Its pages decode like immediate
+/// pages and report building, coverage and undecoded_ranges alike; a
+/// sequence lies within one function, in address order. An item gives the
+/// first instruction's addr, the end after the last, the instructions the
+/// steps took as [{addr,text}] and their texts joined as context. Classes,
+/// values and names need an x86 or ARM image; mnemonics and text match on
+/// every architecture the decoder reads.
 NEVERD_API const char *neverd_search_page(neverd_session_t Sess,
                                           const char *OptionsJSON);
 

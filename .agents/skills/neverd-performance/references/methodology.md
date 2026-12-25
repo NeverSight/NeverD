@@ -188,6 +188,17 @@ most time. Each step is an instruction, its reason and the case it comes from.
   function without the fixup first, so that no build asks for a graph while
   the others run, removed the first lift's repeats (`c41b8090fd`). Pick the
   design from that split, not from the total.
+- **Time the function an accuracy change grew, not only the image.** After
+  eleven more jump tables of capstone's instruction decoder resolved, its
+  body went from 2,247 printed lines to 33,460 and the image's decompile
+  cost 28% more CPU. The profile put 17% of the run in the walks that
+  follow an argument register back from a call. Each walk searched the block
+  list for every successor it took and rebuilt the index of the function's
+  joins at every block it entered, which nothing had timed on a function of
+  4,138 blocks. One lookup object kept for the conversion, with the blocks
+  that reach a read of a register view found once per view, took that
+  function's conversion from about 16 s to under 10 s, with the same text on
+  1,098 corpus exports (`ac4794c077`).
 - **Then the constant.** Reading strings only from the byte runs that can hold
   one took a kernel image's string scan from 260 ms to 41 ms on one thread
   and 9.5 ms on eight (`e75c37d2bc`).
@@ -776,6 +787,46 @@ throughput, branch and state benchmarks, each row validated, and
   9% slower than 64-bit ones with the same instruction count per step and
   the same addresses; the cost was in reading EIP back after each step,
   through a longer branch chain than RIP's.
+- **Count instructions when the timer cannot be trusted.** Where `perf`
+  is not permitted, a `ptrace` single-step profile of the benchmark row
+  gives the same counts under any load. Divide by the number of entries
+  into the run loop to get instructions per run, and diff two builds by
+  function. It found 605 instructions that one new field's bookkeeping
+  had added to an engine's lifetime, and a 32 KiB clear that had always
+  been there. It also cleared a suspect: three short-run rows timed 1% to
+  3% slower and had gained at most five instructions in 1,100, and a
+  build without those five timed the same. Equal counts mean layout; a
+  higher count names the function.
+- **Keep locals out of a loop that holds a `sigsetjmp`.** A flag held in
+  a local variable across the run loop's `sigsetjmp` slowed every short
+  run by 4% to 6% on a performance core, for three more instructions per
+  run. Moving the flag's field in the CPU state did not help; testing the
+  field directly, with no local, did.
+- **Clear a creation-time cache at its first use.** A new engine cleared
+  a 32 KiB block lookup cache that a run without translation never reads.
+  Clearing it at the first lookup shortened that engine's lifetime by a
+  quarter. Put the check at the first use, not at the entry of the run:
+  the interpreter that makes the cache unnecessary runs inside the run.
+- **Leave unused state out of a copy by a bit the architecture keeps.** A
+  saved context carried 8 KiB of AMX tile data that almost no guest
+  touches. The state component bitmap already says when the tiles are in
+  their initial state; skipping them then made a save and a restore twice
+  as fast, and paid for 440 bytes the same round added.
+- **Rerun the slowest rows of every board before merging.** A geometric
+  mean of 1.00x hid one short-run row at 0.85x, and a loaded host showed
+  branch rows at 0.65x that were level. Take the slowest rows of each
+  board, not of one, and rerun them as interleaved pairs on the normal
+  build and on one with 64-byte function alignment, on both core types. A
+  row that stays behind on both builds gets an instruction count.
+- **Time one program per core.** Four benchmark processes started
+  together on one core each read two to four times too slow, and the
+  minimum over repeats did not remove it.
+- **Probe instruction mixes the boards do not hold.** A board with no row
+  behind says nothing about an instruction it never runs. Loops of four
+  instructions around one instruction each (a shift by CL, NEG, CMOVcc
+  behind an addition, LAHF) showed which ones the native loop lowering
+  does not admit: those loops run in ordinary translated code, several
+  times slower than the admitted ones.
 
 ## When the number does not move
 

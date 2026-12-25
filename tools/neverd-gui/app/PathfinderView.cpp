@@ -9,6 +9,7 @@
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
 #include "ChooserView.h"
+#include "DiagnosticText.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -586,7 +587,8 @@ void PathfinderView::found(const QJsonObject &payload) {
 void PathfinderView::failed(const QString &message) {
   searching_ = false;
   segments_ = {};
-  error_ = tr("The call paths could not be found: %1").arg(message);
+  error_ = tr("The call paths could not be found: %1")
+               .arg(workerDiagnostic(message));
   showWaypoints();
   showStatus();
 }

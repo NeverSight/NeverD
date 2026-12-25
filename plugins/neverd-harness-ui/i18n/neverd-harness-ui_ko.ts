@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>수정됨</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>메시지 복사</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>메시지 편집</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>초안으로 사용</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>답변에 인용</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>도구 실행 기록</translation>
     </message>
@@ -94,9 +114,221 @@
         <source>Conversation</source>
         <translation>대화</translation>
     </message>
+    <message>
+        <source>Code block</source>
+        <translation>코드 블록</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>답변 끝</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>답변 전체</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>최신 메시지로 이동</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>인용</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>답변 목차</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>답변 시작</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>이 채팅에 사용</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>이 채팅의 모델 ID</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>채팅 기록을 지울까요?</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>채팅을 삭제할까요?</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>‘%1’ 채팅과 초안을 삭제합니다. 되돌릴 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>기록 지우기</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>채팅 삭제</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>채팅 삭제…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>채팅 기록 지우기…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>전역 설정 사용 · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>이 채팅의 모델 설정…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>전역 모델 설정…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>새 채팅</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>채팅 기록</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>이전 일치 항목</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>다음 일치 항목</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>채팅 이름 바꾸기</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>편집 취소</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>편집 중 · 전송 없이 저장</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>채팅에서 찾기</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>채팅 이름</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>메시지 편집</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter 저장 · Esc 취소</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>새 채팅 %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>고정됨</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>최근 채팅</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>채팅 고정 해제</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>채팅 고정</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>채팅을 Markdown으로 복사</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>별도 창에서 채팅 열기</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>채팅을 워크벤치로 되돌리기</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>추론 강도</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>끄기</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>낮음</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>중간</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>높음</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>매우 높음</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>최대</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>추론: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>자동</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>모델 설정… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 토큰</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 토큰 · 추정치</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>모델이 변경되었습니다. 추론 강도를 다시 선택하세요.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>독립 실행형 NeverD Harness를 사용할 수 없습니다.</translation>
@@ -144,10 +376,6 @@
     <message>
         <source>Ask NeverD Harness</source>
         <translation>NeverD Harness에게 질문</translation>
-    </message>
-    <message>
-        <source>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</source>
-        <translation>읽고 있는 함수에 대해 질문하세요. 버튼이나 대화 제목을 끌어서 옮길 수 있으며, %1 키를 누르면 대화가 열립니다.</translation>
     </message>
     <message>
         <source>Got it</source>
@@ -261,6 +489,70 @@
         <source>Send selection to linked investigation…</source>
         <translation>연결된 조사로 선택 내용 보내기…</translation>
     </message>
+    <message>
+        <source>%1 to queue · Shift+Enter for a new line</source>
+        <translation>%1 대기열에 추가 · Shift+Enter 줄 바꿈</translation>
+    </message>
+    <message>
+        <source>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</source>
+        <translation>이 파일의 고정된 채팅과 초안을 포함해 표시된 모든 채팅이 삭제됩니다. 보관된 채팅은 유지됩니다. 이 작업은 취소할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Archive chat</source>
+        <translation>채팅 보관</translation>
+    </message>
+    <message>
+        <source>Archived chats</source>
+        <translation>보관된 채팅</translation>
+    </message>
+    <message>
+        <source>Export chat…</source>
+        <translation>채팅 내보내기…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>이 채팅의 모델</translation>
+    </message>
+    <message>
+        <source>More actions</source>
+        <translation>추가 작업</translation>
+    </message>
+    <message>
+        <source>Navigate chat</source>
+        <translation>채팅 탐색</translation>
+    </message>
+    <message>
+        <source>New chat from…</source>
+        <translation>메시지에서 새 채팅 시작…</translation>
+    </message>
+    <message>
+        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>%1 키를 눌러 이 함수에 대해 질문하세요. 버튼이나 제목 표시줄을 끌어 이동할 수 있습니다. 더 보기(⋯)에서 채팅을 별도 창으로 열거나 위치를 초기화하세요.</translation>
+    </message>
+    <message>
+        <source>Reset chat position</source>
+        <translation>창 위치 초기화</translation>
+    </message>
+    <message>
+        <source>Restore chat</source>
+        <translation>채팅 복원</translation>
+    </message>
+    <message>
+        <source>Save as Markdown…</source>
+        <translation>Markdown으로 저장…</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <translation>채팅 검색</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>텍스트 크기</translation>
+    </message>
+    <message>
+        <source>View queued messages</source>
+        <translation>대기 중인 메시지 보기</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -283,6 +575,320 @@
     <message>
         <source>Ask NeverD Harness about %1 (%2)</source>
         <translation>%1에 대해 NeverD Harness에게 질문(%2)</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>최근 답변 복사</translation>
+    </message>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>답변 또는 블록 복사 · [N]</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>초안 복원</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>마지막 질문 불러오기</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>질문 직전으로 돌아가기</translation>
+    </message>
+    <message>
+        <source>Search commands</source>
+        <translation>명령 검색</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>초안 따로 보관</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>초안 맞바꾸기</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>All messages</source>
+        <translation>모든 메시지</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>대소문자 구분</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>다음 일치 항목</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>이전 일치 항목</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>질문만</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>답변만</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>검색 옵션</translation>
+    </message>
+</context>
+<context>
+    <name>ChatTranscript</name>
+    <message>
+        <source>Copied</source>
+        <translation>복사됨</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>완료된 대화만 별도 채팅에 복사합니다. 작업이나 승인은 복사하지 않고 요청도 보내지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>채팅 분기</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>새 채팅으로 분기</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>이전 공개 텍스트만 복사합니다. 질문은 새 대화의 미전송 초안으로 남습니다. 원래 대화와 프로젝트 파일은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>답변 목차</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>되감기</translation>
+    </message>
+</context>
+<context>
+    <name>ContextMeter</name>
+    <message>
+        <source>Chat usage</source>
+        <translation>채팅 사용량</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>컨텍스트</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>보고됨: 입력 %1 / 출력 %2</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>세션 요청: %1회 · 제목 생성: %2회</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>세션 사용량을 확인할 수 없습니다</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>사용량 미확인: %1개</translation>
+    </message>
+</context>
+<context>
+    <name>Conversation</name>
+    <message>
+        <source>Add to the current task</source>
+        <translation>현재 작업에 추가</translation>
+    </message>
+    <message>
+        <source>Queue for the next round</source>
+        <translation>다음 라운드 대기열에 추가</translation>
+    </message>
+</context>
+<context>
+    <name>InputQueue</name>
+    <message>
+        <source>Edit queued message</source>
+        <translation>대기 중인 메시지 편집</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>아래로 이동</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>위로 이동</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>대기열 일시 중지</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>대기열 일시 중지 후 편집</translation>
+    </message>
+    <message>
+        <source>Queued: %1</source>
+        <translation>대기열: %1</translation>
+    </message>
+    <message>
+        <source>Queued: %1 · Paused</source>
+        <translation>대기열: %1 · 일시 중지됨</translation>
+    </message>
+    <message>
+        <source>Remove from queue</source>
+        <translation>대기열에서 제거</translation>
+    </message>
+    <message>
+        <source>Resume queue</source>
+        <translation>대기열 재개</translation>
+    </message>
+</context>
+<context>
+    <name>MarkdownView</name>
+    <message>
+        <source>Copy code</source>
+        <translation>코드 복사</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+</context>
+<context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>질문으로 이동</translation>
+    </message>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>이 채팅에서 내가 한 질문 검색</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>End of chat</source>
+        <translation>채팅 맨 아래로</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>키보드 단축키</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>글자 확대</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>다음 대화</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>이전 대화</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>글자 크기 재설정</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>반 페이지 아래로 스크롤</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>반 페이지 위로 스크롤</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>작업 또는 키 검색</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>글자 축소</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>채팅 맨 위로</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>입력란이 비어 있을 때</translation>
+    </message>
+</context>
+<context>
+    <name>SidePanel</name>
+    <message>
+        <source>Analysis progress</source>
+        <translation>분석 진행 상황</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>증거</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>일치하는 항목이 없습니다</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>기본값 복원</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>시스템 프롬프트</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPrompts</name>
+    <message>
+        <source>Enter instructions before replacing the inherited prompt.</source>
+        <translation>상위 프롬프트를 대체하려면 먼저 지침을 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Instructions for all chats with this file…</source>
+        <translation>이 파일의 모든 채팅에 적용할 지침…</translation>
+    </message>
+    <message>
+        <source>Instructions for this chat only…</source>
+        <translation>이 채팅에만 적용할 지침…</translation>
+    </message>
+    <message>
+        <source>Replace inherited instructions</source>
+        <translation>상위 지침 대체</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>현재 채팅</translation>
+    </message>
+    <message>
+        <source>This file</source>
+        <translation>현재 파일</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MarkdownDocument</name>
+    <message>
+        <source>Image</source>
+        <translation>이미지</translation>
     </message>
 </context>
 </TS>

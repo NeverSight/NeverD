@@ -34,6 +34,7 @@ SheetDialog {
     }
 
     readonly property string composer: qsTr("In the composer")
+    readonly property string emptyComposer: qsTr("When the composer is empty")
     readonly property string reading: qsTr("Reading")
     readonly property string files: qsTranslate("Main", "Project files")
     readonly property string main: qsTranslate("ResearchView", "Main conversation")
@@ -58,7 +59,7 @@ SheetDialog {
         if (group === "Git") return "git"
         if (group === files) return "folder"
         if (group === composer) return "edit"
-        if (group === reading) return "outline"
+        if (group === reading || group === emptyComposer) return "outline"
         if (group === main) return "comment"
         return "options"
     }
@@ -106,10 +107,17 @@ SheetDialog {
         binding(composer, qsTranslate("PromptHistory", "Search prompts in this chat"), "Ctrl+R"),
         binding(composer, qsTranslate("PromptHistory", "Jump to question"), "Ctrl+Shift+O"),
         binding(composer, qsTr("Stash or restore draft"), "Ctrl+S"),
+        binding(composer, qsTranslate("Conversation", "Queue for the next round"), "Ctrl+Shift+Return"),
         binding(composer, qsTranslate("ChatComposer", "Copy latest reply"), "Ctrl+Shift+C"),
         binding(composer, qsTranslate("ModelSettings", "Reasoning effort"), physical + "Shift+M"),
         binding(composer, qsTranslate("Main", "Rename conversation"), "Ctrl+Alt+R"),
         binding(composer, qsTranslate("ChatTranscript", "Reply outline"), "Ctrl+Shift+J"),
+        binding(emptyComposer, qsTranslate("PromptHistory", "Search prompts in this chat"), "Up"),
+        binding(emptyComposer, qsTranslate("ChatComposer", "Restore last prompt"), "Ctrl+Up"),
+        binding(emptyComposer, qsTr("Scroll up half a page"), "PgUp"),
+        binding(emptyComposer, qsTr("Scroll down half a page"), "PgDown"),
+        binding(emptyComposer, qsTr("Start of chat"), "Home"),
+        binding(emptyComposer, qsTr("End of chat"), "End"),
         binding(reading, qsTranslate("ChatFindBar", "Find in chat"), "Ctrl+F"),
         binding(reading, qsTranslate("ChatFindBar", "Next match"), "Ctrl+G"),
         binding(reading, qsTranslate("ChatFindBar", "Previous match"), "Ctrl+Shift+G"),

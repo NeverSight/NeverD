@@ -13,9 +13,9 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
-#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "ReportTable.h"
 #include "WorkbenchStyle.h"
 
 #include <QComboBox>
@@ -90,7 +90,7 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
   Status = Label("counterpartStatus");
   Candidates =
       new ComparisonModel(Session, ComparisonModel::Kind::Candidates, this);
-  Table = new ComparisonTable(this, Candidates, "counterpartFunctions");
+  Table = new ReportTable(this, Candidates, "counterpartFunctions");
   Table->setAccessibleName(tr("Counterpart functions"));
   auto *Header = Table->horizontalHeader();
   Header->setResizeContentsPrecision(

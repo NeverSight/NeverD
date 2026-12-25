@@ -10,6 +10,7 @@
 #include "../ResourceLimits.h"
 #include "CodeView.h"
 #include "ComparisonDialog.h"
+#include "DiagnosticText.h"
 #include "DisassemblyView.h"
 #include "GraphView.h"
 #include "HexView.h"
@@ -191,7 +192,8 @@ void MainWindow::preparePatchMenu(QMenu *menu) {
       [this, binding, base, menu](const QString &, const QString &reason) {
         binding->fill(actions_, base);
         menu->addSeparator();
-        auto *refusal = menu->addAction(reason);
+        auto *refusal = menu->addAction(
+            patchDiagnostic(reason).replace(u'&', QStringLiteral("&&")));
         refusal->setEnabled(false);
       });
 }
@@ -352,7 +354,7 @@ void MainWindow::patchAction(const QString &kind) {
         if (!instructionDetails.isEmpty())
           lines << QString(QChar(0x2026));
         for (const auto &value : plan.value("warnings").toArray())
-          lines << value.toString();
+          lines << patchDiagnostic(value.toString());
         const auto present = [this, request, epoch, revision, lines, origin,
                               instructionDetails](const QString &details) {
           if (!origin.view || epoch != session_.epoch() ||
@@ -383,11 +385,11 @@ void MainWindow::patchAction(const QString &kind) {
               [this, present](const QJsonObject &source) {
                 present(tr("Before:\n%1\nAfter:\n%2")
                             .arg(source.value("before").toString(),
-                                 source.value("after").toString(
-                                     source.value("after_error").toString())));
+                                 source.value("after").toString(patchDiagnostic(
+                                     source.value("after_error").toString()))));
               },
               [present](const QString &, const QString &error) {
-                present(error);
+                present(patchDiagnostic(error));
               });
         } else
           present({});
@@ -409,12 +411,13 @@ void MainWindow::exportBytePatches() {
       [this, path, epoch, revision](const QString &, const QString &error) {
         if (epoch != session_.epoch() || revision != session_.revision())
           return;
+        const auto message = patchDiagnostic(error);
         if (!error.contains("allow_unsigned")) {
-          output_->append(error, 1);
+          output_->append(message, 1);
           return;
         }
         if (QMessageBox::question(commandWindow(), tr("Export unsigned binary"),
-                                  error + "\n\n" +
+                                  message + "\n\n" +
                                       tr("Remove the signature metadata and "
                                          "export an unsigned copy?")) !=
             QMessageBox::Yes)

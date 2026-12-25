@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>短い返信</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>深い推論を明示的に指定</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>手動で選択</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>下書きを修正中</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>現在のタスクに追加済み</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>タスクを続行中…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>追記を受信 · タスクを続行中</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>モデルが追記に応答中…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>変更前の下書き：%1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -1615,6 +1639,30 @@
 <context>
     <name>EvidenceView</name>
     <message>
+        <source>Open references in NeverD</source>
+        <translation>ワークベンチで参照を開く</translation>
+    </message>
+    <message>
+        <source>Incoming references</source>
+        <translation>ここへの参照</translation>
+    </message>
+    <message>
+        <source>Outgoing references</source>
+        <translation>ここからの参照</translation>
+    </message>
+    <message>
+        <source>Show raw data</source>
+        <translation>生データを表示</translation>
+    </message>
+    <message>
+        <source>No references found.</source>
+        <translation>参照が見つかりません。</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>前のページ</translation>
+    </message>
+    <message>
         <source>Analysis object for evidence</source>
         <translation>証拠の解析対象</translation>
     </message>
@@ -2020,6 +2068,10 @@ Analysis revision %3 · %4</source>
         <translation>キューを再開</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>割り込み</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>キューから削除</translation>
     </message>
@@ -2050,6 +2102,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Back to visited conversation</source>
+        <translation>履歴で前の会話に戻る</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>履歴で次の会話に進む</translation>
+    </message>
     <message>
         <source>Search files or paste path:line:column</source>
         <translation>ファイルを検索、または パス:行:列 を貼り付け</translation>
@@ -2362,6 +2422,10 @@ Analysis revision %3 · %4</source>
         <source>No matches. Expand folders in Project files.</source>
         <translation>一致なし。「プロジェクトファイル」でフォルダーを展開してください。</translation>
     </message>
+    <message>
+        <source>Edit system prompt…</source>
+        <translation>システムプロンプトを編集…</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2529,7 +2593,38 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Global model settings…</source>
+        <translation>全体のモデル設定…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>このチャットのモデル</translation>
+    </message>
+    <message>
+        <source>Uses your global provider. Changes apply to the next request in this chat.</source>
+        <translation>全体設定のプロバイダーを使用します。変更はこのチャットの次のリクエストから適用されます。</translation>
+    </message>
+    <message>
+        <source>Follow global</source>
+        <translation>全体設定に従う</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>追加メッセージへの短い返信</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>オン</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>追加のたびにモデルへのリクエストが 1 回分課金される場合があります。自動では Morph DeepSeek 1214 でのみ有効です。</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>自動</translation>
@@ -3348,6 +3443,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Invalid model settings for this chat.</source>
+        <translation>このチャットのモデル設定が無効です。</translation>
+    </message>
+    <message>
+        <source>Could not reset the model settings for this chat.</source>
+        <translation>このチャットのモデル設定をリセットできませんでした。</translation>
+    </message>
+    <message>
+        <source>The project or conversation changed. Reopen settings and try again.</source>
+        <translation>プロジェクトまたは会話が変わりました。設定を開き直して再試行してください。</translation>
+    </message>
+    <message>
+        <source>Invalid system prompt. Enter text to replace the prompt or restore defaults.</source>
+        <translation>システムプロンプトが無効です。新しいプロンプトを入力するか、既定値に戻してください。</translation>
+    </message>
     <message>
         <source>Continue from the end of the unfinished reply without repeating it.</source>
         <translation>未完の回答の末尾から、既存の内容を繰り返さずに続けてください。</translation>
@@ -4252,6 +4363,10 @@ Notes, scripts and reports appear here.</source>
         <translation>専門家を開始できません。モデル、ツールの権限、エージェント上限を確認してください。</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>監視中のローカル検査や更新で、シリーズのワーカーを指定した回数まで再起動します。</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>修正を 1 回完了した後、次の修正の前にバッチ列を一時停止します。</translation>
     </message>
@@ -4289,6 +4404,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Captured workbench context</source>
         <translation>取得したワークベンチのコンテキスト</translation>
+    </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>キューが変更されました。送信待ちのメッセージを確認してから再試行してください。</translation>
     </message>
 </context>
 <context>
@@ -5714,7 +5833,106 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>PromptSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>追加の指示</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>例：結論を先に述べ、根拠となるファイル名とアドレスを示してください。</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>この内容はモデルに送信されます。パスワードや API キーを入力しないでください。</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>既定に戻す</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>全体</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>プロジェクト</translation>
+    </message>
+    <message>
+        <source>Conversation</source>
+        <translation>会話</translation>
+    </message>
+    <message>
+        <source>All projects</source>
+        <translation>すべてのプロジェクト</translation>
+    </message>
+    <message>
+        <source>Replace built-in prompt</source>
+        <translation>組み込みプロンプトを上書き</translation>
+    </message>
+    <message>
+        <source>Replace inherited prompt</source>
+        <translation>継承したプロンプトを上書き</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>組み込み</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>適用範囲</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>編集に戻る</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>プレビュー</translation>
+    </message>
+    <message>
+        <source>Added to the built-in prompt for all projects, starting with the next request.</source>
+        <translation>組み込みプロンプトに指示を追加します。次のリクエストからすべてのプロジェクトに適用されます。</translation>
+    </message>
+    <message>
+        <source>Added after the global instructions for this project, including its side chats.</source>
+        <translation>全体の指示に追加し、このプロジェクトとそのサイドチャットに適用します。</translation>
+    </message>
+    <message>
+        <source>Added after the project instructions for this conversation only. Side chats use the project settings.</source>
+        <translation>プロジェクトの指示に追加し、この会話だけに適用します。サイドチャットはプロジェクトの設定を使用します。</translation>
+    </message>
+    <message>
+        <source>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</source>
+        <translation>組み込みプロンプトと継承した指示を置き換えます。ツールの権限は変わりません。</translation>
+    </message>
+    <message>
+        <source>Describe the role, language and response format.</source>
+        <translation>役割、使用言語、回答の形式を指定してください。</translation>
+    </message>
+    <message>
+        <source>Enter a replacement prompt or restore defaults.</source>
+        <translation>新しいプロンプトを入力するか、既定値に戻してください。</translation>
+    </message>
+    <message>
+        <source>Using the built-in prompt without additional instructions.</source>
+        <translation>追加の指示はなく、組み込みプロンプトを使用します。</translation>
+    </message>
+    <message>
+        <source>Search projects</source>
+        <translation>プロジェクトを検索</translation>
+    </message>
+    <message>
+        <source>Search conversations</source>
+        <translation>会話を検索</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>System prompt</source>
+        <translation>システムプロンプト</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>自動的に許可</translation>
@@ -5850,6 +6068,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>ワークスペース設定</translation>
+    </message>
+    <message>
+        <source>Unsaved prompts: %1</source>
+        <translation>未保存のプロンプト：%1 件</translation>
     </message>
 </context>
 <context>
@@ -6038,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>行の編集</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>チャットの末尾</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>半ページ下にスクロール</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>半ページ上にスクロール</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>チャットの先頭</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>入力欄が空のとき</translation>
     </message>
 </context>
 <context>
@@ -6713,12 +6955,36 @@ Notes, scripts and reports appear here.</source>
         <translation>ヒット / ミス / 出力：%1 / %2 / %3</translation>
     </message>
     <message>
-        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
-        <translation>費用の下限 %1 米ドル · %3 件中 %2 件の費用が不明</translation>
+        <source>From (UTC)</source>
+        <translation>適用日 (UTC)</translation>
     </message>
     <message>
-        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
-        <translation>100万トークンあたりの米ドル単価 · 適用開始日（UTC）· 空欄は不明</translation>
+        <source>USD per million tokens · Blank = unknown</source>
+        <translation>100 万トークンあたりの米ドル単価 · 空欄は不明</translation>
+    </message>
+    <message>
+        <source>Session total</source>
+        <translation>セッション合計</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1</source>
+        <translation>%1 米ドル以上</translation>
+    </message>
+    <message>
+        <source>Cost unknown</source>
+        <translation>費用不明</translation>
+    </message>
+    <message>
+        <source>Unknown cost: %1 of %2 requests</source>
+        <translation>%2 件のリクエストのうち %1 件の費用が不明</translation>
+    </message>
+    <message>
+        <source>Requests: %1</source>
+        <translation>リクエスト：%1 件</translation>
+    </message>
+    <message>
+        <source>Refresh to apply changes.</source>
+        <translation>更新すると変更が適用されます。</translation>
     </message>
     <message>
         <source>Hit</source>

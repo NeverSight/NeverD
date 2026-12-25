@@ -101,6 +101,7 @@ add_neverd_unittest(NeverDSBFAnalyzerTests
   SBFAnalyzerTests.cpp
   SBFAnalysisReportTests.cpp
   SBFCallXContextTests.cpp
+  SBFCallXQualificationTests.cpp
   SBFCallXRelocatedClosureTests.cpp
   SBFCheckedInputContextTests.cpp
   SBFImmutableLoadTests.cpp

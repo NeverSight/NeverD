@@ -1371,6 +1371,7 @@
           "neverd search --hybrid-view",
           "neverd search --ida-database",
           "neverd search --immediate",
+          "neverd search --insns",
           "neverd search --json",
           "neverd search --load-base",
           "neverd search --load-entry",
@@ -5004,25 +5005,111 @@
     {
       "id": "debug.remote",
       "kind": "debugging",
-      "status": "unsupported",
-      "owner": "debug",
+      "status": "experimental",
+      "owner": "remote",
       "targets": [
-        "x86",
-        "x86_64",
-        "arm",
-        "aarch64"
+        "A program under a stub of GDB's remote serial protocol (gdbserver, lldb-server, QEMU's gdbstub), reached over TCP or a Unix socket, or run as a command that serves the protocol on its standard input and output: its registers by the stub's target description in GDB's layout or lldb-server's, memory, software and hardware breakpoints, watchpoints, continue, step, resuming without waiting with the stop taken or forced later, threads, shared libraries, detach and kill",
+        "x86 and x86_64 by default; any architecture whose stub describes its registers, with the breakpoint's kind given where the code needs another than the architecture's usual",
+        "Addresses named by the functions and data symbols of one file, a program or a shared library of the process, with its load bias from the entry address of the stub's auxiliary vector or from the dynamic linker's list, and each stop's line in the pseudocode of the function that holds it"
       ],
       "docs": [
+        "docs/remote-debugging.md",
         "docs/architecture.md"
       ],
       "limitations": [
-        "no authenticated remote transport, protocol adapter, or remote target lifecycle is published"
+        "A client only: the stub starts or attaches to the program. The protocol has no authentication and no encryption, so a stub is reached on the same host or through a tunnel the user trusts; no authenticated transport is published. A stub's command runs as given with the user's rights, on POSIX hosts only, as a Unix socket.",
+        "All-stop mode only. No non-stop mode, reverse execution, tracepoints, host file access or extended-remote launch and attach. No stack walk or local variables.",
+        "A stop's line is a line of NeverD's pseudocode, not of the program's source. It follows the instruction each statement was made from: the report marks a line exact where the statement was made from the instruction at the program counter, and otherwise gives the first statement made from a later instruction in address order, which need not be the statement the instruction contributes to. A function that does not decompile has no line, and the report says why.",
+        "One file is named in a session, the program or one shared library. A data symbol is named where the file itself holds it, not where a program holds its copy of a library's variable.",
+        "One command line runs its operations in turn on one session and leaves. There is no interactive console, no GUI and no agent surface, and no C or Python API.",
+        "The byte order is the stub's own word where it gives one (lldb-server), else the header of the file, else the order GDB takes for the architecture; a breakpoint's kind is not read from the code. Registers wider than 64 bits are read as bytes and not written.",
+        "Run against lldb-server with x86-64 Linux programs and shared libraries and, by hand, QEMU's gdbstub with an x86-64 system; gdbserver and other architectures are served only by the stubs the tests write themselves."
       ],
-      "tests": [],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.FramingEscapesAndExpansion",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.StopRepliesReadTheirFields",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.SignalNamesFollowTheirNumbering",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.ACommandServesTheStreamOnItsStandardInputAndOutput",
+          "platforms": [
+            "darwin",
+            "linux"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.ASessionWithAStubThatDescribesItsRegistersAsGDBDoes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.ASessionWithAStubThatDescribesItsRegistersAsLLDBDoes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
       "public_surfaces": {
         "c": [],
         "python": [],
-        "cli": [],
+        "cli": [
+          "neverd debug",
+          "neverd debug --advance",
+          "neverd debug --binary",
+          "neverd debug --byte-order",
+          "neverd debug --connect",
+          "neverd debug --do",
+          "neverd debug --json",
+          "neverd debug --load-address",
+          "neverd debug --load-bias",
+          "neverd debug --module",
+          "neverd debug --no-pseudocode",
+          "neverd debug --reply-ms",
+          "neverd debug --run-ms"
+        ],
         "json": []
       }
     },
@@ -16693,6 +16780,101 @@
           "target": "NeverDMachOFilesetTests",
           "source": "unittests/loader/MachOFilesetTests.cpp",
           "filter": "MachOFileset.APointerIntoAnotherCollectionIsRefused",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.img4",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Apple Image4 containers: IMG4 files and IM4P, IM4M and IM4R on their own, read as their DER gives them: a payload's type, description, keybags, compression information and payload properties, a manifest's MANP properties and each image's, and restore info",
+        "A payload decoded as it is kept: plain, in a complzss header's LZSS (its size and Adler-32 checked) or as an LZFSE stream (the size its compression information gives checked)",
+        "A payload that is a Mach-O image, as a kernel cache is, loaded through the Mach-O loader: each image of a kernel collection's file set listed and loaded by its id",
+        "The Object Inspector's Payload, Keybags, Manifest and Restore Info tables, and the payload extracted decoded or as the file keeps it"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/object-inspector.md"
+      ],
+      "limitations": [
+        "An encrypted payload is not decrypted: its keys are the device's. It extracts only as the file keeps it.",
+        "A payload that is no Mach-O image, as iBoot's or a coprocessor's firmware, is listed and extracted but does not load for decompiling.",
+        "The manifest's signature and certificates are not verified."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.AnImage4KernelCacheLoadsItsImages",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.AnImage4PayloadThatDoesNotDecodeIsRefused",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.IdentifyListsTheImagesOfAnImage4Payload",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.AnImage4ContainerGivesItsPayloadAndManifest",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDAppleCompressionTests",
+          "source": "unittests/AppleCompressionTests.cpp",
+          "filter": "AppleCompression.LZFSEBlocksTheReferenceEncoderWrote",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDAppleCompressionTests",
+          "source": "unittests/AppleCompressionTests.cpp",
+          "filter": "AppleCompression.LZSSReadsItsRingOfSpaces",
           "platforms": [
             "darwin",
             "linux",

@@ -993,6 +993,97 @@ TEST(CImageObjects, EscapingUnsizedStorageBeyondTheEmbedLimitIsRefused) {
   }
 }
 
+// A whole program's unit holds such a stretch whole, however long: it is the
+// one unit that defines the image's data, and an address the code keeps into
+// a section no symbol divides has no other storage. The addresses it keeps
+// and the pointers the image relocates into the stretch stay as far apart as
+// in the image, and read its bytes.
+TEST(CImageObjects, AWholeProgramHoldsAStretchBeyondTheEmbedLimitWhole) {
+  constexpr uint64_t Bytes = limits::kMaxSingleGlobalEmbedLen + 4096;
+  constexpr va_t SlotsVA = RodataVA + 0x400000;
+  for (BinaryFormat Format :
+       {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
+    SCOPED_TRACE(int(Format));
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = Format;
+    std::vector<uint8_t> Table(Bytes);
+    for (uint64_t I = 0; I < Bytes; ++I)
+      Table[I] = static_cast<uint8_t>(I * 13 + 3);
+    std::vector<uint8_t> Slots(16);
+    putPointer(Slots, 0, RodataVA + 5);
+    putPointer(Slots, 8, RodataVA + Bytes - 7);
+    Img.Segments = {
+        segment(".text", TextVA, std::vector<uint8_t>(32),
+                SegmentFlags::Readable | SegmentFlags::Executable),
+        segment(".rodata", RodataVA, std::move(Table), SegmentFlags::Readable),
+        segment(".data", SlotsVA, std::move(Slots),
+                SegmentFlags::Readable | SegmentFlags::Writable)};
+    Img.DataPtrRelocSlots = {SlotsVA, SlotsVA + 8};
+    const TypeRef U64 = NdType::makeInt(8, false);
+    const auto Keeps = [&](const char *Name, va_t Entry, va_t Address) {
+      HighFunc Function = function(Name, U64, Entry);
+      Function.Body = {returnStatement(HighExpr::makeConst(
+          Address, 8, ConstantAddressProvenance::DataAddress))};
+      return Function;
+    };
+    const auto Reads = [&](const char *Name, va_t Entry, va_t Slot) {
+      HighFunc Function = function(Name, U64, Entry);
+      Function.Body = {returnStatement(HighExpr::makeLoad(
+          HighExpr::makeConst(Slot, 8, ConstantAddressProvenance::DataAddress),
+          U64))};
+      return Function;
+    };
+    const std::vector<HighFunc> Functions = {
+        Keeps("low", TextVA, RodataVA + 8),
+        Keeps("high", TextVA + 4, RodataVA + Bytes - 16),
+        Reads("first", TextVA + 8, SlotsVA),
+        Reads("second", TextVA + 12, SlotsVA + 8)};
+    DataAccessWidths Widths;
+    CEmitterOptions Options;
+    Options.TheArch = Img.Arch;
+    Options.Format = Format;
+    Options.Image = &Img;
+    Options.AccessWidths = &Widths;
+    // Selected functions define no object this long.
+    std::string Selected;
+    llvm::raw_string_ostream SelectedOS(Selected);
+    EXPECT_THROW(HighCEmitter().emit(Functions, SelectedOS, Options),
+                 std::invalid_argument);
+    Options.WholeProgram = true;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Functions, OS, Options));
+    OS.flush();
+    EXPECT_NE(Source.find("[" + std::to_string(Bytes) + "] = {"), NotFound)
+        << Source.substr(0, 2048);
+    if (Format != BinaryFormat::ELF)
+      continue;
+    const std::string Harness = Source + R"(
+int main(void) {
+  const unsigned long bytes = )" +
+                                std::to_string(Bytes) +
+                                R"(;
+  const unsigned char *lo = (const unsigned char *)(uintptr_t)low();
+  const unsigned char *hi = (const unsigned char *)(uintptr_t)high();
+  if (hi - lo != (long)(bytes - 24))
+    return 1;
+  for (unsigned long i = 0; i < bytes - 8; i += 1021)
+    if (lo[i] != (unsigned char)((i + 8) * 13 + 3))
+      return 2;
+  if ((const unsigned char *)(uintptr_t)first() != lo - 3 ||
+      (const unsigned char *)(uintptr_t)second() != hi + 9)
+    return 3;
+  return 0;
+}
+)";
+    source_call_execution_test::compileAndRun(
+        Harness,
+        {"-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"});
+  }
+}
+
 TEST(CImageObjects, ATableWhoseBytesReadAsTextStaysATable) {
   // {10, 20, 0x4241, 40}: the first word reads as the UTF-16 text "\n" and
   // the third as "AB", but no literal holds the table the caller reads.

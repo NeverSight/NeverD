@@ -27,6 +27,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Intrinsics.h"
@@ -38,6 +39,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 #include <algorithm>
 #include <array>
@@ -187,6 +189,17 @@ TEST(X86RepState, DecodedControlsKeepFullInputsAndActualOutputs) {
       EXPECT_EQ(It->Inputs[1].Size, P.WordBytes);
       EXPECT_EQ(It->Inputs[2].Size, P.WordBytes);
       EXPECT_EQ(It->Inputs[3].Size, P.Contract.Port ? 2 : P.WordBytes);
+      if ((P.Id == Intrinsic::X86RepStosState ||
+           P.Id == Intrinsic::X86RepScasState) &&
+          P.Control.ElementBytes < P.WordBytes) {
+        ASSERT_NE(It, Ops.begin());
+        const auto &Lane = It[-1];
+        ASSERT_EQ(Lane.Opcode, NdOp::INT_ZEXT);
+        EXPECT_EQ(Lane.Output, It->Inputs[3]);
+        EXPECT_TRUE(Lane.Output.isTemp());
+        EXPECT_EQ(Lane.Inputs[0],
+                  NdVar::reg(x86reg::RAX, P.Control.ElementBytes));
+      }
       ASSERT_GE(Ops.end() - It, 1 + P.Contract.auxiliaryOutputs());
       for (unsigned J = 1; J <= P.Contract.auxiliaryOutputs(); ++J) {
         EXPECT_EQ(It[J].Opcode, NdOp::COPY);
@@ -232,18 +245,32 @@ TEST(X86RepState, LiftedStatusNormalizesEachArchitecturalFlag) {
         return Op.Opcode == NdOp::INTRINSIC;
       });
       ASSERT_NE(It, Ops.end());
-      for (unsigned J = 0; J < 3; ++J)
-        EXPECT_EQ(It->Inputs[J + 1].Offset, Registers[Family][J]);
+      const bool ByteInput =
+          Id == Intrinsic::X86RepStosState || Id == Intrinsic::X86RepScasState;
+      for (unsigned J = 0; J < 3; ++J) {
+        if (J == 2 && ByteInput) {
+          ASSERT_NE(It, Ops.begin());
+          EXPECT_EQ(It[-1].Inputs[0], NdVar::reg(Registers[Family][J], 1));
+        } else {
+          EXPECT_EQ(It->Inputs[J + 1].Offset, Registers[Family][J]);
+        }
+      }
       for (unsigned Selected = 0; Selected != 7; ++Selected) {
         BinaryImage Image;
         Image.Arch = A;
         NdOpEmulator Emulator(Image);
         Emulator.setStrictMode(true);
+        constexpr uint64_t Accumulator = 0x89abcdef;
+        Emulator.setRegister(x86reg::RAX, Accumulator);
         Emulator.setRegister(x86reg::DF, 0xff);
         for (unsigned J = 0; J < 6; ++J)
           Emulator.setRegister(Flags[J], J == Selected ? 0x80 : 0);
         for (auto Before = Ops.begin(); Before != It; ++Before)
           ASSERT_TRUE(Emulator.step(*Before));
+        if (ByteInput) {
+          EXPECT_EQ(Emulator.getRegister(It->Inputs[3].Offset), 0xefu);
+          EXPECT_EQ(Emulator.getRegister(x86reg::RAX), Accumulator);
+        }
         const uint64_t Expected =
             0x10000 |
             (P.Contract.Compare && Selected < 6 ? 1u << Bits[Selected] : 0);
@@ -339,6 +366,43 @@ TEST(X86RepState, LowAndMedRejectPartialOrAmbiguousState) {
         EXPECT_FALSE(x86RepShapeIsValid(Id, x86RepMedShape(Bad, A)));
       }
     }
+}
+
+TEST(X86RepState, ADiscardedCursorStillWritesAtTheUnsignedAddress) {
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "fill_after_header";
+  F.ReturnType = NdType::makeVoid();
+  F.Params.push_back({"buffer", NdType::makeInt(8, false)});
+  MedVar Base = temporary(0, 8);
+  Base.Kind = MedVar::Param;
+  Base.TheArch = Arch::X64;
+  auto Address = HighExpr::makeBinop(NdOp::INT_ADD,
+                                     HighExpr::makeVar(Base, F.Params[0].Type),
+                                     HighExpr::makeConst(32, 8));
+  Address->Type = NdType::makeInt(8, true);
+  constexpr Intrinsic Id = Intrinsic::X86RepStosState;
+  HighStmt Stmt;
+  Stmt.Kind = StmtKind::Call;
+  Stmt.CallExpr = HighExpr::makeCall(
+      "fill", 0,
+      {Address, HighExpr::makeConst(7, 8), HighExpr::makeConst(12, 8),
+       HighExpr::makeConst(0, 4),
+       HighExpr::makeConst(*x86RepDescriptor(Id, Arch::X64, 8, 8, 0, false),
+                           4)});
+  Stmt.CallExpr->IntrinsicId = Id;
+  Stmt.CallExpr->Type = NdType::makeInt(8, false);
+  Stmt.CallExpr->IntrinsicOutputs = {temporary(11, 8)};
+  F.Body.push_back(std::move(Stmt));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  EXPECT_NE(Text.find("rep stosq"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__builtin_bit_cast("), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(void)({"), std::string::npos) << Text;
 }
 
 TEST(X86RepState, HighCRejectsLostStateAndEvaluatesPackedStatusOnce) {
@@ -1199,6 +1263,87 @@ MedFunc pointerCountFunction(bool PointerTyped, bool AddressAddend) {
 }
 
 } // namespace
+
+TEST(X86RepState, ACodePointerFillDoesNotBecomeTheReturnedCursor) {
+  for (bool Known : {false, true}) {
+    SCOPED_TRACE(Known);
+    auto Image = pointerCountImage();
+    Segment Code;
+    Code.VA = PointerCountCodeVA;
+    Code.Size = Code.FileSz = 0x100;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data.resize(Code.Size);
+    Image.Segments.insert(Image.Segments.begin(), std::move(Code));
+    Image.VerifiedFunctionEntries.insert(PointerCountCodeVA);
+    auto F = pointerCountFunction(true, false);
+    F.ReturnType = NdType::makeInt(8, false);
+    auto &Block = F.Blocks.front();
+    auto &Rep = Block.Ops[Block.Ops.size() - 2];
+    // Write the function pointer twice, then return the advanced cursor.
+    // A fill without a code identity must still fail at the memory effect.
+    Rep.Inputs[1] = F.Params.front();
+    Rep.Inputs[2] = MedVar::makeConst(2, 8);
+    Rep.Inputs[3] =
+        MedVar::makeConst(PointerCountCodeVA + (Known ? 0 : 0x78), 8,
+                          ConstantAddressProvenance::CodeAddress);
+    MedOp Copy;
+    Copy.Opcode = NdOp::COPY;
+    Copy.Addr = Block.Ops.back().Addr;
+    Copy.Output = temporary(21, 8);
+    Copy.Output.Kind = MedVar::Reg;
+    Copy.Output.TheArch = Arch::X64;
+    Copy.Output.RegOff = x86reg::RAX;
+    Copy.Output.SSAVer = 1;
+    Copy.addInput(Rep.Output);
+    Block.Ops.back().addInput(Copy.Output);
+    ++Block.Ops.back().Addr;
+    ++Block.EndAddr;
+    Block.Ops.insert(Block.Ops.end() - 1, Copy);
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    auto Module = Emitter.emit({F}, Context, "rep-fill", Arch::X64, {}, &Image,
+                               BinaryFormat::ELF);
+    if (!Known) {
+      EXPECT_FALSE(Module);
+      ASSERT_EQ(Emitter.refusedBodies().size(), 1u);
+      EXPECT_NE(Emitter.refusedBodies().front().Reason.find("code"),
+                std::string::npos);
+      continue;
+    }
+    ASSERT_TRUE(Module);
+    ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    ASSERT_TRUE(Emitter.refusedBodies().empty());
+    auto *Fn = Module->getFunction(F.Name);
+    ASSERT_TRUE(Fn && !Fn->isDeclaration());
+    // Standalone emission can leave the cursor in register backing.
+    llvm::SmallVector<llvm::AllocaInst *> Slots;
+    for (auto &I : Fn->getEntryBlock())
+      if (auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(&I);
+          Slot && llvm::isAllocaPromotable(Slot))
+        Slots.push_back(Slot);
+    llvm::DominatorTree DT(*Fn);
+    llvm::PromoteMemToReg(Slots, DT);
+    const llvm::CallInst *Repeat = nullptr;
+    for (const auto &BB : *Fn)
+      for (const auto &I : BB)
+        if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&I);
+            Call && Call->arg_size() >= 3)
+          Repeat = Call;
+    ASSERT_NE(Repeat, nullptr);
+    const auto *Pattern =
+        llvm::dyn_cast<llvm::ConstantExpr>(Repeat->getArgOperand(2));
+    ASSERT_TRUE(Pattern && Pattern->getOpcode() == llvm::Instruction::PtrToInt);
+    EXPECT_EQ(Pattern->getOperand(0), Fn);
+    const auto *Ret =
+        llvm::dyn_cast<llvm::ReturnInst>(Fn->back().getTerminator());
+    ASSERT_TRUE(Ret && Ret->getReturnValue());
+    const auto *Cursor =
+        llvm::dyn_cast<llvm::ExtractValueInst>(Ret->getReturnValue());
+    ASSERT_TRUE(Cursor);
+    EXPECT_EQ(Cursor->getAggregateOperand(), Repeat);
+    EXPECT_EQ(Cursor->getIndices().front(), 0u);
+  }
+}
 
 // The count is the register's bits whether the object parameter is typed as
 // a pointer or as an integer. A pointer-typed one used to abort the process.

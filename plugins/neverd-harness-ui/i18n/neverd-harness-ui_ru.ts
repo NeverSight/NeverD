@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>Копировать сообщение</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Изменить сообщение</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>Вставить в черновик</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>Процитировать в ответе</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>Записи выполнения инструментов</translation>
     </message>
@@ -94,9 +114,221 @@
         <source>Conversation</source>
         <translation>Беседа</translation>
     </message>
+    <message>
+        <source>Code block</source>
+        <translation>Блок кода</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>Конец ответа</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Весь ответ</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>К последнему сообщению</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Цитата</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Содержание ответа</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Начало ответа</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>Использовать в этом чате</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>Идентификатор модели для этого чата</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>Очистить историю чатов?</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>Удалить чат?</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>Чат «%1» и его черновик будут удалены. Это действие нельзя отменить.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>Очистить историю</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>Удалить чат</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>Удалить чат…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>Очистить историю чатов…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>Общая настройка · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>Задать модель для этого чата…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>Общие настройки модели…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>Новый чат</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>История чатов</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Предыдущее совпадение</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Следующее совпадение</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>Переименовать чат</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>Отменить правку</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>Правка · Сохранить без отправки</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>Найти в чате</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>Название чата</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Изменить сообщение</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter — сохранить · Esc — отменить</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>Новый чат %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Закреплённые</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>Недавние чаты</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>Открепить чат</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>Закрепить чат</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>Скопировать чат как Markdown</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>Открыть чат в отдельном окне</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>Вернуть чат в рабочую среду</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>Глубина рассуждений</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Выкл.</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Низкая</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Средняя</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Высокая</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Очень высокий</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>Максимальная</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Усилие: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>Настройки модели… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 токенов</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 токенов · Оценка</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>Модель изменилась. Заново выберите уровень рассуждения.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>Автономный NeverD Harness недоступен.</translation>
@@ -144,10 +376,6 @@
     <message>
         <source>Ask NeverD Harness</source>
         <translation>Спросить NeverD Harness</translation>
-    </message>
-    <message>
-        <source>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</source>
-        <translation>Спрашивайте о функции, которую читаете. Кнопку и заголовок беседы можно перетаскивать; %1 открывает беседу.</translation>
     </message>
     <message>
         <source>Got it</source>
@@ -261,6 +489,70 @@
         <source>Send selection to linked investigation…</source>
         <translation>Отправить выделение в связанное исследование…</translation>
     </message>
+    <message>
+        <source>%1 to queue · Shift+Enter for a new line</source>
+        <translation>%1 — в очередь · Shift+Enter — новая строка</translation>
+    </message>
+    <message>
+        <source>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</source>
+        <translation>Все видимые чаты этого файла, включая закреплённые чаты и черновики, будут удалены. Чаты в архиве сохранятся. Это действие нельзя отменить.</translation>
+    </message>
+    <message>
+        <source>Archive chat</source>
+        <translation>Архивировать чат</translation>
+    </message>
+    <message>
+        <source>Archived chats</source>
+        <translation>Архив чатов</translation>
+    </message>
+    <message>
+        <source>Export chat…</source>
+        <translation>Экспорт чата…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>Модель для этого чата</translation>
+    </message>
+    <message>
+        <source>More actions</source>
+        <translation>Другие действия</translation>
+    </message>
+    <message>
+        <source>Navigate chat</source>
+        <translation>Навигация по чату</translation>
+    </message>
+    <message>
+        <source>New chat from…</source>
+        <translation>Новый чат с сообщения…</translation>
+    </message>
+    <message>
+        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Нажмите %1, чтобы спросить об этой функции. Кнопку и заголовок окна можно перетаскивать. В меню «Ещё» (⋯) можно открыть чат в отдельном окне или сбросить его положение.</translation>
+    </message>
+    <message>
+        <source>Reset chat position</source>
+        <translation>Сбросить положение окна</translation>
+    </message>
+    <message>
+        <source>Restore chat</source>
+        <translation>Восстановить чат</translation>
+    </message>
+    <message>
+        <source>Save as Markdown…</source>
+        <translation>Сохранить как Markdown…</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <translation>Поиск чатов</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>Размер текста</translation>
+    </message>
+    <message>
+        <source>View queued messages</source>
+        <translation>Показать сообщения в очереди</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -283,6 +575,320 @@
     <message>
         <source>Ask NeverD Harness about %1 (%2)</source>
         <translation>Спросить NeverD Harness о %1 (%2)</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Копировать последний ответ</translation>
+    </message>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Копировать ответ или блок · [N]</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Восстановить черновик</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>Вернуть последний запрос</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Вернуться к вопросу</translation>
+    </message>
+    <message>
+        <source>Search commands</source>
+        <translation>Поиск команд</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>Отложить черновик</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Поменять черновики местами</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>All messages</source>
+        <translation>Все сообщения</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Учитывать регистр</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Следующее совпадение</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Предыдущее совпадение</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Только вопросы</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Только ответы</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Параметры поиска</translation>
+    </message>
+</context>
+<context>
+    <name>ChatTranscript</name>
+    <message>
+        <source>Copied</source>
+        <translation>Скопировано</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>В отдельный чат копируются только завершённые диалоги, без заданий и разрешений. Запрос не отправляется.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Создать ветку</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Ответвить в новый чат</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Копируется лишь предыдущий открытый текст. Вопрос станет неотправленным черновиком в новом чате. Исходный чат и файлы проекта не изменятся.</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Содержание ответа</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Вернуться</translation>
+    </message>
+</context>
+<context>
+    <name>ContextMeter</name>
+    <message>
+        <source>Chat usage</source>
+        <translation>Расход в чате</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>Контекст</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>По отчёту: %1 на входе / %2 на выходе</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Запросов за сеанс: %1 · Из них для заголовков: %2</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>Данные о расходе за сеанс недоступны</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Расход неизвестен: %1</translation>
+    </message>
+</context>
+<context>
+    <name>Conversation</name>
+    <message>
+        <source>Add to the current task</source>
+        <translation>Добавить в текущую задачу</translation>
+    </message>
+    <message>
+        <source>Queue for the next round</source>
+        <translation>В очередь на следующий раунд</translation>
+    </message>
+</context>
+<context>
+    <name>InputQueue</name>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Изменить сообщение в очереди</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Переместить вниз</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Переместить вверх</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Приостановить очередь</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Приостановить очередь и изменить</translation>
+    </message>
+    <message>
+        <source>Queued: %1</source>
+        <translation>В очереди: %1</translation>
+    </message>
+    <message>
+        <source>Queued: %1 · Paused</source>
+        <translation>В очереди: %1 · Пауза</translation>
+    </message>
+    <message>
+        <source>Remove from queue</source>
+        <translation>Удалить из очереди</translation>
+    </message>
+    <message>
+        <source>Resume queue</source>
+        <translation>Возобновить очередь</translation>
+    </message>
+</context>
+<context>
+    <name>MarkdownView</name>
+    <message>
+        <source>Copy code</source>
+        <translation>Копировать код</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+</context>
+<context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>Перейти к вопросу</translation>
+    </message>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>Поиск по моим вопросам в этом чате</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>End of chat</source>
+        <translation>В конец чата</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Сочетания клавиш</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Увеличить текст</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Следующий диалог</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Предыдущий диалог</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Сбросить размер текста</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>Прокрутить на полстраницы вниз</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>Прокрутить на полстраницы вверх</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Поиск по действию или клавишам</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Уменьшить текст</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>В начало чата</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>При пустом поле ввода</translation>
+    </message>
+</context>
+<context>
+    <name>SidePanel</name>
+    <message>
+        <source>Analysis progress</source>
+        <translation>Ход анализа</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>Свидетельства</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>Совпадений нет</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>Сбросить настройки</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>Системный промпт</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPrompts</name>
+    <message>
+        <source>Enter instructions before replacing the inherited prompt.</source>
+        <translation>Введите инструкции перед заменой унаследованного промпта.</translation>
+    </message>
+    <message>
+        <source>Instructions for all chats with this file…</source>
+        <translation>Инструкции для всех чатов этого файла…</translation>
+    </message>
+    <message>
+        <source>Instructions for this chat only…</source>
+        <translation>Инструкции только для этого чата…</translation>
+    </message>
+    <message>
+        <source>Replace inherited instructions</source>
+        <translation>Заменить унаследованные инструкции</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>Этот чат</translation>
+    </message>
+    <message>
+        <source>This file</source>
+        <translation>Этот файл</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MarkdownDocument</name>
+    <message>
+        <source>Image</source>
+        <translation>Изображение</translation>
     </message>
 </context>
 </TS>

@@ -1944,6 +1944,996 @@
     </message>
 </context>
 <context>
+    <name>OperandDiagnostic</name>
+    <message>
+        <source>This engine keeps no operand formats</source>
+        <translation>このエンジンはオペランドの書式を保存しません。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before formatting an operand</source>
+        <translation>オペランドの書式を変更する前に、保留中の注釈を保存するか再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Operand types are shown for x86, ARM, AArch64, SBF and EVM instructions only</source>
+        <translation>オペランド型の表示に対応するのは x86、ARM、AArch64、SBF、EVM 命令のみです。</translation>
+    </message>
+    <message>
+        <source>This engine shows no structure offsets of local types</source>
+        <translation>このエンジンはローカル型の構造体オフセットを表示できません。</translation>
+    </message>
+    <message>
+        <source>A structure offset has no sign or bits of its own to change</source>
+        <translation>構造体オフセット自体には変更できる符号やビットがありません。</translation>
+    </message>
+    <message>
+        <source>Only a structure offset goes to other instructions</source>
+        <translation>ほかの命令にも適用できるのは構造体オフセットのみです。</translation>
+    </message>
+    <message>
+        <source>Select an actual decoded immediate operand</source>
+        <translation>実際にデコードされた即値オペランドを選択してください。</translation>
+    </message>
+    <message>
+        <source>an operand index is 0 to 7</source>
+        <translation>オペランドのインデックスは 0～7 で指定してください。</translation>
+    </message>
+    <message>
+        <source>An enum operand requires a type and optional flags mode</source>
+        <translation>列挙型オペランドには型が必要です。フラグモードは任意です。</translation>
+    </message>
+    <message>
+        <source>only an enum operand has a flags mode</source>
+        <translation>フラグモードを使用できるのは列挙型オペランドのみです。</translation>
+    </message>
+    <message>
+        <source>only a structure offset names a type and a delta</source>
+        <translation>型と差分の両方を指定できるのは構造体オフセットのみです。</translation>
+    </message>
+    <message>
+        <source>a structure offset names its local type, an integer delta, and neither negates nor inverts</source>
+        <translation>構造体オフセットにはローカル型と整数の差分が必要です。符号反転やビット反転はできません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot fit local types to code</source>
+        <translation>このエンジンではコードに合うローカル型を検索できません。</translation>
+    </message>
+    <message>
+        <source>accesses must be a list of at most 4096 accesses</source>
+        <translation>accesses は最大 4096 件のアクセスを含むリストで指定してください。</translation>
+    </message>
+    <message>
+        <source>A fit follows an instruction's pointer or a parameter, not both</source>
+        <translation>型の照合で追跡できるのは命令内のポインターかパラメーターのどちらか一方です。</translation>
+    </message>
+    <message>
+        <source>the parameter does not arrive in an integer register, where NeverD follows a pointer's accesses</source>
+        <translation>引数が整数レジスタで渡されていないため、NeverD はポインター経由のアクセスを追跡できません。</translation>
+    </message>
+    <message>
+        <source>the function's analysis failed</source>
+        <translation>関数の解析に失敗しました。</translation>
+    </message>
+    <message>
+        <source>no structure or union named %1</source>
+        <translation>次の名前の構造体または共用体が見つかりません：%1</translation>
+    </message>
+    <message>
+        <source>No instruction starts at %1</source>
+        <translation>アドレス %1 から始まる命令はありません。</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number or displacement from a register to show as a structure offset</source>
+        <translation>アドレス %1 の命令には、構造体オフセットとして表示できる数値やレジスタ相対変位がありません。</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number to format</source>
+        <translation>アドレス %1 の命令には書式を指定できる数値がありません。</translation>
+    </message>
+    <message>
+        <source>%1 is not in the image</source>
+        <translation>アドレス %1 はイメージに含まれていません。</translation>
+    </message>
+    <message>
+        <source>%1 is not in executable code</source>
+        <translation>アドレス %1 は実行可能コード内にありません。</translation>
+    </message>
+    <message>
+        <source>no function starts at %1</source>
+        <translation>アドレス %1 から始まる関数はありません。</translation>
+    </message>
+    <message>
+        <source>the instruction at %1 reaches no memory through a pointer</source>
+        <translation>アドレス %1 の命令はポインター経由でメモリにアクセスしません。</translation>
+    </message>
+    <message>
+        <source>also lists at most %1 instructions</source>
+        <translation>also に指定できる命令は最大 %1 件です。</translation>
+    </message>
+    <message>
+        <source>An enumerator names at most 64 bits; this PUSH carries %1</source>
+        <translation>列挙値は最大 64 ビットですが、この PUSH 命令は %1 ビットです。</translation>
+    </message>
+    <message>
+        <source>delta must be an integer</source>
+        <translation>delta は整数で指定してください。</translation>
+    </message>
+    <message>
+        <source>also lists instruction addresses</source>
+        <translation>also には命令のアドレスを指定してください。</translation>
+    </message>
+    <message>
+        <source>an operand format is a JSON object</source>
+        <translation>オペランドの書式は JSON オブジェクトで指定してください。</translation>
+    </message>
+    <message>
+        <source>an operand's base is number, hex, decimal, binary, char, offset, struct or enum</source>
+        <translation>オペランドの base には number、hex、decimal、binary、char、offset、struct または enum を指定してください。</translation>
+    </message>
+    <message>
+        <source>action is a base of OperandFormats.def, "negate" or "invert"</source>
+        <translation>action には OperandFormats.def にある基本書式、negate または invert を指定してください。</translation>
+    </message>
+    <message>
+        <source>The value is outside the operand's logical width</source>
+        <translation>値がオペランドの論理ビット幅に収まりません。</translation>
+    </message>
+</context>
+<context>
+    <name>PatchDiagnostic</name>
+    <message>
+        <source>unsupported architecture for NOP patches</source>
+        <translation>このアーキテクチャでは NOP パッチを使用できません。</translation>
+    </message>
+    <message>
+        <source>range does not fit whole architecture NOP instructions</source>
+        <translation>範囲の長さがこのアーキテクチャの NOP 命令長の整数倍ではありません。</translation>
+    </message>
+    <message>
+        <source>patch address has no image bytes</source>
+        <translation>パッチ先のアドレスに対応するバイトがイメージにありません。</translation>
+    </message>
+    <message>
+        <source>address does not decode in the image's instruction mode</source>
+        <translation>イメージの命令モードでは、このアドレスの内容をデコードできません。</translation>
+    </message>
+    <message>
+        <source>structured edits inside a Thumb IT block require predication proof</source>
+        <translation>Thumb IT ブロック内の構造化編集には述語実行の証明が必要です。</translation>
+    </message>
+    <message>
+        <source>instruction address is not aligned for its architecture</source>
+        <translation>命令アドレスがこのアーキテクチャのアラインメント要件を満たしていません。</translation>
+    </message>
+    <message>
+        <source>instruction is not a call</source>
+        <translation>この命令は呼び出し命令ではありません。</translation>
+    </message>
+    <message>
+        <source>unsupported conditional branch encoding</source>
+        <translation>この条件分岐のエンコードには対応していません。</translation>
+    </message>
+    <message>
+        <source>invalid NOP fill size</source>
+        <translation>NOP の埋め込みサイズが無効です。</translation>
+    </message>
+    <message>
+        <source>unconditional target is out of range</source>
+        <translation>無条件分岐のターゲットが範囲外です。</translation>
+    </message>
+    <message>
+        <source>return value does not fit this call's instruction length</source>
+        <translation>この呼び出しの命令長では戻り値を格納できません。</translation>
+    </message>
+    <message>
+        <source>instruction has no supported unique immediate field</source>
+        <translation>この命令に対応する即値フィールドを一意に特定できません。</translation>
+    </message>
+    <message>
+        <source>constant does not fit the encoded immediate field</source>
+        <translation>定数が即値フィールドの表現範囲を超えています。</translation>
+    </message>
+    <message>
+        <source>edited immediate does not decode</source>
+        <translation>編集後の即値をデコードできません。</translation>
+    </message>
+    <message>
+        <source>requested value is changed by the immediate encoding's sign extension</source>
+        <translation>即値のエンコード時の符号拡張により指定値が変わります。</translation>
+    </message>
+    <message>
+        <source>unsupported patch action</source>
+        <translation>このパッチ操作には対応していません。</translation>
+    </message>
+    <message>
+        <source>encoding overlaps following instructions; enable allow_overlap after reviewing the range</source>
+        <translation>エンコード結果が後続の命令と重なります。範囲を確認してから allow_overlap を有効にしてください。</translation>
+    </message>
+    <message>
+        <source>shorter instruction requires fill_nops to preserve the original boundary</source>
+        <translation>命令が短くなるため、元の命令境界を維持するには fill_nops が必要です。</translation>
+    </message>
+    <message>
+        <source>patch range is not a bounded sequence of decoded instructions</source>
+        <translation>パッチ範囲が境界の確定したデコード済み命令列に対応していません。</translation>
+    </message>
+    <message>
+        <source>patch range contains nested Thumb IT blocks</source>
+        <translation>パッチ範囲に入れ子の Thumb IT ブロックがあります。</translation>
+    </message>
+    <message>
+        <source>invalid Thumb IT predicate mask</source>
+        <translation>Thumb IT の述語マスクが無効です。</translation>
+    </message>
+    <message>
+        <source>patch would change Thumb predication outside its range; include the complete IT block</source>
+        <translation>範囲外の Thumb 命令の実行条件が変わります。IT ブロック全体を含めてください。</translation>
+    </message>
+    <message>
+        <source>patch would leave a partial instruction at the end of the range</source>
+        <translation>パッチ範囲の末尾に不完全な命令が残ります。</translation>
+    </message>
+    <message>
+        <source>This patch replaces additional instructions.</source>
+        <translation>このパッチは他の命令も置き換えます。</translation>
+    </message>
+    <message>
+        <source>patch byte count is outside the apply limit</source>
+        <translation>パッチのバイト数が 1 回の適用で許可される範囲外です。</translation>
+    </message>
+    <message>
+        <source>patch bytes do not decode completely</source>
+        <translation>パッチのバイト列を完全にデコードできません。</translation>
+    </message>
+    <message>
+        <source>Patched bytes do not form a complete instruction sequence.</source>
+        <translation>変更後のバイト列は完全な命令列になっていません。</translation>
+    </message>
+    <message>
+        <source>assembling Thumb IT requires proof of the following predicated instructions</source>
+        <translation>Thumb IT のアセンブルには、後続の条件付き命令の検証が必要です。</translation>
+    </message>
+    <message>
+        <source>Instruction preview is truncated; review the complete byte range.</source>
+        <translation>命令プレビューは一部省略されています。バイト範囲全体を確認してください。</translation>
+    </message>
+    <message>
+        <source>assemble accepts one instruction, without labels or directives</source>
+        <translation>ラベルやディレクティブを含まない 1 命令だけをアセンブルできます。</translation>
+    </message>
+    <message>
+        <source>listing-only offset/short annotations are not assembly operands</source>
+        <translation>一覧表示用の offset と short はアセンブリのオペランドではありません。</translation>
+    </message>
+    <message>
+        <source>ARM assembly requires an explicit ARM or Thumb mode</source>
+        <translation>ARM のアセンブルには ARM または Thumb モードの明示が必要です。</translation>
+    </message>
+    <message>
+        <source>unsupported architecture for assembly</source>
+        <translation>このアーキテクチャではアセンブルをサポートしていません。</translation>
+    </message>
+    <message>
+        <source>too many assembler symbols</source>
+        <translation>アセンブラのシンボルが多すぎます。</translation>
+    </message>
+    <message>
+        <source>invalid assembler symbol name</source>
+        <translation>アセンブラのシンボル名が無効です。</translation>
+    </message>
+    <message>
+        <source>branch targets must be explicit unsigned absolute addresses</source>
+        <translation>分岐先には符号なしの絶対アドレスを明示する必要があります。</translation>
+    </message>
+    <message>
+        <source>assembly failed</source>
+        <translation>アセンブルに失敗しました。</translation>
+    </message>
+    <message>
+        <source>unresolved assembly relocation</source>
+        <translation>アセンブリの再配置を解決できません。</translation>
+    </message>
+    <message>
+        <source>unresolved or ambiguous assembly symbol</source>
+        <translation>アセンブリのシンボルが未解決か不明確です。</translation>
+    </message>
+    <message>
+        <source>unsupported branch relocation</source>
+        <translation>この分岐の再配置はサポートされていません。</translation>
+    </message>
+    <message>
+        <source>branch target is outside the encoding range</source>
+        <translation>分岐先がエンコード可能な範囲外です。</translation>
+    </message>
+    <message>
+        <source>unsupported AArch64 assembly relocation</source>
+        <translation>この AArch64 アセンブリの再配置はサポートされていません。</translation>
+    </message>
+    <message>
+        <source>AArch64 branch target is unaligned or out of range</source>
+        <translation>AArch64 の分岐先が未整列か範囲外です。</translation>
+    </message>
+    <message>
+        <source>ARM branch target is unaligned, out of range or changes instruction mode</source>
+        <translation>ARM の分岐先が未整列、範囲外、または命令モードを変更します。</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is not halfword aligned</source>
+        <translation>Thumb の分岐先がハーフワード境界に揃っていません。</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is out of range</source>
+        <translation>Thumb の分岐先が範囲外です。</translation>
+    </message>
+    <message>
+        <source>Thumb-2 branch target is out of range</source>
+        <translation>Thumb-2 の分岐先が範囲外です。</translation>
+    </message>
+    <message>
+        <source>Thumb interworking branch requires a target mode proof</source>
+        <translation>Thumb のモード間分岐には、分岐先モードの検証が必要です。</translation>
+    </message>
+    <message>
+        <source>unsupported Thumb branch relocation</source>
+        <translation>この Thumb 分岐の再配置はサポートされていません。</translation>
+    </message>
+    <message>
+        <source>unsupported ARM branch relocation</source>
+        <translation>この ARM 分岐の再配置はサポートされていません。</translation>
+    </message>
+    <message>
+        <source>this architecture's branch relocation is not supported</source>
+        <translation>このアーキテクチャの分岐の再配置はサポートされていません。</translation>
+    </message>
+    <message>
+        <source>assembler did not retain the requested branch target</source>
+        <translation>アセンブラが指定された分岐先を保持しませんでした。</translation>
+    </message>
+    <message>
+        <source>assembly must decode as exactly one instruction</source>
+        <translation>アセンブル結果はちょうど 1 命令にデコードできる必要があります。</translation>
+    </message>
+    <message>
+        <source>decoded branch target differs from the requested address</source>
+        <translation>デコードした分岐先が指定したアドレスと一致しません。</translation>
+    </message>
+    <message>
+        <source>unsupported Mach-O patch export byte order</source>
+        <translation>Mach-O パッチのエクスポートでは、このバイト順はサポートされていません。</translation>
+    </message>
+    <message>
+        <source>duplicate Mach-O code signatures</source>
+        <translation>Mach-O のコード署名が重複しています。</translation>
+    </message>
+    <message>
+        <source>input is signed; explicitly enable allow_unsigned to export</source>
+        <translation>入力ファイルは署名済みです。未署名のコピーをエクスポートするには allow_unsigned の明示的な有効化が必要です。</translation>
+    </message>
+    <message>
+        <source>patch originals do not match the export input</source>
+        <translation>パッチの元のバイト列がエクスポート用の入力と一致しません。</translation>
+    </message>
+    <message>
+        <source>patch overlaps export-owned checksum or signature metadata</source>
+        <translation>パッチ範囲がエクスポート時に処理されるチェックサムまたは署名のメタデータと重なります。</translation>
+    </message>
+    <message>
+        <source>invalid Mach-O signature command extent</source>
+        <translation>Mach-O 署名コマンドの範囲が無効です。</translation>
+    </message>
+    <message>
+        <source>cannot compute PE checksum</source>
+        <translation>PE チェックサムを計算できません。</translation>
+    </message>
+    <message>
+        <source>hex bytes need pairs of digits within the byte limit</source>
+        <translation>各バイトは 16 進数 2 桁で表し、バイト数は上限以内にしてください。</translation>
+    </message>
+    <message>
+        <source>invalid hexadecimal byte</source>
+        <translation>16 進数のバイトが無効です。</translation>
+    </message>
+    <message>
+        <source>patch row must be an object</source>
+        <translation>パッチレコードはオブジェクトである必要があります。</translation>
+    </message>
+    <message>
+        <source>invalid patch row fields</source>
+        <translation>パッチレコードのフィールドが無効です。</translation>
+    </message>
+    <message>
+        <source>patch row key differs from file offset</source>
+        <translation>パッチレコードのキーがファイルオフセットと一致しません。</translation>
+    </message>
+    <message>
+        <source>patch row size does not match its bytes</source>
+        <translation>パッチレコードのサイズが実際のバイト数と一致しません。</translation>
+    </message>
+    <message>
+        <source>patches.json must be a bounded array</source>
+        <translation>patches.json はサイズ制限内の配列である必要があります。</translation>
+    </message>
+    <message>
+        <source>patches.json exceeds its size limit</source>
+        <translation>patches.json がサイズ上限を超えています。</translation>
+    </message>
+    <message>
+        <source>a dyld shared cache image spans several files; its bytes cannot be patched in place</source>
+        <translation>dyld 共有キャッシュのイメージは複数のファイルにまたがるため、バイトを直接変更できません。</translation>
+    </message>
+    <message>
+        <source>cannot read the input file %1</source>
+        <translation>入力ファイルを読み取れません：%1</translation>
+    </message>
+    <message>
+        <source>input exceeds the interactive patch snapshot limit</source>
+        <translation>入力が対話型パッチのスナップショット上限を超えています。</translation>
+    </message>
+    <message>
+        <source>input changed while taking its patch snapshot</source>
+        <translation>パッチのスナップショット作成中に入力が変更されました。</translation>
+    </message>
+    <message>
+        <source>input changed since it was loaded</source>
+        <translation>読み込み後に入力ファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>an image of a Mach-O file set is not patched: its collection keeps its segments and fixups</source>
+        <translation>Mach-O ファイルセットのイメージは、セグメントと修正情報がセット側で管理されるため、個別にパッチを適用できません。</translation>
+    </message>
+    <message>
+        <source>the static library lost the member its loader read</source>
+        <translation>読み込み時に取得したメンバーが静的ライブラリにありません。</translation>
+    </message>
+    <message>
+        <source>input no longer has the loaded binary format</source>
+        <translation>入力のバイナリ形式が読み込み時と異なります。</translation>
+    </message>
+    <message>
+        <source>the universal input holds no slice its loader reads</source>
+        <translation>ユニバーサルバイナリにローダーが読み込めるスライスがありません。</translation>
+    </message>
+    <message>
+        <source>the universal input lost the slice its loader read</source>
+        <translation>読み込み時に使用したスライスがユニバーサルバイナリにありません。</translation>
+    </message>
+    <message>
+        <source>the input file holds %1 bytes; it has no bytes %2..+%3</source>
+        <translation>入力ファイルは %1 バイトで、%2..+%3 の範囲は含まれていません。</translation>
+    </message>
+    <message>
+        <source>a code pointer relocation</source>
+        <translation>コードポインターの再配置</translation>
+    </message>
+    <message>
+        <source>a data pointer relocation</source>
+        <translation>データポインターの再配置</translation>
+    </message>
+    <message>
+        <source>a relative code relocation</source>
+        <translation>コードの相対再配置</translation>
+    </message>
+    <message>
+        <source>a relative data relocation</source>
+        <translation>データの相対再配置</translation>
+    </message>
+    <message>
+        <source>an authenticated pointer fixup</source>
+        <translation>認証済みポインターの修正</translation>
+    </message>
+    <message>
+        <source>the import slot of %1</source>
+        <translation>%1 のインポートスロット</translation>
+    </message>
+    <message>
+        <source>the bind slot of %1</source>
+        <translation>%1 のバインドスロット</translation>
+    </message>
+    <message>
+        <source>a base relocation</source>
+        <translation>ベース再配置</translation>
+    </message>
+    <message>
+        <source>a relocation</source>
+        <translation>再配置</translation>
+    </message>
+    <message>
+        <source>a relocation against %1</source>
+        <translation>%1 への再配置</translation>
+    </message>
+    <message>
+        <source>a patch changes at least one byte</source>
+        <translation>パッチは少なくとも 1 バイトを変更する必要があります。</translation>
+    </message>
+    <message>
+        <source>a patch changes at most %1 bytes at once</source>
+        <translation>一度に変更できるのは最大 %1 バイトです。</translation>
+    </message>
+    <message>
+        <source>the patch passes the end of the address space</source>
+        <translation>パッチがアドレス空間の末尾を超えています。</translation>
+    </message>
+    <message>
+        <source>%1 is in no segment of the image</source>
+        <translation>アドレス %1 はイメージのどのセグメントにも属しません。</translation>
+    </message>
+    <message>
+        <source>%1..+%2 has no file bytes: %3 holds %4 bytes of the file from %5, and memory the loader zero-fills has no input byte to patch</source>
+        <translation>%1..+%2 に対応するファイルバイトがありません。%3 のファイルデータは %5 から %4 バイトで、ローダーがゼロ埋めしたメモリには変更できる入力バイトがありません。</translation>
+    </message>
+    <message>
+        <source>its segment</source>
+        <translation>該当セグメント</translation>
+    </message>
+    <message>
+        <source>%1 at %2 reaches into the patch; the loader writes that field when it loads the image, over any patch</source>
+        <translation>%2 の%1がパッチと重なります。イメージ読み込み時にローダーがこのフィールドに書き込み、パッチを上書きします。</translation>
+    </message>
+    <message>
+        <source>the patch's file offset overflows</source>
+        <translation>パッチのファイルオフセットがオーバーフローします。</translation>
+    </message>
+    <message>
+        <source>patch overlaps binary load headers</source>
+        <translation>パッチがバイナリのロードヘッダーと重なります。</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF load headers</source>
+        <translation>パッチが ELF ロードヘッダーと重なります。</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF interpreter or dynamic loader metadata</source>
+        <translation>パッチが ELF インタープリターまたは動的ローダーのメタデータと重なります。</translation>
+    </message>
+    <message>
+        <source>patch bytes have ambiguous segment mappings</source>
+        <translation>パッチのバイト列に対するセグメントの対応が一意ではありません。</translation>
+    </message>
+    <message>
+        <source>the image's byte at %1 (%2) is not the input file's (%3 at file offset %4): the loader rewrote it, as relocations do, so no input byte remains to restore</source>
+        <translation>イメージの %1 のバイト（%2）は入力ファイルのバイト（オフセット %4 の %3）と異なります。再配置などでローダーが書き換えたため、復元できる入力バイトがありません。</translation>
+    </message>
+    <message>
+        <source>patch request exceeds the per-apply byte limit</source>
+        <translation>パッチ要求が 1 回に適用できるバイト数の上限を超えています。</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 patched bytes</source>
+        <translation>プロジェクトごとに変更できるのは最大 %1 バイトです。</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 separate patches</source>
+        <translation>プロジェクトごとの個別パッチは最大 %1 件です。</translation>
+    </message>
+    <message>
+        <source>nothing is patched at %1</source>
+        <translation>アドレス %1 にパッチはありません。</translation>
+    </message>
+    <message>
+        <source>the range passes the end of the address space</source>
+        <translation>範囲がアドレス空間の末尾を超えています。</translation>
+    </message>
+    <message>
+        <source>nothing is patched in %1..+%2</source>
+        <translation>範囲 %1..+%2 にパッチはありません。</translation>
+    </message>
+    <message>
+        <source>reverting this range exceeds the patch row limit</source>
+        <translation>この範囲を元に戻すと、パッチレコード数が上限を超えます。</translation>
+    </message>
+    <message>
+        <source>%1 (row at %2)</source>
+        <translation>%1（%2 のレコード）</translation>
+    </message>
+    <message>
+        <source>a patch row needs original and current bytes of equal, non-zero length</source>
+        <translation>パッチレコードの元のバイト列と現在のバイト列は、同じ長さで空でない必要があります。</translation>
+    </message>
+    <message>
+        <source>the row's address maps to file offset %1, not %2: the patches describe another build or slice of the input</source>
+        <translation>レコードのアドレスが指すファイルオフセットは %2 ではなく %1 です。パッチは別のビルドまたはスライスのものです。</translation>
+    </message>
+    <message>
+        <source>the input file's bytes are not the row's original bytes: the input changed since the patch was made</source>
+        <translation>入力ファイルのバイト列がレコードの元のバイト列と異なります。パッチ作成後にファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>patch rows overlap</source>
+        <translation>パッチレコードの範囲が重なっています。</translation>
+    </message>
+    <message>
+        <source>normalized patches exceed the patch row limit</source>
+        <translation>正規化後のパッチレコード数が上限を超えています。</translation>
+    </message>
+    <message>
+        <source>patch text exceeds its size limit</source>
+        <translation>パッチテキストがサイズ上限を超えています。</translation>
+    </message>
+    <message>
+        <source>assembly symbols must be a bounded object of signed integers</source>
+        <translation>アセンブリのシンボルは、値が符号付き整数でサイズ制限内のオブジェクトにする必要があります。</translation>
+    </message>
+    <message>
+        <source>assembly symbol value must be a signed integer</source>
+        <translation>アセンブリのシンボル値は符号付き整数である必要があります。</translation>
+    </message>
+    <message>
+        <source>byte patches require a loaded file-backed session</source>
+        <translation>バイトパッチにはファイルから読み込んだセッションが必要です。</translation>
+    </message>
+    <message>
+        <source>truncated byte patch options</source>
+        <translation>バイトパッチのオプションが途中で切れています。</translation>
+    </message>
+    <message>
+        <source>invalid patch kind, dialect or flags</source>
+        <translation>パッチの種類、方言、またはフラグが無効です。</translation>
+    </message>
+    <message>
+        <source>patch preview is stale; preview the current bytes again</source>
+        <translation>パッチのプレビューが古くなりました。現在のバイト列を再度プレビューしてください。</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot requires a loaded session</source>
+        <translation>バイトパッチのスナップショットには読み込み済みのセッションが必要です。</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot failed: %1</source>
+        <translation>バイトパッチのスナップショットを作成できません：%1</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot requires a loaded session</source>
+        <translation>バイトパッチ範囲のスナップショットには読み込み済みのセッションが必要です。</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot failed: %1</source>
+        <translation>バイトパッチ範囲のスナップショットを作成できません：%1</translation>
+    </message>
+    <message>
+        <source>address has no mapped bytes</source>
+        <translation>このアドレスにはバイトがマップされていません。</translation>
+    </message>
+    <message>
+        <source>project writer unavailable: %1</source>
+        <translation>プロジェクトに書き込めません：%1</translation>
+    </message>
+    <message>
+        <source>patches.json changed outside this session; reload it before saving</source>
+        <translation>このセッション外で patches.json が変更されました。保存する前に再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>cannot read patches.json within its size limit</source>
+        <translation>サイズ制限内で patches.json を読み取れません。</translation>
+    </message>
+    <message>
+        <source>invalid patch export options</source>
+        <translation>パッチのエクスポートオプションが無効です。</translation>
+    </message>
+    <message>
+        <source>invalid assembly options</source>
+        <translation>アセンブルのオプションが無効です。</translation>
+    </message>
+    <message>
+        <source>assembly mode does not match image evidence</source>
+        <translation>アセンブルモードがイメージの情報と一致しません。</translation>
+    </message>
+    <message>
+        <source>assembled instruction does not decode in the image mode</source>
+        <translation>アセンブルした命令をイメージの命令モードでデコードできません。</translation>
+    </message>
+    <message>
+        <source>byte patch proof requires the exact C or LLVM-to-C representation</source>
+        <translation>バイトパッチの検証には、完全に一致する C または LLVM から C への表現が必要です。</translation>
+    </message>
+    <message>
+        <source>source emission has no exact mapping</source>
+        <translation>生成されたソースに正確な対応付けがありません。</translation>
+    </message>
+    <message>
+        <source>source line is outside the emitted function</source>
+        <translation>ソース行が生成された関数の範囲外です。</translation>
+    </message>
+    <message>
+        <source>invalid source literal index</source>
+        <translation>ソースのリテラルインデックスが無効です。</translation>
+    </message>
+    <message>
+        <source>source line has multiple literals; an operand edit is ambiguous</source>
+        <translation>ソース行に複数のリテラルがあるため、編集対象のオペランドを特定できません。</translation>
+    </message>
+    <message>
+        <source>source literal has no exact integer value</source>
+        <translation>ソースのリテラルに正確な整数値がありません。</translation>
+    </message>
+    <message>
+        <source>source proof has no canonical LowIR</source>
+        <translation>ソースの検証に必要な正規の LowIR がありません。</translation>
+    </message>
+    <message>
+        <source>source occurrence is not a canonical instruction</source>
+        <translation>このソース位置は正規の命令に対応していません。</translation>
+    </message>
+    <message>
+        <source>source literal is not a direct scalar assignment or return</source>
+        <translation>このリテラルはスカラーへの直接代入でも直接の戻り値でもありません。</translation>
+    </message>
+    <message>
+        <source>source target needs exactly one proven instruction; mapping is missing or ambiguous</source>
+        <translation>対象のソースには検証済みの命令が 1 つ必要ですが、対応付けがないか一意ではありません。</translation>
+    </message>
+    <message>
+        <source>source target does not decode in the image mode</source>
+        <translation>イメージの命令モードでソースの対象をデコードできません。</translation>
+    </message>
+    <message>
+        <source>source constant proof currently requires a direct MOV immediate</source>
+        <translation>現在、ソース定数の検証には MOV の直接の即値が必要です。</translation>
+    </message>
+    <message>
+        <source>source literal is not the unique matching immediate operand</source>
+        <translation>ソースのリテラルと一致する即値オペランドを一意に特定できません。</translation>
+    </message>
+    <message>
+        <source>source statement lacks complete instruction-effect provenance for this edit</source>
+        <translation>この編集に必要な命令の作用の由来を、ソース文から完全には追跡できません。</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before rewriting a function</source>
+        <translation>関数を書き換える前に、バイトパッチを適用したバイナリをエクスポートして開いてください。</translation>
+    </message>
+    <message>
+        <source>binary patching is not supported for virtual-machine inputs</source>
+        <translation>仮想マシンの入力にはバイナリパッチを適用できません。</translation>
+    </message>
+    <message>
+        <source>IR text is null</source>
+        <translation>IR テキストのポインターが null です。</translation>
+    </message>
+    <message>
+        <source>inplace rewrite not supported for this format</source>
+        <translation>この形式ではインプレース書き換えをサポートしていません。</translation>
+    </message>
+    <message>
+        <source>section patch not supported for this format</source>
+        <translation>この形式ではセクションパッチをサポートしていません。</translation>
+    </message>
+    <message>
+        <source>patch failed</source>
+        <translation>パッチ処理に失敗しました。</translation>
+    </message>
+    <message>
+        <source>no LLVM module produced</source>
+        <translation>LLVM モジュールが生成されませんでした。</translation>
+    </message>
+    <message>
+        <source>unsupported binary format for patching</source>
+        <translation>このバイナリ形式にはパッチを適用できません。</translation>
+    </message>
+    <message>
+        <source>unsupported format for inplace rewrite</source>
+        <translation>この形式ではインプレース書き換えをサポートしていません。</translation>
+    </message>
+    <message>
+        <source>Engine does not support source replacement</source>
+        <translation>このエンジンはソースコードの置換をサポートしていません。</translation>
+    </message>
+    <message>
+        <source>Export and open the byte-patched binary before rewriting a function</source>
+        <translation>関数を書き換える前に、バイトパッチを適用したバイナリをエクスポートして開いてください。</translation>
+    </message>
+    <message>
+        <source>Unknown compiler</source>
+        <translation>不明なコンパイラです。</translation>
+    </message>
+    <message>
+        <source>Invalid source bindings</source>
+        <translation>ソースのバインドが無効です。</translation>
+    </message>
+    <message>
+        <source>Unknown source binding kind</source>
+        <translation>ソースのバインド形式が不明です。</translation>
+    </message>
+    <message>
+        <source>Engine has no source patch proof</source>
+        <translation>このエンジンではソースパッチを検証できません。</translation>
+    </message>
+    <message>
+        <source>This engine does not support byte patches</source>
+        <translation>このエンジンはバイトパッチをサポートしていません。</translation>
+    </message>
+    <message>
+        <source>Source text changed; reopen the patch menu</source>
+        <translation>ソースが変更されました。パッチメニューを開き直してください。</translation>
+    </message>
+    <message>
+        <source>Requested edit is not proven by the source target</source>
+        <translation>対象のソースからは要求された編集を検証できません。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before patching</source>
+        <translation>パッチを適用する前に、保留中の注釈を保存するか再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Assembly symbols must be an object</source>
+        <translation>アセンブリのシンボルはオブジェクトで指定してください。</translation>
+    </message>
+    <message>
+        <source>Assembly symbols exceed the text budget</source>
+        <translation>アセンブリのシンボルがテキストの上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Unknown assembler dialect</source>
+        <translation>不明なアセンブラ方言です。</translation>
+    </message>
+    <message>
+        <source>Engine has no source preview</source>
+        <translation>このエンジンではソースをプレビューできません。</translation>
+    </message>
+    <message>
+        <source>Invalid patch selection</source>
+        <translation>パッチの選択範囲が無効です。</translation>
+    </message>
+    <message>
+        <source>Patch history exceeds the worker transport budget; use the SDK for larger overlays</source>
+        <translation>パッチ履歴がワーカーの転送上限を超えています。大きなオーバーレイには SDK を使用してください。</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before source replacement</source>
+        <translation>ソースを置換する前に、バイトパッチを適用したバイナリをエクスポートして開いてください。</translation>
+    </message>
+    <message>
+        <source>source input must contain between 1 byte and %1 MiB</source>
+        <translation>ソース入力のサイズは 1 バイト以上 %1 MiB 以下にしてください。</translation>
+    </message>
+    <message>
+        <source>source patch options require the complete v1 structure</source>
+        <translation>ソースパッチのオプションには完全な v1 構造体が必要です。</translation>
+    </message>
+    <message>
+        <source>unknown source patch option value</source>
+        <translation>ソースパッチのオプション値が不明です。</translation>
+    </message>
+    <message>
+        <source>source replacement currently requires section installation</source>
+        <translation>現在、ソースの置換にはセクションへの配置が必要です。</translation>
+    </message>
+    <message>
+        <source>invalid or excessive source patch options</source>
+        <translation>ソースパッチのオプションが無効か多すぎます。</translation>
+    </message>
+    <message>
+        <source>compiler argument is null</source>
+        <translation>コンパイラ引数が null です。</translation>
+    </message>
+    <message>
+        <source>invalid original reference binding</source>
+        <translation>元の参照バインドが無効です。</translation>
+    </message>
+    <message>
+        <source>invalid new dependency request</source>
+        <translation>新しい依存関係の要求が無効です。</translation>
+    </message>
+    <message>
+        <source>hosted dyncode does not admit additional loader dependencies</source>
+        <translation>ホスト型 DynCode ではローダーの依存関係を追加できません。</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires source and a verified producer sidecar</source>
+        <translation>ホスト型 DynCode にはソースと検証済みの生成元サイドカーファイルが必要です。</translation>
+    </message>
+    <message>
+        <source>text source/LLVM IR contains an embedded NUL byte</source>
+        <translation>ソーステキストまたは LLVM IR に NUL バイトが含まれています。</translation>
+    </message>
+    <message>
+        <source>input kind and artifact profile disagree</source>
+        <translation>入力形式が成果物のプロファイルと一致しません。</translation>
+    </message>
+    <message>
+        <source>a dependency conflicts with an original binding</source>
+        <translation>依存関係が元のバインドと競合しています。</translation>
+    </message>
+    <message>
+        <source>session LLVM IR transforms do not apply to native objects</source>
+        <translation>セッションの LLVM IR 変換はネイティブオブジェクトには適用されません。</translation>
+    </message>
+    <message>
+        <source>cannot emit native object for layout planning</source>
+        <translation>レイアウト計画用のネイティブオブジェクトを生成できません。</translation>
+    </message>
+    <message>
+        <source>source patch failed: %1</source>
+        <translation>ソースパッチに失敗しました：%1</translation>
+    </message>
+    <message>
+        <source>source patch failed with an unknown exception</source>
+        <translation>不明な例外によりソースパッチに失敗しました。</translation>
+    </message>
+    <message>
+        <source>source compiler: %1</source>
+        <translation>ソースコンパイラ：%1</translation>
+    </message>
+    <message>
+        <source>cannot reset diagnostic file: %1</source>
+        <translation>診断ファイルをリセットできません：%1</translation>
+    </message>
+    <message>
+        <source>cannot finish resetting diagnostic file</source>
+        <translation>診断ファイルのリセットを完了できません。</translation>
+    </message>
+    <message>
+        <source>process failed (%1): %2</source>
+        <translation>プロセスが失敗しました（%1）：%2</translation>
+    </message>
+    <message>
+        <source>response files are not supported in compiler arguments</source>
+        <translation>コンパイラ引数では応答ファイルをサポートしていません。</translation>
+    </message>
+    <message>
+        <source>missing value after %1</source>
+        <translation>%1 の後に値が必要です。</translation>
+    </message>
+    <message>
+        <source>machine entry padding requires the native object profile</source>
+        <translation>機械語のエントリのパディングにはネイティブオブジェクトのプロファイルが必要です。</translation>
+    </message>
+    <message>
+        <source>invalid machine entry padding</source>
+        <translation>機械語のエントリのパディングが無効です。</translation>
+    </message>
+    <message>
+        <source>unsupported source option: %1</source>
+        <translation>サポートされていないソースオプション：%1</translation>
+    </message>
+    <message>
+        <source>NeverC accepts C source only; select Clang or GCC for C++ source</source>
+        <translation>NeverC は C ソースのみを受け付けます。C++ には Clang または GCC を選択してください。</translation>
+    </message>
+    <message>
+        <source>GCC requires the native object artifact profile</source>
+        <translation>GCC にはネイティブオブジェクトの成果物プロファイルが必要です。</translation>
+    </message>
+    <message>
+        <source>NeverC code generation requires x64 or ARM64</source>
+        <translation>NeverC のコード生成には x64 または ARM64 が必要です。</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires NeverC, a native object, one explicit entry and no original bindings</source>
+        <translation>ホスト型 DynCode には NeverC、ネイティブオブジェクト、明示的なエントリが 1 つ必要で、元のバインドは使用できません。</translation>
+    </message>
+    <message>
+        <source>selected executable not found: %1</source>
+        <translation>選択した実行ファイルが見つかりません：%1</translation>
+    </message>
+    <message>
+        <source>cannot create temporary directory: %1</source>
+        <translation>一時ディレクトリを作成できません：%1</translation>
+    </message>
+    <message>
+        <source>executable identity does not match selected compiler</source>
+        <translation>実行ファイルが選択したコンパイラと一致しません。</translation>
+    </message>
+    <message>
+        <source>cannot write source: %1</source>
+        <translation>ソースを書き込めません：%1</translation>
+    </message>
+    <message>
+        <source>cannot finish writing source</source>
+        <translation>ソースの書き込みを完了できません。</translation>
+    </message>
+    <message>
+        <source>selected GCC must match the loaded ELF architecture and ABI; use a matching cross driver</source>
+        <translation>選択した GCC は読み込んだ ELF のアーキテクチャと ABI に一致する必要があります。対応するクロスコンパイラドライバーを使用してください。</translation>
+    </message>
+    <message>
+        <source>compiler did not produce the requested artifact</source>
+        <translation>コンパイラが指定された成果物を生成しませんでした。</translation>
+    </message>
+    <message>
+        <source>NeverC did not produce hosted DynCode payload/audit</source>
+        <translation>NeverC がホスト型 DynCode のペイロードまたは監査記録を生成しませんでした。</translation>
+    </message>
+</context>
+<context>
     <name>ProjectDatabase</name>
     <message>
         <source>Cannot copy %1 to %2</source>
@@ -2038,6 +3028,2021 @@
     <message>
         <source>Unsupported encoding</source>
         <translation>未対応のエンコード</translation>
+    </message>
+</context>
+<context>
+    <name>QueryDiagnostic</name>
+    <message>
+        <source>A binary path and identity are required</source>
+        <translation>バイナリのパスと識別子が必要です。</translation>
+    </message>
+    <message>
+        <source>A binary tool session is already open</source>
+        <translation>バイナリツールのセッションが既に開いています。</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the 2 MiB page budget</source>
+        <translation>コードの一行がページの上限 2 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the page byte budget</source>
+        <translation>コード行がページのバイト数の上限を超えています。</translation>
+    </message>
+    <message>
+        <source>A comparison input changed while it was read</source>
+        <translation>読み取り中に比較の入力が変更されました。</translation>
+    </message>
+    <message>
+        <source>A comparison input changed; reload the comparison</source>
+        <translation>入力が変更されました。比較を再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>A comparison input or output path is required</source>
+        <translation>比較用の入力パスまたは出力パスを指定してください。</translation>
+    </message>
+    <message>
+        <source>A function edit states one attribute or more</source>
+        <translation>関数を編集するには属性を少なくとも一つ指定してください。</translation>
+    </message>
+    <message>
+        <source>A kept view reads a name since changed</source>
+        <translation>保持中のビューで使用している名前が変更されました。</translation>
+    </message>
+    <message>
+        <source>A lineage file path is required</source>
+        <translation>バージョングラフのファイルパスを指定してください。</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; load it again</source>
+        <translation>読み込んだデバッグファイルが変更されました。再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; restore analysis again</source>
+        <translation>読み込んだデバッグファイルが変更されました。解析を復元し直してください。</translation>
+    </message>
+    <message>
+        <source>A local name must be an identifier</source>
+        <translation>ローカル名には識別子を指定してください。</translation>
+    </message>
+    <message>
+        <source>A manifest must contain 1 to 32 contributions</source>
+        <translation>マニフェストには 1～32 件の登録項目が必要です。</translation>
+    </message>
+    <message>
+        <source>A name is not empty and has no spaces or control characters</source>
+        <translation>名前は空にできません。空白や制御文字も使えません。</translation>
+    </message>
+    <message>
+        <source>A nonempty request_id string is required</source>
+        <translation>request_id には空でない文字列を指定してください。</translation>
+    </message>
+    <message>
+        <source>A pending user-edit transaction requires a writable worker to recover</source>
+        <translation>保留中のユーザー編集トランザクションを復旧するには書き込み可能なワーカーが必要です。</translation>
+    </message>
+    <message>
+        <source>A query requires an owner on its thread.</source>
+        <translation>クエリには同じスレッド上の所有者が必要です。</translation>
+    </message>
+    <message>
+        <source>A read that follows is a decompile naming its page, or the lines a listing shows</source>
+        <translation>後続の読み取りでは、ページを指定した逆コンパイル結果か、一覧に表示される行を要求してください。</translation>
+    </message>
+    <message>
+        <source>A read that follows names its page with if_none_match</source>
+        <translation>後続の読み取りでは if_none_match でページを指定してください。</translation>
+    </message>
+    <message>
+        <source>A region has an invalid end</source>
+        <translation>領域の終端が無効です。</translation>
+    </message>
+    <message>
+        <source>A response envelope must be an object</source>
+        <translation>応答のエンベロープはオブジェクトにする必要があります。</translation>
+    </message>
+    <message>
+        <source>A search pattern and limit are required</source>
+        <translation>検索パターンと上限を指定してください。</translation>
+    </message>
+    <message>
+        <source>A segment has an invalid size</source>
+        <translation>セグメントのサイズが無効です。</translation>
+    </message>
+    <message>
+        <source>A signature path and file/auto mode are required</source>
+        <translation>シグネチャのパスとモード（file または auto）を指定してください。</translation>
+    </message>
+    <message>
+        <source>A source type needs its input image identity</source>
+        <translation>ソースの型には対応する入力イメージの識別子が必要です。</translation>
+    </message>
+    <message>
+        <source>A user state file exceeds 16 MiB</source>
+        <translation>ユーザー状態ファイルが 16 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>A valid artifact path and profile are required</source>
+        <translation>有効な成果物のパスとプロファイルを指定してください。</translation>
+    </message>
+    <message>
+        <source>A value is 1, 2, 4 or 8 bytes</source>
+        <translation>値のサイズは 1、2、4、8 バイトのいずれかです。</translation>
+    </message>
+    <message>
+        <source>ARM function modes require a native image loader</source>
+        <translation>ARM 関数のモードにはネイティブイメージローダーが必要です。</translation>
+    </message>
+    <message>
+        <source>Address is outside the mapped image</source>
+        <translation>アドレスがマッピングされたイメージの範囲外です。</translation>
+    </message>
+    <message>
+        <source>Address is outside the unsigned 64-bit range or contains invalid digits</source>
+        <translation>アドレスが符号なし 64 ビット整数の範囲外か、無効な数字が含まれています。</translation>
+    </message>
+    <message>
+        <source>Address must be a 0x-prefixed 64-bit hexadecimal string</source>
+        <translation>アドレスは 0x で始まる 64 ビットの 16 進文字列で指定してください。</translation>
+    </message>
+    <message>
+        <source>Address selection requires a positive limit and no cursor</source>
+        <translation>アドレスを選択するときは limit に正の値を指定し、カーソルを指定しないでください。</translation>
+    </message>
+    <message>
+        <source>Alignment must be a power of two</source>
+        <translation>アラインメントは 2 の累乗である必要があります。</translation>
+    </message>
+    <message>
+        <source>An interrupted edit must be recovered before another save</source>
+        <translation>再度保存する前に中断した編集を復旧してください。</translation>
+    </message>
+    <message>
+        <source>An operation string is required</source>
+        <translation>operation を文字列で指定してください。</translation>
+    </message>
+    <message>
+        <source>Analysis bytes must be hexadecimal pairs</source>
+        <translation>解析用の各バイトは 2 桁の 16 進数で指定してください。</translation>
+    </message>
+    <message>
+        <source>Analysis changed; restore a fresh replica</source>
+        <translation>解析が変更されました。新しいレプリカを復元してください。</translation>
+    </message>
+    <message>
+        <source>Analysis restore needs a fresh worker and a snapshot</source>
+        <translation>解析の復元には新しいワーカーとスナップショットが必要です。</translation>
+    </message>
+    <message>
+        <source>Analysis section file changed or could not be read</source>
+        <translation>解析セクションファイルが変更されたか、読み取れません。</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar changed while reading</source>
+        <translation>読み取り中に解析セクションの付随ファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar exceeds its byte limit</source>
+        <translation>解析セクションの付随ファイルがバイト数の上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Analysis worker is not available.</source>
+        <translation>解析ワーカーを利用できません。</translation>
+    </message>
+    <message>
+        <source>Annotation history value is invalid</source>
+        <translation>注釈履歴の値が無効です。</translation>
+    </message>
+    <message>
+        <source>Annotation text is missing</source>
+        <translation>注釈のテキストがありません。</translation>
+    </message>
+    <message>
+        <source>Append requires an existing graph and no reopen path</source>
+        <translation>追加には既存のグラフが必要です。再度開くためのパスは指定できません。</translation>
+    </message>
+    <message>
+        <source>Array extent exceeds 64 MiB</source>
+        <translation>配列のサイズが 64 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>At most 32 call-site declarations are supported per function</source>
+        <translation>関数ごとに指定できる呼び出し箇所の宣言は最大 32 件です。</translation>
+    </message>
+    <message>
+        <source>Block is absent from comparison graph</source>
+        <translation>比較グラフにこのブロックがありません。</translation>
+    </message>
+    <message>
+        <source>Built-in contributions cannot be removed</source>
+        <translation>組み込みの項目は削除できません。</translation>
+    </message>
+    <message>
+        <source>Byte range overflows the address space</source>
+        <translation>バイト範囲がアドレス空間を超えています。</translation>
+    </message>
+    <message>
+        <source>Call-site declarations require Pseudocode or LLVM C</source>
+        <translation>呼び出し箇所の宣言には疑似コードまたは LLVM C が必要です。</translation>
+    </message>
+    <message>
+        <source>Cannot allocate version graph handle</source>
+        <translation>バージョングラフ用のハンドルを割り当てられません。</translation>
+    </message>
+    <message>
+        <source>Cannot atomically replace sidecar</source>
+        <translation>サイドカーファイルをアトミックに置換できません。</translation>
+    </message>
+    <message>
+        <source>Cannot clean up recovered journal</source>
+        <translation>復旧したジャーナルを整理できません。</translation>
+    </message>
+    <message>
+        <source>Cannot create NeverD session</source>
+        <translation>NeverD セッションを作成できません。</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison handle</source>
+        <translation>比較用のハンドルを作成できません。</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison session</source>
+        <translation>比較セッションを作成できません。</translation>
+    </message>
+    <message>
+        <source>Cannot create sidecar temporary file</source>
+        <translation>一時サイドカーファイルを作成できません。</translation>
+    </message>
+    <message>
+        <source>Cannot give the function's declaration back; restore a fresh replica</source>
+        <translation>関数宣言を元に戻せません。新しいレプリカを復元してください。</translation>
+    </message>
+    <message>
+        <source>Cannot open user state file</source>
+        <translation>ユーザー状態ファイルを開けません。</translation>
+    </message>
+    <message>
+        <source>Cannot publish discovery state</source>
+        <translation>検出状態を公開できません。</translation>
+    </message>
+    <message>
+        <source>Cannot read analysis section sidecar</source>
+        <translation>解析セクションの付随ファイルを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read bounded comparison file</source>
+        <translation>制限内で比較ファイルを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read code edit sidecar</source>
+        <translation>コード編集のサイドカーファイルを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read comparison file</source>
+        <translation>比較ファイルを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read project cache identity</source>
+        <translation>プロジェクトキャッシュの識別子を読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the local types sidecar</source>
+        <translation>ローカル型のサイドカーファイルを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's formats again</source>
+        <translation>プロジェクトの書式を再度読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's functions again</source>
+        <translation>プロジェクトの関数を再度読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's items again</source>
+        <translation>プロジェクトの項目を再度読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's names again</source>
+        <translation>プロジェクトの名前を再度読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's types again</source>
+        <translation>プロジェクトの型を再度読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested original-file range</source>
+        <translation>元のファイルの指定範囲を読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read the type libraries file</source>
+        <translation>型ライブラリファイルを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot read user state file</source>
+        <translation>ユーザー状態ファイルを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Cannot restore the owner's analysis image additions</source>
+        <translation>所有者が解析イメージに追加した内容を復元できません。</translation>
+    </message>
+    <message>
+        <source>Choose a file or inline bytes, not both</source>
+        <translation>ファイルかインラインバイトのどちらか一方を指定してください。</translation>
+    </message>
+    <message>
+        <source>Code belongs to its function; delete the function to define data in its bytes</source>
+        <translation>このコードは関数に属しています。バイトをデータとして定義するには先に関数を削除してください。</translation>
+    </message>
+    <message>
+        <source>Code definition exceeds 256 instructions</source>
+        <translation>コード定義が 256 命令を超えています。</translation>
+    </message>
+    <message>
+        <source>Code edit sidecar exceeds 16 MiB</source>
+        <translation>コード編集のサイドカーファイルが 16 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>Code edits need a source representation</source>
+        <translation>コードの編集にはソース表現が必要です。</translation>
+    </message>
+    <message>
+        <source>Code-edit entries exceed their budget</source>
+        <translation>コードの編集項目が上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Comparison file changed while reading</source>
+        <translation>読み取り中に比較ファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>Comparison mapping changed; refresh before retrying</source>
+        <translation>比較の対応関係が変更されました。更新してから再試行してください。</translation>
+    </message>
+    <message>
+        <source>Comparison payload must be an object</source>
+        <translation>比較リクエストのデータはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Comparison side must be primary or secondary</source>
+        <translation>比較する側には主ファイルまたは副ファイルを指定してください。</translation>
+    </message>
+    <message>
+        <source>Comparison stopped before loading an input</source>
+        <translation>入力ファイルの読み込み前に比較が停止しました。</translation>
+    </message>
+    <message>
+        <source>Computed string analysis was reset; scan again</source>
+        <translation>計算された文字列の解析がリセットされました。もう一度スキャンしてください。</translation>
+    </message>
+    <message>
+        <source>Computed strings require x64 or AArch64</source>
+        <translation>計算された文字列には x64 または AArch64 が必要です。</translation>
+    </message>
+    <message>
+        <source>Contribution ID is not registered</source>
+        <translation>項目の ID が登録されていません。</translation>
+    </message>
+    <message>
+        <source>Contribution IDs must be unique and prefixed by their namespace</source>
+        <translation>登録項目の ID は一意で、名前空間から始まる必要があります。</translation>
+    </message>
+    <message>
+        <source>Contribution execution accepts only id and address</source>
+        <translation>登録項目の実行時に指定できるのは id と address だけです。</translation>
+    </message>
+    <message>
+        <source>Contribution kind must be command, panel or table</source>
+        <translation>登録項目の種類には command、panel、table のいずれかを指定してください。</translation>
+    </message>
+    <message>
+        <source>Contribution namespace is not registered</source>
+        <translation>項目の名前空間が登録されていません。</translation>
+    </message>
+    <message>
+        <source>Contribution registry is limited to 16 namespaces / 128 items</source>
+        <translation>登録できる名前空間は 16 個、項目は 128 件までです。</translation>
+    </message>
+    <message>
+        <source>Contribution title is required</source>
+        <translation>登録項目のタイトルがありません。</translation>
+    </message>
+    <message>
+        <source>Contributions may only use whitelisted read-only query templates</source>
+        <translation>登録項目には許可リストにある読み取り専用クエリのテンプレートのみを使用できます。</translation>
+    </message>
+    <message>
+        <source>Could not read attached image metadata</source>
+        <translation>添付イメージのメタデータを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Could not read the input's metadata</source>
+        <translation>入力のメタデータを読み取れません。</translation>
+    </message>
+    <message>
+        <source>Could not reload the annotations, renames, function edits, data items or operand formats sidecar</source>
+        <translation>注釈、名前変更、関数編集、データ項目、オペランド書式のいずれかの付随ファイルを再読み込みできません。</translation>
+    </message>
+    <message>
+        <source>DWARF selection is {"mode":"none"} or a file</source>
+        <translation>DWARF には {"mode":"none"} またはファイルを指定してください。</translation>
+    </message>
+    <message>
+        <source>Data item size is invalid</source>
+        <translation>データ項目のサイズが無効です。</translation>
+    </message>
+    <message>
+        <source>Data symbol page did not advance</source>
+        <translation>データシンボルのページが進みませんでした。</translation>
+    </message>
+    <message>
+        <source>Directory not found or unreadable</source>
+        <translation>ディレクトリが見つからないか、読み取れません。</translation>
+    </message>
+    <message>
+        <source>Downloaded PDBs require strict verification</source>
+        <translation>ダウンロードした PDB ファイルには厳密な検証が必要です。</translation>
+    </message>
+    <message>
+        <source>Duplicate function in code edit table</source>
+        <translation>コード編集テーブルに重複する関数があります。</translation>
+    </message>
+    <message>
+        <source>Duplicate graph node identifier</source>
+        <translation>グラフのノード識別子が重複しています。</translation>
+    </message>
+    <message>
+        <source>Each actual variadic argument needs a bounded type</source>
+        <translation>可変長の各実引数にはサイズに上限のある型が必要です。</translation>
+    </message>
+    <message>
+        <source>Each contribution requires a read-only query</source>
+        <translation>各登録項目には読み取り専用のクエリが必要です。</translation>
+    </message>
+    <message>
+        <source>Embedded NUL in analysis section sidecar</source>
+        <translation>解析セクションの付随ファイルに NUL 文字が埋め込まれています。</translation>
+    </message>
+    <message>
+        <source>Empty patch row</source>
+        <translation>パッチの行が空です。</translation>
+    </message>
+    <message>
+        <source>Encoded JSON exceeds the output budget</source>
+        <translation>エンコード後の JSON が出力の上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Engine did not provide a valid source SHA-256</source>
+        <translation>エンジンから有効な入力元の SHA-256 値が提供されませんでした。</translation>
+    </message>
+    <message>
+        <source>Engine graph is missing node or edge arrays</source>
+        <translation>エンジンが返したグラフにノードまたは辺の配列がありません。</translation>
+    </message>
+    <message>
+        <source>Engine kept no declaration</source>
+        <translation>エンジンに宣言が残っていません。</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the 32 MiB adapter budget</source>
+        <translation>エンジンの結果がアダプターの上限 32 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the adapter budget</source>
+        <translation>エンジンの結果がアダプターの上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed JSON</source>
+        <translation>エンジンが返した JSON の形式が正しくありません。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed function edits</source>
+        <translation>エンジンが返した関数の編集内容の形式に誤りがあります。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed text cells</source>
+        <translation>エンジンが返したテキストセルの形式が正しくありません。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed type declarations</source>
+        <translation>エンジンから返された型宣言の形式が正しくありません。</translation>
+    </message>
+    <message>
+        <source>Frame size must be between 1 byte and 8 MiB</source>
+        <translation>フレームサイズは 1 バイト以上 8 MiB 以下にしてください。</translation>
+    </message>
+    <message>
+        <source>Function attribute is invalid</source>
+        <translation>関数の属性が無効です。</translation>
+    </message>
+    <message>
+        <source>Function color is invalid</source>
+        <translation>関数の色が無効です。</translation>
+    </message>
+    <message>
+        <source>Function declaration is empty</source>
+        <translation>関数宣言が空です。</translation>
+    </message>
+    <message>
+        <source>Function edit is empty</source>
+        <translation>関数の編集内容が空です。</translation>
+    </message>
+    <message>
+        <source>Function edit state is invalid</source>
+        <translation>関数の編集状態が無効です。</translation>
+    </message>
+    <message>
+        <source>Function navigation requires address order</source>
+        <translation>関数間を移動するにはアドレス順に並べてください。</translation>
+    </message>
+    <message>
+        <source>Give stdin or stdin_hex, not both</source>
+        <translation>stdin と stdin_hex のどちらか一方だけを指定してください。</translation>
+    </message>
+    <message>
+        <source>Graph exceeds the preview budget of 500 nodes / 2000 edges; no partial graph was published</source>
+        <translation>グラフがプレビューの上限（500 ノードまたは 2000 エッジ）を超えています。部分グラフは公開されていません。</translation>
+    </message>
+    <message>
+        <source>Graph identifiers must be strings or integers</source>
+        <translation>グラフの識別子には文字列または整数を指定してください。</translation>
+    </message>
+    <message>
+        <source>Graph layout changed; request cfg_summary again</source>
+        <translation>グラフのレイアウトが変更されました。cfg_summary を再度要求してください。</translation>
+    </message>
+    <message>
+        <source>Graph pagination requires its original layout.</source>
+        <translation>グラフのページ分割には元のレイアウトが必要です。</translation>
+    </message>
+    <message>
+        <source>Graph viewport no longer matches its summary.</source>
+        <translation>グラフの表示範囲が概要と一致しなくなりました。</translation>
+    </message>
+    <message>
+        <source>History changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>トランザクションの中断後に履歴が変更されたため、自動復旧を拒否しました。</translation>
+    </message>
+    <message>
+        <source>History command count is invalid</source>
+        <translation>履歴のコマンド数が無効です。</translation>
+    </message>
+    <message>
+        <source>History command is incomplete</source>
+        <translation>履歴コマンドが不完全です。</translation>
+    </message>
+    <message>
+        <source>History command rows are invalid</source>
+        <translation>履歴コマンドの行が無効です。</translation>
+    </message>
+    <message>
+        <source>History document is incomplete</source>
+        <translation>履歴ドキュメントが不完全です。</translation>
+    </message>
+    <message>
+        <source>History operation was saved but cannot be reloaded</source>
+        <translation>履歴の操作は保存されましたが、再読み込みできません。</translation>
+    </message>
+    <message>
+        <source>History persistence requires the writer lock</source>
+        <translation>履歴の保存には書き込みロックが必要です。</translation>
+    </message>
+    <message>
+        <source>History reset requires the writer lock</source>
+        <translation>履歴のリセットには書き込みロックが必要です。</translation>
+    </message>
+    <message>
+        <source>History row address does not match its command</source>
+        <translation>履歴行のアドレスがコマンドと一致しません。</translation>
+    </message>
+    <message>
+        <source>History row value is invalid</source>
+        <translation>履歴行の値が無効です。</translation>
+    </message>
+    <message>
+        <source>History was reset but user state could not be reloaded</source>
+        <translation>履歴をリセットしましたが、ユーザー状態を再読み込みできません。</translation>
+    </message>
+    <message>
+        <source>Input changed while loading; retry after the writer finishes</source>
+        <translation>読み込み中に入力が変わりました。書き込み完了後にもう一度お試しください。</translation>
+    </message>
+    <message>
+        <source>Input changed while the Session was open; reopen it before editing</source>
+        <translation>セッション中に入力が変更されました。編集する前に開き直してください。</translation>
+    </message>
+    <message>
+        <source>Input closed during a protocol frame</source>
+        <translation>プロトコルフレームの読み取り中に入力が閉じられました。</translation>
+    </message>
+    <message>
+        <source>Input is not an accessible regular file</source>
+        <translation>入力がアクセス可能な通常ファイルではありません。</translation>
+    </message>
+    <message>
+        <source>Interpreter recovery returned no report</source>
+        <translation>インタープリターの復元でレポートが返されませんでした。</translation>
+    </message>
+    <message>
+        <source>Invalid MAP inspection result</source>
+        <translation>MAP の検査結果が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid PDB inspection result</source>
+        <translation>PDB の検査結果が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid Python component ID</source>
+        <translation>Python コンポーネント IDが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument type</source>
+        <translation>実際に渡された可変長引数の型が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument types</source>
+        <translation>実際に渡された可変長引数の型の一覧が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic types</source>
+        <translation>可変長引数の実際の型が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid analysis section byte count</source>
+        <translation>解析セクションのバイト数が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid bounded IR view page</source>
+        <translation>範囲制限付き IR ビューのページが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid bounded code-edit state</source>
+        <translation>制限付きコード編集の状態が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid call-site declaration</source>
+        <translation>呼び出し箇所の宣言が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid call-site identity</source>
+        <translation>呼び出し箇所の識別子が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid code edit table</source>
+        <translation>コード編集テーブルが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid code-comment anchor</source>
+        <translation>コードコメントのアンカーが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid comparison block evidence</source>
+        <translation>比較ブロックの根拠が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid fast view answer</source>
+        <translation>高速ビューの応答が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid function catalog cache</source>
+        <translation>関数カタログのキャッシュが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid global object type</source>
+        <translation>グローバルオブジェクトの型が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid graph identifier</source>
+        <translation>グラフの識別子が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid instruction size</source>
+        <translation>命令のサイズが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid local artifact path</source>
+        <translation>ローカル成果物のパスが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid local model path</source>
+        <translation>ローカルモデルのパスが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid metadata cache document</source>
+        <translation>メタデータのキャッシュ文書が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid new GGUF output path</source>
+        <translation>新しい GGUF 出力パスが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid number format</source>
+        <translation>数値形式が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid number formats</source>
+        <translation>数値形式の一覧が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid number-format anchor</source>
+        <translation>数値形式のアンカーが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid or over-budget call-site declaration table</source>
+        <translation>呼び出し箇所の宣言テーブルが無効か、上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Invalid patch bytes</source>
+        <translation>パッチのバイト列が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid query operation or revision policy.</source>
+        <translation>クエリ操作またはリビジョンポリシーが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction cursor</source>
+        <translation>復元した命令のカーソルが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction page</source>
+        <translation>復元した命令のページが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type identity</source>
+        <translation>ソース変数の型の識別子が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type table</source>
+        <translation>ソース変数の型テーブルが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type width</source>
+        <translation>ソース変数の型の幅が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid source_options for this representation</source>
+        <translation>この表現の source_optionsが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid stack frame table</source>
+        <translation>スタックフレームのテーブルが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid table column</source>
+        <translation>テーブルの列が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid variable association identity</source>
+        <translation>変数の関連付けの識別子が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid variable association kind</source>
+        <translation>変数の関連付けの種類が無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid variable association table</source>
+        <translation>変数の関連付けテーブルが無効です。</translation>
+    </message>
+    <message>
+        <source>Invalid xref direction</source>
+        <translation>相互参照の方向が無効です。</translation>
+    </message>
+    <message>
+        <source>JVM options must be an object</source>
+        <translation>JVM のオプションはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Lineage file must contain a reports array</source>
+        <translation>バージョングラフのファイルには reports 配列が必要です。</translation>
+    </message>
+    <message>
+        <source>Lineage inputs exceed the aggregate file allowance</source>
+        <translation>バージョングラフの入力ファイルの合計サイズが上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Lineage operation cancelled</source>
+        <translation>バージョングラフの操作をキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>Lineage payload must be an object</source>
+        <translation>バージョングラフのリクエストデータはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Lineage query must be an object</source>
+        <translation>バージョングラフのクエリはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Loaded PDB changed; load it again</source>
+        <translation>読み込んだ PDB が変更されました。再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Loaded signatures changed; reload them</source>
+        <translation>読み込んだシグネチャが変更されました。再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Local names must be distinct identifiers</source>
+        <translation>ローカル名にはそれぞれ異なる識別子を指定してください。</translation>
+    </message>
+    <message>
+        <source>Local types sidecar exceeds 4 MiB</source>
+        <translation>ローカル型のサイドカーファイルが 4 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>MAP mode is checked or unchecked</source>
+        <translation>MAP モードは checked または unchecked を指定してください。</translation>
+    </message>
+    <message>
+        <source>MAP selection is {"mode":"none"} or a file</source>
+        <translation>MAP には {"mode":"none"} またはファイルを指定してください。</translation>
+    </message>
+    <message>
+        <source>Manifest changed while it was being read</source>
+        <translation>読み取り中にマニフェストが変更されました。</translation>
+    </message>
+    <message>
+        <source>Manifest component must be an object</source>
+        <translation>マニフェストのコンポーネントはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Manifest fields have invalid types or missing values</source>
+        <translation>マニフェストのフィールドの型が無効か、値がありません。</translation>
+    </message>
+    <message>
+        <source>Manifest must be an accessible JSON file no larger than 64 KiB</source>
+        <translation>マニフェストにはアクセス可能な 64 KiB 以下の JSON ファイルを指定してください。</translation>
+    </message>
+    <message>
+        <source>Manifest path is required</source>
+        <translation>マニフェストのパスを指定してください。</translation>
+    </message>
+    <message>
+        <source>Manifest version is required</source>
+        <translation>マニフェストのバージョンがありません。</translation>
+    </message>
+    <message>
+        <source>Minimum function size exceeds maximum</source>
+        <translation>関数サイズの下限が上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Missing recovered instruction page</source>
+        <translation>復元した命令のページがありません。</translation>
+    </message>
+    <message>
+        <source>Model options must be an object</source>
+        <translation>モデルのオプションはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Model scan returned no report</source>
+        <translation>モデルのスキャンでレポートが返されませんでした。</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity</source>
+        <translation>ND が開いたバイナリの識別子が一致しません。</translation>
+    </message>
+    <message>
+        <source>Name the types to remove in a list</source>
+        <translation>削除する型の名前をリストで指定してください。</translation>
+    </message>
+    <message>
+        <source>Namespace must be a non-reserved lowercase identifier</source>
+        <translation>名前空間には予約されていない小文字の識別子を指定してください。</translation>
+    </message>
+    <message>
+        <source>Native component export is unavailable</source>
+        <translation>ネイティブコンポーネントのエクスポートは利用できません。</translation>
+    </message>
+    <message>
+        <source>Native export requires a component, hash and new file path</source>
+        <translation>ネイティブ形式でのエクスポートにはコンポーネント、ハッシュ、新しいファイルパスが必要です。</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol</source>
+        <translation>このシンボルに一致する関数や名前が見つかりません。</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol. An address starts with 0x.</source>
+        <translation>このシンボルに一致する関数や名前が見つかりません。アドレスは 0x で始めてください。</translation>
+    </message>
+    <message>
+        <source>No listed function starts at this address</source>
+        <translation>一覧にこのアドレスから始まる関数はありません。</translation>
+    </message>
+    <message>
+        <source>No matching graph snapshot; request cfg_summary first</source>
+        <translation>一致するグラフのスナップショットがありません。先に cfg_summary を要求してください。</translation>
+    </message>
+    <message>
+        <source>No session has kept this graph</source>
+        <translation>このグラフを保持しているセッションはありません。</translation>
+    </message>
+    <message>
+        <source>No session has kept this view</source>
+        <translation>このビューを保持しているセッションはありません。</translation>
+    </message>
+    <message>
+        <source>No version graph is loaded</source>
+        <translation>バージョングラフが読み込まれていません。</translation>
+    </message>
+    <message>
+        <source>Node disassembly lines must be strings</source>
+        <translation>ノードの逆アセンブル結果の各行は文字列である必要があります。</translation>
+    </message>
+    <message>
+        <source>Node disassembly must be an array</source>
+        <translation>ノードの逆アセンブル結果は配列である必要があります。</translation>
+    </message>
+    <message>
+        <source>Object Inspector returned no report</source>
+        <translation>オブジェクトインスペクターからレポートが返されませんでした。</translation>
+    </message>
+    <message>
+        <source>Only a local name can be prepared</source>
+        <translation>準備できるのはローカル名だけです。</translation>
+    </message>
+    <message>
+        <source>Only a restored analysis replica can update names</source>
+        <translation>名前を更新できるのは復元済みの解析レプリカだけです。</translation>
+    </message>
+    <message>
+        <source>Only contribution schema version 1 is supported</source>
+        <translation>登録項目のスキーマはバージョン 1 のみサポートされています。</translation>
+    </message>
+    <message>
+        <source>Only tables may declare up to 16 columns</source>
+        <translation>列を宣言できるのはテーブルだけです。上限は 16 列です。</translation>
+    </message>
+    <message>
+        <source>Open a binary first</source>
+        <translation>先にバイナリファイルを開いてください。</translation>
+    </message>
+    <message>
+        <source>Open a binary tool session first</source>
+        <translation>先にバイナリツールのセッションを開いてください。</translation>
+    </message>
+    <message>
+        <source>Operand format flag is invalid</source>
+        <translation>オペランド書式のフラグが無効です。</translation>
+    </message>
+    <message>
+        <source>Operand formats are invalid</source>
+        <translation>オペランドの書式が無効です。</translation>
+    </message>
+    <message>
+        <source>Operand index is invalid</source>
+        <translation>オペランドのインデックスが無効です。</translation>
+    </message>
+    <message>
+        <source>Operand structure delta is invalid</source>
+        <translation>オペランド構造体の差分が無効です。</translation>
+    </message>
+    <message>
+        <source>Original call analysis is unavailable</source>
+        <translation>元の呼び出しの解析は利用できません。</translation>
+    </message>
+    <message>
+        <source>Overlapping source name spans</source>
+        <translation>ソース内の名前の範囲が重複しています。</translation>
+    </message>
+    <message>
+        <source>PDB mode is verified, analysis or display</source>
+        <translation>PDB モードは verified、analysis、display のいずれかを指定してください。</translation>
+    </message>
+    <message>
+        <source>PDB selection must be an object</source>
+        <translation>PDB の選択内容はオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Patch history key differs from its file offset</source>
+        <translation>パッチ履歴のキーがファイルオフセットと一致しません。</translation>
+    </message>
+    <message>
+        <source>Patch history row is missing</source>
+        <translation>パッチ履歴の行がありません。</translation>
+    </message>
+    <message>
+        <source>Persisted user history exceeds 8 MiB</source>
+        <translation>保存済みのユーザー履歴が 8 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>Project edits changed while opening analysis</source>
+        <translation>解析を開いている間にプロジェクトの編集内容が変わりました。</translation>
+    </message>
+    <message>
+        <source>Project edits changed while updating analysis</source>
+        <translation>解析の更新中にプロジェクトの編集内容が変わりました。</translation>
+    </message>
+    <message>
+        <source>Project edits require transaction recovery</source>
+        <translation>プロジェクトを編集するにはトランザクションの復旧が必要です。</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying</source>
+        <translation>プロジェクトのリビジョンが変更されました。更新してから再試行してください。</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying.</source>
+        <translation>プロジェクトのリビジョンが変更されました。更新してからやり直してください。</translation>
+    </message>
+    <message>
+        <source>Python recovery cancelled</source>
+        <translation>Python の復元をキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>Query limit must be positive</source>
+        <translation>クエリの上限には正の値を指定してください。</translation>
+    </message>
+    <message>
+        <source>Recover the pending transaction before resetting history</source>
+        <translation>履歴をリセットする前に保留中のトランザクションを復旧してください。</translation>
+    </message>
+    <message>
+        <source>Recovered files could not be reloaded into the Session</source>
+        <translation>復元したファイルをセッションに再読み込みできませんでした。</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page changed</source>
+        <translation>復元した命令のページが変更されました。</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page unavailable</source>
+        <translation>復元された命令のページは利用できません。</translation>
+    </message>
+    <message>
+        <source>Recovery history does not describe its target state</source>
+        <translation>復旧履歴が復旧先の状態と一致しません。</translation>
+    </message>
+    <message>
+        <source>Recovery history exceeds its command or byte budget</source>
+        <translation>復旧履歴がコマンド数またはバイト数の上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Recovery journal does not match this input; no sidecars were overwritten</source>
+        <translation>復旧ジャーナルがこの入力と一致しません。付随ファイルは上書きされていません。</translation>
+    </message>
+    <message>
+        <source>Recovery journal exceeds 24 MiB</source>
+        <translation>復旧ジャーナルが 24 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>Recovery journal is incomplete</source>
+        <translation>復旧ジャーナルが不完全です。</translation>
+    </message>
+    <message>
+        <source>Refreshing a function requires analysis</source>
+        <translation>関数を更新するには先に解析が必要です。</translation>
+    </message>
+    <message>
+        <source>Release edit must be an object</source>
+        <translation>リリースの編集内容はオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>Rename text is missing</source>
+        <translation>変更後の名前がありません。</translation>
+    </message>
+    <message>
+        <source>Rename was saved but could not be reloaded</source>
+        <translation>新しい名前は保存されましたが、再読み込みできません。</translation>
+    </message>
+    <message>
+        <source>Report path must be a string</source>
+        <translation>レポートのパスは文字列で指定してください。</translation>
+    </message>
+    <message>
+        <source>Report paths must be an array</source>
+        <translation>レポートのパスは配列で指定してください。</translation>
+    </message>
+    <message>
+        <source>Request must be an object</source>
+        <translation>リクエストはオブジェクトにする必要があります。</translation>
+    </message>
+    <message>
+        <source>Request refers to a different project</source>
+        <translation>リクエストは別のプロジェクトを参照しています。</translation>
+    </message>
+    <message>
+        <source>Reset an association before adding more than 64 edits</source>
+        <translation>編集を 64 件より多く追加する前に関連付けをリセットしてください。</translation>
+    </message>
+    <message>
+        <source>Response exceeds the 8 MiB transport budget</source>
+        <translation>応答が転送の上限である 8 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>Review requires clean annotations</source>
+        <translation>レビューには注釈に未保存の変更がないことが必要です。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before declaring types</source>
+        <translation>型を宣言する前に、保留中の注釈を保存または再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before defining data</source>
+        <translation>データを定義する前に、保留中の注釈を保存または再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before editing a function</source>
+        <translation>関数を編集する前に、保留中の注釈を保存または再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before renaming</source>
+        <translation>名前を変更する前に、保留中の注釈を保存または再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before resetting history</source>
+        <translation>履歴をリセットする前に、保留中の注釈を保存または再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before undoing a rename or a function edit</source>
+        <translation>名前変更または関数の編集を元に戻す前に、保留中の注釈を保存または再読み込みしてください。</translation>
+    </message>
+    <message>
+        <source>Save staged comments before a code edit</source>
+        <translation>コードを編集する前に保留中のコメントを保存してください。</translation>
+    </message>
+    <message>
+        <source>Saved analysis section byte count differs</source>
+        <translation>保存した解析セクションのバイト数が一致しません。</translation>
+    </message>
+    <message>
+        <source>Saved analysis sections do not match the loaded input</source>
+        <translation>保存した解析セクションが読み込んだ入力と一致しません。</translation>
+    </message>
+    <message>
+        <source>Saved comparison and request need settings objects</source>
+        <translation>保存済みの比較とリクエストの両方に設定オブジェクトが必要です。</translation>
+    </message>
+    <message>
+        <source>Saved comparison restore cancelled</source>
+        <translation>保存済みの比較の復元をキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>Script recovery returned no report</source>
+        <translation>スクリプトの復元でレポートが返されませんでした。</translation>
+    </message>
+    <message>
+        <source>Search kind must be bytes, text or immediate</source>
+        <translation>検索の種類は bytes、text、immediate のいずれかを指定してください。</translation>
+    </message>
+    <message>
+        <source>Select a DWARF file first</source>
+        <translation>先に DWARF ファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Select a MAP file first</source>
+        <translation>先に MAP ファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Select a PDB file first</source>
+        <translation>先に PDB ファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Select an unambiguous local variable in the current source</source>
+        <translation>現在のソースで一意に識別できるローカル変数を選択してください。</translation>
+    </message>
+    <message>
+        <source>Session executor has exited</source>
+        <translation>セッションの実行プロセスが終了しました。</translation>
+    </message>
+    <message>
+        <source>Sidecars or history changed outside this worker; reload and inspect before editing</source>
+        <translation>別のプロセスで付随ファイルまたは履歴が変更されました。編集する前に再読み込みして確認してください。</translation>
+    </message>
+    <message>
+        <source>Signatures changed during analysis restore</source>
+        <translation>解析の復元中にシグネチャが変わりました。</translation>
+    </message>
+    <message>
+        <source>Size must be positive and the file offset must be within the input</source>
+        <translation>サイズには正の値を、ファイルオフセットには入力範囲内の値を指定してください。</translation>
+    </message>
+    <message>
+        <source>Source options require a source view</source>
+        <translation>ソースオプションにはソースビューが必要です。</translation>
+    </message>
+    <message>
+        <source>Start a comparison first</source>
+        <translation>先に比較を開始してください。</translation>
+    </message>
+    <message>
+        <source>String previews require a positive text_limit</source>
+        <translation>文字列をプレビューするには text_limit に正の値を指定してください。</translation>
+    </message>
+    <message>
+        <source>String references name a string the listing lacks</source>
+        <translation>参照先の文字列が一覧にありません。</translation>
+    </message>
+    <message>
+        <source>Symbol table selection is {"mode":"none"}</source>
+        <translation>シンボルテーブルには {"mode":"none"} を指定してください。</translation>
+    </message>
+    <message>
+        <source>Table query cancelled</source>
+        <translation>テーブルのクエリをキャンセルしました。</translation>
+    </message>
+    <message>
+        <source>The MAP file describes another build; confirm loading it unchecked</source>
+        <translation>MAP ファイルは別のビルドのものです。検証せずに読み込むか確認してください。</translation>
+    </message>
+    <message>
+        <source>The PE has no PDB identity; confirm using this PDB for analysis</source>
+        <translation>PE に PDB 識別子がありません。この PDB を解析に使用するか確認してください。</translation>
+    </message>
+    <message>
+        <source>The analysis input differs from the open project</source>
+        <translation>解析入力が開いているプロジェクトと一致しません。</translation>
+    </message>
+    <message>
+        <source>The binary tool session's project changed</source>
+        <translation>バイナリツールのセッションのプロジェクトが変更されました。</translation>
+    </message>
+    <message>
+        <source>The engine cannot check source variable types</source>
+        <translation>このエンジンではソースの変数の型を確認できません。</translation>
+    </message>
+    <message>
+        <source>The engine cannot decode text</source>
+        <translation>エンジンがテキストをデコードできません。</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this original call occurrence</source>
+        <translation>このエンジンではこの元の呼び出し箇所を特定できません。</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this variable unambiguously</source>
+        <translation>このエンジンではこの変数を一意に識別できません。</translation>
+    </message>
+    <message>
+        <source>The engine cannot inspect global object types</source>
+        <translation>このエンジンではグローバルオブジェクトの型を調べられません。</translation>
+    </message>
+    <message>
+        <source>The engine cannot load saved analysis sections</source>
+        <translation>このエンジンでは保存済みの解析セクションを読み込めません。</translation>
+    </message>
+    <message>
+        <source>The engine does not expose editable source targets</source>
+        <translation>このエンジンは編集可能なソース内の対象を提供していません。</translation>
+    </message>
+    <message>
+        <source>The engine does not expose original call occurrences</source>
+        <translation>このエンジンは元の呼び出し位置を提供していません。</translation>
+    </message>
+    <message>
+        <source>The engine does not expose source variables</source>
+        <translation>このエンジンはソースの変数を提供していません。</translation>
+    </message>
+    <message>
+        <source>The engine does not support analysis sections</source>
+        <translation>このエンジンは解析セクションに対応していません。</translation>
+    </message>
+    <message>
+        <source>The engine finds only ASCII strings</source>
+        <translation>このエンジンで検索できるのは ASCII 文字列のみです。</translation>
+    </message>
+    <message>
+        <source>The engine returned no WebAssembly report</source>
+        <translation>エンジンから WebAssembly レポートが返されませんでした。</translation>
+    </message>
+    <message>
+        <source>The engine returned no report</source>
+        <translation>エンジンからレポートが返されませんでした。</translation>
+    </message>
+    <message>
+        <source>The existing xref API does not expose architecture-specific references for this image</source>
+        <translation>現在の相互参照 API はこのイメージのアーキテクチャ固有の参照を提供しません。</translation>
+    </message>
+    <message>
+        <source>The function index exceeds one million entries</source>
+        <translation>関数インデックスの項目数が 100 万件を超えています。</translation>
+    </message>
+    <message>
+        <source>The interrupted transaction changed; reopen to inspect recovery</source>
+        <translation>中断したトランザクションが変更されました。開き直して復旧状態を確認してください。</translation>
+    </message>
+    <message>
+        <source>The loaded engine does not expose this layout view</source>
+        <translation>読み込まれたエンジンではこのレイアウトビューを利用できません。</translation>
+    </message>
+    <message>
+        <source>The original call analysis changed; select the call again</source>
+        <translation>元の呼び出し解析結果が変更されました。呼び出しを選択し直してください。</translation>
+    </message>
+    <message>
+        <source>The original call analysis exceeds the editing budget</source>
+        <translation>元の呼び出し解析結果が編集の上限を超えています。</translation>
+    </message>
+    <message>
+        <source>The original input changed; reopen it</source>
+        <translation>元の入力が変更されました。開き直してください。</translation>
+    </message>
+    <message>
+        <source>The owner's edits have not reached the project's files</source>
+        <translation>所有者の編集内容はまだプロジェクトファイルに反映されていません。</translation>
+    </message>
+    <message>
+        <source>The project files or history changed</source>
+        <translation>プロジェクトファイルまたは履歴が変更されました。</translation>
+    </message>
+    <message>
+        <source>The project has no folder</source>
+        <translation>このプロジェクトにはフォルダーがありません。</translation>
+    </message>
+    <message>
+        <source>The project's files changed but could not be loaded</source>
+        <translation>プロジェクトファイルが変更されましたが、読み込めません。</translation>
+    </message>
+    <message>
+        <source>The proposal was already used or its base changed</source>
+        <translation>この提案は既に使用されたか、基になるデータが変更されています。</translation>
+    </message>
+    <message>
+        <source>The query context changed before delivery.</source>
+        <translation>結果が届く前にクエリのコンテキストが変更されました。</translation>
+    </message>
+    <message>
+        <source>The query exceeds its request budget.</source>
+        <translation>クエリがリクエストの上限を超えています。</translation>
+    </message>
+    <message>
+        <source>The query queue budget was reached.</source>
+        <translation>クエリのキューがいっぱいです。</translation>
+    </message>
+    <message>
+        <source>The query session changed.</source>
+        <translation>クエリのセッションが変更されました。</translation>
+    </message>
+    <message>
+        <source>The query session was retired.</source>
+        <translation>クエリのセッションは終了しました。</translation>
+    </message>
+    <message>
+        <source>The query subscriber limit was reached.</source>
+        <translation>クエリの購読者数が上限に達しました。</translation>
+    </message>
+    <message>
+        <source>The read's answer is read by itself</source>
+        <translation>この読み取り要求の応答は個別に取得してください。</translation>
+    </message>
+    <message>
+        <source>The reviewed rename is not the latest edit</source>
+        <translation>確認中の名前変更は最新の編集ではありません。</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file changed; select it again</source>
+        <translation>選択した DWARF ファイルが変更されました。選択し直してください。</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file is not a regular file</source>
+        <translation>選択した DWARF ファイルは通常ファイルではありません。</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed while reading it</source>
+        <translation>読み取り中に選択した MAP ファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed; select it again</source>
+        <translation>選択した MAP ファイルが変更されました。選択し直してください。</translation>
+    </message>
+    <message>
+        <source>The selected MAP file is not a regular file</source>
+        <translation>選択した MAP ファイルは通常ファイルではありません。</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed while reading it</source>
+        <translation>読み取り中に選択した PDB ファイルが変更されました。</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed; select it again</source>
+        <translation>選択した PDB ファイルが変更されました。選択し直してください。</translation>
+    </message>
+    <message>
+        <source>The selected PDB is not a regular file</source>
+        <translation>選択した PDB ファイルは通常ファイルではありません。</translation>
+    </message>
+    <message>
+        <source>The selected line no longer belongs to this source view</source>
+        <translation>選択した行はこのソースビューにもうありません。</translation>
+    </message>
+    <message>
+        <source>The selected number no longer belongs to this source view</source>
+        <translation>選択した数値はこのソースビューにもうありません。</translation>
+    </message>
+    <message>
+        <source>The selected variable no longer belongs to this source view</source>
+        <translation>選択した変数はこのソースビューにもうありません。</translation>
+    </message>
+    <message>
+        <source>The source analysis changed; select the variable again</source>
+        <translation>ソースの解析結果が変更されました。変数を選択し直してください。</translation>
+    </message>
+    <message>
+        <source>The type libraries file exceeds 4 MiB</source>
+        <translation>型ライブラリファイルが 4 MiB を超えています。</translation>
+    </message>
+    <message>
+        <source>The type request must name the global object's address</source>
+        <translation>型のリクエストにはグローバルオブジェクトのアドレスが必要です。</translation>
+    </message>
+    <message>
+        <source>This FAST page needs the full analysis worker</source>
+        <translation>この FAST ページには完全な解析ワーカーが必要です。</translation>
+    </message>
+    <message>
+        <source>This engine cannot choose a file's loader</source>
+        <translation>このエンジンではファイルのローダーを選択できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot correct stack frames</source>
+        <translation>このエンジンではスタックフレームを修正できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot declare local types</source>
+        <translation>このエンジンではローカル型を宣言できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot define native code</source>
+        <translation>このエンジンではネイティブコードを定義できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot disable debug information</source>
+        <translation>このエンジンではデバッグ情報を無効にできません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot edit release metadata</source>
+        <translation>このエンジンではリリースのメタデータを編集できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find DWARF</source>
+        <translation>このエンジンではDWARF デバッグ情報を検索できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find MAP files</source>
+        <translation>このエンジンではMAP ファイルを検索できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find PDB files</source>
+        <translation>このエンジンではPDB ファイルを検索できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find symbol tables</source>
+        <translation>このエンジンではシンボルテーブルを検索できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify files</source>
+        <translation>このエンジンではファイルを識別できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify saved history</source>
+        <translation>このエンジンでは保存済みの履歴を識別できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect instruction LowIR</source>
+        <translation>このエンジンでは命令の LowIR を調べられません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect stack frames</source>
+        <translation>このエンジンではスタックフレームを調べられません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected DWARF file</source>
+        <translation>このエンジンでは選択した DWARF ファイルを読み込めません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected MAP file</source>
+        <translation>このエンジンでは選択した MAP ファイルを読み込めません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected PDB</source>
+        <translation>このエンジンでは選択した PDB ファイルを読み込めません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open a PE without its PDB</source>
+        <translation>このエンジンでは対応する PDB のない PE ファイルを開けません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its DWARF</source>
+        <translation>このエンジンでは DWARF 情報がないイメージを開けません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its MAP file</source>
+        <translation>このエンジンでは MAP ファイルがないイメージを開けません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its symbol table</source>
+        <translation>このエンジンではシンボルテーブルのないイメージを開けません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare call summaries</source>
+        <translation>このエンジンでは呼び出しの概要を準備できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare source views</source>
+        <translation>このエンジンではソースビューを準備できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot query register flow</source>
+        <translation>このエンジンではレジスタの流れを照会できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot read Python bytecode</source>
+        <translation>このエンジンではPython バイトコードを読み取れません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot read WebAssembly modules</source>
+        <translation>このエンジンではWebAssembly モジュールを読み取れません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot refresh function analysis</source>
+        <translation>このエンジンでは関数の解析を更新できません。</translation>
+    </message>
+    <message>
+        <source>This engine cannot use an unverified PDB for analysis</source>
+        <translation>このエンジンでは未検証の PDB を解析に使用できません。</translation>
+    </message>
+    <message>
+        <source>This engine chooses no type libraries</source>
+        <translation>このエンジンでは型ライブラリを選択できません。</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the C support library</source>
+        <translation>このエンジンはC サポートライブラリを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the IR reference</source>
+        <translation>このエンジンはIR リファレンスを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the instruction reference</source>
+        <translation>このエンジンは命令リファレンスを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not list string references</source>
+        <translation>このエンジンでは文字列への参照は一覧表示されません。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide JVM recovery</source>
+        <translation>このエンジンはJVM 復元機能を提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Lua recovery</source>
+        <translation>このエンジンはLua 復元機能を提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Object Inspector</source>
+        <translation>このエンジンはオブジェクトインスペクターを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Python recovery</source>
+        <translation>このエンジンはPython 復元機能を提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide model scanning</source>
+        <translation>このエンジンはモデルのスキャン機能を提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not publish call paths</source>
+        <translation>このエンジンは呼び出し経路を提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not read C++ run-time type information</source>
+        <translation>このエンジンではC++ の実行時型情報を読み取れません。</translation>
+    </message>
+    <message>
+        <source>This engine does not report computed strings</source>
+        <translation>このエンジンは計算された文字列を返しません。</translation>
+    </message>
+    <message>
+        <source>This engine does not report x87 capabilities</source>
+        <translation>このエンジンは x87 の対応状況を報告できません。</translation>
+    </message>
+    <message>
+        <source>This engine does not show what callers pass a function</source>
+        <translation>このエンジンでは呼び出し元が関数に渡す引数は表示されません。</translation>
+    </message>
+    <message>
+        <source>This engine does not support cursor-based search</source>
+        <translation>このエンジンはカーソルを使った検索に対応していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not support interpreter source recovery</source>
+        <translation>このエンジンはインタープリターのソース復元に対応していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not support memory-safety scans</source>
+        <translation>このエンジンはメモリ安全性スキャンに対応していません。</translation>
+    </message>
+    <message>
+        <source>This engine does not support source options</source>
+        <translation>このエンジンはソースオプションに対応していません。</translation>
+    </message>
+    <message>
+        <source>This engine has no comparison source view</source>
+        <translation>このエンジンは比較用のソースビューを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine has no fast pseudocode</source>
+        <translation>このエンジンは高速疑似コードを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine has no local types</source>
+        <translation>このエンジンはローカル型を提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine has no native comparison C API</source>
+        <translation>このエンジンはネイティブ比較用の C APIを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine has no offline version graph API</source>
+        <translation>このエンジンはオフラインのバージョングラフ APIを提供していません。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no data items</source>
+        <translation>このエンジンではデータ項目は保存されません。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function attributes</source>
+        <translation>このエンジンでは関数の属性は保存されません。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function declarations</source>
+        <translation>このエンジンでは関数宣言は保存されません。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function edits</source>
+        <translation>このエンジンでは関数の編集内容は保存されません。</translation>
+    </message>
+    <message>
+        <source>This engine needs its ordinary FAST reader</source>
+        <translation>このエンジンには標準の FAST リーダーが必要です。</translation>
+    </message>
+    <message>
+        <source>This frame cannot be named in both C views</source>
+        <translation>このフレームを両方の C ビューで命名することはできません。</translation>
+    </message>
+    <message>
+        <source>This name already occurs in the function</source>
+        <translation>この名前は関数内で既に使用されています。</translation>
+    </message>
+    <message>
+        <source>This number has no spelling in that base with its type</source>
+        <translation>この数値の型では、指定した基数で表記できません。</translation>
+    </message>
+    <message>
+        <source>This session is read-only</source>
+        <translation>このセッションは読み取り専用です。</translation>
+    </message>
+    <message>
+        <source>This symbol download no longer applies to the loaded file</source>
+        <translation>このシンボルのダウンロードは読み込み済みのファイルに適用できなくなりました。</translation>
+    </message>
+    <message>
+        <source>This variable association no longer exists</source>
+        <translation>この変数の関連付けは既に存在しません。</translation>
+    </message>
+    <message>
+        <source>This worker requires protocol major version 1</source>
+        <translation>このワーカーにはプロトコルのメジャーバージョン 1 が必要です。</translation>
+    </message>
+    <message>
+        <source>Truncated metadata cache row</source>
+        <translation>メタデータキャッシュの行が途中で切れています。</translation>
+    </message>
+    <message>
+        <source>Two comparison inputs are required</source>
+        <translation>比較には入力が二つ必要です。</translation>
+    </message>
+    <message>
+        <source>Type declaration is incomplete</source>
+        <translation>型宣言が不完全です。</translation>
+    </message>
+    <message>
+        <source>Type removal is invalid</source>
+        <translation>型の削除操作が無効です。</translation>
+    </message>
+    <message>
+        <source>Unknown analysis query</source>
+        <translation>不明な解析クエリです。</translation>
+    </message>
+    <message>
+        <source>Unknown binary layout view</source>
+        <translation>不明なバイナリレイアウトビューです。</translation>
+    </message>
+    <message>
+        <source>Unknown code edit kind</source>
+        <translation>不明なコード編集の種類です。</translation>
+    </message>
+    <message>
+        <source>Unknown code representation</source>
+        <translation>不明なコード表現です。</translation>
+    </message>
+    <message>
+        <source>Unknown comparison operation</source>
+        <translation>不明な比較操作です。</translation>
+    </message>
+    <message>
+        <source>Unknown computed string sort field</source>
+        <translation>計算された文字列の並べ替えフィールドが不明です。</translation>
+    </message>
+    <message>
+        <source>Unknown function category</source>
+        <translation>不明な関数カテゴリです。</translation>
+    </message>
+    <message>
+        <source>Unknown lineage operation</source>
+        <translation>バージョングラフの操作が不明です。</translation>
+    </message>
+    <message>
+        <source>Unknown number base</source>
+        <translation>不明な基数です。</translation>
+    </message>
+    <message>
+        <source>Unknown string encoding: %1</source>
+        <translation>不明な文字列エンコード: %1</translation>
+    </message>
+    <message>
+        <source>Unknown string sort field</source>
+        <translation>不明な文字列の並べ替えフィールドです。</translation>
+    </message>
+    <message>
+        <source>Unknown text encoding: %1</source>
+        <translation>不明なテキストエンコーディング：%1</translation>
+    </message>
+    <message>
+        <source>Unknown variable association action</source>
+        <translation>不明な変数の関連付け操作です。</translation>
+    </message>
+    <message>
+        <source>Unknown worker operation: %1</source>
+        <translation>不明なワーカー操作：%1</translation>
+    </message>
+    <message>
+        <source>Unsupported history command kind</source>
+        <translation>この履歴コマンドの種類には対応していません。</translation>
+    </message>
+    <message>
+        <source>Unsupported history schema</source>
+        <translation>この履歴スキーマには対応していません。</translation>
+    </message>
+    <message>
+        <source>Unsupported representation in query template</source>
+        <translation>クエリテンプレートの表現形式には対応していません。</translation>
+    </message>
+    <message>
+        <source>User edits were saved but journal cleanup failed; retry Save to recover</source>
+        <translation>編集内容は保存されましたが、ジャーナルの整理に失敗しました。復旧するにはもう一度保存してください。</translation>
+    </message>
+    <message>
+        <source>User history contains a non-JSON value</source>
+        <translation>ユーザー履歴に JSON で表せない値が含まれています。</translation>
+    </message>
+    <message>
+        <source>User history contains invalid JSON text</source>
+        <translation>ユーザー履歴に無効な JSON テキストが含まれています。</translation>
+    </message>
+    <message>
+        <source>User sidecars changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>トランザクションの中断後にユーザーの付随ファイルが変更されたため、自動復旧を拒否しました。</translation>
+    </message>
+    <message>
+        <source>User state changed while it was being read</source>
+        <translation>読み取り中にユーザー状態が変わりました。</translation>
+    </message>
+    <message>
+        <source>User state contains duplicate addresses</source>
+        <translation>ユーザー状態に重複するアドレスがあります。</translation>
+    </message>
+    <message>
+        <source>User state file exceeds its read budget</source>
+        <translation>ユーザー状態ファイルが読み取り上限を超えています。</translation>
+    </message>
+    <message>
+        <source>User state file is not valid bounded JSON</source>
+        <translation>ユーザー状態ファイルが有効な JSON ではないか、制限を超えています。</translation>
+    </message>
+    <message>
+        <source>User state item must be an object</source>
+        <translation>ユーザー状態の項目はオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>User state must be an object</source>
+        <translation>ユーザー状態はオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>User state rows in order leave a gap</source>
+        <translation>ユーザー状態の行を順に並べると欠落があります。</translation>
+    </message>
+    <message>
+        <source>User state table is missing</source>
+        <translation>ユーザー状態テーブルがありません。</translation>
+    </message>
+    <message>
+        <source>User state table keeps no rows</source>
+        <translation>ユーザー状態テーブルに行が残っていません。</translation>
+    </message>
+    <message>
+        <source>Variable associations require Pseudocode or LLVM C</source>
+        <translation>変数の関連付けには疑似コードまたは LLVM C が必要です。</translation>
+    </message>
+    <message>
+        <source>Version graph changed; refresh before retrying</source>
+        <translation>バージョングラフが変更されました。更新してから再試行してください。</translation>
+    </message>
+    <message>
+        <source>Version metadata must be an array</source>
+        <translation>バージョンのメタデータは配列で指定してください。</translation>
+    </message>
+    <message>
+        <source>Version updates require a separate metadata array</source>
+        <translation>バージョンの更新には別のメタデータ配列が必要です。</translation>
+    </message>
+    <message>
+        <source>What a patch says it wrote does not make the page</source>
+        <translation>パッチの書き込み記録とページの内容が一致しません。</translation>
+    </message>
+    <message>
+        <source>Worker named a page this client does not keep.</source>
+        <translation>ワーカーが指定したページはこのクライアントに保持されていません。</translation>
+    </message>
+    <message>
+        <source>Worker queue reached its request or byte limit</source>
+        <translation>ワーカーのキューがリクエスト数またはバイト数の上限に達しました。</translation>
+    </message>
+    <message>
+        <source>Worker response belongs to a different query context.</source>
+        <translation>ワーカーの応答は別のクエリコンテキストのものです。</translation>
+    </message>
+    <message>
+        <source>Worker response has no terminal status.</source>
+        <translation>ワーカーの応答に最終状態がありません。</translation>
+    </message>
+    <message>
+        <source>Worker response operation does not match the request.</source>
+        <translation>ワーカーが返した操作がリクエストと一致しません。</translation>
+    </message>
+    <message>
+        <source>Worker returned an unrelated graph snapshot.</source>
+        <translation>ワーカーが無関係なグラフのスナップショットを返しました。</translation>
+    </message>
+    <message>
+        <source>action is "code", "data", "string" or "undefine"</source>
+        <translation>action は "code"、"data"、"string"、"undefine" のいずれかを指定してください。</translation>
+    </message>
+    <message>
+        <source>analyzer must be both, audit or hunt</source>
+        <translation>analyzer には both、audit、hunt のいずれかを指定してください。</translation>
+    </message>
+    <message>
+        <source>archive_member is a member's name, id or position</source>
+        <translation>archive_member にはメンバーの名前、id、位置のいずれかを指定してください。</translation>
+    </message>
+    <message>
+        <source>archive_member requires a native image loader</source>
+        <translation>archive_member にはネイティブイメージローダーが必要です。</translation>
+    </message>
+    <message>
+        <source>cancel requires payload.request_id</source>
+        <translation>cancel には payload.request_id が必要です。</translation>
+    </message>
+    <message>
+        <source>commit_staged must be boolean</source>
+        <translation>commit_staged には真偽値を指定してください。</translation>
+    </message>
+    <message>
+        <source>complete_anchor_item must be boolean</source>
+        <translation>complete_anchor_item には真偽値を指定してください。</translation>
+    </message>
+    <message>
+        <source>computed_strings_step accepts no parameters</source>
+        <translation>computed_strings_step にパラメーターは指定できません。</translation>
+    </message>
+    <message>
+        <source>direction must be to or from</source>
+        <translation>direction は to または from を指定してください。</translation>
+    </message>
+    <message>
+        <source>encodings must be a non-empty array of names</source>
+        <translation>encodings には 1 つ以上のエンコード名を含む配列が必要です。</translation>
+    </message>
+    <message>
+        <source>hybrid_view names the view of a hybrid PE image to read: x64</source>
+        <translation>hybrid_view はハイブリッド PE イメージの読み取り対象ビューを指定します：x64。</translation>
+    </message>
+    <message>
+        <source>hybrid_view requires a native image loader</source>
+        <translation>hybrid_view にはネイティブイメージローダーが必要です。</translation>
+    </message>
+    <message>
+        <source>instruction_help needs a mnemonic</source>
+        <translation>instruction_help にはニーモニックが必要です。</translation>
+    </message>
+    <message>
+        <source>instruction_help takes an object</source>
+        <translation>instruction_helpはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>ir_help takes an object</source>
+        <translation>ir_helpはオブジェクトでなければなりません。</translation>
+    </message>
+    <message>
+        <source>limit must be at least 1</source>
+        <translation>上限には 1 以上を指定してください。</translation>
+    </message>
+    <message>
+        <source>listed_entry_only must be true or false</source>
+        <translation>listed_entry_only には true または false を指定してください。</translation>
+    </message>
+    <message>
+        <source>load_options must be an object</source>
+        <translation>load_optionsはオブジェクトにする必要があります。</translation>
+    </message>
+    <message>
+        <source>loader is "binary", "evm" or absent</source>
+        <translation>loader は "binary" か "evm" を指定するか、省略してください。</translation>
+    </message>
+    <message>
+        <source>max_callers must be at least 1</source>
+        <translation>max_callers は 1 以上でなければなりません。</translation>
+    </message>
+    <message>
+        <source>memory_safety_scan accepts an optional analyzer</source>
+        <translation>memory_safety_scan では analyzer を省略できます。</translation>
+    </message>
+    <message>
+        <source>min_length must be an integer from 1 to %1</source>
+        <translation>min_length には 1 以上 %1 以下の整数を指定してください。</translation>
+    </message>
+    <message>
+        <source>no binary loaded</source>
+        <translation>バイナリが読み込まれていません。</translation>
+    </message>
+    <message>
+        <source>path is required</source>
+        <translation>path を指定してください。</translation>
+    </message>
+    <message>
+        <source>payload must be an object</source>
+        <translation>payloadはオブジェクトにする必要があります。</translation>
+    </message>
+    <message>
+        <source>preferred must name a legacy code page</source>
+        <translation>preferred には従来のコードページを指定してください。</translation>
+    </message>
+    <message>
+        <source>prepare_call_summaries accepts no parameters</source>
+        <translation>prepare_call_summaries はパラメーターを受け付けません。</translation>
+    </message>
+    <message>
+        <source>query is required</source>
+        <translation>検索内容を入力してください。</translation>
+    </message>
+    <message>
+        <source>refresh must be true or false</source>
+        <translation>refresh には true または false を指定してください。</translation>
+    </message>
+    <message>
+        <source>refresh requires the first source page</source>
+        <translation>refresh にはソースの最初のページが必要です。</translation>
+    </message>
+    <message>
+        <source>render_store is read or write</source>
+        <translation>render_store には read または write を指定してください。</translation>
+    </message>
+    <message>
+        <source>request_id is already pending</source>
+        <translation>この request_id のリクエストは既に処理待ちです。</translation>
+    </message>
+    <message>
+        <source>size must be at least 1</source>
+        <translation>size は 1 以上でなければなりません。</translation>
+    </message>
+    <message>
+        <source>sort must be address, text, function or type</source>
+        <translation>sort には address、text、function、type のいずれかを指定してください。</translation>
+    </message>
+    <message>
+        <source>source_options must be a bounded object</source>
+        <translation>source_options にはサイズ上限内のオブジェクトを指定してください。</translation>
+    </message>
+    <message>
+        <source>stdin and unix_time apply to linux-elf64-v1 guests only</source>
+        <translation>stdin と unix_time を使用できるのは linux-elf64-v1 ゲストのみです。</translation>
+    </message>
+    <message>
+        <source>support_files takes file names</source>
+        <translation>support_files にはファイル名を指定してください。</translation>
+    </message>
+    <message>
+        <source>support_files takes the names of files</source>
+        <translation>support_files にはファイル名を指定してください。</translation>
+    </message>
+    <message>
+        <source>types must be an array of names</source>
+        <translation>types には名前の配列を指定してください。</translation>
+    </message>
+    <message>
+        <source>write_behind must be boolean</source>
+        <translation>write_behind には真偽値を指定してください。</translation>
+    </message>
+    <message>
+        <source>x87_capabilities accepts no parameters</source>
+        <translation>x87_capabilities にパラメーターは指定できません。</translation>
     </message>
 </context>
 <context>
@@ -10126,6 +13131,222 @@ Secondary SHA-256: %3
     <message>
         <source>unsupported</source>
         <translation>未対応</translation>
+    </message>
+    <message>
+        <source>admitted-portable-instruction-slice; excluded-effects-refuse</source>
+        <translation>移植可能な命令のうち、この範囲に対応します。対象外の作用がある場合は拒否されます。</translation>
+    </message>
+    <message>
+        <source>analysis-requires-backend-none</source>
+        <translation>解析にはバックエンドを none に設定する必要があります。</translation>
+    </message>
+    <message>
+        <source>binary80; ABI-specific padding</source>
+        <translation>binary80。パディングは ABI に依存</translation>
+    </message>
+    <message>
+        <source>complete-x87-formal-model-unqualified</source>
+        <translation>完全な x87 形式モデルは未検証です。</translation>
+    </message>
+    <message>
+        <source>concrete-backend-required</source>
+        <translation>具体実行用のバックエンドが必要です。</translation>
+    </message>
+    <message>
+        <source>conservative-unknown</source>
+        <translation>保守的に不明と判定</translation>
+    </message>
+    <message>
+        <source>destination-lacks-qualified-x87-runtime</source>
+        <translation>対象環境に検証済みの x87 ランタイムがありません。</translation>
+    </message>
+    <message>
+        <source>emission-does-not-qualify-complete-state-or-exceptions</source>
+        <translation>コードを生成できても、状態全体や例外の動作が検証済みとは限りません。</translation>
+    </message>
+    <message>
+        <source>exact-only by default; native-reference approximation never supplies exact or checked-equivalence evidence</source>
+        <translation>既定では厳密な結果のみを認めます。ネイティブ参照の近似値は厳密性や検証済みの等価性の根拠になりません。</translation>
+    </message>
+    <message>
+        <source>explicit C++ TranslationRuntimeProfileV1::PortableX87; native Linux AArch64 ELF; x64 owned state with authenticated neverd.x87.portable-v1 extension; version-matched runtime; checked object/registry/credential binding; exact-span memory; raw transport preserves encodings; RejectExecutableWrites or InvalidateOnExecutableWrite; RejectExecutableWrites requires no writable executable mappings; masked finite instruction domain; no integer-flag x87 forms, floating call ABI, MMX data operations or general environment operations; FNOP/EMMS/FEMMS retain their state effects; legacy C/Python/CLI translation object interfaces remain scalar-only</source>
+        <translation>C++ で TranslationRuntimeProfileV1::PortableX87 を明示。Linux AArch64 ネイティブ ELF、認証済みの neverd.x87.portable-v1 拡張を持つ専用 x64 状態、バージョンが一致するランタイム、検証済みのオブジェクト・レジストリ・資格情報の対応関係、正確なメモリ範囲が必要。生データの転送ではエンコードを保持。RejectExecutableWrites または InvalidateOnExecutableWrite を使い、前者では書き込み可能な実行可能マッピングを認めません。例外がマスクされオペランドが有限の範囲に限定。整数フラグを使う x87 命令形式、浮動小数点呼び出し ABI、MMX データ操作、一般の環境操作は対象外です。FNOP/EMMS/FEMMS の状態への作用は維持されます。従来の C/Python/CLI 変換オブジェクトインターフェイスは引き続きスカラーのみ対応します。</translation>
+    </message>
+    <message>
+        <source>explicit C++ preparePortableX87Function/emitPortableX87; Linux little-endian x64/AArch64, LLVM/Clang 23; recovered x64 owned integer ABI with numeric guest arguments, explicit context and source-result pointer, uint32 status return; version-matched neverd_x87_runtime; authenticated state and exact-span memory; masked finite instruction domain; raw transport preserves encodings; no integer-flag x87 forms, floating/call ABI, ordinary guest memory operations, MMX data operations or general environment handoffs; FNOP/EMMS/FEMMS retain their state effects; failure preserves completed prefix and leaves source result unpublished</source>
+        <translation>C++ で preparePortableX87Function/emitPortableX87 を明示。リトルエンディアンの Linux x64/AArch64、LLVM/Clang 23、復元された専用の x64 整数 ABI が必要。ゲスト引数は数値で、コンテキストとソース結果へのポインターを明示し、uint32 の状態を返します。neverd_x87_runtime のバージョンが一致し、状態が認証済みでメモリ範囲が正確であること。例外がマスクされオペランドが有限の範囲に限定。生データの転送ではエンコードを保持。整数フラグを使う x87 命令形式、浮動小数点・呼び出し ABI、通常のゲストメモリ操作、MMX データ操作、一般の環境引き渡しは対象外です。FNOP/EMMS/FEMMS の状態への作用は維持されます。失敗時は完了した先頭部分を保持し、ソース結果は公開しません。</translation>
+    </message>
+    <message>
+        <source>explicit incoming state; validated encoding, memory and CFG/call contract</source>
+        <translation>入力状態を明示し、エンコード、メモリ、制御フローグラフと呼び出しの規約を検証済みであること。</translation>
+    </message>
+    <message>
+        <source>explicit setX87PortableMode(true); x64 owned state; known CW/SW and read payloads; authenticated ordinary memory; no pending waiting exception or stack fault; data instructions require all exception masks; FLDCW admits only all-masked input; arithmetic/comparisons/integer stores require canonical finite operands; raw m80/register moves retain encodings; FNOP retains undefined condition codes, EMMS preserves payload provenance and FEMMS invalidates it; undefined C0/C2/C3/FOP/register FDP are not CPU identity</source>
+        <translation>setX87PortableMode(true) を明示。専用 x64 状態、既知の CW/SW と読み取りデータ、認証済みの通常メモリが必要。保留中の待機例外やスタック障害がないこと。データ命令ではすべての例外をマスクし、FLDCW は全例外をマスクした入力のみを受け付けます。算術・比較・整数ストアには正規形式の有限オペランドが必要です。生の m80/レジスタ転送ではエンコードを保持。FNOP は未定義の条件コードを保持し、EMMS はデータの由来を保持し、FEMMS は無効にします。未定義の C0/C2/C3/FOP およびレジスタ操作時の FDP は CPU との一致を示しません。</translation>
+    </message>
+    <message>
+        <source>explicit-portable-generated-interface; ordinary-emission-unchanged</source>
+        <translation>移植可能なコードの生成インターフェイスが明示されています。通常の生成処理は変わりません。</translation>
+    </message>
+    <message>
+        <source>explicit-portable-x87-translation-v1; excluded-effects-refuse</source>
+        <translation>移植可能な x87 変換 v1 が明示されています。対象外の作用がある場合は拒否されます。</translation>
+    </message>
+    <message>
+        <source>explicitly-approximate</source>
+        <translation>明示的な近似</translation>
+    </message>
+    <message>
+        <source>generated-x87-runtime-unqualified</source>
+        <translation>生成コード用の x87 ランタイムは未検証です。</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-profile</source>
+        <translation>この命令は移植可能なプロファイルの対象外です。</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-runtime-profile</source>
+        <translation>この命令は移植可能なランタイムのプロファイルの対象外です。</translation>
+    </message>
+    <message>
+        <source>instruction-refused-by-typed-stack</source>
+        <translation>型付きスタックではこの命令を受け付けません。</translation>
+    </message>
+    <message>
+        <source>invalid-query</source>
+        <translation>無効なクエリです。</translation>
+    </message>
+    <message>
+        <source>invalid-query-dimension</source>
+        <translation>クエリの指定項目が無効です。</translation>
+    </message>
+    <message>
+        <source>join forms.coverage_class with coverage; source_paths records actual ABI contracts; explicit state-path coverage is ABI-independent; all unlisted dimensions/encodings are unsupported</source>
+        <translation>forms.coverage_class で coverage と結合します。source_paths には実際の ABI 規約が記録されます。明示した状態パスの対応範囲は ABI に依存しません。記載のない項目とエンコードは未対応です。</translation>
+    </message>
+    <message>
+        <source>native-context-requires-x86-64-host</source>
+        <translation>ネイティブコンテキストには x86-64 ホストが必要です。</translation>
+    </message>
+    <message>
+        <source>native-result-is-not-portable-or-formal-evidence</source>
+        <translation>ネイティブの結果は移植性や形式検証の根拠にはなりません。</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>なし</translation>
+    </message>
+    <message>
+        <source>owned-context-requires-x86-64-source</source>
+        <translation>専用コンテキストには x86-64 のソースが必要です。</translation>
+    </message>
+    <message>
+        <source>portable-32-bit-host-unqualified</source>
+        <translation>移植可能なプロファイルは 32 ビットホストで未検証です。</translation>
+    </message>
+    <message>
+        <source>portable-generated-requires-owned-x64-state</source>
+        <translation>移植可能なコードの生成には専用の x64 状態が必要です。</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-linux-aarch64</source>
+        <translation>移植可能な変換には Linux AArch64 が必要です。</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-owned-x64-state</source>
+        <translation>移植可能な変換には専用の x64 状態が必要です。</translation>
+    </message>
+    <message>
+        <source>private stack; external state export/refresh required; override cannot qualify an x87 return ABI</source>
+        <translation>専用スタック。外部状態のエクスポートと更新が必要です。設定を上書きしても x87 戻り値 ABI が検証されたことにはなりません。</translation>
+    </message>
+    <message>
+        <source>processor-dependent-operation-requires-native-reference</source>
+        <translation>プロセッサ依存の操作にはネイティブ参照バックエンドが必要です。</translation>
+    </message>
+    <message>
+        <source>representation-does-not-qualify-execution</source>
+        <translation>命令を表現できても、実行が検証済みとは限りません。</translation>
+    </message>
+    <message>
+        <source>supported-exact</source>
+        <translation>厳密に対応</translation>
+    </message>
+    <message>
+        <source>test_sources are regression source references, not passing results, CPU qualifications or reusable proof receipts</source>
+        <translation>test_sources は回帰テストのソースを示すだけで、テスト合格、CPU の検証、再利用可能な証明記録を示すものではありません。</translation>
+    </message>
+    <message>
+        <source>translation-requires-explicit-portable-runtime</source>
+        <translation>変換時に移植可能なランタイムを明示してください。</translation>
+    </message>
+    <message>
+        <source>typed stack; independently prove parameters, ST0 results and stack effects; ABI does not authenticate payloads</source>
+        <translation>型付きスタック。引数、ST0 の結果、スタックへの作用を個別に証明する必要があります。ABI はデータを認証しません。</translation>
+    </message>
+    <message>
+        <source>typed-concrete-complete-instruction-unqualified</source>
+        <translation>型付きの具体実行では命令全体の動作が未検証です。</translation>
+    </message>
+    <message>
+        <source>typed-concrete-uses-value-projection</source>
+        <translation>型付きの具体実行では値の射影を使用します。</translation>
+    </message>
+    <message>
+        <source>unsupported-or-malformed-encoding</source>
+        <translation>未対応または不正な形式のエンコードです。</translation>
+    </message>
+    <message>
+        <source>x86 GCC/Clang GNU assembly and target x87; actual source/target ABI and long-double layout; FBLD numerical scope requires decimal digits 0-9; typed BCD guards require valid CW and all exception masks; out-of-scope typed BCD inputs trap before conversion; typed FPTAN/FSINCOS/FXTRACT pairs require proved source/destination tags, canonical finite input and valid all-masked CW; FPTAN/FSINCOS require abs(input) &lt; 2^63; other pair inputs trap before execution; HighC sampled-status helpers require initialized TLS; typed C value operations require 64-bit significand long double; admitted CFG/tag/control and call preconditions</source>
+        <translation>x86 GCC/Clang の GNU アセンブリ、ターゲットの x87、実際のソース・ターゲット ABI と long double のレイアウトが必要。FBLD の数値は十進数字 0～9 に限定。型付き BCD の検査には有効な CW と全例外のマスクが必要で、範囲外の入力は変換前にトラップします。型付き FPTAN/FSINCOS/FXTRACT のペアには、証明済みのソース・宛先タグ、正規形式の有限入力、有効で全例外をマスクした CW が必要です。FPTAN/FSINCOS では abs(input) &lt; 2^63 が必要です。その他のペア入力は実行前にトラップします。HighC の状態サンプリング補助関数には初期化済みの TLS、型付き C の値演算には仮数部が 64 ビットの long double が必要です。制御フローグラフ、タグ、制御、呼び出しの前提条件を満たすこと。</translation>
+    </message>
+    <message>
+        <source>x86-64 GCC/Clang; FXSAVE/FXRSTOR; SSE3 for FISTTP; known CW/SW, tags and demanded payloads; valid PC/RC; no pending unmasked exception at waiting boundaries; authenticated ordinary memory; FBLD requires decimal digits 0-9 (undefined digits are not native-reference inputs); processor-dependent operations require explicit non-strict native-reference mode</source>
+        <translation>x86-64 GCC/Clang、FXSAVE/FXRSTOR、FISTTP には SSE3 が必要。CW/SW、タグ、必要なデータは既知で、PC/RC が有効であること。待機境界に保留中のマスクされていない例外がなく、通常メモリが認証済みであること。FBLD には十進数字 0～9 が必要です（未定義の数字はネイティブ参照の入力にできません）。プロセッサ依存の操作には非厳密なネイティブ参照モードを明示してください。</translation>
+    </message>
+    <message>
+        <source>checked-refinement</source>
+        <translation>詳細化の検証</translation>
+    </message>
+    <message>
+        <source>concrete</source>
+        <translation>具体実行</translation>
+    </message>
+    <message>
+        <source>ir-analysis</source>
+        <translation>中間表現の解析</translation>
+    </message>
+    <message>
+        <source>lift</source>
+        <translation>命令のリフト</translation>
+    </message>
+    <message>
+        <source>native-reference</source>
+        <translation>ネイティブ参照</translation>
+    </message>
+    <message>
+        <source>native-x86</source>
+        <translation>ネイティブ x86</translation>
+    </message>
+    <message>
+        <source>owned-context</source>
+        <translation>専用コンテキスト</translation>
+    </message>
+    <message>
+        <source>portable</source>
+        <translation>移植可能</translation>
+    </message>
+    <message>
+        <source>symbolic</source>
+        <translation>シンボリック実行</translation>
+    </message>
+    <message>
+        <source>translation</source>
+        <translation>バイナリ変換</translation>
+    </message>
+    <message>
+        <source>typed-stack</source>
+        <translation>型付きスタック</translation>
     </message>
 </context>
 <context>

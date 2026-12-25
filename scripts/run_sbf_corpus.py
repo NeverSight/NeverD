@@ -25,8 +25,9 @@ except ImportError:
 
 STAGES = ("load", *analysis_stages())
 KINDS = ("analysis", "llvm", "c", "rust")
-OPTIONAL_KINDS = ("callx-contexts", "callx-entry-closure", "callx-relocated-closure")
-# The relocated closure states its own premise and takes no runtime contract.
+OPTIONAL_KINDS = ("callx-contexts", "callx-entry-closure", "callx-relocated-closure",
+                  "callx-qualification")
+# The relocated closure and qualification query state their own premises.
 SYSCALL_CONTRACT_KINDS = ("callx-contexts", "callx-entry-closure")
 CALLX_SITE_COUNTS = ("sites", "with_target", "with_singleton", "with_target_set")
 
@@ -186,7 +187,8 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
         destination = directory / ("output." + {"llvm": "ll", "c": "c", "rust": "rs",
                                                  "callx-contexts": "callx-contexts.json",
                                                  "callx-entry-closure": "callx-entry-closure.json",
-                                                 "callx-relocated-closure": "callx-relocated-closure.json"
+                                                 "callx-relocated-closure": "callx-relocated-closure.json",
+                                                 "callx-qualification": "callx-qualification.json"
                                                  }.get(kind, "none"))
         command = [str(worker), str(cache / row["file"]), "--kind=" + kind,
                    "--loader=" + row["loader"], "--cluster=" + manifest["profile"]["cluster"],
@@ -269,12 +271,16 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
     return result
 
 
-def callx_site_coverage(row):
-    request = row["requests"].get("callx-contexts", {})
-    stage = request.get("stages", {}).get("callx-contexts", {})
+def callx_details(row, kind):
+    request = row["requests"].get(kind, {})
+    stage = request.get("stages", {}).get(kind, {})
     if request.get("process_state") == "passed" and stage.get("state") == "passed":
-        return stage.get("details", {}).get("site_coverage")
-    return None
+        return stage.get("details", {})
+    return {}
+
+
+def callx_site_coverage(row):
+    return callx_details(row, "callx-contexts").get("site_coverage")
 
 
 def summarize(rows):
@@ -306,6 +312,14 @@ def summarize(rows):
         summary["callx_site_coverage"] = {
             "measured_queries": len(measured),
             **{key: sum(counts[key] for counts in measured) for key in CALLX_SITE_COUNTS}}
+    if "callx-qualification" in summary["requests"]:
+        # Only total the worker's partition. Never infer a decision from a
+        # trace, a previous result, a closure size or a missing request.
+        keys = ("site_count", "conditional_targets", "conditional_exclusions", "unresolved")
+        native = [details for row in rows if (details := callx_details(row, "callx-qualification"))]
+        summary["callx_qualification"] = {
+            "measured_queries": len(native),
+            **{key: sum(details[key] for details in native) for key in keys}}
     return summary
 
 

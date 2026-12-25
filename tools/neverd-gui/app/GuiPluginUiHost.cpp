@@ -274,7 +274,17 @@ public:
   }
 
   QColor themeColor(const QString &role) const override {
-    return Theme::instance().chrome(role);
+    const auto &theme = Theme::instance();
+    if (const auto chrome = theme.chrome(role); chrome.isValid())
+      return chrome;
+    // A plugin rendering code should not have to guess the active theme
+    // column from the editor background or bundle another color table.
+    static const QHash<QString, ColorRole> roles = {
+#define NEVERD_THEME_COLOR(Name, ...) {QStringLiteral(#Name), ColorRole::Name},
+#include "ThemeColors.def"
+    };
+    const auto it = roles.constFind(role);
+    return it == roles.cend() ? QColor{} : theme.color(it.value());
   }
   QString language() const override { return currentLanguage(); }
   QFont codeFont() const override { return Theme::instance().codeFont(); }
@@ -432,7 +442,15 @@ void GuiPluginUiHost::moveViews(QWidget &surface,
             widget && widget->parentWidget() != Surface) {
           // A new parent hides a widget; a view keeps whether it showed.
           const bool hidden = widget->isHidden();
-          widget->setParent(Surface);
+          if (widget->isWindow()) {
+            // A detached tool still belongs to this activation. Reparenting
+            // must not dock it or turn its screen position into local pixels.
+            const auto geometry = widget->geometry();
+            widget->setParent(Surface, widget->windowFlags());
+            widget->setGeometry(geometry);
+          } else {
+            widget->setParent(Surface);
+          }
           widget->setVisible(!hidden);
         }
   }
@@ -480,7 +498,7 @@ void GuiPluginUiHost::layoutViews() {
       continue;
     for (const auto &view : binding->Views) {
       auto *widget = view.Widget.data();
-      if (!widget || widget->isHidden())
+      if (!widget || widget->isHidden() || widget->isWindow())
         continue;
       const bool right = view.Place.Corner == Qt::BottomRightCorner ||
                          view.Place.Corner == Qt::TopRightCorner;

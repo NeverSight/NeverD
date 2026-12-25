@@ -52,6 +52,7 @@ public:
   QJsonObject description() const;
   QJsonObject readCandidate();
   bool readPreviousRepair() const { return PreviousRead; }
+  const QJsonObject &checking() const { return Checking; }
   bool restartAfterCutoff();
   QJsonObject writeCandidate(const QString &text);
   builtin::Cancel run(QObject *owner, const QString &runId, builtin::Done done);
@@ -67,6 +68,7 @@ private:
   ExpertLimits Limits;
   QPointer<ExpertBatch> Batch;
   QJsonObject InitialFailure, ProposalGuide, PreviousRepair;
+  QJsonObject Checking;
   qint64 RepairReserve = 0;
   qsizetype Item = 0;
   QByteArray Original, Candidate;

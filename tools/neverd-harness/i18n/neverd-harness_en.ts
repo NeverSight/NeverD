@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>Brief replies</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>Explicit request for deep reasoning</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>Manual selection</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>Revising current draft</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>Added to the current task</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>Continuing task…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>Update received · Continuing task</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>Model responding to update…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>Earlier draft: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -1615,6 +1639,30 @@
 <context>
     <name>EvidenceView</name>
     <message>
+        <source>Open references in NeverD</source>
+        <translation>Open references in NeverD</translation>
+    </message>
+    <message>
+        <source>Incoming references</source>
+        <translation>Incoming references</translation>
+    </message>
+    <message>
+        <source>Outgoing references</source>
+        <translation>Outgoing references</translation>
+    </message>
+    <message>
+        <source>Show raw data</source>
+        <translation>Show raw data</translation>
+    </message>
+    <message>
+        <source>No references found.</source>
+        <translation>No references found.</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>Previous page</translation>
+    </message>
+    <message>
         <source>Analysis object for evidence</source>
         <translation>Analysis object for evidence</translation>
     </message>
@@ -2020,6 +2068,10 @@ Analysis revision %3 · %4</translation>
         <translation>Resume queue</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>Steer</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>Remove from queue</translation>
     </message>
@@ -2050,6 +2102,14 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Back to visited conversation</source>
+        <translation>Back to visited conversation</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Forward to visited conversation</translation>
+    </message>
     <message>
         <source>Search files or paste path:line:column</source>
         <translation>Search files or paste path:line:column</translation>
@@ -2362,6 +2422,10 @@ Analysis revision %3 · %4</translation>
         <source>No matches. Expand folders in Project files.</source>
         <translation>No matches. Expand folders in Project files.</translation>
     </message>
+    <message>
+        <source>Edit system prompt…</source>
+        <translation>Edit system prompt…</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2529,7 +2593,38 @@ Analysis revision %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Global model settings…</source>
+        <translation>Global model settings…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>Model for this chat</translation>
+    </message>
+    <message>
+        <source>Uses your global provider. Changes apply to the next request in this chat.</source>
+        <translation>Uses your global provider. Changes apply to the next request in this chat.</translation>
+    </message>
+    <message>
+        <source>Follow global</source>
+        <translation>Follow global</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>Brief replies to updates</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>On</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>Automatic</translation>
@@ -3348,6 +3443,22 @@ Notes, scripts and reports appear here.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Invalid model settings for this chat.</source>
+        <translation>Invalid model settings for this chat.</translation>
+    </message>
+    <message>
+        <source>Could not reset the model settings for this chat.</source>
+        <translation>Could not reset the model settings for this chat.</translation>
+    </message>
+    <message>
+        <source>The project or conversation changed. Reopen settings and try again.</source>
+        <translation>The project or conversation changed. Reopen settings and try again.</translation>
+    </message>
+    <message>
+        <source>Invalid system prompt. Enter text to replace the prompt or restore defaults.</source>
+        <translation>Invalid system prompt. Enter text to replace the prompt or restore defaults.</translation>
+    </message>
     <message>
         <source>Continue from the end of the unfinished reply without repeating it.</source>
         <translation>Continue from the end of the unfinished reply without repeating it.</translation>
@@ -4252,6 +4363,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>Cannot start the expert. Check the model, tool access and agent limits.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Restart the series worker up to this many times during supervised local checks or updates.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>Pause a series before the next repair after a completed repair round.</translation>
     </message>
@@ -4289,6 +4404,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Captured workbench context</source>
         <translation>Captured workbench context</translation>
+    </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>The queue changed. Check the pending messages and try again.</translation>
     </message>
 </context>
 <context>
@@ -5714,7 +5833,106 @@ Notes, scripts and reports appear here.</translation>
     </message>
 </context>
 <context>
+    <name>PromptSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>Additional instructions</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>Example: Start with the conclusion, then cite file names and addresses.</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>The model receives this text. Do not include passwords or API keys.</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>Restore defaults</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>Global</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>Project</translation>
+    </message>
+    <message>
+        <source>Conversation</source>
+        <translation>Conversation</translation>
+    </message>
+    <message>
+        <source>All projects</source>
+        <translation>All projects</translation>
+    </message>
+    <message>
+        <source>Replace built-in prompt</source>
+        <translation>Replace built-in prompt</translation>
+    </message>
+    <message>
+        <source>Replace inherited prompt</source>
+        <translation>Replace inherited prompt</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>Built-in</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>Scope</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>Back to editing</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Preview</translation>
+    </message>
+    <message>
+        <source>Added to the built-in prompt for all projects, starting with the next request.</source>
+        <translation>Added to the built-in prompt for all projects, starting with the next request.</translation>
+    </message>
+    <message>
+        <source>Added after the global instructions for this project, including its side chats.</source>
+        <translation>Added after the global instructions for this project, including its side chats.</translation>
+    </message>
+    <message>
+        <source>Added after the project instructions for this conversation only. Side chats use the project settings.</source>
+        <translation>Added after the project instructions for this conversation only. Side chats use the project settings.</translation>
+    </message>
+    <message>
+        <source>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</source>
+        <translation>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</translation>
+    </message>
+    <message>
+        <source>Describe the role, language and response format.</source>
+        <translation>Describe the role, language and response format.</translation>
+    </message>
+    <message>
+        <source>Enter a replacement prompt or restore defaults.</source>
+        <translation>Enter a replacement prompt or restore defaults.</translation>
+    </message>
+    <message>
+        <source>Using the built-in prompt without additional instructions.</source>
+        <translation>Using the built-in prompt without additional instructions.</translation>
+    </message>
+    <message>
+        <source>Search projects</source>
+        <translation>Search projects</translation>
+    </message>
+    <message>
+        <source>Search conversations</source>
+        <translation>Search conversations</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>System prompt</source>
+        <translation>System prompt</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>Allow automatically</translation>
@@ -5850,6 +6068,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Workspace settings</source>
         <translation>Workspace settings</translation>
+    </message>
+    <message>
+        <source>Unsaved prompts: %1</source>
+        <translation>Unsaved prompts: %1</translation>
     </message>
 </context>
 <context>
@@ -6038,6 +6260,26 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Line editing</source>
         <translation>Line editing</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>End of chat</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>Scroll down half a page</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>Scroll up half a page</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>Start of chat</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>When the composer is empty</translation>
     </message>
 </context>
 <context>
@@ -6713,12 +6955,36 @@ Notes, scripts and reports appear here.</translation>
         <translation>Hit / miss / output: %1 / %2 / %3</translation>
     </message>
     <message>
-        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
-        <translation>USD ≥ %1 · Unknown cost: %2 of %3 requests</translation>
+        <source>From (UTC)</source>
+        <translation>From (UTC)</translation>
     </message>
     <message>
-        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
-        <translation>USD per million tokens · Effective from (UTC) · Blank = unknown</translation>
+        <source>USD per million tokens · Blank = unknown</source>
+        <translation>USD per million tokens · Blank = unknown</translation>
+    </message>
+    <message>
+        <source>Session total</source>
+        <translation>Session total</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1</source>
+        <translation>USD ≥ %1</translation>
+    </message>
+    <message>
+        <source>Cost unknown</source>
+        <translation>Cost unknown</translation>
+    </message>
+    <message>
+        <source>Unknown cost: %1 of %2 requests</source>
+        <translation>Unknown cost: %1 of %2 requests</translation>
+    </message>
+    <message>
+        <source>Requests: %1</source>
+        <translation>Requests: %1</translation>
+    </message>
+    <message>
+        <source>Refresh to apply changes.</source>
+        <translation>Refresh to apply changes.</translation>
     </message>
     <message>
         <source>Hit</source>

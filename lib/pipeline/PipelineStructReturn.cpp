@@ -16,6 +16,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
@@ -73,7 +74,7 @@ bool returnsStructFields(const MedFunc &Function,
   // EntryValues: the registers' values on entry, each seeded by a copy of
   // itself.
   std::set<Key> Definitions, Unknown, EntryValues;
-  std::map<Key, std::vector<Key>> Users;
+  std::map<Key, std::vector<Key>> Users, SameRegister;
   llvm::SmallPtrSet<const MedOp *, 32> LowViews;
   for (const MedBlock &Block : Function.Blocks) {
     Blocks.emplace(Block.Id, &Block);
@@ -142,6 +143,15 @@ bool returnsStructFields(const MedFunc &Function,
       Definitions.insert(Identity(Clobber.Value));
     else
       Unknown.insert(Identity(Clobber.Value));
+  // A join of a computed result and an unchanged argument is not a
+  // complete write on every path. Only propagate this fact through
+  // identity transfers of the same register, not through arithmetic.
+  const auto Forward = [&](const MedVar &Output, const MedVar &Input) {
+    if (!PreservedArguments && Output.Kind == MedVar::Reg &&
+        Input.Kind == MedVar::Reg && Output.RegOff == Input.RegOff &&
+        Output.Size == Input.Size)
+      SameRegister[Identity(Input)].push_back(Identity(Output));
+  };
   const auto Depend = [&](const MedVar &Output, const MedVar &Input) {
     if (!Output.Size || Input.isConst() || Input.Kind == MedVar::Param)
       return;
@@ -166,6 +176,7 @@ bool returnsStructFields(const MedFunc &Function,
                     Incoming.insert(Pred).second &&
                     Input.Size >= Phi.Output.Size;
         Depend(Phi.Output, Input);
+        Forward(Phi.Output, Input);
       }
       if (!Complete)
         Unknown.insert(Identity(Phi.Output));
@@ -187,6 +198,8 @@ bool returnsStructFields(const MedFunc &Function,
           Unknown.insert(Identity(Op.Output));
         continue;
       }
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
+        Forward(Op.Output, Op.Inputs[0]);
       for (unsigned I = 0; I != Op.NumInputs; ++I) {
         Depend(Op.Output, Op.Inputs[I]);
         for (const MedVar &Output : Op.IntrinsicOutputs)
@@ -196,12 +209,17 @@ bool returnsStructFields(const MedFunc &Function,
   }
   // Propagate missing inputs once through the SSA use graph, including PHIs
   // and arithmetic. A copy cannot turn an implicit call clobber into a field.
-  std::vector<Key> Pending(Unknown.begin(), Unknown.end());
-  for (size_t I = 0; I < Pending.size(); ++I)
-    if (const auto Found = Users.find(Pending[I]); Found != Users.end())
-      for (const Key &User : Found->second)
-        if (Unknown.insert(User).second)
-          Pending.push_back(User);
+  const auto Propagate = [](std::set<Key> &Values, const auto &Edges) {
+    std::vector<Key> Pending(Values.begin(), Values.end());
+    for (size_t I = 0; I < Pending.size(); ++I)
+      if (const auto Found = Edges.find(Pending[I]); Found != Edges.end())
+        for (const Key &User : Found->second)
+          if (Values.insert(User).second)
+            Pending.push_back(User);
+  };
+  Propagate(Unknown, Users);
+  if (!SameRegister.empty())
+    Propagate(EntryValues, SameRegister);
 
   bool SawReturn = false;
   for (const auto &Field : Shape) {
@@ -268,7 +286,8 @@ bool returnsStructFields(const MedFunc &Function,
         continue;
       if (const PhiNode *Whole = aggregateReturnPhi(*Block, Field.RegOff)) {
         if (Whole->Output.Size < Field.Size ||
-            Unknown.count(Identity(Whole->Output)))
+            Unknown.count(Identity(Whole->Output)) ||
+            (!PreservedArguments && EntryValues.count(Identity(Whole->Output))))
           return false;
         continue;
       }
@@ -320,10 +339,6 @@ void recoverSingleRegisterPairs(const BinaryImage &Img,
   std::map<va_t, MedFunc *> ByEntry;
   for (MedFunc &MF : Result.MedFuncs)
     ByEntry.emplace(MF.Entry, &MF);
-  using Key = std::tuple<MedVar::VarKind, int, int>;
-  const auto Identity = [](const MedVar &V) -> Key {
-    return {V.Kind, V.Id, V.SSAVer};
-  };
   // The routines a caller reads RDX after a direct call of, as the call
   // left it; remodeling calls adds none.
   std::set<va_t> Read;
@@ -333,7 +348,7 @@ void recoverSingleRegisterPairs(const BinaryImage &Img,
     std::map<uint32_t, va_t> Targets;
     for (const MedBlock &Block : Caller.Blocks)
       for (const MedOp &Op : Block.Ops)
-        if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
+        if (!Op.Dead && Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
             Op.Inputs[0].isConst() && Op.Output.Kind == MedVar::Reg &&
             !Op.SourceCallHint &&
             (ByEntry.count(Op.Inputs[0].ConstVal) ||
@@ -344,37 +359,24 @@ void recoverSingleRegisterPairs(const BinaryImage &Img,
           Targets.emplace(Op.CallSiteId, Op.Inputs[0].ConstVal);
     if (Targets.empty())
       continue;
-    // The values an operation reads, directly or through PHIs.
-    std::set<Key> Used;
-    std::map<Key, std::vector<Key>> PhiUsers;
+    // Only an observed byte is evidence. A low-byte write preserves
+    // the upper seven bytes of RDX, even if no operation ever reads them.
+    // Do not assume that an unobserved register is itself a result: this
+    // is precisely what the caller must prove.
+    MedByteDemand Demand(TRI, /*OtherRegistersRead=*/false);
     for (const MedBlock &Block : Caller.Blocks) {
       for (const PhiNode &Phi : Block.Phis)
-        for (const auto &[Pred, Arg] : Phi.Args)
-          PhiUsers[Identity(Arg)].push_back(Identity(Phi.Output));
+        Demand.define(Phi);
       for (const MedOp &Op : Block.Ops)
-        for (unsigned I = 0; I != Op.NumInputs; ++I)
-          Used.insert(Identity(Op.Inputs[I]));
+        if (!Op.Dead)
+          Demand.define(Op);
     }
-    const auto IsRead = [&](const Key &Start) {
-      std::vector<Key> Work{Start};
-      std::set<Key> Seen;
-      while (!Work.empty()) {
-        const Key Value = Work.back();
-        Work.pop_back();
-        if (!Seen.insert(Value).second)
-          continue;
-        if (Used.count(Value))
-          return true;
-        if (const auto It = PhiUsers.find(Value); It != PhiUsers.end())
-          Work.insert(Work.end(), It->second.begin(), It->second.end());
-      }
-      return false;
-    };
+    Demand.settle();
     for (const MedCallClobber &Clobber : Caller.CallClobbers)
       if (Clobber.Value.Kind == MedVar::Reg &&
           Clobber.Value.RegOff == TRI.IntReturnReg2)
         if (const auto Target = Targets.find(Clobber.CallSiteId);
-            Target != Targets.end() && IsRead(Identity(Clobber.Value)))
+            Target != Targets.end() && Demand.reads(Clobber.Value))
           Read.insert(Target->second);
   }
   if (Read.empty())
@@ -509,8 +511,35 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
             RR.IsFP = TRI.isVectorReg(Ex.Output.RegOff);
             Desc.push_back(RR);
           }
-          if (Desc.size() >= 2)
-            StructRetCallees[Op.Inputs[0].ConstVal] = Desc;
+          if (Desc.size() < 2)
+            continue;
+          // A caller reads as much of each register as it uses, so two
+          // callers read different widths of one: `test al, 1` and
+          // `test eax, eax` after a call that returns a tag and a value.
+          // The callee returns in each register what the widest reads of
+          // it, whichever caller is met last; each call takes that record
+          // (widenRecordCarrier) and keeps its own views of it. Callers
+          // that read other registers leave the last one's, as before.
+          const auto [Known, New] =
+              StructRetCallees.try_emplace(Op.Inputs[0].ConstVal, Desc);
+          if (New)
+            continue;
+          std::vector<MedReturnReg> &Shape = Known->second;
+          const bool SameRegisters =
+              Shape.size() == Desc.size() &&
+              std::equal(Shape.begin(), Shape.end(), Desc.begin(),
+                         [](const MedReturnReg &A, const MedReturnReg &B) {
+                           return A.RegOff == B.RegOff && A.IsFP == B.IsFP;
+                         });
+          // Only where every call then takes the function's record
+          // (unifyRegisterRecordCalls): x86-64, outside Go's own results.
+          if (!SameRegisters || Img.Arch != Arch::X64 ||
+              Img.ExceptionMetadata.GoModule) {
+            Shape = std::move(Desc);
+            continue;
+          }
+          for (size_t Field = 0; Field < Shape.size(); ++Field)
+            Shape[Field].Size = std::max(Shape[Field].Size, Desc[Field].Size);
         }
     if (!StructRetCallees.empty())
       for (auto &MF : Result.MedFuncs)

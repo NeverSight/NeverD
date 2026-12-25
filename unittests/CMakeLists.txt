@@ -78,6 +78,11 @@ add_neverd_unittest(NeverDLLVMTargetInitializationTests
 target_include_directories(NeverDLLVMTargetInitializationTests PRIVATE
   "${NEVERD_LLVM_TARGET_INCLUDE_DIR}")
 
+add_neverd_unittest(NeverDCloneModuleTests
+  CloneModuleTests.cpp
+  LINK_COMPONENTS Support
+)
+
 if(TARGET NeverDProjectDatabase)
   add_neverd_unittest(NeverDProjectDatabaseTests
     ProjectDatabaseTests.cpp
@@ -155,6 +160,21 @@ add_neverd_unittest(NeverDInstructionRelocationsTests
 add_neverd_unittest(NeverDStringScanTests
   StringScanTests.cpp
   LINK_COMPONENTS Support
+)
+
+add_neverd_unittest(NeverDAppleCompressionTests
+  AppleCompressionTests.cpp
+  LINK_COMPONENTS Compression
+)
+
+add_neverd_unittest(NeverDRemoteDebugTests
+  RemoteDebugTests.cpp
+  LINK_COMPONENTS RemoteDebug
+)
+
+add_neverd_unittest(NeverDInstructionPatternTests
+  InstructionPatternTests.cpp
+  LINK_COMPONENTS Decode IRLow Support
 )
 
 add_neverd_unittest(NeverDSupportHostMemoryTests

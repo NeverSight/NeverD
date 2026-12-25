@@ -261,7 +261,8 @@ MedToHighConverter::CallIndTarget MedToHighConverter::resolveCallIndTarget(
       break;
   const auto ReadReaches = [&](const MedVar &Observation) {
     CallTargetUse = {&CurBlock, CallIdx};
-    const bool Reaches = memoryReadReachesCallTarget(Observation);
+    const bool Reaches =
+        memoryReadReachesCallTarget(Observation, /*ImportedSlot=*/true);
     CallTargetUse = {};
     return Reaches;
   };
@@ -372,6 +373,12 @@ void MedToHighConverter::lowerCallInd(HighFunc &Func, const MedBlock &CurBlock,
     if (const auto *Info = CurMed->findCall(CurBlock.Id, CI)) {
       if (Target.IsIndirect && Info->SourceCalleeType &&
           ((CurOp.IntegerCallSignature && Info->ArgumentsFromPrototype) ||
+           ((TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
+            !Info->SourceCallHint && Info->SourceCalleeType->FunctionVariadic &&
+            Info->VarArgFixedCount > 0 &&
+            size_t(Info->VarArgFixedCount) ==
+                Info->SourceCalleeType->ParamTypes.size() &&
+            Info->Args.size() >= size_t(Info->VarArgFixedCount)) ||
            (TargetArch == Arch::X86 && Info->ArgumentsInCalleeRegisterOrder &&
             !Info->SourceCallHint)) &&
           Call->Operands.size() == Info->Args.size()) {

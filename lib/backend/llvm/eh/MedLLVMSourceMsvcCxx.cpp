@@ -31,6 +31,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedCatchReturns.h"
+#include "neverd/ir/med/MedSetjmpFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RTTI.h"
@@ -232,12 +233,33 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
       return std::vector<va_t>(Continuations.begin(), Continuations.end());
     };
     for (const MedBlock &Block : Func.Blocks)
-      for (const MedOp &Op : Block.Ops) {
+      for (size_t OpIdx = 0; OpIdx < Block.Ops.size(); ++OpIdx) {
+        const MedOp &Op = Block.Ops[OpIdx];
         if (Op.Dead || Op.IsTailCall ||
             (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL))
           continue;
         const int32_t State =
             coff_loader::msvcCxxStateAt(Cxx, CallStateIP(Op.Addr));
+        // A setjmp stays a call of the function: it raises nothing, and a
+        // thunk that made it has returned by the time of the jump. The
+        // unwind of a longjmp that returns from it stops at its state, where
+        // that is not the one the function's invokes unwind to in any case.
+        if (const MedCallInfo *Info =
+                Func.findCall(Block.Id, static_cast<int>(OpIdx));
+            Info && libc::isReturnsTwiceFunction(Info->TargetName)) {
+          const MedVar *Frame = Info->Args.size() == kSetjmpFrameArgument + 1
+                                    ? &Info->Args[kSetjmpFrameArgument]
+                                    : nullptr;
+          // A longjmp to a buffer that keeps no frame unwinds nothing.
+          if (State == Into.Part.Floor ||
+              (Frame && Frame->isConst() && !Frame->ConstVal))
+            continue;
+          if (!Frame || !passesEstablisherFrame(*Img, Func, Op, *Frame))
+            refuse("the setjmp at " + hex(Op.Addr) +
+                   " keeps a frame that is not known to be the function's");
+          Into.Setjmps[Op.Addr] = State;
+          continue;
+        }
         // A call in no state passes the frame plainly, unless the frame
         // checks its cookie or, noexcept, ends the program at what reaches
         // it.
@@ -413,9 +435,9 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcThrowDescriptor(va_t Address) {
   return Descriptor;
 }
 
-llvm::GlobalVariable *
-MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
-                                        llvm::Function &LLVMFunc) {
+llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
+    const MedFunc &Func, llvm::Function &LLVMFunc, llvm::Constant *Jumps,
+    size_t JumpCount) {
   const CxxExceptionInfo &Cxx = *Func.ExceptionMetadata->Cxx;
   auto *I64 = llvm::Type::getInt64Ty(*Ctx);
   auto *Ptr = llvm::PointerType::get(*Ctx, 0);
@@ -504,13 +526,65 @@ MedLLVMEmitter::sourceMsvcFunctionTable(const MedFunc &Func,
         llvm::ConstantArray::get(TriesTy, Tries), Base + "_tries");
   }
   // neverd_eh_msvc_function.
-  auto *FunctionTy = llvm::StructType::get(*Ctx, {Ptr, I64, Ptr, I64, I64});
+  auto *FunctionTy =
+      llvm::StructType::get(*Ctx, {Ptr, I64, Ptr, I64, I64, Ptr, I64});
   return new llvm::GlobalVariable(
       *Mod, FunctionTy, /*isConstant=*/true, llvm::GlobalValue::PrivateLinkage,
       llvm::ConstantStruct::get(
           FunctionTy, {UnwindGlobal, Int(Cxx.UnwindMap.size()), TriesGlobal,
-                       Int(Cxx.TryBlocks.size()), Int(Cxx.IsNoExcept ? 1 : 0)}),
+                       Int(Cxx.TryBlocks.size()), Int(Cxx.IsNoExcept ? 1 : 0),
+                       Jumps ? Jumps : Null, Int(JumpCount)}),
       Base);
+}
+
+llvm::GlobalVariable *MedLLVMEmitter::emitSourceMsvcSetjmps(
+    llvm::Function &LLVMFunc, const SourceMsvcPlan &Plan,
+    const std::multimap<va_t, llvm::CallInst *> &CallsAt) {
+  auto *I64 = llvm::Type::getInt64Ty(*Ctx);
+  auto *Ptr = llvm::PointerType::get(*Ctx, 0);
+  // neverd_eh_msvc_jump, field for field: one for each call the IR makes, in
+  // an array the routine notes their addresses in.
+  auto *JumpTy = llvm::StructType::get(*Ctx, {I64, I64});
+  std::vector<llvm::Constant *> Jumps;
+  std::vector<llvm::CallInst *> Calls;
+  for (const auto &[Address, State] : Plan.Setjmps) {
+    const auto [First, Last] = CallsAt.equal_range(Address);
+    for (auto It = First; It != Last; ++It) {
+      Calls.push_back(It->second);
+      Jumps.push_back(llvm::ConstantStruct::get(
+          JumpTy, {llvm::ConstantInt::get(I64, 0),
+                   llvm::ConstantInt::get(I64, State, true)}));
+    }
+  }
+  auto *JumpsTy = llvm::ArrayType::get(JumpTy, Jumps.size());
+  auto *Table = new llvm::GlobalVariable(
+      *Mod, JumpsTy, /*isConstant=*/false, llvm::GlobalValue::PrivateLinkage,
+      llvm::ConstantArray::get(JumpsTy, Jumps),
+      LLVMFunc.getName() + "_eh_jumps");
+  llvm::FunctionCallee Setjmp = Mod->getOrInsertFunction(
+      "neverd_eh_msvc_setjmp",
+      llvm::FunctionType::get(I64, {Ptr, Ptr, Ptr, Ptr}, false));
+  llvm::cast<llvm::Function>(Setjmp.getCallee())
+      ->addFnAttr(llvm::Attribute::ReturnsTwice);
+  for (size_t I = 0; I < Calls.size(); ++I) {
+    llvm::CallInst *Call = Calls[I];
+    llvm::IRBuilder<> B(Call);
+    auto Pointer = [&](llvm::Value *Value) {
+      return Value->getType()->isPointerTy() ? Value
+                                             : B.CreateIntToPtr(Value, Ptr);
+    };
+    llvm::CallInst *Made = B.CreateCall(
+        Setjmp, {Pointer(Call->getArgOperand(0)),
+                 Pointer(Call->getArgOperand(kSetjmpFrameArgument)),
+                 B.CreateConstInBoundsGEP2_64(JumpsTy, Table, 0, I),
+                 Pointer(Call->getCalledOperand())});
+    Made->addFnAttr(llvm::Attribute::ReturnsTwice);
+    if (!Call->use_empty())
+      Call->replaceAllUsesWith(B.CreateZExtOrTrunc(Made, Call->getType()));
+    CallSiteAddrs.erase(Call);
+    Call->eraseFromParent();
+  }
+  return Table;
 }
 
 bool MedLLVMEmitter::emitSourceMsvcCxx(
@@ -627,6 +701,14 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
   if (Plan.Calls.empty())
     return true;
 
+  for (const auto &[Address, State] : Plan.Setjmps) {
+    const auto [First, Last] = CallsAt.equal_range(Address);
+    if (First == Last || !std::all_of(First, Last, [](const auto &At) {
+          return At.second->arg_size() == kSetjmpFrameArgument + 1 &&
+                 At.second->getType()->isIntegerTy();
+        }))
+      return Poison("the setjmp at " + hex(Address) + " is no call of its IR");
+  }
   for (const auto &[Address, Call] : Plan.Calls) {
     if (!CallsAt.count(Address))
       return Poison("the call at " + hex(Address) + " is no call of its IR");
@@ -673,7 +755,12 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
         FB.getInt64(FrameEntrySPOffset - Plan.EstablisherBytes),
         "neverd_eh_frame");
   }
-  llvm::GlobalVariable *Table = sourceMsvcFunctionTable(Func, LLVMFunc);
+  llvm::GlobalVariable *Jumps = nullptr;
+  if (!Plan.Setjmps.empty())
+    Jumps = emitSourceMsvcSetjmps(LLVMFunc, Plan, CallsAt);
+  llvm::GlobalVariable *Table = sourceMsvcFunctionTable(
+      Func, LLVMFunc, Jumps,
+      Jumps ? Jumps->getValueType()->getArrayNumElements() : 0);
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   llvm::Constant *Cookie = nullptr;
   llvm::SmallVector<llvm::Type *> Params{Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr};

@@ -1506,7 +1506,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   size_t ScalarBranchWork = limits::kMaxScalarBranchEvidenceWork;
   size_t ComputedBranchWork = limits::kMaxComputedBranchEvidenceWork;
   ScalarImageFacts ImageScalars;
-  const auto ResolveBranches = [&] {
+  const auto ResolveBranchesOnce = [&] {
     recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork,
                                   ImageScalars);
     multiStageResolve(Img, Dec, Func);
@@ -1518,6 +1518,30 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
       multiStageResolve(Img, Dec, Func);
       recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork,
                                     ImageScalars);
+    }
+  };
+  // The code behind a table can be the only code that takes the address of
+  // another part of the function, as a `return` from a `__try` does for the
+  // unwinder. Decode what it names and resolve again: a new entry can end a
+  // proof, and the code behind it can hold jumps of its own.
+  std::set<va_t> NamedByCases;
+  const auto NamesUnreadCode = [&] {
+    bool Found = false;
+    for (va_t Target : DiscoveredCodeRefs) {
+      Target = normalizeCodeAddress(Target, Img.Arch, Img.Mode);
+      if (!BlockStarts.count(Target) && !OwnTableBaseCodeRefs.count(Target) &&
+          !DataCodeRefs.count(Target) && isOwnedInteriorTarget(Img, Target))
+        Found |= NamedByCases.insert(Target).second;
+    }
+    return Found;
+  };
+  const auto ResolveBranches = [&] {
+    ResolveBranchesOnce();
+    while (NamesUnreadCode()) {
+      exploreAddressTakenRoots(Img, Dec);
+      splitBlocks();
+      rebuildBlocks(Func);
+      ResolveBranchesOnce();
     }
   };
   ResolveBranches();
@@ -1608,6 +1632,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   dispatchUnprovedBranchesByValue(Img, Func);
   closeRegistrationCxxContinuations(Img, Dec, Func);
   closeAnalysisCxxContinuations(Img, Dec, Func);
+  dropUnenteredSEHHandlers(Func);
 
   // A table guard may point past the last case into a type word. Only
   // discard a proved impossible edge after the final incoming edges and

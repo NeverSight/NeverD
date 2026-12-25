@@ -148,6 +148,14 @@ const HighExpr *HighCWriter::itaniumStatementCall(const HighStmt &S) const {
   return Viewed && Viewed->Kind == ExprKind::Call ? Viewed : nullptr;
 }
 
+bool HighCWriter::namesOwnFrame(const HighExpr &E) {
+  return E.Kind == ExprKind::Call && !E.CallAddr && !E.CallSiteAddr &&
+         !E.IsIndirectCall &&
+         llvm::is_contained({"__builtin_frame_address", "__builtin_sponentry",
+                             "__builtin_return_address"},
+                            llvm::StringRef(E.CallTarget));
+}
+
 bool HighCWriter::lowersItaniumExceptions(const HighFunc &Func) const {
   return !Opts.StructuredExceptionSyntax && EmitFunctionWrapper &&
          Func.ExceptionMetadata && Func.ExceptionMetadata->Itanium &&
@@ -342,7 +350,7 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
       });
   std::function<void(const HighExpr &)> CheckLocated = [&](const HighExpr &E) {
     if (E.Kind == ExprKind::Call && !E.CallSiteAddr &&
-        E.IntrinsicId == Intrinsic::None)
+        E.IntrinsicId == Intrinsic::None && !namesOwnFrame(E))
       refuse("a call no instruction makes cannot be told covered by the "
              "call-site table or not");
     E.forEachChildExpr([&](const ExprPtr &Child) {

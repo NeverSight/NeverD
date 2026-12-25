@@ -2464,6 +2464,138 @@ private slots:
     QCOMPARE(output->size(), outputSize);
   }
 
+  void stringsDetachWithSafeDesktopGeometry_data() {
+    QTest::addColumn<bool>("project");
+    QTest::addColumn<bool>("oversized");
+    QTest::newRow("desktop") << false << false;
+    QTest::newRow("project") << true << false;
+    QTest::newRow("inflated-desktop") << false << true;
+    QTest::newRow("inflated-project") << true << true;
+  }
+
+  void stringsDetachWithSafeDesktopGeometry() {
+    QFETCH(bool, project);
+    QFETCH(bool, oversized);
+    QTemporaryDir directory;
+    const auto path = writeFixture(directory, "detach.bin");
+    const auto desktop = directory.filePath("desktop.json");
+    const auto snapshot = [] {
+      return QJsonDocument::fromJson(
+                 KDDockWidgets::LayoutSaver().serializeLayout())
+          .object();
+    };
+    const auto stringsIn = [](const Workbench &bench) -> ChooserView * {
+      for (auto *pane : bench.window->findChildren<ChooserView *>())
+        if (pane->model().kind() == ChooserKind::Strings)
+          return pane;
+      return nullptr;
+    };
+    // A dormant position need not be safe just because the tab is docked.
+    const QJsonObject last{{"x", 40},
+                           {"y", 70},
+                           {"width", oversized ? 2287031 : 512},
+                           {"height", oversized ? 68701 : 360}};
+    LoadDialogAcceptor loads;
+    QString name;
+    {
+      Workbench source;
+      source.window->resize(1024, 720);
+      source.window->openFile(path);
+      QTRY_VERIFY_WITH_TIMEOUT(source.session.loaded(), OpenTimeoutMs);
+      source.action(ActionId::ViewStrings)->trigger();
+      auto *dock = source.dockFor(stringsIn(source));
+      QVERIFY(dock);
+      name = dock->uniqueName();
+      auto layout = snapshot();
+      auto docks = layout.value("allDockWidgets").toArray();
+      bool found = false;
+      for (auto entry : docks) {
+        auto saved = entry.toObject();
+        if (saved.value("uniqueName") != name)
+          continue;
+        auto pos = saved.value("lastPosition").toObject();
+        pos.insert("lastFloatingGeometry", last);
+        saved.insert("lastPosition", pos);
+        entry = saved;
+        found = true;
+      }
+      QVERIFY(found);
+      layout.insert("allDockWidgets", docks);
+      if (project) {
+        QCOMPARE(ProjectDatabase::writeProjectFile(
+                     path, ProjectDatabase::WorkbenchSuffix,
+                     QJsonDocument(QJsonObject{{"desktop", layout}})),
+                 QString());
+      } else {
+        QFile file(desktop);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(QJsonDocument(layout).toJson()) > 0);
+      }
+    }
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    if (!project)
+      bench.window->setLayoutPath(desktop);
+    bench.window->initializeLayout();
+    bench.window->show();
+    bench.window->openFile(path);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.action(ActionId::ViewStrings)->trigger();
+    auto *view = stringsIn(bench);
+    auto *dock = bench.dockFor(view);
+    QVERIFY(dock);
+    QTRY_VERIFY(dock->widget()->isVisible());
+    QJsonObject remembered;
+    for (const auto &entry : snapshot().value("allDockWidgets").toArray()) {
+      if (entry.toObject().value("uniqueName") == name)
+        remembered = entry.toObject()
+                         .value("lastPosition")
+                         .toObject()
+                         .value("lastFloatingGeometry")
+                         .toObject();
+    }
+    // Never let the regression itself allocate the oversized backing store.
+    QVERIFY(!remembered.isEmpty());
+    if (!oversized)
+      QCOMPARE(remembered, last);
+    const auto screen = bench.window->screen()->virtualGeometry().size();
+    QVERIFY(remembered.value("width").toInt() <= screen.width());
+    QVERIFY(remembered.value("height").toInt() <= screen.height());
+    using TabBar = KDDockWidgets::QtWidgets::TabBar;
+    TabBar *bar = nullptr;
+    for (auto *tabs : bench.window->findChildren<TabBar *>())
+      if (tabs->isVisible() &&
+          tabs->tabText(tabs->currentIndex()) == dock->title())
+        bar = tabs;
+    QVERIFY(bar);
+    QTest::mouseDClick(bar, Qt::LeftButton, Qt::NoModifier,
+                       bar->tabRect(bar->currentIndex()).center());
+    QTRY_VERIFY(dock->isFloating());
+    auto *floating = dock->QWidget::window();
+    QTRY_VERIFY(floating->isVisible());
+    QVERIFY(floating->width() <= screen.width());
+    QVERIFY(floating->height() <= screen.height());
+    QVERIFY(!floating->grab().isNull());
+    dock->setFloating(false);
+    QTRY_VERIFY(!dock->isFloating());
+    QVERIFY(bench.window->isVisible());
+
+    // Double-clicking the contents instead should navigate, not detach.
+    bench.action(ActionId::ViewStrings)->trigger();
+    auto *table = view->table();
+    QTRY_VERIFY_WITH_TIMEOUT(table->isVisible() && view->model().addressAt(0),
+                             OpenTimeoutMs);
+    const auto address = view->model().addressAt(0);
+    const auto point = table->visualRect(table->model()->index(0, 0)).center();
+    QVERIFY(table->viewport()->rect().contains(point));
+    QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+    QTest::mouseDClick(table->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+    auto *listing = bench.window->disassembly();
+    QTRY_VERIFY_WITH_TIMEOUT(listing->isVisible() &&
+                                 listing->currentAddress() == address,
+                             OpenTimeoutMs);
+    QVERIFY(!dock->isFloating());
+  }
+
   void stringsRejoinTheListingOnRequest_data() {
     QTest::addColumn<bool>("closed");
     QTest::addColumn<bool>("reset");
@@ -6058,6 +6190,18 @@ private slots:
     QCOMPARE(model->rowCount(), 5);
     QCOMPARE(model->index(2, 0).data().toInt(), 551);
     QCOMPARE(model->index(2, 1).data().toInt(), 3);
+    // Row and column start at their content widths, but the dividers
+    // still belong to the reader. Resizing is not a reference preview.
+    auto *header = table->horizontalHeader();
+    for (int column : {0, 1}) {
+      const int width = header->sectionSize(column);
+      const QPoint edge(header->sectionViewportPosition(column) + width - 1,
+                        header->height() / 2);
+      dragText(header->viewport(), edge, edge + QPoint(20, 0));
+      QVERIFY(header->sectionSize(column) > width);
+      QCOMPARE(table->currentIndex().row(), 0);
+      QVERIFY(dialog->isVisible());
+    }
     // Clicking the initially selected row must also reveal its exact token.
     QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::NoModifier,
                       table->visualRect(model->index(0, 0)).center());

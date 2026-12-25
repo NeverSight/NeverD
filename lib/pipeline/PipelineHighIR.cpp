@@ -32,7 +32,6 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
-#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
@@ -929,7 +928,10 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // whether or not another selected function contains an indirect call.
   const bool KernelSetup = !SetupArguments && Img.Arch == Arch::X64 &&
                            Img.isELF() && isLinuxKernelTypeImage(Img);
-  const auto StackPointer = getTargetRegInfo(Img.Arch).StackPointer;
+  const auto &Registers = getTargetRegInfo(Img.Arch);
+  const auto StackPointer = Registers.StackPointer;
+  const auto FirstStack =
+      Registers.sourceIntegerArgumentLayout(Img.abiFormat()).Registers.size();
   const bool NeedsCallSetup =
       !SetupArguments && llvm::any_of(Result.MedFuncs, [&](const auto &F) {
         // A cold transfer can carry both parent-frame slots and registers.
@@ -956,6 +958,16 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
             if (Cold && Op.CalleeStackArgs > 0)
               return true;
             Direct = true;
+            // A summary gives the last incoming stack position, not which
+            // earlier positions the callee reads. Use the shared call proof
+            // when a fixed stack tail could have a hole, even if this run
+            // has no indirect call.
+            if (Op.CalleeStackArgs > static_cast<int>(FirstStack) + 1 &&
+                Op.CalleeVectorArgs <= 0 && Op.CalleeVariadicFrom < 0 &&
+                !Op.ExactArguments && !Op.SourceCallHint && Op.NumInputs &&
+                Op.Inputs[0].isConst() &&
+                !Result.CallPrototypeArguments.count(Op.Inputs[0].ConstVal))
+              return true;
             // A runtime format needs the shared reaching-word proof
             // even in a direct-only selection. Literal calls already
             // have their exact operands from lowering.
@@ -1005,7 +1017,6 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     // A variadic callee takes its call sites' overflow arguments as trailing
     // stack parameters, which MedToHigh seeds where its va_arg walk reads
     // them, as lift mode does for the LLVM emitter.
-    med_calling_conv_detail::boundSourcePrintCalls(Img, Result.MedFuncs);
     finalizeVariadicCallees(Result.MedFuncs, Img.Arch, Img.abiFormat(),
                             Img.Exports, &Img, &Result.callArgumentSources());
   } else {
@@ -1033,6 +1044,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // mode; without the remodel the RETURN finds the trailing registers only
   // before the call, which may change them.
   remodelStructReturnForwarderCalls(Img, Result);
+  unifyRegisterRecordCalls(Img, Result);
   // A va_start forwarder passes C's own va_list only to a parameter that
   // takes one: an import's or a function's named as a routine's va_list form,
   // or one of a function in this image the analysis follows.

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.122"
+  version: "1.130"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep disclosures with their quotes, preserve literal record text and give spare width to the fields being read."
+  changelog: "Edit a Harness prompt from its heading or sidebar menu without navigating away from the current chat."
 ---
 # Qt UI Design
 
@@ -27,6 +27,10 @@ Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Can you tell a jump from a list without color? Narrow the list until the
 addresses shorten. Check two rows with the same prefix. Compare Simplified
 Chinese on Traditional and Simplified Chinese desktops at the same scale.
+In the workbench chat, use **⋯** to detach, return, find, change text size
+and reopen the menu. Compare a long conversation and an empty card. Does
+the same draft survive? Try the chat's shortcut with focus inside, then
+outside. Check [the compact chat rules](references/neverd-desktop.md#plugin-views-and-the-agent).
 In Harness, open side chat and resize until it floats. Fold the projects
 pane. Can you send from the main conversation when both columns now fit?
 Check **Reset desktop** with an open pane and with its closed placeholder.
@@ -698,10 +702,11 @@ A panel that floats over a workbench (a chat, a quick input, a palette) is place
 - In Qt, move such views by reparenting. A new parent hides a widget, so record whether each was hidden and restore that. A view that places itself as a share of its parent places itself again on `QEvent::ParentChange`. A window shortcut belongs to the windows its action was added to: add the actions to the covering window while it holds the views and remove them after.
 - When something else may destroy the covering window, such as a docking library closing a floating window, take the views back from its `destroyed()` signal: `QWidget` emits it before it deletes its children. Return them explicitly before your own code tears the window down, and keep the signal as the safety net.
 
-**Lay out a conversation as an editor's chat view.** Visual Studio Code's chat view, measured from its sources, sets the layout; the last two rules come from reviewing a panel built on it.
-- An empty conversation says what the view does in the middle of the panel: the view's mark at about 40 pixels in the secondary text color, a heading a step larger than the panel's title, and a short message centered at a measure of about 40 average characters. A welcome anchored to the top left a dead band under it.
-- Offer first questions as compact chips as wide as their words, just above the composer, outlined at a tenth of white on a dark theme and of black on a light one (VS Code's `chat.requestBorder`), and in the theme's border color in high contrast. Full-width outlined rows read as a form.
-- Make the composer one box in the input fill, with a clear focus cue that does not compete with the text: the prompt, then what the question takes along, then the send button. Show that context once, as one chip whose cross leaves it out and which then turns dashed and italic with a plus that takes it back. A context line above the conversation and an "attach selection" check box below the prompt said the same thing twice.
+**Lay out a conversation as an editor's chat view.**
+- Let one small mark carry the conversation's identity. Use a neutral, opaque launcher surface over code. Keep the glyph's color stable on hover and selection; show state in the surface. Preserve the drag target and keyboard focus.
+- Center a short welcome in the available space. Offer first questions just above the composer as quiet rows, not three outlined inputs. On a short panel collapse the illustration and description before the actions.
+- Give the composer one surface. A captured context chip says once what goes along; remove and add use different glyphs. Leave a line for model and effort, keeping Send the same size as Stop. Elide a long model ID in the middle before hiding its text, keep the full accessible name, and do not cut translated labels mid-word.
+- Look at the actual focused editor and the corners of Send, not just the container's stylesheet. A host can paint a second rectangular field or push-button face underneath a custom control. Match the backing fill in both states. Reserve an explicit outline for keyboard navigation and high contrast.
 - When the view cannot send yet, say why in the context chip's place, beside a send button that waits. A placeholder alone leaves the waiting button unexplained once typing hides it.
 - Type prose in the interface font, as VS Code's chat input does, even where the application types its text fields in a code font. Grow the prompt with its lines, two to eight, then scroll; measure the laid-out lines, because a line mixing scripts (Chinese among Latin) is taller than the font's line.
 - Keep the window's one accent on the send button: the mark, the chips and the entry toggle stay gray.

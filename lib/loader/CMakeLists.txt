@@ -45,6 +45,7 @@ add_neverd_component_library(NeverDX64UnwindFrame
 )
 
 add_neverd_component_library(NeverDLoader
+  Apple/Img4.cpp
   AArch64LinuxKallsyms.cpp
   AArch64LinuxKernel.cpp
   LinuxKernelTypes.cpp
@@ -276,6 +277,7 @@ add_neverd_component_library(NeverDLoader
   language/SymbolSpellingSwift.cpp
 
   LINK_COMPONENTS
+  Compression
   Digest
   EVM
   IR

@@ -52,6 +52,12 @@ inline std::string x86AmxNativeSuffix(uint32_t D) {
                             : "");
 }
 inline std::optional<uint32_t> x86AmxNativeDescriptor(std::string_view Name) {
+  // LLVM-C asks about ordinary calls too. Do not build any candidate
+  // spellings unless the name is in the native intrinsic namespace.
+  constexpr std::string_view Prefix = "llvm.x86.";
+  if (!Name.starts_with(Prefix))
+    return {};
+  Name.remove_prefix(Prefix.size());
   for (unsigned K = 0; K != unsigned(X86AmxOp::Count); ++K)
     for (const uint32_t Flag : {0u, X86AmxImmediateRow}) {
       if (Flag && !x86AmxIsRow(X86AmxOp(K)))
@@ -59,7 +65,7 @@ inline std::optional<uint32_t> x86AmxNativeDescriptor(std::string_view Name) {
       const uint32_t D =
           X86AmxStateVersion | K | Flag |
           (x86AmxIsCompute(X86AmxOp(K)) ? (1u << 8) | (2u << 11) : 0);
-      if (Name == "llvm.x86." + x86AmxNativeSuffix(D))
+      if (Name == x86AmxNativeSuffix(D))
         return D;
     }
   return {};

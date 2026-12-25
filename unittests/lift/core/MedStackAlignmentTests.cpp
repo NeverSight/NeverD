@@ -12,11 +12,13 @@
 #include "../../../lib/ir/med/pass/MedEntryStackOffsets.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedIntegerReturnRange.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
@@ -76,6 +78,130 @@ MedFunc frameWithEntrySP(Arch Architecture = Arch::ARM) {
       op(NdOp::COPY, reg(0, Architecture), reg(0, Architecture)));
   Func.Blocks.push_back(std::move(Block));
   return Func;
+}
+
+/// The value of \p Value under a form only the recursive proof follows, so a
+/// query of it keeps the limits of that proof.
+MedOp unmasked(MedVar Output, MedVar Value) {
+  return op(
+      NdOp::INT_OR, Output, Value,
+      MedVar::makeConst(0, Value.Size, ConstantAddressProvenance::Scalar));
+}
+
+TEST(MedStackAlignment, SettingBitsRequiresTheArchitecturalResidue) {
+  for (Arch A : {Arch::X86, Arch::ARM, Arch::X64, Arch::SPARC64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    const auto Word = reg(0, A).Size;
+    const auto Scalar = [&](uint64_t V) {
+      return MedVar::makeConst(V, Word, ConstantAddressProvenance::Scalar);
+    };
+    auto Func = frameWithEntrySP(A);
+    auto &Ops = Func.Blocks.front().Ops;
+    // Start two bytes into an aligned word. On V9 %sp is 1 modulo
+    // 16, so the same address ends in 1 in register-relative offsets.
+    const int64_t Base = A == Arch::SPARC64 ? 2047 - 16 + 2 : -16 + 2;
+    Ops.push_back(op(NdOp::INT_ADD, temp(2, A), reg(0, A), Scalar(Base)));
+    Ops.push_back(op(NdOp::INT_OR, temp(3, A), temp(2, A), Scalar(3)));
+    const auto Resolve = [&] {
+      return entryStackOffset(Func, temp(3, A), A, BinaryFormat::ELF);
+    };
+    EXPECT_EQ(Resolve(), Base + 1);
+    std::swap(Ops.back().Inputs[0], Ops.back().Inputs[1]);
+    EXPECT_EQ(Resolve(), Base + 1);
+    Ops.back().Inputs[0].Provenance = ConstantAddressProvenance::Address;
+    EXPECT_FALSE(Resolve());
+    Ops.back().Inputs[0] = Scalar(A == Arch::X86 ? 4 : A == Arch::ARM ? 8 : 16);
+    EXPECT_FALSE(Resolve());
+  }
+}
+
+TEST(MedStackAlignment, PrivateBackingRequiresTheWholeAccessAndNoObservers) {
+  constexpr Arch A = Arch::SPARC64;
+  auto F = frameWithEntrySP(A);
+  F.FrameSize = 144;
+  auto &Ops = F.Blocks.front().Ops;
+  const auto At = [&](int64_t Offset) {
+    return op(NdOp::INT_ADD, temp(2, A), reg(0, A),
+              MedVar::makeConst(Offset, 8, ConstantAddressProvenance::Scalar));
+  };
+  const auto Bias = [&] { return privateFrameBias(F, A, BinaryFormat::ELF); };
+  Ops.push_back(At(2047 - 144));
+  Ops.push_back(op(NdOp::LOAD, temp(3, A), temp(2, A)));
+  EXPECT_EQ(Bias(), 2047);
+  Ops[1] = At(2047 - 145);
+  EXPECT_EQ(Bias(), 0);
+  Ops[1] = At(2047 - 7);
+  EXPECT_EQ(Bias(), 0);
+  Ops[1] = At(2047 - 8);
+  EXPECT_EQ(Bias(), 2047);
+  F.AnalystStackFrame = true;
+  EXPECT_EQ(Bias(), 0);
+  F.AnalystStackFrame = false;
+  Ops.push_back(op(NdOp::CALL, {}, MedVar::makeConst(0x2000, 8)));
+  EXPECT_EQ(Bias(), 0);
+}
+
+TEST(SourceStackLink, AnUnreadBackChainIsNotASecondFrame) {
+  enum class Use {
+    None,
+    Read,
+    Return,
+    Escape,
+    Call,
+    Atomic,
+    Published,
+    Handler
+  };
+  for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE})
+    for (Use Observer :
+         {Use::None, Use::Read, Use::Return, Use::Escape, Use::Call,
+          Use::Atomic, Use::Published, Use::Handler}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(static_cast<int>(Observer));
+      const auto &TRI = getTargetRegInfo(A);
+      const unsigned Bytes = TRI.PointerSize;
+      const auto Constant = [&](uint64_t N) {
+        return MedVar::makeConst(N, Bytes);
+      };
+      MedFunc F = frameWithEntrySP(A);
+      F.FrameSize = 32;
+      if (Observer == Use::Handler)
+        F.ExceptionMetadata.emplace().Personality =
+            ExceptionPersonality::Unknown;
+      auto &Ops = F.Blocks.front().Ops;
+      MedVar LR = reg(0, A), Result = reg(1, A);
+      LR.Id = 8;
+      LR.RegOff = TRI.LinkRegister;
+      Result.Id = 9;
+      Result.RegOff = TRI.IntReturnReg;
+      Ops.push_back(op(NdOp::COPY, LR, LR));
+      // stwu/stdu r1,-32(r1) followed by a private scalar access.
+      const MedVar NewSP = temp(2, A);
+      Ops.push_back(op(NdOp::INT_SUB, NewSP, reg(0, A), Constant(32)));
+      if (Observer == Use::Published)
+        Ops.push_back(op(NdOp::STORE, {}, Constant(0x4000), NewSP));
+      const size_t Link = Ops.size();
+      Ops.push_back(op(NdOp::STORE, {}, NewSP, reg(0, A)));
+      if (Observer == Use::Atomic)
+        Ops.back().MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+      Ops.push_back(op(NdOp::COPY, reg(1, A), NewSP));
+      Ops.push_back(op(NdOp::INT_ADD, temp(3, A), NewSP, Constant(16)));
+      Ops.push_back(op(NdOp::STORE, {}, temp(3, A), Constant(45)));
+      Ops.push_back(op(NdOp::LOAD,
+                       Observer == Use::Escape ? temp(5, A) : Result,
+                       Observer == Use::Read ? NewSP : temp(3, A)));
+      if (Observer == Use::Call)
+        Ops.push_back(op(NdOp::CALL, {}, Constant(0x2000)));
+      if (Observer == Use::Escape)
+        Ops.push_back(op(NdOp::COPY, Result, NewSP));
+      Ops.push_back(op(NdOp::INT_ADD, reg(2, A), NewSP, Constant(32)));
+      Ops.push_back(op(NdOp::INT_AND, temp(4, A), LR, Constant(~uint64_t{3})));
+      Ops.push_back(
+          op(NdOp::RETURN, {}, Observer == Use::Return ? NewSP : temp(4, A)));
+      markSourceStackAccesses(F, A, BinaryFormat::ELF);
+      EXPECT_EQ(Ops[Link].PrologueSave, Observer == Use::None);
+      EXPECT_FALSE(Ops[Link + 3].PrologueSave);
+    }
 }
 
 LowFunc boundedIntegerLeaf(Arch Architecture) {
@@ -323,6 +449,190 @@ TEST(MedStackAlignment, RegistrationDisplayJoinsRequireTheWholeStackPointer) {
       EXPECT_TRUE(Join.Ops.empty());
     }
   }
+}
+
+struct FrameCFG {
+  Arch Architecture;
+  LowFunc F;
+  NdVar SP;
+  NdVar R;
+  uint16_t Width;
+
+  FrameCFG(Arch A, int Count) : Architecture(A) {
+    const auto &TRI = getTargetRegInfo(A);
+    Width = TRI.PointerSize;
+    SP = NdVar::reg(TRI.StackPointer, Width);
+    R = NdVar::reg(TRI.IntReturnReg, Width);
+    F.Entry = 0x1000;
+    F.Blocks.resize(Count);
+    for (int I = 0; I < Count; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = F.Entry + 32 * I;
+      F.Blocks[I].EndAddr = F.Entry + 32 * (I + 1);
+    }
+  }
+
+  void add(int I, NdOp Code, NdVar Out, std::initializer_list<NdVar> In,
+           bool SameInstruction = false) {
+    auto &B = F.Blocks[I];
+    auto &Op = B.Ops.emplace_back();
+    Op.Seq = SameInstruction ? B.Ops[B.Ops.size() - 2].Seq + 1 : 0;
+    Op.Addr = SameInstruction ? B.Ops[B.Ops.size() - 2].Addr
+                              : B.StartAddr + B.Ops.size() - 1;
+    Op.Opcode = Code;
+    Op.Output = Out;
+    for (const auto &V : In)
+      Op.addInput(V);
+  }
+
+  void branch(int From, int To, int Other = -1) {
+    const auto Target = NdVar::cst(F.Blocks[To].StartAddr, Width);
+    F.Blocks[From].Succs.push_back(To);
+    F.Blocks[To].Preds.push_back(From);
+    if (Other < 0) {
+      add(From, NdOp::BRANCH, {}, {Target});
+      return;
+    }
+    F.Blocks[From].Succs.push_back(Other);
+    F.Blocks[Other].Preds.push_back(From);
+    add(From, NdOp::COND_BR, {}, {Target, NdVar::reg(R.Offset, 1)});
+  }
+
+  MedFunc convert(BinaryFormat Format = BinaryFormat::ELF) const {
+    return LowToMedConverter().convert(F, Architecture, Format);
+  }
+};
+
+TEST(MedStackAlignment, StackParametersFollowSignedNativeFrameAdjustments) {
+  for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::RISCV32, Arch::ARM}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const auto Layout =
+        getTargetRegInfo(A).integerArgumentLayout(BinaryFormat::ELF);
+    for (bool Incoming : {false, true}) {
+      SCOPED_TRACE(Incoming);
+      FrameCFG G(A, 1);
+      ASSERT_EQ(G.Width, 4);
+      // At -O0 a negative adjustment can be encoded as a native ADD.
+      // Distinguish a private word just below entry SP from the first
+      // caller word, both addressed through the adjusted SP.
+      const NdVar Address = NdVar::tmp(0, 4);
+      G.add(0, NdOp::INT_ADD, G.SP, {G.SP, NdVar::cst(0xffffffd0, 4)});
+      const int64_t At = Incoming ? Layout.EntryStackBase : -4;
+      G.add(0, NdOp::INT_ADD, Address, {G.SP, NdVar::cst(48 + At, 4)});
+      G.add(0, NdOp::LOAD, G.R, {Address}, true);
+      G.add(0, NdOp::INT_ADD, G.SP, {G.SP, NdVar::cst(48, 4)});
+      G.add(0, NdOp::RETURN, {}, {G.R});
+      const auto M = G.convert();
+      EXPECT_EQ(M.FrameSize, 48);
+      if (!Incoming) {
+        EXPECT_TRUE(M.Params.empty());
+        continue;
+      }
+      ASSERT_EQ(M.Params.size(), Layout.Registers.size() + 1);
+      for (size_t I = 0; I < Layout.Registers.size(); ++I)
+        EXPECT_LT(M.Params[I].Id, 0);
+      EXPECT_EQ(M.Params.back().RegOff, kNoParamReg);
+      bool Read = false;
+      for (const auto &Op : M.Blocks.front().Ops)
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          Read |= Op.Inputs[I].Kind == MedVar::Param &&
+                  Op.Inputs[I].Id == static_cast<int>(Layout.Registers.size());
+      EXPECT_TRUE(Read);
+    }
+  }
+}
+
+/// Two exits see the same stack, not the preceding return's restored SP.
+/// Exercise both direct updates and the two-op lowering of a pop.
+TEST(MedStackAlignment, FrameFootprintFollowsEdgesNotExitOrder) {
+  for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
+    FrameCFG G(A, 3);
+    const auto W = G.Width;
+    const auto T = NdVar::tmp(0, W);
+    G.add(0, NdOp::INT_SUB, G.SP, {G.SP, NdVar::cst(64, W)});
+    G.branch(0, 2, 1);
+    G.add(1, NdOp::INT_ADD, G.SP, {G.SP, NdVar::cst(64, W)});
+    G.add(1, NdOp::RETURN, {}, {});
+    G.add(2, NdOp::INT_ADD, T, {G.SP, NdVar::cst(16, W)});
+    G.add(2, NdOp::LOAD, G.R, {T}, true);
+    G.add(2, NdOp::INT_ADD, T, {G.SP, NdVar::cst(64, W)});
+    G.add(2, NdOp::COPY, G.SP, {T}, true);
+    G.add(2, NdOp::RETURN, {}, {G.R});
+    for (auto Format :
+         {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(static_cast<int>(Format));
+      for (int Order = 0; Order < 2; ++Order) {
+        const auto M = G.convert(Format);
+        EXPECT_EQ(M.FrameSize, 64);
+        EXPECT_EQ(M.FrameHeadroom, 0);
+        EXPECT_TRUE(
+            std::any_of(M.Locals.begin(), M.Locals.end(), [W](const auto &V) {
+              return V.StackOff == -48 && V.Size == W;
+            }));
+        std::swap(G.F.Blocks[1], G.F.Blocks[2]);
+      }
+    }
+  }
+}
+
+TEST(MedStackAlignment, FrameFootprintKeepsBothReachingOffsetsAndRealLoads) {
+  FrameCFG G(Arch::X64, 4);
+  G.branch(0, 2, 1);
+  G.add(1, NdOp::INT_SUB, G.SP, {G.SP, NdVar::cst(64, 8)});
+  G.branch(1, 3);
+  G.add(2, NdOp::INT_SUB, G.SP, {G.SP, NdVar::cst(16, 8)});
+  G.branch(2, 3);
+  G.add(3, NdOp::INT_ADD, G.SP, {G.SP, NdVar::cst(16, 8)});
+  G.add(3, NdOp::LOAD, G.R, {G.SP});
+  G.add(3, NdOp::RETURN, {}, {G.R});
+  for (unsigned Order = 0; Order < 2; ++Order) {
+    const auto M = G.convert();
+    EXPECT_EQ(M.FrameSize, 64);
+    // On one path the real load starts at entry SP. Merely restoring SP
+    // there, without this load, does not reserve the word.
+    EXPECT_EQ(M.FrameHeadroom, 8);
+    EXPECT_TRUE(std::any_of(M.Locals.begin(), M.Locals.end(),
+                            [](const auto &V) { return V.StackOff == -48; }));
+    std::reverse(G.F.Blocks[0].Succs.begin(), G.F.Blocks[0].Succs.end());
+  }
+}
+
+TEST(MedStackAlignment, AcyclicJoinRetainsItsLastFiniteAddress) {
+  // The same join is reached by increasingly long paths. This is not an
+  // unbounded loop, even when the short paths arrive first.
+  constexpr int Paths = limits::kStackOffsetWideningJoins + 3;
+  FrameCFG G(Arch::X64, Paths + 1);
+  for (int I = 0; I < Paths; ++I) {
+    G.add(I, NdOp::INT_ADD, G.SP, {G.SP, NdVar::cst(8, 8)});
+    G.branch(I, Paths, I + 1 == Paths ? -1 : I + 1);
+  }
+  G.add(Paths, NdOp::LOAD, G.R, {G.SP});
+  G.add(Paths, NdOp::RETURN, {}, {G.R});
+  EXPECT_EQ(G.convert().FrameHeadroom, 8 * (Paths + 1));
+}
+
+TEST(MedStackAlignment, UnknownSPIsNotTheEntryStack) {
+  FrameCFG G(Arch::X64, 1);
+  G.add(0, NdOp::LOAD, G.SP, {NdVar::cst(0x9000, 8)});
+  G.add(0, NdOp::INT_ADD, G.R, {G.SP, NdVar::cst(128, 8)});
+  G.add(0, NdOp::RETURN, {}, {G.R});
+  EXPECT_EQ(G.convert().FrameHeadroom, 0);
+}
+
+TEST(MedStackAlignment, LoopCarriesAFrameAliasThroughBalancedUpdates) {
+  FrameCFG G(Arch::X64, 3);
+  G.add(0, NdOp::INT_SUB, G.SP, {G.SP, NdVar::cst(32, 8)});
+  G.add(0, NdOp::COPY, G.R, {G.SP});
+  G.branch(0, 1);
+  G.add(1, NdOp::INT_SUB, G.SP, {G.SP, NdVar::cst(16, 8)});
+  G.add(1, NdOp::INT_ADD, G.SP, {G.SP, NdVar::cst(16, 8)});
+  G.branch(1, 1, 2);
+  G.add(2, NdOp::INT_SUB, G.R, {G.R, NdVar::cst(24, 8)});
+  G.add(2, NdOp::RETURN, {}, {G.R});
+  const auto M = G.convert();
+  EXPECT_EQ(M.FrameSize, 56);
+  EXPECT_EQ(M.FrameHeadroom, 0);
 }
 
 TEST(MedIntegerReturnRange, CompleteLeafJoinsBoundEveryReturn) {
@@ -2192,6 +2502,8 @@ TEST(MedStackAlignment, BatchedQueriesRestoreStateAfterCyclesAndDepthRefusals) {
         Loop.Phis.push_back(Next);
         Deep = Next.Output;
       }
+      Loop.Ops.push_back(unmasked(temp(14, Architecture), Deep));
+      Deep = temp(14, Architecture);
       Func.Blocks.push_back(std::move(Loop));
       MedVar Narrow = temp(2, Architecture);
       Narrow.Size /= 2;
@@ -2406,19 +2718,18 @@ TEST(MedStackAlignment, ReusedJoinKeepsTheDepthOfItsNestedInputs) {
       Join.Output = temp(100, Architecture);
       Join.Args = {{0, reg(0, Architecture)}, {1, reg(0, Architecture)}};
       Block.Phis.push_back(Join);
-      MedVar Previous = Join.Output;
-      MedVar WithinLimit;
-      for (unsigned I = 0; I < limits::ir::kMedStackAlignmentResolveDepthLimit;
+      MedVar WithinLimit = Join.Output;
+      for (unsigned I = 1; I < limits::ir::kMedStackAlignmentResolveDepthLimit;
            ++I) {
         PhiNode Next;
         Next.Output = temp(200 + I, Architecture);
         // The second way in is cheap: only depth, not work, refuses.
-        Next.Args = {{0, Previous}, {1, reg(0, Architecture)}};
+        Next.Args = {{0, WithinLimit}, {1, reg(0, Architecture)}};
         Block.Phis.push_back(Next);
-        Previous = Next.Output;
-        if (I + 2 == limits::ir::kMedStackAlignmentResolveDepthLimit)
-          WithinLimit = Next.Output;
+        WithinLimit = Next.Output;
       }
+      const MedVar Previous = temp(101, Architecture);
+      Block.Ops.push_back(unmasked(Previous, WithinLimit));
       Func.Blocks.push_back(std::move(Block));
       // The shallow query can be reused at the last valid depth, but its
       // incoming SP still needs one more level than a deeper use permits.
@@ -2472,10 +2783,15 @@ TEST(MedStackAlignment, SharedJoinsKeepThePerQueryWorkLimit) {
       Asymmetric.Output = temp(200, Architecture);
       Asymmetric.Args = {{0, reg(0, Architecture)}, {1, WithinBudget}};
       Func.Blocks.back().Phis.push_back(Asymmetric);
-      std::vector<MedVar> Values = {WithinBudget,      Previous,
-                                    Asymmetric.Output, reg(0, Architecture),
-                                    WithinBudget,      Asymmetric.Output,
-                                    Previous};
+      const std::vector<MedVar> Joins = {
+          WithinBudget, Previous, Asymmetric.Output, reg(0, Architecture)};
+      const MedVar Over = temp(201, Architecture);
+      const MedVar OneOver = temp(202, Architecture);
+      Func.Blocks.back().Ops.push_back(unmasked(Over, Previous));
+      Func.Blocks.back().Ops.push_back(unmasked(OneOver, Asymmetric.Output));
+      std::vector<MedVar> Values = {
+          WithinBudget, Over,    OneOver, reg(0, Architecture),
+          WithinBudget, OneOver, Over};
       std::vector<std::optional<int64_t>> Expected = {
           0, std::nullopt, std::nullopt, 0, 0, std::nullopt, std::nullopt};
       for (bool Reversed : {false, true}) {
@@ -2492,10 +2808,104 @@ TEST(MedStackAlignment, SharedJoinsKeepThePerQueryWorkLimit) {
       }
       // An upper bound visits each shared join once, so the values the exact
       // proof leaves to its work limit still have one.
-      EXPECT_EQ(entryStackOffsetUpperBounds(Func, Values, Architecture, Format),
-                std::vector<std::optional<int64_t>>(Values.size(), 0));
+      EXPECT_EQ(entryStackOffsetUpperBounds(Func, Joins, Architecture, Format),
+                std::vector<std::optional<int64_t>>(Joins.size(), 0));
     }
   }
+}
+
+/// The number of joins one protected scope after another adds to a frame
+/// pointer in LongJoinChainsHaveOneDistanceToTheEntryStack.
+constexpr unsigned kProtectedScopes = 200;
+
+TEST(MedStackAlignment, LongJoinChainsHaveOneDistanceToTheEntryStack) {
+  enum Case {
+    Plain,
+    // A way into one of the joins has another distance, or none.
+    OtherOffset,
+    OtherValue,
+    NarrowValue,
+    // The last join also takes its own value back, unchanged or moved.
+    Loop,
+    MovingLoop,
+    // The runtime, and no edge, gives one of the joins its value.
+    ExceptionalEntry,
+    TwoDefinitions,
+    Cases
+  };
+  for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM})
+    for (BinaryFormat Format :
+         {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
+      for (unsigned Case = 0; Case != Cases; ++Case) {
+        SCOPED_TRACE(testing::Message()
+                     << static_cast<int>(Architecture) << ":"
+                     << static_cast<int>(Format) << ":" << Case);
+        const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
+        MedFunc Func = frameWithEntrySP(Architecture);
+        const MedVar Frame = temp(1, Architecture);
+        const MedVar Other = temp(2, Architecture);
+        Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, Frame,
+                                        reg(0, Architecture),
+                                        MedVar::makeConst(64, Width)));
+        Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, Other,
+                                        reg(0, Architecture),
+                                        MedVar::makeConst(72, Width)));
+        MedVar Last = Frame;
+        for (unsigned I = 0; I != kProtectedScopes; ++I) {
+          // Both the scope's own exit and its handler keep the frame pointer:
+          // each join has the one before it twice, once through a copy.
+          MedBlock Handler;
+          Handler.Id = Func.Blocks.size();
+          Handler.StartAddr = Func.Entry + 0x10 * Handler.Id;
+          const MedVar Kept = temp(1000 + I, Architecture);
+          Handler.Ops.push_back(op(NdOp::COPY, Kept, Last));
+          MedBlock After;
+          After.Id = Handler.Id + 1;
+          After.StartAddr = Handler.StartAddr + 0x10;
+          PhiNode Join;
+          Join.Output = temp(2000 + I, Architecture);
+          Join.Args = {{int(Handler.Id) - 1, Last}, {int(Handler.Id), Kept}};
+          if (I == kProtectedScopes / 2) {
+            if (Case == OtherOffset)
+              Join.Args.back().second = Other;
+            if (Case == OtherValue)
+              Join.Args.back().second =
+                  MedVar::makeUnspecified(Width, Architecture);
+            if (Case == NarrowValue)
+              Join.Args.back().second.Size /= 2;
+            if (Case == ExceptionalEntry)
+              Join.ExceptionalEntry = Frame;
+            if (Case == TwoDefinitions)
+              After.Ops.push_back(op(NdOp::COPY, Join.Output, Frame));
+          }
+          if (I + 1 == kProtectedScopes &&
+              (Case == Loop || Case == MovingLoop)) {
+            const MedVar Back = temp(3, Architecture);
+            After.Ops.push_back(
+                op(NdOp::INT_ADD, Back, Join.Output,
+                   MedVar::makeConst(Case == Loop ? 0 : 8, Width)));
+            Join.Args.emplace_back(int(After.Id), Back);
+          }
+          Last = Join.Output;
+          After.Phis.push_back(std::move(Join));
+          Func.Blocks.push_back(std::move(Handler));
+          Func.Blocks.push_back(std::move(After));
+        }
+        const MedVar Entry = temp(4, Architecture);
+        Func.Blocks.back().Ops.push_back(
+            op(NdOp::INT_ADD, Entry, Last, MedVar::makeConst(64, Width)));
+        const bool Proven = Case == Plain || Case == Loop;
+        const std::vector<MedVar> Values{Last, Entry, Frame, Last};
+        const std::vector<std::optional<int64_t>> Expected{
+            Proven ? std::optional<int64_t>(-64) : std::nullopt,
+            Proven ? std::optional<int64_t>(0) : std::nullopt, -64,
+            Proven ? std::optional<int64_t>(-64) : std::nullopt};
+        EXPECT_EQ(entryStackOffsets(Func, Values, Architecture, Format),
+                  Expected);
+        for (size_t I = 0; I < Values.size(); ++I)
+          EXPECT_EQ(entryStackOffset(Func, Values[I], Architecture, Format),
+                    Expected[I]);
+      }
 }
 
 TEST(MedStackAlignment, StackQueriesKeepDistinctValueKindsAndVersions) {
@@ -2808,12 +3218,12 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyAStartWithNoMoreSteps) {
       Func.Blocks.push_back(std::move(Block));
     }
     // One displacement above the join leaves its proof every step it needs;
-    // a second leaves one too few.
+    // one more operation leaves one too few.
     const MedVar Near = temp(300, Architecture);
     const MedVar Far = temp(301, Architecture);
     auto &Ops = Func.Blocks.back().Ops;
     Ops.push_back(op(NdOp::INT_ADD, Near, Join, MedVar::makeConst(8, Width)));
-    Ops.push_back(op(NdOp::INT_ADD, Far, Near, MedVar::makeConst(8, Width)));
+    Ops.push_back(unmasked(Far, Near));
     const BinaryFormat Format = BinaryFormat::ELF;
     EXPECT_EQ(entryStackOffset(Func, Join, Architecture, Format), 0);
     EXPECT_EQ(entryStackOffset(Func, Near, Architecture, Format), 8);
@@ -3113,5 +3523,73 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheWideAddressItRefused) {
                                 Architecture, Format),
               (std::vector<std::optional<int64_t>>{None, -64, -64, -64, None}));
   }
+}
+
+// --- How a function is entered ---
+
+/// A function whose x64 unwind record begins with a machine frame, with or
+/// without the error code the processor pushes for some exceptions, then a
+/// push of rbp.
+MedFunc belowAMachineFrame(bool ErrorCode) {
+  MedFunc Func;
+  Func.Entry = 0x140001000;
+  ExceptionFunction EH;
+  EH.CodeRange = {Func.Entry, Func.Entry + 0x40};
+  EH.Encoding = ExceptionEncoding::X64UnwindV2;
+  EH.PrologueSize = 1;
+  UnwindOperation Push;
+  Push.Kind = UnwindOperationKind::PushNonVolatile;
+  Push.CodeOffset = 1;
+  Push.Register = 5;
+  UnwindOperation Machine;
+  Machine.Kind = UnwindOperationKind::PushMachineFrame;
+  Machine.OpInfo = ErrorCode;
+  EH.UnwindOperations = {Push, Machine};
+  Func.ExceptionMetadata = std::move(EH);
+  return Func;
+}
+
+TEST(FunctionEntryKind, AnExceptionWithAnErrorCodeEntersOnAnAlignedStack) {
+  // The processor aligns the stack and pushes five words, and for a page
+  // fault a sixth: the handler starts 16-byte aligned, on the error code.
+  const MedFunc Fault = belowAMachineFrame(/*ErrorCode=*/true);
+  EXPECT_EQ(functionEntryKind(Fault, StackEntryKind::Call),
+            StackEntryKind::ProcessEntry);
+  EXPECT_EQ(syntheticEntryStackResidue(
+                Arch::X64, BinaryFormat::COFF,
+                functionEntryKind(Fault, StackEntryKind::Call)),
+            0u);
+  // Without the code, the interrupted address stands where a call's return
+  // address would: the residue of a call.
+  const MedFunc Interrupt = belowAMachineFrame(/*ErrorCode=*/false);
+  EXPECT_EQ(functionEntryKind(Interrupt, StackEntryKind::Call),
+            StackEntryKind::Call);
+  EXPECT_EQ(syntheticEntryStackResidue(Arch::X64, BinaryFormat::COFF,
+                                       StackEntryKind::Call),
+            8u);
+}
+
+TEST(FunctionEntryKind, OnlyTheFunctionsOwnRecordSaysHowItIsEntered) {
+  // A part laid out apart carries the record of the function it belongs to,
+  // and is entered by a jump with whatever stack that function has by then.
+  MedFunc Part = belowAMachineFrame(/*ErrorCode=*/true);
+  Part.Entry += 0x20;
+  EXPECT_EQ(functionEntryKind(Part, StackEntryKind::Call),
+            StackEntryKind::Call);
+  // A machine frame is the first thing on the stack or none of this entry's.
+  MedFunc Later = belowAMachineFrame(/*ErrorCode=*/true);
+  Later.ExceptionMetadata->UnwindOperations.back().CodeOffset = 1;
+  EXPECT_EQ(functionEntryKind(Later, StackEntryKind::Call),
+            StackEntryKind::Call);
+  // A stub that pushed more before it jumped here left the stack elsewhere.
+  MedFunc Stub = belowAMachineFrame(/*ErrorCode=*/true);
+  Stub.ExceptionMetadata->UnwindOperations.front().CodeOffset = 0;
+  EXPECT_EQ(functionEntryKind(Stub, StackEntryKind::Call),
+            StackEntryKind::Call);
+  // Another table's codes are not x64 unwind codes.
+  MedFunc Other = belowAMachineFrame(/*ErrorCode=*/true);
+  Other.ExceptionMetadata->Encoding = ExceptionEncoding::ARM64Unpacked;
+  EXPECT_EQ(functionEntryKind(Other, StackEntryKind::Call),
+            StackEntryKind::Call);
 }
 } // namespace

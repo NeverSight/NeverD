@@ -36,6 +36,14 @@ cl::opt<std::string> SearchImmediate(
     "immediate",
     cl::desc("Search logical native immediates (signed decimal or 0x hex)"),
     cl::init(""), cl::sub(SearchCmd));
+cl::opt<std::string> SearchInstructions(
+    "insns",
+    cl::desc("Search for a sequence of instructions: steps parted by ';', "
+             "each a mnemonic with operand classes (reg, reg64, imm, mem), "
+             "immediate values, operand text or ->NAME for a called "
+             "function or import, and ...N for up to N instructions "
+             "between, as \"mov reg64, imm; ...4; call ->malloc\""),
+    cl::init(""), cl::sub(SearchCmd));
 cl::opt<std::string> SearchFrom("from",
                                 cl::desc("Exclusive search cursor (hex)"),
                                 cl::init(""), cl::sub(SearchCmd));
@@ -45,16 +53,20 @@ cl::opt<bool> SearchBackward("backward",
 } // namespace
 
 int runSearch(neverd_session_t Sess) {
-  if (!SearchImmediate.empty()) {
-    if (!SearchHex.empty() || !SearchText.empty() || SearchMaxResults < 1 ||
+  if (!SearchImmediate.empty() || !SearchInstructions.empty()) {
+    const bool Instructions = !SearchInstructions.empty();
+    if (!SearchHex.empty() || !SearchText.empty() ||
+        (Instructions && !SearchImmediate.empty()) || SearchMaxResults < 1 ||
         SearchMaxResults >
             ::neverd::limits::cli::kNeverDCmdSearchRunSearchMaxResultsLimit) {
-      WithColor::error()
-          << "--immediate requires one pattern and --max-results in 1..4096\n";
+      WithColor::error() << "--immediate and --insns require one pattern and "
+                            "--max-results in 1..4096\n";
       return 1;
     }
-    json::Object Request{{"kind", "immediate"},
-                         {"pattern", SearchImmediate.getValue()},
+    json::Object Request{{"kind", Instructions ? "instructions" : "immediate"},
+                         {"pattern", Instructions
+                                         ? SearchInstructions.getValue()
+                                         : SearchImmediate.getValue()},
                          {"limit", SearchMaxResults.getValue()},
                          {"backward", bool(SearchBackward)}};
     if (!SearchFrom.empty()) {
@@ -80,9 +92,34 @@ int runSearch(neverd_session_t Sess) {
         WithColor::error() << toString(Parsed.takeError()) << "\n";
         return 1;
       }
-      if (Parsed->getAsObject()->getBoolean("building").value_or(false))
+      const json::Object &Page = *Parsed->getAsObject();
+      if (Page.getBoolean("building").value_or(false))
         continue;
-      outs() << *Parsed << "\n";
+      // A page of sequences fills as the search decodes on: ask again
+      // while it is short and code remains.
+      if (Instructions && !SearchBackward &&
+          !Page.getBoolean("complete").value_or(true) &&
+          Page.getString("progress_address") &&
+          Page.getArray("items")->size() < size_t(SearchMaxResults))
+        continue;
+      if (!Instructions || JsonOutput) {
+        outs() << *Parsed << "\n";
+        return 0;
+      }
+      // Each sequence on a line: where it begins, and what its steps took.
+      const json::Array *Items = Page.getArray("items");
+      for (const json::Value &Item : *Items) {
+        const json::Object &Hit = *Item.getAsObject();
+        outs() << Hit.getString("addr").value_or("") << "  "
+               << Hit.getString("context").value_or("") << "\n";
+      }
+      outs() << Items->size() << " sequences";
+      if (auto Next = Page.getString("next_address"))
+        outs() << "; more after --from " << *Next;
+      if (Page.getString("coverage").value_or("") == "partial")
+        outs() << "; some executable ranges did not decode (--json lists "
+                  "them)";
+      outs() << "\n";
       return 0;
     }
   }

@@ -67,6 +67,10 @@ struct Val {
     Frame,
     /// What the frame slot at B + Off held when it was read.
     Load,
+    /// B + Off and a number on top: an element of the object at B + Off.
+    Element,
+    /// An address in some object the frame B holds, or no frame address.
+    Object,
     /// A frame address of B at an unknown offset, or a value that may be one.
     Inexact,
     /// B + Off XORed with a value that holds no frame address, as a GS
@@ -80,9 +84,7 @@ struct Val {
   uint64_t C = 0;
 
   bool operator==(const Val &) const = default;
-  bool frame() const {
-    return K == Frame || K == Load || K == Inexact || K == Masked;
-  }
+  bool frame() const { return K != Other && K != Const; }
 
   static Val constant(uint64_t Value) {
     Val V;
@@ -100,6 +102,17 @@ struct Val {
   static Val loaded(Base B, int64_t Off) {
     Val V = at(B, Off);
     V.K = Load;
+    return V;
+  }
+  static Val element(Base B, int64_t Off) {
+    Val V = at(B, Off);
+    V.K = Element;
+    return V;
+  }
+  static Val object(Base B) {
+    Val V;
+    V.K = Object;
+    V.B = B;
     return V;
   }
   static Val inexact(Base B) {
@@ -124,24 +137,16 @@ Val rebase(const Val &V, int64_t Frame) {
     return Val::at(Base::Parent, V.Off - Frame);
   case Val::Masked:
     return Val::masked(Base::Parent, V.Off - Frame);
+  case Val::Element:
+    return Val::element(Base::Parent, V.Off - Frame);
+  case Val::Object:
+    return Val::object(Base::Parent);
   case Val::Inexact:
   case Val::Load:
     return Val::inexact(V.B == Base::Own ? Base::Parent : V.B);
   default:
     return V;
   }
-}
-
-Val join(const Val &A, const Val &B) {
-  if (A == B)
-    return A;
-  if (!A.frame() && !B.frame())
-    return {};
-  if (!A.frame())
-    return Val::inexact(B.B);
-  if (!B.frame())
-    return Val::inexact(A.B);
-  return Val::inexact(A.B == B.B ? A.B : Base::Any);
 }
 
 /// Pointer-width register values by register offset, and the constants
@@ -152,25 +157,6 @@ struct State {
   std::map<std::pair<uint64_t, uint16_t>, uint64_t> Narrow;
   bool operator==(const State &) const = default;
 };
-
-State join(const State &A, const State &B) {
-  State J;
-  for (const auto &[Reg, V] : A.Regs) {
-    const auto It = B.Regs.find(Reg);
-    const Val Other = It == B.Regs.end() ? Val{} : It->second;
-    if (const Val X = join(V, Other); X.K != Val::Other)
-      J.Regs.emplace(Reg, X);
-  }
-  for (const auto &[Reg, V] : B.Regs)
-    if (!A.Regs.count(Reg))
-      if (const Val X = join(Val{}, V); X.K != Val::Other)
-        J.Regs.emplace(Reg, X);
-  for (const auto &Entry : A.Narrow)
-    if (const auto It = B.Narrow.find(Entry.first);
-        It != B.Narrow.end() && It->second == Entry.second)
-      J.Narrow.insert(Entry);
-  return J;
-}
 
 int64_t signedConstant(uint64_t Value, uint16_t Size) {
   if (!Size || Size >= 8)
@@ -222,56 +208,9 @@ struct SlotView {
   Base B = Base::Own;
   int64_t Off = 0;
   Val Holds;
+  /// The EstablisherFrame of the frame the slot lies in, from B.
+  int64_t Received = 0;
 };
-
-/// Whether \p Op may raise an exception.  Register arithmetic, comparisons,
-/// copies, direct branches and the return do not.
-bool mayRaise(const LowOp &Op) {
-  switch (Op.Opcode) {
-  case NdOp::COPY:
-  case NdOp::INT_ADD:
-  case NdOp::INT_SUB:
-  case NdOp::INT_AND:
-  case NdOp::INT_OR:
-  case NdOp::INT_XOR:
-  case NdOp::INT_LEFT:
-  case NdOp::INT_RIGHT:
-  case NdOp::INT_ASHR:
-  case NdOp::INT_MULT:
-  case NdOp::INT_EQUAL:
-  case NdOp::INT_NOTEQUAL:
-  case NdOp::INT_LESS:
-  case NdOp::INT_SLESS:
-  case NdOp::INT_LESSEQUAL:
-  case NdOp::INT_SLESSEQUAL:
-  case NdOp::INT_ZEXT:
-  case NdOp::INT_SEXT:
-  case NdOp::INT_NEGATE:
-  case NdOp::INT_NOT:
-  case NdOp::INT_CARRY:
-  case NdOp::INT_SOVF:
-  case NdOp::INT_SBOR:
-  case NdOp::INT_NEG2:
-  case NdOp::BOOL_AND:
-  case NdOp::BOOL_OR:
-  case NdOp::BOOL_XOR:
-  case NdOp::BOOL_NOT:
-  case NdOp::CONCAT:
-  case NdOp::SUBBYTES:
-  case NdOp::POPCOUNT:
-  case NdOp::LZCOUNT:
-  case NdOp::SELECT:
-  case NdOp::INSERT:
-  case NdOp::EXTRACT:
-  case NdOp::BRANCH:
-  case NdOp::COND_BR:
-  case NdOp::RETURN:
-  case NdOp::NOP:
-    return false;
-  default:
-    return true;
-  }
-}
 
 /// Whether \p Op leaves the body for code its CFG does not name: a call or a
 /// branch through a register.
@@ -310,6 +249,15 @@ public:
         Pointer(TRI.PointerSize) {}
 
   llvm::Error run(const State &Entry, const State &Root);
+
+  /// Whether an access of \p Size bytes at \p V stays in an object the slot's
+  /// frame holds: \p V is one's address, or an index into one.  What it
+  /// starts from is then neither the frame itself, whose distance to the
+  /// slot a number may span, nor a slot of the protocol.
+  bool inObject(const Val &V, uint64_t Size = 1) const;
+  /// Whether \p V gives whoever receives it the slot's frame itself or an
+  /// address that may reach the slot, not just one of the frame's objects.
+  bool escapes(const Val &V) const;
 
   std::vector<StoreEvent> Stores;
   std::vector<UseEvent> Uses;
@@ -358,34 +306,113 @@ private:
   }
   Val read(const State &S, const NdVar &V) const;
   void write(State &S, const NdVar &V, const Val &X);
+  /// What a value, or a state, is that ordinary flow brings as either.
+  Val join(const Val &A, const Val &C) const;
+  State join(const State &A, const State &C) const;
   /// Run \p Block from \p S.  \p Seen, when given, collects each value a
   /// preserved register holds after any operation.
   bool transfer(const LowBlock &Block, State &S, bool Record,
                 State *Seen = nullptr);
 };
 
-/// The runtime routine a direct call names through an authenticated import,
-/// without its leading underscores, or empty.
-llvm::StringRef runtimeRoutine(const BinaryImage &Img, const LowOp &Op) {
-  if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+/// The local unwind routine \p Img itself holds at \p Address, without its
+/// leading underscores, or empty.
+llvm::StringRef ownUnwindRoutineAt(const BinaryImage &Img, va_t Address) {
+  if (Img.Format != BinaryFormat::COFF)
     return {};
-  const va_t Callee = static_cast<va_t>(Op.Inputs[0].Offset);
+  switch (Img.Arch) {
+  case Arch::X64:
+    return seh_local_unwind::x64OwnUnwindRoutine(Img, Address);
+  case Arch::AArch64:
+    return seh_local_unwind::aarch64OwnUnwindRoutine(Img, Address);
+  case Arch::ARM:
+    return seh_local_unwind::armOwnUnwindRoutine(Img, Address);
+  default:
+    return {};
+  }
+}
+
+/// The runtime routine a direct call of \p Callee enters, without its leading
+/// underscores, or empty: an authenticated import, or the local unwind the
+/// image itself holds.
+llvm::StringRef runtimeRoutineAt(const BinaryImage &Img, va_t Callee) {
   const Import *Imported = Img.findImportStubAt(Callee);
   if (!Imported)
     Imported = seh_local_unwind::aarch64VeneerImport(Img, Callee);
-  if (!Imported ||
-      !coff_loader::isX86ContinuationRuntimeProvider(Imported->Module))
+  if (!Imported)
+    return ownUnwindRoutineAt(Img, Callee);
+  if (!coff_loader::isX86ContinuationRuntimeProvider(Imported->Module))
     return {};
   return stripLeadingUnderscores(Imported->Name);
 }
 
-/// Whether a direct call enters an authenticated setjmp, which stores the
-/// frame it receives in the jump buffer, where only longjmp reads it to
-/// unwind back to this frame.
+llvm::StringRef runtimeRoutine(const BinaryImage &Img, const LowOp &Op) {
+  if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+    return {};
+  return runtimeRoutineAt(Img, static_cast<va_t>(Op.Inputs[0].Offset));
+}
+
 bool takesFrame(const BinaryImage &Img, const LowOp &Op) {
-  const llvm::StringRef Name = runtimeRoutine(Img, Op);
-  return Name == "intrinsic_setjmp" || Name == "intrinsic_setjmpex" ||
-         Name == "setjmp" || Name == "setjmpex";
+  return Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
+         isLowSEHFrameCapture(Img, static_cast<va_t>(Op.Inputs[0].Offset));
+}
+
+bool Interpreter::inObject(const Val &V, uint64_t Size) const {
+  if (!Slot || V.B != Slot->B)
+    return false;
+  if (V.K == Val::Object)
+    return true;
+  if (V.K != Val::Frame && V.K != Val::Element)
+    return false;
+  return V.Off != Slot->Received && V.Off != Slot->Holds.Off &&
+         !overlaps(V.Off, Size, Slot->Off, Pointer) &&
+         !(Cookie && V.B == Cookie->B &&
+           overlaps(V.Off, Size, Cookie->Off, Pointer));
+}
+
+bool Interpreter::escapes(const Val &V) const {
+  if (!V.frame() || (V.B != Slot->B && V.B != Base::Any))
+    return false;
+  if (V.K == Val::Frame || V.K == Val::Element)
+    return V.Off == Slot->Received || V.Off == Slot->Holds.Off ||
+           overlaps(V.Off, 1, Slot->Off, Pointer);
+  return V.K != Val::Object;
+}
+
+Val Interpreter::join(const Val &A, const Val &C) const {
+  if (A == C)
+    return A;
+  if (!A.frame() && !C.frame())
+    return {};
+  const Base B = !A.frame()   ? C.B
+                 : !C.frame() ? A.B
+                 : A.B == C.B ? A.B
+                              : Base::Any;
+  if ((A.frame() && !inObject(A)) || (C.frame() && !inObject(C)))
+    return Val::inexact(B);
+  if (A.frame() && C.frame() && A.K != Val::Object && C.K != Val::Object &&
+      A.Off == C.Off)
+    return Val::element(B, A.Off);
+  return Val::object(B);
+}
+
+State Interpreter::join(const State &A, const State &C) const {
+  State J;
+  for (const auto &[Reg, V] : A.Regs) {
+    const auto It = C.Regs.find(Reg);
+    const Val Other = It == C.Regs.end() ? Val{} : It->second;
+    if (const Val X = join(V, Other); X.K != Val::Other)
+      J.Regs.emplace(Reg, X);
+  }
+  for (const auto &[Reg, V] : C.Regs)
+    if (!A.Regs.count(Reg))
+      if (const Val X = join(Val{}, V); X.K != Val::Other)
+        J.Regs.emplace(Reg, X);
+  for (const auto &Entry : A.Narrow)
+    if (const auto It = C.Narrow.find(Entry.first);
+        It != C.Narrow.end() && It->second == Entry.second)
+      J.Narrow.insert(Entry);
+  return J;
 }
 
 bool Interpreter::isRuntime(const LowOp &Op) const {
@@ -464,7 +491,7 @@ bool Interpreter::transfer(const LowBlock &Block, State &S, bool Record,
     size_t K = First;
     for (; K < Block.Ops.size() && Block.Ops[K].Addr == At; ++K) {
       Leaves = Leaves || leaves(Block.Ops[K]);
-      Raises = Raises || mayRaise(Block.Ops[K]);
+      Raises = Raises || opcodeMayRaise(Block.Ops[K].Opcode);
     }
     if (!Leaves &&
         !(Raises &&
@@ -538,21 +565,38 @@ bool Interpreter::transfer(const LowBlock &Block, State &S, bool Record,
     case NdOp::INT_SUB: {
       const Val A = Input(0), B = Input(1);
       const bool Add = Op.Opcode == NdOp::INT_ADD;
+      const auto Moved = [&](const Val &V, const Val &By, unsigned K) {
+        const int64_t Distance = signedConstant(By.C, Op.Inputs[K].Size);
+        return Add ? V.Off + Distance : V.Off - Distance;
+      };
+      // Where an address of an object ends up that a number moves.
+      const auto Indexed = [&](const Val &V, const Val &By, unsigned K) {
+        if (V.K == Val::Object && (Add || By.K == Val::Const))
+          return V;
+        if (V.K == Val::Element && By.K == Val::Const)
+          return Val::element(V.B, Moved(V, By, K));
+        if ((V.K == Val::Frame || V.K == Val::Element) && Add)
+          return Val::element(V.B, V.Off);
+        return Val::inexact(V.B);
+      };
       Val X;
       if (A.K == Val::Const && B.K == Val::Const)
         X = Val::constant(
             truncate(Add ? A.C + B.C : A.C - B.C, Op.Output.Size));
       else if (A.K == Val::Frame && B.K == Val::Const)
-        X = Val::at(A.B, Add ? A.Off + signedConstant(B.C, Op.Inputs[1].Size)
-                             : A.Off - signedConstant(B.C, Op.Inputs[1].Size));
+        X = Val::at(A.B, Moved(A, B, 1));
       else if (Add && B.K == Val::Frame && A.K == Val::Const)
-        X = Val::at(B.B, B.Off + signedConstant(A.C, Op.Inputs[0].Size));
+        X = Val::at(B.B, Moved(B, A, 0));
       else if (!Add && A.frame() && B.frame())
         // The distance between two frame addresses is a number.
         X = {};
+      else if (A.frame() && !B.frame())
+        X = Indexed(A, B, 1);
+      else if (Add && B.frame() && !A.frame())
+        X = Indexed(B, A, 0);
       else if (A.frame() || B.frame())
         X = Val::inexact(A.frame() ? A.B : B.B);
-      if (X.K == Val::Frame && Op.Output.Size != Pointer)
+      if (X.frame() && Op.Output.Size != Pointer)
         X = Val::inexact(X.B);
       write(S, Op.Output, X);
       break;
@@ -615,7 +659,8 @@ bool Interpreter::transfer(const LowBlock &Block, State &S, bool Record,
           X = Val::loaded(A.B, A.Off);
       } else if (A.frame()) {
         // An unknown frame address may read the saved frame.
-        X = Val::inexact(A.B);
+        if (!inObject(A, Op.Output.Size))
+          X = Val::inexact(A.B);
       } else if (A.K == Val::Const) {
         if (const auto Held =
                 seh_local_unwind::armLiteralPoolValue(Img, A.C, Op.Output.Size))
@@ -838,22 +883,13 @@ llvm::Error checkHandler(
       Handler.Entry + (ParentRegisters && Handler.ExceptionMetadata
                            ? Handler.ExceptionMetadata->PrologueSize
                            : 0);
-  // The register the runtime passed the frame in, which a call of the handler
-  // inherits when nothing writes it, passes nothing the handler chose to.
-  const Val FrameArrived = Val::at(Base::Parent, 0);
   // The frame's own base, its TargetFrame and the slot's address may leave
   // the handler only toward the runtime.
-  auto Escapes = [&](const Val &V) {
-    if (V.K == Val::Inexact || V.K == Val::Masked)
-      return V.B != Base::Own;
-    return V.K == Val::Frame && V.B == Base::Parent &&
-           (V.Off == 0 || V.Off == TargetFromFrame ||
-            overlaps(V.Off, 1, SlotFromFrame, Pointer));
-  };
   for (const StoreEvent &Store : Interp.Stores) {
     if (!charge(Work))
       return refuse("work budget exhausted in " + Name);
-    if (Store.Addr.K == Val::Inexact && Store.Addr.B != Base::Own)
+    if (Store.Addr.frame() && Store.Addr.K != Val::Frame &&
+        Store.Addr.B != Base::Own && !Interp.inObject(Store.Addr, Store.Size))
       return refuse("handler " + Name +
                     " stores at an inexact address of the frame at " +
                     hex(Store.At));
@@ -870,7 +906,7 @@ llvm::Error checkHandler(
                          Store.Addr.B == Base::Own && Store.Addr.Off > 0 &&
                          Handler.ExceptionMetadata &&
                          Handler.ExceptionMetadata->SEH;
-    if (Escapes(Store.Value) && !OwnHome)
+    if (Interp.escapes(Store.Value) && !OwnHome)
       return refuse("handler " + Name + " stores the frame at " +
                     hex(Store.At));
   }
@@ -888,10 +924,13 @@ llvm::Error checkHandler(
     }
     if (Use.TakesFrame)
       continue;
+    // The register the runtime passed the frame in, which a call of the
+    // handler inherits when the handler puts no frame address there, passes
+    // nothing the handler chose to, whatever a callee left in it on some path.
     for (size_t K = 0; K < Use.Args.size(); ++K)
       if (passesArgument(Use, K, Args, Unread, TRI.TheArch) &&
-          Escapes(Use.Args[K]) &&
-          !(K < Args.size() && Use.Call && Use.Args[K] == FrameArrived &&
+          Interp.escapes(Use.Args[K]) &&
+          !(K < Args.size() && Use.Call &&
             !Interp.FrameWrittenTo.count(Args[K])))
         return refuse("handler " + Name + " passes the frame on at " +
                       hex(Use.At));
@@ -1017,11 +1056,61 @@ bool handlersCallLowSEHLocalUnwind(
   return false;
 }
 
-bool isLowSEHLocalUnwindImport(const BinaryImage &Img, va_t Target) {
-  const Import *Imported = Img.findImportStubAt(Target);
-  return Imported &&
-         coff_loader::isX86ContinuationRuntimeProvider(Imported->Module) &&
-         isLowSEHLocalUnwindRoutine(stripLeadingUnderscores(Imported->Name));
+bool isLowSEHLocalUnwindCallee(const BinaryImage &Img, va_t Target) {
+  return isLowSEHLocalUnwindRoutine(runtimeRoutineAt(Img, Target));
+}
+
+bool opcodeMayRaise(NdOp Opcode) {
+  switch (Opcode) {
+  case NdOp::COPY:
+  case NdOp::INT_ADD:
+  case NdOp::INT_SUB:
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+  case NdOp::INT_LEFT:
+  case NdOp::INT_RIGHT:
+  case NdOp::INT_ASHR:
+  case NdOp::INT_MULT:
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
+  case NdOp::INT_LESS:
+  case NdOp::INT_SLESS:
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESSEQUAL:
+  case NdOp::INT_ZEXT:
+  case NdOp::INT_SEXT:
+  case NdOp::INT_NEGATE:
+  case NdOp::INT_NOT:
+  case NdOp::INT_CARRY:
+  case NdOp::INT_SOVF:
+  case NdOp::INT_SBOR:
+  case NdOp::INT_NEG2:
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR:
+  case NdOp::BOOL_NOT:
+  case NdOp::CONCAT:
+  case NdOp::SUBBYTES:
+  case NdOp::POPCOUNT:
+  case NdOp::LZCOUNT:
+  case NdOp::SELECT:
+  case NdOp::INSERT:
+  case NdOp::EXTRACT:
+  case NdOp::BRANCH:
+  case NdOp::COND_BR:
+  case NdOp::RETURN:
+  case NdOp::NOP:
+    return false;
+  default:
+    return true;
+  }
+}
+
+bool isLowSEHFrameCapture(const BinaryImage &Image, va_t Target) {
+  const llvm::StringRef Name = runtimeRoutineAt(Image, Target);
+  return Name == "intrinsic_setjmp" || Name == "intrinsic_setjmpex" ||
+         Name == "setjmp" || Name == "setjmpex";
 }
 
 bool callsLowSEHLocalUnwind(const LowFunc &Function, const BinaryImage &Image) {
@@ -1035,6 +1124,32 @@ bool callsLowSEHLocalUnwind(const LowFunc &Function, const BinaryImage &Image) {
 }
 
 namespace seh_local_unwind {
+
+const Import *importInSlot(const BinaryImage &Image, va_t Slot) {
+  // A slot of a hybrid image's auxiliary IAT is the import of the slot it
+  // mirrors.
+  const va_t Mirrored = Image.hybridImportSlot(Slot);
+  const auto At = llvm::find_if(Image.Imports, [&](const Import &Imported) {
+    return Imported.IATAddr == Mirrored;
+  });
+  return At == Image.Imports.end() ? nullptr : &*At;
+}
+
+bool isSystemUnwinder(const Import *Imported, llvm::StringRef Routine) {
+  return Imported && Imported->Name == Routine &&
+         coff_loader::isUnwinderProvider(Imported->Module);
+}
+
+bool entersSystemUnwinder(const BinaryImage &Image, va_t Target,
+                          llvm::StringRef Routine) {
+  if (const Import *Imported = Image.findImportStubAt(Target))
+    return isSystemUnwinder(Imported, Routine);
+  if (const Import *Imported = aarch64VeneerImport(Image, Target))
+    return isSystemUnwinder(Imported, Routine);
+  return llvm::any_of(Image.Exports, [&](const Export &Own) {
+    return Own.Addr == Target && Own.Name == Routine;
+  });
+}
 
 std::optional<DecodedPrologue> decodedPrologue(const LowFunc &Function,
                                                const TargetRegInfo &TRI,
@@ -1261,6 +1376,7 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
     Slot->B = Base::Own;
     Slot->Off = *Slots.begin();
     Slot->Holds = Val::at(Base::Own, Convention->TargetFrame);
+    Slot->Received = Convention->HandlerFrame;
   }
   // What each out-of-line handler's own local unwinds of this frame name, and
   // which of those handlers leave by such an unwind on every way out.
@@ -1307,18 +1423,12 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
     // The function's own frame values reach memory and callees only as
     // pointers to its other objects, which the body's stack pointer is where
     // the frame lies elsewhere (it addresses the lowest local there).
-    auto Escapes = [&](const Val &V) {
-      if (V.K == Val::Inexact || V.K == Val::Masked)
-        return true;
-      return V.K == Val::Frame && (V.Off == Convention->TargetFrame ||
-                                   V.Off == Convention->HandlerFrame ||
-                                   overlaps(V.Off, 1, S, Pointer));
-    };
     bool Saved = false;
     for (const StoreEvent &Store : Interp.Stores) {
       if (!charge(WorkRemaining))
         return refuse("work budget exhausted in " + hex(Function.Entry));
-      if (Store.Addr.K == Val::Inexact)
+      if (Store.Addr.frame() && Store.Addr.K != Val::Frame &&
+          !Interp.inObject(Store.Addr, Store.Size))
         return refuse("a store at an inexact frame address at " +
                       hex(Store.At));
       if (Store.Addr.K == Val::Frame &&
@@ -1338,7 +1448,7 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
                         hex(Store.At));
         continue;
       }
-      if (Escapes(Store.Value))
+      if (Interp.escapes(Store.Value))
         return refuse("the frame is stored at " + hex(Store.At));
     }
     if (!Saved)
@@ -1360,7 +1470,7 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
         continue;
       for (size_t K = 0; K < Use.Args.size(); ++K)
         if (passesArgument(Use, K, Args, Unread, TRI.TheArch) &&
-            Escapes(Use.Args[K]))
+            Interp.escapes(Use.Args[K]))
           return refuse("the frame is passed on at " + hex(Use.At));
     }
     // The runtime enters the function's roots and its handlers with the
@@ -1458,10 +1568,15 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
       if (!Body || Body == &Function || HandlerUnwinds.count(Entry) ||
           Body->Blocks.empty() || Starts.count(Entry))
         continue;
-      if (llvm::none_of(Body->CodeRefTargets, [&](va_t Target) {
-            return Starts.count(CodeAddress(Target)) &&
-                   EH.ownsCode(CodeAddress(Target));
-          }))
+      // A function that only takes this one's address, as for a callback, or
+      // that never calls the routine, gives it no target here.
+      if (llvm::none_of(Body->CodeRefTargets,
+                        [&](va_t Target) {
+                          const va_t Named = CodeAddress(Target);
+                          return Named != Function.Entry &&
+                                 Starts.count(Named) && EH.ownsCode(Named);
+                        }) ||
+          !callsLowSEHLocalUnwind(*Body, Image))
         continue;
       Interpreter Other(*Body, TRI, Image, Convention->Routine, std::nullopt,
                         std::nullopt, Entry,

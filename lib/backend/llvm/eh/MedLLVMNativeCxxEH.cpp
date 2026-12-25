@@ -9,6 +9,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "MedLLVMBlockHomes.h"
 #include "MedLLVMEHHelpers.h"
 
 #include "neverd/Common.h"
@@ -72,15 +73,15 @@ bool MedLLVMEmitter::emitNativeCxxEH(
 
   if (!med_llvm_eh::collectExactSourceCallAddresses(LLVMFunc, CallSiteAddrs))
     return false;
+  const auto Homes = med_llvm_eh::BlockHomes::build(LLVMFunc, OriginalBlockMap);
+  if (!Homes)
+    return false;
   auto *I8Ty = llvm::Type::getInt8Ty(*Ctx);
   auto *I32Ty = llvm::Type::getInt32Ty(*Ctx);
   auto *PtrTy = llvm::PointerType::get(*Ctx, 0);
   auto *PersonalityTy = llvm::FunctionType::get(I32Ty, {}, true);
-  if (!med_llvm_eh::canMaterializeExternalFunctionDeclaration(
-          *Mod, PersonalityName, PersonalityTy))
-    return false;
-  if (IsGSWrapped && !med_llvm_eh::canMaterializeExternalFunctionDeclaration(
-                         *Mod, GSWrapperName, PersonalityTy))
+  if (!canDeclareRuntimeRoutine(PersonalityName, PersonalityTy) ||
+      (IsGSWrapped && !canDeclareRuntimeRoutine(GSWrapperName, PersonalityTy)))
     return false;
 
   // This native closure is intentionally exact and narrow.  Catch-object frame
@@ -89,10 +90,10 @@ bool MedLLVMEmitter::emitNativeCxxEH(
   // in-function continuation is that call's block.  A continuation strictly
   // inside one block splits that block at the call whose address is the
   // continuation.  An earlier unaddressed instruction stays in the prefix.
-  // An unaddressed instruction before a later call stays out.  An empty continuation
-  // list on a void function gets a synthesized block that calls the funclet
-  // and returns.  Two or more in-function continuations switch on the
-  // funclet's pointer result; an address outside that list is unreachable.
+  // An unaddressed instruction before a later call stays out.  An empty
+  // continuation list on a void function gets a synthesized block that calls
+  // the funclet and returns.  Two or more in-function continuations switch on
+  // the funclet's pointer result; an address outside that list is unreachable.
   // A chain of Direct funclets and
   // DestructorWithObject actions is innermost call first.  A Direct action is
   // passed the establisher frame.  A DestructorWithObject action is passed the
@@ -137,8 +138,8 @@ bool MedLLVMEmitter::emitNativeCxxEH(
   std::vector<UnwindCall> UnwindCalls;
   llvm::FunctionType *DtorTy = nullptr;
   if (Dtor) {
-    DtorTy = llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), {PtrTy},
-                                     false);
+    DtorTy =
+        llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), {PtrTy}, false);
     auto LocalBodyAt = [&](va_t Address) -> llvm::BasicBlock * {
       for (const MedBlock &Block : Func.Blocks) {
         if (Block.StartAddr != Address)
@@ -245,9 +246,8 @@ bool MedLLVMEmitter::emitNativeCxxEH(
   // every earlier instruction is before that address. An unaddressed
   // instruction before a later call, two owning blocks, or the entry block
   // stays out.
-  auto PlanInteriorSplit =
-      [&](va_t ContVA,
-          const std::set<llvm::BasicBlock *> &Protected)
+  auto PlanInteriorSplit = [&](va_t ContVA,
+                               const std::set<llvm::BasicBlock *> &Protected)
       -> std::pair<llvm::BasicBlock *, llvm::Instruction *> {
     const MedBlock *Owner = nullptr;
     for (const MedBlock &Block : Func.Blocks) {
@@ -262,8 +262,7 @@ bool MedLLVMEmitter::emitNativeCxxEH(
     auto It = OriginalBlockMap.find(Owner->Id);
     if (It == OriginalBlockMap.end() || !It->second ||
         It->second->getParent() != &LLVMFunc ||
-        It->second == &LLVMFunc.getEntryBlock() ||
-        Protected.count(It->second))
+        It->second == &LLVMFunc.getEntryBlock() || Protected.count(It->second))
       return {nullptr, nullptr};
     llvm::BasicBlock *BB = It->second;
     llvm::Instruction *SplitAt = nullptr;
@@ -290,9 +289,8 @@ bool MedLLVMEmitter::emitNativeCxxEH(
       return {nullptr, nullptr};
     return {BB, SplitAt};
   };
-  auto IsMayUnwindCall = [](const llvm::CallInst &Call) {
-    return !Call.doesNotThrow() && !Call.isMustTailCall() &&
-           !llvm::isa<llvm::IntrinsicInst>(Call);
+  auto IsMayUnwindCall = [&](const llvm::CallInst &Call) {
+    return med_llvm_eh::callMayUnwind(Call);
   };
 
   // Every IP-state boundary must already be a machine-block boundary.  This
@@ -327,11 +325,10 @@ bool MedLLVMEmitter::emitNativeCxxEH(
       int32_t State = StateAt(Block.StartAddr);
       if (State < Try.TryLow || State > Try.TryHigh)
         continue;
-      auto It = OriginalBlockMap.find(Block.Id);
-      if (It == OriginalBlockMap.end() || !It->second ||
-          It->second->getParent() != &LLVMFunc)
+      const auto Emitted = Homes->blocksOf(Block.Id);
+      if (Emitted.empty())
         return false;
-      R.Blocks.insert(It->second);
+      R.Blocks.insert(Emitted.begin(), Emitted.end());
     }
     if (R.Blocks.empty())
       return false;
@@ -557,33 +554,25 @@ bool MedLLVMEmitter::emitNativeCxxEH(
   llvm::SmallVector<CallPlan, 16> CallPlans;
   std::set<const llvm::CallInst *> PlannedCalls;
   std::set<va_t> PlannedAddresses;
-  for (const MedBlock &MedBB : Func.Blocks) {
-    auto BBIt = OriginalBlockMap.find(MedBB.Id);
-    if (BBIt == OriginalBlockMap.end())
-      continue;
-    llvm::BasicBlock *InitialBB = BBIt->second;
-    if (!InitialBB || InitialBB->getParent() != &LLVMFunc)
-      return false;
-
+  const auto PlanCalls = [&](llvm::BasicBlock *Block) {
     int Innermost = -1;
     size_t InnermostSize = std::numeric_limits<size_t>::max();
     for (size_t I = 0; I < Regions.size(); ++I) {
-      if (!Regions[I].Blocks.count(InitialBB) ||
+      if (!Regions[I].Blocks.count(Block) ||
           Regions[I].Blocks.size() >= InnermostSize)
         continue;
       Innermost = static_cast<int>(I);
       InnermostSize = Regions[I].Blocks.size();
     }
     if (Innermost < 0)
-      continue;
+      return true;
 
-    for (llvm::Instruction &Inst : *InitialBB) {
+    for (llvm::Instruction &Inst : *Block) {
       auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
       if (!Call || !IsMayUnwindCall(*Call))
         continue;
       auto AddressIt = CallSiteAddrs.find(Call);
-      if (Call->getParent() != InitialBB || !Call->getNextNode() ||
-          AddressIt == CallSiteAddrs.end() ||
+      if (!Call->getNextNode() || AddressIt == CallSiteAddrs.end() ||
           !EH.CodeRange.contains(AddressIt->second) ||
           !PlannedCalls.insert(Call).second ||
           !PlannedAddresses.insert(AddressIt->second).second)
@@ -591,7 +580,12 @@ bool MedLLVMEmitter::emitNativeCxxEH(
       CallPlans.push_back(
           {Call, static_cast<size_t>(Innermost), AddressIt->second});
     }
-  }
+    return true;
+  };
+  for (const MedBlock &MedBB : Func.Blocks)
+    for (llvm::BasicBlock *Block : Homes->blocksOf(MedBB.Id))
+      if (!PlanCalls(Block))
+        return false;
   if (PlannedCalls != MayUnwindCallSet)
     return false;
   const uint64_t ProtectedCallCount = static_cast<uint64_t>(CallPlans.size());
@@ -612,7 +606,7 @@ bool MedLLVMEmitter::emitNativeCxxEH(
       return false;
 
   llvm::FunctionCallee Personality =
-      Mod->getOrInsertFunction(PersonalityName, PersonalityTy);
+      declareRuntimeRoutine(PersonalityName, PersonalityTy);
   LLVMFunc.setPersonalityFn(
       llvm::cast<llvm::Constant>(Personality.getCallee()));
   if (IsFH4) {
@@ -622,7 +616,7 @@ bool MedLLVMEmitter::emitNativeCxxEH(
       // attribute makes code generation allocate and check a fresh cookie in
       // the final machine frame, then installs the runtime GS wrapper around
       // the newly emitted FH4 payload.
-      Mod->getOrInsertFunction(GSWrapperName, PersonalityTy);
+      declareRuntimeRoutine(GSWrapperName, PersonalityTy);
       LLVMFunc.addFnAttr(llvm::mc_rewrite::RewriteWinGSHandlerAttribute,
                          llvm::mc_rewrite::RewriteWinGSHandlerCxxFH4);
       LLVMFunc.addFnAttr(llvm::Attribute::StackProtectReq);
@@ -676,9 +670,9 @@ bool MedLLVMEmitter::emitNativeCxxEH(
       if (Call.Frame) {
         Obj = CB.CreateIntToPtr(Base, PtrTy, "eh.frame");
       } else {
-        llvm::Value *Addr = CB.CreateAdd(
-            Base, llvm::ConstantInt::getSigned(I64Ty, Call.Offset),
-            "eh.object.addr");
+        llvm::Value *Addr =
+            CB.CreateAdd(Base, llvm::ConstantInt::getSigned(I64Ty, Call.Offset),
+                         "eh.object.addr");
         Obj = CB.CreateIntToPtr(Addr, PtrTy, "eh.object");
       }
       llvm::CallInst *DtorCall =
@@ -688,8 +682,8 @@ bool MedLLVMEmitter::emitNativeCxxEH(
   };
   llvm::BasicBlock *RootCleanup = nullptr;
   if (!RootCalls.empty()) {
-    RootCleanup = llvm::BasicBlock::Create(*Ctx, "cxx.unwind.cleanup.outer",
-                                           &LLVMFunc);
+    RootCleanup =
+        llvm::BasicBlock::Create(*Ctx, "cxx.unwind.cleanup.outer", &LLVMFunc);
     llvm::IRBuilder<> CB(RootCleanup);
     auto *Pad = CB.CreateCleanupPad(TokenNone);
     EmitCalls(CB, RootCalls);
@@ -727,8 +721,8 @@ bool MedLLVMEmitter::emitNativeCxxEH(
       llvm::BasicBlock *Target = H.Target;
       if (H.InteriorAt)
         Target = H.InteriorOwner->splitBasicBlock(
-            H.InteriorAt, "cxx.cont.split." + std::to_string(I) + "." +
-                             std::to_string(J));
+            H.InteriorAt,
+            "cxx.cont.split." + std::to_string(I) + "." + std::to_string(J));
       if (H.SyntheticContinuation) {
         Target = llvm::BasicBlock::Create(
             *Ctx,
@@ -754,17 +748,17 @@ bool MedLLVMEmitter::emitNativeCxxEH(
             H.SourceIndex);
         auto *FuncletTy = llvm::FunctionType::get(PtrTy, {PtrTy}, false);
         llvm::Value *Frame = HB.CreateIntToPtr(Base, PtrTy, "eh.frame");
-        llvm::CallInst *FuncletCall = HB.CreateCall(
-            Mod->getOrInsertFunction(H.FuncletName, FuncletTy), {Frame},
-            "eh.cont");
+        llvm::CallInst *FuncletCall =
+            HB.CreateCall(Mod->getOrInsertFunction(H.FuncletName, FuncletTy),
+                          {Frame}, "eh.cont");
         FuncletCall->setDoesNotThrow();
         llvm::Value *ContInt =
             HB.CreatePtrToInt(FuncletCall, I64Ty, "eh.cont.int");
-        auto *Miss = llvm::BasicBlock::Create(
-            *Ctx,
-            "cxx.catch.cont.miss." + std::to_string(I) + "." +
-                std::to_string(J),
-            &LLVMFunc);
+        auto *Miss = llvm::BasicBlock::Create(*Ctx,
+                                              "cxx.catch.cont.miss." +
+                                                  std::to_string(I) + "." +
+                                                  std::to_string(J),
+                                              &LLVMFunc);
         llvm::IRBuilder<>(Miss).CreateUnreachable();
         auto *SW = HB.CreateSwitch(ContInt, Miss, H.Continuations.size());
         for (size_t K = 0; K < H.Continuations.size(); ++K)
@@ -840,10 +834,10 @@ bool MedLLVMEmitter::emitNativeCxxEH(
 
   LLVMFunc.setMetadata(
       windows_eh_md::NativeAttachment,
-      llvm::MDNode::get(*Ctx, {mdUInt(*Ctx, 1, 1),
-                               llvm::MDString::get(
-                                   *Ctx, IsFH4 ? "cxx-fh4-native"
-                                               : "cxx-fh3-native")}));
+      llvm::MDNode::get(*Ctx,
+                        {mdUInt(*Ctx, 1, 1),
+                         llvm::MDString::get(*Ctx, IsFH4 ? "cxx-fh4-native"
+                                                         : "cxx-fh3-native")}));
   exception_rewrite::setContract(
       LLVMFunc, exception_rewrite::SourceState::Complete,
       exception_rewrite::LoweringState::Complete, ProtectedCallCount,

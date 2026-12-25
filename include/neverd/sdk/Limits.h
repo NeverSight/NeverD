@@ -167,6 +167,11 @@ inline constexpr size_t kImmediateSearchStepBytes = 65536;
 inline constexpr size_t kMaxImmediateSearchGaps = 64;
 inline constexpr size_t kMaxImmediateSearchOperands = 2000000;
 inline constexpr uint64_t kMaxImmediateSearchCodeBytes = 512ULL * 1024 * 1024;
+/// What one request of an instruction sequence search decodes at most, and
+/// the matches one pattern may have.
+inline constexpr size_t kInstructionSearchStepInstructions = 65536;
+inline constexpr size_t kInstructionSearchStepBytes = 1024 * 1024;
+inline constexpr size_t kMaxInstructionSearchMatches = 1u << 20;
 
 // Decode benchmark sampling.
 

@@ -1944,6 +1944,996 @@
     </message>
 </context>
 <context>
+    <name>OperandDiagnostic</name>
+    <message>
+        <source>This engine keeps no operand formats</source>
+        <translation>此引擎不保存操作数格式。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before formatting an operand</source>
+        <translation>设置操作数格式前，请先保存或重新加载暂存的标注。</translation>
+    </message>
+    <message>
+        <source>Operand types are shown for x86, ARM, AArch64, SBF and EVM instructions only</source>
+        <translation>仅显示 x86、ARM、AArch64、SBF 和 EVM 指令的操作数类型。</translation>
+    </message>
+    <message>
+        <source>This engine shows no structure offsets of local types</source>
+        <translation>此引擎不支持显示本地类型的结构体偏移。</translation>
+    </message>
+    <message>
+        <source>A structure offset has no sign or bits of its own to change</source>
+        <translation>结构体偏移本身没有可更改的符号或可翻转的位。</translation>
+    </message>
+    <message>
+        <source>Only a structure offset goes to other instructions</source>
+        <translation>只有结构体偏移能应用到其他指令。</translation>
+    </message>
+    <message>
+        <source>Select an actual decoded immediate operand</source>
+        <translation>请选择已解码的实际立即数操作数。</translation>
+    </message>
+    <message>
+        <source>an operand index is 0 to 7</source>
+        <translation>操作数索引应在 0 到 7 之间。</translation>
+    </message>
+    <message>
+        <source>An enum operand requires a type and optional flags mode</source>
+        <translation>枚举操作数必须指定类型，可选用标志位模式。</translation>
+    </message>
+    <message>
+        <source>only an enum operand has a flags mode</source>
+        <translation>只有枚举操作数支持标志位模式。</translation>
+    </message>
+    <message>
+        <source>only a structure offset names a type and a delta</source>
+        <translation>只有结构体偏移可同时指定类型和偏移增量。</translation>
+    </message>
+    <message>
+        <source>a structure offset names its local type, an integer delta, and neither negates nor inverts</source>
+        <translation>结构体偏移需指定本地类型和整数增量，不能取负或按位取反。</translation>
+    </message>
+    <message>
+        <source>This engine cannot fit local types to code</source>
+        <translation>此引擎无法为代码匹配本地类型。</translation>
+    </message>
+    <message>
+        <source>accesses must be a list of at most 4096 accesses</source>
+        <translation>accesses 必须是列表，最多包含 4096 次访问。</translation>
+    </message>
+    <message>
+        <source>A fit follows an instruction's pointer or a parameter, not both</source>
+        <translation>匹配类型时只能选择指令中的指针或参数之一。</translation>
+    </message>
+    <message>
+        <source>the parameter does not arrive in an integer register, where NeverD follows a pointer's accesses</source>
+        <translation>参数未通过整数寄存器传入，NeverD 无法据此跟踪指针访问。</translation>
+    </message>
+    <message>
+        <source>the function's analysis failed</source>
+        <translation>函数分析失败。</translation>
+    </message>
+    <message>
+        <source>no structure or union named %1</source>
+        <translation>未找到结构体或联合体：%1</translation>
+    </message>
+    <message>
+        <source>No instruction starts at %1</source>
+        <translation>地址 %1 不是指令起点。</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number or displacement from a register to show as a structure offset</source>
+        <translation>地址 %1 处的指令没有可显示为结构体偏移的数值或寄存器相对位移。</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number to format</source>
+        <translation>地址 %1 处的指令没有可设置格式的数值。</translation>
+    </message>
+    <message>
+        <source>%1 is not in the image</source>
+        <translation>地址 %1 不在映像中。</translation>
+    </message>
+    <message>
+        <source>%1 is not in executable code</source>
+        <translation>地址 %1 不在可执行代码中。</translation>
+    </message>
+    <message>
+        <source>no function starts at %1</source>
+        <translation>地址 %1 不是函数起点。</translation>
+    </message>
+    <message>
+        <source>the instruction at %1 reaches no memory through a pointer</source>
+        <translation>地址 %1 处的指令未通过指针访问内存。</translation>
+    </message>
+    <message>
+        <source>also lists at most %1 instructions</source>
+        <translation>also 最多可列出 %1 条指令。</translation>
+    </message>
+    <message>
+        <source>An enumerator names at most 64 bits; this PUSH carries %1</source>
+        <translation>枚举值最多为 64 位，此 PUSH 指令携带 %1 位。</translation>
+    </message>
+    <message>
+        <source>delta must be an integer</source>
+        <translation>delta 必须是整数。</translation>
+    </message>
+    <message>
+        <source>also lists instruction addresses</source>
+        <translation>also 应列出指令地址。</translation>
+    </message>
+    <message>
+        <source>an operand format is a JSON object</source>
+        <translation>操作数格式必须是 JSON 对象。</translation>
+    </message>
+    <message>
+        <source>an operand's base is number, hex, decimal, binary, char, offset, struct or enum</source>
+        <translation>操作数的 base 应为 number、hex、decimal、binary、char、offset、struct 或 enum。</translation>
+    </message>
+    <message>
+        <source>action is a base of OperandFormats.def, "negate" or "invert"</source>
+        <translation>action 应为 OperandFormats.def 定义的基本格式、negate 或 invert。</translation>
+    </message>
+    <message>
+        <source>The value is outside the operand's logical width</source>
+        <translation>该值超出了操作数的逻辑位宽。</translation>
+    </message>
+</context>
+<context>
+    <name>PatchDiagnostic</name>
+    <message>
+        <source>unsupported architecture for NOP patches</source>
+        <translation>此架构不支持 NOP 补丁。</translation>
+    </message>
+    <message>
+        <source>range does not fit whole architecture NOP instructions</source>
+        <translation>此范围无法容纳整数条该架构的 NOP 指令。</translation>
+    </message>
+    <message>
+        <source>patch address has no image bytes</source>
+        <translation>补丁地址在映像中没有对应的字节。</translation>
+    </message>
+    <message>
+        <source>address does not decode in the image's instruction mode</source>
+        <translation>无法按映像的指令模式解码此地址处的内容。</translation>
+    </message>
+    <message>
+        <source>structured edits inside a Thumb IT block require predication proof</source>
+        <translation>在 Thumb IT 块内进行结构化编辑需要谓词执行证明。</translation>
+    </message>
+    <message>
+        <source>instruction address is not aligned for its architecture</source>
+        <translation>指令地址不符合此架构的对齐要求。</translation>
+    </message>
+    <message>
+        <source>instruction is not a call</source>
+        <translation>当前指令不是调用指令。</translation>
+    </message>
+    <message>
+        <source>unsupported conditional branch encoding</source>
+        <translation>不支持这种条件分支编码。</translation>
+    </message>
+    <message>
+        <source>invalid NOP fill size</source>
+        <translation>NOP 填充长度无效。</translation>
+    </message>
+    <message>
+        <source>unconditional target is out of range</source>
+        <translation>无条件分支的目标超出范围。</translation>
+    </message>
+    <message>
+        <source>return value does not fit this call's instruction length</source>
+        <translation>此调用的指令长度不足以容纳返回值。</translation>
+    </message>
+    <message>
+        <source>instruction has no supported unique immediate field</source>
+        <translation>此指令没有唯一且受支持的立即数字段。</translation>
+    </message>
+    <message>
+        <source>constant does not fit the encoded immediate field</source>
+        <translation>常量超出立即数字段的编码范围。</translation>
+    </message>
+    <message>
+        <source>edited immediate does not decode</source>
+        <translation>无法解码修改后的立即数。</translation>
+    </message>
+    <message>
+        <source>requested value is changed by the immediate encoding's sign extension</source>
+        <translation>立即数编码的符号扩展会改变请求的值。</translation>
+    </message>
+    <message>
+        <source>unsupported patch action</source>
+        <translation>不支持此补丁操作。</translation>
+    </message>
+    <message>
+        <source>encoding overlaps following instructions; enable allow_overlap after reviewing the range</source>
+        <translation>编码与后续指令重叠。请先检查覆盖范围，再启用 allow_overlap。</translation>
+    </message>
+    <message>
+        <source>shorter instruction requires fill_nops to preserve the original boundary</source>
+        <translation>新指令较短，需启用 fill_nops 才能保留原指令边界。</translation>
+    </message>
+    <message>
+        <source>patch range is not a bounded sequence of decoded instructions</source>
+        <translation>补丁范围未覆盖一段边界明确的已解码指令序列。</translation>
+    </message>
+    <message>
+        <source>patch range contains nested Thumb IT blocks</source>
+        <translation>补丁范围内包含嵌套的 Thumb IT 块。</translation>
+    </message>
+    <message>
+        <source>invalid Thumb IT predicate mask</source>
+        <translation>Thumb IT 谓词掩码无效。</translation>
+    </message>
+    <message>
+        <source>patch would change Thumb predication outside its range; include the complete IT block</source>
+        <translation>补丁会改变范围外 Thumb 指令的执行条件。请包含完整的 IT 块。</translation>
+    </message>
+    <message>
+        <source>patch would leave a partial instruction at the end of the range</source>
+        <translation>补丁会在范围末尾留下不完整的指令。</translation>
+    </message>
+    <message>
+        <source>This patch replaces additional instructions.</source>
+        <translation>此补丁还会替换其他指令。</translation>
+    </message>
+    <message>
+        <source>patch byte count is outside the apply limit</source>
+        <translation>补丁字节数超出单次应用允许的范围。</translation>
+    </message>
+    <message>
+        <source>patch bytes do not decode completely</source>
+        <translation>无法完整解码补丁字节。</translation>
+    </message>
+    <message>
+        <source>Patched bytes do not form a complete instruction sequence.</source>
+        <translation>修改后的字节无法构成完整的指令序列。</translation>
+    </message>
+    <message>
+        <source>assembling Thumb IT requires proof of the following predicated instructions</source>
+        <translation>汇编 Thumb IT 指令前，必须先验证后续条件执行的指令。</translation>
+    </message>
+    <message>
+        <source>Instruction preview is truncated; review the complete byte range.</source>
+        <translation>指令预览已截断，请检查完整的字节范围。</translation>
+    </message>
+    <message>
+        <source>assemble accepts one instruction, without labels or directives</source>
+        <translation>一次只能汇编一条指令，不能包含标签或伪指令。</translation>
+    </message>
+    <message>
+        <source>listing-only offset/short annotations are not assembly operands</source>
+        <translation>反汇编列表中的 offset 和 short 标注不是汇编操作数。</translation>
+    </message>
+    <message>
+        <source>ARM assembly requires an explicit ARM or Thumb mode</source>
+        <translation>汇编 ARM 指令时必须明确指定 ARM 或 Thumb 模式。</translation>
+    </message>
+    <message>
+        <source>unsupported architecture for assembly</source>
+        <translation>此架构不支持汇编。</translation>
+    </message>
+    <message>
+        <source>too many assembler symbols</source>
+        <translation>汇编符号过多。</translation>
+    </message>
+    <message>
+        <source>invalid assembler symbol name</source>
+        <translation>汇编符号名无效。</translation>
+    </message>
+    <message>
+        <source>branch targets must be explicit unsigned absolute addresses</source>
+        <translation>分支目标必须明确指定为无符号绝对地址。</translation>
+    </message>
+    <message>
+        <source>assembly failed</source>
+        <translation>汇编失败。</translation>
+    </message>
+    <message>
+        <source>unresolved assembly relocation</source>
+        <translation>无法解析汇编重定位项。</translation>
+    </message>
+    <message>
+        <source>unresolved or ambiguous assembly symbol</source>
+        <translation>汇编符号无法解析或存在歧义。</translation>
+    </message>
+    <message>
+        <source>unsupported branch relocation</source>
+        <translation>不支持这种分支重定位。</translation>
+    </message>
+    <message>
+        <source>branch target is outside the encoding range</source>
+        <translation>分支目标超出可编码范围。</translation>
+    </message>
+    <message>
+        <source>unsupported AArch64 assembly relocation</source>
+        <translation>不支持这种 AArch64 汇编重定位。</translation>
+    </message>
+    <message>
+        <source>AArch64 branch target is unaligned or out of range</source>
+        <translation>AArch64 分支目标未对齐或超出范围。</translation>
+    </message>
+    <message>
+        <source>ARM branch target is unaligned, out of range or changes instruction mode</source>
+        <translation>ARM 分支目标未对齐、超出范围或会改变指令模式。</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is not halfword aligned</source>
+        <translation>Thumb 分支目标未按半字对齐。</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is out of range</source>
+        <translation>Thumb 分支目标超出范围。</translation>
+    </message>
+    <message>
+        <source>Thumb-2 branch target is out of range</source>
+        <translation>Thumb-2 分支目标超出范围。</translation>
+    </message>
+    <message>
+        <source>Thumb interworking branch requires a target mode proof</source>
+        <translation>Thumb 跨模式分支需要验证目标指令模式。</translation>
+    </message>
+    <message>
+        <source>unsupported Thumb branch relocation</source>
+        <translation>不支持这种 Thumb 分支重定位。</translation>
+    </message>
+    <message>
+        <source>unsupported ARM branch relocation</source>
+        <translation>不支持这种 ARM 分支重定位。</translation>
+    </message>
+    <message>
+        <source>this architecture's branch relocation is not supported</source>
+        <translation>不支持此架构的分支重定位。</translation>
+    </message>
+    <message>
+        <source>assembler did not retain the requested branch target</source>
+        <translation>汇编器未保留指定的分支目标。</translation>
+    </message>
+    <message>
+        <source>assembly must decode as exactly one instruction</source>
+        <translation>汇编结果必须恰好解码为一条指令。</translation>
+    </message>
+    <message>
+        <source>decoded branch target differs from the requested address</source>
+        <translation>解码得到的分支目标与指定地址不符。</translation>
+    </message>
+    <message>
+        <source>unsupported Mach-O patch export byte order</source>
+        <translation>导出 Mach-O 补丁时不支持这种字节序。</translation>
+    </message>
+    <message>
+        <source>duplicate Mach-O code signatures</source>
+        <translation>Mach-O 代码签名重复。</translation>
+    </message>
+    <message>
+        <source>input is signed; explicitly enable allow_unsigned to export</source>
+        <translation>输入文件已签名。要导出未签名的副本，必须明确启用 allow_unsigned。</translation>
+    </message>
+    <message>
+        <source>patch originals do not match the export input</source>
+        <translation>补丁记录的原始字节与导出所用的输入文件不符。</translation>
+    </message>
+    <message>
+        <source>patch overlaps export-owned checksum or signature metadata</source>
+        <translation>补丁与导出时处理的校验和或签名元数据重叠。</translation>
+    </message>
+    <message>
+        <source>invalid Mach-O signature command extent</source>
+        <translation>Mach-O 签名命令的范围无效。</translation>
+    </message>
+    <message>
+        <source>cannot compute PE checksum</source>
+        <translation>无法计算 PE 校验和。</translation>
+    </message>
+    <message>
+        <source>hex bytes need pairs of digits within the byte limit</source>
+        <translation>每个字节须用两位十六进制数表示，且总字节数不能超过上限。</translation>
+    </message>
+    <message>
+        <source>invalid hexadecimal byte</source>
+        <translation>十六进制字节无效。</translation>
+    </message>
+    <message>
+        <source>patch row must be an object</source>
+        <translation>补丁记录必须是一个对象。</translation>
+    </message>
+    <message>
+        <source>invalid patch row fields</source>
+        <translation>补丁记录的字段无效。</translation>
+    </message>
+    <message>
+        <source>patch row key differs from file offset</source>
+        <translation>补丁记录的键与文件偏移量不符。</translation>
+    </message>
+    <message>
+        <source>patch row size does not match its bytes</source>
+        <translation>补丁记录的大小与实际字节数不符。</translation>
+    </message>
+    <message>
+        <source>patches.json must be a bounded array</source>
+        <translation>patches.json 必须是一个不超过大小限制的数组。</translation>
+    </message>
+    <message>
+        <source>patches.json exceeds its size limit</source>
+        <translation>patches.json 超出大小限制。</translation>
+    </message>
+    <message>
+        <source>a dyld shared cache image spans several files; its bytes cannot be patched in place</source>
+        <translation>dyld 共享缓存映像跨越多个文件，无法原地修改字节。</translation>
+    </message>
+    <message>
+        <source>cannot read the input file %1</source>
+        <translation>无法读取输入文件：%1</translation>
+    </message>
+    <message>
+        <source>input exceeds the interactive patch snapshot limit</source>
+        <translation>输入文件超出交互式补丁快照的大小上限。</translation>
+    </message>
+    <message>
+        <source>input changed while taking its patch snapshot</source>
+        <translation>创建补丁快照时，输入文件发生了变化。</translation>
+    </message>
+    <message>
+        <source>input changed since it was loaded</source>
+        <translation>输入文件自加载后已更改。</translation>
+    </message>
+    <message>
+        <source>an image of a Mach-O file set is not patched: its collection keeps its segments and fixups</source>
+        <translation>无法单独修补 Mach-O 文件集中的映像，其段和修正项由文件集管理。</translation>
+    </message>
+    <message>
+        <source>the static library lost the member its loader read</source>
+        <translation>静态库中已找不到加载时读取的成员。</translation>
+    </message>
+    <message>
+        <source>input no longer has the loaded binary format</source>
+        <translation>输入文件的二进制格式与加载时不符。</translation>
+    </message>
+    <message>
+        <source>the universal input holds no slice its loader reads</source>
+        <translation>通用二进制文件中没有加载器可读取的架构切片。</translation>
+    </message>
+    <message>
+        <source>the universal input lost the slice its loader read</source>
+        <translation>通用二进制文件中已找不到加载时读取的架构切片。</translation>
+    </message>
+    <message>
+        <source>the input file holds %1 bytes; it has no bytes %2..+%3</source>
+        <translation>输入文件共 %1 字节，不包含 %2..+%3 范围内的字节。</translation>
+    </message>
+    <message>
+        <source>a code pointer relocation</source>
+        <translation>代码指针重定位项</translation>
+    </message>
+    <message>
+        <source>a data pointer relocation</source>
+        <translation>数据指针重定位项</translation>
+    </message>
+    <message>
+        <source>a relative code relocation</source>
+        <translation>代码相对重定位项</translation>
+    </message>
+    <message>
+        <source>a relative data relocation</source>
+        <translation>数据相对重定位项</translation>
+    </message>
+    <message>
+        <source>an authenticated pointer fixup</source>
+        <translation>认证指针修正项</translation>
+    </message>
+    <message>
+        <source>the import slot of %1</source>
+        <translation>%1 的导入槽</translation>
+    </message>
+    <message>
+        <source>the bind slot of %1</source>
+        <translation>%1 的绑定槽</translation>
+    </message>
+    <message>
+        <source>a base relocation</source>
+        <translation>基址重定位项</translation>
+    </message>
+    <message>
+        <source>a relocation</source>
+        <translation>重定位项</translation>
+    </message>
+    <message>
+        <source>a relocation against %1</source>
+        <translation>指向 %1 的重定位项</translation>
+    </message>
+    <message>
+        <source>a patch changes at least one byte</source>
+        <translation>补丁至少要修改一个字节。</translation>
+    </message>
+    <message>
+        <source>a patch changes at most %1 bytes at once</source>
+        <translation>单次补丁最多可修改 %1 字节。</translation>
+    </message>
+    <message>
+        <source>the patch passes the end of the address space</source>
+        <translation>补丁超出地址空间末尾。</translation>
+    </message>
+    <message>
+        <source>%1 is in no segment of the image</source>
+        <translation>地址 %1 不属于映像中的任何段。</translation>
+    </message>
+    <message>
+        <source>%1..+%2 has no file bytes: %3 holds %4 bytes of the file from %5, and memory the loader zero-fills has no input byte to patch</source>
+        <translation>%1..+%2 没有对应的文件字节。%3 从 %5 起只包含 %4 个文件字节，加载器补零的内存没有可修改的输入字节。</translation>
+    </message>
+    <message>
+        <source>its segment</source>
+        <translation>所在段</translation>
+    </message>
+    <message>
+        <source>%1 at %2 reaches into the patch; the loader writes that field when it loads the image, over any patch</source>
+        <translation>%2 处的%1与补丁重叠。加载映像时，加载器会写入该字段并覆盖补丁。</translation>
+    </message>
+    <message>
+        <source>the patch's file offset overflows</source>
+        <translation>补丁的文件偏移量溢出。</translation>
+    </message>
+    <message>
+        <source>patch overlaps binary load headers</source>
+        <translation>补丁与二进制文件的加载头重叠。</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF load headers</source>
+        <translation>补丁与 ELF 加载头重叠。</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF interpreter or dynamic loader metadata</source>
+        <translation>补丁与 ELF 解释器或动态加载器的元数据重叠。</translation>
+    </message>
+    <message>
+        <source>patch bytes have ambiguous segment mappings</source>
+        <translation>补丁字节对应的段映射不唯一。</translation>
+    </message>
+    <message>
+        <source>the image's byte at %1 (%2) is not the input file's (%3 at file offset %4): the loader rewrote it, as relocations do, so no input byte remains to restore</source>
+        <translation>映像中 %1 处的字节（%2）与输入文件中的字节（偏移量 %4 处为 %3）不符。加载器在重定位等操作中改写了该字节，已没有可还原的输入字节。</translation>
+    </message>
+    <message>
+        <source>patch request exceeds the per-apply byte limit</source>
+        <translation>补丁请求超出单次应用的字节数上限。</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 patched bytes</source>
+        <translation>每个项目最多可修改 %1 字节。</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 separate patches</source>
+        <translation>每个项目最多可包含 %1 个独立补丁。</translation>
+    </message>
+    <message>
+        <source>nothing is patched at %1</source>
+        <translation>地址 %1 处没有补丁。</translation>
+    </message>
+    <message>
+        <source>the range passes the end of the address space</source>
+        <translation>所选范围超出地址空间末尾。</translation>
+    </message>
+    <message>
+        <source>nothing is patched in %1..+%2</source>
+        <translation>范围 %1..+%2 内没有补丁。</translation>
+    </message>
+    <message>
+        <source>reverting this range exceeds the patch row limit</source>
+        <translation>还原此范围会使补丁记录数超出上限。</translation>
+    </message>
+    <message>
+        <source>%1 (row at %2)</source>
+        <translation>%1（记录地址：%2）</translation>
+    </message>
+    <message>
+        <source>a patch row needs original and current bytes of equal, non-zero length</source>
+        <translation>补丁记录中的原始字节和当前字节长度必须相同且不为零。</translation>
+    </message>
+    <message>
+        <source>the row's address maps to file offset %1, not %2: the patches describe another build or slice of the input</source>
+        <translation>记录地址对应的文件偏移量是 %1，而不是 %2。补丁来自输入文件的另一个构建版本或架构切片。</translation>
+    </message>
+    <message>
+        <source>the input file's bytes are not the row's original bytes: the input changed since the patch was made</source>
+        <translation>输入文件的字节与记录中的原始字节不符，文件在创建补丁后已更改。</translation>
+    </message>
+    <message>
+        <source>patch rows overlap</source>
+        <translation>补丁记录的范围重叠。</translation>
+    </message>
+    <message>
+        <source>normalized patches exceed the patch row limit</source>
+        <translation>规范化后的补丁记录数超出上限。</translation>
+    </message>
+    <message>
+        <source>patch text exceeds its size limit</source>
+        <translation>补丁文本超出大小限制。</translation>
+    </message>
+    <message>
+        <source>assembly symbols must be a bounded object of signed integers</source>
+        <translation>汇编符号必须是大小受限的对象，且各值均为有符号整数。</translation>
+    </message>
+    <message>
+        <source>assembly symbol value must be a signed integer</source>
+        <translation>汇编符号的值必须是有符号整数。</translation>
+    </message>
+    <message>
+        <source>byte patches require a loaded file-backed session</source>
+        <translation>字节补丁需要已加载且关联实际文件的会话。</translation>
+    </message>
+    <message>
+        <source>truncated byte patch options</source>
+        <translation>字节补丁选项不完整。</translation>
+    </message>
+    <message>
+        <source>invalid patch kind, dialect or flags</source>
+        <translation>补丁类型、汇编语法或标志无效。</translation>
+    </message>
+    <message>
+        <source>patch preview is stale; preview the current bytes again</source>
+        <translation>补丁预览已过期，请重新预览当前字节。</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot requires a loaded session</source>
+        <translation>创建字节补丁快照需要已加载的会话。</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot failed: %1</source>
+        <translation>无法创建字节补丁快照：%1</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot requires a loaded session</source>
+        <translation>创建字节补丁范围快照需要已加载的会话。</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot failed: %1</source>
+        <translation>无法创建字节补丁范围快照：%1</translation>
+    </message>
+    <message>
+        <source>address has no mapped bytes</source>
+        <translation>此地址没有映射到任何字节。</translation>
+    </message>
+    <message>
+        <source>project writer unavailable: %1</source>
+        <translation>项目写入器不可用：%1</translation>
+    </message>
+    <message>
+        <source>patches.json changed outside this session; reload it before saving</source>
+        <translation>patches.json 已在本会话之外更改，请先重新加载再保存。</translation>
+    </message>
+    <message>
+        <source>cannot read patches.json within its size limit</source>
+        <translation>无法在大小限制内读取 patches.json。</translation>
+    </message>
+    <message>
+        <source>invalid patch export options</source>
+        <translation>补丁导出选项无效。</translation>
+    </message>
+    <message>
+        <source>invalid assembly options</source>
+        <translation>汇编选项无效。</translation>
+    </message>
+    <message>
+        <source>assembly mode does not match image evidence</source>
+        <translation>汇编模式与映像中的信息不符。</translation>
+    </message>
+    <message>
+        <source>assembled instruction does not decode in the image mode</source>
+        <translation>汇编结果无法按映像的指令模式解码。</translation>
+    </message>
+    <message>
+        <source>byte patch proof requires the exact C or LLVM-to-C representation</source>
+        <translation>验证字节补丁需要完全匹配的 C 或 LLVM 转 C 表示。</translation>
+    </message>
+    <message>
+        <source>source emission has no exact mapping</source>
+        <translation>生成的源码没有精确的映射。</translation>
+    </message>
+    <message>
+        <source>source line is outside the emitted function</source>
+        <translation>源码行不在生成的函数内。</translation>
+    </message>
+    <message>
+        <source>invalid source literal index</source>
+        <translation>源码字面量索引无效。</translation>
+    </message>
+    <message>
+        <source>source line has multiple literals; an operand edit is ambiguous</source>
+        <translation>这行源码包含多个字面量，无法确定要修改的操作数。</translation>
+    </message>
+    <message>
+        <source>source literal has no exact integer value</source>
+        <translation>源码字面量没有精确的整数值。</translation>
+    </message>
+    <message>
+        <source>source proof has no canonical LowIR</source>
+        <translation>缺少用于验证源码的规范 LowIR。</translation>
+    </message>
+    <message>
+        <source>source occurrence is not a canonical instruction</source>
+        <translation>该源码位置不对应规范指令。</translation>
+    </message>
+    <message>
+        <source>source literal is not a direct scalar assignment or return</source>
+        <translation>该字面量并非直接用于标量赋值或返回。</translation>
+    </message>
+    <message>
+        <source>source target needs exactly one proven instruction; mapping is missing or ambiguous</source>
+        <translation>目标源码必须能对应到一条经验证的指令，当前映射缺失或不唯一。</translation>
+    </message>
+    <message>
+        <source>source target does not decode in the image mode</source>
+        <translation>无法按映像的指令模式解码源码对应的目标。</translation>
+    </message>
+    <message>
+        <source>source constant proof currently requires a direct MOV immediate</source>
+        <translation>目前只能验证直接作为 MOV 立即数的源码常量。</translation>
+    </message>
+    <message>
+        <source>source literal is not the unique matching immediate operand</source>
+        <translation>无法为源码字面量找到唯一匹配的立即数操作数。</translation>
+    </message>
+    <message>
+        <source>source statement lacks complete instruction-effect provenance for this edit</source>
+        <translation>这条源码语句缺少本次修改所需的完整指令效果来源信息。</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before rewriting a function</source>
+        <translation>请先导出并打开应用了字节补丁的二进制文件，再重写函数。</translation>
+    </message>
+    <message>
+        <source>binary patching is not supported for virtual-machine inputs</source>
+        <translation>不支持修补虚拟机输入的二进制文件。</translation>
+    </message>
+    <message>
+        <source>IR text is null</source>
+        <translation>IR 文本指针为空。</translation>
+    </message>
+    <message>
+        <source>inplace rewrite not supported for this format</source>
+        <translation>此格式不支持原地重写。</translation>
+    </message>
+    <message>
+        <source>section patch not supported for this format</source>
+        <translation>此格式不支持节补丁。</translation>
+    </message>
+    <message>
+        <source>patch failed</source>
+        <translation>补丁操作失败。</translation>
+    </message>
+    <message>
+        <source>no LLVM module produced</source>
+        <translation>未生成 LLVM 模块。</translation>
+    </message>
+    <message>
+        <source>unsupported binary format for patching</source>
+        <translation>不支持对此二进制格式应用补丁。</translation>
+    </message>
+    <message>
+        <source>unsupported format for inplace rewrite</source>
+        <translation>此格式不支持原地重写。</translation>
+    </message>
+    <message>
+        <source>Engine does not support source replacement</source>
+        <translation>此引擎不支持源码替换。</translation>
+    </message>
+    <message>
+        <source>Export and open the byte-patched binary before rewriting a function</source>
+        <translation>请先导出并打开应用了字节补丁的二进制文件，再重写函数。</translation>
+    </message>
+    <message>
+        <source>Unknown compiler</source>
+        <translation>未知的编译器。</translation>
+    </message>
+    <message>
+        <source>Invalid source bindings</source>
+        <translation>源码绑定无效。</translation>
+    </message>
+    <message>
+        <source>Unknown source binding kind</source>
+        <translation>未知的源码绑定类型。</translation>
+    </message>
+    <message>
+        <source>Engine has no source patch proof</source>
+        <translation>此引擎无法验证源码补丁。</translation>
+    </message>
+    <message>
+        <source>This engine does not support byte patches</source>
+        <translation>此引擎不支持字节补丁。</translation>
+    </message>
+    <message>
+        <source>Source text changed; reopen the patch menu</source>
+        <translation>源码已更改，请重新打开补丁菜单。</translation>
+    </message>
+    <message>
+        <source>Requested edit is not proven by the source target</source>
+        <translation>无法根据目标源码验证这项修改。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before patching</source>
+        <translation>应用补丁前，请保存或重新加载暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Assembly symbols must be an object</source>
+        <translation>汇编符号必须是一个对象。</translation>
+    </message>
+    <message>
+        <source>Assembly symbols exceed the text budget</source>
+        <translation>汇编符号文本超出长度限制。</translation>
+    </message>
+    <message>
+        <source>Unknown assembler dialect</source>
+        <translation>未知的汇编语法。</translation>
+    </message>
+    <message>
+        <source>Engine has no source preview</source>
+        <translation>此引擎不支持源码预览。</translation>
+    </message>
+    <message>
+        <source>Invalid patch selection</source>
+        <translation>选择的补丁范围无效。</translation>
+    </message>
+    <message>
+        <source>Patch history exceeds the worker transport budget; use the SDK for larger overlays</source>
+        <translation>补丁历史超出工作进程的传输上限。较大的覆盖层请使用 SDK。</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before source replacement</source>
+        <translation>请先导出并打开应用了字节补丁的二进制文件，再替换源码。</translation>
+    </message>
+    <message>
+        <source>source input must contain between 1 byte and %1 MiB</source>
+        <translation>源码输入大小必须在 1 字节到 %1 MiB 之间。</translation>
+    </message>
+    <message>
+        <source>source patch options require the complete v1 structure</source>
+        <translation>源码补丁选项需要完整的 v1 结构。</translation>
+    </message>
+    <message>
+        <source>unknown source patch option value</source>
+        <translation>未知的源码补丁选项值。</translation>
+    </message>
+    <message>
+        <source>source replacement currently requires section installation</source>
+        <translation>目前替换源码需要安装到节中。</translation>
+    </message>
+    <message>
+        <source>invalid or excessive source patch options</source>
+        <translation>源码补丁选项无效或过多。</translation>
+    </message>
+    <message>
+        <source>compiler argument is null</source>
+        <translation>编译器参数为空指针。</translation>
+    </message>
+    <message>
+        <source>invalid original reference binding</source>
+        <translation>原始引用绑定无效。</translation>
+    </message>
+    <message>
+        <source>invalid new dependency request</source>
+        <translation>新依赖项请求无效。</translation>
+    </message>
+    <message>
+        <source>hosted dyncode does not admit additional loader dependencies</source>
+        <translation>托管 DynCode 不允许增加加载器依赖项。</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires source and a verified producer sidecar</source>
+        <translation>托管 DynCode 需要源码和经过验证的生成器配套文件。</translation>
+    </message>
+    <message>
+        <source>text source/LLVM IR contains an embedded NUL byte</source>
+        <translation>源码文本或 LLVM IR 中嵌有 NUL 字节。</translation>
+    </message>
+    <message>
+        <source>input kind and artifact profile disagree</source>
+        <translation>输入类型与产物配置不符。</translation>
+    </message>
+    <message>
+        <source>a dependency conflicts with an original binding</source>
+        <translation>依赖项与原始绑定冲突。</translation>
+    </message>
+    <message>
+        <source>session LLVM IR transforms do not apply to native objects</source>
+        <translation>会话的 LLVM IR 变换不适用于原生目标文件。</translation>
+    </message>
+    <message>
+        <source>cannot emit native object for layout planning</source>
+        <translation>无法生成用于规划布局的原生目标文件。</translation>
+    </message>
+    <message>
+        <source>source patch failed: %1</source>
+        <translation>源码补丁失败：%1</translation>
+    </message>
+    <message>
+        <source>source patch failed with an unknown exception</source>
+        <translation>源码补丁失败，发生未知异常。</translation>
+    </message>
+    <message>
+        <source>source compiler: %1</source>
+        <translation>源码编译器：%1</translation>
+    </message>
+    <message>
+        <source>cannot reset diagnostic file: %1</source>
+        <translation>无法重置诊断文件：%1</translation>
+    </message>
+    <message>
+        <source>cannot finish resetting diagnostic file</source>
+        <translation>无法完成诊断文件的重置。</translation>
+    </message>
+    <message>
+        <source>process failed (%1): %2</source>
+        <translation>进程执行失败（%1）：%2</translation>
+    </message>
+    <message>
+        <source>response files are not supported in compiler arguments</source>
+        <translation>编译器参数不支持响应文件。</translation>
+    </message>
+    <message>
+        <source>missing value after %1</source>
+        <translation>%1 后缺少参数值。</translation>
+    </message>
+    <message>
+        <source>machine entry padding requires the native object profile</source>
+        <translation>机器码入口填充需要原生目标文件配置。</translation>
+    </message>
+    <message>
+        <source>invalid machine entry padding</source>
+        <translation>机器码入口填充无效。</translation>
+    </message>
+    <message>
+        <source>unsupported source option: %1</source>
+        <translation>不支持的源码选项：%1</translation>
+    </message>
+    <message>
+        <source>NeverC accepts C source only; select Clang or GCC for C++ source</source>
+        <translation>NeverC 仅接受 C 源码。若使用 C++，请选择 Clang 或 GCC。</translation>
+    </message>
+    <message>
+        <source>GCC requires the native object artifact profile</source>
+        <translation>GCC 需要使用原生目标文件产物配置。</translation>
+    </message>
+    <message>
+        <source>NeverC code generation requires x64 or ARM64</source>
+        <translation>NeverC 仅支持为 x64 或 ARM64 生成代码。</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires NeverC, a native object, one explicit entry and no original bindings</source>
+        <translation>托管 DynCode 要求使用 NeverC 和原生目标文件，明确指定一个入口，且不含原始绑定。</translation>
+    </message>
+    <message>
+        <source>selected executable not found: %1</source>
+        <translation>找不到所选的可执行文件：%1</translation>
+    </message>
+    <message>
+        <source>cannot create temporary directory: %1</source>
+        <translation>无法创建临时目录：%1</translation>
+    </message>
+    <message>
+        <source>executable identity does not match selected compiler</source>
+        <translation>可执行文件与所选编译器不符。</translation>
+    </message>
+    <message>
+        <source>cannot write source: %1</source>
+        <translation>无法写入源码：%1</translation>
+    </message>
+    <message>
+        <source>cannot finish writing source</source>
+        <translation>无法完成源码写入。</translation>
+    </message>
+    <message>
+        <source>selected GCC must match the loaded ELF architecture and ABI; use a matching cross driver</source>
+        <translation>所选 GCC 必须与已加载 ELF 的架构和 ABI 匹配，请使用对应的交叉编译驱动程序。</translation>
+    </message>
+    <message>
+        <source>compiler did not produce the requested artifact</source>
+        <translation>编译器未生成请求的产物。</translation>
+    </message>
+    <message>
+        <source>NeverC did not produce hosted DynCode payload/audit</source>
+        <translation>NeverC 未生成托管 DynCode 的载荷或审计记录。</translation>
+    </message>
+</context>
+<context>
     <name>ProjectDatabase</name>
     <message>
         <source>Cannot copy %1 to %2</source>
@@ -2038,6 +3028,2021 @@
     <message>
         <source>Unsupported encoding</source>
         <translation>不支持的编码</translation>
+    </message>
+</context>
+<context>
+    <name>QueryDiagnostic</name>
+    <message>
+        <source>A binary path and identity are required</source>
+        <translation>请指定二进制文件的路径和标识。</translation>
+    </message>
+    <message>
+        <source>A binary tool session is already open</source>
+        <translation>已打开一个二进制工具会话。</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the 2 MiB page budget</source>
+        <translation>有一行代码超过页面的 2 MiB 上限。</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the page byte budget</source>
+        <translation>代码行超过单页字节上限。</translation>
+    </message>
+    <message>
+        <source>A comparison input changed while it was read</source>
+        <translation>读取时对比输入已更改。</translation>
+    </message>
+    <message>
+        <source>A comparison input changed; reload the comparison</source>
+        <translation>对比输入已更改，请重新加载对比。</translation>
+    </message>
+    <message>
+        <source>A comparison input or output path is required</source>
+        <translation>请指定对比的输入或输出路径。</translation>
+    </message>
+    <message>
+        <source>A function edit states one attribute or more</source>
+        <translation>编辑函数时至少要指定一个属性。</translation>
+    </message>
+    <message>
+        <source>A kept view reads a name since changed</source>
+        <translation>保留的视图引用了已更改的名称。</translation>
+    </message>
+    <message>
+        <source>A lineage file path is required</source>
+        <translation>请指定版本图文件路径。</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; load it again</source>
+        <translation>已加载的调试文件发生了更改，请重新加载。</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; restore analysis again</source>
+        <translation>已加载的调试文件发生了更改，请重新恢复分析。</translation>
+    </message>
+    <message>
+        <source>A local name must be an identifier</source>
+        <translation>局部名称必须是标识符。</translation>
+    </message>
+    <message>
+        <source>A manifest must contain 1 to 32 contributions</source>
+        <translation>清单必须包含 1 到 32 个查询项。</translation>
+    </message>
+    <message>
+        <source>A name is not empty and has no spaces or control characters</source>
+        <translation>名称不能为空，也不能包含空格或控制字符。</translation>
+    </message>
+    <message>
+        <source>A nonempty request_id string is required</source>
+        <translation>request_id 必须是非空字符串。</translation>
+    </message>
+    <message>
+        <source>A pending user-edit transaction requires a writable worker to recover</source>
+        <translation>恢复待处理的用户编辑事务需要有写入权限的工作进程。</translation>
+    </message>
+    <message>
+        <source>A query requires an owner on its thread.</source>
+        <translation>查询的所有者必须与查询位于同一线程。</translation>
+    </message>
+    <message>
+        <source>A read that follows is a decompile naming its page, or the lines a listing shows</source>
+        <translation>后续读取只能请求指定页面的反编译结果或列表中显示的行。</translation>
+    </message>
+    <message>
+        <source>A read that follows names its page with if_none_match</source>
+        <translation>后续读取必须用 if_none_match 指定页面。</translation>
+    </message>
+    <message>
+        <source>A region has an invalid end</source>
+        <translation>区域结束位置无效。</translation>
+    </message>
+    <message>
+        <source>A response envelope must be an object</source>
+        <translation>响应封装必须是对象。</translation>
+    </message>
+    <message>
+        <source>A search pattern and limit are required</source>
+        <translation>必须指定搜索模式和数量上限。</translation>
+    </message>
+    <message>
+        <source>A segment has an invalid size</source>
+        <translation>段大小无效。</translation>
+    </message>
+    <message>
+        <source>A signature path and file/auto mode are required</source>
+        <translation>请指定签名路径和模式（file 或 auto）。</translation>
+    </message>
+    <message>
+        <source>A source type needs its input image identity</source>
+        <translation>源码类型需要对应的输入映像标识。</translation>
+    </message>
+    <message>
+        <source>A user state file exceeds 16 MiB</source>
+        <translation>用户状态文件超过 16 MiB。</translation>
+    </message>
+    <message>
+        <source>A valid artifact path and profile are required</source>
+        <translation>请指定有效的产物路径和配置方案。</translation>
+    </message>
+    <message>
+        <source>A value is 1, 2, 4 or 8 bytes</source>
+        <translation>值的大小必须为 1、2、4 或 8 字节。</translation>
+    </message>
+    <message>
+        <source>ARM function modes require a native image loader</source>
+        <translation>ARM 函数模式需要原生映像加载器。</translation>
+    </message>
+    <message>
+        <source>Address is outside the mapped image</source>
+        <translation>地址不在已映射的映像范围内。</translation>
+    </message>
+    <message>
+        <source>Address is outside the unsigned 64-bit range or contains invalid digits</source>
+        <translation>地址超出 64 位无符号整数范围，或包含无效数字。</translation>
+    </message>
+    <message>
+        <source>Address must be a 0x-prefixed 64-bit hexadecimal string</source>
+        <translation>地址必须是以 0x 开头的 64 位十六进制字符串。</translation>
+    </message>
+    <message>
+        <source>Address selection requires a positive limit and no cursor</source>
+        <translation>按地址选择时，limit 必须为正数，且不能指定游标。</translation>
+    </message>
+    <message>
+        <source>Alignment must be a power of two</source>
+        <translation>对齐值必须为 2 的幂。</translation>
+    </message>
+    <message>
+        <source>An interrupted edit must be recovered before another save</source>
+        <translation>再次保存前，必须先恢复中断的编辑。</translation>
+    </message>
+    <message>
+        <source>An operation string is required</source>
+        <translation>必须以字符串指定 operation。</translation>
+    </message>
+    <message>
+        <source>Analysis bytes must be hexadecimal pairs</source>
+        <translation>分析数据的每个字节必须用两位十六进制数表示。</translation>
+    </message>
+    <message>
+        <source>Analysis changed; restore a fresh replica</source>
+        <translation>分析已更改，请恢复一份新副本。</translation>
+    </message>
+    <message>
+        <source>Analysis restore needs a fresh worker and a snapshot</source>
+        <translation>恢复分析需要新的工作进程和快照。</translation>
+    </message>
+    <message>
+        <source>Analysis section file changed or could not be read</source>
+        <translation>分析区段文件已更改或无法读取。</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar changed while reading</source>
+        <translation>分析区段的附属文件在读取时发生了更改。</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar exceeds its byte limit</source>
+        <translation>分析区段的附属文件超过字节数限制。</translation>
+    </message>
+    <message>
+        <source>Analysis worker is not available.</source>
+        <translation>分析工作进程不可用。</translation>
+    </message>
+    <message>
+        <source>Annotation history value is invalid</source>
+        <translation>注释历史记录值无效。</translation>
+    </message>
+    <message>
+        <source>Annotation text is missing</source>
+        <translation>缺少注释文本。</translation>
+    </message>
+    <message>
+        <source>Append requires an existing graph and no reopen path</source>
+        <translation>追加时必须使用现有版本图，不能指定重新打开路径。</translation>
+    </message>
+    <message>
+        <source>Array extent exceeds 64 MiB</source>
+        <translation>数组大小超过 64 MiB。</translation>
+    </message>
+    <message>
+        <source>At most 32 call-site declarations are supported per function</source>
+        <translation>每个函数最多支持 32 条调用点声明。</translation>
+    </message>
+    <message>
+        <source>Block is absent from comparison graph</source>
+        <translation>对比图中没有此块。</translation>
+    </message>
+    <message>
+        <source>Built-in contributions cannot be removed</source>
+        <translation>无法移除内置查询项。</translation>
+    </message>
+    <message>
+        <source>Byte range overflows the address space</source>
+        <translation>字节范围超出地址空间。</translation>
+    </message>
+    <message>
+        <source>Call-site declarations require Pseudocode or LLVM C</source>
+        <translation>调用点声明需要伪代码或 LLVM C 视图。</translation>
+    </message>
+    <message>
+        <source>Cannot allocate version graph handle</source>
+        <translation>无法分配版本图句柄。</translation>
+    </message>
+    <message>
+        <source>Cannot atomically replace sidecar</source>
+        <translation>无法以原子方式替换附属文件。</translation>
+    </message>
+    <message>
+        <source>Cannot clean up recovered journal</source>
+        <translation>无法清理已恢复的日志。</translation>
+    </message>
+    <message>
+        <source>Cannot create NeverD session</source>
+        <translation>无法创建 NeverD 会话。</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison handle</source>
+        <translation>无法创建对比句柄。</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison session</source>
+        <translation>无法创建对比会话。</translation>
+    </message>
+    <message>
+        <source>Cannot create sidecar temporary file</source>
+        <translation>无法为附属文件创建临时文件。</translation>
+    </message>
+    <message>
+        <source>Cannot give the function's declaration back; restore a fresh replica</source>
+        <translation>无法还原函数声明，请恢复一份新的分析副本。</translation>
+    </message>
+    <message>
+        <source>Cannot open user state file</source>
+        <translation>无法打开用户状态文件。</translation>
+    </message>
+    <message>
+        <source>Cannot publish discovery state</source>
+        <translation>无法发布发现状态。</translation>
+    </message>
+    <message>
+        <source>Cannot read analysis section sidecar</source>
+        <translation>无法读取分析区段的附属文件。</translation>
+    </message>
+    <message>
+        <source>Cannot read bounded comparison file</source>
+        <translation>无法在限定范围内读取对比文件。</translation>
+    </message>
+    <message>
+        <source>Cannot read code edit sidecar</source>
+        <translation>无法读取代码编辑附属文件。</translation>
+    </message>
+    <message>
+        <source>Cannot read comparison file</source>
+        <translation>无法读取对比文件。</translation>
+    </message>
+    <message>
+        <source>Cannot read project cache identity</source>
+        <translation>无法读取项目缓存标识。</translation>
+    </message>
+    <message>
+        <source>Cannot read the local types sidecar</source>
+        <translation>无法读取本地类型附属文件。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's formats again</source>
+        <translation>无法重新读取项目的格式。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's functions again</source>
+        <translation>无法重新读取项目的函数。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's items again</source>
+        <translation>无法重新读取项目的数据项。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's names again</source>
+        <translation>无法重新读取项目的名称。</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's types again</source>
+        <translation>无法重新读取项目的类型。</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested original-file range</source>
+        <translation>无法读取原始文件中请求的范围。</translation>
+    </message>
+    <message>
+        <source>Cannot read the type libraries file</source>
+        <translation>无法读取类型库文件。</translation>
+    </message>
+    <message>
+        <source>Cannot read user state file</source>
+        <translation>无法读取用户状态文件。</translation>
+    </message>
+    <message>
+        <source>Cannot restore the owner's analysis image additions</source>
+        <translation>无法恢复所有者添加到分析映像的内容。</translation>
+    </message>
+    <message>
+        <source>Choose a file or inline bytes, not both</source>
+        <translation>文件和内联字节只能选其一。</translation>
+    </message>
+    <message>
+        <source>Code belongs to its function; delete the function to define data in its bytes</source>
+        <translation>此代码属于函数。若要将这些字节定义为数据，须先删除该函数。</translation>
+    </message>
+    <message>
+        <source>Code definition exceeds 256 instructions</source>
+        <translation>代码定义超过 256 条指令。</translation>
+    </message>
+    <message>
+        <source>Code edit sidecar exceeds 16 MiB</source>
+        <translation>代码编辑附属文件超过 16 MiB。</translation>
+    </message>
+    <message>
+        <source>Code edits need a source representation</source>
+        <translation>代码编辑需要源码表示。</translation>
+    </message>
+    <message>
+        <source>Code-edit entries exceed their budget</source>
+        <translation>代码编辑条目超出限制。</translation>
+    </message>
+    <message>
+        <source>Comparison file changed while reading</source>
+        <translation>读取时对比文件已更改。</translation>
+    </message>
+    <message>
+        <source>Comparison mapping changed; refresh before retrying</source>
+        <translation>对比映射已更改，请刷新后重试。</translation>
+    </message>
+    <message>
+        <source>Comparison payload must be an object</source>
+        <translation>对比请求的数据必须是对象。</translation>
+    </message>
+    <message>
+        <source>Comparison side must be primary or secondary</source>
+        <translation>对比侧必须是主文件或次文件。</translation>
+    </message>
+    <message>
+        <source>Comparison stopped before loading an input</source>
+        <translation>对比已停止，尚未加载输入文件。</translation>
+    </message>
+    <message>
+        <source>Computed string analysis was reset; scan again</source>
+        <translation>计算字符串分析已重置，请重新扫描。</translation>
+    </message>
+    <message>
+        <source>Computed strings require x64 or AArch64</source>
+        <translation>计算字符串仅支持 x64 和 AArch64。</translation>
+    </message>
+    <message>
+        <source>Contribution ID is not registered</source>
+        <translation>查询项 ID 尚未注册。</translation>
+    </message>
+    <message>
+        <source>Contribution IDs must be unique and prefixed by their namespace</source>
+        <translation>查询项 ID 必须唯一，并以其命名空间为前缀。</translation>
+    </message>
+    <message>
+        <source>Contribution execution accepts only id and address</source>
+        <translation>执行查询项时只接受 id 和 address。</translation>
+    </message>
+    <message>
+        <source>Contribution kind must be command, panel or table</source>
+        <translation>查询项类型必须是 command、panel 或 table。</translation>
+    </message>
+    <message>
+        <source>Contribution namespace is not registered</source>
+        <translation>查询项的命名空间尚未注册。</translation>
+    </message>
+    <message>
+        <source>Contribution registry is limited to 16 namespaces / 128 items</source>
+        <translation>查询项注册表最多可包含 16 个命名空间、128 个查询项。</translation>
+    </message>
+    <message>
+        <source>Contribution title is required</source>
+        <translation>缺少查询项标题。</translation>
+    </message>
+    <message>
+        <source>Contributions may only use whitelisted read-only query templates</source>
+        <translation>查询项只能使用许可列表中的只读查询模板。</translation>
+    </message>
+    <message>
+        <source>Could not read attached image metadata</source>
+        <translation>无法读取附加映像的元数据。</translation>
+    </message>
+    <message>
+        <source>Could not read the input's metadata</source>
+        <translation>无法读取输入文件的元数据。</translation>
+    </message>
+    <message>
+        <source>Could not reload the annotations, renames, function edits, data items or operand formats sidecar</source>
+        <translation>无法重新加载注释、重命名、函数编辑、数据项或操作数格式的附属文件。</translation>
+    </message>
+    <message>
+        <source>DWARF selection is {"mode":"none"} or a file</source>
+        <translation>DWARF 选项必须为 {"mode":"none"} 或文件。</translation>
+    </message>
+    <message>
+        <source>Data item size is invalid</source>
+        <translation>数据项大小无效。</translation>
+    </message>
+    <message>
+        <source>Data symbol page did not advance</source>
+        <translation>未能转到下一页数据符号。</translation>
+    </message>
+    <message>
+        <source>Directory not found or unreadable</source>
+        <translation>目录不存在或不可读。</translation>
+    </message>
+    <message>
+        <source>Downloaded PDBs require strict verification</source>
+        <translation>下载的 PDB 文件必须经过严格验证。</translation>
+    </message>
+    <message>
+        <source>Duplicate function in code edit table</source>
+        <translation>代码编辑表中存在重复的函数。</translation>
+    </message>
+    <message>
+        <source>Duplicate graph node identifier</source>
+        <translation>图节点标识符重复。</translation>
+    </message>
+    <message>
+        <source>Each actual variadic argument needs a bounded type</source>
+        <translation>每个可变实参都需要大小有界的类型。</translation>
+    </message>
+    <message>
+        <source>Each contribution requires a read-only query</source>
+        <translation>每个查询项都必须指定一个只读查询。</translation>
+    </message>
+    <message>
+        <source>Embedded NUL in analysis section sidecar</source>
+        <translation>分析区段的附属文件包含内嵌的 NUL 字符。</translation>
+    </message>
+    <message>
+        <source>Empty patch row</source>
+        <translation>补丁行为空。</translation>
+    </message>
+    <message>
+        <source>Encoded JSON exceeds the output budget</source>
+        <translation>编码后的 JSON 超出输出限制。</translation>
+    </message>
+    <message>
+        <source>Engine did not provide a valid source SHA-256</source>
+        <translation>引擎未提供有效的源文件 SHA-256 值。</translation>
+    </message>
+    <message>
+        <source>Engine graph is missing node or edge arrays</source>
+        <translation>引擎返回的图缺少节点数组或边数组。</translation>
+    </message>
+    <message>
+        <source>Engine kept no declaration</source>
+        <translation>引擎未保留任何声明。</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the 32 MiB adapter budget</source>
+        <translation>引擎结果超过适配器的 32 MiB 上限。</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the adapter budget</source>
+        <translation>引擎结果超出适配器限制。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed JSON</source>
+        <translation>引擎返回的 JSON 格式有误。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed function edits</source>
+        <translation>引擎返回的函数编辑内容格式有误。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed text cells</source>
+        <translation>引擎返回的文本单元格式有误。</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed type declarations</source>
+        <translation>引擎返回的类型声明格式错误。</translation>
+    </message>
+    <message>
+        <source>Frame size must be between 1 byte and 8 MiB</source>
+        <translation>帧大小必须在 1 字节到 8 MiB 之间。</translation>
+    </message>
+    <message>
+        <source>Function attribute is invalid</source>
+        <translation>函数属性无效。</translation>
+    </message>
+    <message>
+        <source>Function color is invalid</source>
+        <translation>函数颜色无效。</translation>
+    </message>
+    <message>
+        <source>Function declaration is empty</source>
+        <translation>函数声明为空。</translation>
+    </message>
+    <message>
+        <source>Function edit is empty</source>
+        <translation>函数编辑内容为空。</translation>
+    </message>
+    <message>
+        <source>Function edit state is invalid</source>
+        <translation>函数编辑状态无效。</translation>
+    </message>
+    <message>
+        <source>Function navigation requires address order</source>
+        <translation>请先按地址排序，再浏览函数。</translation>
+    </message>
+    <message>
+        <source>Give stdin or stdin_hex, not both</source>
+        <translation>请指定 stdin 或 stdin_hex，不能同时指定两者。</translation>
+    </message>
+    <message>
+        <source>Graph exceeds the preview budget of 500 nodes / 2000 edges; no partial graph was published</source>
+        <translation>图超出预览上限（500 个节点、2000 条边），未发布不完整的图。</translation>
+    </message>
+    <message>
+        <source>Graph identifiers must be strings or integers</source>
+        <translation>图的标识符必须是字符串或整数。</translation>
+    </message>
+    <message>
+        <source>Graph layout changed; request cfg_summary again</source>
+        <translation>图布局已更改，请重新请求 cfg_summary。</translation>
+    </message>
+    <message>
+        <source>Graph pagination requires its original layout.</source>
+        <translation>图形分页需要原始布局。</translation>
+    </message>
+    <message>
+        <source>Graph viewport no longer matches its summary.</source>
+        <translation>图形视口与摘要不再匹配。</translation>
+    </message>
+    <message>
+        <source>History changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>事务中断后，历史记录已更改，已拒绝自动恢复。</translation>
+    </message>
+    <message>
+        <source>History command count is invalid</source>
+        <translation>历史记录中的命令数无效。</translation>
+    </message>
+    <message>
+        <source>History command is incomplete</source>
+        <translation>历史记录命令不完整。</translation>
+    </message>
+    <message>
+        <source>History command rows are invalid</source>
+        <translation>历史记录命令的行无效。</translation>
+    </message>
+    <message>
+        <source>History document is incomplete</source>
+        <translation>历史记录文档不完整。</translation>
+    </message>
+    <message>
+        <source>History operation was saved but cannot be reloaded</source>
+        <translation>历史记录操作已保存，但无法重新加载。</translation>
+    </message>
+    <message>
+        <source>History persistence requires the writer lock</source>
+        <translation>保存历史记录需要写入锁。</translation>
+    </message>
+    <message>
+        <source>History reset requires the writer lock</source>
+        <translation>重置历史记录需要写入锁。</translation>
+    </message>
+    <message>
+        <source>History row address does not match its command</source>
+        <translation>历史记录行的地址与命令不符。</translation>
+    </message>
+    <message>
+        <source>History row value is invalid</source>
+        <translation>历史记录行的值无效。</translation>
+    </message>
+    <message>
+        <source>History was reset but user state could not be reloaded</source>
+        <translation>历史记录已重置，但无法重新加载用户状态。</translation>
+    </message>
+    <message>
+        <source>Input changed while loading; retry after the writer finishes</source>
+        <translation>输入在加载时发生了更改。请等写入完成后重试。</translation>
+    </message>
+    <message>
+        <source>Input changed while the Session was open; reopen it before editing</source>
+        <translation>会话期间输入已更改。请重新打开后再编辑。</translation>
+    </message>
+    <message>
+        <source>Input closed during a protocol frame</source>
+        <translation>协议帧尚未读完，输入已关闭。</translation>
+    </message>
+    <message>
+        <source>Input is not an accessible regular file</source>
+        <translation>输入不是可访问的常规文件。</translation>
+    </message>
+    <message>
+        <source>Interpreter recovery returned no report</source>
+        <translation>解释器恢复未返回报告。</translation>
+    </message>
+    <message>
+        <source>Invalid MAP inspection result</source>
+        <translation>MAP 检查结果无效。</translation>
+    </message>
+    <message>
+        <source>Invalid PDB inspection result</source>
+        <translation>PDB 检查结果无效。</translation>
+    </message>
+    <message>
+        <source>Invalid Python component ID</source>
+        <translation>Python 组件 ID 无效。</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument type</source>
+        <translation>可变参数的实参类型无效。</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument types</source>
+        <translation>可变参数的实参类型列表无效。</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic types</source>
+        <translation>可变参数的实际类型无效。</translation>
+    </message>
+    <message>
+        <source>Invalid analysis section byte count</source>
+        <translation>分析区段的字节数无效。</translation>
+    </message>
+    <message>
+        <source>Invalid bounded IR view page</source>
+        <translation>有界 IR 视图页面无效。</translation>
+    </message>
+    <message>
+        <source>Invalid bounded code-edit state</source>
+        <translation>受限的代码编辑状态无效。</translation>
+    </message>
+    <message>
+        <source>Invalid call-site declaration</source>
+        <translation>调用点声明无效。</translation>
+    </message>
+    <message>
+        <source>Invalid call-site identity</source>
+        <translation>调用点标识无效。</translation>
+    </message>
+    <message>
+        <source>Invalid code edit table</source>
+        <translation>代码编辑表无效。</translation>
+    </message>
+    <message>
+        <source>Invalid code-comment anchor</source>
+        <translation>代码注释锚点无效。</translation>
+    </message>
+    <message>
+        <source>Invalid comparison block evidence</source>
+        <translation>对比块证据无效。</translation>
+    </message>
+    <message>
+        <source>Invalid fast view answer</source>
+        <translation>快速视图响应无效。</translation>
+    </message>
+    <message>
+        <source>Invalid function catalog cache</source>
+        <translation>函数目录缓存无效。</translation>
+    </message>
+    <message>
+        <source>Invalid global object type</source>
+        <translation>全局对象类型无效。</translation>
+    </message>
+    <message>
+        <source>Invalid graph identifier</source>
+        <translation>图的标识符无效。</translation>
+    </message>
+    <message>
+        <source>Invalid instruction size</source>
+        <translation>指令大小无效。</translation>
+    </message>
+    <message>
+        <source>Invalid local artifact path</source>
+        <translation>本地产物路径无效。</translation>
+    </message>
+    <message>
+        <source>Invalid local model path</source>
+        <translation>本地模型路径无效。</translation>
+    </message>
+    <message>
+        <source>Invalid metadata cache document</source>
+        <translation>元数据缓存文档无效。</translation>
+    </message>
+    <message>
+        <source>Invalid new GGUF output path</source>
+        <translation>新的 GGUF 输出路径无效。</translation>
+    </message>
+    <message>
+        <source>Invalid number format</source>
+        <translation>数字格式无效。</translation>
+    </message>
+    <message>
+        <source>Invalid number formats</source>
+        <translation>数字格式列表无效。</translation>
+    </message>
+    <message>
+        <source>Invalid number-format anchor</source>
+        <translation>数字格式锚点无效。</translation>
+    </message>
+    <message>
+        <source>Invalid or over-budget call-site declaration table</source>
+        <translation>调用点声明表无效或超出限制。</translation>
+    </message>
+    <message>
+        <source>Invalid patch bytes</source>
+        <translation>补丁字节无效。</translation>
+    </message>
+    <message>
+        <source>Invalid query operation or revision policy.</source>
+        <translation>查询操作或修订版本策略无效。</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction cursor</source>
+        <translation>恢复的指令游标无效。</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction page</source>
+        <translation>恢复的指令页无效。</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type identity</source>
+        <translation>源码变量类型标识无效。</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type table</source>
+        <translation>源码变量类型表无效。</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type width</source>
+        <translation>源码变量类型宽度无效。</translation>
+    </message>
+    <message>
+        <source>Invalid source_options for this representation</source>
+        <translation>此表示形式的 source_options 无效。</translation>
+    </message>
+    <message>
+        <source>Invalid stack frame table</source>
+        <translation>栈帧表无效。</translation>
+    </message>
+    <message>
+        <source>Invalid table column</source>
+        <translation>表格列无效。</translation>
+    </message>
+    <message>
+        <source>Invalid variable association identity</source>
+        <translation>变量关联标识无效。</translation>
+    </message>
+    <message>
+        <source>Invalid variable association kind</source>
+        <translation>变量关联类别无效。</translation>
+    </message>
+    <message>
+        <source>Invalid variable association table</source>
+        <translation>变量关联表无效。</translation>
+    </message>
+    <message>
+        <source>Invalid xref direction</source>
+        <translation>交叉引用方向无效。</translation>
+    </message>
+    <message>
+        <source>JVM options must be an object</source>
+        <translation>JVM 选项必须是对象。</translation>
+    </message>
+    <message>
+        <source>Lineage file must contain a reports array</source>
+        <translation>版本图文件必须包含 reports 数组。</translation>
+    </message>
+    <message>
+        <source>Lineage inputs exceed the aggregate file allowance</source>
+        <translation>版本图输入文件的总大小超出限制。</translation>
+    </message>
+    <message>
+        <source>Lineage operation cancelled</source>
+        <translation>已取消版本图操作。</translation>
+    </message>
+    <message>
+        <source>Lineage payload must be an object</source>
+        <translation>版本图请求的数据必须是对象。</translation>
+    </message>
+    <message>
+        <source>Lineage query must be an object</source>
+        <translation>版本图查询必须是对象。</translation>
+    </message>
+    <message>
+        <source>Loaded PDB changed; load it again</source>
+        <translation>已加载的 PDB 文件发生了更改，请重新加载。</translation>
+    </message>
+    <message>
+        <source>Loaded signatures changed; reload them</source>
+        <translation>已加载的签名发生了更改，请重新加载。</translation>
+    </message>
+    <message>
+        <source>Local names must be distinct identifiers</source>
+        <translation>局部名称必须是互不相同的标识符。</translation>
+    </message>
+    <message>
+        <source>Local types sidecar exceeds 4 MiB</source>
+        <translation>本地类型附属文件超过 4 MiB。</translation>
+    </message>
+    <message>
+        <source>MAP mode is checked or unchecked</source>
+        <translation>MAP 模式必须为 checked 或 unchecked。</translation>
+    </message>
+    <message>
+        <source>MAP selection is {"mode":"none"} or a file</source>
+        <translation>MAP 选项必须为 {"mode":"none"} 或文件。</translation>
+    </message>
+    <message>
+        <source>Manifest changed while it was being read</source>
+        <translation>读取时清单已更改。</translation>
+    </message>
+    <message>
+        <source>Manifest component must be an object</source>
+        <translation>清单组件必须是对象。</translation>
+    </message>
+    <message>
+        <source>Manifest fields have invalid types or missing values</source>
+        <translation>清单字段类型无效或缺少值。</translation>
+    </message>
+    <message>
+        <source>Manifest must be an accessible JSON file no larger than 64 KiB</source>
+        <translation>清单必须是可访问的 JSON 文件，大小不能超过 64 KiB。</translation>
+    </message>
+    <message>
+        <source>Manifest path is required</source>
+        <translation>请指定清单文件路径。</translation>
+    </message>
+    <message>
+        <source>Manifest version is required</source>
+        <translation>缺少清单版本。</translation>
+    </message>
+    <message>
+        <source>Minimum function size exceeds maximum</source>
+        <translation>函数大小的下限不能超过上限。</translation>
+    </message>
+    <message>
+        <source>Missing recovered instruction page</source>
+        <translation>缺少恢复的指令页。</translation>
+    </message>
+    <message>
+        <source>Model options must be an object</source>
+        <translation>模型选项必须是对象。</translation>
+    </message>
+    <message>
+        <source>Model scan returned no report</source>
+        <translation>模型扫描未返回报告。</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity</source>
+        <translation>ND 打开的二进制文件标识不符。</translation>
+    </message>
+    <message>
+        <source>Name the types to remove in a list</source>
+        <translation>请用列表指定要移除的类型名称。</translation>
+    </message>
+    <message>
+        <source>Namespace must be a non-reserved lowercase identifier</source>
+        <translation>命名空间必须使用非保留的小写标识符。</translation>
+    </message>
+    <message>
+        <source>Native component export is unavailable</source>
+        <translation>原生组件导出不可用。</translation>
+    </message>
+    <message>
+        <source>Native export requires a component, hash and new file path</source>
+        <translation>原生导出需要组件、哈希值和新文件路径。</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol</source>
+        <translation>未找到与该符号匹配的函数或名称。</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol. An address starts with 0x.</source>
+        <translation>未找到与该符号匹配的函数或名称。地址应以 0x 开头。</translation>
+    </message>
+    <message>
+        <source>No listed function starts at this address</source>
+        <translation>已列出的函数中没有以此地址为起点的函数。</translation>
+    </message>
+    <message>
+        <source>No matching graph snapshot; request cfg_summary first</source>
+        <translation>没有匹配的图快照，请先请求 cfg_summary。</translation>
+    </message>
+    <message>
+        <source>No session has kept this graph</source>
+        <translation>所有会话均未保留此图。</translation>
+    </message>
+    <message>
+        <source>No session has kept this view</source>
+        <translation>所有会话均未保留此视图。</translation>
+    </message>
+    <message>
+        <source>No version graph is loaded</source>
+        <translation>尚未加载版本图。</translation>
+    </message>
+    <message>
+        <source>Node disassembly lines must be strings</source>
+        <translation>节点的每行反汇编内容都必须是字符串。</translation>
+    </message>
+    <message>
+        <source>Node disassembly must be an array</source>
+        <translation>节点的反汇编内容必须是数组。</translation>
+    </message>
+    <message>
+        <source>Object Inspector returned no report</source>
+        <translation>对象检查器未返回报告。</translation>
+    </message>
+    <message>
+        <source>Only a local name can be prepared</source>
+        <translation>只能准备局部名称。</translation>
+    </message>
+    <message>
+        <source>Only a restored analysis replica can update names</source>
+        <translation>只有已恢复的分析副本才能更新名称。</translation>
+    </message>
+    <message>
+        <source>Only contribution schema version 1 is supported</source>
+        <translation>仅支持版本 1 的查询项架构。</translation>
+    </message>
+    <message>
+        <source>Only tables may declare up to 16 columns</source>
+        <translation>只有表格可以声明列，且最多 16 列。</translation>
+    </message>
+    <message>
+        <source>Open a binary first</source>
+        <translation>请先打开二进制文件。</translation>
+    </message>
+    <message>
+        <source>Open a binary tool session first</source>
+        <translation>请先打开二进制工具会话。</translation>
+    </message>
+    <message>
+        <source>Operand format flag is invalid</source>
+        <translation>操作数格式标志无效。</translation>
+    </message>
+    <message>
+        <source>Operand formats are invalid</source>
+        <translation>操作数格式无效。</translation>
+    </message>
+    <message>
+        <source>Operand index is invalid</source>
+        <translation>操作数索引无效。</translation>
+    </message>
+    <message>
+        <source>Operand structure delta is invalid</source>
+        <translation>操作数结构偏移量无效。</translation>
+    </message>
+    <message>
+        <source>Original call analysis is unavailable</source>
+        <translation>原始调用分析不可用。</translation>
+    </message>
+    <message>
+        <source>Overlapping source name spans</source>
+        <translation>源码中的名称范围重叠。</translation>
+    </message>
+    <message>
+        <source>PDB mode is verified, analysis or display</source>
+        <translation>PDB 模式必须为 verified、analysis 或 display。</translation>
+    </message>
+    <message>
+        <source>PDB selection must be an object</source>
+        <translation>PDB 选项必须是对象。</translation>
+    </message>
+    <message>
+        <source>Patch history key differs from its file offset</source>
+        <translation>补丁历史记录的键与文件偏移量不一致。</translation>
+    </message>
+    <message>
+        <source>Patch history row is missing</source>
+        <translation>缺少补丁历史记录行。</translation>
+    </message>
+    <message>
+        <source>Persisted user history exceeds 8 MiB</source>
+        <translation>已保存的用户历史记录超过 8 MiB。</translation>
+    </message>
+    <message>
+        <source>Project edits changed while opening analysis</source>
+        <translation>打开分析时，项目的编辑内容发生了变化。</translation>
+    </message>
+    <message>
+        <source>Project edits changed while updating analysis</source>
+        <translation>更新分析时，项目的编辑内容发生了变化。</translation>
+    </message>
+    <message>
+        <source>Project edits require transaction recovery</source>
+        <translation>需要恢复事务才能编辑项目。</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying</source>
+        <translation>项目修订版本已更改，请刷新后重试。</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying.</source>
+        <translation>项目版本已更改，请刷新后重试。</translation>
+    </message>
+    <message>
+        <source>Python recovery cancelled</source>
+        <translation>已取消 Python 恢复。</translation>
+    </message>
+    <message>
+        <source>Query limit must be positive</source>
+        <translation>查询上限必须为正数。</translation>
+    </message>
+    <message>
+        <source>Recover the pending transaction before resetting history</source>
+        <translation>重置历史记录前，请先恢复待处理的事务。</translation>
+    </message>
+    <message>
+        <source>Recovered files could not be reloaded into the Session</source>
+        <translation>无法将已恢复的文件重新加载到会话。</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page changed</source>
+        <translation>恢复的指令页已更改。</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page unavailable</source>
+        <translation>已恢复的指令页不可用。</translation>
+    </message>
+    <message>
+        <source>Recovery history does not describe its target state</source>
+        <translation>恢复历史记录与其目标状态不符。</translation>
+    </message>
+    <message>
+        <source>Recovery history exceeds its command or byte budget</source>
+        <translation>恢复历史记录超过命令数或字节数上限。</translation>
+    </message>
+    <message>
+        <source>Recovery journal does not match this input; no sidecars were overwritten</source>
+        <translation>恢复日志与当前输入不匹配，未覆盖任何附属文件。</translation>
+    </message>
+    <message>
+        <source>Recovery journal exceeds 24 MiB</source>
+        <translation>恢复日志超过 24 MiB。</translation>
+    </message>
+    <message>
+        <source>Recovery journal is incomplete</source>
+        <translation>恢复日志不完整。</translation>
+    </message>
+    <message>
+        <source>Refreshing a function requires analysis</source>
+        <translation>刷新函数前需要先进行分析。</translation>
+    </message>
+    <message>
+        <source>Release edit must be an object</source>
+        <translation>发布版本的修改内容必须是对象。</translation>
+    </message>
+    <message>
+        <source>Rename text is missing</source>
+        <translation>缺少新名称。</translation>
+    </message>
+    <message>
+        <source>Rename was saved but could not be reloaded</source>
+        <translation>新名称已保存，但无法重新加载。</translation>
+    </message>
+    <message>
+        <source>Report path must be a string</source>
+        <translation>报告路径必须是字符串。</translation>
+    </message>
+    <message>
+        <source>Report paths must be an array</source>
+        <translation>报告路径必须以数组形式提供。</translation>
+    </message>
+    <message>
+        <source>Request must be an object</source>
+        <translation>请求必须是对象。</translation>
+    </message>
+    <message>
+        <source>Request refers to a different project</source>
+        <translation>请求指向其他项目。</translation>
+    </message>
+    <message>
+        <source>Reset an association before adding more than 64 edits</source>
+        <translation>编辑超过 64 次前，请先重置关联。</translation>
+    </message>
+    <message>
+        <source>Response exceeds the 8 MiB transport budget</source>
+        <translation>响应超出 8 MiB 的传输限制。</translation>
+    </message>
+    <message>
+        <source>Review requires clean annotations</source>
+        <translation>审查前须处理尚未保存的注释。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before declaring types</source>
+        <translation>声明类型前，请先保存或重新加载暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before defining data</source>
+        <translation>定义数据前，请先保存或重新加载暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before editing a function</source>
+        <translation>编辑函数前，请先保存或重新加载暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before renaming</source>
+        <translation>重命名前，请先保存或重新加载暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before resetting history</source>
+        <translation>重置历史记录前，请先保存或重新加载暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before undoing a rename or a function edit</source>
+        <translation>撤销重命名或函数编辑前，请先保存或重新加载暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Save staged comments before a code edit</source>
+        <translation>编辑代码前，请先保存暂存的注释。</translation>
+    </message>
+    <message>
+        <source>Saved analysis section byte count differs</source>
+        <translation>保存的分析区段字节数不一致。</translation>
+    </message>
+    <message>
+        <source>Saved analysis sections do not match the loaded input</source>
+        <translation>保存的分析区段与加载的输入不匹配。</translation>
+    </message>
+    <message>
+        <source>Saved comparison and request need settings objects</source>
+        <translation>已保存的对比和请求都需要包含设置对象。</translation>
+    </message>
+    <message>
+        <source>Saved comparison restore cancelled</source>
+        <translation>已取消恢复保存的对比。</translation>
+    </message>
+    <message>
+        <source>Script recovery returned no report</source>
+        <translation>脚本恢复未返回报告。</translation>
+    </message>
+    <message>
+        <source>Search kind must be bytes, text or immediate</source>
+        <translation>搜索类别必须为 bytes、text 或 immediate。</translation>
+    </message>
+    <message>
+        <source>Select a DWARF file first</source>
+        <translation>请先选择 DWARF 文件。</translation>
+    </message>
+    <message>
+        <source>Select a MAP file first</source>
+        <translation>请先选择 MAP 文件。</translation>
+    </message>
+    <message>
+        <source>Select a PDB file first</source>
+        <translation>请先选择 PDB 文件。</translation>
+    </message>
+    <message>
+        <source>Select an unambiguous local variable in the current source</source>
+        <translation>请在当前源码中选择可明确识别的局部变量。</translation>
+    </message>
+    <message>
+        <source>Session executor has exited</source>
+        <translation>会话执行器已退出。</translation>
+    </message>
+    <message>
+        <source>Sidecars or history changed outside this worker; reload and inspect before editing</source>
+        <translation>附属文件或历史记录被其他进程更改。请重新加载并检查后再编辑。</translation>
+    </message>
+    <message>
+        <source>Signatures changed during analysis restore</source>
+        <translation>恢复分析时签名发生了变化。</translation>
+    </message>
+    <message>
+        <source>Size must be positive and the file offset must be within the input</source>
+        <translation>大小必须为正数，文件偏移量必须在输入范围内。</translation>
+    </message>
+    <message>
+        <source>Source options require a source view</source>
+        <translation>源码选项需要源码视图。</translation>
+    </message>
+    <message>
+        <source>Start a comparison first</source>
+        <translation>请先开始对比。</translation>
+    </message>
+    <message>
+        <source>String previews require a positive text_limit</source>
+        <translation>字符串预览要求 text_limit 为正数。</translation>
+    </message>
+    <message>
+        <source>String references name a string the listing lacks</source>
+        <translation>引用指向的字符串不在列表中。</translation>
+    </message>
+    <message>
+        <source>Symbol table selection is {"mode":"none"}</source>
+        <translation>符号表选项必须为 {"mode":"none"}。</translation>
+    </message>
+    <message>
+        <source>Table query cancelled</source>
+        <translation>已取消表格查询。</translation>
+    </message>
+    <message>
+        <source>The MAP file describes another build; confirm loading it unchecked</source>
+        <translation>此 MAP 文件对应其他构建版本。请确认是否不经检查直接加载。</translation>
+    </message>
+    <message>
+        <source>The PE has no PDB identity; confirm using this PDB for analysis</source>
+        <translation>PE 文件不含 PDB 标识。请确认是否使用此 PDB 进行分析。</translation>
+    </message>
+    <message>
+        <source>The analysis input differs from the open project</source>
+        <translation>分析输入与当前打开的项目不一致。</translation>
+    </message>
+    <message>
+        <source>The binary tool session's project changed</source>
+        <translation>二进制工具会话的项目已更改。</translation>
+    </message>
+    <message>
+        <source>The engine cannot check source variable types</source>
+        <translation>此引擎无法检查源码变量类型。</translation>
+    </message>
+    <message>
+        <source>The engine cannot decode text</source>
+        <translation>引擎无法解码文本。</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this original call occurrence</source>
+        <translation>此引擎无法识别这处原始调用。</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this variable unambiguously</source>
+        <translation>此引擎无法唯一确定此变量。</translation>
+    </message>
+    <message>
+        <source>The engine cannot inspect global object types</source>
+        <translation>此引擎无法检查全局对象类型。</translation>
+    </message>
+    <message>
+        <source>The engine cannot load saved analysis sections</source>
+        <translation>此引擎无法加载已保存的分析区段。</translation>
+    </message>
+    <message>
+        <source>The engine does not expose editable source targets</source>
+        <translation>此引擎不提供可编辑的源码目标。</translation>
+    </message>
+    <message>
+        <source>The engine does not expose original call occurrences</source>
+        <translation>此引擎不提供原始调用位置。</translation>
+    </message>
+    <message>
+        <source>The engine does not expose source variables</source>
+        <translation>此引擎不提供源码变量。</translation>
+    </message>
+    <message>
+        <source>The engine does not support analysis sections</source>
+        <translation>此引擎不支持分析区段。</translation>
+    </message>
+    <message>
+        <source>The engine finds only ASCII strings</source>
+        <translation>此引擎只能查找 ASCII 字符串。</translation>
+    </message>
+    <message>
+        <source>The engine returned no WebAssembly report</source>
+        <translation>引擎未返回 WebAssembly 报告。</translation>
+    </message>
+    <message>
+        <source>The engine returned no report</source>
+        <translation>引擎未返回报告。</translation>
+    </message>
+    <message>
+        <source>The existing xref API does not expose architecture-specific references for this image</source>
+        <translation>当前交叉引用 API 无法提供此映像中特定架构的引用。</translation>
+    </message>
+    <message>
+        <source>The function index exceeds one million entries</source>
+        <translation>函数索引超过 100 万项。</translation>
+    </message>
+    <message>
+        <source>The interrupted transaction changed; reopen to inspect recovery</source>
+        <translation>中断的事务已更改。请重新打开以检查恢复情况。</translation>
+    </message>
+    <message>
+        <source>The loaded engine does not expose this layout view</source>
+        <translation>已加载的引擎不提供此布局视图。</translation>
+    </message>
+    <message>
+        <source>The original call analysis changed; select the call again</source>
+        <translation>原始调用分析结果已更改，请重新选择调用。</translation>
+    </message>
+    <message>
+        <source>The original call analysis exceeds the editing budget</source>
+        <translation>原始调用分析结果超出编辑限制。</translation>
+    </message>
+    <message>
+        <source>The original input changed; reopen it</source>
+        <translation>原始输入已更改，请重新打开。</translation>
+    </message>
+    <message>
+        <source>The owner's edits have not reached the project's files</source>
+        <translation>所有者的编辑尚未写入项目文件。</translation>
+    </message>
+    <message>
+        <source>The project files or history changed</source>
+        <translation>项目文件或历史记录已更改。</translation>
+    </message>
+    <message>
+        <source>The project has no folder</source>
+        <translation>此项目没有文件夹。</translation>
+    </message>
+    <message>
+        <source>The project's files changed but could not be loaded</source>
+        <translation>项目文件已更改，但无法加载。</translation>
+    </message>
+    <message>
+        <source>The proposal was already used or its base changed</source>
+        <translation>此提议已使用，或其所依据的版本已更改。</translation>
+    </message>
+    <message>
+        <source>The query context changed before delivery.</source>
+        <translation>返回结果前，查询上下文已更改。</translation>
+    </message>
+    <message>
+        <source>The query exceeds its request budget.</source>
+        <translation>查询超出请求上限。</translation>
+    </message>
+    <message>
+        <source>The query queue budget was reached.</source>
+        <translation>查询队列已满。</translation>
+    </message>
+    <message>
+        <source>The query session changed.</source>
+        <translation>查询会话已更改。</translation>
+    </message>
+    <message>
+        <source>The query session was retired.</source>
+        <translation>查询会话已结束。</translation>
+    </message>
+    <message>
+        <source>The query subscriber limit was reached.</source>
+        <translation>查询订阅者数量已达上限。</translation>
+    </message>
+    <message>
+        <source>The read's answer is read by itself</source>
+        <translation>请单独读取此响应。</translation>
+    </message>
+    <message>
+        <source>The reviewed rename is not the latest edit</source>
+        <translation>正在审阅的重命名不是最后一次编辑。</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file changed; select it again</source>
+        <translation>所选 DWARF 文件已更改，请重新选择。</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file is not a regular file</source>
+        <translation>所选 DWARF 文件不是常规文件。</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed while reading it</source>
+        <translation>所选 MAP 文件在读取时发生了更改。</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed; select it again</source>
+        <translation>所选 MAP 文件已更改，请重新选择。</translation>
+    </message>
+    <message>
+        <source>The selected MAP file is not a regular file</source>
+        <translation>所选 MAP 文件不是常规文件。</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed while reading it</source>
+        <translation>所选 PDB 文件在读取时发生了更改。</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed; select it again</source>
+        <translation>所选 PDB 文件已更改，请重新选择。</translation>
+    </message>
+    <message>
+        <source>The selected PDB is not a regular file</source>
+        <translation>所选 PDB 文件不是常规文件。</translation>
+    </message>
+    <message>
+        <source>The selected line no longer belongs to this source view</source>
+        <translation>所选行已不在此源码视图中。</translation>
+    </message>
+    <message>
+        <source>The selected number no longer belongs to this source view</source>
+        <translation>所选数字已不在此源码视图中。</translation>
+    </message>
+    <message>
+        <source>The selected variable no longer belongs to this source view</source>
+        <translation>所选变量已不在此源码视图中。</translation>
+    </message>
+    <message>
+        <source>The source analysis changed; select the variable again</source>
+        <translation>源码分析结果已更改，请重新选择变量。</translation>
+    </message>
+    <message>
+        <source>The type libraries file exceeds 4 MiB</source>
+        <translation>类型库文件超过 4 MiB。</translation>
+    </message>
+    <message>
+        <source>The type request must name the global object's address</source>
+        <translation>类型请求必须指定全局对象的地址。</translation>
+    </message>
+    <message>
+        <source>This FAST page needs the full analysis worker</source>
+        <translation>此 FAST 页面需要完整的分析工作进程。</translation>
+    </message>
+    <message>
+        <source>This engine cannot choose a file's loader</source>
+        <translation>此引擎无法为文件选择加载器。</translation>
+    </message>
+    <message>
+        <source>This engine cannot correct stack frames</source>
+        <translation>此引擎无法修正栈帧。</translation>
+    </message>
+    <message>
+        <source>This engine cannot declare local types</source>
+        <translation>此引擎无法声明本地类型。</translation>
+    </message>
+    <message>
+        <source>This engine cannot define native code</source>
+        <translation>此引擎无法定义原生代码。</translation>
+    </message>
+    <message>
+        <source>This engine cannot disable debug information</source>
+        <translation>此引擎无法禁用调试信息。</translation>
+    </message>
+    <message>
+        <source>This engine cannot edit release metadata</source>
+        <translation>此引擎无法编辑发布版本的元数据。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find DWARF</source>
+        <translation>此引擎无法查找 DWARF 调试信息。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find MAP files</source>
+        <translation>此引擎无法查找 MAP 文件。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find PDB files</source>
+        <translation>此引擎无法查找 PDB 文件。</translation>
+    </message>
+    <message>
+        <source>This engine cannot find symbol tables</source>
+        <translation>此引擎无法查找符号表。</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify files</source>
+        <translation>此引擎无法识别文件。</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify saved history</source>
+        <translation>此引擎无法识别已保存的历史记录。</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect instruction LowIR</source>
+        <translation>此引擎无法检查指令的 LowIR。</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect stack frames</source>
+        <translation>此引擎无法检查栈帧。</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected DWARF file</source>
+        <translation>此引擎无法加载所选 DWARF 文件。</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected MAP file</source>
+        <translation>此引擎无法加载所选 MAP 文件。</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected PDB</source>
+        <translation>此引擎无法加载所选 PDB 文件。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open a PE without its PDB</source>
+        <translation>此引擎无法在没有相应 PDB 的情况下打开 PE 文件。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its DWARF</source>
+        <translation>此引擎无法在没有 DWARF 调试信息的情况下打开映像。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its MAP file</source>
+        <translation>此引擎无法在没有 MAP 文件的情况下打开映像。</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its symbol table</source>
+        <translation>此引擎无法在没有符号表的情况下打开映像。</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare call summaries</source>
+        <translation>此引擎无法准备调用摘要。</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare source views</source>
+        <translation>此引擎无法准备源码视图。</translation>
+    </message>
+    <message>
+        <source>This engine cannot query register flow</source>
+        <translation>此引擎无法查询寄存器流。</translation>
+    </message>
+    <message>
+        <source>This engine cannot read Python bytecode</source>
+        <translation>此引擎无法读取 Python 字节码。</translation>
+    </message>
+    <message>
+        <source>This engine cannot read WebAssembly modules</source>
+        <translation>此引擎无法读取 WebAssembly 模块。</translation>
+    </message>
+    <message>
+        <source>This engine cannot refresh function analysis</source>
+        <translation>此引擎无法刷新函数分析。</translation>
+    </message>
+    <message>
+        <source>This engine cannot use an unverified PDB for analysis</source>
+        <translation>此引擎无法使用未经验证的 PDB 进行分析。</translation>
+    </message>
+    <message>
+        <source>This engine chooses no type libraries</source>
+        <translation>此引擎无法选择类型库。</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the C support library</source>
+        <translation>此引擎不提供 C 支持库。</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the IR reference</source>
+        <translation>此引擎不提供 IR 参考。</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the instruction reference</source>
+        <translation>此引擎不提供指令参考。</translation>
+    </message>
+    <message>
+        <source>This engine does not list string references</source>
+        <translation>此引擎不列出字符串引用。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide JVM recovery</source>
+        <translation>此引擎不提供 JVM 恢复功能。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Lua recovery</source>
+        <translation>此引擎不提供 Lua 恢复功能。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Object Inspector</source>
+        <translation>此引擎不提供对象检查器。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Python recovery</source>
+        <translation>此引擎不提供 Python 恢复功能。</translation>
+    </message>
+    <message>
+        <source>This engine does not provide model scanning</source>
+        <translation>此引擎不提供模型扫描功能。</translation>
+    </message>
+    <message>
+        <source>This engine does not publish call paths</source>
+        <translation>此引擎不提供调用路径。</translation>
+    </message>
+    <message>
+        <source>This engine does not read C++ run-time type information</source>
+        <translation>此引擎无法读取 C++ 运行时类型信息。</translation>
+    </message>
+    <message>
+        <source>This engine does not report computed strings</source>
+        <translation>此引擎不提供计算字符串。</translation>
+    </message>
+    <message>
+        <source>This engine does not report x87 capabilities</source>
+        <translation>此引擎不提供 x87 支持报告。</translation>
+    </message>
+    <message>
+        <source>This engine does not show what callers pass a function</source>
+        <translation>此引擎不显示调用方传给函数的参数。</translation>
+    </message>
+    <message>
+        <source>This engine does not support cursor-based search</source>
+        <translation>此引擎不支持基于游标的搜索。</translation>
+    </message>
+    <message>
+        <source>This engine does not support interpreter source recovery</source>
+        <translation>此引擎不支持解释器源码恢复。</translation>
+    </message>
+    <message>
+        <source>This engine does not support memory-safety scans</source>
+        <translation>此引擎不支持内存安全扫描。</translation>
+    </message>
+    <message>
+        <source>This engine does not support source options</source>
+        <translation>此引擎不支持源码选项。</translation>
+    </message>
+    <message>
+        <source>This engine has no comparison source view</source>
+        <translation>此引擎不提供对比源码视图。</translation>
+    </message>
+    <message>
+        <source>This engine has no fast pseudocode</source>
+        <translation>此引擎不提供快速伪代码。</translation>
+    </message>
+    <message>
+        <source>This engine has no local types</source>
+        <translation>此引擎不提供本地类型。</translation>
+    </message>
+    <message>
+        <source>This engine has no native comparison C API</source>
+        <translation>此引擎不提供原生对比 C API。</translation>
+    </message>
+    <message>
+        <source>This engine has no offline version graph API</source>
+        <translation>此引擎不提供离线版本图 API。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no data items</source>
+        <translation>此引擎不保存数据项。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function attributes</source>
+        <translation>此引擎不保存函数属性。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function declarations</source>
+        <translation>此引擎不保存函数声明。</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function edits</source>
+        <translation>此引擎不保存函数编辑记录。</translation>
+    </message>
+    <message>
+        <source>This engine needs its ordinary FAST reader</source>
+        <translation>此引擎需要使用常规 FAST 读取器。</translation>
+    </message>
+    <message>
+        <source>This frame cannot be named in both C views</source>
+        <translation>无法在两个 C 视图中同时为此栈帧命名。</translation>
+    </message>
+    <message>
+        <source>This name already occurs in the function</source>
+        <translation>函数中已使用此名称。</translation>
+    </message>
+    <message>
+        <source>This number has no spelling in that base with its type</source>
+        <translation>此数字的类型不支持所选进制。</translation>
+    </message>
+    <message>
+        <source>This session is read-only</source>
+        <translation>此会话为只读。</translation>
+    </message>
+    <message>
+        <source>This symbol download no longer applies to the loaded file</source>
+        <translation>此符号下载不再适用于当前加载的文件。</translation>
+    </message>
+    <message>
+        <source>This variable association no longer exists</source>
+        <translation>此变量关联已不存在。</translation>
+    </message>
+    <message>
+        <source>This worker requires protocol major version 1</source>
+        <translation>此工作进程要求协议主版本为 1。</translation>
+    </message>
+    <message>
+        <source>Truncated metadata cache row</source>
+        <translation>元数据缓存行不完整。</translation>
+    </message>
+    <message>
+        <source>Two comparison inputs are required</source>
+        <translation>请选择两个输入进行对比。</translation>
+    </message>
+    <message>
+        <source>Type declaration is incomplete</source>
+        <translation>类型声明不完整。</translation>
+    </message>
+    <message>
+        <source>Type removal is invalid</source>
+        <translation>类型移除操作无效。</translation>
+    </message>
+    <message>
+        <source>Unknown analysis query</source>
+        <translation>未知的分析查询。</translation>
+    </message>
+    <message>
+        <source>Unknown binary layout view</source>
+        <translation>未知的二进制布局视图。</translation>
+    </message>
+    <message>
+        <source>Unknown code edit kind</source>
+        <translation>未知的代码编辑类型。</translation>
+    </message>
+    <message>
+        <source>Unknown code representation</source>
+        <translation>未知的代码表示形式。</translation>
+    </message>
+    <message>
+        <source>Unknown comparison operation</source>
+        <translation>未知的对比操作。</translation>
+    </message>
+    <message>
+        <source>Unknown computed string sort field</source>
+        <translation>计算字符串使用了未知的排序字段。</translation>
+    </message>
+    <message>
+        <source>Unknown function category</source>
+        <translation>未知的函数类别。</translation>
+    </message>
+    <message>
+        <source>Unknown lineage operation</source>
+        <translation>未知的版本图操作。</translation>
+    </message>
+    <message>
+        <source>Unknown number base</source>
+        <translation>未知的进制。</translation>
+    </message>
+    <message>
+        <source>Unknown string encoding: %1</source>
+        <translation>未知的字符串编码：%1</translation>
+    </message>
+    <message>
+        <source>Unknown string sort field</source>
+        <translation>未知的字符串排序字段。</translation>
+    </message>
+    <message>
+        <source>Unknown text encoding: %1</source>
+        <translation>未知的文本编码：%1</translation>
+    </message>
+    <message>
+        <source>Unknown variable association action</source>
+        <translation>未知的变量关联操作。</translation>
+    </message>
+    <message>
+        <source>Unknown worker operation: %1</source>
+        <translation>未知的工作进程操作：%1</translation>
+    </message>
+    <message>
+        <source>Unsupported history command kind</source>
+        <translation>不支持这种历史命令类型。</translation>
+    </message>
+    <message>
+        <source>Unsupported history schema</source>
+        <translation>不支持这种历史记录格式。</translation>
+    </message>
+    <message>
+        <source>Unsupported representation in query template</source>
+        <translation>查询模板中的表示形式不受支持。</translation>
+    </message>
+    <message>
+        <source>User edits were saved but journal cleanup failed; retry Save to recover</source>
+        <translation>用户编辑已保存，但清理事务日志失败。请再次保存以恢复。</translation>
+    </message>
+    <message>
+        <source>User history contains a non-JSON value</source>
+        <translation>用户历史记录含有非 JSON 值。</translation>
+    </message>
+    <message>
+        <source>User history contains invalid JSON text</source>
+        <translation>用户历史记录含有无效的 JSON 文本。</translation>
+    </message>
+    <message>
+        <source>User sidecars changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>事务中断后，用户附属文件已更改，已拒绝自动恢复。</translation>
+    </message>
+    <message>
+        <source>User state changed while it was being read</source>
+        <translation>用户状态在读取时发生了变化。</translation>
+    </message>
+    <message>
+        <source>User state contains duplicate addresses</source>
+        <translation>用户状态中有重复的地址。</translation>
+    </message>
+    <message>
+        <source>User state file exceeds its read budget</source>
+        <translation>用户状态文件超过读取上限。</translation>
+    </message>
+    <message>
+        <source>User state file is not valid bounded JSON</source>
+        <translation>用户状态文件不是有效的 JSON，或超过了限制。</translation>
+    </message>
+    <message>
+        <source>User state item must be an object</source>
+        <translation>用户状态项必须是对象。</translation>
+    </message>
+    <message>
+        <source>User state must be an object</source>
+        <translation>用户状态必须是对象。</translation>
+    </message>
+    <message>
+        <source>User state rows in order leave a gap</source>
+        <translation>用户状态记录排序后不连续。</translation>
+    </message>
+    <message>
+        <source>User state table is missing</source>
+        <translation>缺少用户状态表。</translation>
+    </message>
+    <message>
+        <source>User state table keeps no rows</source>
+        <translation>用户状态表没有保留任何行。</translation>
+    </message>
+    <message>
+        <source>Variable associations require Pseudocode or LLVM C</source>
+        <translation>变量关联需要伪代码或 LLVM C 视图。</translation>
+    </message>
+    <message>
+        <source>Version graph changed; refresh before retrying</source>
+        <translation>版本图已更改，请刷新后重试。</translation>
+    </message>
+    <message>
+        <source>Version metadata must be an array</source>
+        <translation>版本元数据必须是数组。</translation>
+    </message>
+    <message>
+        <source>Version updates require a separate metadata array</source>
+        <translation>更新版本时需要单独的元数据数组。</translation>
+    </message>
+    <message>
+        <source>What a patch says it wrote does not make the page</source>
+        <translation>补丁记录的写入内容与页面不符。</translation>
+    </message>
+    <message>
+        <source>Worker named a page this client does not keep.</source>
+        <translation>工作进程引用了本客户端未保留的页面。</translation>
+    </message>
+    <message>
+        <source>Worker queue reached its request or byte limit</source>
+        <translation>工作进程队列已达到请求数或字节数上限。</translation>
+    </message>
+    <message>
+        <source>Worker response belongs to a different query context.</source>
+        <translation>工作进程的响应属于另一个查询上下文。</translation>
+    </message>
+    <message>
+        <source>Worker response has no terminal status.</source>
+        <translation>工作进程的响应缺少最终状态。</translation>
+    </message>
+    <message>
+        <source>Worker response operation does not match the request.</source>
+        <translation>工作进程返回的操作与请求不符。</translation>
+    </message>
+    <message>
+        <source>Worker returned an unrelated graph snapshot.</source>
+        <translation>工作进程返回了无关的图快照。</translation>
+    </message>
+    <message>
+        <source>action is "code", "data", "string" or "undefine"</source>
+        <translation>action 必须为 "code"、"data"、"string" 或 "undefine"。</translation>
+    </message>
+    <message>
+        <source>analyzer must be both, audit or hunt</source>
+        <translation>analyzer 必须为 both、audit 或 hunt。</translation>
+    </message>
+    <message>
+        <source>archive_member is a member's name, id or position</source>
+        <translation>archive_member 应为成员的名称、id 或位置。</translation>
+    </message>
+    <message>
+        <source>archive_member requires a native image loader</source>
+        <translation>archive_member 需要原生映像加载器。</translation>
+    </message>
+    <message>
+        <source>cancel requires payload.request_id</source>
+        <translation>cancel 需要指定 payload.request_id。</translation>
+    </message>
+    <message>
+        <source>commit_staged must be boolean</source>
+        <translation>commit_staged 必须是布尔值。</translation>
+    </message>
+    <message>
+        <source>complete_anchor_item must be boolean</source>
+        <translation>complete_anchor_item 必须是布尔值。</translation>
+    </message>
+    <message>
+        <source>computed_strings_step accepts no parameters</source>
+        <translation>computed_strings_step 不接受参数。</translation>
+    </message>
+    <message>
+        <source>direction must be to or from</source>
+        <translation>direction 必须为 to 或 from。</translation>
+    </message>
+    <message>
+        <source>encodings must be a non-empty array of names</source>
+        <translation>encodings 必须是非空的编码名称数组。</translation>
+    </message>
+    <message>
+        <source>hybrid_view names the view of a hybrid PE image to read: x64</source>
+        <translation>hybrid_view 指定要读取的混合 PE 映像视图：x64。</translation>
+    </message>
+    <message>
+        <source>hybrid_view requires a native image loader</source>
+        <translation>hybrid_view 需要原生映像加载器。</translation>
+    </message>
+    <message>
+        <source>instruction_help needs a mnemonic</source>
+        <translation>instruction_help 需要助记符。</translation>
+    </message>
+    <message>
+        <source>instruction_help takes an object</source>
+        <translation>instruction_help 必须是对象。</translation>
+    </message>
+    <message>
+        <source>ir_help takes an object</source>
+        <translation>ir_help 必须是对象。</translation>
+    </message>
+    <message>
+        <source>limit must be at least 1</source>
+        <translation>数量上限不能小于 1。</translation>
+    </message>
+    <message>
+        <source>listed_entry_only must be true or false</source>
+        <translation>listed_entry_only 必须为 true 或 false。</translation>
+    </message>
+    <message>
+        <source>load_options must be an object</source>
+        <translation>load_options 必须是对象。</translation>
+    </message>
+    <message>
+        <source>loader is "binary", "evm" or absent</source>
+        <translation>loader 只能为 "binary"、"evm" 或省略。</translation>
+    </message>
+    <message>
+        <source>max_callers must be at least 1</source>
+        <translation>max_callers 必须至少为 1。</translation>
+    </message>
+    <message>
+        <source>memory_safety_scan accepts an optional analyzer</source>
+        <translation>memory_safety_scan 接受可选的 analyzer 参数。</translation>
+    </message>
+    <message>
+        <source>min_length must be an integer from 1 to %1</source>
+        <translation>min_length 必须是 1 到 %1 之间的整数。</translation>
+    </message>
+    <message>
+        <source>no binary loaded</source>
+        <translation>尚未加载二进制文件。</translation>
+    </message>
+    <message>
+        <source>path is required</source>
+        <translation>必须指定 path。</translation>
+    </message>
+    <message>
+        <source>payload must be an object</source>
+        <translation>payload 必须是对象。</translation>
+    </message>
+    <message>
+        <source>preferred must name a legacy code page</source>
+        <translation>preferred 必须指定传统代码页。</translation>
+    </message>
+    <message>
+        <source>prepare_call_summaries accepts no parameters</source>
+        <translation>prepare_call_summaries 不接受参数。</translation>
+    </message>
+    <message>
+        <source>query is required</source>
+        <translation>请输入查询内容。</translation>
+    </message>
+    <message>
+        <source>refresh must be true or false</source>
+        <translation>refresh 必须为 true 或 false。</translation>
+    </message>
+    <message>
+        <source>refresh requires the first source page</source>
+        <translation>refresh 需要源码的第一页。</translation>
+    </message>
+    <message>
+        <source>render_store is read or write</source>
+        <translation>render_store 必须是 read 或 write。</translation>
+    </message>
+    <message>
+        <source>request_id is already pending</source>
+        <translation>此 request_id 对应的请求仍在处理中。</translation>
+    </message>
+    <message>
+        <source>size must be at least 1</source>
+        <translation>size 必须至少为 1。</translation>
+    </message>
+    <message>
+        <source>sort must be address, text, function or type</source>
+        <translation>sort 必须是 address、text、function 或 type。</translation>
+    </message>
+    <message>
+        <source>source_options must be a bounded object</source>
+        <translation>source_options 必须是对象，且大小不能超出限制。</translation>
+    </message>
+    <message>
+        <source>stdin and unix_time apply to linux-elf64-v1 guests only</source>
+        <translation>stdin 和 unix_time 仅适用于 linux-elf64-v1 客体。</translation>
+    </message>
+    <message>
+        <source>support_files takes file names</source>
+        <translation>support_files 接受文件名。</translation>
+    </message>
+    <message>
+        <source>support_files takes the names of files</source>
+        <translation>support_files 接受文件名。</translation>
+    </message>
+    <message>
+        <source>types must be an array of names</source>
+        <translation>types 必须是名称数组。</translation>
+    </message>
+    <message>
+        <source>write_behind must be boolean</source>
+        <translation>write_behind 必须是布尔值。</translation>
+    </message>
+    <message>
+        <source>x87_capabilities accepts no parameters</source>
+        <translation>x87_capabilities 不接受参数。</translation>
     </message>
 </context>
 <context>
@@ -10126,6 +13131,222 @@ Secondary SHA-256: %3
     <message>
         <source>unsupported</source>
         <translation>不支持</translation>
+    </message>
+    <message>
+        <source>admitted-portable-instruction-slice; excluded-effects-refuse</source>
+        <translation>支持可移植配置中的这部分指令；涉及范围外的效果时将拒绝处理。</translation>
+    </message>
+    <message>
+        <source>analysis-requires-backend-none</source>
+        <translation>分析时后端必须设为 none。</translation>
+    </message>
+    <message>
+        <source>binary80; ABI-specific padding</source>
+        <translation>binary80；填充方式取决于 ABI</translation>
+    </message>
+    <message>
+        <source>complete-x87-formal-model-unqualified</source>
+        <translation>尚未验证完整的 x87 形式模型。</translation>
+    </message>
+    <message>
+        <source>concrete-backend-required</source>
+        <translation>需要具体执行后端。</translation>
+    </message>
+    <message>
+        <source>conservative-unknown</source>
+        <translation>保守判定为未知</translation>
+    </message>
+    <message>
+        <source>destination-lacks-qualified-x87-runtime</source>
+        <translation>目标平台没有经过验证的 x87 运行时。</translation>
+    </message>
+    <message>
+        <source>emission-does-not-qualify-complete-state-or-exceptions</source>
+        <translation>能生成代码，不代表已验证完整状态或异常行为。</translation>
+    </message>
+    <message>
+        <source>exact-only by default; native-reference approximation never supplies exact or checked-equivalence evidence</source>
+        <translation>默认仅接受精确结果。原生参考模式的近似值不能作为精确性或经检验的等价性证据。</translation>
+    </message>
+    <message>
+        <source>explicit C++ TranslationRuntimeProfileV1::PortableX87; native Linux AArch64 ELF; x64 owned state with authenticated neverd.x87.portable-v1 extension; version-matched runtime; checked object/registry/credential binding; exact-span memory; raw transport preserves encodings; RejectExecutableWrites or InvalidateOnExecutableWrite; RejectExecutableWrites requires no writable executable mappings; masked finite instruction domain; no integer-flag x87 forms, floating call ABI, MMX data operations or general environment operations; FNOP/EMMS/FEMMS retain their state effects; legacy C/Python/CLI translation object interfaces remain scalar-only</source>
+        <translation>在 C++ 中明确指定 TranslationRuntimeProfileV1::PortableX87；原生 Linux AArch64 ELF；独立管理的 x64 状态，带有已认证的 neverd.x87.portable-v1 扩展；运行时版本匹配；对象、注册表和凭据的绑定已经检查；内存范围精确匹配；原始传输保留编码；使用 RejectExecutableWrites 或 InvalidateOnExecutableWrite，前者要求不存在可写的可执行映射；仅限异常已屏蔽且操作数有限的指令域；不包括涉及整数标志的 x87 指令形式、浮点调用 ABI、MMX 数据操作和常规环境操作；FNOP/EMMS/FEMMS 保留对状态的影响；旧版 C/Python/CLI 翻译对象接口仍仅支持标量。</translation>
+    </message>
+    <message>
+        <source>explicit C++ preparePortableX87Function/emitPortableX87; Linux little-endian x64/AArch64, LLVM/Clang 23; recovered x64 owned integer ABI with numeric guest arguments, explicit context and source-result pointer, uint32 status return; version-matched neverd_x87_runtime; authenticated state and exact-span memory; masked finite instruction domain; raw transport preserves encodings; no integer-flag x87 forms, floating/call ABI, ordinary guest memory operations, MMX data operations or general environment handoffs; FNOP/EMMS/FEMMS retain their state effects; failure preserves completed prefix and leaves source result unpublished</source>
+        <translation>在 C++ 中明确调用 preparePortableX87Function/emitPortableX87；小端 Linux x64/AArch64，LLVM/Clang 23；已恢复的独立 x64 整数 ABI 使用数值型客户机参数，显式传入上下文和源结果指针，返回 uint32 状态；neverd_x87_runtime 版本匹配；状态已认证，内存范围精确匹配；仅限异常已屏蔽且操作数有限的指令域。原始传输保留编码。不包括涉及整数标志的 x87 指令形式、浮点或调用 ABI、普通客户机内存操作、MMX 数据操作及常规环境交接。FNOP/EMMS/FEMMS 保留对状态的影响。失败时保留已完成的前缀，不发布源结果。</translation>
+    </message>
+    <message>
+        <source>explicit incoming state; validated encoding, memory and CFG/call contract</source>
+        <translation>明确指定传入状态，并验证编码、内存及控制流图和调用约定。</translation>
+    </message>
+    <message>
+        <source>explicit setX87PortableMode(true); x64 owned state; known CW/SW and read payloads; authenticated ordinary memory; no pending waiting exception or stack fault; data instructions require all exception masks; FLDCW admits only all-masked input; arithmetic/comparisons/integer stores require canonical finite operands; raw m80/register moves retain encodings; FNOP retains undefined condition codes, EMMS preserves payload provenance and FEMMS invalidates it; undefined C0/C2/C3/FOP/register FDP are not CPU identity</source>
+        <translation>明确指定 setX87PortableMode(true)；独立管理的 x64 状态；CW/SW 和读取的数据已知；普通内存已经认证；没有待处理的等待型异常或栈故障。数据指令须屏蔽所有异常，FLDCW 仅接受屏蔽了全部异常的输入。算术、比较和整数存储要求规范的有限操作数。原始 m80/寄存器传送保留编码。FNOP 保留未定义的条件码，EMMS 保留数据来源信息，FEMMS 使其失效。未定义的 C0/C2/C3/FOP 及寄存器形式的 FDP 不能用来判定结果与 CPU 一致。</translation>
+    </message>
+    <message>
+        <source>explicit-portable-generated-interface; ordinary-emission-unchanged</source>
+        <translation>已明确选择可移植代码生成接口；常规代码生成不变。</translation>
+    </message>
+    <message>
+        <source>explicit-portable-x87-translation-v1; excluded-effects-refuse</source>
+        <translation>已明确选择可移植 x87 翻译 v1；涉及范围外的效果时将拒绝处理。</translation>
+    </message>
+    <message>
+        <source>explicitly-approximate</source>
+        <translation>明确为近似值</translation>
+    </message>
+    <message>
+        <source>generated-x87-runtime-unqualified</source>
+        <translation>尚未验证生成代码所用的 x87 运行时。</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-profile</source>
+        <translation>指令超出可移植配置的支持范围。</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-runtime-profile</source>
+        <translation>指令超出可移植运行时配置的支持范围。</translation>
+    </message>
+    <message>
+        <source>instruction-refused-by-typed-stack</source>
+        <translation>类型化栈拒绝了这条指令。</translation>
+    </message>
+    <message>
+        <source>invalid-query</source>
+        <translation>查询无效。</translation>
+    </message>
+    <message>
+        <source>invalid-query-dimension</source>
+        <translation>查询维度无效。</translation>
+    </message>
+    <message>
+        <source>join forms.coverage_class with coverage; source_paths records actual ABI contracts; explicit state-path coverage is ABI-independent; all unlisted dimensions/encodings are unsupported</source>
+        <translation>按 forms.coverage_class 关联 coverage。source_paths 记录实际 ABI 约定。显式状态路径的覆盖范围与 ABI 无关。未列出的维度和编码均不受支持。</translation>
+    </message>
+    <message>
+        <source>native-context-requires-x86-64-host</source>
+        <translation>原生上下文需要 x86-64 主机。</translation>
+    </message>
+    <message>
+        <source>native-result-is-not-portable-or-formal-evidence</source>
+        <translation>原生结果不能作为可移植性或形式验证的证据。</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>无</translation>
+    </message>
+    <message>
+        <source>owned-context-requires-x86-64-source</source>
+        <translation>独立上下文要求源架构为 x86-64。</translation>
+    </message>
+    <message>
+        <source>portable-32-bit-host-unqualified</source>
+        <translation>尚未验证可移植配置在 32 位主机上的表现。</translation>
+    </message>
+    <message>
+        <source>portable-generated-requires-owned-x64-state</source>
+        <translation>生成可移植代码需要独立管理的 x64 状态。</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-linux-aarch64</source>
+        <translation>可移植翻译需要 Linux AArch64。</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-owned-x64-state</source>
+        <translation>可移植翻译需要独立管理的 x64 状态。</translation>
+    </message>
+    <message>
+        <source>private stack; external state export/refresh required; override cannot qualify an x87 return ABI</source>
+        <translation>独立栈；必须导出并刷新外部状态；覆盖默认设置不能证明 x87 返回值 ABI 已通过验证。</translation>
+    </message>
+    <message>
+        <source>processor-dependent-operation-requires-native-reference</source>
+        <translation>依赖处理器的操作需要原生参考后端。</translation>
+    </message>
+    <message>
+        <source>representation-does-not-qualify-execution</source>
+        <translation>可以表示该指令，不代表已验证其执行。</translation>
+    </message>
+    <message>
+        <source>supported-exact</source>
+        <translation>精确支持</translation>
+    </message>
+    <message>
+        <source>test_sources are regression source references, not passing results, CPU qualifications or reusable proof receipts</source>
+        <translation>test_sources 仅指向回归测试源码，不表示测试通过、CPU 已验证，也不是可复用的证明凭据。</translation>
+    </message>
+    <message>
+        <source>translation-requires-explicit-portable-runtime</source>
+        <translation>翻译时需要明确指定可移植运行时。</translation>
+    </message>
+    <message>
+        <source>typed stack; independently prove parameters, ST0 results and stack effects; ABI does not authenticate payloads</source>
+        <translation>类型化栈；须分别证明参数、ST0 结果以及对栈的影响；ABI 本身不验证数据的真实性。</translation>
+    </message>
+    <message>
+        <source>typed-concrete-complete-instruction-unqualified</source>
+        <translation>尚未验证类型化具体执行下的完整指令行为。</translation>
+    </message>
+    <message>
+        <source>typed-concrete-uses-value-projection</source>
+        <translation>类型化的具体执行使用值投影。</translation>
+    </message>
+    <message>
+        <source>unsupported-or-malformed-encoding</source>
+        <translation>编码不受支持或格式有误。</translation>
+    </message>
+    <message>
+        <source>x86 GCC/Clang GNU assembly and target x87; actual source/target ABI and long-double layout; FBLD numerical scope requires decimal digits 0-9; typed BCD guards require valid CW and all exception masks; out-of-scope typed BCD inputs trap before conversion; typed FPTAN/FSINCOS/FXTRACT pairs require proved source/destination tags, canonical finite input and valid all-masked CW; FPTAN/FSINCOS require abs(input) &lt; 2^63; other pair inputs trap before execution; HighC sampled-status helpers require initialized TLS; typed C value operations require 64-bit significand long double; admitted CFG/tag/control and call preconditions</source>
+        <translation>x86 GCC/Clang 的 GNU 汇编和目标平台的 x87；源和目标的实际 ABI 及 long double 布局。FBLD 的数值范围要求十进制数字 0–9。类型化 BCD 检查要求 CW 有效并屏蔽所有异常，超出范围的输入在转换前触发陷阱。类型化的 FPTAN/FSINCOS/FXTRACT 结果对要求源和目标标签均已证明、输入为规范的有限值，且 CW 有效并屏蔽所有异常。FPTAN/FSINCOS 还要求 abs(input) &lt; 2^63。其他不满足条件的成对输入在执行前触发陷阱。HighC 状态采样辅助函数要求已初始化的 TLS。类型化 C 值运算要求 long double 的有效数为 64 位。还须满足控制流图、标签、控制和调用的前置条件。</translation>
+    </message>
+    <message>
+        <source>x86-64 GCC/Clang; FXSAVE/FXRSTOR; SSE3 for FISTTP; known CW/SW, tags and demanded payloads; valid PC/RC; no pending unmasked exception at waiting boundaries; authenticated ordinary memory; FBLD requires decimal digits 0-9 (undefined digits are not native-reference inputs); processor-dependent operations require explicit non-strict native-reference mode</source>
+        <translation>x86-64 GCC/Clang；FXSAVE/FXRSTOR；FISTTP 需要 SSE3；CW/SW、标签和所需数据已知；PC/RC 有效；在等待边界没有待处理的未屏蔽异常；普通内存已经认证。FBLD 要求十进制数字 0–9（原生参考模式不接受未定义的数字）。依赖处理器的操作要求明确选择非严格的原生参考模式。</translation>
+    </message>
+    <message>
+        <source>checked-refinement</source>
+        <translation>细化验证</translation>
+    </message>
+    <message>
+        <source>concrete</source>
+        <translation>具体执行</translation>
+    </message>
+    <message>
+        <source>ir-analysis</source>
+        <translation>中间表示分析</translation>
+    </message>
+    <message>
+        <source>lift</source>
+        <translation>指令提升</translation>
+    </message>
+    <message>
+        <source>native-reference</source>
+        <translation>原生参考</translation>
+    </message>
+    <message>
+        <source>native-x86</source>
+        <translation>原生 x86</translation>
+    </message>
+    <message>
+        <source>owned-context</source>
+        <translation>独立上下文</translation>
+    </message>
+    <message>
+        <source>portable</source>
+        <translation>可移植</translation>
+    </message>
+    <message>
+        <source>symbolic</source>
+        <translation>符号执行</translation>
+    </message>
+    <message>
+        <source>translation</source>
+        <translation>二进制翻译</translation>
+    </message>
+    <message>
+        <source>typed-stack</source>
+        <translation>类型化栈</translation>
     </message>
 </context>
 <context>

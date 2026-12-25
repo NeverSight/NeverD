@@ -25,6 +25,7 @@
 #include "LoadOptions.h"
 #include "LocalTypesDebugContext.h"
 #include "NativeImmediateIndex.h"
+#include "NativeInstructionSearch.h"
 #include "ProjectInput.h"
 
 #include "neverd/DataAccessWidths.h"
@@ -921,6 +922,7 @@ struct Session {
   };
   std::map<va_t, DataItem> DataItems;
   NativeImmediateIndex ImmediateIndex;
+  NativeInstructionSearch InstructionSearch;
   /// How the user shows an instruction operand's number
   /// (neverd_operand_format_set): a base of OperandFormats.def, with its sign
   /// changed or its bits inverted, or for a structure offset the local type

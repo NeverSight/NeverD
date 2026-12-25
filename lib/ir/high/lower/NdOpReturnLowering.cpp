@@ -686,7 +686,7 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       if (RIt->Opcode == NdOp::RETURN)
         continue;
       if (RIt->Output.Kind == MedVar::Reg && RIt->Output.Size > 0 &&
-          RIt->Output.RegOff == HighRegister) {
+          RIt->Output.RegOff == HighRegister && !isRegisterLowView(*RIt)) {
         High = ValueFromDefinition(*RIt);
         break;
       }
@@ -698,13 +698,15 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
     }
     if (!High && !Clobbered)
       if (const PhiNode *Phi =
-              detail::registerPhi(Med, CurBlock, HighRegister, TRI))
+              ProvenPair
+                  ? aggregateReturnPhi(CurBlock, HighRegister)
+                  : detail::registerPhi(Med, CurBlock, HighRegister, TRI))
         High = HighExpr::makeVar(Phi->Output);
     if (!High && !Clobbered) {
       if (const MedBlock *Pred = onlyPredecessor(Med, CurBlock)) {
         for (auto RIt = Pred->Ops.rbegin(); RIt != Pred->Ops.rend(); ++RIt) {
           if (RIt->Output.Kind == MedVar::Reg && RIt->Output.Size > 0 &&
-              RIt->Output.RegOff == HighRegister) {
+              RIt->Output.RegOff == HighRegister && !isRegisterLowView(*RIt)) {
             High = ValueFromDefinition(*RIt);
             break;
           }

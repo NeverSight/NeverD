@@ -7,10 +7,17 @@ add_neverd_component_library(NeverDDigest
   LLVM_COMPONENTS Support TargetParser
 )
 
+# Apple's compression formats, for the loaders and the object inspector.
+add_neverd_component_library(NeverDCompression
+  AppleCompression.cpp
+  LLVM_COMPONENTS Support
+)
+
 add_neverd_component_library(NeverDSupport
   ARM/ThumbITState.cpp
   AtomicOutput.cpp
   BinaryLoading.cpp
+  CloneModule.cpp
   HostMemory.cpp
   LLVMTargetInitialization.cpp
   StringScan.cpp

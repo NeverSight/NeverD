@@ -342,6 +342,15 @@ QJsonObject BatchPlan::rollback(const QString &expected, QString &error) const {
   return {{"status", "rolled_back"}, {"from", expected}, {"release", previous}};
 }
 
+QJsonArray BatchPlan::updateCommand(const QString &chain, const QString &fixes,
+                                    const QString &next) const {
+  auto command = Updater.Command;
+  command.append(chain);
+  command.append(fixes);
+  command.append(next);
+  return command;
+}
+
 QString BatchPlan::base() const {
   return Previous.isEmpty()
              ? Seed

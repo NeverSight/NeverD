@@ -42,6 +42,7 @@
 #include "../render/X86/X86Bound.h"
 #include "../render/X86/X86CompressExpand.h"
 #include "../render/X86/X86DescriptorState.h"
+#include "../render/X86/X86DivideError.h"
 #include "../render/X86/X86FPStateHelpers.h"
 #include "../render/X86/X86Flags.h"
 #include "../render/X86/X86FourSource.h"
@@ -99,6 +100,7 @@
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/LLVMWin64CallStackInput.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/backend/llvm/X86/LLVMX86FPStateAsm.h"
 #include "neverd/backend/llvm/X86/LLVMX86SHA.h"
 #include "neverd/backend/llvm/X86/LLVMX86ShadowStackAsm.h"
@@ -110,6 +112,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/libc/LibCCallDeclaration.h"
 #include "neverd/libc/LibCFixedIntegerArguments.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -119,6 +122,7 @@
 #include "neverd/libc/WindowsPrintf.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/CloneModule.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -145,7 +149,6 @@
 #include "llvm/Transforms/Scalar/ScalarizeMaskedMemIntrin.h"
 #include "llvm/Transforms/Scalar/Scalarizer.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
@@ -726,7 +729,10 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   if (!cTargetHasInt128(Opts.TheArch) &&
       (spellsInt128Keyword(Records) || spellsInt128Keyword(Rest)))
     OS << "#define __int128 _BitInt(128)\n\n";
-  OS << Records << Rest;
+  OS << Records;
+  WindowsConstants.writeBegin(OS.stream());
+  OS << Rest;
+  WindowsConstants.writeEnd(OS.stream());
   if (WritesMISA)
     OS << riscv::MISACEnd;
   if (isMIPS(Opts.TheArch) &&
@@ -1040,7 +1046,8 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     // object alias for an SEH personality conflicts with the compiler's own
     // function of that link name once a preceding initializer takes it.
     OS << "extern ";
-    if (const auto *Prototype = addressedImportPrototype(Global))
+    const auto *Prototype = addressedImportPrototype(Global);
+    if (Prototype)
       OS << c_library::declaration(*Prototype, Identifier, Opts.TheArch,
                                    Opts.Format);
     else
@@ -1048,12 +1055,17 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     // The label is the symbol, with the underscore a format gives a C name;
     // a name LLVM keeps verbatim (`\01`) is the symbol itself.
     llvm::StringRef Raw = Global.getName();
-    OS << " __asm__(\""
-       << escapeCString(Raw.consume_front("\01")
-                            ? Raw.str()
-                            : symbolOfCName(cNameOfGlobal(Raw, true),
-                                            Opts.Format, Opts.TheArch))
-       << "\")";
+    const bool Verbatim = Raw.consume_front("\01");
+    std::string Symbol = Verbatim ? Raw.str()
+                                  : symbolOfCName(cNameOfGlobal(Raw, true),
+                                                  Opts.Format, Opts.TheArch);
+    // An explicit asm label bypasses the compiler's stdcall decoration. The
+    // address in a slot must bind the same routine as a direct C call.
+    if (!Verbatim && Prototype && Opts.TheArch == Arch::X86 &&
+        Opts.Format == BinaryFormat::COFF)
+      if (const auto Bytes = libc::i386WinapiStackBytes(*Prototype))
+        Symbol += "@" + std::to_string(*Bytes);
+    OS << " __asm__(\"" << escapeCString(Symbol) << "\")";
     if (Global.hasExternalWeakLinkage())
       OS << " __attribute__((weak))";
     OS << ";\n";
@@ -1075,9 +1087,10 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   // thunks and descriptors the unit's functions pass to its routines.
   const llvm::Function *ItaniumRoutine =
       Mod.getFunction(llvmc::ItaniumInvokeRoutine);
-  llvm::SmallVector<const llvm::Function *, 3> MsvcRoutines;
+  llvm::SmallVector<const llvm::Function *, 4> MsvcRoutines;
   for (llvm::StringRef Name : {llvm::StringRef("neverd_eh_msvc_invoke"),
                                llvm::StringRef("neverd_eh_msvc_invoke_gs"),
+                               llvm::StringRef("neverd_eh_msvc_setjmp"),
                                llvm::StringRef("neverd_eh_msvc_throw_info")})
     if (const llvm::Function *Routine = Mod.getFunction(Name))
       MsvcRoutines.push_back(Routine);
@@ -1372,6 +1385,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   std::map<std::string, ScalarIntegerThreeWay> IntegerThreeWays;
   std::map<std::string, ScalarUnary> ScalarUnaries;
   FPStateHelperNames.clear();
+  X86DivideErrorHelper.clear();
   AArch64MemoryHelpers.clear();
   SyscallHelperNames.clear();
   // The image's copy of an object a C library header declares (optarg, by
@@ -1398,6 +1412,16 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
             return Call && !Call->use_empty() &&
                    SelectedFunctions.contains(*Call->getFunction());
           });
+    // A saved library callback need not have a direct call to supply its
+    // header. writeForwardDecls leaves its declaration to that header even
+    // in a fragment containing only the address-taking body.
+    if (Fn.isDeclaration() && !Fn.isIntrinsic() && Fn.hasAddressTaken()) {
+      const char *Header = libc::headerFor(functionIdentifier(Fn), Opts.Format);
+      if (Header && !userDeclaresRoutine(cNameOfGlobal(Fn.getName(), true)) &&
+          (OnlyFunction ? SelectedGlobals.count(&Fn)
+                        : isReferencedByProjection(Fn)))
+        Headers.insert(Header);
+    }
     if (!SelectedFunctions.contains(Fn))
       continue;
     if (Fn.isDeclaration() && !Fn.isIntrinsic() &&
@@ -1413,6 +1437,11 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
          (GuardAnalysisOnlyFunctions && isAnalysisOnlyFunction(Fn) &&
           functionNeedsAnalysisOnlyEHWrap(Fn))))
       Headers.insert("excpt.h");
+    // A native physical frame is one basic asm body, not a single
+    // system-register intrinsic. The function writer checks its complete
+    // instruction sequence against the linked image before emitting it.
+    if (Fn.hasFnAttribute("neverd.x86_linux_frame"))
+      continue;
     for (auto &BB : Fn) {
       for (auto &Inst : BB) {
         if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
@@ -1597,6 +1626,10 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
               llvm::report_fatal_error(
                   "shadow stack read target/type mismatch");
           }
+          if (X86DivideErrorHelper.empty() &&
+              x86DivideErrorDivisor(*CI, Opts.TheArch))
+            X86DivideErrorHelper = GlobalIdentifierAllocator.allocate(
+                X86DivideErrorCHelper, "nd_divide_error");
           if (const SyscallConvention *Syscall =
                   modeledSyscallInlineAsm(Opts.TheArch, *CI)) {
             auto [It, Inserted] =
@@ -1913,6 +1946,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
                               Shape.Kind == llvm::Intrinsic::fptosi_sat,
                               FPToIntegerPolicy::Saturate});
   }
+  if (!X86DivideErrorHelper.empty())
+    writeX86DivideErrorCHelper(OS.stream(), X86DivideErrorHelper, Opts.TheArch);
   writeX86FPScalarValueCHelpers(OS, FPStateHelperNames);
   for (const auto &[Word, Name] : AArch64MemoryHelpers)
     writeAArch64AddressMemoryCHelper(
@@ -3056,7 +3091,22 @@ void LLVMCWriter::prepareSourceImportPrototypes(llvm::Module &Mod) {
           Fits = Floating && Call->getType()->isFloatingPointTy() &&
                  Mod.getDataLayout().getTypeStoreSize(Call->getType()) ==
                      Source->ReturnType->Size;
-        else if (Fits)
+        else if (Fits && Opts.TheArch == Arch::X64 &&
+                 Opts.Format == BinaryFormat::COFF && Layout &&
+                 !Layout->ResultPointer && Source->PrototypeFromHeader &&
+                 !isUserFunctionDeclaration(*Source) && !Source->IsVariadic &&
+                 Source->ParamEntryLocations.empty() &&
+                 Source->ReturnType->Kind == NdTypeKind::Struct &&
+                 !Source->ReturnType->IsEnum &&
+                 Source->ReturnType->Passing == NdRecordPassing::ByValue &&
+                 Source->ReturnType->Size &&
+                 Call->getType()->isIntegerTy(Source->ReturnType->Size * 8)) {
+          // Win64 placement proves the C record returns directly in RAX.
+          // Keep the checked parameters and spell the exact integer carrier
+          // instead of losing the entire prototype (f() means f(void) in C23).
+          Source->ReturnType = NdType::makeInt(Source->ReturnType->Size, false);
+          Source->PortablePrototypeDeclaration.clear();
+        } else if (Fits)
           Fits =
               Scalar(Source->ReturnType) && (Call->getType()->isIntegerTy() ||
                                              Call->getType()->isPointerTy());
@@ -3557,6 +3607,16 @@ static bool win32SSE2MathCalls(const llvm::Function &Fn,
   return true;
 }
 
+bool LLVMCWriter::isLinuxVerwObject(const llvm::Function &Fn) const {
+  if (Fn.getName() != "x86_verw_sel" || !EmitFunctionWrapper || !Img ||
+      Fn.isDeclaration() || !Fn.use_empty())
+    return false;
+  auto Address = rewrite_source::getOriginalVA(Fn);
+  if (!Address)
+    throw std::invalid_argument(llvm::toString(Address.takeError()));
+  return *Address && x86LinuxVerwSelector(*Img, **Address, Fn.getName());
+}
+
 void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
   const c_library::ImportPops StdcallPops =
       Img ? c_library::stdcallImportPops(*Img) : c_library::ImportPops();
@@ -3571,7 +3631,9 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // synthesized LLVM declaration. The linker label must use that same
     // identity, including when another declaration already uses its stem.
     const llvm::StringRef CName = FunctionSymbolNames.at(&Fn);
-    if (!linksByLabel(CName, Name))
+    // A copy in the image has an address-qualified stem. A collision
+    // adds a second suffix; use the known identity, not a spelling guess.
+    if (!HeaderRoutineCopies.contains(&Fn) && !linksByLabel(CName, Name))
       return Spelled;
     llvm::raw_string_ostream Label(Spelled.first);
     Label << " __asm__(\"";
@@ -3584,6 +3646,8 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     return Spelled;
   };
   for (auto &Fn : Mod) {
+    if (isLinuxVerwObject(Fn))
+      continue;
     if (OnlyFunction) {
       // Selected fragments need declarations for their referenced providers,
       // including scalar calls and definitions whose bodies are not emitted.
@@ -3641,8 +3705,15 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // its name (writeIncludes).
     const bool UserDeclared =
         Fn.isDeclaration() && userDeclaresRoutine(cNameOfGlobal(RawName, true));
-    if (libc::headerFor(Name, Opts.Format) && !UserDeclared)
+    if (libc::headerFor(Name, Opts.Format) && !UserDeclared) {
+      // The header declares the routine, but not that a weak reference's
+      // address may be null: a compiler would take `if (pthread_key_create)`
+      // for decided. Its declaration again, weak, says so.
+      if (Fn.isDeclaration() && Fn.hasExternalWeakLinkage())
+        OS << "extern __typeof__(" << Name << ") " << Name
+           << " __attribute__((weak));\n";
       continue;
+    }
     if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
         Fn.isDeclaration() && !UserDeclared && Name == RawName &&
         c_stub::isWin32SSE2MathName(Name) &&
@@ -3692,6 +3763,14 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     }
     if (Fn.hasFnAttribute("neverd.x64_dispatch_frame"))
       OS << "__attribute__((ms_abi)) ";
+    // A weak reference's address is null where no module defines it, which
+    // its declaration says: the code tests it (`if (spare) spare();`).
+    if (Fn.isDeclaration() && Fn.hasExternalWeakLinkage())
+      OS << "__attribute__((weak)) ";
+    // The compiler knows a second return only by the declaration, and keeps
+    // no value in a register across the call then.
+    if (Fn.isDeclaration() && Fn.hasFnAttribute(llvm::Attribute::ReturnsTwice))
+      OS << "__attribute__((returns_twice)) ";
     // An i386 stdcall routine pops the arguments its calls push, which a C
     // compiler leaves to it only by its declaration: where its parameters
     // fill the slots its names spell (c_library::stdcallImportPops).
@@ -4314,7 +4393,7 @@ bool emitWithoutDefinitions(LLVMCEmitter &Emitter, const llvm::Module &Mod,
                             llvm::raw_ostream &Out, const CEmitterOptions &Opts,
                             DebugContext *Dbg, const BinaryImage *Img) {
   llvm::ValueToValueMapTy Map;
-  std::unique_ptr<llvm::Module> Copy = llvm::CloneModule(Mod, Map);
+  std::unique_ptr<llvm::Module> Copy = cloneModule(Mod, Map);
   for (const auto &Definition : LeftOut) {
     llvm::Value *Copied = Map.lookup(Definition.first);
     llvm::cast<llvm::Function>(Copied)->deleteBody();
@@ -4447,7 +4526,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   std::optional<llvm::ValueToValueMapTy> ValueMap(std::in_place);
   // The projection clones the whole module even for a single selected body.
   ValueMap->reserve(Mod.getInstructionCount());
-  auto Projection = llvm::CloneModule(Mod, *ValueMap);
+  auto Projection = cloneModule(Mod, *ValueMap);
   // Normalization can remove an otherwise unused frame_end/rsp_init marker.
   // Capture its display context on the private allocation before DCE so
   // debug stack offsets still name the same bytes after normalization.

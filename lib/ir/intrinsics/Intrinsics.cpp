@@ -15,6 +15,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace neverd {
 
@@ -91,6 +92,7 @@ struct CNameTable {
     C(Intrinsic::RISCVFPControl, "neverd_riscv_fp_control");
     C(Intrinsic::PPCFAdd, "neverd_ppc_fadd");
     C(Intrinsic::PPCFMul, "neverd_ppc_fmul");
+    C(Intrinsic::X86LinuxGetUser64, "neverd_x86_linux_get_user64");
     C(Intrinsic::X86LinuxStackPointer, "neverd_x86_linux_stack_pointer");
     C(Intrinsic::X86LinuxStackCall, "neverd_x86_linux_stack_call");
     C(Intrinsic::X86LinuxVaStart, "neverd_x86_linux_va_start");
@@ -178,10 +180,21 @@ constexpr LlvmCNameEntry kLlvmCNames[] = {
 
 };
 
+// Call display asks about ordinary imports too. Reject them before
+// walking the exact spellings, and keep the shortcut tied to the table.
+constexpr std::string_view LlvmPrefix = "llvm.";
+static_assert([] {
+  for (const auto &Entry : kLlvmCNames)
+    if (!std::string_view(Entry.LlvmName).starts_with(LlvmPrefix))
+      return false;
+  return true;
+}());
+
 } // anonymous namespace
 
 const char *llvmIntrinsicToCName(const char *LLVMName) {
-  if (!LLVMName)
+  if (!LLVMName ||
+      std::strncmp(LLVMName, LlvmPrefix.data(), LlvmPrefix.size()) != 0)
     return nullptr;
   for (auto &E : kLlvmCNames)
     if (std::strcmp(E.LlvmName, LLVMName) == 0)
@@ -225,6 +238,7 @@ struct SideEffectTable {
     SIDEEFFECT(Intrinsic::PPCFMul);
     SIDEEFFECT(Intrinsic::X86LinuxStackPointer);
     SIDEEFFECT(Intrinsic::X86LinuxStackCall);
+    SIDEEFFECT(Intrinsic::X86LinuxGetUser64);
     SIDEEFFECT(Intrinsic::X86LinuxVaStart);
     SIDEEFFECT(Intrinsic::X86LinuxEncls);
     SIDEEFFECT(Intrinsic::X86LinuxVaEnd);

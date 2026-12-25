@@ -76,6 +76,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIStackFrame.cpp
     capi/NeverDCAPIRegisterFlow.cpp
     capi/NeverDCAPIImmediates.cpp
+    capi/NeverDCAPIInstructionSearch.cpp
     capi/AnalystStackObjects.cpp
     capi/NeverDCAPIEnumValue.cpp
     capi/NeverDCAPIRoundtrip.cpp

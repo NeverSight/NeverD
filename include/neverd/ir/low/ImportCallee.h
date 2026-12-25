@@ -24,6 +24,7 @@
 #include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
 #include <functional>
@@ -78,6 +79,13 @@ inline std::string importCalleeCName(const BinaryImage &Img, va_t Addr) {
   return Name.empty() ? Name : cNameOfSymbol(Name, Img.Format, Img.Arch).str();
 }
 
+/// Number of leading pointer arguments borrowed for the byte count in
+/// the final argument, or zero for an unknown contract. Requires a proved
+/// import binding. A caller using the returned address or overriding the
+/// prototype cannot use this to establish nonescape.
+unsigned importBytePointerCount(const BinaryImage &Image, va_t Address,
+                                size_t Arity);
+
 /// Whether the import a call to \p Addr reaches, through its stub or its
 /// slot, is a compiler runtime routine that returns a double word on a target
 /// of \p WordBytes registers (libc::returnsDoubleWord): `__udivti3` returns
@@ -121,6 +129,12 @@ struct LoadedCallSlotProof {
   /// An observational query may retain and cross exact alignment checks.
   /// Ordinary callable/relocation proofs keep their existing refusal.
   bool AllowAlignmentChecks = false;
+  /// The cells the loader binds to an address of the image
+  /// (BinaryImage::BoundObjectCells). A slot whose own address the code
+  /// loaded from one is the slot at the address the cell holds, as
+  /// position-independent code reaches an exported function pointer:
+  /// `mov rax, [rip + hook@GOTPCREL]; call [rax]`.
+  const std::map<va_t, va_t> *BoundCells = nullptr;
 };
 
 /// The register an instruction keeps the bits of under a mask, and the
@@ -196,6 +210,10 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
   size_t End = Index;
   bool Loaded = false;
   uint64_t Addend = 0;
+  // The slot's address was loaded from a cell (Proof->BoundCells), and what
+  // the code added to it before the slot's own load.
+  bool ThroughCell = false;
+  uint64_t SlotAddend = 0;
   unsigned LiteralBits = 0;
   // The bits an instruction set over the address the rest of the walk
   // reaches, which it kept under the mask (mergedRegisterBits).
@@ -207,7 +225,12 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
                            : Var.Offset;
       if (Merged)
         Value = (Value & Merged->KeptMask) | Merged->Bits;
-      return static_cast<va_t>(Value + Addend);
+      if (!ThroughCell)
+        return static_cast<va_t>(Value + Addend);
+      const auto Cell = Proof->BoundCells->find(Value + Addend);
+      if (Cell == Proof->BoundCells->end())
+        return std::nullopt;
+      return static_cast<va_t>(Cell->second + SlotAddend);
     }
     if (!Var.isReg() && !Var.isTemp())
       return std::nullopt;
@@ -289,6 +312,16 @@ loadedCallSlot(llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
       Var = Def->Inputs[0];
       continue;
     }
+    // The slot's own address comes from a load: of a cell the loader binds
+    // to it, which the rest of the walk must reach as a constant.
+    if (Loaded && !ThroughCell && Def->Opcode == NdOp::LOAD && Proof &&
+        Proof->BoundCells && !LiteralBits && !Merged) {
+      ThroughCell = true;
+      SlotAddend = Addend;
+      Addend = 0;
+      Var = Def->Inputs[0];
+      continue;
+    }
     if (Def->Opcode == NdOp::COPY && (Loaded || !Def->Inputs[0].isConst())) {
       if (LiteralBits && Def->Inputs[0].Size != Def->Output.Size)
         return std::nullopt;
@@ -344,29 +377,42 @@ struct ImportedCallSlotFacts {
 /// Extend ordinary import-slot lookup through preserved registers and exact
 /// private spills. Complete independently authenticated declarations own call
 /// effects; shared SourceFrameAnalysis owns reaching bytes and escape checks.
-/// These facts do not replace a cached runtime pointer with a fresh IAT load.
-ImportedCallSlotFacts
-importedCallSlotFacts(const LowFunc &Function, const BinaryImage &Image,
-                      const std::map<va_t, FloatingCallArguments> &Signatures,
-                      const std::map<va_t, va_t> *ArgumentSources = nullptr);
+/// A fixed integer/stack ABI can establish register preservation, but does
+/// not by itself prove that memory survived the call. TransferArgumentBytes
+/// gives the size of the argument words of a known byte transfer: either
+/// the exact callee pop or a register-only contract without a home area.
+/// Neither supplies the length being copied. Keep the original runtime load.
+ImportedCallSlotFacts importedCallSlotFacts(
+    const LowFunc &Function, const BinaryImage &Image,
+    const std::map<va_t, FloatingCallArguments> &Signatures,
+    const std::map<va_t, va_t> *ArgumentSources = nullptr,
+    llvm::function_ref<bool(va_t)> HasIntegerABI = {},
+    llvm::function_ref<unsigned(va_t)> TransferArgumentBytes = {});
 
 /// The routine whose arguments the indirect call \p Op passes, as
 /// \p ArgumentSources keys it by the address of the function-pointer variable
 /// the call goes through (collectPointerVariableCallees): the call's constant
-/// slot, or the slot its target register was loaded from.
-inline std::optional<va_t>
-pointerVariableArgumentsFrom(const std::map<va_t, va_t> *ArgumentSources,
-                             llvm::ArrayRef<LowBlock> Blocks,
-                             const LowBlock &Block, size_t Index,
-                             const LowOp &Op) {
+/// slot, or the slot its target was loaded from, by a register or within
+/// the call's own instruction. The slot's address may itself come from one
+/// of \p BoundCells (BinaryImage::BoundObjectCells), as position-independent
+/// code reaches a variable the image exports.
+inline std::optional<va_t> pointerVariableArgumentsFrom(
+    const std::map<va_t, va_t> *ArgumentSources,
+    llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block, size_t Index,
+    const LowOp &Op, const std::map<va_t, va_t> *BoundCells = nullptr) {
   if (!ArgumentSources || ArgumentSources->empty() ||
       Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs == 0)
     return std::nullopt;
   std::optional<va_t> Slot;
-  if (Op.Inputs[0].isConst())
+  if (Op.Inputs[0].isConst()) {
     Slot = Op.Inputs[0].Offset;
-  else if (Op.Inputs[0].isReg())
-    Slot = loadedCallSlot(Blocks, Block, Index, Op.Inputs[0]);
+  } else if (Op.Inputs[0].isReg() || Op.Inputs[0].isTemp()) {
+    LoadedCallSlotProof Proof;
+    Proof.BoundCells =
+        BoundCells && !BoundCells->empty() ? BoundCells : nullptr;
+    Slot = loadedCallSlot(Blocks, Block, Index, Op.Inputs[0],
+                          Proof.BoundCells ? &Proof : nullptr);
+  }
   if (!Slot)
     return std::nullopt;
   const auto It = ArgumentSources->find(*Slot);

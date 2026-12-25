@@ -13,10 +13,10 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
-#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
+#include "ReportTable.h"
 #include "ScreenRoom.h"
 #include "WorkbenchStyle.h"
 
@@ -75,7 +75,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   LeftLayout->addWidget(Side);
   Functions =
       new ComparisonModel(Session, ComparisonModel::Kind::FlowFunctions, this);
-  FunctionTable = ComparisonTable::byHeadings(Left, Functions, "flowFunctions");
+  FunctionTable = ReportTable::byHeadings(Left, Functions, "flowFunctions");
   for (int Column : {2, 3, 4, 5})
     FunctionTable->hideColumn(Column);
   FunctionTable->horizontalHeader()->setSectionResizeMode(1,
@@ -95,7 +95,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   FunctionStatus->setMinimumHeight(Side->sizeHint().height());
   TopLayout->addWidget(FunctionStatus);
   Nodes = new ComparisonModel(Session, ComparisonModel::Kind::FlowNodes, this);
-  NodeTable = ComparisonTable::byHeadings(Top, Nodes, "flowNodes");
+  NodeTable = ReportTable::byHeadings(Top, Nodes, "flowNodes");
   NodeTable->setColumnWidth(2, 145);
   NodeTable->horizontalHeader()->setStretchLastSection(false);
   NodeTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
@@ -142,7 +142,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   Slice = new ComparisonModel(Session, ComparisonModel::Kind::FlowSlice, this);
   Accesses =
       new ComparisonModel(Session, ComparisonModel::Kind::FlowAccesses, this);
-  SliceTable = ComparisonTable::byHeadings(Bottom, Slice, "flowSlice");
+  SliceTable = ReportTable::byHeadings(Bottom, Slice, "flowSlice");
   SliceTable->setColumnWidth(2, 145);
   SliceTable->horizontalHeader()->setStretchLastSection(false);
   SliceTable->horizontalHeader()->setSectionResizeMode(

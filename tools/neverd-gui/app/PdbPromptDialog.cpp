@@ -11,6 +11,7 @@
 #include "PdbPromptDialog.h"
 
 #include "../Config.h"
+#include "DiagnosticText.h"
 #include "ElidedLabel.h"
 #include "LoadHeading.h"
 #include "Session.h"
@@ -284,7 +285,7 @@ void PdbPromptDialog::verify(const QString &path) {
       },
       [this, attempt](const QString &, const QString &message) {
         if (attempt == attempt_)
-          failed(message, true);
+          failed(workerDiagnostic(message), true);
       });
 }
 

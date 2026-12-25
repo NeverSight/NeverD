@@ -21,7 +21,6 @@
 #include "ComparisonRegionsDialog.h"
 #include "ComparisonReviewDialog.h"
 #include "ComparisonSourceView.h"
-#include "ComparisonTable.h"
 #include "ComparisonValidationDialog.h"
 #include "DialogReturnKey.h"
 #include "FilePathEdit.h"
@@ -30,6 +29,7 @@
 #include "ItemViewActivation.h"
 #include "LoadHeading.h"
 #include "ModelessDialog.h"
+#include "ReportTable.h"
 #include "ScreenRoom.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
@@ -549,7 +549,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Functions =
       new ComparisonModel(Session, ComparisonModel::Kind::Functions, this);
   auto *List =
-      new ComparisonTable(Inventory, Functions, "comparisonFunctions", {1});
+      new ReportTable(Inventory, Functions, "comparisonFunctions", {1});
   FunctionTable = List;
   FunctionTable->setSortingEnabled(true);
   FunctionTable->horizontalHeader()->setSectionResizeMode(
@@ -701,7 +701,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Instructions =
       new ComparisonModel(Session, ComparisonModel::Kind::Instructions, this);
   InstructionTable =
-      new ComparisonTable(Tabs, Instructions, "comparisonInstructions", {4, 2});
+      new ReportTable(Tabs, Instructions, "comparisonInstructions", {4, 2});
   auto *Header = InstructionTable->horizontalHeader();
   Header->ensurePolished();
   const int AddressWidth =

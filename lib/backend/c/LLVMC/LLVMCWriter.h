@@ -17,6 +17,7 @@
 #include "../CIdentifier.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
+#include "../CallArgumentConstants.h"
 #include "../DebugParamBinding.h"
 #include "LLVMCSourceFunctions.h"
 
@@ -63,6 +64,10 @@
 namespace neverd {
 
 class RelocationProvenanceIndex;
+
+namespace c_detail {
+struct WindowsPrintfCall;
+}
 
 using LLVMCInstructionAddresses =
     llvm::DenseMap<const llvm::Instruction *, std::optional<va_t>>;
@@ -216,6 +221,7 @@ public:
   void writeReferencedImageObjects(llvm::ArrayRef<const llvm::Function *> Fns,
                                    llvm::StringRef Text,
                                    llvm::StringRef Globals);
+  bool isLinuxVerwObject(const llvm::Function &Fn) const;
   void writeForwardDecls(llvm::Module &Mod);
   const char *mipsModeAttribute(const llvm::Function &Function, bool HasBody);
 
@@ -245,7 +251,7 @@ public:
   void setupFunction(llvm::Function &Fn);
   void emitFunctionDecls(llvm::Function &Fn);
   void scanReferencedBlocks(llvm::Function &Fn);
-  void writeBlockLabel(const llvm::BasicBlock &BB);
+  void writeBlockLabel(const llvm::BasicBlock &BB, int Indent);
   void planExpressionMaterialization(llvm::Function &Fn);
   void collectVectorGathers(llvm::Function &Fn);
   void markInlinable(llvm::Function &Fn);
@@ -276,7 +282,10 @@ public:
     std::string Clause;
     const llvm::CatchSwitchInst *Switch = nullptr;
     const llvm::CleanupPadInst *Cleanup = nullptr;
+    /// The clause's blocks in the order they print.
     std::vector<const llvm::BasicBlock *> Body;
+    /// The block that prints right behind the statement, if one does.
+    const llvm::BasicBlock *Follower = nullptr;
   };
   std::vector<EHWrapClause> collectWindowsEHWraps(const llvm::Function &Fn);
   void writeEHWrapOpen(const EHWrapClause &Clause, int Indent);
@@ -427,6 +436,12 @@ public:
   bool allocaStoreIsHidden(const llvm::AllocaInst *Slot,
                            const llvm::Value *Stored);
   bool instructionIsPrinted(const llvm::Instruction &Inst);
+  /// Whether \p Address leads through a pointer of the program, and not to an
+  /// object the unit names.
+  bool isThroughPointer(const llvm::Value *Address) const;
+  /// Whether \p Load reads one number through a pointer only for the access to
+  /// happen: C names no variable for what it reads.
+  bool isDiscardedRead(const llvm::LoadInst &Load) const;
   bool precedesInLayout(const llvm::BasicBlock *Earlier,
                         const llvm::BasicBlock *Later) const;
   bool isPrintPassthrough(const llvm::BasicBlock *BB);
@@ -558,10 +573,11 @@ public:
       const llvm::BasicBlock *&SkipTarget);
   /// True arm sits after a fallthrough that reaches the same join, and that
   /// join has no other entry. Both arms print as if/else and the join follows.
+  /// \p Region is what prints between the else's braces; an arm of it that is
+  /// laid out behind the join is not part of it.
   bool laterTrueArmJoinsFallthrough(
       const llvm::BasicBlock *From, const llvm::BasicBlock *Else,
       llvm::SmallVectorImpl<const llvm::BasicBlock *> &Region,
-      llvm::SmallVectorImpl<const llvm::BasicBlock *> &Side,
       const llvm::BasicBlock *&Arm, const llvm::BasicBlock *&Join);
   /// Two or more condition-only blocks share one false block. The last true
   /// edge is a straight arm to the same join that false block reaches, and
@@ -574,9 +590,9 @@ public:
   bool blockOnlyFeedsBranch(const llvm::BasicBlock *BB);
   bool conditionNeedsStatements(const llvm::BasicBlock *BB);
   std::string nestedConditionText(const llvm::BasicBlock *BB);
-  /// Next block's false edge rejoins this condition's true target, and its
-  /// true edge is a straight arm. Null when the block has a printed
-  /// statement, another entry, or a different rejoin.
+  /// Next block's false edge rejoins this condition's true target, which
+  /// prints behind it, and its true edge is a straight arm. Null when the
+  /// block has a printed statement, another entry, or a different rejoin.
   const llvm::BasicBlock *andRejoinTest(const llvm::BasicBlock *From,
                                         const llvm::BasicBlock *Else);
   /// Next block is only a conditional goto to \p Target, same as \p Pred.
@@ -630,8 +646,11 @@ public:
   const llvm::BasicBlock *sharedReturnEpilogue(const llvm::BasicBlock *Tail);
   bool storeFeedsPhiCallTail(const llvm::StoreInst *SI);
   /// One call laid out immediately before the header it branches to. Its
-  /// only predecessor is later, so the call prints on that back edge.
+  /// only way in comes from later code, so the call prints on that back edge.
   bool backEdgeCallBeforeHeader(const llvm::BasicBlock *BB);
+  /// Whether some way to \p BB prints no jump, because \p BB prints next
+  /// after the block it comes from. Blocks that only jump are no such block.
+  bool wayFallsInto(const llvm::BasicBlock *BB);
   /// Unconditional branch into an EH marker printed next by the main walk.
   /// Intervening handler blocks print later inside the exception clause.
   bool uncondBranchFallsIntoEHBoundary(const llvm::BasicBlock *From,
@@ -653,7 +672,9 @@ public:
   std::optional<std::string> invertedRelationalTextImpl(const llvm::Value *V);
   uint16_t llvmAccessSize(const llvm::Type *Ty) const;
   void noteAllocaStore(const llvm::AllocaInst *Slot, const llvm::Value *Stored);
-  void discoverSyntheticFrame(llvm::Function &Fn);
+  void
+  discoverFrameAndCalls(llvm::Function &Fn,
+                        llvm::SmallVectorImpl<const llvm::CallBase *> &Calls);
   void collectTypedHomes(llvm::Function &Fn);
   /// The pointer type the callee's prototype gives argument \p Index of
   /// \p Call: its debug information or the MSVC callee table.
@@ -798,6 +819,28 @@ public:
   /// whether the text is an address, as valueStr reports it.
   std::string callArgStr(const llvm::Value *Arg, const llvm::CallBase &Call,
                          unsigned ArgIdx, bool *PointerSpelling = nullptr);
+  c_detail::WindowsPrintfCall printfArguments(const llvm::CallBase &Call,
+                                              llvm::StringRef Name,
+                                              unsigned Printed) const;
+  void collectPrintfLoadTypes(const llvm::CallBase &Call);
+  c_detail::CallWrappers<llvm::Function> Wrappers;
+  const llvm::Function *wrapperTransfer(const llvm::Function &Func,
+                                        c_detail::ArgumentTransfer &Step,
+                                        c_detail::ParameterDomains &Seed) const;
+  c_detail::CallRoles windowsCallRoles(const llvm::CallBase &Call,
+                                       llvm::StringRef Name,
+                                       const FunctionSym *Function,
+                                       unsigned Printed);
+  void collectArgumentDomains(llvm::ArrayRef<const llvm::CallBase *> Calls);
+  c_detail::ArgumentFlow<llvm::Value> ArgumentFlow;
+  TypeRef argumentEnum(const llvm::Value *V) const;
+  std::string testConstant(const llvm::Value *Value, uint64_t Bits);
+  std::string switchLabel(const llvm::SwitchInst &Switch,
+                          const llvm::ConstantInt *Value, bool Normalize);
+  std::string argumentOperand(const llvm::Instruction &Owner,
+                              const llvm::Value *V);
+  /// A view of a single-consumer raw read. Does not retype the pointer or IR.
+  llvm::DenseMap<const llvm::Value *, TypeRef> PrintfLoadTypes;
   /// Whether the declaration written for \p Call's callee, or the type a
   /// call through a pointer casts it to, is its LLVM prototype, with an
   /// integer parameter at \p ArgIdx: C converts no address to it
@@ -805,13 +848,10 @@ public:
   bool declaredParameterIsInteger(const llvm::CallBase &Call,
                                   llvm::StringRef CalleeName,
                                   unsigned ArgIdx) const;
-  /// Whether \p Text, \p Pointer as the call spells it, is the address of a
-  /// frame member whose type, which the frame record lays the member out as,
-  /// \p Declared does not point to: C converts it to such a parameter only
-  /// through void *.  A void * parameter takes it as it is; where no
-  /// declaration types the parameter, any such address counts.
-  bool frameAddressOfOtherType(const llvm::Value &Pointer, llvm::StringRef Text,
-                               const TypeRef &Declared) const;
+  /// Pass an address to a header's object-pointer parameter without
+  /// narrowing a buffer to a synthetic member or changing its address.
+  std::string headerFrameArgument(const llvm::Value &Pointer, std::string Text,
+                                  const TypeRef &Declared) const;
   std::optional<std::string> enumeratorDisplay(const TypeRef &Ty,
                                                uint64_t Val) const;
   TypeRef enumTypeUsedAsCallArg(const llvm::AllocaInst *Slot) const;
@@ -857,6 +897,10 @@ public:
                    int Indent);
   void writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent);
   void writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent);
+  /// Writes what the catch \p Dispatch, by which a handler's local unwind
+  /// resumes the function (llvmcHandlerResumeTarget), computes, and the values
+  /// its edge to the resumed block selects.
+  void writeHandlerResumeValues(const llvm::BasicBlock &Dispatch, int Indent);
   std::string windowsEHFilterExpr(const llvm::CatchSwitchInst &CS);
   std::string SEHParentFrameName;
   std::string windowsCxxCatchType(const llvm::CatchPadInst &Pad);
@@ -968,6 +1012,7 @@ public:
   /// vector's first element for the element lvalue `(v)[i]`.
   std::string bitCastSourceStr(const llvm::Value *V);
   std::string globalNameStr(const llvm::GlobalValue *Global);
+  const llvm::Constant *foldConstantExpr(const llvm::Constant *C) const;
   /// Integer constants retain their literal bits. Pointer constants carry
   /// their address interpretation explicitly.
   std::string constStr(const llvm::Constant *C,
@@ -1087,6 +1132,8 @@ public:
   CProjectionIdentifierAllocator GlobalIdentifierAllocator;
   std::string Win64CallABI;
   std::map<std::pair<Intrinsic, unsigned>, std::string> FPStateHelperNames;
+  /// Raises a Windows program's divide error; empty where no division needs it.
+  std::string X86DivideErrorHelper;
   std::map<uint32_t, std::string> AArch64MemoryHelpers;
   /// The helper each modeled supervisor call in the unit prints through.
   std::map<Intrinsic, std::string> SyscallHelperNames;
@@ -1152,6 +1199,9 @@ public:
   std::set<const llvm::CallInst *> CapturedX87StatusCalls;
   std::map<const llvm::BasicBlock *, std::string> BlockLabels;
   std::map<const llvm::BasicBlock *, size_t> DeferredBlockLabels;
+  /// The blocks at whose label Clang must be told that a jump there left an
+  /// `__except`'s `__try` (COFFSEHStates.h).
+  std::set<const llvm::BasicBlock *> SEHLandings;
   std::set<const llvm::BasicBlock *> ReferencedBlocks;
   /// The function each label table is defined in (collectLabelTables).
   llvm::DenseMap<const llvm::GlobalVariable *, const llvm::Function *>
@@ -1181,6 +1231,7 @@ public:
   bool NeedsUnalignedTypes = false;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
+  c_detail::WindowsConstants WindowsConstants;
   std::set<std::string> IntrinsicMappedNames;
   LLVMCAnalysisState Analysis;
   llvm::DominatorTree Dominators;
@@ -1391,6 +1442,11 @@ public:
   bool FrameRecord = false;
   bool IndirectFrameRecord = false;
   std::string FrameRecordName;
+  /// When all observers are confined to independently accessed words,
+  /// the surviving interval in the original alloca's coordinates.
+  std::optional<std::pair<uint64_t, uint64_t>> FrameRecordBounds;
+  /// Address within the shared storage, not within one of its fields.
+  std::string frameRecordByteAddress(uint64_t Off) const;
   /// \p Slot's spelling: its name, or its member of the frame record.
   std::string slotText(const NamedFrameSlot &Slot) const;
   /// Whether a member of type \p Ty (`uint64_t` when null) at frame offset
@@ -1464,6 +1520,9 @@ public:
     std::vector<const llvm::Instruction *> Escapes;
   };
   mutable std::map<const llvm::AllocaInst *, LocalAddressUses> LocalEscapes;
+  /// The width of a proven private scalar comes from an independent
+  /// full access, not the pointer, transfer length or a narrow update.
+  std::map<uint64_t, uint16_t> FrameScalarWidths;
   /// Different overlapping memory extents cannot become independent scalar
   /// locals. Keep unnamed views of those bytes in the shared backing frame.
   std::set<uint64_t> OverlappingFrameAccessOffsets;
@@ -1489,7 +1548,7 @@ public:
   bool ReturnsNoValue = false;
   bool InferredVoid = false;
   int EHTryDepth = 0;
-  bool EHWrapIsCxx = false;
+  bool InCxxCleanup = false;
   /// Blocks whose terminator is `llvm.seh.try.begin` or `llvm.seh.try.end`.
   std::set<const llvm::BasicBlock *> EHBoundaryBlocks;
   /// Handler/dispatch blocks omitted from the main EH block walk.
@@ -1504,10 +1563,15 @@ public:
   /// Calls printed alone although their result has users. A copy that still
   /// reads one reads the undefined value the call left, zero.
   std::set<const llvm::Value *> UnassignedCallResults;
-  /// A range clause's first block that only jumps and whose jump the clause
-  /// prints, and whether it prints a goto: a clause otherwise leaves its
-  /// statement for the block printed next, without the edge's copies.
+  /// A clause's first block that only jumps, or its pad when the handler is a
+  /// block of the normal flow: the clause prints that jump, with a goto where
+  /// the value says so. It otherwise leaves its statement for the block printed
+  /// next, without the edge's copies.
   std::map<const llvm::BasicBlock *, bool> EHRangeHandlerJumps;
+  /// The clause each block of one prints in, and its place in that Body.
+  llvm::DenseMap<const llvm::BasicBlock *,
+                 std::pair<const EHWrapClause *, size_t>>
+      EHClausePlaces;
   /// PHIs in a continuation moved beyond the EH wrap need path-local copies.
   std::set<const llvm::BasicBlock *> EHMovedContinuationBlocks;
   /// Try-end labels whose normal incoming branch was actually printed as

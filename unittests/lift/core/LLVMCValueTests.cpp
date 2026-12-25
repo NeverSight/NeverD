@@ -390,6 +390,48 @@ TEST(LLVMCValues, TwoImportsOfOneStemTakeTwoIdentifiers) {
       << Source;
 }
 
+TEST(LLVMCValues, AddressTakenAndCalledCopiesKeepTheirLinkSymbol) {
+  // A direct call and a stored callback can have distinct LLVM declarations
+  // for the same image routine. The C allocator disambiguates the second
+  // after its address suffix, but the linker must still see the image name.
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto M = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    declare i64 @memcpy(i64, i64, i64)
+    declare i64 @saved_writer(i64, i64, i64)
+    declare i64 @memmove(i64, i64, i64)
+    define i64 @select_writer(ptr %out, i64 %dst, i64 %src) {
+      store ptr @saved_writer, ptr %out
+      %p = getelementptr ptr, ptr %out, i64 1
+      store ptr @memmove, ptr %p
+      %r = call i64 @memcpy(i64 %dst, i64 %src, i64 4)
+      ret i64 %r
+    }
+  )ir",
+                                     Error, Context);
+  ASSERT_TRUE(M);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  constexpr va_t Copy = 0x401000;
+  Image.addSymbol("memcpy", Copy, 16, true).Origin = NameOrigin::Stated;
+  rewrite_source::setOriginalVA(*M->getFunction("memcpy"), Copy);
+  rewrite_source::setOriginalVA(*M->getFunction("saved_writer"), Copy);
+  ASSERT_FALSE(llvm::verifyModule(*M, &llvm::errs()));
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*M, Stream, Options, nullptr, &Image));
+  const llvm::StringRef Text(Source);
+  EXPECT_TRUE(Text.contains("#include <string.h>")) << Source;
+  EXPECT_EQ(Text.count("__asm__(\"memcpy\")"), 2u) << Source;
+}
+
 TEST(LLVMCValues, AReadOnlyViewAWiderMirrorHoldsIsThatObject) {
   // The emitter mirrors a Mach-O header whole and also keeps an 8-byte view
   // of it, both at its address, which C names by one identifier. The unit
@@ -8542,6 +8584,45 @@ TEST(LLVMCValues, RemaindersWithInlineOperandsPublishTheirResult) {
     compileAndRun(Source + Main, Optimization);
 }
 
+TEST(LLVMCValues, AComparedSignedRemainderStaysSigned) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("compared_remainder", Context);
+  auto *Word = llvm::Type::getInt32Ty(Context);
+  std::string Main = "int main(void) {\n";
+  const std::pair<std::string, llvm::CmpInst::Predicate> Comparisons[] = {
+      {"is_three", llvm::CmpInst::ICMP_EQ},
+      {"is_not_three", llvm::CmpInst::ICMP_NE},
+      {"below_three", llvm::CmpInst::ICMP_ULT}};
+  for (const auto &[Name, Predicate] : Comparisons) {
+    auto *Function = llvm::Function::Create(
+        llvm::FunctionType::get(Word, {Word}, false),
+        llvm::GlobalValue::ExternalLinkage, Name, Module);
+    llvm::IRBuilder<> Builder(
+        llvm::BasicBlock::Create(Context, "entry", Function));
+    auto *Remainder =
+        Builder.CreateSRem(Function->getArg(0), Builder.getInt32(5));
+    Builder.CreateRet(Builder.CreateZExt(
+        Builder.CreateICmp(Predicate, Remainder, Builder.getInt32(3)), Word));
+    // The cast that makes the comparison unsigned must not reach into the
+    // remainder: -3 leaves -3, and 4294967293 leaves 3.
+    for (int32_t Input : {-71, -13, -3, -1, 0, 3, 8, 71}) {
+      const bool Holds = llvm::ICmpInst::compare(
+          llvm::APInt(32, static_cast<uint32_t>(Input % 5)), llvm::APInt(32, 3),
+          Predicate);
+      Main += "  if (" + Name + "(" +
+              std::to_string(static_cast<uint32_t>(Input)) +
+              "U) != " + (Holds ? "1" : "0") + ") return 1;\n";
+    }
+  }
+  Main += "  return 0;\n}\n";
+  ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(Module, Out, {}));
+  for (llvm::StringRef Optimization : {"-O0", "-O2"})
+    compileAndRun(Source + Main, Optimization);
+}
+
 TEST(LLVMCValues, LongExpressionBoundariesSurviveReorderedBlocks) {
   for (bool Reverse : {false, true}) {
     llvm::LLVMContext Context;
@@ -10244,6 +10325,317 @@ int main(void) {
 #endif
   (void)store_through(1);
   return 4;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
+// Three ways to one join: the first test's true arm, and two arms of the test
+// in its else. The last of them is laid out behind the join, so that test
+// jumps to it. Before, nothing printed it, and its label was missing.
+TEST(LLVMCValues, AnArmLaidOutBehindTheJoinIsPrinted) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @three_ways(i32 %kind, ptr %out) {
+entry:
+  %large = icmp ugt i32 %kind, 1
+  br i1 %large, label %other, label %small
+small:
+  %none = icmp eq i32 %kind, 0
+  br i1 %none, label %zero, label %one
+zero:
+  store i32 10, ptr %out, align 4
+  %unread = call i32 @missing()
+  br label %join
+join:
+  %after = getelementptr i32, ptr %out, i64 1
+  store i32 5, ptr %after, align 4
+  ret i32 %kind
+other:
+  store i32 30, ptr %out, align 4
+  br label %join
+one:
+  store i32 20, ptr %out, align 4
+  %last = getelementptr i32, ptr %out, i64 2
+  store i32 21, ptr %last, align 4
+  br label %join
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS));
+  Source += R"c(
+int main(void) {
+  static const uint32_t want[3][3] = {{10, 5, 0}, {20, 5, 21}, {30, 5, 0}};
+  for (uint32_t kind = 0; kind < 3; ++kind) {
+    uint32_t out[3] = {0, 0, 0};
+    if (three_ways(kind, out) != kind) return 1;
+    for (int i = 0; i < 3; ++i)
+      if (out[i] != want[kind][i]) return 2;
+  }
+  return 0;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
+// The IR of a function given as a drawing of its control flow. Its blocks stand
+// in layout order, each with its number, what it does and where it goes: 'm'
+// calls mark, 's' stores, 'u' reads a value nobody knows, 'p' marks which way
+// led here. ">n" goes to block n, "?n:m" tests a bit of the argument of its
+// own, "@n:m" asks the driver, "=n:m:k" is a switch, and "." returns.
+std::string drawnFunction(llvm::StringRef Drawing) {
+  struct Block {
+    std::string Number, Work, Exit;
+    llvm::SmallVector<llvm::StringRef, 3> To;
+  };
+  std::vector<Block> Blocks;
+  llvm::SmallVector<llvm::StringRef, 8> Texts;
+  Drawing.split(Texts, '|');
+  Blocks.reserve(Texts.size());
+  for (llvm::StringRef Text : Texts) {
+    llvm::SmallVector<llvm::StringRef, 3> Parts;
+    Text.split(Parts, ' ', -1, false);
+    Blocks.push_back({Parts.front().str(),
+                      Parts.size() > 2 ? Parts[1].str() : std::string(),
+                      Parts.back().str(),
+                      {}});
+    llvm::StringRef(Blocks.back().Exit)
+        .drop_front()
+        .split(Blocks.back().To, ':', -1, false);
+  }
+  std::string IR;
+  llvm::raw_string_ostream OS(IR);
+  OS << "define i32 @meant(i32 %a, ptr %out) {\n";
+  unsigned Bit = 0;
+  for (const Block &B : Blocks) {
+    const std::string &N = B.Number;
+    OS << 'b' << N << ":\n";
+    if (llvm::StringRef(B.Work).contains('p')) {
+      OS << "  %p" << N << " = phi i32 ";
+      llvm::ListSeparator Comma;
+      unsigned Value = 100;
+      for (const Block &From : Blocks)
+        for (llvm::StringRef To : From.To)
+          if (To == N)
+            OS << Comma << "[ " << Value++ << ", %b" << From.Number << " ]";
+      OS << '\n';
+    }
+    for (char Work : B.Work) {
+      if (Work == 'm')
+        OS << "  call void @mark(i32 " << N << ")\n";
+      else if (Work == 'p')
+        OS << "  call void @mark(i32 %p" << N << ")\n";
+      else if (Work == 'u')
+        OS << "  %u" << N << " = call i32 @missing()\n";
+      else if (Work == 's')
+        OS << "  %s" << N << " = getelementptr i32, ptr %out, i64 " << N
+           << "\n  store i32 1, ptr %s" << N << ", align 4\n";
+    }
+    if (B.Exit[0] == '.') {
+      OS << "  ret i32 " << N << '\n';
+    } else if (B.Exit[0] == '>') {
+      OS << "  br label %b" << B.To[0] << '\n';
+    } else if (B.Exit[0] == '=') {
+      OS << "  %v" << N << " = and i32 %a, 7\n  switch i32 %v" << N
+         << ", label %b" << B.To[0] << " [ i32 1, label %b" << B.To[1]
+         << " i32 2, label %b" << B.To[2] << " ]\n";
+    } else {
+      if (B.Exit[0] == '@')
+        OS << "  %v" << N << " = call i32 @again()\n";
+      else
+        OS << "  %v" << N << " = and i32 %a, " << (1u << Bit++) << '\n';
+      OS << "  %c" << N << " = icmp ne i32 %v" << N << ", 0\n  br i1 %c" << N
+         << ", label %b" << B.To[0] << ", label %b" << B.To[1] << '\n';
+    }
+  }
+  OS << "}\n";
+  return IR;
+}
+
+// Print the function @meant of \p IR and run it beside that IR on every path.
+void expectSamePaths(llvm::StringRef IR) {
+  using namespace llvm;
+  const std::string Meant = R"(
+declare void @mark(i32)
+declare i32 @again()
+declare i32 @missing() "neverd.source.unknown-value"
+)" + IR.str();
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(Meant, Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  Module->getFunction("meant")->setName("printed");
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS));
+  Source += R"c(
+uint32_t meant(uint32_t, void *);
+static uint32_t trace[64], length, answers;
+void mark(uint32_t value) { if (length < 64) trace[length++] = value; }
+// Eight answers, then their opposites, and so on: no loop goes on for ever.
+uint32_t again(void) {
+  uint32_t go = answers & 1;
+  answers = answers >> 1 | (go ^ 1) << 7;
+  return go;
+}
+uint32_t missing(void) { return 0; }
+int main(void) {
+  for (uint32_t a = 0; a < 64; ++a) {
+    uint32_t seen[2][64 + 32 + 2] = {{0}};
+    for (int way = 0; way < 2; ++way) {
+      uint32_t *out = seen[way] + 64;
+      for (int i = 0; i < 64; ++i) trace[i] = 0;
+      length = 0;
+      answers = a >> 2;
+      out[32] = way ? printed(a, out) : meant(a, out);
+      out[33] = answers;
+      for (int i = 0; i < 64; ++i) seen[way][i] = trace[i];
+    }
+    for (int i = 0; i < 64 + 32 + 2; ++i)
+      if (seen[0][i] != seen[1][i]) return 1;
+  }
+  return 0;
+}
+)c";
+  compileAndRun(Source, "-O1", Meant, true);
+}
+
+// A block prints at its place, at the jump that leads to it, or inside the
+// form of a branch, and what falls into it, jumps to it or closes a brace in
+// front of it has to agree on which. Every drawing lays a block out where one
+// form lost it, printed it twice, or let another path run into it.
+TEST(LLVMCValues, EveryBlockPrintsWhereItsPathsLead) {
+  for (llvm::StringRef Drawing : {
+           // The one way to a call comes over a block that only jumps.
+           "0 ?5:1|3 p >5|5 s .|1 >3",
+           "0 ?1:2|3 m >4|1 >3|4 s .|2 >3",
+           "0 ?2:1|3 m >4|4 s .|2 >3|1 ?4:2",
+           "0 ?7:2|6 m >7|7 s .|2 m >6",
+           "0 ?1:2|3 m >5|5 m .|2 m @1:3|4 >5|1 m @1:4",
+           "0 ?6:5|5 >7|6 >7|7 m >8|8 m .",
+           "0 m ?2:1|3 m >4|2 >3|1 >3|4 m .",
+           "0 ?2:1|3 m >4|4 m .|2 s >4|1 >3",
+           // The arm of a branch is laid out before the join it goes to.
+           "0 >1|1 @1:3|5 m >7|7 m .|3 s ?4:5|4 s >7",
+           "0 ?7:8|8 m >9|11 s .|9 s >10|10 s >11|7 s >10",
+           // What the region of a branch holds is laid out before it.
+           "0 >4|5 ?6:8|4 m ?5:2|8 m >9|6 s >9|2 m .|9 m .",
+           "0 >2|3 ?8:4|2 m @3:2|4 m >9|9 m .|8 s >9",
+           "0 >2|6 m >7|2 ?8:5|5 m >6|8 m >9|7 s >9|9 s .",
+           "0 ?3:1|1 >2|4 m .|3 s >4|2 u >4",
+           "0 >3|2 m >5|3 ?7:5|5 m @2:6|6 s >7|7 >8|8 s .",
+           // So is a later test of a chain that shares its other arm.
+           "0 >3|4 ?6:5|3 ?6:4|5 s >7|7 m .|6 s >7",
+           "0 >7|8 ?12:10|7 ?8:10|12 s >13|13 m .|10 s >13",
+           // A loop goes back to a later test of such a chain.
+           "0 ?1:2|2 ?5:3|1 m >4|4 >6|5 m >6|6 u @7:2|3 m >4|7 m .",
+           // The skipped part ends in a test that has work to do first.
+           "0 ?6:2|2 m >3|3 m ?6:5|5 .|6 .",
+           "0 ?7:4|4 m >5|5 s ?7:6|6 .|7 .",
+           "0 ?4:1|1 m >2|2 m =3:4:3|3 .|4 .",
+           "0 >1|5 >7|8 m .|1 ?2:5|7 s =8:8:8|2 .",
+           // The skipped part begins with blocks that only jump: a call that
+           // returned went on to its landing pad.
+           "0 ?7:1|1 ?6:2|2 m @8:4|4 >5|5 u >6|6 s >7|7 .|8 m .",
+           // The arm that prints first goes on behind the other one's work.
+           "0 ?4:7|8 >11|11 s .|4 m >10|10 m >11|7 s ?8:11",
+       }) {
+    SCOPED_TRACE(Drawing.str());
+    expectSamePaths(drawnFunction(Drawing));
+  }
+}
+
+// C leaves the second test of || and && out once the first decides. A call
+// whose result the second one tests runs in any case, so it stands before.
+TEST(LLVMCValues, ACallRunsWhicheverTestDecides) {
+  for (llvm::StringRef Joined :
+       {"or i1 %clear, %went", "and i1 %clear, %went", "or i1 %went, %clear",
+        "and i1 %went, %clear"}) {
+    SCOPED_TRACE(Joined.str());
+    expectSamePaths(R"(
+define i32 @meant(i32 %a, ptr %out) {
+entry:
+  %asks = icmp ne i32 %a, 7
+  br i1 %asks, label %ask, label %last
+ask:
+  call void @mark(i32 1)
+  %answer = call i32 @again()
+  %went = icmp ne i32 %answer, 0
+  %bit = and i32 %a, 2
+  %clear = icmp eq i32 %bit, 0
+  %joined = )" + Joined.str() +
+                    R"(
+  br i1 %joined, label %taken, label %last
+taken:
+  call void @mark(i32 2)
+  br label %last
+last:
+  ret i32 %a
+}
+)");
+  }
+}
+
+// Two tests that skip to one place print as one, without an else. That is
+// right only where the place prints next. Here the join does, and the skipped
+// block stands behind it: before, a failed test ran the join alone.
+TEST(LLVMCValues, ACombinedTestSkipsOnlyToWhatPrintsNext) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare void @work(ptr)
+define i32 @two_tests(i32 %a, i32 %b, ptr %out) {
+entry:
+  %low = icmp slt i32 %a, 0
+  br i1 %low, label %other, label %second
+second:
+  %four = icmp eq i32 %b, 4
+  br i1 %four, label %both, label %other
+join:
+  %last = getelementptr i32, ptr %out, i64 2
+  store i32 7, ptr %last, align 4
+  ret i32 %b
+both:
+  call void @work(ptr %out)
+  %after = getelementptr i32, ptr %out, i64 1
+  store i32 11, ptr %after, align 4
+  br label %join
+other:
+  store i32 20, ptr %out, align 4
+  br label %join
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS));
+  Source += R"c(
+void work(void* out) { *(uint32_t *)out = 10; }
+int main(void) {
+  static const uint32_t a[4] = {1, 1, 0x80000000u, 0x80000000u};
+  static const uint32_t b[4] = {4, 5, 4, 5};
+  static const uint32_t want[4][3] = {
+      {10, 11, 7}, {20, 0, 7}, {20, 0, 7}, {20, 0, 7}};
+  for (int way = 0; way < 4; ++way) {
+    uint32_t out[3] = {0, 0, 0};
+    if (two_tests(a[way], b[way], out) != b[way]) return 1;
+    for (int i = 0; i < 3; ++i)
+      if (out[i] != want[way][i]) return 2;
+  }
+  return 0;
 }
 )c";
   for (StringRef Level : {"-O0", "-O2"})
@@ -12239,6 +12631,115 @@ int main(void) {
 )c";
   for (llvm::StringRef Optimization : {"-O0", "-O2"})
     compileAndRun(Source, Optimization);
+}
+
+/// The C of \p IR for an image of \p Format.
+std::string volatileAccesses(const char *IR, neverd::BinaryFormat Format) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+  if (!Module) {
+    ADD_FAILURE() << Diagnostic.getMessage().str();
+    return {};
+  }
+  neverd::CEmitterOptions Options;
+  Options.Format = Format;
+  Options.TheArch = neverd::Arch::X64;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  EXPECT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  return Source;
+}
+
+TEST(LLVMCValues, AnAccessThroughAPointerIsKeptForItsFault) {
+  // A Windows program can catch the fault of a read whose value it does not
+  // use, and see what was written before one. An object the unit names is
+  // always there.
+  for (neverd::BinaryFormat Format :
+       {neverd::BinaryFormat::COFF, neverd::BinaryFormat::ELF}) {
+    const std::string Source = volatileAccesses(R"(
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+@named = internal global i32 0
+define i32 @accesses(ptr %from, ptr %to) {
+  %byte = load volatile i8, ptr %from, align 1
+  %field = getelementptr inbounds i8, ptr %from, i64 8
+  %word = load volatile i64, ptr %field, align 1
+  %pointer = load volatile ptr, ptr %from, align 1
+  %real = load volatile double, ptr %from, align 1
+  %wide = load volatile i128, ptr %from, align 1
+  store volatile i32 5, ptr %to, align 1
+  store volatile i32 6, ptr @named, align 4
+  %used = load volatile i32, ptr %to, align 1
+  ret i32 %used
+}
+)",
+                                                Format);
+    for (const char *Read :
+         {"(void)*((uint8_t volatile*)(", "(void)*((uint64_t volatile*)(",
+          "(void)*((double volatile*)(",
+          "(void)((const volatile struct __attribute__((packed, may_alias)) { "
+          "__uint128_t value; } *)("})
+      EXPECT_NE(Source.find(Read), std::string::npos) << Read << "\n" << Source;
+    // C names no variable for what nobody reads.
+    for (const char *Name : {"byte", "word", "pointer", "real", "wide"})
+      EXPECT_EQ(Source.find(Name), std::string::npos) << Name << "\n" << Source;
+    EXPECT_NE(Source.find("*(uint32_t*)&named = 6;"), std::string::npos)
+        << Source;
+    EXPECT_EQ(Source.find("*(volatile uint32_t*)(to) = 5;") !=
+                  std::string::npos,
+              Format == neverd::BinaryFormat::COFF)
+        << Source;
+  }
+}
+
+TEST(LLVMCValues, AWideVolatileAccessClaimsNoAlignment) {
+  // The machine moves 16 bytes to and from any address. Compilers move a
+  // 16-byte object of C, also a volatile one, with instructions that fault
+  // for its alignment alone.
+  std::string Source = volatileAccesses(R"(
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+@named = global i128 7, align 16
+define void @moved(ptr %from, ptr %to) {
+  %unread = load volatile i128, ptr %from, align 1
+  %value = load volatile i128, ptr %from, align 1
+  store volatile i128 %value, ptr %to, align 1
+  ret void
+}
+define void @aligned(ptr %from, ptr %to) {
+  %value = load volatile i128, ptr %from, align 16
+  store volatile i128 %value, ptr %to, align 16
+  ret void
+}
+define void @object(ptr %to) {
+  %value = load volatile i128, ptr @named, align 1
+  store volatile i128 %value, ptr %to, align 1
+  ret void
+}
+)",
+                                        neverd::BinaryFormat::COFF);
+  // One that is known to be aligned needs no other form.
+  EXPECT_NE(Source.find("*((__uint128_t volatile*)(from))"), std::string::npos)
+      << Source;
+  Source += R"c(
+int main(void) {
+  _Alignas(16) unsigned char from[48], to[48];
+  for (int offset = 0; offset < 16; ++offset) {
+    for (int i = 0; i < 48; ++i)
+      from[i] = (unsigned char)(i * 5 + offset), to[i] = 0;
+    moved(from + offset, to + 15 - offset);
+    if (__builtin_memcmp(from + offset, to + 15 - offset, 16))
+      return 1;
+  }
+  aligned(from, to + 16);
+  if (__builtin_memcmp(from, to + 16, 16))
+    return 2;
+  object(to + 3);
+  return to[3] != 7 || to[4];
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, /*ReferenceIR=*/{},
+                  /*CheckUndefinedBehavior=*/true);
 }
 
 TEST(LLVMCValues, AConversionOfANamedLoadConvertsAsItsInstruction) {

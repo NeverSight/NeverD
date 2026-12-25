@@ -103,7 +103,12 @@ std::string coff_loader::msvcCxxBridgeRefusal(Arch Target,
       !EH.Cxx || EH.ParseStatus != ExceptionParseStatus::Complete ||
       EH.Cxx->HasDynamicStackAlignment || EH.Cxx->IPMap.empty() ||
       msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role != MsvcCxxRole::Parent ||
-      !hasExactBoundedX64GSCookie(EH))
+      !hasExactX64GSCookieSlot(EH) || !EH.GSCookie->HasUnwindHandler)
+    return Reject();
+  // A frame with destructors alone leaves the C++ handler out of the search
+  // phase, in which that handler would do nothing.
+  if (!EH.GSCookie->HasExceptionHandler &&
+      (!EH.Cxx->TryBlocks.empty() || EH.Cxx->IsNoExcept))
     return Reject();
   const uint64_t RVA = Image->DynInfo.SecurityCookieRVA;
   if (!RVA || RVA > UINT64_MAX - Image->Base)

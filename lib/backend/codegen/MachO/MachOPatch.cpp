@@ -34,6 +34,7 @@
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
 #include "neverd/object/MachOLayout.h"
 #include "neverd/object/SectionNames.h"
+#include "neverd/support/CloneModule.h"
 #include "neverd/support/TargetCodegenInfo.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -44,7 +45,6 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <cstring>
@@ -2047,7 +2047,7 @@ PatchResult MachOPatcher::patch(const std::filesystem::path &InputPath,
           return false;
         }
 
-        auto CompileMod = llvm::CloneModule(Mod);
+        auto CompileMod = cloneModule(Mod);
         SourceFunctionPreparation SourcePreparation;
         if (!prepareSourceFunctionsForPatch(*CompileMod, &AuthenticatedImage,
                                             SourcePreparation,

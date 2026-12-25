@@ -197,14 +197,14 @@ std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
   default:
     return renderBinOpOperands(E, ParentPrec);
   }
-  std::vector<const HighExpr *> Added;
+  llvm::SmallVector<const HighExpr *, 2> Added;
   for (const auto &Operand : E.Operands)
     if (Operand && Operand->Kind == ExprKind::Const &&
         LiteralAddressOperands.insert(Operand.get()).second)
       Added.push_back(Operand.get());
   // C has no bitwise, shift, multiplicative or remainder operator on a
   // pointer, so a frame slot address used by one is an integer there.
-  std::vector<const HighExpr *> IntegerViews;
+  llvm::SmallVector<const HighExpr *, 2> IntegerViews;
   if (E.Op != NdOp::INT_ADD && E.Op != NdOp::INT_SUB)
     for (const auto &Operand : E.Operands)
       if (Operand && IntegerViewOperands.insert(Operand.get()).second)
@@ -800,8 +800,19 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     TypeRef Record = E.Operands[0]->Type;
     if ((!Record || !Record->RegisterReturnRecord) &&
         (E.Operands[0]->Kind == ExprKind::Var ||
-         E.Operands[0]->Kind == ExprKind::Phi))
+         E.Operands[0]->Kind == ExprKind::Phi)) {
       Record = declaredTypeOf(*E.Operands[0], exprStr(*E.Operands[0]));
+      // A result read once prints as its call, which no declaration types:
+      // the record is the call's.
+      if (!Record || !Record->RegisterReturnRecord)
+        if (const auto Forwarded =
+                ValueForward.find(copyForwardName(varName(E.Operands[0]->Var)));
+            Forwarded != ValueForward.end() && Forwarded->second &&
+            Forwarded->second->Kind == ExprKind::Call &&
+            Forwarded->second->Type &&
+            Forwarded->second->Type->RegisterReturnRecord)
+          Record = Forwarded->second->Type;
+    }
     if (Record && Record->RegisterReturnRecord && E.Type) {
       uint64_t Packed = 0;
       for (size_t I = 0; I < Record->Fields.size(); ++I) {
@@ -1085,8 +1096,12 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
   const int OperandPrec =
       Bitwise ? getOpPrecedence(NdOp::INT_LESS)
               : std::max(MyPrec, getOpPrecedence(NdOp::BOOL_AND));
-  std::string LHS = floatOperandStr(*E.Operands[0], OperandPrec);
-  std::string RHS = floatOperandStr(*E.Operands[1], OperandPrec);
+  auto Operand = [&](const HighExpr &Value) {
+    return Bitwise ? argumentOperand(E, Value, OperandPrec)
+                   : floatOperandStr(Value, OperandPrec);
+  };
+  std::string LHS = Operand(*E.Operands[0]);
+  std::string RHS = Operand(*E.Operands[1]);
   if (E.Op == NdOp::INT_EQUAL || E.Op == NdOp::INT_NOTEQUAL) {
     const HighExpr *A = unwrapIntegerView(E.Operands[0].get());
     const HighExpr *B = unwrapIntegerView(E.Operands[1].get());
@@ -1115,7 +1130,17 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       }
       return false;
     };
-    const bool Enumerator = ApplyEnum(A, B, true) || ApplyEnum(B, A, false);
+    bool Enumerator = false;
+    if (const auto *Text = comparisonConstant(E)) {
+      const bool Left = E.Operands[0]->Kind == ExprKind::Const;
+      const auto &Literal = *E.Operands[Left ? 0 : 1];
+      (Left ? LHS : RHS) =
+          SourceRecorder && CurrentFunc
+              ? SourceRecorder->expression(CurrentFunc->Entry, Literal, *Text)
+              : *Text;
+    } else {
+      Enumerator = ApplyEnum(A, B, true) || ApplyEnum(B, A, false);
+    }
     // Below int, C promotes each operand by its own signedness: a signed
     // char holding 0xC8 is -56, an unsigned one 200.  The machine compares
     // the bits, so both compare in the unsigned type of their width.

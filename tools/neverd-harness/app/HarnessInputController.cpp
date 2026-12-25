@@ -6,11 +6,44 @@
 #include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "models/ProviderCodec.h"
+#include "project/EvidenceStore.h"
 
 #include <QDir>
 
 namespace neverd::harness {
 namespace {
+// Promote the captured input, not the current draft or the item now occupying
+// its row. Persist the move before handing the prompt to the running loop.
+bool steerQueued(const Project &project, ResearchRuntime &runtime,
+                 QJsonObject previous, const QString &id, QString &error,
+                 const auto &commit) {
+  auto pending = previous["pendingInputs"].toArray();
+  for (qsizetype i = 0; i < pending.size(); ++i) {
+    const auto entry = pending.at(i).toObject();
+    if (entry["id"] != id)
+      continue;
+    const auto input = ConversationInput::fromJson(entry, error);
+    // A recovery request must run as a separate text-only turn.
+    if (!input || input->TextRecovery ||
+        input->ObjectId != runtime.selectedObjectId() ||
+        !EvidenceStore::validateBindings(project, input->Context, error))
+      return false;
+    auto updated = previous;
+    pending.removeAt(i);
+    updated["pendingInputs"] = pending;
+    input->appendSteer(updated);
+    if (!commit(updated))
+      return false;
+    if (runtime.steer(input->Id, input->prompt(), error, input->Text))
+      return true;
+    // An audit write can still fail. Restore the original position and pause
+    // state, without leaving a second copy in the transcript.
+    commit(previous);
+    return false;
+  }
+  return false;
+}
+
 // Resolve the captured ID again: the previous answer may have finished
 // between painting a row and clicking it. Never edit the next row instead.
 bool reviseQueue(QJsonObject &conversation, const QString &id,
@@ -419,11 +452,12 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   }
   // A draft is not a POST. Estimate its incremental public text only,
   // without selecting tools, running Auto or sending a preview request.
+  const auto profile = chatModel(side);
   QVariantMap projection;
   const auto usage = context["usage"].toObject();
   const auto saved = usage["tokens"].toInteger(-1);
-  if (saved >= 0 && saved <= Profile.ContextTokens &&
-      context["profile"] == Profile.identity()) {
+  if (saved >= 0 && saved <= profile.ContextTokens &&
+      context["profile"] == profile.identity()) {
     const auto text = chat ? chat->draft() : draft();
     const auto delta =
         text.isEmpty()
@@ -434,7 +468,7 @@ QVariantMap HarnessController::previewNextContext(bool side) {
                   model_limits::kContextEnvelopeTokens;
     const auto next = saved + usage["projectionSaving"].toInt() + delta;
     projection["tokens"] = next;
-    projection["mayCompact"] = next >= Profile.compactionThreshold();
+    projection["mayCompact"] = next >= profile.compactionThreshold();
   }
   const auto *runtime = chatRuntime(side);
   QStringList pending;
@@ -609,7 +643,7 @@ QVariantMap HarnessController::usageReport(bool side,
     return {};
   const auto id = chat ? chat->id() : activeSession().Id;
   return SessionUsage::report(ProjectStore::sessionDirectory(*project, id),
-                              Profile, tariff);
+                              chatModel(side), tariff);
 }
 
 bool HarnessController::editMessage(const QString &id, const QString &text,
@@ -693,19 +727,27 @@ bool HarnessController::submitRequest(const QString &objectId,
   if (!project || draft().trimmed().isEmpty() ||
       (!objectId.isEmpty() && !findObject(*project, objectId)))
     return false;
+  return submitCapturedInput(
+      ConversationInput::capture(draft(), objectId,
+                                 activeConversation()["context"].toArray(),
+                                 verbatim),
+      mode);
+}
+
+bool HarnessController::submitCapturedInput(const ConversationInput &input,
+                                            const QString &mode) {
   if (mode != "queue" && mode != "steer") {
     emit operationError(tr("Unknown message send mode."));
     return false;
   }
-  const auto input = ConversationInput::capture(
-      draft(), objectId, activeConversation()["context"].toArray(), verbatim);
+  const auto &objectId = input.ObjectId;
   auto value = activeConversation();
   value["draft"] = "";
   value["context"] = QJsonArray{};
   // A restored recovery draft must not inherit a running turn's tools.
   // Queue it as its own text-only turn instead.
   if (mode == "steer" && running() && !value.value("recoveryDraft").toBool()) {
-    if (Runtimes[activeSession()]->compactOnly())
+    if (!Runtimes[activeSession()]->canSteer())
       return false;
     if (Runtimes[activeSession()]->selectedObjectId() != objectId) {
       emit operationError(tr("The running analysis keeps its object scope. "
@@ -713,17 +755,14 @@ bool HarnessController::submitRequest(const QString &objectId,
                              "round."));
       return false;
     }
-    auto messages = value["messages"].toArray();
-    auto message = input.message("pending");
-    message["inputKind"] = "steer";
-    messages.append(message);
-    value["messages"] = messages;
+    const auto previous = activeConversation();
+    input.appendSteer(value);
     if (!commitConversation(activeSession(), value))
       return false;
     QString error;
     if (!Runtimes[activeSession()]->steer(input.Id, input.prompt(), error,
                                           input.Text)) {
-      updateAnswer(activeSession(), input.Id, input.Text, "failed", false);
+      commitConversation(activeSession(), previous);
       emit operationError(error);
       return false;
     }
@@ -770,6 +809,50 @@ bool HarnessController::setQueuePaused(const SessionKey &session, bool paused) {
   value["queuePaused"] = paused;
   return commitConversation(session, value);
 }
+bool HarnessController::steerDraft(const QString &objectId,
+                                   const QString &runId, bool side) {
+  // A regular Send crossing a turn boundary remains a new request. Never
+  // redirect a different task just because it has already started.
+  const auto *runtime = chatRuntime(side);
+  const bool steer = runtime && runtime->runId() == runId &&
+                     runtime->canSteer() &&
+                     runtime->selectedObjectId() == objectId;
+  const auto mode = steer ? "steer" : "queue";
+  return side ? submitSideRequest(mode) : submitRequest(objectId, mode);
+}
+bool HarnessController::steerQueuedInput(const QString &id,
+                                         const QString &runId, bool side) {
+  const auto *project = findProject(ActiveId);
+  auto *runtime = chatRuntime(side);
+  // The displayed turn can finish and start the next queued request while
+  // the click is in transit. Never redirect that new turn.
+  if (!project || reviewBusy() || !runtime || !runtime->canSteer() ||
+      runtime->runId() != runId)
+    return false;
+  const auto session = activeSession();
+  QString error;
+  const bool accepted =
+      side ? sideChat()->steerQueuedInput(*project, id, error)
+           : steerQueued(*project, *runtime, activeConversation(), id, error,
+                         [&](const QJsonObject &updated) {
+                           return commitConversation(session, updated);
+                         });
+  if (!error.isEmpty())
+    emit operationError(error);
+  return accepted;
+}
+
+bool SideChat::steerQueuedInput(const Project &project, const QString &id,
+                                QString &error) {
+  return steerQueued(project, Runtime, Conversation, id, error,
+                     [&](const QJsonObject &updated) {
+                       if (!commitDraft(updated, error))
+                         return false;
+                       emit messagesChanged();
+                       return true;
+                     });
+}
+
 bool HarnessController::updateQueuedInput(const QString &id,
                                           const QString &action,
                                           const QString &text, bool side) {

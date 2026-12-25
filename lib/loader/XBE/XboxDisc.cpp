@@ -190,7 +190,7 @@ llvm::Expected<DiscListing> listXboxDisc(llvm::ArrayRef<uint8_t> Bytes,
               Path + " is deeper than " +
               std::to_string(limits::loader::kMaxISOPathDepth) +
               " names; what it holds is not listed");
-        else if (!Listed.insert(File.Sector).second)
+        else if (File.Size && !Listed.insert(File.Sector).second)
           Out.Problems.push_back(Path + " at sector " +
                                  std::to_string(File.Sector) +
                                  " is a directory listed before; it is not "

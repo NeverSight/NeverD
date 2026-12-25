@@ -23,6 +23,7 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
@@ -187,6 +188,19 @@ collectExactSourceCallAddresses(const llvm::Function &Function,
   return MarkedCalls;
 }
 
+/// Whether \p Call may leave by an exception for the handlers around it, which
+/// a lowering then has to give it. Inline assembly that makes a call of the
+/// machine code says that it can. Any other spells instructions: what they
+/// raise, they raise as a load or a store does, and the region they stand in
+/// covers it.
+inline bool callMayUnwind(const llvm::CallInst &Call) {
+  const auto *Assembly =
+      llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  return !Call.doesNotThrow() && !Call.isMustTailCall() &&
+         !llvm::isa<llvm::IntrinsicInst>(Call) &&
+         (!Assembly || Assembly->canThrow());
+}
+
 /// The entries of \p Calls, which mark calls of \p Function (as
 /// collectExactSourceCallAddresses requires), in the function's order.
 /// The calls' addresses order the map, and differ between runs: an order
@@ -286,43 +300,6 @@ inline bool canMaterializeExternalDataDeclaration(const llvm::Module &Module,
          Variable->getValueType() == Type &&
          Variable->isConstant() == IsConstant &&
          Variable->getAddressSpace() == 0 && !Variable->isThreadLocal();
-}
-
-/// Make volatile each access of \p Protected code that can raise or that a
-/// handler sees at a fault.  A callback that reads the frame sees every store
-/// made before the fault, and LLVM takes no plain load or store for one that
-/// can raise, as clang's -EHa makes the accesses of a __try volatile.  A
-/// register home, an alloca other than \p Frame, is left alone: no callback
-/// can name it.  So is a load of a global the image maps, which cannot fault.
-inline void
-makeProtectedAccessesVolatile(const std::set<llvm::BasicBlock *> &Protected,
-                              const llvm::AllocaInst *Frame) {
-  const auto IsHome = [&](const llvm::Value *Pointer) {
-    const llvm::Value *Base = Pointer->stripPointerCasts();
-    return Base != Frame && llvm::isa<llvm::AllocaInst>(Base);
-  };
-  for (llvm::BasicBlock *Block : Protected)
-    for (llvm::Instruction &Instruction : *Block) {
-      if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Instruction)) {
-        if (!IsHome(Load->getPointerOperand()) &&
-            !llvm::isa<llvm::GlobalVariable>(
-                Load->getPointerOperand()->stripPointerCasts()))
-          Load->setVolatile(true);
-      } else if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction)) {
-        if (!IsHome(Store->getPointerOperand()))
-          Store->setVolatile(true);
-      } else if (auto *Exchange =
-                     llvm::dyn_cast<llvm::AtomicCmpXchgInst>(&Instruction)) {
-        Exchange->setVolatile(true);
-      } else if (auto *Update =
-                     llvm::dyn_cast<llvm::AtomicRMWInst>(&Instruction)) {
-        Update->setVolatile(true);
-      } else if (auto *Memory =
-                     llvm::dyn_cast<llvm::MemIntrinsic>(&Instruction)) {
-        Memory->setVolatile(
-            llvm::ConstantInt::getTrue(Instruction.getContext()));
-      }
-    }
 }
 
 } // namespace neverd::med_llvm_eh

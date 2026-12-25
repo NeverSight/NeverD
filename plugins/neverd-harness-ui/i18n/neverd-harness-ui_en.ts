@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>Edited</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>Copy message</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Edit message</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>Use as draft</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>Quote in reply</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>Tool execution records</translation>
     </message>
@@ -94,9 +114,221 @@
         <source>Conversation</source>
         <translation>Conversation</translation>
     </message>
+    <message>
+        <source>Code block</source>
+        <translation>Code block</translation>
+    </message>
+    <message>
+        <source>End of reply</source>
+        <translation>End of reply</translation>
+    </message>
+    <message>
+        <source>Full reply</source>
+        <translation>Full reply</translation>
+    </message>
+    <message>
+        <source>Jump to latest</source>
+        <translation>Jump to latest</translation>
+    </message>
+    <message>
+        <source>Quote</source>
+        <translation>Quote</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Reply outline</translation>
+    </message>
+    <message>
+        <source>Start of reply</source>
+        <translation>Start of reply</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>Use for this chat</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>Model ID for this chat</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>Clear chat history?</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>Delete chat?</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>“%1” and its draft will be deleted. This cannot be undone.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>Clear history</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>Delete chat</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>Delete chat…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>Clear chat history…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>Follow global · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>Set model for this chat…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>Global model settings…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>New chat</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>Chat history</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Previous match</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Next match</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>Rename chat</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>Cancel edit</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>Editing · Save without sending</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>Find in chat</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>Chat name</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Edit message</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter to save · Esc to cancel</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>New chat %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Pinned</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>Recent chats</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>Unpin chat</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>Pin chat</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>Copy chat as Markdown</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>Open chat in a separate window</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>Return chat to the workbench</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>Reasoning effort</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Low</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Medium</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>High</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Extra high</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>Maximum</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Effort: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>Model settings… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 tokens</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 tokens · Estimated</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>The model changed. Choose the reasoning effort again.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>The standalone NeverD Harness is not available.</translation>
@@ -144,10 +376,6 @@
     <message>
         <source>Ask NeverD Harness</source>
         <translation>Ask NeverD Harness</translation>
-    </message>
-    <message>
-        <source>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</source>
-        <translation>Ask about the function you are reading. Drag the button or the conversation&apos;s title to move them; %1 opens the conversation.</translation>
     </message>
     <message>
         <source>Got it</source>
@@ -261,6 +489,70 @@
         <source>Send selection to linked investigation…</source>
         <translation>Send selection to linked investigation…</translation>
     </message>
+    <message>
+        <source>%1 to queue · Shift+Enter for a new line</source>
+        <translation>%1 to queue · Shift+Enter for a new line</translation>
+    </message>
+    <message>
+        <source>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</source>
+        <translation>All visible chats for this file, including pinned chats and drafts, will be deleted. Archived chats are kept. This cannot be undone.</translation>
+    </message>
+    <message>
+        <source>Archive chat</source>
+        <translation>Archive chat</translation>
+    </message>
+    <message>
+        <source>Archived chats</source>
+        <translation>Archived chats</translation>
+    </message>
+    <message>
+        <source>Export chat…</source>
+        <translation>Export chat…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>Model for this chat</translation>
+    </message>
+    <message>
+        <source>More actions</source>
+        <translation>More actions</translation>
+    </message>
+    <message>
+        <source>Navigate chat</source>
+        <translation>Navigate chat</translation>
+    </message>
+    <message>
+        <source>New chat from…</source>
+        <translation>New chat from…</translation>
+    </message>
+    <message>
+        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</translation>
+    </message>
+    <message>
+        <source>Reset chat position</source>
+        <translation>Reset chat position</translation>
+    </message>
+    <message>
+        <source>Restore chat</source>
+        <translation>Restore chat</translation>
+    </message>
+    <message>
+        <source>Save as Markdown…</source>
+        <translation>Save as Markdown…</translation>
+    </message>
+    <message>
+        <source>Search chats</source>
+        <translation>Search chats</translation>
+    </message>
+    <message>
+        <source>Text size</source>
+        <translation>Text size</translation>
+    </message>
+    <message>
+        <source>View queued messages</source>
+        <translation>View queued messages</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -283,6 +575,320 @@
     <message>
         <source>Ask NeverD Harness about %1 (%2)</source>
         <translation>Ask NeverD Harness about %1 (%2)</translation>
+    </message>
+</context>
+<context>
+    <name>ChatComposer</name>
+    <message>
+        <source>Copy latest reply</source>
+        <translation>Copy latest reply</translation>
+    </message>
+    <message>
+        <source>Copy reply or block · [N]</source>
+        <translation>Copy reply or block · [N]</translation>
+    </message>
+    <message>
+        <source>Restore draft</source>
+        <translation>Restore draft</translation>
+    </message>
+    <message>
+        <source>Restore last prompt</source>
+        <translation>Restore last prompt</translation>
+    </message>
+    <message>
+        <source>Rewind to a question</source>
+        <translation>Rewind to a question</translation>
+    </message>
+    <message>
+        <source>Search commands</source>
+        <translation>Search commands</translation>
+    </message>
+    <message>
+        <source>Stash draft</source>
+        <translation>Stash draft</translation>
+    </message>
+    <message>
+        <source>Swap drafts</source>
+        <translation>Swap drafts</translation>
+    </message>
+</context>
+<context>
+    <name>ChatFindBar</name>
+    <message>
+        <source>All messages</source>
+        <translation>All messages</translation>
+    </message>
+    <message>
+        <source>Match case</source>
+        <translation>Match case</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Next match</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Previous match</translation>
+    </message>
+    <message>
+        <source>Questions only</source>
+        <translation>Questions only</translation>
+    </message>
+    <message>
+        <source>Replies only</source>
+        <translation>Replies only</translation>
+    </message>
+    <message>
+        <source>Search options</source>
+        <translation>Search options</translation>
+    </message>
+</context>
+<context>
+    <name>ChatTranscript</name>
+    <message>
+        <source>Copied</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Fork chat</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Fork into a new chat</translation>
+    </message>
+    <message>
+        <source>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</source>
+        <translation>Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.</translation>
+    </message>
+    <message>
+        <source>Reply outline</source>
+        <translation>Reply outline</translation>
+    </message>
+    <message>
+        <source>Rewind</source>
+        <translation>Rewind</translation>
+    </message>
+</context>
+<context>
+    <name>ContextMeter</name>
+    <message>
+        <source>Chat usage</source>
+        <translation>Chat usage</translation>
+    </message>
+    <message>
+        <source>Context</source>
+        <translation>Context</translation>
+    </message>
+    <message>
+        <source>Reported: %1 in / %2 out</source>
+        <translation>Reported: %1 in / %2 out</translation>
+    </message>
+    <message>
+        <source>Session requests: %1 · For titles: %2</source>
+        <translation>Session requests: %1 · For titles: %2</translation>
+    </message>
+    <message>
+        <source>Session usage unavailable</source>
+        <translation>Session usage unavailable</translation>
+    </message>
+    <message>
+        <source>Unknown usage: %1</source>
+        <translation>Unknown usage: %1</translation>
+    </message>
+</context>
+<context>
+    <name>Conversation</name>
+    <message>
+        <source>Add to the current task</source>
+        <translation>Add to the current task</translation>
+    </message>
+    <message>
+        <source>Queue for the next round</source>
+        <translation>Queue for the next round</translation>
+    </message>
+</context>
+<context>
+    <name>InputQueue</name>
+    <message>
+        <source>Edit queued message</source>
+        <translation>Edit queued message</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>Move down</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>Move up</translation>
+    </message>
+    <message>
+        <source>Pause queue</source>
+        <translation>Pause queue</translation>
+    </message>
+    <message>
+        <source>Pause queue and edit</source>
+        <translation>Pause queue and edit</translation>
+    </message>
+    <message>
+        <source>Queued: %1</source>
+        <translation>Queued: %1</translation>
+    </message>
+    <message>
+        <source>Queued: %1 · Paused</source>
+        <translation>Queued: %1 · Paused</translation>
+    </message>
+    <message>
+        <source>Remove from queue</source>
+        <translation>Remove from queue</translation>
+    </message>
+    <message>
+        <source>Resume queue</source>
+        <translation>Resume queue</translation>
+    </message>
+</context>
+<context>
+    <name>MarkdownView</name>
+    <message>
+        <source>Copy code</source>
+        <translation>Copy code</translation>
+    </message>
+</context>
+<context>
+    <name>PathDialog</name>
+    <message>
+        <source>Save</source>
+        <translation>Save</translation>
+    </message>
+</context>
+<context>
+    <name>PromptHistory</name>
+    <message>
+        <source>Jump to question</source>
+        <translation>Jump to question</translation>
+    </message>
+    <message>
+        <source>Search prompts in this chat</source>
+        <translation>Search prompts in this chat</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutGuide</name>
+    <message>
+        <source>End of chat</source>
+        <translation>End of chat</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Keyboard shortcuts</translation>
+    </message>
+    <message>
+        <source>Larger text</source>
+        <translation>Larger text</translation>
+    </message>
+    <message>
+        <source>Next conversation</source>
+        <translation>Next conversation</translation>
+    </message>
+    <message>
+        <source>Previous conversation</source>
+        <translation>Previous conversation</translation>
+    </message>
+    <message>
+        <source>Reset text size</source>
+        <translation>Reset text size</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>Scroll down half a page</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>Scroll up half a page</translation>
+    </message>
+    <message>
+        <source>Search actions or keys</source>
+        <translation>Search actions or keys</translation>
+    </message>
+    <message>
+        <source>Smaller text</source>
+        <translation>Smaller text</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>Start of chat</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>When the composer is empty</translation>
+    </message>
+</context>
+<context>
+    <name>SidePanel</name>
+    <message>
+        <source>Analysis progress</source>
+        <translation>Analysis progress</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>Evidence</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>No matches</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>Restore defaults</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>System prompt</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPrompts</name>
+    <message>
+        <source>Enter instructions before replacing the inherited prompt.</source>
+        <translation>Enter instructions before replacing the inherited prompt.</translation>
+    </message>
+    <message>
+        <source>Instructions for all chats with this file…</source>
+        <translation>Instructions for all chats with this file…</translation>
+    </message>
+    <message>
+        <source>Instructions for this chat only…</source>
+        <translation>Instructions for this chat only…</translation>
+    </message>
+    <message>
+        <source>Replace inherited instructions</source>
+        <translation>Replace inherited instructions</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>This chat</translation>
+    </message>
+    <message>
+        <source>This file</source>
+        <translation>This file</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::MarkdownDocument</name>
+    <message>
+        <source>Image</source>
+        <translation>Image</translation>
     </message>
 </context>
 </TS>

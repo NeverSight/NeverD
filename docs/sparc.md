@@ -13,6 +13,10 @@ not available.
 | `EM_SPARC`, `EM_SPARC32PLUS` | ELF32 | `%o0`–`%o5`, then words from `%sp + 92`; word result in `%o0`, double-word result in `%o0`/`%o1`, high word first | V8 integer instructions and the V9 ones a V8+ processor runs in 32-bit code |
 | `EM_SPARCV9` | ELF64 | `%o0`–`%o5`, then doublewords from `%sp + 2047 + 176`; result in `%o0` | V9 integer instructions |
 
+The stack-argument window starts from the physical stack top, not the
+biased register. A load of just the ninth word still places that input
+after the six register positions and two preceding stack words.
+
 The loader accepts the memory-model and processor-extension flags of the
 SPARC ABI (`EF_SPARCV9_TSO`, `PSO`, `RMO`, `EF_SPARC_32PLUS`, `SUN_US1`,
 `HAL_R1`, `SUN_US3`) and refuses any other flag, and any little-endian
@@ -21,6 +25,16 @@ carry relocations is refused as well: link it first.
 The SPARC V9 architecture manual and the SPARC Compliance Definition 2.4.1,
 which covers both ABIs, are among SPARC International's
 [technical documents](https://sparc.org/technical-documents/).
+
+On V9, the 16-byte alignment applies to `%sp + 2047`. The register itself
+is 1 modulo 16, including at process entry. Machine displacements and the
+first stack argument stay register-relative. The synthetic frame in both C
+routes can omit the bias when every memory operation fits in the private
+allocation. Compute the biased register as an integer, not a pointer before
+the array. An unknown access, a call or an access outside the private bytes
+keeps register-relative storage with the correct residue. Otherwise selecting
+the last byte of a word by setting two address bits can read the first byte
+instead on a big-endian target.
 
 ## What the lifter models
 
@@ -37,6 +51,10 @@ which covers both ABIs, are among SPARC International's
   The convention keeps `%l0`–`%l7` and `%i0`–`%i7` across calls. A call
   whose delay slot is `restore` enters its callee in the caller's window,
   so the callee returns for the function: it is lifted as a tail jump.
+  The window transfer alone does not make all six argument registers
+  parameters. In a leaf, track the incoming bytes through the moves,
+  including a value that reaches a result register in the delay slot.
+  Reading only `%i5` still requires the five earlier argument positions.
 - **Condition codes.** `icc`, and on SPARC64 `xcc`, hold N, Z, V and C as
   separate truth values, so a comparison and the branch that tests it read
   as one condition. `addx` and `subx` carry in icc's C, and their `cc`
@@ -78,7 +96,8 @@ reads such a table; the default route leaves the jump unresolved.
 
 `SPARCTests.cpp`, in `NeverDELFIntegerTargetTests`, loads linked SPARC32 and
 SPARC64 executables through identification, both output routes and LLVM
-verification, refuses an unknown ABI flag, lifts a call of the get-PC
+verification, checks biased and raw stack addresses with low-bit byte
+selection, refuses an unknown ABI flag, lifts a call of the get-PC
 helper as its addition, and checks the PLT entries a jump slot may name on
 both classes. `FastSPARCTests.cpp`, in `NeverDFastDecompileTests`, covers
 delay slots, annulled branches, register windows, tail calls through

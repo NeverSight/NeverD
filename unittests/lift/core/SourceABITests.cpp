@@ -11,12 +11,12 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedABIPass.h"
-#include "neverd/pipeline/Limits.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -2194,6 +2194,106 @@ TEST(SourceABI, SourceReturnComponentsNeverBecomeRewriteABIEvidence) {
     ASSERT_EQ(Callee.MultiReturn.size(), 2U);
     EXPECT_EQ(Callee.MultiReturn[1].RegOff, TRI.IntReturnRegs[1]);
   }
+}
+
+TEST(SourceABI, Win64PairNeedsARealHighWordAndAReader) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Register = [&](bool High, int Version) {
+    MedVar R;
+    R.Kind = MedVar::Reg;
+    R.Id = High ? 2 : 1;
+    R.SSAVer = Version;
+    R.RegOff = High ? TRI.IntReturnReg2 : TRI.IntReturnReg;
+    R.TheArch = Image.Arch;
+    R.Size = 8;
+    return R;
+  };
+  const auto Make = [](NdOp Code, MedVar Out,
+                       std::initializer_list<MedVar> In) {
+    MedOp Op;
+    Op.Opcode = Code;
+    Op.Output = Out;
+    for (const auto &V : In)
+      Op.addInput(V);
+    return Op;
+  };
+  const auto Word = [](uint64_t Bits) { return MedVar::makeConst(Bits, 8); };
+  enum Use { Unused, OnlyNewByte, BothWords };
+  for (bool Incoming : {false, true})
+    for (Use Read : {Unused, OnlyNewByte, BothWords}) {
+      SCOPED_TRACE(Incoming);
+      SCOPED_TRACE(Read);
+      PipelineResult R;
+      R.MedFuncs.resize(2);
+      auto &Caller = R.MedFuncs[0];
+      auto &Callee = R.MedFuncs[1];
+      Caller.Entry = 0x1000;
+      Callee.Entry = 0x2000;
+      Callee.Blocks.resize(4);
+      for (int I = 0; I < 4; ++I) {
+        Callee.Blocks[I].Id = I;
+        Callee.Blocks[I].StartAddr = Callee.Entry + 16 * I;
+      }
+      const auto Input = Register(true, 0);
+      Callee.Params.push_back(Input);
+      auto &Entry = Callee.Blocks[0];
+      Entry.Ops.push_back(Make(NdOp::COPY, Input, {Input}));
+      Entry.Succs = {1, 2};
+      for (int I : {1, 2}) {
+        Callee.Blocks[I].Preds = {0};
+        Callee.Blocks[I].Succs = {3};
+      }
+      auto &Last = Callee.Blocks[3];
+      Last.Preds = {1, 2};
+      auto &High = Last.Phis.emplace_back();
+      High.Output = Register(true, 1);
+      High.Args = {{1, Word(41)}, {2, Incoming ? Input : Word(42)}};
+      Last.Ops = {Make(NdOp::COPY, Register(false, 1), {Word(5)}),
+                  Make(NdOp::RETURN, {}, {Word(5)})};
+      const MedReturnReg Pair[] = {{TRI.IntReturnReg, 8, false},
+                                   {TRI.IntReturnReg2, 8, false}};
+      EXPECT_EQ(returnsStructFields(Callee, Pair, Image.Arch, Image.Format,
+                                    /*PreservedArguments=*/false),
+                !Incoming);
+
+      // A low-byte write after the call reconstructs RDX from the new DL
+      // and the old high seven bytes. This is not by itself a consumer.
+      auto &Block = Caller.Blocks.emplace_back();
+      Block.Id = 0;
+      Block.StartAddr = Caller.Entry;
+      auto &Call = Block.Ops.emplace_back();
+      Call = Make(NdOp::CALL, Register(false, 1), {Word(Callee.Entry)});
+      Call.CallSiteId = 1;
+      auto &Clobber = Caller.CallClobbers.emplace_back();
+      Clobber.CallSiteId = Call.CallSiteId;
+      Clobber.Value = Register(true, 1);
+      MedVar Keep;
+      Keep.Kind = MedVar::Temp;
+      Keep.Id = 3;
+      Keep.Size = 7;
+      Block.Ops.push_back(Make(NdOp::SUBBYTES, Keep, {Clobber.Value, Word(1)}));
+      Block.Ops.push_back(Make(NdOp::CONCAT, Register(true, 2),
+                               {Keep, MedVar::makeConst(0, 1)}));
+      if (Read == OnlyNewByte) {
+        auto Byte = Keep;
+        Byte.Id = 4;
+        Byte.Size = 1;
+        Block.Ops.push_back(
+            Make(NdOp::SUBBYTES, Byte, {Register(true, 2), Word(0)}));
+        Block.Ops.push_back(Make(NdOp::INT_ZEXT, Register(false, 2), {Byte}));
+      } else if (Read == BothWords)
+        Block.Ops.push_back(Make(NdOp::INT_ADD, Register(false, 2),
+                                 {Register(true, 2), Register(false, 1)}));
+      Block.Ops.push_back(
+          Make(NdOp::RETURN, {}, {Register(false, Read == Unused ? 1 : 2)}));
+      recoverStructReturnFromCallers(Image, R);
+      EXPECT_EQ(Callee.MultiReturn.size(),
+                Read == BothWords && !Incoming ? 2u : 0u);
+    }
 }
 
 TEST(SourceABI, AArch64CallerFieldReadsDistinguishAnHFAFromAVectorReturn) {

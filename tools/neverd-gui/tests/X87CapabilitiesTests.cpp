@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "EngineClient.h"
+#include "Language.h"
 #include "QueryService.h"
 #include "Theme.h"
 #include "X87CapabilitiesDialog.h"
@@ -18,6 +19,8 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDir>
+#include <QHeaderView>
+#include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
@@ -29,6 +32,7 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
 
 using namespace neverd::gui;
 
@@ -171,6 +175,78 @@ private slots:
       QVERIFY(Model.report().isEmpty());
     }
   }
+  void localizedSupportRemainsSearchableByReportValue() {
+    const auto Saved = currentLanguage();
+    const auto Restore = qScopeGuard([&] { applyLanguage(Saved); });
+    applyLanguage("zh-CN");
+    Harness H;
+    X87CapabilitiesDialog Dialog(H.Queries);
+    Dialog.show();
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.Sent.size(), 1);
+    auto Report = report();
+    auto Cells = Report.value("coverage").toArray();
+    auto Cell = Cells.first().toObject();
+    Cell.insert("numerical", "supported-exact");
+    Cell.insert("reason", "unsupported-or-malformed-encoding");
+    Cell.insert("requirements", "none");
+    Cells.replace(0, Cell);
+    Report.insert("coverage", Cells);
+    H.reply(0, Report);
+    auto *Table = Dialog.findChild<QTableView *>("x87Forms");
+    auto *Search = Dialog.findChild<QLineEdit *>("x87Filter");
+    auto *Details = Dialog.findChild<QPlainTextEdit *>("x87Details");
+    auto *Model = Dialog.findChild<X87CapabilitiesModel *>();
+    auto *Status = Dialog.findChild<QLabel *>("x87Status");
+    QVERIFY(Table && Search && Details && Model && Status);
+    QTRY_COMPARE(Table->model()->rowCount(), 2);
+    auto *Consumer = Dialog.findChild<QComboBox *>("consumer");
+    QVERIFY(Consumer);
+    QCOMPARE(Consumer->currentText(), QStringLiteral("具体执行"));
+    QCOMPARE(Consumer->currentData().toString(), "concrete");
+    QCOMPARE(Consumer->toolTip(), "concrete");
+    QCOMPARE(Model->data(Model->index(0, 3)), QStringLiteral("精确支持"));
+    QCOMPARE(Model->data(Model->index(0, 4)), QStringLiteral("保守判定为未知"));
+    QVERIFY(Model->data(Model->index(0, 4), Qt::ToolTipRole)
+                .toString()
+                .contains("conservative-unknown"));
+    QVERIFY(Details->toPlainText().contains(
+        QStringLiteral("编码不受支持或格式有误")));
+    QVERIFY(Details->toPlainText().contains("owned/fixture.cpp"));
+    QVERIFY(Details->toPlainText().contains(
+        "External state requires authentication"));
+    Search->setText(QStringLiteral("保守判定"));
+    QCOMPARE(Table->model()->rowCount(), 2);
+    Search->setText("conservative-unknown");
+    QCOMPARE(Table->model()->rowCount(), 2);
+    Table->setCurrentIndex(Table->model()->index(1, 0));
+    applyLanguage("en");
+    QTRY_COMPARE(Dialog.windowTitle(), "x87 support");
+    QCOMPARE(Consumer->currentData().toString(), "concrete");
+    QCOMPARE(Consumer->currentText(), "concrete");
+    QTRY_VERIFY(
+        Details->toPlainText().contains("unsupported-or-malformed-encoding"));
+    QCOMPARE(Table->currentIndex().row(), 1);
+    QCOMPARE(Model->report(), Report);
+    QCOMPARE(H.Sent.size(), 1);
+    Search->setText("unlisted-filter");
+    applyLanguage("zh-CN");
+    QTRY_VERIFY(Status->text().contains(QStringLiteral("种指令形式")));
+    Search->clear();
+    Consumer->setCurrentIndex(Consumer->findData("translation"));
+    QCOMPARE(Consumer->currentText(), QStringLiteral("二进制翻译"));
+    QCOMPARE(Consumer->toolTip(), "translation");
+    QCOMPARE(Model->data(Model->index(0, 3)), QStringLiteral("不支持"));
+    QVERIFY(Details->toPlainText().contains("translation-unqualified"));
+    Dialog.findChild<QPushButton *>("x87Reload")->click();
+    QTRY_COMPARE(H.Sent.size(), 2);
+    H.reply(1, {}, "This engine does not report x87 capabilities");
+    QTRY_VERIFY(Status->text().contains(QStringLiteral("不提供 x87")));
+    applyLanguage("en");
+    QTRY_VERIFY(Status->text().contains(
+        "This engine does not report x87 capabilities"));
+    QCOMPARE(H.Sent.size(), 2);
+  }
   void inspectionUsesOnlyTheReadDispatcher() {
     Harness H;
     X87CapabilitiesDialog Dialog(H.Queries);
@@ -211,6 +287,129 @@ private slots:
     QTest::keyClick(&Dialog, Qt::Key_Escape);
     QVERIFY(!Dialog.isVisible());
   }
+  void filterKeepsAPreviewAndReturnsFromNoResults() {
+    Harness H;
+    X87CapabilitiesDialog Dialog(H.Queries);
+    auto *Search = Dialog.findChild<QLineEdit *>("x87Filter");
+    auto *Table = Dialog.findChild<QTableView *>("x87Forms");
+    auto *Details = Dialog.findChild<QPlainTextEdit *>("x87Details");
+    auto *Status = Dialog.findChild<QLabel *>("x87Status");
+    QVERIFY(Table && Search && Details && Status);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.Sent.size(), 1);
+    H.reply(0);
+    QTRY_COMPARE(Table->model()->rowCount(), 2);
+    Search->setText("FSUB");
+    QCOMPARE(Table->model()->rowCount(), 1);
+    QVERIFY(Details->toPlainText().startsWith("FSUB_ST"));
+    QVERIFY(Status->text().contains("1 / 2"));
+    Search->setText("no matches");
+    QCOMPARE(Table->model()->rowCount(), 0);
+    QVERIFY(!Table->currentIndex().isValid());
+    QVERIFY(!Details->toPlainText().contains("FSUB_ST"));
+    auto *Hint = Table->viewport()->findChild<QLabel *>();
+    QVERIFY(Hint && Hint->isVisible() && !Hint->text().isEmpty());
+    Search->clear();
+    QVERIFY(!Hint->isVisible());
+    QCOMPARE(Table->currentIndex(), Table->model()->index(0, 0));
+    QVERIFY(Table->selectionModel()->isRowSelected(0));
+    QVERIFY(Details->toPlainText().startsWith("FADD_ST"));
+    QVERIFY(!Status->text().contains("1 / 2"));
+    // A profile can change which rows match without changing the filter.
+    Search->setText("exact");
+    auto *Consumer = Dialog.findChild<QComboBox *>("consumer");
+    QVERIFY(Consumer);
+    Consumer->setCurrentText("translation");
+    QCOMPARE(Table->model()->rowCount(), 0);
+    QVERIFY(Hint->isVisible());
+    Consumer->setCurrentText("concrete");
+    QCOMPARE(Table->currentIndex().row(), 0);
+    QVERIFY(!Hint->isVisible());
+    Search->setText("no matches");
+    Dialog.setProviderAvailable(false, false);
+    QVERIFY(!Hint->isVisible());
+    QVERIFY(Details->toPlainText().isEmpty());
+    QVERIFY(Status->text().contains("disconnected"));
+    Search->clear();
+    QVERIFY(Status->text().contains("disconnected"));
+    QCOMPARE(H.Sent.size(), 1);
+  }
+
+  void browseFromTheFilterWithoutLosingTextOrFocus() {
+    Harness H;
+    X87CapabilitiesDialog Dialog(H.Queries);
+    auto *Search = Dialog.findChild<QLineEdit *>("x87Filter");
+    auto *Table = Dialog.findChild<QTableView *>("x87Forms");
+    auto *Details = Dialog.findChild<QPlainTextEdit *>("x87Details");
+    QVERIFY(Table && Search && Details);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.Sent.size(), 1);
+    H.reply(0);
+    QTRY_COMPARE(Table->model()->rowCount(), 2);
+    Search->setFocus();
+    Search->setText("st0");
+    Search->selectAll();
+    QTest::keyClick(Search, Qt::Key_Down);
+    QCOMPARE(Table->currentIndex().row(), 1);
+    QVERIFY(Details->toPlainText().startsWith("FSUB_ST"));
+    QCOMPARE(Dialog.focusWidget(), Search);
+    QCOMPARE(Search->selectedText(), "st0");
+    Search->clear();
+    QCOMPARE(Table->currentIndex().row(), 1);
+    QTest::keyClick(Search, Qt::Key_Up);
+    QCOMPARE(Table->currentIndex().row(), 0);
+    QVERIFY(Details->toPlainText().startsWith("FADD_ST"));
+    QCOMPARE(H.Sent.size(), 1);
+  }
+
+  void palettesLeaveReaderWidthsAndSelectionsAlone() {
+    auto &Palette = Theme::instance();
+    const auto Choice = Palette.choice();
+    const auto Restore = qScopeGuard([&] { Palette.setChoice(Choice); });
+    Palette.setMode(Theme::Mode::Dark);
+    Palette.apply();
+    Harness H;
+    X87CapabilitiesDialog Dialog(H.Queries);
+    auto *Table = Dialog.findChild<QTableView *>("x87Forms");
+    auto *Details = Dialog.findChild<QPlainTextEdit *>("x87Details");
+    QVERIFY(Table && Details);
+    Dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Dialog));
+    Dialog.setProviderAvailable(true, true);
+    QTRY_COMPARE(H.Sent.size(), 1);
+    H.reply(0);
+    QTRY_COMPARE(Table->model()->rowCount(), 2);
+    QCoreApplication::processEvents();
+    Table->setColumnWidth(0, Table->columnWidth(0) + 48);
+    const int Chosen = Table->columnWidth(0);
+    const auto Literal = Details->toPlainText();
+    QVERIFY(Details->find("<b>This is plain text.</b>"));
+    for (auto Mode : {Theme::Mode::HighContrastLight, Theme::Mode::Light,
+                      Theme::Mode::HighContrastDark, Theme::Mode::Dark}) {
+      Palette.setMode(Mode);
+      QCoreApplication::processEvents();
+      QCOMPARE(Table->columnWidth(0), Chosen);
+      QCOMPARE(Details->toPlainText(), Literal);
+      QCOMPARE(Details->textCursor().selectedText(),
+               "<b>This is plain text.</b>");
+    }
+    QCOMPARE(H.Sent.size(), 1);
+    auto *Reload = Dialog.findChild<QPushButton *>("x87Reload");
+    QVERIFY(Reload);
+    Reload->click();
+    QTRY_COMPARE(H.Sent.size(), 2);
+    H.reply(1);
+    QTRY_COMPARE(Table->model()->rowCount(), 2);
+    QCOMPARE(Table->columnWidth(0), Chosen);
+    const auto Profile = Table->model()->index(0, 5);
+    QCOMPARE(Profile.data(Qt::ToolTipRole).toString(),
+             Profile.data().toString());
+  }
+
   void returnInTheFilterDoesNotReload() {
     // Reload was the dialog's default by Qt's choice of its first push
     // button, so Return in the filter fetched the inventory again.

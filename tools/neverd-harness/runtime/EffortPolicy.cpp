@@ -282,12 +282,29 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   const auto prompt = QStringView(Prompt).trimmed();
   if (PlainChat && !OutputSchema && requestsDeepThinking(prompt))
     return choose(Task::Deep, "deep");
+  // Each addition is an instruction in its own right. Matching the joined
+  // prompt alone misses a directive at the start of a later message.
+  bool complexUpdate = false;
+  if (Steered && PlainChat && !OutputSchema) {
+    for (const auto &item : Current) {
+      const auto message = item.toObject();
+      if (message["role"] != "user")
+        continue;
+      const auto content = message["content"].toString();
+      const auto request = QStringView(content).trimmed();
+      if (requestsDeepThinking(request))
+        return choose(Task::Deep, "deep");
+      complexUpdate |= complexIntent(promptIntent(request));
+    }
+  }
   // Only completed tool batches count. Neither HTTP attempts nor the number
   // of tools advertised by the workspace change the difficulty.
   if (LastBatch == ToolBatch::Failed)
     return choose(Task::Analysis, "failure");
+  // Extra user messages in the same run are not failed attempts. Apply
+  // ordinary effort selection to the combined request, not repair effort.
   if (RequestedArgumentCorrection || RequestedAnswerCorrection ||
-      (LastBatch == ToolBatch::None && Current.size() > 1))
+      (!Steered && LastBatch == ToolBatch::None && Current.size() > 1))
     return choose(Task::Analysis, "correction");
   if (LastBatch == ToolBatch::Multiple ||
       (LastBatch == ToolBatch::Single && CompletedCalls.size() > 1))
@@ -305,7 +322,7 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   }
 
   const auto intent = promptIntent(prompt);
-  if (complexIntent(intent)) {
+  if (complexUpdate || complexIntent(intent)) {
     auto result = choose(Task::Analysis, "complex");
     // Study only. A normal chat-only workspace must not opt in even if
     // a budget was exported. Never reclassify a later tool or repair step.
@@ -471,7 +488,6 @@ void HarnessLoop::configureReadTrial() {
             ReadConclusions ? ReadCheck::previousValue(previous) : previous);
       }
       if (LocalRead && ReadConclusions && policy["readDiscourse"] == true) {
-        LocalRead->trackDiscourse();
         if (policy["readSemantic"] == true) {
           Reader = ReadReader::Corroborate;
           if (policy["readCandidate"] == true) {
@@ -481,6 +497,11 @@ void HarnessLoop::configureReadTrial() {
                                                     : ReadReader::Locate;
           }
         }
+        const bool graph =
+            Reader == ReadReader::Choose && policy["readGraph"] == true;
+        LocalRead->trackDiscourse(graph);
+        ReadBinding = graph && policy["readBinding"] == true;
+        ReadCitation = ReadBinding && policy["readCitation"] == true;
       }
     }
   }

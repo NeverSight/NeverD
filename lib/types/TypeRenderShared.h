@@ -18,6 +18,7 @@
 #include "neverd/types/LocalTypes.h"
 #include "neverd/types/TypeRender.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/Allocator.h"
@@ -66,7 +67,9 @@ public:
   Language language() const { return Lang; }
   /// The spelling of the type named \p Name.
   std::string type(llvm::StringRef Name) const;
-  std::string sourceType(llvm::StringRef Identifier) const;
+  /// The spelling of an entry already found in this library.
+  llvm::StringRef type(const LocalType &Type) const;
+  const LocalType *sourceType(llvm::StringRef Identifier) const;
   /// The spelling of \p Enum's enumerator \p Index.
   std::string enumerator(const EnumDef &Enum, size_t Index) const;
   /// The spelling of a member, a parameter or an accessor named \p Name.
@@ -92,12 +95,13 @@ private:
   /// The language whose keywords the names step around: C++'s for C that
   /// C++ reads too.
   Language Reserved;
-  /// Every library name, with only changed spellings stored as values.
-  /// An empty value identifies an unchanged name without normalizing it again.
-  /// Map entries share the table's lifetime; returned spellings own their
-  /// bytes.
-  llvm::StringMap<std::string, llvm::BumpPtrAllocator> Types;
-  llvm::StringMap<std::string, llvm::BumpPtrAllocator> OriginalTypes;
+  /// The library already indexes unchanged names. Only renames need
+  /// mappings in either direction. During construction only entries up to
+  /// LastOrdinal have claimed a spelling.
+  const TypeLibrary &Library;
+  uint32_t LastOrdinal = 0;
+  llvm::DenseMap<uint32_t, std::string> RenamedTypes;
+  llvm::StringMap<const LocalType *, llvm::BumpPtrAllocator> OriginalTypes;
   std::map<const EnumDef *, std::vector<std::string>> Enumerators;
   std::vector<std::pair<std::string, std::string>> Renamed;
 };

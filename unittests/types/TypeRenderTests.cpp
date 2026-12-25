@@ -1229,6 +1229,47 @@ TEST(TypeRender, UnchangedNamesReserveTheOrdinaryNamespace) {
   }
 }
 
+TEST(TypeRender, OnlyEarlierTypesCanClaimASpellingBeforeEnumerators) {
+  TypeLibrary Library;
+  for (const char *Name : {"Gone", "switch", "switch_", "switch__2",
+                           "Choices_switch_", "Choices_switch__"})
+    Library.define(structure(Name, 4, {}));
+  ASSERT_TRUE(Library.remove("Gone"));
+  LocalType Enumeration;
+  Enumeration.Name = "Choices";
+  Enumeration.Kind = TypeKind::Enum;
+  auto Values = std::make_shared<EnumDef>();
+  Values->Values = {{"switch", 0, ""}, {"switch_", 1, ""}, {"Gone", 2, ""}};
+  Enumeration.Enum = std::move(Values);
+  Library.define(std::move(Enumeration));
+
+  const auto Names = spelledNames(Library, Language::C);
+  const std::vector<std::pair<std::string, std::string>> Expected = {
+      {"switch", "switch_"},
+      {"switch_", "switch__2"},
+      {"switch__2", "switch__2_2"},
+      {"Choices::switch", "Choices_switch___"},
+      {"Choices::switch_", "Choices_switch____"}};
+  EXPECT_EQ(Names.Renamed, Expected);
+  EXPECT_EQ(Names.Taken.size(), 9u);
+  for (const char *Name :
+       {"switch_", "switch__2", "switch__2_2", "Choices", "Choices_switch_",
+        "Choices_switch__", "Choices_switch___", "Choices_switch____", "Gone"})
+    EXPECT_TRUE(Names.Taken.contains(Name)) << Name;
+  EmbeddedCRenderer Renderer(Library, {});
+  EXPECT_EQ(Renderer.renamed(), Expected);
+  EXPECT_EQ(Renderer.typeName("switch_"), "switch__2");
+  EXPECT_TRUE(Renderer.typeName("Gone").empty());
+  EXPECT_EQ(Renderer.sourceTypeName("Choices"), "Choices");
+  EXPECT_EQ(Renderer.sourceTypeName("switch_"), "switch");
+  EXPECT_EQ(Renderer.sourceTypeName("switch__2"), "switch_");
+  EXPECT_EQ(Renderer.sourceTypeName("switch__2_2"), "switch__2");
+  EXPECT_EQ(Renderer.sourceTypeName("Choices_switch_"), "Choices_switch_");
+  EXPECT_TRUE(Renderer.sourceTypeName("switch").empty());
+  EXPECT_TRUE(Renderer.sourceTypeName("Gone").empty());
+  EXPECT_TRUE(Renderer.sourceTypeName("Choices_switch___").empty());
+}
+
 TEST(TypeRender, ScalarSpellingsPreserveLaterNameCollisions) {
   TypeLibrary Library;
   Library.define(structure("Scope::Item", 4, {}));

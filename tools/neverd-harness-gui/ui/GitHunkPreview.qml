@@ -110,7 +110,7 @@ Popup {
                 onClicked: peek.dismiss()
             }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         ScrollPane {
             id: view
             Layout.topMargin: Theme.spaceSmall

@@ -13,6 +13,7 @@
 #include "models/ModelClient.h"
 #include "runtime/ResearchRuntime.h"
 
+#include <QTextBoundaryFinder>
 #include <QTimer>
 #include <algorithm>
 #include <utility>
@@ -22,6 +23,24 @@ namespace {
 QString prefix(const QString &text, qsizetype limit) {
   const auto end = std::min(limit, text.size());
   return text.left(end && text.at(end - 1).isHighSurrogate() ? end - 1 : end);
+}
+
+// A temporary label is an excerpt, not a name the user chose. Leave room
+// for the ellipsis. Prefer the last line-break opportunity unless that
+// would hide most of a long identifier. Never split a grapheme cluster.
+QString questionExcerpt(const QString &text) {
+  if (text.size() <= kChatTitleCharacters)
+    return text;
+  const auto sample = text.left(kChatTitleCharacters);
+  const auto boundary = [&](QTextBoundaryFinder::BoundaryType type) {
+    QTextBoundaryFinder finder(type, sample);
+    finder.toEnd();
+    return finder.toPreviousBoundary();
+  };
+  auto end = boundary(QTextBoundaryFinder::Line);
+  if (end < kChatTitleCharacters / 2)
+    end = boundary(QTextBoundaryFinder::Grapheme);
+  return sample.left(end).trimmed() + QChar(0x2026);
 }
 } // namespace
 
@@ -35,8 +54,7 @@ QString conversationTitle(const QJsonObject &conversation) {
   for (const auto &value : conversation["messages"].toArray()) {
     const auto entry = value.toObject();
     if (entry["role"] == "user" && !entry["inherited"].toBool())
-      return prefix(entry["text"].toString().simplified(),
-                    kChatTitleCharacters);
+      return questionExcerpt(entry["text"].toString().simplified());
   }
   return {};
 }

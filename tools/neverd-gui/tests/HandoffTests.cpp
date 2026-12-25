@@ -4,12 +4,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "ChooserView.h"
 #include "DisassemblyView.h"
 #include "Docking.h"
 #include "ListingView.h"
 #include "MainWindow.h"
 #include "PluginServices.h"
-#include "app/MarkdownDocument.h"
+#include "app/QuickMarkdownDocument.h"
 #include "client/WorkspaceClient.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
@@ -80,8 +81,8 @@ private slots:
     configureDocking();
     qmlRegisterSingletonType(QUrl::fromLocalFile(TEST_QML "Theme.qml"),
                              "NeverD.Harness", 1, 0, "Theme");
-    qmlRegisterType<neverd::harness::MarkdownDocument>("NeverD.Harness", 1, 0,
-                                                       "MarkdownDocument");
+    qmlRegisterType<neverd::harness::QuickMarkdownDocument>(
+        "NeverD.Harness", 1, 0, "MarkdownDocument");
     input = root.filePath("sample.dll");
     const auto fixture = qEnvironmentVariable("NEVERD_HARNESS_FIXTURE");
     if (!fixture.isEmpty())
@@ -398,6 +399,7 @@ private slots:
     preferences["language"] = "en";
     QCOMPARE(appearance.save(preferences), QString{});
     QQuickView panel;
+    panel.setColor(appearance.chromeColor("Window", appearance.themeMode()));
     panel.rootContext()->setContextProperty("appearance", &appearance);
     panel.setResizeMode(QQuickView::SizeRootObjectToView);
     panel.resize(720, 900);
@@ -411,11 +413,82 @@ private slots:
     QVERIFY(showPanel("EvidenceView.qml"));
     auto *query = control(panel.rootObject(), "evidenceQuery");
     QVERIFY(query);
-    QVERIFY(query->setProperty("text", "ValidatePacket"));
-    QVERIFY(click(panel, "inspect_disasm"));
+    QVERIFY(query->setProperty("text", "PacketChecksum"));
+    bool linked = false;
+    connect(workspace.get(), &WorkspaceClient::notice, this,
+            [&](const QString &notice) {
+              qInfo() << notice;
+              if (notice.contains("linked"))
+                linked = true;
+            });
+    // Reading a snapshot is local. Opening that snapshot in the workbench
+    // must show incoming references at the saved target, not at the draft.
+    QVERIFY(click(panel, "inspect_xrefs"));
     QTRY_VERIFY_WITH_TIMEOUT(
         !workspace->evidence().isEmpty() || !error.isEmpty(), 30000);
     QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto references = workspace->evidence();
+    QCOMPARE(references["representation"].toString(), "xrefs");
+    QVERIFY(references["hasWorkbenchLocation"].toBool());
+    const auto dialogForReferences = []() -> QDialog * {
+      for (auto *widget : QApplication::topLevelWidgets())
+        if (widget->isVisible() && widget->objectName() == "referencesDialog")
+          return qobject_cast<QDialog *>(widget);
+      return nullptr;
+    };
+    QVERIFY(!dialogForReferences());
+    QTRY_VERIFY(control(panel.rootObject(), "openEvidenceInGui"));
+    QTRY_VERIFY(control(panel.rootObject(), "referenceHeading"));
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(panel.grabWindow().save(captures + "/evidence.png"));
+    QVERIFY(query->setProperty("text", "not the saved address"));
+    QVERIFY(click(panel, "openEvidenceInGui"));
+    QTRY_VERIFY_WITH_TIMEOUT(dialogForReferences() || !error.isEmpty(), 10000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    auto *xref = dialogForReferences();
+    QVERIFY(xref);
+    QVERIFY(xref->windowTitle().contains(
+        references["address"].toString().sliced(2), Qt::CaseInsensitive));
+    // The fixture's call can be inlined. Whether or not there is a
+    // reference, wait for the real chooser and compare the two results.
+    auto *chooser = xref->findChild<ChooserView *>();
+    QVERIFY(chooser);
+    const auto snapshot =
+        QJsonDocument::fromJson(references["text"].toString().toUtf8())
+            .object();
+    const auto count = snapshot.value("total").toInt(-1);
+    QVERIFY(count >= 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!chooser->model().loading(), 10000);
+    QCOMPARE(chooser->model().total(), count);
+    if (count > 0) {
+      const auto rows = snapshot.value("rows").toArray();
+      QVERIFY(!rows.isEmpty());
+      bool ok = false;
+      const auto from =
+          rows.first().toArray().first().toString().toULongLong(&ok, 0);
+      QVERIFY(ok);
+      QTRY_COMPARE_WITH_TIMEOUT(chooser->model().addressAt(0),
+                                std::optional<Address>(from), 10000);
+    }
+    if (!captures.isEmpty())
+      QVERIFY(xref->grab().save(captures + "/references.png"));
+    QTRY_VERIFY_WITH_TIMEOUT(linked || !error.isEmpty(), 10000);
+    QVERIFY2(linked, qPrintable(error));
+    xref->reject();
+    QTRY_VERIFY(!dialogForReferences());
+    panel.requestActivate();
+    QVERIFY(query->setProperty("text", "ValidatePacket"));
+    QVERIFY(click(panel, "inspect_disasm"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        workspace->evidence()["representation"] == "disasm" || !error.isEmpty(),
+        30000);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    // WorkspaceClient merges the subprocess response first and notifies
+    // QML on the next turn. The previous snapshot also had an Open button.
+    auto *disassemblyTab = control(panel.rootObject(), "inspect_disasm");
+    QVERIFY(disassemblyTab);
+    QTRY_VERIFY(disassemblyTab->property("checked").toBool());
     const auto evidence = workspace->evidence();
     const auto id = evidence["id"].toString();
     const auto location = evidence["location"].toMap();
@@ -429,17 +502,13 @@ private slots:
              QString::fromLatin1(
                  QCryptographicHash::hash(original, QCryptographicHash::Sha256)
                      .toHex()));
-    bool linked = false;
-    connect(workspace.get(), &WorkspaceClient::notice, this,
-            [&](const QString &notice) {
-              qInfo() << notice;
-              if (notice.contains("linked"))
-                linked = true;
-            });
+    linked = false;
+    QVERIFY(!dialogForReferences());
     QVERIFY(query->setProperty("text", "not the saved location"));
     QTRY_VERIFY(control(panel.rootObject(), "openEvidenceInGui"));
     QVERIFY(click(panel, "openEvidenceInGui"));
     QTRY_VERIFY_WITH_TIMEOUT(linked || !error.isEmpty(), 30000);
+    QVERIFY(!dialogForReferences());
     QVERIFY2(linked, qPrintable(error));
     QTRY_VERIFY(window.linkHere() &&
                 window.linkHere()->address(*addressValue(

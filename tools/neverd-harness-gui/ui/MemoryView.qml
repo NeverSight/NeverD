@@ -194,7 +194,7 @@ ColumnLayout {
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
     }
 
     // The introduction scrolls too. With a large font in a short panel

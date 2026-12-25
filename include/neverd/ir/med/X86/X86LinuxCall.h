@@ -22,6 +22,7 @@
 
 namespace neverd {
 struct BinaryImage;
+struct Symbol;
 struct MedFunc;
 struct MedBlock;
 struct MedOp;
@@ -57,6 +58,9 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
 std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
                                                Arch TheArch);
 
+/// The actual destination of a linked, intact amd64 Xen static call.
+llvm::StringRef x86LinuxXenTarget(const BinaryImage &Image, const Symbol &S);
+
 /// Machine operands of an assembly helper, not a C regparm prefix.
 struct X86LinuxCall {
   FixedIntegerCallArguments Arguments;
@@ -80,6 +84,8 @@ struct X86LinuxCall {
 struct X86LinuxCalls {
   llvm::DenseMap<va_t, X86LinuxCall> Direct;
   llvm::DenseSet<va_t> Pairs;
+  va_t GetUser64 = InvalidVA;
+  va_t GetUser64NoCheck = InvalidVA;
   std::optional<va_t> XenTrampoline;
   std::optional<va_t> HyperVPage;
   std::optional<X86LinuxCall>
@@ -113,7 +119,7 @@ struct X86LinuxCalls {
                                        bool Source) const;
   /// A selector carried through a preserved register can become an
   /// exact integer only after SSA copy and constant propagation.
-  void refineXenArguments(MedFunc &Func) const;
+  void refineXenArguments(MedFunc &Func, const BinaryImage *Image) const;
   /// A forwarding wrapper and its mutable, typed dispatch slot must
   /// agree. Do not bind the routine stored there at link time.
   const FixedIntegerCallArguments *

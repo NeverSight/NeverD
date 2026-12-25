@@ -522,18 +522,10 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
   // serves whatever type its lifted body has: a whole image lifts the routine
   // its own code names, as Rust's std defines rust_eh_personality, and
   // getOrInsertFunction returns it as it is.
-  llvm::GlobalVariable *ImportedPersonalityPlaceholder = nullptr;
-  if (llvm::GlobalValue *Existing = Mod->getNamedValue(PersonalitySymbol)) {
-    if (!llvm::isa<llvm::Function>(Existing)) {
-      auto Placeholder = ImportedSymbolPlaceholders.find(PersonalitySymbol);
-      if (Placeholder == ImportedSymbolPlaceholders.end() ||
-          Placeholder->second != Existing ||
-          !Placeholder->second->isDeclaration() ||
-          Placeholder->second->getValueType() != I8Ty)
-        return false;
-      ImportedPersonalityPlaceholder = Placeholder->second;
-    }
-  }
+  if (const llvm::GlobalValue *Existing = Mod->getNamedValue(PersonalitySymbol);
+      Existing && !llvm::isa<llvm::Function>(Existing) &&
+      !importPlaceholder(PersonalitySymbol))
+    return false;
 
   struct TypeInfoIdentity {
     bool IsSlot = false;
@@ -716,18 +708,8 @@ bool MedLLVMEmitter::emitNativeItaniumEH(
     OldBranch->eraseFromParent();
   }
 
-  if (ImportedPersonalityPlaceholder)
-    ImportedPersonalityPlaceholder->setName(std::string(PersonalitySymbol) +
-                                            ".import_data");
   llvm::FunctionCallee Personality =
-      Mod->getOrInsertFunction(PersonalitySymbol, PersonalityTy);
-  if (ImportedPersonalityPlaceholder) {
-    auto *PersonalityFunction =
-        llvm::cast<llvm::Function>(Personality.getCallee());
-    ImportedPersonalityPlaceholder->replaceAllUsesWith(PersonalityFunction);
-    ImportedPersonalityPlaceholder->eraseFromParent();
-    ImportedSymbolPlaceholders.erase(PersonalitySymbol);
-  }
+      declareRuntimeRoutine(PersonalitySymbol, PersonalityTy);
   LLVMFunc.setPersonalityFn(
       llvm::cast<llvm::Constant>(Personality.getCallee()));
   for (llvm::CallInst *Call : TerminatingCalls)

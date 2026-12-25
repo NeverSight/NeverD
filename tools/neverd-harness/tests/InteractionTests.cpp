@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "Config.h"
+#include "app/ConversationTitle.h"
 #include "app/HarnessController.h"
 #include "app/HarnessWorkbenchController.h"
 #include "client/HarnessProcess.h"
@@ -333,9 +334,14 @@ private slots:
       QVERIFY(!tools.contains("spawn_subagent"));
       QVERIFY(!workspace.updateToolAccess("full"));
       QCOMPARE(workspace.toolAccess(), "read-only");
+      // A saved prompt takes effect next turn, not midway through a tool loop.
+      const QString extra = "Start with a one-line summary.";
+      QVERIFY(workspace.updateAdditionalInstructions(extra));
+      QCOMPARE(workspace.additionalInstructions(), extra);
       // The model can return a name it saw on a previous turn.
       server.respond(0, ModelProtocol::Responses, {}, {"write_report"});
       QTRY_COMPARE(server.Requests.size(), 2);
+      QVERIFY(!server.Requests[1]["instructions"].toString().contains(extra));
       QVERIFY(QJsonDocument(server.Requests[1]["input"].toArray())
                   .toJson()
                   .contains("tool_absent_from_step"));
@@ -349,6 +355,7 @@ private slots:
       QVERIFY(workspace.sendSideRequest());
       QTRY_COMPARE(server.Requests.size(), 3);
       QVERIFY(server.Requests[2]["tools"].toArray().isEmpty());
+      QCOMPARE(server.Requests[2]["instructions"].toString().count(extra), 1);
       QVERIFY(!workspace.updateToolAccess("full"));
       server.respond(2, ModelProtocol::Responses, "Summary");
       QTRY_VERIFY(!workspace.sideChat()->running());
@@ -1519,6 +1526,27 @@ private slots:
       QCOMPARE(messages().last().toMap()["text"].toString(), "Four");
     }
     QVERIFY(workspace.prepareClose());
+  }
+
+  void fallbackTitlesShowWhenTheQuestionContinues() {
+    const auto title = [](const QString &question) {
+      const QJsonObject message{{"role", "user"}, {"text", question}};
+      return conversationTitle({{"messages", QJsonArray{message}}});
+    };
+    QCOMPARE(title("Inspect the current instruction"),
+             QStringLiteral("Inspect the current…"));
+    const auto exact = QString(kChatTitleCharacters, 'x');
+    QCOMPARE(title(exact), exact);
+    const auto stem = exact.left(kChatTitleCharacters - 2);
+    QCOMPARE(title(stem + QStringLiteral("e\u0301a")),
+             stem + QStringLiteral("…"));
+    QCOMPARE(title(stem + QStringLiteral("🌦️a")), stem + QStringLiteral("…"));
+    QCOMPARE(title(QString(kChatTitleCharacters + 1, QChar(0x4e00))),
+             QString(kChatTitleCharacters - 1, QChar(0x4e00)) +
+                 QStringLiteral("…"));
+    QCOMPARE(
+        conversationTitle({{"customTitle", "Inspect the current instruction"}}),
+        QStringLiteral("Inspect the current instruction"));
   }
 
   void firstQuestionTitlesStayWithTheirConversation() {
@@ -2949,6 +2977,176 @@ private slots:
     QVERIFY(pending().isEmpty());
     QCOMPARE(chat ? chat->draft() : workspace.draft(), "unsent draft");
   }
+  void steerQueuedFollowUp_data() { manageQueuedFollowUps_data(); }
+  void steerQueuedFollowUp() {
+    QFETCH(bool, side);
+    ModelServer server;
+    QTemporaryDir directory;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QVERIFY(workspace.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    if (side)
+      QVERIFY(workspace.createSideChat());
+    auto *chat = side ? workspace.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto draft = [&](const QString &text) {
+      if (chat)
+        chat->setDraft(text);
+      else
+        workspace.setDraft(text);
+    };
+    const auto send = [&](const QString &text) {
+      draft(text);
+      return chat ? workspace.sendSideRequest() : workspace.sendRequest("");
+    };
+    const auto queue = [&] {
+      return chat ? chat->pendingInputs() : workspace.pendingInputs();
+    };
+    const auto messages = [&] {
+      return chat ? chat->messages() : workspace.messages();
+    };
+    const auto running = [&] {
+      return chat ? chat->running() : workspace.running();
+    };
+    QVERIFY(send("Current task"));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto run = messages().last().toMap()["runId"].toString();
+    QVERIFY(!run.isEmpty());
+    const auto usage = chat ? chat->contextUsage() : workspace.contextUsage();
+    QVERIFY(usage["run"].toMap()["canSteer"].toBool());
+    auto *stream = server.Sockets.first().data();
+    stream->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n"
+                  "data: {\"type\":\"response.output_text.delta\","
+                  "\"delta\":\"Abandoned draft\"}\n\n");
+    stream->flush();
+    QTRY_COMPARE(messages()[1].toMap()["text"], "Abandoned draft");
+    draft("First waiting");
+    QVERIFY(workspace.steerDraft("", "previous-run", side));
+    workspace.attachSelection("Frozen excerpt", "Chapter", side);
+    QVERIFY(send("Correction"));
+    QVERIFY(send("Last waiting"));
+    const auto before = queue();
+    QCOMPARE(before.size(), 3);
+    const auto selected = before[1].toMap();
+    const auto id = selected["id"].toString();
+    QVERIFY(workspace.updateQueuedInput(id, "pause", {}, side));
+    QVERIFY(
+        workspace.updateQueuedInput(id, "edit", "Revised correction", side));
+    workspace.attachSelection("Private draft", "Draft", side);
+    draft("Still typing");
+    const auto captured = queue();
+    QVERIFY(!workspace.steerQueuedInput(id, "previous-run", side));
+    QVERIFY(!workspace.steerQueuedInput(id, run, !side));
+    QVERIFY(!workspace.steerQueuedInput("gone", run, side));
+    QCOMPARE(queue(), captured);
+    QVERIFY(workspace.steerQueuedInput(id, run, side));
+    QVERIFY(!workspace.steerQueuedInput(id, run, side));
+    QCOMPARE(queue(), QVariantList({before.first(), before.last()}));
+    QVERIFY(chat ? chat->queuePaused() : workspace.queuePaused());
+    QCOMPARE(chat ? chat->draft() : workspace.draft(), "Still typing");
+    QCOMPARE((chat ? chat->draftContext() : workspace.draftContext())
+                 .first()
+                 .toMap()["text"],
+             "Private draft");
+    QCOMPARE(messages().size(), 3);
+    const auto pending = messages().last().toMap();
+    QCOMPARE(pending["id"], id);
+    QCOMPARE(pending["context"], selected["context"]);
+    QCOMPARE(pending["inputKind"], "steer");
+    // The old request never answers. The user should not have to wait for
+    // its timeout to steer the running turn.
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 2000);
+    const auto body = QJsonDocument(server.Requests[1]).toJson();
+    // An interrupted first reply is still ordinary chat. Offering the
+    // research submission path here can turn an edit into a tool loop.
+    const auto tools = server.Requests[1]["tools"].toArray();
+    QCOMPARE(tools, server.Requests[0]["tools"].toArray());
+    for (const auto &tool : tools)
+      QVERIFY(tool.toObject()["name"] != "submit_result");
+    QVERIFY(server.Requests[1]["instructions"].toString().contains(
+        "Answer ordinary chat directly"));
+    QVERIFY(body.contains("start with one brief factual update"));
+    QVERIFY(body.contains("No commentary after the result"));
+    QCOMPARE(body.count("Revised correction"), 1);
+    QVERIFY(body.contains("Frozen excerpt"));
+    QVERIFY(!body.contains("First waiting") && !body.contains("Last waiting") &&
+            !body.contains("Private draft"));
+    QTRY_COMPARE(messages().last().toMap()["status"], "saved");
+    QCOMPARE(messages()[1].toMap()["text"], "");
+    server.respond(1, ModelProtocol::Responses, "Revised answer");
+    QTRY_VERIFY(!running());
+    QCOMPARE(messages().size(), 3);
+    QCOMPARE(messages()[1].toMap()["runId"], run);
+    QCOMPARE(messages()[1].toMap()["status"], "succeeded");
+    QCOMPARE(messages()[1].toMap()["text"], "Revised answer");
+    const auto last = before.last().toMap()["id"].toString();
+    QVERIFY(!workspace.steerQueuedInput(last, run, side));
+    if (chat)
+      chat->resumeQueue();
+    else
+      QVERIFY(workspace.resumeInputQueue());
+    QTRY_COMPARE(server.Requests.size(), 3);
+    QVERIFY(!workspace.steerQueuedInput(last, run, side));
+    QCOMPARE(queue(), QVariantList{before.last()});
+    server.respond(2, ModelProtocol::Responses, "Next answer");
+    QTRY_COMPARE(server.Requests.size(), 4);
+    server.respond(3, ModelProtocol::Responses, "Done");
+    QTRY_VERIFY(!running());
+    QCOMPARE(messages().size(), 7);
+    QCOMPARE(server.Requests.size(), 4);
+    QVERIFY(queue().isEmpty());
+  }
+  void steeringCannotChangeScopeOrPromoteRecovery() {
+    ModelServer server;
+    QTemporaryDir directory;
+    HarnessController controller(directory.filePath("home"));
+    QString error;
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.createProject("Notes", directory.filePath("project")));
+    QFile sample(directory.filePath("object.bin"));
+    QVERIFY(sample.open(QIODevice::WriteOnly));
+    QCOMPARE(sample.write("fixture"), 7);
+    sample.close();
+    controller.addObject(sample.fileName());
+    QTRY_VERIFY(!controller.selectedObjectId().isEmpty());
+    QVERIFY(controller.updateModelSettings(
+        server.profile().toJson().toVariantMap(), "", false, ""));
+    controller.setDraft("Project task");
+    QVERIFY(controller.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    controller.setDraft("Only this object");
+    QVERIFY(controller.sendRequest(controller.selectedObjectId()));
+    const auto queued = controller.pendingInputs();
+    QCOMPARE(queued.size(), 1);
+    QVERIFY(!controller.steerQueuedInput(
+        queued.first().toMap()["id"].toString(),
+        controller.messages().last().toMap()["runId"].toString(), false));
+    QCOMPARE(controller.pendingInputs(), queued);
+    QCOMPARE(controller.messages().size(), 2);
+    controller.cancelRun();
+    QTRY_VERIFY(!controller.running());
+
+    QVERIFY(controller.createSideChat());
+    auto *chat = controller.sideChat();
+    chat->setDraft("Independent task");
+    QVERIFY(controller.sendSideRequest());
+    QTRY_COMPARE(server.Requests.size(), 2);
+    chat->setRecoveryDraft("Text-only recovery");
+    QVERIFY(controller.sendSideRequest());
+    const auto recovery = chat->pendingInputs();
+    QCOMPARE(recovery.size(), 1);
+    QVERIFY(recovery.first().toMap()["textRecovery"].toBool());
+    QVERIFY(!controller.steerQueuedInput(
+        recovery.first().toMap()["id"].toString(), chat->runId(), true));
+    QCOMPARE(chat->pendingInputs(), recovery);
+    QCOMPARE(controller.pendingInputs(), queued);
+    chat->cancel();
+    QTRY_VERIFY(!chat->running());
+  }
   void queuedInputsKeepOrderAndDraft() {
     ModelServer server;
     QTemporaryDir directory;
@@ -3083,6 +3281,8 @@ private slots:
     QTRY_VERIFY(first != nullptr);
     QVERIFY(loop.steer("correction",
                        "Only identify parameters. Do not enter the callee."));
+    QCoreApplication::processEvents();
+    QCOMPARE(server.Requests.size(), 1);
     NphTools::succeed(first, {{"evidence", "completed first read"}});
     QTRY_COMPARE(server.Requests.size(), 2);
     QCOMPARE(secondCalls, 0);
@@ -3194,15 +3394,280 @@ private slots:
     HarnessLoop loop("project", "root", server.profile(), "", budget);
     loop.start("Test", "Initial question", "");
     QTRY_COMPARE(server.Requests.size(), 1);
+    QSignalSpy deltas(&loop, &HarnessLoop::textDelta);
+    QSignalSpy applied(&loop, &HarnessLoop::steeringApplied);
+    auto *socket = server.Sockets.first().data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n"
+                  "data: {\"type\":\"response.output_text.delta\","
+                  "\"delta\":\"Unfinished old text\"}\n\n");
+    socket->flush();
+    QTRY_VERIFY(!deltas.isEmpty());
     QVERIFY(loop.steer("new-input", "Also verify the return value."));
-    server.respond(0, ModelProtocol::Responses, "initial answer");
-    QTRY_COMPARE(server.Requests.size(), 2);
+    QVERIFY(loop.steer("more", "Only show the result."));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 2000);
     QVERIFY(loop.running());
-    QVERIFY(QJsonDocument(server.Requests[1])
-                .toJson()
-                .contains("Also verify the return value"));
+    QCOMPARE(applied.size(), 2);
+    QVERIFY(loop.answerEffort()["reason"] != "correction");
+    const auto body = QJsonDocument(server.Requests[1]).toJson();
+    QCOMPARE(body.count("Initial question"), 1);
+    QVERIFY(!body.contains("Unfinished old text"));
+    QCOMPARE(body.count("Also verify the return value"), 1);
+    QCOMPARE(body.count("Only show the result"), 1);
+    QVERIFY(body.indexOf("Also verify") < body.indexOf("Only show"));
+    QVERIFY(budget->Turn.Incomplete);
     server.respond(1, ModelProtocol::Responses, "verified");
     QTRY_VERIFY(!loop.running());
+    QCOMPARE(loop.status(), "succeeded");
+    QCOMPARE(server.Requests.size(), 2);
+    QCOMPARE(budget->Reserved, 0);
+  }
+  void steerRepliesAreIndependent() {
+    ModelServer server;
+    QTemporaryDir directory;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    auto config = server.profile().toJson().toVariantMap();
+    config["steerReplies"] = true;
+    config["reasoningEffort"] = "medium";
+    QVERIFY(workspace.updateModelSettings(config, "", false, ""));
+    workspace.setDraft("Write an invitation.");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto run = workspace.messages().last().toMap()["runId"].toString();
+    const auto replies = [&] {
+      return workspace.contextUsage()["run"].toMap()["steerReplies"].toMap();
+    };
+    workspace.setDraft("Start at 10:45.");
+    QVERIFY(workspace.steerDraft("", run, false));
+    const auto one = workspace.messages().last().toMap()["id"].toString();
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const int first = 1;
+    QCOMPARE(server.Requests[first]["max_output_tokens"].toInt(),
+             model_limits::kSteerReplyOutputTokens);
+    workspace.setDraft("Sign as Lee.");
+    QVERIFY(workspace.steerDraft("", run, false));
+    const auto two = workspace.messages().last().toMap()["id"].toString();
+    QTRY_COMPARE(server.Requests.size(), 3);
+    const int second = 2;
+    QCOMPARE(server.Requests[second]["max_output_tokens"].toInt(),
+             model_limits::kSteerReplyOutputTokens);
+    server.respond(second, ModelProtocol::Responses, "I'll sign as Lee.");
+    QTRY_COMPARE(replies()[two], "I'll sign as Lee.");
+    QVERIFY(!replies().contains(one));
+    // Even a reply that finishes between two keystrokes must not start
+    // a long rewrite which the third message would immediately cancel.
+    workspace.setDraft("Mention the garden.");
+    QVERIFY(workspace.steerDraft("", run, false));
+    const auto three = workspace.messages().last().toMap()["id"].toString();
+    QTRY_COMPARE(server.Requests.size(), 4);
+    const int third = 3;
+    QCOMPARE(server.Requests[third]["max_output_tokens"].toInt(),
+             model_limits::kSteerReplyOutputTokens);
+    server.respond(third, ModelProtocol::Responses, "In the garden.");
+    QTRY_COMPARE(replies()[three], "In the garden.");
+    QTRY_COMPARE(server.Requests.size(), 5);
+    const int main = 4;
+    for (const auto i : {first, second, third, main})
+      QCOMPARE(server.Requests[i]["reasoning"].toObject()["effort"], "medium");
+    // Only the continuing answer needs an opaque replay of the reasoning.
+    for (const auto i : {first, second, third}) {
+      QVERIFY(!server.Requests[i].contains("include"));
+      QVERIFY(!server.Requests[i]["store"].toBool());
+      QVERIFY(!server.Requests[i]["instructions"].toString().contains(
+          "reasoning brief"));
+    }
+    QVERIFY(server.Requests[main]["include"].toArray().contains(
+        "reasoning.encrypted_content"));
+    QVERIFY(server.Requests[second]["tools"].toArray().isEmpty());
+    const auto input = server.Requests[main]["input"].toArray();
+    QCOMPARE(input.size(), 4);
+    QCOMPARE(input.first().toObject()["content"], "Write an invitation.");
+    QCOMPARE(input.at(1).toObject()["content"], "Start at 10:45.");
+    QCOMPARE(input.at(2).toObject()["content"], "Sign as Lee.");
+    QCOMPARE(input.last().toObject()["content"], "Mention the garden.");
+    QVERIFY(server.Requests[main]["instructions"].toString().contains(
+        "Progress is handled separately"));
+    server.respond(first, ModelProtocol::Responses, "It starts at 10:45.");
+    QTRY_COMPARE(replies()[one], "It starts at 10:45.");
+    QVERIFY(workspace.running());
+    QCOMPARE(workspace.messages().size(), 5);
+    QVERIFY(workspace.messages().at(1).toMap()["text"].toString().isEmpty());
+    server.respond(main, ModelProtocol::Responses, "Garden at 10:45. Lee");
+    QTRY_VERIFY(!workspace.running());
+    const auto answer = workspace.messages().at(1).toMap();
+    QCOMPARE(answer["runId"], run);
+    QCOMPARE(answer["text"], "Garden at 10:45. Lee");
+    QCOMPARE(workspace.messages().at(2).toMap()["steerReply"],
+             "It starts at 10:45.");
+    QCOMPARE(workspace.messages().at(3).toMap()["steerReply"],
+             "I'll sign as Lee.");
+    QCOMPARE(workspace.messages().at(4).toMap()["steerReply"],
+             "In the garden.");
+    QVERIFY(replies().isEmpty());
+    const auto phases = answer["turnUsage"].toMap()["phases"].toMap();
+    QCOMPARE(phases["commentary"].toMap()["requests"].toInt(), 3);
+  }
+  void optionalReplyRespectsScopeAndStop_data() {
+    QTest::addColumn<bool>("fail");
+    QTest::newRow("stop-while-waiting") << false;
+    QTest::newRow("provider-rejection") << true;
+  }
+  void optionalReplyRespectsScopeAndStop() {
+    QFETCH(bool, fail);
+    ModelServer server;
+    QTemporaryDir directory;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    auto profile = server.profile();
+    profile.SteerReplies = true;
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels", QJsonArray{"low"}}}}};
+    QVERIFY(workspace.updateModelSettings(profile.toJson().toVariantMap(), "",
+                                          false, ""));
+    workspace.attachSelection("First excerpt", "Notes", false);
+    workspace.setDraft("Summarize this.");
+    QVERIFY(workspace.sendRequest(""));
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto run = workspace.messages().last().toMap()["runId"].toString();
+    workspace.attachSelection("Second excerpt", "Notes", false);
+    workspace.setDraft("Limit it to two lines.");
+    QVERIFY(workspace.steerDraft("", run, false));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    const auto brief = QJsonDocument(server.Requests[1]).toJson();
+    QVERIFY(brief.contains("Limit it to two lines."));
+    QCOMPARE(server.Requests[1]["reasoning"].toObject()["effort"], "low");
+    QVERIFY(brief.contains("reasoning brief"));
+    QVERIFY(!brief.contains("First excerpt") &&
+            !brief.contains("Second excerpt"));
+    QVERIFY(!server.Requests[1].contains("tools"));
+    if (fail) {
+      server.sendJson(1, {}, 400);
+      QTRY_COMPARE(server.Requests.size(), 3);
+      const auto full = QJsonDocument(server.Requests[2]).toJson();
+      QVERIFY(!full.contains("reasoning brief"));
+      QVERIFY(full.contains("First excerpt") &&
+              full.contains("Second excerpt"));
+    }
+    workspace.cancelRun();
+    QTRY_VERIFY(!workspace.running());
+    QCOMPARE(server.Requests.size(), fail ? 3 : 2);
+    QVERIFY(!workspace.messages().last().toMap().contains("steerReply"));
+  }
+  void stalledSteerReplyCannotBlockAnswer() {
+    ModelServer server;
+    QTemporaryDir directory;
+    WorkspaceClient workspace(directory.filePath("home"));
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    auto config = server.profile().toJson().toVariantMap();
+    config["steerReplies"] = true;
+    config["reasoningEffort"] = "high";
+    QVERIFY(workspace.updateModelSettings(config, "", false, ""));
+    QVERIFY(workspace.createSideChat());
+    auto *chat = workspace.sideChat();
+    chat->setDraft("Write an invitation.");
+    QVERIFY(workspace.sendSideRequest());
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto run = chat->messages().last().toMap()["runId"].toString();
+    chat->setDraft("Sign as Lee.");
+    QVERIFY(workspace.steerDraft("", run, true));
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 3000);
+    const int brief = 1;
+    QVERIFY(server.Requests[2]["instructions"].toString().contains(
+        "Progress is handled separately"));
+    QCOMPARE(server.Requests[brief]["reasoning"].toObject()["effort"], "high");
+    auto *stream = server.Sockets[brief].data();
+    stream->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n"
+                  "data: {\"type\":\"response.output_text.delta\","
+                  "\"delta\":\"I will sign\"}\n\n");
+    stream->flush();
+    const auto replies = [&] {
+      return chat->contextUsage()["run"].toMap()["steerReplies"].toMap();
+    };
+    QTRY_COMPARE(replies().size(), 1);
+    QCOMPARE(replies().first(), "I will sign");
+    server.respond(3 - brief, ModelProtocol::Responses, "Join us. Lee");
+    QTRY_VERIFY_WITH_TIMEOUT(!chat->running(), 2000);
+    QVERIFY(replies().isEmpty());
+    const auto answer = chat->messages().at(1).toMap();
+    QCOMPARE(answer["text"], "Join us. Lee");
+    const auto phases = answer["turnUsage"].toMap()["phases"].toMap();
+    QCOMPARE(phases["commentary"].toMap()["requests"].toInt(), 1);
+    QVERIFY(phases["commentary"].toMap()["incomplete"].toBool());
+  }
+  void steerVisibleChatDraft_data() {
+    QTest::addColumn<QString>("setting");
+    QTest::addColumn<QString>("update");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("auto") << "" << "Use a warmer greeting." << "medium";
+    QTest::newRow("complex") << "" << "Analyze the trade-offs." << "high";
+    QTest::newRow("explicit") << "" << "Think deeply about the greeting."
+                              << "high";
+    QTest::newRow("manual") << "medium" << "Use a warmer greeting."
+                            << "medium";
+  }
+  void steerVisibleChatDraft() {
+    QFETCH(QString, setting);
+    QFETCH(QString, update);
+    QFETCH(QString, expected);
+    ModelServer server;
+    auto profile = server.profile();
+    profile.Model = "morph-dsv41flash-1214";
+    profile.ReasoningEffort = setting;
+    profile.Capabilities = {
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high"}}}}};
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "root", profile, "", budget);
+    loop.AllowTextContinuation = true;
+    QSignalSpy deltas(&loop, &HarnessLoop::textDelta);
+    loop.start("Test", "Hello", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    auto *socket = server.Sockets.first().data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n"
+                  "data: {\"type\":\"response.output_text.delta\","
+                  "\"delta\":\"Hello back\"}\n\n");
+    socket->flush();
+    QTRY_VERIFY(!deltas.isEmpty());
+    QVERIFY(loop.steer("new-input", update));
+    QTRY_COMPARE(server.Requests.size(), 2);
+    QCOMPARE(
+        server.Requests.last()["reasoning"].toObject()["effort"].toString(),
+        expected);
+    if (setting.isEmpty() && expected == "medium") {
+      QVERIFY(loop.answerEffort()["reason"] != "steer");
+      QVERIFY(loop.steer("more", "Keep it short."));
+      QTRY_COMPARE(server.Requests.size(), 3);
+      QCOMPARE(loop.answerEffort()["level"], "medium");
+      const auto input = server.Requests.last()["input"].toArray();
+      QCOMPARE(input.size(), 3);
+      QCOMPARE(input.at(0).toObject()["content"], "Hello");
+      QCOMPARE(input.at(1).toObject()["content"], update);
+      QCOMPARE(input.at(2).toObject()["content"], "Keep it short.");
+    }
+    server.respond(server.Requests.size() - 1, profile.Protocol, "Welcome!");
+    QTRY_VERIFY(!loop.running());
+    QCOMPARE(loop.status(), "succeeded");
+  }
+  void stopWinsOverSteering() {
+    ModelServer server;
+    auto budget = std::make_shared<RunBudget>();
+    HarnessLoop loop("project", "root", server.profile(), "", budget);
+    loop.start("Test", "Initial question", "");
+    QTRY_COMPARE(server.Requests.size(), 1);
+    QVERIFY(loop.steer("correction", "Only verify the return value."));
+    loop.cancel();
+    QTRY_VERIFY(!loop.running());
+    QCOMPARE(loop.status(), "cancelled");
+    QCOMPARE(server.Requests.size(), 1);
   }
 };
 QTEST_GUILESS_MAIN(InteractionTests)

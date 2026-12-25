@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>Краткие ответы</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>Явный запрос на углублённое рассуждение</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>Ручной выбор</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>Доработка черновика</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>Добавлено в текущую задачу</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>Продолжаю работу…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>Уточнение получено · Работа продолжается</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>Модель отвечает на уточнение…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>Предыдущий черновик: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -1615,6 +1639,30 @@
 <context>
     <name>EvidenceView</name>
     <message>
+        <source>Open references in NeverD</source>
+        <translation>Открыть ссылки в рабочей среде</translation>
+    </message>
+    <message>
+        <source>Incoming references</source>
+        <translation>Входящие ссылки</translation>
+    </message>
+    <message>
+        <source>Outgoing references</source>
+        <translation>Исходящие ссылки</translation>
+    </message>
+    <message>
+        <source>Show raw data</source>
+        <translation>Показать исходные данные</translation>
+    </message>
+    <message>
+        <source>No references found.</source>
+        <translation>Ссылок не найдено.</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>Предыдущая страница</translation>
+    </message>
+    <message>
         <source>Analysis object for evidence</source>
         <translation>Объект анализа для свидетельства</translation>
     </message>
@@ -2020,6 +2068,10 @@ Analysis revision %3 · %4</source>
         <translation>Возобновить очередь</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>Добавить сейчас</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>Удалить из очереди</translation>
     </message>
@@ -2050,6 +2102,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Back to visited conversation</source>
+        <translation>Назад к предыдущему диалогу в истории</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Вперёд к следующему диалогу в истории</translation>
+    </message>
     <message>
         <source>Search files or paste path:line:column</source>
         <translation>Поиск файлов или вставка пути в формате путь:строка:столбец</translation>
@@ -2362,6 +2422,10 @@ Analysis revision %3 · %4</source>
         <source>No matches. Expand folders in Project files.</source>
         <translation>Нет совпадений. Разверните папки в разделе «Файлы проекта».</translation>
     </message>
+    <message>
+        <source>Edit system prompt…</source>
+        <translation>Изменить системный промпт…</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2529,7 +2593,38 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Global model settings…</source>
+        <translation>Общие настройки модели…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>Модель для этого чата</translation>
+    </message>
+    <message>
+        <source>Uses your global provider. Changes apply to the next request in this chat.</source>
+        <translation>Используется общий провайдер. Изменения вступят в силу со следующего запроса в этом чате.</translation>
+    </message>
+    <message>
+        <source>Follow global</source>
+        <translation>Общая настройка</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>Краткие ответы на уточнения</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>Вкл.</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>За каждое уточнение может взиматься плата за один дополнительный запрос. В автоматическом режиме функция включена только для Morph DeepSeek 1214.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>Автоматически</translation>
@@ -3348,6 +3443,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Invalid model settings for this chat.</source>
+        <translation>Некорректные настройки модели для этого чата.</translation>
+    </message>
+    <message>
+        <source>Could not reset the model settings for this chat.</source>
+        <translation>Не удалось сбросить настройки модели для этого чата.</translation>
+    </message>
+    <message>
+        <source>The project or conversation changed. Reopen settings and try again.</source>
+        <translation>Проект или диалог изменился. Снова откройте настройки и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Invalid system prompt. Enter text to replace the prompt or restore defaults.</source>
+        <translation>Недопустимый системный промпт. Введите новый промпт или восстановите настройки по умолчанию.</translation>
+    </message>
     <message>
         <source>Continue from the end of the unfinished reply without repeating it.</source>
         <translation>Продолжи незаконченный ответ с места остановки, не повторяя написанное.</translation>
@@ -4252,6 +4363,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Не удалось запустить эксперта. Проверьте модель, доступ к инструментам и лимиты агентов.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Максимальное число перезапусков рабочего процесса серии при контролируемых локальных проверках или обновлениях.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>После завершения цикла исправлений приостановить серию перед следующим исправлением.</translation>
     </message>
@@ -4289,6 +4404,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Captured workbench context</source>
         <translation>Захваченный контекст рабочей области</translation>
+    </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>Очередь изменилась. Проверьте ожидающие сообщения и повторите попытку.</translation>
     </message>
 </context>
 <context>
@@ -5714,7 +5833,106 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>PromptSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>Дополнительные инструкции</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>Пример: сначала сформулируй вывод, затем приведи имена файлов и адреса.</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>Этот текст отправляется модели. Не указывайте пароли и ключи API.</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>Сбросить настройки</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>Общие</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>Проект</translation>
+    </message>
+    <message>
+        <source>Conversation</source>
+        <translation>Диалог</translation>
+    </message>
+    <message>
+        <source>All projects</source>
+        <translation>Все проекты</translation>
+    </message>
+    <message>
+        <source>Replace built-in prompt</source>
+        <translation>Заменить встроенный промпт</translation>
+    </message>
+    <message>
+        <source>Replace inherited prompt</source>
+        <translation>Заменить унаследованный промпт</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>Встроенный</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>Область действия</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>К редактированию</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Просмотр</translation>
+    </message>
+    <message>
+        <source>Added to the built-in prompt for all projects, starting with the next request.</source>
+        <translation>Инструкции добавятся к встроенному промпту для всех проектов со следующего запроса.</translation>
+    </message>
+    <message>
+        <source>Added after the global instructions for this project, including its side chats.</source>
+        <translation>Инструкции добавятся после общих для этого проекта и его боковых чатов.</translation>
+    </message>
+    <message>
+        <source>Added after the project instructions for this conversation only. Side chats use the project settings.</source>
+        <translation>Инструкции добавятся после инструкций проекта только для этого диалога. Боковые чаты используют настройки проекта.</translation>
+    </message>
+    <message>
+        <source>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</source>
+        <translation>Заменяет встроенный промпт и унаследованные инструкции. Права инструментов не меняются.</translation>
+    </message>
+    <message>
+        <source>Describe the role, language and response format.</source>
+        <translation>Опишите роль, язык и формат ответа.</translation>
+    </message>
+    <message>
+        <source>Enter a replacement prompt or restore defaults.</source>
+        <translation>Введите новый промпт или восстановите настройки по умолчанию.</translation>
+    </message>
+    <message>
+        <source>Using the built-in prompt without additional instructions.</source>
+        <translation>Используется встроенный промпт без дополнительных инструкций.</translation>
+    </message>
+    <message>
+        <source>Search projects</source>
+        <translation>Поиск проектов</translation>
+    </message>
+    <message>
+        <source>Search conversations</source>
+        <translation>Поиск диалогов</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>System prompt</source>
+        <translation>Системный промпт</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>Разрешать автоматически</translation>
@@ -5850,6 +6068,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>Настройки рабочего пространства</translation>
+    </message>
+    <message>
+        <source>Unsaved prompts: %1</source>
+        <translation>Несохранённых промптов: %1</translation>
     </message>
 </context>
 <context>
@@ -6038,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>Редактирование строк</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>В конец чата</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>Прокрутить на полстраницы вниз</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>Прокрутить на полстраницы вверх</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>В начало чата</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>При пустом поле ввода</translation>
     </message>
 </context>
 <context>
@@ -6713,12 +6955,36 @@ Notes, scripts and reports appear here.</source>
         <translation>Из кеша / вне кеша / вывод: %1 / %2 / %3</translation>
     </message>
     <message>
-        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
-        <translation>USD ≥ %1 · Стоимость неизвестна для %2 из %3 запросов</translation>
+        <source>From (UTC)</source>
+        <translation>С даты (UTC)</translation>
     </message>
     <message>
-        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
-        <translation>USD за миллион токенов · Действует с (UTC) · Пусто = неизвестно</translation>
+        <source>USD per million tokens · Blank = unknown</source>
+        <translation>USD за миллион токенов · Пусто — неизвестно</translation>
+    </message>
+    <message>
+        <source>Session total</source>
+        <translation>Итого за сеанс</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1</source>
+        <translation>≥ %1 USD</translation>
+    </message>
+    <message>
+        <source>Cost unknown</source>
+        <translation>Стоимость неизвестна</translation>
+    </message>
+    <message>
+        <source>Unknown cost: %1 of %2 requests</source>
+        <translation>Стоимость неизвестна: %1 из %2 запросов</translation>
+    </message>
+    <message>
+        <source>Requests: %1</source>
+        <translation>Запросов: %1</translation>
+    </message>
+    <message>
+        <source>Refresh to apply changes.</source>
+        <translation>Обновите, чтобы применить изменения.</translation>
     </message>
     <message>
         <source>Hit</source>

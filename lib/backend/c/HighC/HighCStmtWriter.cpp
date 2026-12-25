@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../COFFSEHStates.h"
 #include "../COFFSEHTransfer.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X86ReturnTransfer.h"
@@ -33,9 +34,9 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Compiler.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -190,6 +191,12 @@ bool breaksOutOf(const std::vector<HighStmt> &Stmts) {
   return false;
 }
 
+/// Whether \p S is `if (AbnormalTermination()) { ... }`.
+bool testsAbnormalTermination(const HighStmt &S) {
+  return S.Kind == StmtKind::If && S.Cond && S.Cond->Kind == ExprKind::Call &&
+         S.Cond->CallTarget == "AbnormalTermination";
+}
+
 /// Whether a `__leave` in \p Stmts runs on past the try that holds them.
 bool leavesTheTry(const std::vector<HighStmt> &Stmts) {
   for (const HighStmt &S : Stmts) {
@@ -235,6 +242,10 @@ bool stmtAlwaysExit(TryExitTest Hidden, TryExitTest LeftOut,
   case StmtKind::SEHTry:
   case StmtKind::CxxTry:
   case StmtKind::ItaniumTry:
+    // A `__leave` in its body runs on to the next statement, however the body
+    // ends.
+    if (Stmt.Kind == StmtKind::SEHTry && leavesTheTry(Stmt.Body))
+      return false;
     // Without its trailing goto, the printed body falls through to the next
     // statement.
     if (!stmtsAlwaysExit(Hidden, LeftOut, Stmt.Body,
@@ -390,7 +401,7 @@ void HighCWriter::planFinallyTransfer(const HighStmt &Try) {
       Try.EHClauseBodies.size() != 1 || Try.EHClauseBodies.front().empty())
     return;
   const auto &Body = Try.EHClauseBodies.front();
-  llvm::SmallSet<va_t, 4> Targets;
+  std::set<va_t> Targets;
   bool Returns = false;
   bool Nested = false;
   walkStmts(Body, [&](const HighStmt &Stmt) {
@@ -408,7 +419,7 @@ void HighCWriter::planFinallyTransfer(const HighStmt &Try) {
     // A return in a nested handler belongs to its own outlined function.
     // Never merge a return and a different nonlocal destination.
     if (Targets.empty() && !Nested && InferredVoid && !currentVaStart())
-      FinallyTransfers.emplace(&Try, std::nullopt);
+      FinallyTransfers.try_emplace(&Try);
     return;
   }
   if (Targets.empty())
@@ -417,8 +428,139 @@ void HighCWriter::planFinallyTransfer(const HighStmt &Try) {
     if (Stmt.Addr)
       Targets.erase(Stmt.Addr);
   });
-  if (Targets.size() == 1)
-    FinallyTransfers.emplace(&Try, *Targets.begin());
+  if (!Targets.empty() && Targets.size() <= c_stub::SEHTransfer::MaxExits)
+    FinallyTransfers[&Try].assign(Targets.begin(), Targets.end());
+}
+
+/// The position of \p Target in \p Exits from 1 on, or 0.
+static size_t exitNumber(llvm::ArrayRef<va_t> Exits, va_t Target) {
+  const auto *At = llvm::find(Exits, Target);
+  return At == Exits.end() ? 0 : At - Exits.begin() + 1;
+}
+
+size_t HighCWriter::finallyExit(va_t Target) const {
+  return exitNumber(LeftClause.Exits, Target);
+}
+
+HighCWriter::FinallyPlan
+HighCWriter::planFinally(const HighStmt &Try,
+                         llvm::ArrayRef<va_t> Around) const {
+  FinallyPlan Plan;
+  if (FinallyTransfers.empty() || Try.EHClauses.size() != 1 ||
+      Try.EHClauseBodies.size() != 1 ||
+      Try.EHClauses.front().Kind != HighEHClauseKind::SEHFinally)
+    return Plan;
+  if (const auto Own = FinallyTransfers.find(&Try);
+      Own != FinallyTransfers.end()) {
+    Plan.Transfer = true;
+    Plan.Exits = Own->second;
+  }
+  bool InnerTransfer = false;
+  bool InnerReturn = false;
+  std::set<va_t> Destinations;
+  walkStmts(Try.Body, [&](const HighStmt &Child) {
+    Plan.LeavesAround |= Child.Kind == StmtKind::Goto && !Child.LeavesTry &&
+                         exitNumber(Around, Child.GotoTarget);
+    const auto Inner = FinallyTransfers.find(&Child);
+    if (Inner == FinallyTransfers.end())
+      return;
+    InnerTransfer = true;
+    Destinations.insert(Inner->second.begin(), Inner->second.end());
+    InnerReturn |= Inner->second.empty();
+  });
+  // A goto to the next label after an outer finally can become a normal
+  // fallthrough under Clang optimization. Record actual fallthrough (or
+  // __leave) in the protected body for a projected abnormal-only action.
+  const auto &Actions = Try.EHClauseBodies.front();
+  if ((InnerTransfer || Plan.Transfer || Plan.LeavesAround) &&
+      Actions.size() == 1 && testsAbnormalTermination(Actions.front()))
+    Plan.Test = &Actions.front();
+  // On Win32 the CRT can already have crossed the enclosing cleanup
+  // when the inner transfer resumes. Clang also emits a normal call on
+  // leaving the parent. Give each invocation a single cleanup, whichever
+  // path gets there first.
+  if (!InnerTransfer || Opts.TheArch != Arch::X86 || !CurrentFunc ||
+      !CurrentFunc->ExceptionMetadata ||
+      !CurrentFunc->ExceptionMetadata->Registration)
+    return Plan;
+  // A jump that stays in the protected body does not exit this scope.
+  if (!InnerReturn)
+    walkStmts(Try.Body, [&](const HighStmt &Child) {
+      if (Child.Addr)
+        Destinations.erase(Child.Addr);
+    });
+  Plan.Once = InnerReturn || !Destinations.empty();
+  return Plan;
+}
+
+bool HighCWriter::declareNestedFinallies(const HighStmt &Try,
+                                         const FinallyPlan &Plan, int Indent) {
+  NestedFinallies.clear();
+  if (FinallyTransfers.empty())
+    return false;
+  std::string Text;
+  const auto Declare = [&](llvm::StringRef Variable, unsigned Number) {
+    Text += "volatile unsigned char " +
+            c_stub::finallyVariable(Variable, Number) + ";\n";
+  };
+  std::function<void(const std::vector<HighStmt> &, llvm::ArrayRef<va_t>)> In =
+      [&](const std::vector<HighStmt> &Stmts, llvm::ArrayRef<va_t> Around) {
+        for (const HighStmt &S : Stmts) {
+          for (const auto *List : {&S.Body, &S.ElseBody, &S.DefaultBody})
+            In(*List, Around);
+          for (const SwitchCase &Case : S.Cases)
+            In(Case.Body, Around);
+          llvm::ArrayRef<va_t> Left = Around;
+          if (S.Kind == StmtKind::SEHTry && !S.EHClauses.empty() &&
+              S.EHClauses.front().Kind == HighEHClauseKind::SEHFinally) {
+            const FinallyPlan Inner = planFinally(S, Around);
+            Left = Inner.Exits;
+            if (Inner.Transfer || Inner.Test || Inner.Once) {
+              const unsigned Number = NestedFinallies.size() + 1;
+              NestedFinallies.emplace(&S, Number);
+              const c_stub::SEHTransfer Ways = Inner.transfer(Number);
+              if (Inner.Transfer) {
+                Text += c_stub::sehTransferState(Opts.TheArch, Ways);
+                if (c_stub::sehTransferCounts(Opts.TheArch, Ways))
+                  Declare("__neverd_seh_resume", Number);
+              }
+              if (Inner.Test)
+                Declare("__neverd_seh_normal", Number);
+              if (Inner.Once)
+                Declare("__neverd_seh_cleaned", Number);
+            }
+          }
+          for (const auto &Clause : S.EHClauseBodies)
+            In(Clause, Left);
+        }
+      };
+  In(Try.EHClauseBodies.front(), Plan.Exits);
+  if (Text.empty())
+    return false;
+  writeCIndentedSnippet(OS, c_stub::ClangWinEH, Indent);
+  writeCIndentedSnippet(OS, "{\n", Indent);
+  writeCIndentedSnippet(OS, Text, Indent + 1);
+  writeCIndentedSnippet(OS, "#endif\n", Indent);
+  return true;
+}
+
+const std::string &HighCWriter::finallyLanding(size_t Number) {
+  std::string &Label = (*LeftClause.Landings)[Number];
+  if (Label.empty())
+    Label = "__neverd_seh_out_" + std::to_string(++FinallyLandings);
+  return Label;
+}
+
+std::string HighCWriter::finallyExitStatement(va_t Target) {
+  const size_t Number = finallyExit(Target);
+  if (!Number)
+    return "goto " + blockLabel(Target) + ";";
+  if (LeftClause.Landings)
+    return "goto " + finallyLanding(Number) + ";";
+  std::string Text =
+      c_stub::sehTransferStatements(Opts.TheArch, finallyTransfer(), Number);
+  std::replace(Text.begin(), Text.end(), '\n', ' ');
+  return "{ " + Text + "}";
 }
 
 void HighCWriter::emitIndent(int Indent) { emitCIndent(OS, Indent); }
@@ -820,6 +962,223 @@ void HighCWriter::forgetProvedFlagsWrittenIn(
   });
 }
 
+// The statement writer recurses once per level of nesting. This body's
+// locals are large, and inlined there they would sit in every level's
+// frame: a long chain of nested tests then runs out of stack.
+LLVM_ATTRIBUTE_NOINLINE
+void HighCWriter::writeSEHTry(const HighStmt &Stmt, int Indent) {
+  // `__leave` ends the innermost __try block, so only this try's protected
+  // body may use it, and only while nothing else runs on that exit: every
+  // clause is an __except or a __finally printing an empty body.
+  const std::vector<va_t> Leave = std::move(NextTryLeaveTargets);
+  NextTryLeaveTargets.clear();
+  const std::vector<va_t> OuterLeave = std::move(LeaveTargets);
+  LeaveTargets.clear();
+  llvm::scope_exit RestoreLeave([&] { LeaveTargets = OuterLeave; });
+  // C forbids a goto into a __try body, but machine code may branch into
+  // the middle of a protected range.  x64 SEH protection is by address,
+  // so splitting an __except try at that entry into two consecutive tries
+  // is equivalent and puts the label between them.  An inline handler body
+  // would be copied, so only out-of-line handlers are split.  A __finally
+  // runs on normal exit too, but an out-of-line one prints an empty body
+  // (its normal-exit call is already explicit code), so each piece runs
+  // nothing extra.
+  if (const std::optional<size_t> K = sehTrySplitPoint(Stmt)) {
+    std::vector<HighStmt> Split(2, Stmt);
+    Split[0].Body.assign(Stmt.Body.begin(), Stmt.Body.begin() + *K);
+    Split[1].Body.assign(Stmt.Body.begin() + *K, Stmt.Body.end());
+    Split[1].Addr = Stmt.Body[*K].Addr;
+    writeStmts(Split, Indent);
+    return;
+  }
+  if (!Stmt.EHIsReducible || Stmt.EHClauses.size() != 1 ||
+      Stmt.EHClauseBodies.size() != 1) {
+    writeUnstructuredSEHRegion(Stmt, Indent);
+    return;
+  }
+  const HighEHClause &Clause = Stmt.EHClauses.front();
+  const FinallyPlan Plan = planFinally(Stmt, LeftClause.Exits);
+  const bool Nests = Clause.Kind == HighEHClauseKind::SEHFinally &&
+                     !InSEHFinally &&
+                     declareNestedFinallies(Stmt, Plan, Indent);
+  unsigned Number = 0;
+  if (InSEHFinally)
+    if (const auto It = NestedFinallies.find(&Stmt);
+        It != NestedFinallies.end())
+      Number = It->second;
+  // A variable of this statement, from before the try until its end.
+  const auto Keep = [&](const std::string &Variable) {
+    writeCIndentedSnippet(OS,
+                          (c_stub::ClangWinEH +
+                           (Number ? "" : "{ volatile unsigned char ") +
+                           Variable + " = 0;\n#endif\n")
+                              .str(),
+                          Indent);
+  };
+  const std::string Normal =
+      c_stub::finallyVariable("__neverd_seh_normal", Number);
+  const std::string Cleaned =
+      c_stub::finallyVariable("__neverd_seh_cleaned", Number);
+  const auto &Actions = Stmt.EHClauseBodies.front();
+  // Where no path leaves the try normally, its __finally runs only for an
+  // exception or a jump out: the test always holds. Clang answers 0 in the
+  // inner of two such scopes that one jump leaves.
+  const std::vector<HighStmt> *Always = nullptr;
+  if (Clause.Kind == HighEHClauseKind::SEHFinally && !Plan.Test &&
+      Actions.size() == 1 && testsAbnormalTermination(Actions.front()) &&
+      !leavesTheTry(Stmt.Body)) {
+    const auto Hidden = [this](const HighStmt &S) {
+      return stmtHiddenFromC(S);
+    };
+    const auto LeftOut = [this](const HighStmt &S) {
+      return isFallthroughTryExit(S);
+    };
+    if (stmtsAlwaysExit(Hidden, LeftOut, Stmt.Body,
+                        printedTryBodyEnd(Hidden, LeftOut, Stmt.Body)))
+      Always = &Actions.front().Body;
+  }
+  if (Plan.Once)
+    Keep(Cleaned);
+  llvm::SaveAndRestore<std::string> Track(TryEndFlag, Plan.Test ? Normal : "");
+  if (Plan.Test)
+    Keep(Normal);
+  if (Plan.Transfer) {
+    llvm::SmallVector<std::string, 1> Exits;
+    for (va_t Target : Plan.Exits)
+      Exits.push_back(finallyExitStatement(Target));
+    if (Exits.empty())
+      Exits.push_back("return;");
+    c_stub::beginSEHTransfer(OS, Opts.TheArch, Plan.transfer(Number), Exits,
+                             Indent);
+  }
+  emitIndent(Indent);
+  OS << "__try {\n";
+  if (Clause.Kind == HighEHClauseKind::SEHExcept ||
+      (Clause.Kind == HighEHClauseKind::SEHFinally &&
+       Stmt.EHClauseBodies.front().empty()))
+    LeaveTargets = Leave;
+  std::map<size_t, std::string> Landings;
+  {
+    llvm::SaveAndRestore<std::map<size_t, std::string> *> Behind(
+        LeftClause.Landings, Plan.LeavesAround && !LeftClause.Landings
+                                 ? &Landings
+                                 : LeftClause.Landings);
+    writeTryBody(Stmt.Body, Indent + 1);
+  }
+  if (Plan.Test)
+    writeCIndentedSnippet(
+        OS, (c_stub::ClangWinEH + Normal + " = 1;\n#endif\n").str(),
+        Indent + 1);
+  TryEndFlag.clear();
+  LeaveTargets.clear();
+  // A filter that reads the frame of a function whose storage does not
+  // stand for it would be called without one: C that did so must not
+  // compile.
+  if (sehFilterLacksFrame(Clause))
+    OS << "#error \"the exception filter's frame has no form in this "
+          "function\"\n";
+  emitIndent(Indent);
+  if (Clause.Kind == HighEHClauseKind::SEHFinally) {
+    OS << "} __finally {\n";
+    // Keep the termination handler's address visible next to its body, or
+    // in place of one that could not be projected: C that ran none of it
+    // must not compile.  A handler known to do nothing says so with an empty
+    // statement, as its source can.
+    emitIndent(Indent + 1);
+    OS << "/* finally handler @ 0x" << llvm::utohexstr(Clause.FilterOrActionVA)
+       << " */\n";
+    if (Clause.FinallyKind == HighEHClause::FinallyBody::OutOfLine) {
+      if (Actions.empty())
+        OS << "#error \"the termination handler has no form in this "
+              "function\"\n";
+    } else if (stmtsEffectivelyEmpty(Stmt.EHClauseBodies.front())) {
+      emitIndent(Indent + 1);
+      OS << ";\n";
+    }
+    if (Plan.Once)
+      writeCIndentedSnippet(OS,
+                            (c_stub::ClangWinEH + "if (!" + Cleaned +
+                             ") {\n    " + Cleaned + " = 1;\n#endif\n")
+                                .str(),
+                            Indent + 1);
+    {
+      const bool SavedHandler = InEHClauseBody;
+      llvm::SaveAndRestore<bool> Cleanup(InSEHFinally, true);
+      llvm::SaveAndRestore<bool> Returning(FinallyReturns,
+                                           Plan.Transfer && Plan.Exits.empty());
+      llvm::SaveAndRestore<FinallyClause> Left(
+          LeftClause, FinallyClause{Plan.Exits, Number});
+      llvm::SaveAndRestore<const HighStmt *> Guard(FinallyTest, Plan.Test);
+      llvm::SaveAndRestore<std::string> Flag(FinallyTestFlag, Normal);
+      InEHClauseBody = true;
+      writeStmtsIsolated(Always ? *Always : Actions, Indent + 1, true);
+      InEHClauseBody = SavedHandler;
+    }
+    if (Plan.Once)
+      c_stub::endSEHTransfer(OS, Indent + 1);
+  } else {
+    OS << "} __except (";
+    if (Clause.FilterOrActionVA == 0) {
+      OS << "EXCEPTION_EXECUTE_HANDLER";
+    } else if (Clause.FilterValue) {
+      OS << sehFilterValueText(*Clause.FilterValue);
+    } else {
+      OS << sehFilterCallText(Clause);
+    }
+    OS << ") {\n";
+    // GetExceptionCode() is only valid in the __except arm; the handler
+    // code, attached here or at its label, reads the captured value.
+    writeSEHExceptionCodeCapture(Clause.HandlerVA, Indent + 1);
+    {
+      const bool SavedHandler = InEHClauseBody;
+      InEHClauseBody = true;
+      writeTryBody(Stmt.EHClauseBodies.front(), Indent + 1, true);
+      InEHClauseBody = SavedHandler;
+    }
+    // An arm whose handler is where the try falls through ends there, and
+    // so does a copy of one: its handler has no label of its own.
+    if (Stmt.EHClauseBodies.front().empty() &&
+        !FallthroughExceptArms.count(&Stmt) &&
+        Clause.FinallyKind != HighEHClause::FinallyBody::WholeBody) {
+      if (!CurrentFunc || !CurrentFunc->ExceptionMetadata ||
+          !CurrentFunc->ExceptionMetadata->ownsCode(Clause.HandlerVA)) {
+        emitIndent(Indent + 1);
+        OS << "/* handler @ 0x" << llvm::utohexstr(Clause.HandlerVA) << " */\n";
+      } else if (GotoTargets.count(Clause.HandlerVA)) {
+        emitIndent(Indent + 1);
+        OS << "goto " << blockLabel(Clause.HandlerVA) << ";\n";
+      }
+    }
+  }
+  emitIndent(Indent);
+  OS << "}\n";
+  if (InSEHFinally && Clause.Kind == HighEHClauseKind::SEHFinally &&
+      Opts.TheArch == Arch::X86) {
+    // After inlining a nested cleanup Clang can leave its EH3 state
+    // active until the next call. A fault in that interval would run it
+    // twice. Give the state transition a boundary before any later access.
+    OS << c_stub::ClangWinEH;
+    emitIndent(Indent);
+    OS << "__asm__ __volatile__(\"\" ::: \"memory\");\n#endif\n";
+  }
+  if (Plan.Transfer)
+    c_stub::endSEHTransfer(OS, Indent);
+  if (!Number && Plan.Once)
+    c_stub::endSEHTransfer(OS, Indent);
+  if (!Number && Plan.Test)
+    c_stub::endSEHTransfer(OS, Indent);
+  if (!Landings.empty()) {
+    std::string Text = (c_stub::ClangWinEH + "if (0) {\n").str();
+    for (const auto &[Way, Label] : Landings)
+      Text +=
+          Label + ":\n" +
+          c_stub::sehTransferStatements(Opts.TheArch, finallyTransfer(), Way);
+    writeCIndentedSnippet(OS, Text + "}\n#endif\n", Indent);
+  }
+  if (Nests)
+    c_stub::endSEHTransfer(OS, Indent);
+}
+
 void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
   // A call that may unwind into a landing pad calls through the support
   // routine, which says when the pad receives its exception.
@@ -929,7 +1288,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           Opts.Format == BinaryFormat::COFF,
           [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
             return disjointMemory(A, B, Bytes);
-          });
+          },
+          X86DivideErrorHelper);
       if (!Rendered.empty()) {
         writeCIndentedSnippet(OS, Rendered, Indent);
         break;
@@ -1286,6 +1646,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           !AddressText.empty() && AddressText.front() == '&';
       MemoryLoadDestination LoadDestination;
       const auto DestinationType = DeclaredCTypes.find(DestName);
+      if (auto View = PrintfLoads.find(DestName);
+          View != PrintfLoads.end() &&
+          View->second.Destination == Stmt.Dst.get() &&
+          DestinationType != DeclaredCTypes.end() &&
+          DestinationType->second == View->second.View)
+        LoadDestination.IntegerView = View->second.View;
       if (Stmt.Val->Kind == ExprKind::Load &&
           (Stmt.Dst->Var.Kind == MedVar::Temp ||
            Stmt.Dst->Var.Kind == MedVar::Reg) &&
@@ -1352,8 +1718,10 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                (ValueText.front() == '&' || isStringLiteralText(ValueText)))
         OS << "(" << typeToC(DeclaredType) << ")(uintptr_t)(" << ValueText
            << ")";
-      else if (auto Enum = enumConstDisplay(varName(Stmt.Dst->Var), *Stmt.Val))
-        OS << *Enum;
+      else if (auto Constant = localArgumentConstant(DestName, *Stmt.Val))
+        OS << *Constant;
+      else if (LoadDestination.IntegerView)
+        OS << ValueText;
       else if (std::optional<std::string> Converted =
                    DestinationType != DeclaredCTypes.end() && !DirectAddress
                        ? implicitIntegerConversion(*Stmt.Val,
@@ -1418,6 +1786,17 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     }
     if (!Stmt.StoreAddr || !Stmt.StoreVal)
       return;
+    if (Stmt.ObservedStore && Stmt.StoreVal->Type &&
+        Stmt.MemoryOrdering == NdMemoryOrdering::None &&
+        Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+      emitIndent(Indent);
+      OS << observedObjectText(Stmt.StoreVal->Type, *Stmt.StoreAddr, true)
+         << " = "
+         << storedValueText(*Stmt.StoreVal, Stmt.StoreVal->Type,
+                            Stmt.MemoryOrdering)
+         << ";\n";
+      break;
+    }
     if (Stmt.MemoryOrdering == NdMemoryOrdering::None &&
         Stmt.MemoryAddressSpace == NdMemoryAddressSpace::Default)
       if (auto Update = bitFieldUpdate(*Stmt.StoreAddr, *Stmt.StoreVal)) {
@@ -1728,9 +2107,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         break;
       }
     }
-    // An aligned access to a frame slot faults on nothing C can run: the
-    // storage gives the slot the machine's alignment, so its check always
-    // passes, as a compiler folds it.
+    // The ABI or the projected frame proves this check always passes.
     if (frameStorageAlignmentHolds(*Stmt.CallExpr))
       break;
     {
@@ -1747,7 +2124,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           Opts.Format == BinaryFormat::COFF,
           [this](const HighExpr &A, const HighExpr &B, uint64_t Bytes) {
             return disjointMemory(A, B, Bytes);
-          });
+          },
+          X86DivideErrorHelper);
       if (!Rendered.empty()) {
         writeCIndentedSnippet(OS, Rendered, Indent);
         break;
@@ -1836,7 +2214,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         }
       }
       if (FinallyReturns)
-        c_stub::resumeSEHParent(OS, Opts.TheArch, {}, Indent);
+        c_stub::resumeSEHParent(OS, Opts.TheArch, finallyTransfer(), 1, {},
+                                Indent);
       else
         OS << "return;\n";
     } else if (!Stmt.RetVal || Stmt.RetVal->Kind == ExprKind::Undef ||
@@ -1864,7 +2243,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     if (FinallyTest == &Stmt) {
       OS << c_stub::ClangWinEH;
       emitIndent(Indent);
-      OS << "if (!__neverd_seh_normal)\n#else\n";
+      OS << "if (!" << FinallyTestFlag << ")\n#else\n";
       emitIndent(Indent);
     }
     OS << "if (" << condStr(*Stmt.Cond) << ")";
@@ -1926,7 +2305,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     forgetProvedFlagsWrittenIn(Stmt.Body);
     emitIndent(Indent);
     OS << "while (" << (Stmt.Cond ? condStr(*Stmt.Cond) : "1") << ") {\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+    writeLoopBody(Stmt, Indent + 1);
     emitIndent(Indent);
     OS << "}\n";
     break;
@@ -1935,7 +2314,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     forgetProvedFlagsWrittenIn(Stmt.Body);
     emitIndent(Indent);
     OS << "do {\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+    writeLoopBody(Stmt, Indent + 1);
     emitIndent(Indent);
     OS << "} while (" << (Stmt.Cond ? condStr(*Stmt.Cond) : "1") << ");\n";
     break;
@@ -1948,7 +2327,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       emitIndent(Indent + 1);
       OS << "if (!(" << exprStr(*Stmt.Cond) << ")) break;\n";
     }
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+    writeLoopBody(Stmt, Indent + 1);
     emitIndent(Indent);
     OS << "}\n";
     break;
@@ -1966,9 +2345,17 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       return K == StmtKind::Return || K == StmtKind::Goto ||
              K == StmtKind::Break || K == StmtKind::Continue;
     };
+    const auto Enum = enumTypeOfExpr(*Stmt.SwitchExpr);
     for (auto &C : Stmt.Cases) {
       emitIndent(Indent);
-      OS << "case " << constStr(C.Value, Stmt.SwitchExpr->Type) << ":\n";
+      OS << "case ";
+      if (auto It = CaseTexts.find(&C); It != CaseTexts.end())
+        OS << It->second;
+      else if (auto Name = enumeratorDisplay(Enum, C.Value))
+        OS << *Name;
+      else
+        OS << constStr(C.Value, Stmt.SwitchExpr->Type);
+      OS << ":\n";
       if (C.FallsThrough)
         continue;
       writeStmtsIsolated(C.Body, Indent + 1);
@@ -2047,18 +2434,28 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     // jump, which a filled `__finally` runs its termination handler for.
     if (Stmt.LeavesTry || (llvm::is_contained(LeaveTargets, Stmt.GotoTarget) &&
                            !Stmt.AbnormalExit)) {
-      if (TrackTryFallthrough) {
+      if (!TryEndFlag.empty()) {
         OS << c_stub::ClangWinEH;
         emitIndent(Indent);
-        OS << "__neverd_seh_normal = 1;\n#endif\n";
+        OS << TryEndFlag << " = 1;\n#endif\n";
         emitIndent(Indent);
       }
       OS << "__leave;\n";
       break;
     }
-    if (FinallyResume != InvalidVA && Stmt.GotoTarget == FinallyResume) {
-      c_stub::resumeSEHParent(OS, Opts.TheArch, blockLabel(FinallyResume),
-                              Indent);
+    if (const size_t Number = finallyExit(Stmt.GotoTarget)) {
+      const std::string Label = blockLabel(Stmt.GotoTarget);
+      if (!LeftClause.Landings) {
+        c_stub::resumeSEHParent(OS, Opts.TheArch, finallyTransfer(), Number,
+                                Label, Indent);
+        break;
+      }
+      // Out of the clause's own tries first, as any jump leaves them.
+      OS << c_stub::ClangWinEH;
+      emitIndent(Indent);
+      OS << "goto " << finallyLanding(Number) << ";\n#else\n";
+      emitIndent(Indent);
+      OS << "goto " << Label << ";\n#endif\n";
       break;
     }
     OS << "goto " + blockLabel(Stmt.GotoTarget) + ";\n";
@@ -2071,7 +2468,11 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
 
   case StmtKind::Continue:
     emitIndent(Indent);
-    OS << "continue;\n";
+    if (const auto Test = SEHLandingsAtTest.find(ContinuedLoop);
+        Test != SEHLandingsAtTest.end())
+      OS << "goto " << sehTestLabel(Test->second) << ";\n";
+    else
+      OS << "continue;\n";
     break;
 
   case StmtKind::Block:
@@ -2090,6 +2491,14 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         emitIndent(Indent);
         writeCxxThrowExpr(Stmt, *Stmt.Val);
         OS << ";\n";
+        break;
+      }
+      if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
+          Stmt.Val->SourceObservedLoad) {
+        emitIndent(Indent);
+        OS << "(void)"
+           << observedObjectText(Stmt.Val->Type, *Stmt.Val->Operands[0], false)
+           << ";\n";
         break;
       }
       if (Stmt.Val->Kind == ExprKind::Load && !Stmt.Val->Operands.empty() &&
@@ -2115,199 +2524,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
     }
     break;
 
-  case StmtKind::SEHTry: {
-    // `__leave` ends the innermost __try block, so only this try's protected
-    // body may use it, and only while nothing else runs on that exit: every
-    // clause is an __except or a __finally printing an empty body.
-    const std::vector<va_t> Leave = std::move(NextTryLeaveTargets);
-    NextTryLeaveTargets.clear();
-    const std::vector<va_t> OuterLeave = std::move(LeaveTargets);
-    LeaveTargets.clear();
-    llvm::scope_exit RestoreLeave([&] { LeaveTargets = OuterLeave; });
-    // C forbids a goto into a __try body, but machine code may branch into
-    // the middle of a protected range.  x64 SEH protection is by address,
-    // so splitting an __except try at that entry into two consecutive tries
-    // is equivalent and puts the label between them.  An inline handler body
-    // would be copied, so only out-of-line handlers are split.  A __finally
-    // runs on normal exit too, but an out-of-line one prints an empty body
-    // (its normal-exit call is already explicit code), so each piece runs
-    // nothing extra.
-    if (const std::optional<size_t> K = sehTrySplitPoint(Stmt)) {
-      std::vector<HighStmt> Split(2, Stmt);
-      Split[0].Body.assign(Stmt.Body.begin(), Stmt.Body.begin() + *K);
-      Split[1].Body.assign(Stmt.Body.begin() + *K, Stmt.Body.end());
-      Split[1].Addr = Stmt.Body[*K].Addr;
-      writeStmts(Split, Indent);
-      return;
-    }
-    if (!Stmt.EHIsReducible || Stmt.EHClauses.size() != 1 ||
-        Stmt.EHClauseBodies.size() != 1) {
-      writeUnstructuredSEHRegion(Stmt, Indent);
-      break;
-    }
-    const HighEHClause &Clause = Stmt.EHClauses.front();
-    const auto Found = FinallyTransfers.find(&Stmt);
-    const bool Transfer = Found != FinallyTransfers.end();
-    const va_t Resume =
-        Transfer ? Found->second.value_or(InvalidVA) : InvalidVA;
-    // A goto to the next label after an outer finally can become a normal
-    // fallthrough under Clang optimization. Record actual fallthrough (or
-    // __leave) in the protected body for a projected abnormal-only action.
-    const auto &Actions = Stmt.EHClauseBodies.front();
-    const HighStmt *Test = nullptr;
-    bool InnerTransfer = false;
-    bool InnerReturn = false;
-    llvm::SmallSet<va_t, 4> Destinations;
-    if (!FinallyTransfers.empty() &&
-        Clause.Kind == HighEHClauseKind::SEHFinally) {
-      walkStmts(Stmt.Body, [&](const HighStmt &Child) {
-        auto It = FinallyTransfers.find(&Child);
-        if (It == FinallyTransfers.end())
-          return;
-        InnerTransfer = true;
-        if (It->second)
-          Destinations.insert(*It->second);
-        else
-          InnerReturn = true;
-      });
-      if ((InnerTransfer || Transfer) && Actions.size() == 1 &&
-          Actions.front().Kind == StmtKind::If && Actions.front().Cond &&
-          Actions.front().Cond->Kind == ExprKind::Call &&
-          Actions.front().Cond->CallTarget == "AbnormalTermination")
-        Test = &Actions.front();
-    }
-    // On Win32 the CRT can already have crossed the enclosing cleanup
-    // when the inner transfer resumes. Clang also emits a normal call on
-    // leaving the parent. Give each invocation a single cleanup, whichever
-    // path gets there first.
-    const bool Registration = InnerTransfer && Opts.TheArch == Arch::X86 &&
-                              CurrentFunc && CurrentFunc->ExceptionMetadata &&
-                              CurrentFunc->ExceptionMetadata->Registration;
-    // A jump that stays in the protected body does not exit this scope.
-    if (Registration && !InnerReturn && !Destinations.empty())
-      walkStmts(Stmt.Body, [&](const HighStmt &Child) {
-        if (Child.Addr)
-          Destinations.erase(Child.Addr);
-      });
-    const bool Once = Registration && (InnerReturn || !Destinations.empty());
-    if (Once)
-      writeCIndentedSnippet(
-          OS,
-          "#if defined(__clang__) && defined(_MSC_VER)\n"
-          "{ volatile unsigned char __neverd_seh_cleaned = 0;\n#endif\n",
-          Indent);
-    llvm::SaveAndRestore<bool> Track(TrackTryFallthrough, Test != nullptr);
-    if (Test)
-      writeCIndentedSnippet(
-          OS,
-          "#if defined(__clang__) && defined(_MSC_VER)\n{ volatile unsigned "
-          "char __neverd_seh_normal = 0;\n#endif\n",
-          Indent);
-    if (Transfer)
-      c_stub::beginSEHTransfer(OS, Opts.TheArch,
-                               Found->second ? blockLabel(Resume) : "", Indent);
-    emitIndent(Indent);
-    OS << "__try {\n";
-    if (Clause.Kind == HighEHClauseKind::SEHExcept ||
-        (Clause.Kind == HighEHClauseKind::SEHFinally &&
-         Stmt.EHClauseBodies.front().empty()))
-      LeaveTargets = Leave;
-    writeTryBody(Stmt.Body, Indent + 1);
-    if (Test)
-      writeCIndentedSnippet(
-          OS,
-          "#if defined(__clang__) && defined(_MSC_VER)\n__neverd_seh_normal = "
-          "1;\n#endif\n",
-          Indent + 1);
-    TrackTryFallthrough = false;
-    LeaveTargets.clear();
-    emitIndent(Indent);
-    if (Clause.Kind == HighEHClauseKind::SEHFinally) {
-      OS << "} __finally {\n";
-      // Keep the termination handler's address visible next to its body, or
-      // in place of one that could not be projected.  A handler known to do
-      // nothing says so with an empty statement, as its source can.
-      emitIndent(Indent + 1);
-      OS << "/* finally handler @ 0x"
-         << llvm::utohexstr(Clause.FilterOrActionVA) << " */\n";
-      if (Clause.FinallyKind != HighEHClause::FinallyBody::OutOfLine &&
-          stmtsEffectivelyEmpty(Stmt.EHClauseBodies.front())) {
-        emitIndent(Indent + 1);
-        OS << ";\n";
-      }
-      if (Once)
-        writeCIndentedSnippet(OS,
-                              "#if defined(__clang__) && defined(_MSC_VER)\n"
-                              "if (!__neverd_seh_cleaned) {\n"
-                              "    __neverd_seh_cleaned = 1;\n#endif\n",
-                              Indent + 1);
-      {
-        const bool SavedHandler = InEHClauseBody;
-        llvm::SaveAndRestore<bool> Cleanup(InSEHFinally, true);
-        llvm::SaveAndRestore<bool> Returning(FinallyReturns,
-                                             Transfer && !Found->second);
-        llvm::SaveAndRestore<va_t> Destination(FinallyResume, Resume);
-        llvm::SaveAndRestore<const HighStmt *> Guard(FinallyTest, Test);
-        InEHClauseBody = true;
-        writeStmtsIsolated(Stmt.EHClauseBodies.front(), Indent + 1, true);
-        InEHClauseBody = SavedHandler;
-      }
-      if (Once)
-        c_stub::endSEHTransfer(OS, Indent + 1);
-    } else {
-      OS << "} __except (";
-      if (Clause.FilterOrActionVA == 0) {
-        OS << "EXCEPTION_EXECUTE_HANDLER";
-      } else if (Clause.FilterValue) {
-        OS << sehFilterValueText(*Clause.FilterValue);
-      } else {
-        OS << sehFilterCallText(Clause);
-      }
-      OS << ") {\n";
-      // GetExceptionCode() is only valid in the __except arm; the handler
-      // code, attached here or at its label, reads the captured value.
-      writeSEHExceptionCodeCapture(Clause.HandlerVA, Indent + 1);
-      {
-        const bool SavedHandler = InEHClauseBody;
-        InEHClauseBody = true;
-        writeTryBody(Stmt.EHClauseBodies.front(), Indent + 1, true);
-        InEHClauseBody = SavedHandler;
-      }
-      // An arm whose handler is where the try falls through ends there, and
-      // so does a copy of one: its handler has no label of its own.
-      if (Stmt.EHClauseBodies.front().empty() &&
-          !FallthroughExceptArms.count(&Stmt) &&
-          Clause.FinallyKind != HighEHClause::FinallyBody::WholeBody) {
-        if (!CurrentFunc || !CurrentFunc->ExceptionMetadata ||
-            !CurrentFunc->ExceptionMetadata->ownsCode(Clause.HandlerVA)) {
-          emitIndent(Indent + 1);
-          OS << "/* handler @ 0x" << llvm::utohexstr(Clause.HandlerVA)
-             << " */\n";
-        } else if (GotoTargets.count(Clause.HandlerVA)) {
-          emitIndent(Indent + 1);
-          OS << "goto " << blockLabel(Clause.HandlerVA) << ";\n";
-        }
-      }
-    }
-    emitIndent(Indent);
-    OS << "}\n";
-    if (InSEHFinally && Clause.Kind == HighEHClauseKind::SEHFinally &&
-        Opts.TheArch == Arch::X86) {
-      // After inlining a nested cleanup Clang can leave its EH3 state
-      // active until the next call. A fault in that interval would run it
-      // twice. Give the state transition a boundary before any later access.
-      OS << c_stub::ClangWinEH;
-      emitIndent(Indent);
-      OS << "__asm__ __volatile__(\"\" ::: \"memory\");\n#endif\n";
-    }
-    if (Transfer)
-      c_stub::endSEHTransfer(OS, Indent);
-    if (Once)
-      c_stub::endSEHTransfer(OS, Indent);
-    if (Test)
-      c_stub::endSEHTransfer(OS, Indent);
+  case StmtKind::SEHTry:
+    writeSEHTry(Stmt, Indent);
     break;
-  }
 
   case StmtKind::CxxTry: {
     if (!Opts.StructuredExceptionSyntax || !Stmt.EHIsReducible) {
@@ -3074,6 +3293,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       if (!Labelled)
         EmitLabel(S.LoopHeaderAddr);
     }
+    if (SEHLandings.count(&S))
+      c_stub::writeSEHStateReset(OS, Indent);
     if (EmittedLabel && (stmtSuppressedAsDead(S) || stmtHiddenFromC(S))) {
       emitIndent(Indent);
       OS << ";\n";
@@ -3148,6 +3369,11 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     size_t ForLast = I;
     if (tryWriteCursorForLoop(Stmts, I, End, Indent, ForLast)) {
       AfterNoReturn = Stmts[ForLast].Kind == StmtKind::Return;
+      if (std::any_of(Stmts.begin() + I, Stmts.begin() + ForLast + 1,
+                      [&](const HighStmt &Part) {
+                        return SEHLandingsBehind.count(&Part) != 0;
+                      }))
+        c_stub::writeSEHStateReset(OS, Indent);
       I = ForLast;
       continue;
     }
@@ -3224,6 +3450,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
         !IsGotoTarget(Stmts[I + 1].Addr);
     const auto Before = Observe ? OS.tell() : 0;
     writeStmt(S, Indent);
+    if (SEHLandingsBehind.count(&S))
+      c_stub::writeSEHStateReset(OS, Indent);
     if (Reuse)
       DeferredFlagsProvedOne.erase(CheckedFlag);
     CheckedStore = nullptr;
@@ -3282,6 +3510,18 @@ void HighCWriter::writeStmtsIsolated(const std::vector<HighStmt> &Stmts,
   forgetProvedFlagsWrittenIn(Stmts);
 }
 
+void HighCWriter::writeLoopBody(const HighStmt &Loop, int Indent) {
+  const llvm::SaveAndRestore<const HighStmt *> Continued(ContinuedLoop, &Loop);
+  writeStmtsIsolated(Loop.Body, Indent);
+  if (const auto Test = SEHLandingsAtTest.find(&Loop);
+      Test != SEHLandingsAtTest.end()) {
+    OS << sehTestLabel(Test->second) << ":\n";
+    c_stub::writeSEHStateReset(OS, Indent);
+    emitIndent(Indent);
+    OS << ";\n";
+  }
+}
+
 void HighCWriter::writeStmtsUnproved(const std::vector<HighStmt> &Stmts,
                                      int Indent) {
   const auto SavedProved = DeferredFlagsProvedOne;
@@ -3328,6 +3568,8 @@ void HighCWriter::writeTryBodyUnisolated(const std::vector<HighStmt> &Stmts,
         OS << " /* catch continuation: the runtime resumes here */";
       OS << "\n";
       DeferredFlagsProvedOne.clear();
+      if (SEHLandings.count(&S))
+        c_stub::writeSEHStateReset(OS, Indent);
       emitIndent(Indent);
       OS << ";\n";
     }
@@ -3376,27 +3618,30 @@ HighCWriter::fallthroughAddresses(const std::vector<HighStmt> &Stmts,
   return Addresses;
 }
 
+/// Adds the addresses \p S and what it holds may print a label for.  A label
+/// prints at the first statement printed with its address.
+static void addLabelAddresses(const HighStmt &S, std::set<va_t> &Addresses) {
+  Addresses.insert(S.Addr);
+  if (S.Kind == StmtKind::While)
+    Addresses.insert(S.LoopHeaderAddr);
+  for (const auto *List : {&S.Body, &S.ElseBody, &S.DefaultBody})
+    for (const HighStmt &Child : *List)
+      addLabelAddresses(Child, Addresses);
+  for (const auto &Case : S.Cases)
+    for (const HighStmt &Child : Case.Body)
+      addLabelAddresses(Child, Addresses);
+  for (const auto &ClauseBody : S.EHClauseBodies)
+    for (const HighStmt &Child : ClauseBody)
+      addLabelAddresses(Child, Addresses);
+}
+
 std::vector<va_t>
 HighCWriter::tryLeaveTargets(const std::vector<HighStmt> &Stmts,
                              size_t Index) const {
-  // A label prints at the first statement printed with its address, so one
-  // printed already, or inside the try or its clauses, is not after it.
+  // A label printed already, or inside the try or its clauses, is not after
+  // the try.
   std::set<va_t> Earlier;
-  std::function<void(const HighStmt &)> Visit = [&](const HighStmt &S) {
-    Earlier.insert(S.Addr);
-    if (S.Kind == StmtKind::While)
-      Earlier.insert(S.LoopHeaderAddr);
-    for (const auto *List : {&S.Body, &S.ElseBody, &S.DefaultBody})
-      for (const HighStmt &Child : *List)
-        Visit(Child);
-    for (const auto &Case : S.Cases)
-      for (const HighStmt &Child : Case.Body)
-        Visit(Child);
-    for (const auto &ClauseBody : S.EHClauseBodies)
-      for (const HighStmt &Child : ClauseBody)
-        Visit(Child);
-  };
-  Visit(Stmts[Index]);
+  addLabelAddresses(Stmts[Index], Earlier);
   std::vector<va_t> Targets = fallthroughAddresses(Stmts, Index, {});
   llvm::erase_if(Targets, [&](va_t Addr) {
     return Earlier.count(Addr) || EmittedLabels.count(Addr);
@@ -3436,11 +3681,15 @@ HighCWriter::sehTrySplitPoint(const HighStmt &Stmt) const {
     if (Child.Kind == StmtKind::Goto && !Child.LeavesTry)
       ++Inner[Child.GotoTarget];
   });
+  // What enters the try at its own address, or where an earlier statement of
+  // its body has printed the label, does not enter it here.
+  std::set<va_t> Earlier{Stmt.Addr};
   for (size_t K = 1; K < Stmt.Body.size(); ++K) {
+    addLabelAddresses(Stmt.Body[K - 1], Earlier);
     const va_t Addr = Stmt.Body[K].Addr;
     auto Uses = GotoTargetUses.find(Addr);
-    if (Addr == 0 || Addr == InvalidVA || Uses == GotoTargetUses.end() ||
-        Uses->second <= Inner[Addr])
+    if (Addr == 0 || Addr == InvalidVA || Earlier.count(Addr) ||
+        Uses == GotoTargetUses.end() || Uses->second <= Inner[Addr])
       continue;
     return K;
   }
@@ -4631,7 +4880,8 @@ void HighCWriter::hideUnusedFrameSlotWrites(const HighFunc &Func) {
         } else {
           if (S.Dst)
             NoteUse(*S.Dst);
-          forEachRhsExpr(S, [&](const ExprPtr &E) {
+          // A filter folded into its `__except` reads the slots it names.
+          forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
             if (E)
               NoteUse(*E);
           });

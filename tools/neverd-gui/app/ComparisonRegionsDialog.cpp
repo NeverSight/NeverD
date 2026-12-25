@@ -13,9 +13,9 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
-#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "ReportTable.h"
 #include "WorkbenchStyle.h"
 
 #include <QAction>
@@ -34,7 +34,7 @@
 namespace neverd::gui {
 namespace {
 QTableView *table(QWidget *Parent, ComparisonModel *Model, const char *Name) {
-  auto *View = ComparisonTable::byHeadings(Parent, Model, Name);
+  auto *View = ReportTable::byHeadings(Parent, Model, Name);
   QObject::connect(Model, &ComparisonModel::pageReady, View, [View, Model] {
     if (!View->currentIndex().isValid() && Model->rowCount())
       View->setCurrentIndex(Model->index(0, 0));

@@ -81,8 +81,10 @@
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -92,6 +94,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -110,6 +113,7 @@
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <iterator>
 #include <limits>
@@ -337,8 +341,21 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
   if (CurrentFunc &&
       isSyntheticEntryStackPointer(V, *CurrentFunc, Opts.TheArch))
     return "frame_base";
+  // Local identities are read repeatedly while settling uses. Format the
+  // prefix, identifier and optional SSA version without temporary strings.
+  const auto LocalName = [](char Prefix, int Id, int Version = 0) {
+    constexpr size_t Digits = std::numeric_limits<int>::digits10 + 2;
+    char Buffer[1 + Digits + 1 + Digits];
+    Buffer[0] = Prefix;
+    char *End = std::to_chars(Buffer + 1, std::end(Buffer), Id).ptr;
+    if (Version) {
+      *End++ = '_';
+      End = std::to_chars(End, std::end(Buffer), Version).ptr;
+    }
+    return std::string(Buffer, End);
+  };
   if (V.RenameTag >= 0)
-    return "v" + std::to_string(V.RenameTag);
+    return LocalName('v', V.RenameTag);
   switch (V.Kind) {
   case MedVar::Stack:
     // After frame-slot collection, use the displacement's resolved name.
@@ -383,8 +400,7 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
     return V.SSAVer <= 1 ? std::string("seh_exception_code")
                          : "seh_exception_code_" + std::to_string(V.SSAVer);
   case MedVar::Temp:
-    return "t" + std::to_string(V.Id) +
-           (V.SSAVer == 0 ? "" : "_" + std::to_string(V.SSAVer));
+    return LocalName('t', V.Id, V.SSAVer);
   default:
     if (V.Id < 0)
       return "v_" + std::to_string(static_cast<unsigned>(-V.Id)) + "_" +
@@ -635,7 +651,7 @@ std::string bareFrameRead(std::string Text, int ParentPrec) {
 } // anonymous namespace
 
 void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
-                                            uint64_t FrameBaseOffset,
+                                            int64_t FrameBaseOffset,
                                             uint64_t StorageSize) {
   FrameRecordMembers.clear();
   auto ProjectedSlotRead =
@@ -820,7 +836,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     });
   };
   // The storage spans [Low, High) in displacements.
-  const int64_t Low = -static_cast<int64_t>(FrameBaseOffset);
+  const int64_t Low = -FrameBaseOffset;
   const int64_t High = Low + static_cast<int64_t>(StorageSize);
   std::set<std::string> Names;
   auto Claim = [&](int64_t Disp, TypeRef Type, uint64_t Size) {
@@ -863,9 +879,8 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       if (A.Size == Size)
         Widest.push_back(&A);
     const bool Aligned =
-        ScalarWidth(Size) && (static_cast<int64_t>(FrameBaseOffset) + Disp) %
-                                     static_cast<int64_t>(Size) ==
-                                 0;
+        ScalarWidth(Size) &&
+        (FrameBaseOffset + Disp) % static_cast<int64_t>(Size) == 0;
     if (!Widest.empty() && Aligned &&
         llvm::all_of(Widest, [](const Access *A) { return A->Scalar; })) {
       // Of the kind the widest plain accesses agree on. A write converts its
@@ -1050,6 +1065,14 @@ std::string HighCWriter::frameRecordPointer(int64_t Disp) const {
   const auto *Held = frameRecordMemberHolding(Disp, 1);
   if (!Held)
     return frameStorageAddress(Disp);
+  // The transfer belongs to the enclosing record, not its first scalar.
+  // Taking the address of that subobject would advertise a short buffer.
+  if (!IndirectFrameRecord && Disp >= FrameRecordStart)
+    if (const auto It = FrameStorageSlots.find(Disp);
+        It != FrameStorageSlots.end() &&
+        It->second.BorrowedBytes > Held->second.Size)
+      return "((uint8_t *)&" + kFrameStorageName.str() + " + " +
+             std::to_string(Disp - FrameRecordStart) + ")";
   const std::string Name = frameMemberName(Held->second.Name);
   const int64_t Offset = Disp - Held->first;
   if (!Offset)
@@ -1373,6 +1396,10 @@ std::string HighCWriter::integerView(const HighExpr &E, const TypeRef &To,
         return *Carrier;
       return "(" + typeToC(To) + ")" + castOperandText(std::move(*Carrier));
     }
+  // A recovered local can be declared as a pointer even when its low
+  // bytes are read as an integer. Narrow the address, not the C pointer.
+  if (Width < pointerBytes(Opts.TheArch) && isBarePointerName(*Source, Text))
+    return throughAddressInteger(To, Text);
   return "(" + typeToC(To) + ")" + castOperandText(std::move(Text));
 }
 
@@ -1434,6 +1461,20 @@ HighCWriter::implicitIntegerConversion(const HighExpr &E, const TypeRef &To) {
     if (auto Carrier = unsignedCarrierText(Source, 0))
       return *Carrier;
   return Text;
+}
+
+std::string HighCWriter::observedObjectText(const TypeRef &Type,
+                                            const HighExpr &Address,
+                                            bool Write) {
+  const std::string Name = typeToC(Type);
+  const std::string Qualifiers = Write ? "volatile" : "const volatile";
+  if (Type && c_memory::assumesAlignment(Type->Size))
+    return c_memory::packedObject(Name, Qualifiers,
+                                  "(uintptr_t)(" + addrStr(Address) + ")");
+  // Before a pointer type the qualifiers would be those of its pointee.
+  const bool Pointer = Type && Type->Kind == NdTypeKind::Ptr;
+  return "*(" + (Pointer ? Name + " " + Qualifiers : Qualifiers + " " + Name) +
+         " *)(uintptr_t)(" + addrStr(Address) + ")";
 }
 
 std::string HighCWriter::storedValueText(const HighExpr &Value,
@@ -2461,7 +2502,277 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
                             Types, Arguments);
 }
 
+c_detail::WindowsPrintfCall HighCWriter::printfArguments(const HighExpr &E,
+                                                         llvm::StringRef Name,
+                                                         size_t Printed) const {
+  return c_detail::windowsPrintfCall(
+      Opts.Image, E.SourceCalleeType ? llvm::StringRef() : Name, Printed,
+      [&](size_t Index) -> c_detail::PrintfOperand {
+        if (Index >= E.Operands.size() || !E.Operands[Index])
+          return {};
+        const auto &Arg = *E.Operands[Index];
+        if (!Arg.Type ||
+            (Arg.Type->Kind != NdTypeKind::Int &&
+             Arg.Type->Kind != NdTypeKind::Ptr) ||
+            isUnknownCallOperand(&Arg))
+          return {};
+        std::optional<va_t> Immediate;
+        if (const auto *Value = unwrapIntegerView(&Arg);
+            Value && Value->Kind == ExprKind::Const &&
+            Value->ConstProvenance !=
+                ConstantAddressProvenance::AddressFragment &&
+            (!Value->ConstVal ||
+             Value->ConstProvenance != ConstantAddressProvenance::Scalar))
+          Immediate = constAddress(Arg);
+        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
+      });
+}
+
+// The register extension above a promoted int is not part of its value.
+static const HighExpr *
+printfValue(const HighExpr *Op, const libc::WindowsPrintfArgument &Expected) {
+  if (Expected.Bytes == 4 && Op->Operands.size() == 1 &&
+      (Op->Kind == ExprKind::Cast ||
+       (Op->Kind == ExprKind::UnaryOp &&
+        (Op->Op == NdOp::INT_ZEXT || Op->Op == NdOp::INT_SEXT)))) {
+    const auto *Inner = Op->Operands.front().get();
+    if (Inner && isPlainInteger(Inner->Type) && Inner->Type->Size == 4)
+      return Inner;
+  }
+  return Op;
+}
+
+static TypeRef printfIntegerView(const HighExpr &Value,
+                                 const libc::WindowsPrintfArgument &Expected) {
+  if (isPlainInteger(Value.Type) && Value.Type->SourceName.empty())
+    if (auto Signed = c_detail::printfIntegerSign(Expected, Value.Type->Size))
+      return NdType::makeInt(Value.Type->Size, *Signed);
+  return nullptr;
+}
+
+void HighCWriter::collectPrintfLoadTypes(const HighFunc &Func,
+                                         const HighExprSet &Calls) {
+  if (!Opts.Image || Opts.Format != BinaryFormat::COFF ||
+      Opts.TheArch != Arch::X64)
+    return;
+  // Exclude the argument *edge*, not its expression: a second use of a
+  // shared extension or variable must still veto the change of declaration.
+  llvm::SmallPtrSet<const ExprPtr *, 8> Arguments;
+  for (const auto *Call : Calls) {
+    if (Call->IsIndirectCall || Call->IntrinsicId != Intrinsic::None)
+      continue;
+    const auto Name = callIdentifier(*Call);
+    if (!libc::windowsPrintfRoutine(Name) || calledDefinition(*Call) ||
+        userDeclaresCallee(Name))
+      continue;
+    auto Printf = printfArguments(*Call, Name, debugCallArgLimit(*Call));
+    for (size_t I = 0; I < Printf.Tail.size(); ++I) {
+      const auto &Arg = Call->Operands[Printf.Fixed + I];
+      const auto *Value = printfValue(Arg.get(), Printf.Tail[I]);
+      if (Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Temp)
+        continue;
+      const auto Local = varName(Value->Var);
+      if (ValueForward.count(Local) || CopyForward.count(Local) ||
+          AddressTakenNames.count(Local) || JoinPhiNames.count(Local))
+        continue;
+      if (auto View = printfIntegerView(*Value, Printf.Tail[I]);
+          View && PrintfLoads.emplace(Local, PrintfLoad{View}).second)
+        Arguments.insert(&Arg);
+    }
+  }
+  if (PrintfLoads.empty())
+    return;
+
+  HighExprSet Seen;
+  auto CheckUse = [&](const ExprPtr &Root) {
+    llvm::SmallVector<const HighExpr *, 16> Pending{Root.get()};
+    while (!Pending.empty() && !PrintfLoads.empty()) {
+      const HighExpr *E = Pending.pop_back_val();
+      if (!Seen.insert(E).second)
+        continue;
+      if (isNamedValueExpr(*E))
+        PrintfLoads.erase(varName(E->Var));
+      for (const auto &Output : E->IntrinsicOutputs)
+        PrintfLoads.erase(varName(Output));
+      E->forEachChildExpr([&](const ExprPtr &Child) {
+        if (!Arguments.count(&Child))
+          Pending.push_back(Child.get());
+      });
+    }
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    forEachRhsExprAndFilter(S, CheckUse);
+    if (!S.Dst || PrintfLoads.empty())
+      return;
+    if (S.Kind != StmtKind::Assign || S.Dst->Kind != ExprKind::Var ||
+        S.Dst->Var.Kind != MedVar::Temp) {
+      CheckUse(S.Dst);
+      return;
+    }
+    const auto It = PrintfLoads.find(varName(S.Dst->Var));
+    if (It == PrintfLoads.end())
+      return;
+    auto &Local = It->second;
+    if (Local.Destination || !S.Val || S.Val->Kind != ExprKind::Load ||
+        !isPlainInteger(S.Val->Type) || !S.Val->Type->SourceName.empty() ||
+        S.Val->Type->Size != Local.View->Size ||
+        S.Val->MemoryOrdering != NdMemoryOrdering::None ||
+        S.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default) {
+      PrintfLoads.erase(It);
+      return;
+    }
+    Local.Destination = S.Dst.get();
+  });
+  std::erase_if(PrintfLoads,
+                [](const auto &It) { return !It.second.Destination; });
+}
+
+// Accept a single forward, not a function that also consumes or transforms
+// its parameters. The result may still be in the ABI return register.
+const HighFunc *
+HighCWriter::wrapperTransfer(const HighFunc &Func,
+                             c_detail::ArgumentTransfer &Step,
+                             c_detail::ParameterDomains &Seed) const {
+  if (Func.IsVariadic || Func.SourceTypeHint || Func.Body.empty() ||
+      Func.Body.size() > 2 || Func.Params.empty())
+    return nullptr;
+  const auto &First = Func.Body.front();
+  const HighExpr *Call = nullptr;
+  if (First.Kind == StmtKind::Call)
+    Call = First.CallExpr.get();
+  else if (First.Kind == StmtKind::Return && Func.Body.size() == 1)
+    Call = First.RetVal.get();
+  else if (First.Kind == StmtKind::Assign && First.Dst &&
+           First.Dst->Kind == ExprKind::Var &&
+           (First.Dst->Var.Kind == MedVar::Temp ||
+            First.Dst->Var.Kind == MedVar::Reg ||
+            First.Dst->Var.Kind == MedVar::RetVal))
+    Call = First.Val.get();
+  if (Func.Body.size() == 2) {
+    const auto &Last = Func.Body.back();
+    if (Last.Kind != StmtKind::Return ||
+        (Last.RetVal && (!First.Dst || Last.RetVal->Kind != ExprKind::Var ||
+                         varKey(Last.RetVal->Var) != varKey(First.Dst->Var))))
+      return nullptr;
+  }
+  if (!Call || Call->Kind != ExprKind::Call || Call->IsIndirectCall ||
+      Call->SourceCalleeType || Call->SourceCallHint ||
+      Call->IntrinsicId != Intrinsic::None || Call->IndirectResultArgument ||
+      Call->Win64WordPairCall || Call->Operands.empty())
+    return nullptr;
+  Step.Parameters = Func.Params.size();
+  for (const auto &Arg : Call->Operands) {
+    const auto *V = Arg.get();
+    if (!V)
+      return nullptr;
+    if (V->Kind == ExprKind::Const ||
+        (V->Kind == ExprKind::Var && V->Var.Kind == MedVar::Param && V->Type &&
+         V->Type->Kind == NdTypeKind::Ptr)) {
+      Step.Inputs.emplace_back();
+      continue;
+    }
+    // A widening does not turn a 32-bit carrier into a 64-bit flags word.
+    unsigned Width = 8;
+    while (V && V->Operands.size() == 1 && isPlainInteger(V->Type) &&
+           (V->Kind == ExprKind::Cast || V->Kind == ExprKind::BitCast ||
+            (V->Kind == ExprKind::UnaryOp && V->Op == NdOp::INT_ZEXT))) {
+      Width = std::min<unsigned>(Width, V->Type->Size);
+      V = V->Operands.front().get();
+    }
+    if (!V || V->Kind != ExprKind::Var || V->Var.Kind != MedVar::Param ||
+        static_cast<unsigned>(V->Var.Id) >= Step.Parameters ||
+        !isPlainInteger(V->Type))
+      return nullptr;
+    const auto Index = static_cast<unsigned>(V->Var.Id);
+    const auto &Type = Func.Params[Index].Type;
+    if (!isPlainInteger(Type) || Type->Size != V->Type->Size)
+      return nullptr;
+    Step.Inputs.push_back({Index, std::min<unsigned>(Width, Type->Size)});
+  }
+  const auto Name = callIdentifier(*Call);
+  if (userDeclaresCallee(Name))
+    return nullptr;
+  const auto Debug = debugCallee(*Call);
+  if (Debug && isUserFunctionDeclaration(*Debug))
+    return nullptr;
+  if (const auto *Next = calledDefinition(*Call))
+    return Next->Entry == Call->CallAddr &&
+                   Next->Params.size() == Call->Operands.size()
+               ? Next
+               : nullptr;
+  if (debugCallArgLimit(*Call) == Call->Operands.size())
+    Step.seed(Name, Debug ? &*Debug : nullptr, Seed);
+  return nullptr;
+}
+
+// Plan these before writing the first function: the prelude needs the exact
+// constants, and parallel function writers must not discover new definitions.
+void HighCWriter::collectWindowsArguments(
+    const HighExpr &Call, c_detail::CallWrappers<HighFunc> &Wrappers) {
+  if (Call.Operands.empty())
+    return;
+  const auto Name = callIdentifier(Call);
+  const auto Count = Call.Operands.size();
+  c_detail::CallRoles Roles;
+  const auto *Defined = calledDefinition(Call);
+  if (Defined) {
+    if (Defined->Entry != Call.CallAddr || Defined->Params.size() != Count ||
+        Call.SourceCallHint || Call.Win64WordPairCall ||
+        Call.IndirectResultArgument)
+      return;
+    Roles.Forwarded = Wrappers.Definitions.resolve(
+        Defined, [&](const HighFunc *Func, auto &Step, auto &Seed) {
+          return wrapperTransfer(*Func, Step, Seed);
+        });
+  } else {
+    Roles = c_detail::externalArguments(
+        Name, Call.SourceCallHint ? 0 : Call.CallAddr, Count, Wrappers.Omitted,
+        Opts, Opts.Image, Dbg);
+  }
+  if (Roles.empty() || userDeclaresCallee(Name))
+    return;
+  const auto Callee = debugCallee(Call);
+  if (Callee && isUserFunctionDeclaration(*Callee))
+    return;
+  for (unsigned I = 0; I < Count; ++I) {
+    const auto &Arg = Call.Operands[I];
+    if (!Roles.named(I) || !Arg)
+      continue;
+    const TypeRef Parameter =
+        Callee ? expectedDebugCallArgType(*Callee, I, &Call) : nullptr;
+    if (Parameter && Parameter->IsEnum && Dbg)
+      Dbg->completeType(Parameter);
+    if (Arg->Kind != ExprKind::Const) {
+      if (auto Domain = Roles.domain(I, Parameter))
+        WindowsArgumentDomains.try_emplace(std::make_pair(&Call, I), Domain);
+      continue;
+    }
+    if (!isPlainInteger(Arg->Type) ||
+        (Arg->ConstProvenance != ConstantAddressProvenance::Unknown &&
+         Arg->ConstProvenance != ConstantAddressProvenance::Scalar))
+      continue;
+    auto Text = WindowsConstants.argument(Roles, I, Arg->ConstVal,
+                                          Arg->Type->Size, Parameter);
+    // A single-function view may expose only an open integer prototype.
+    // Preserve the call's original 64-bit argument on that path.
+    if (!Text.empty() && !Defined && !Parameter && !Roles.Forwarded.empty() &&
+        Arg->Type->Size == 8 && Roles.Forwarded[I].width() == 4)
+      Text = "(uint64_t)" + castOperand(Text);
+    if (!Text.empty())
+      WindowsArgumentTexts.try_emplace(std::make_pair(&Call, I),
+                                       std::move(Text));
+  }
+}
+
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
+  if (E.IntrinsicId == Intrinsic::X86LinuxVaStart && E.Operands.empty()) {
+    if (Opts.TheArch != Arch::X86 || !CurrentFunc ||
+        !CurrentFunc->UsesNativeVariadicStack || VaStartLastNamed.empty())
+      throw std::invalid_argument("invalid private Linux va_list");
+    const auto Name = memoryTemporary("__builtin_va_list", "args");
+    return "(__builtin_va_start(" + Name + ", " + VaStartLastNamed +
+           "), (uintptr_t)&" + Name + ")";
+  }
   if (E.IntrinsicId == Intrinsic::X86LinuxVaStart ||
       E.IntrinsicId == Intrinsic::X86LinuxVaEnd) {
     if ((Opts.TheArch != Arch::X64 && Opts.TheArch != Arch::X86) ||
@@ -2472,6 +2783,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         exprStr(*E.Operands[0]),
         E.IntrinsicId == Intrinsic::X86LinuxVaStart ? VaStartLastNamed : "");
   }
+  if (const auto Setjmp = MsvcSetjmps.find(&E); Setjmp != MsvcSetjmps.end())
+    return msvcSetjmpText(E, Setjmp->second);
   // A call that may unwind into a landing pad prints only in its thunk.
   if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
@@ -2540,14 +2853,25 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     }
     return renderX86AmxExpression(Opts.TheArch, E, Arguments, typeToC(E.Type));
   }
-  if (isX86RepStateIntrinsic(E.IntrinsicId))
-    return renderX86RepExpression(
+  if (isX86RepStateIntrinsic(E.IntrinsicId)) {
+    auto Text = renderX86RepExpression(
         Opts.TheArch, E, typeToC(E.Type),
-        [this](const HighExpr &V) { return intrinsicOperandStr(V); },
+        [this](const HighExpr &V) {
+          const HighExpr &Printed = intrinsicOperandExpr(V);
+          auto Value = exprStr(Printed);
+          // Both REP implementations consume unsigned register bits. Avoid
+          // materializing a signed view, but preserve any widening conversion.
+          if (Printed.Type && V.Type && Printed.Type->Size == V.Type->Size)
+            if (auto Bits = unsignedCarrierText(Printed, 0))
+              return *Bits;
+          return Value;
+        },
         [this](const MedVar &V) { return varName(V); },
         [this](const MedVar &V) {
           return !Analysis.DeadVars.count(varName(V));
         });
+    return &E == StatementCall ? "(void)" + Text : Text;
+  }
   if (E.IntrinsicId == Intrinsic::X64CallRCX)
     return renderX64CallRCXExpression(
         Opts.TheArch, E, &E != StatementCall,
@@ -3087,6 +3411,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (E.IntrinsicId == Intrinsic::None)
     Name = callIdentifier(E);
   const TypeRef IndirectPrototype = indirectCallFunctionType(E);
+  const libc::LibCPrototype *Prototype =
+      IndirectPrototype ? nullptr : calleePrototype(E);
   // A call through a parameter is named after it, but the parameter is only
   // callable in C when it is typed as a function pointer.
   bool CalleeIsTarget = false;
@@ -3098,7 +3424,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     const TypeRef ReturnType = callResultType(E);
     Name =
         indirectCalleeStr(*E.IndirectTarget, ReturnType ? ReturnType : E.Type,
-                          IndirectPrototype, E.I386Regparm);
+                          IndirectPrototype, E.I386Regparm, Prototype);
     if (wrapsRawAArch64Calls() &&
         E.IndirectTarget->IntrinsicId != Intrinsic::A64_AuthBranch)
       Name = aarch64PAuthRawCalleeC(Name);
@@ -3159,7 +3485,6 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
          Signature->ReturnElements) &&
         (!E.FloatingCallSignature || *E.FloatingCallSignature != *Signature))
       throw std::runtime_error("A mixed header call lost its checked ABI");
-  const libc::LibCPrototype *Prototype = calleePrototype(E);
   // A routine known only by its argument counts: the call collects its
   // integer arguments first, while a libm helper such as ldexp declares its
   // floating ones first. A checked floating signature already carries source
@@ -3306,30 +3631,14 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (Opts.Format == BinaryFormat::COFF && !Defined && !E.IsIndirectCall &&
       !userDeclaresCallee(Name))
     External = Name;
-  const auto Printf = c_detail::windowsPrintfCall(
-      Opts.Image,
-      !RecordCall && !E.SourceCalleeType ? External : llvm::StringRef(),
-      PrintedArgs, [&](size_t I) -> c_detail::PrintfOperand {
-        const auto Index = OperandIndex(I);
-        if (Index >= E.Operands.size() || !E.Operands[Index])
-          return {};
-        const auto &Arg = *E.Operands[Index];
-        if (!Arg.Type ||
-            (Arg.Type->Kind != NdTypeKind::Int &&
-             Arg.Type->Kind != NdTypeKind::Ptr) ||
-            isUnknownCallOperand(&Arg))
-          return {};
-        std::optional<va_t> Immediate;
-        if (const auto *Value = unwrapIntegerView(&Arg);
-            Value && Value->Kind == ExprKind::Const &&
-            Value->ConstProvenance !=
-                ConstantAddressProvenance::AddressFragment &&
-            (!Value->ConstVal ||
-             Value->ConstProvenance != ConstantAddressProvenance::Scalar))
-          Immediate = constAddress(Arg);
-        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
-      });
+  // The supported CRT calls have an integer prefix in source order.
+  const auto Printf = RecordCall || (Arity && Arity->FpFirst)
+                          ? c_detail::WindowsPrintfCall{PrintedArgs}
+                          : printfArguments(E, External, PrintedArgs);
   PrintedArgs = Printf.Printed;
+  const bool WindowsCall = !WindowsArgumentTexts.empty() &&
+                           (Defined || !External.empty()) &&
+                           PrintedArgs == E.Operands.size();
   // The string an argument points to reads beside it, before the comma.
   std::string Note;
   for (size_t I = 0; I < PrintedArgs; ++I) {
@@ -3430,6 +3739,17 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
+    if (WindowsCall && Source == I) {
+      if (auto It = WindowsArgumentTexts.find({&E, static_cast<unsigned>(I)});
+          It != WindowsArgumentTexts.end()) {
+        Note.clear();
+        S += SourceRecorder && CurrentFunc
+                 ? SourceRecorder->expression(CurrentFunc->Entry, *Op,
+                                              It->second)
+                 : It->second;
+        continue;
+      }
+    }
     // A Go string passes its address and then its length, and has no
     // terminator: the length the call passes beside the address ends the
     // text the note reads, which would otherwise run on into the next
@@ -3446,19 +3766,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           Count = Length->ConstVal;
     Note = stringArgumentNote(*Op, External, I, Count);
     if (const auto *Expected = Printf.argument(I)) {
-      // A register-extension around a 32-bit load is not part of the
-      // promoted int. Keep the load itself at its original width.
-      const HighExpr *Value = Op;
-      if (Expected->Bytes == 4 && Op->Operands.size() == 1 &&
-          (Op->Kind == ExprKind::Cast ||
-           (Op->Kind == ExprKind::UnaryOp &&
-            (Op->Op == NdOp::INT_ZEXT || Op->Op == NdOp::INT_SEXT)))) {
-        const auto *Inner = Op->Operands.front().get();
-        if (Inner && Inner->Type && Inner->Type->Kind == NdTypeKind::Int &&
-            Inner->Type->Size == 4)
-          Value = Inner;
+      const auto *Value = printfValue(Op, *Expected);
+      MemoryLoadDestination Read;
+      if (Value->Kind == ExprKind::Load)
+        Read.IntegerView = printfIntegerView(*Value, *Expected);
+      const auto Text = exprStr(*Value, 0, &Read);
+      // Unlike the register type, this also accounts for the declaration of
+      // an existing local, or the expression forwarded in its place.
+      if (auto Printed = printedIntegerType(*Value);
+          Printed && c_detail::printfIntegerSign(*Expected, Printed->first) ==
+                         Printed->second) {
+        S += Text;
+        continue;
       }
-      const auto Text = exprStr(*Value);
       S += c_detail::printfArgument(*Expected, Text,
                                     printsPointer(*Value, Text));
       continue;
@@ -3823,9 +4143,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (!PointerCarrier)
         Arg = "(" + typeToC(Op->Type) + ")" + castOperand(exprStr(*Op));
     }
+    // A pointer parameter of a definition in this unit takes the address
+    // bits, just like a typed external call. A narrower signed argument
+    // must still widen before the conversion to uintptr_t below.
     if (!Imm && !PointerArgument && Op->Type && Op->Type->Size >= 4 &&
-        (!DefinedParam || (DefinedParam->Kind == NdTypeKind::Int &&
-                           DefinedParam->Size <= Op->Type->Size)))
+        (!DefinedParam ||
+         (DefinedParam->Kind == NdTypeKind::Int &&
+          DefinedParam->Size <= Op->Type->Size) ||
+         (DefinedParam->Kind == NdTypeKind::Ptr &&
+          Op->Type->Size == pointerBytes(Opts.TheArch))))
       if (auto Carrier = unsignedCarrierText(*Op, 0))
         Arg = *Carrier;
     // An integer narrower than a pointer widens before it converts to one, as
@@ -3974,7 +4300,93 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     S = c_detail::sourceRecordValue(
         Defined->ReturnType, typeToC(Defined->ReturnType), typeToC(E.Type), S);
   }
+  // A caller that reads the first of the registers a function of the unit
+  // returns a record in reads the record's first member. One that reads
+  // more of the register than the function returns has no value in C.
+  if (Defined && StatementCall != &E && !E.IsIndirectCall && E.Type &&
+      !E.Type->RegisterReturnRecord &&
+      (E.Type->Kind == NdTypeKind::Int || E.Type->Kind == NdTypeKind::Ptr) &&
+      E.Type->Size <= pointerBytes(Opts.TheArch))
+    if (const TypeRef Returned = declaredFunctionReturnType(*Defined);
+        readsRegisterPair(Returned)) {
+      const TypeRef &First = Returned->Fields.front();
+      if (E.Type->Size > First->Size)
+        throw std::runtime_error(
+            "HighC call reads more of a register than its callee returns");
+      S = "(" + S + ").field_0";
+      if (E.Type->Kind == NdTypeKind::Ptr)
+        S = "(" + typeToC(E.Type) + ")(uintptr_t)" + S;
+      else if (E.Type->Size != First->Size)
+        S = "(" + typeToC(E.Type) + ")" + S;
+    }
+  // A callee declared as the register pair it returns in gives this call
+  // the record it reads of the two registers.
+  if (!E.IsIndirectCall && readsRegisterPair(E.Type) &&
+      RegisterPairCallees.count(callIdentifier(E)))
+    S = registerPairRecord(E.Type, S);
   return S;
+}
+
+bool HighCWriter::returnsRegisterPairs() const {
+  // The first register holds the low half of the double word on these
+  // targets, all little-endian. Win64 returns `__int128` through a pointer.
+  static_assert(archLittleEndian(Arch::X64) &&
+                archLittleEndian(Arch::AArch64) &&
+                archLittleEndian(Arch::X86) && archLittleEndian(Arch::ARM));
+  switch (Opts.TheArch) {
+  case Arch::X64:
+    return Opts.Format != BinaryFormat::COFF;
+  case Arch::AArch64:
+  case Arch::X86:
+  case Arch::ARM:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool HighCWriter::readsRegisterPair(const TypeRef &Type) const {
+  if (!Type || Type->Kind != NdTypeKind::Struct ||
+      !Type->RegisterReturnRecord || Type->Fields.size() != 2)
+    return false;
+  return llvm::all_of(Type->Fields, [&](const TypeRef &Member) {
+    return Member && Member->Kind == NdTypeKind::Int && Member->Size &&
+           Member->Size <= pointerBytes(Opts.TheArch);
+  });
+}
+
+bool HighCWriter::recordFillsRegisterPair(const TypeRef &Record) const {
+  // Where the second member starts the record's second word, each has its
+  // own. The x86-64 System V and AAPCS64 conventions return each of the two
+  // eightbytes of a record in its register, and Win32 returns a record of
+  // eight bytes in EDX:EAX. The i386 System V and ARM conventions return a
+  // record of two members through a pointer.
+  const bool OwnWords = Record->FieldOffsets.size() == 2 &&
+                        Record->FieldOffsets[1] == pointerBytes(Opts.TheArch);
+  switch (Opts.TheArch) {
+  case Arch::X64:
+  case Arch::AArch64:
+    return OwnWords;
+  case Arch::X86:
+    return Opts.Format == BinaryFormat::COFF && OwnWords;
+  default:
+    return false;
+  }
+}
+
+std::string HighCWriter::registerPairRecord(const TypeRef &Record,
+                                            const std::string &Call) const {
+  const unsigned Bytes = pointerBytes(Opts.TheArch);
+  const char *Pair = Bytes == 8 ? "unsigned __int128" : "uint64_t";
+  const auto Member = [&](unsigned Index) {
+    const TypeRef &Type = Record->Fields[Index];
+    std::string Register =
+        Index ? "(__neverd_pair >> " + std::to_string(Bytes * 8) + ")"
+              : "__neverd_pair";
+    return "(" + typeToC(Type) + ")" + Register;
+  };
+  return std::string("({ ") + Pair + " __neverd_pair = " + Call + "; (" +
+         typeToC(Record) + "){" + Member(0) + ", " + Member(1) + "}; })";
 }
 
 std::optional<std::pair<const HighExpr *, const HighCWriter::ImageObject *>>
@@ -4101,9 +4513,26 @@ bool HighCWriter::userDeclaresCallee(llvm::StringRef Name) const {
 
 const libc::LibCPrototype *
 HighCWriter::calleePrototype(const HighExpr &E) const {
-  if (E.Kind != ExprKind::Call || E.IntrinsicId != Intrinsic::None ||
-      E.IsIndirectCall || E.CallTarget.empty() || calledDefinition(E) ||
-      debugDeclaresCallee(E))
+  if (E.Kind != ExprKind::Call || E.IntrinsicId != Intrinsic::None)
+    return nullptr;
+  if (E.IsIndirectCall) {
+    // A captured slot identifies the prototype, not the value now in
+    // memory. The same transfer contract that fixes the number of words
+    // also admits the library's pointer conversions without an SDK. Never
+    // borrow a declaration from a name or from the call instruction.
+    if (!E.IndirectTarget || !Opts.Image || !E.CallAddr ||
+        calledDefinition(E) || E.CallAddr == E.CallSiteAddr ||
+        E.SourceCallHint || E.SourceCalleeType || E.FloatingCallSignature ||
+        E.IndirectResultArgument || E.I386Regparm ||
+        !importBytePointerCount(*Opts.Image, E.CallAddr, E.Operands.size()) ||
+        debugCallee(E))
+      return nullptr;
+    const auto *P = libc::libcPrototype(
+        importCalleeCName(*Opts.Image, E.CallAddr), Opts.Format);
+    return P && !P->Variadic && P->ParamCount == E.Operands.size() ? P
+                                                                   : nullptr;
+  }
+  if (E.CallTarget.empty() || calledDefinition(E) || debugDeclaresCallee(E))
     return nullptr;
   const std::string Name = callIdentifier(E);
   if (SourceNativeSignatures.count(Name) ||
@@ -4506,6 +4935,15 @@ TypeRef HighCWriter::printedPointerType(const HighExpr &Value) const {
         --Holder;
         const TypeRef &Record = Holder->second.Type;
         const int64_t Offset = *Disp - Holder->first;
+        // A plain full-width read can name a debug pointer directly, even
+        // when the IR transports its bits in an integer register.
+        if (Slots == &FrameSlots && Offset == 0 && Record &&
+            Record->Kind == NdTypeKind::Ptr &&
+            Record->Size == Value.Type->Size &&
+            Holder->second.Interior.empty() && !Value.SourceObservedLoad &&
+            Value.MemoryOrdering == NdMemoryOrdering::None &&
+            Value.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+          return Record;
         if (!Record || Record->Kind != NdTypeKind::Struct || Record->IsEnum ||
             Offset < 0 || static_cast<uint64_t>(Offset) >= Record->Size)
           continue;
@@ -4635,6 +5073,11 @@ bool HighCWriter::unknownCallOperand(const HighExpr *Op,
   if (Inner->Kind == ExprKind::Undef)
     return true;
   if (Inner->Kind != ExprKind::Var && Inner->Kind != ExprKind::Phi)
+    return false;
+  // A field a thunk's call reads in place of an operand holds what the
+  // function stored there, though no statement assigns the field.
+  if (Inner->Var.Kind == MedVar::Temp &&
+      SubstitutedVarNames.count(Inner->Var.Id))
     return false;
   // The unwinder hands a landing pad its exception object and selector; no
   // statement assigns them, but they are the pad's own values, not unknown.
@@ -4982,7 +5425,15 @@ void HighCWriter::collectCapturedEntryRegisters(const HighFunc &Func) {
                    : X64EntryUse::Read;
       }))
     CallerSaved += CallerSavedParameters;
-  if (CallerSaved < kContextSaveCallerSaved) {
+  // LLVM C captures the registers of a function that keeps those of the code
+  // it interrupted, however few it stores.
+  const bool Interrupted =
+      keepsInterruptedRegisters(Opts.TheArch, [&](uint64_t Register) {
+        const auto Used = Uses.find(Register);
+        return Used != Uses.end() && Used->second.Capture &&
+               !Used->second.Parameter;
+      });
+  if (CallerSaved < kContextSaveCallerSaved && !Interrupted) {
     // The frame pointer alone is still a context's: a function that stores
     // the one it was entered with and reads it no other way keeps its
     // caller's frame, as Go's mcall, gosave and morestack do in gobuf.bp.
@@ -5662,6 +6113,13 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
   auto KeepExtra = [&](size_t I) {
     return I < Have && isCtorDisplayOperand(E.Operands[I].get());
   };
+  // A constructor or destructor passes the parameters its symbol states,
+  // whatever they look like: C runs the call, which needs them.
+  const size_t Stated =
+      Msvc && (Msvc->Kind == MsvcCalleeKind::Ctor ||
+               Msvc->Kind == MsvcCalleeKind::Dtor)
+          ? Clamp(msvcMemberArgCount(resolvedCallTarget(E)).value_or(0))
+          : 0;
   if (const auto Callee = debugCallee(E)) {
     if ((Callee->Name == Name && includesHeaderOf(Name)) ||
         libc::floatingCallArguments(*Callee, Opts.TheArch, Opts.Format, Dbg))
@@ -5709,19 +6167,20 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
                                   : 0;
       if (Msvc && Msvc->ArityKind == MsvcArityKind::CtorDrop)
         return std::max(
-            msvcPrintedArgLimit(*Msvc, Clamped, UnknownAt, KeepExtra),
-            Declared);
+            {msvcPrintedArgLimit(*Msvc, Clamped, UnknownAt, KeepExtra),
+             Declared, Stated});
       if (Msvc && Msvc->ArityKind == MsvcArityKind::Fixed)
-        return std::max(std::min(Clamped, static_cast<size_t>(Msvc->MaxArgs)),
-                        Declared);
+        return std::max({std::min(Clamped, static_cast<size_t>(Msvc->MaxArgs)),
+                         Declared, Stated});
       return std::max(Clamped, Declared);
     }
   }
   if (Msvc)
-    return std::max(msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra),
-                    Msvc->Kind == MsvcCalleeKind::Dtor
-                        ? msvcSyntheticFixedParameters(*Msvc)
-                        : size_t(0));
+    return std::max({msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra),
+                     Msvc->Kind == MsvcCalleeKind::Dtor
+                         ? msvcSyntheticFixedParameters(*Msvc)
+                         : size_t(0),
+                     Stated});
   // A routine with a C library prototype takes its parameters.
   if (const libc::LibCPrototype *Prototype = calleePrototype(E);
       Prototype && !Prototype->Variadic)
@@ -6346,6 +6805,13 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
     auto AsPointer = [&](const HighExpr &Printed, std::string Text) {
       if (!printsAsInteger(Printed, Text))
         return Text;
+      // A pointer uses the address bits, not their signed view. Keep the
+      // unsigned arithmetic already produced for this expression, without
+      // changing how a narrower signed value extends to the pointer width.
+      if (Printed.Type &&
+          Printed.Type->Size == getTargetRegInfo(Opts.TheArch).PointerSize)
+        if (auto Bits = unsignedCarrierText(Printed, 0))
+          Text = std::move(*Bits);
       return "(" + Parameter() + ")" + uintptrOperand(Text);
     };
     if (Inner->Kind == ExprKind::Var || Inner->Kind == ExprKind::Phi) {
@@ -8238,11 +8704,17 @@ TypeRef HighCWriter::indirectCallFunctionType(const HighExpr &Call) const {
   if (!Callee) {
     // A bound scalar prototype also owns the indirect call cast. In
     // particular an i386 IRQ descriptor arrives in EAX, not on the stack.
-    if (Call.SourceCalleeType && !Call.SourceCalleeType->FunctionVariadic &&
-        Call.SourceCalleeType->RetType &&
+    // A verified variadic callback needs its ellipsis even when the
+    // argument words are all integers (i386 switches to stack passing).
+    if (Call.SourceCalleeType && Call.SourceCalleeType->RetType &&
         (Call.SourceCalleeType->RetType->Kind == NdTypeKind::Void ||
          Call.SourceCalleeType->RetType->Kind == NdTypeKind::Int) &&
-        Call.SourceCalleeType->ParamTypes.size() == Call.Operands.size() &&
+        (Call.SourceCalleeType->FunctionVariadic
+             ? !Call.SourceCalleeType->ParamTypes.empty() &&
+                   Call.SourceCalleeType->ParamTypes.size() <=
+                       Call.Operands.size()
+             : Call.SourceCalleeType->ParamTypes.size() ==
+                   Call.Operands.size()) &&
         hasCSpelling(NdType::makePtr(Call.SourceCalleeType)))
       return Call.SourceCalleeType;
     // A member's declared function type already owns its named arguments.
@@ -8363,10 +8835,25 @@ TypeRef HighCWriter::fixedCalleeFunctionType(const FunctionSym &Callee) const {
   if (!Convention->ScalarPrototypeCall(*NdType::makeFunc(
           Callee.ReturnType, Carriers, declaredConvention(Callee.CallConv))))
     return nullptr;
-  std::vector<TypeRef> Parameters;
-  for (const TypeRef &Carrier : Carriers)
-    Parameters.push_back(Carrier);
-  TypeRef Function = NdType::makeFunc(Callee.ReturnType, std::move(Parameters));
+  // Match the call's portable argument conversions: dropping a pointee
+  // qualifier changes the callable type. Annotate only the projected
+  // parameter, not the source type graph shared with other declarations.
+  const auto Spellings =
+      c_library::portableScalarParameterTypes(Callee, Callee.Name);
+  for (size_t I = 0; I < Spellings.size(); ++I) {
+    auto &Parameter = Carriers[I];
+    if (Parameter->Kind != NdTypeKind::Ptr || Spellings[I].empty())
+      continue;
+    Parameter = std::make_shared<NdType>(*Parameter);
+    Parameter->SourceName = Spellings[I];
+  }
+  // The convention is part of a captured pointer's type: calling an i386
+  // stdcall import as cdecl would discard its arguments a second time.
+  const auto CC = Callee.CallConv == DebugCallConv::Stdcall
+                      ? types::CallingConvention::Stdcall
+                      : types::CallingConvention::Unspecified;
+  TypeRef Function =
+      NdType::makeFunc(Callee.ReturnType, std::move(Carriers), CC);
   // Unsupported declarator graphs keep the unprototyped call. Opaque record
   // and enumeration pointers can be declared without borrowing their layout.
   return hasCSpelling(NdType::makePtr(Function)) ? Function : nullptr;
@@ -8472,16 +8959,16 @@ HighCWriter::goInterfaceMethodCalled(const HighExpr &SlotAddr) {
   return Name;
 }
 
-std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
-                                           const TypeRef &ReturnType,
-                                           const TypeRef &FunctionType,
-                                           std::optional<uint8_t> Regparm) {
-  // C calls only function pointers. A code address loaded as `void *` or held
-  // in an integer is called through an unprototyped pointer to a function
-  // returning what the call yields.
+std::string HighCWriter::indirectCalleeStr(
+    const HighExpr &E, const TypeRef &ReturnType, const TypeRef &FunctionType,
+    std::optional<uint8_t> Regparm, const libc::LibCPrototype *Prototype) {
+  // Cast the captured value through the same declaration that converts its
+  // arguments. An empty parameter list means no arguments in C23.
   const std::string CalleeType =
       "(" + (Regparm ? i386RegparmAttribute(*Regparm).str() : "") +
-      (FunctionType
+      (Prototype ? c_library::declaration(*Prototype, "(*)", Opts.TheArch,
+                                          Opts.Format)
+       : FunctionType
            ? declarationToC(NdType::makePtr(FunctionType), "")
            : declarationToC(ReturnType ? ReturnType : NdType::makeVoid(),
                             "(*)()")) +
@@ -8559,8 +9046,18 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
           !isExactAddressProvenance(Off->ConstProvenance)) {
         const HighExpr *Vptr = peelIntegerViewOps(Ptr);
         std::string SlotBase;
-        if (Vptr && Vptr->Kind == ExprKind::Load && !Vptr->Operands.empty() &&
-            Vptr->Operands[0]) {
+        // The table's address read from a slot the loader binds is the
+        // symbol's, as every other load of the slot prints it: a call
+        // through an exported table of a library, `ops.run(v)`, whose
+        // address position-independent code takes from the GOT.
+        if (const auto Bound = Vptr && Vptr->Kind == ExprKind::Load &&
+                                       !Vptr->Operands.empty() &&
+                                       Vptr->Operands[0]
+                                   ? immutableSlotAddress(*Vptr)
+                                   : std::nullopt) {
+          SlotBase = *Bound;
+        } else if (Vptr && Vptr->Kind == ExprKind::Load &&
+                   !Vptr->Operands.empty() && Vptr->Operands[0]) {
           // Address of the vfptr load is the object pointer.  If that
           // pointer is itself a field load, print the field; do not call
           // typedMemberAccess on the Load (offset-0 of TPtr would add `->p`).
@@ -8605,6 +9102,24 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
         E.Type->Pointee->Kind == NdTypeKind::Func)
       return "(*" + exprStr(E) + ")";
     return UntypedCallee("(uintptr_t)(" + exprStr(E) + ")");
+  }
+  // The innermost load of a slot the loader binds reads its symbol's
+  // address, as every other load of the slot prints it. The slot's own
+  // address is one of the original image, which no rebuilt program has: a
+  // call through an exported function pointer of a library, `hook(v)`,
+  // whose address position-independent code takes from the GOT, called
+  // `(**(void ***)(0x3FD8))()`.
+  if (Depth >= 1) {
+    const HighExpr *Innermost = peelIntegerViewOps(&E);
+    for (unsigned Level = 1; Innermost && Level < Depth; ++Level)
+      Innermost = peelIntegerViewOps(Innermost->Operands[0].get());
+    if (const auto Bound =
+            Innermost ? immutableSlotAddress(*Innermost) : std::nullopt) {
+      if (Depth == 1)
+        return UntypedCallee(*Bound);
+      return UntypedCallee("(" + std::string(Depth - 1, '*') + "(void " +
+                           std::string(Depth, '*') + ")(" + *Bound + "))");
+    }
   }
   // A slot of the image the code calls through prints as its object.
   if (Depth == 1)
@@ -9235,9 +9750,12 @@ bool HighCWriter::frameStorageAlignmentHolds(const HighExpr &Call) {
   if (Bytes == 0 || (Bytes & (Bytes - 1)) != 0 ||
       Bytes > kSyntheticStackAlignment)
     return false;
-  // A certified frame address prints as an address in the storage, not as a
-  // local of the slot's own type, once the function keeps its frame there.
-  if (!FrameStorageActive || !ProjectFrameAliasesIntoStorage)
+  // A guard on a proven entry-relative address tests the original SP, not
+  // the location the C compiler will choose for a scalar. Only an actual
+  // synthetic frame can supply alignment beyond the ABI guarantee.
+  if ((!FrameStorageActive || !ProjectFrameAliasesIntoStorage) &&
+      Bytes > guaranteedEntryStackAlignment(Opts.TheArch, Opts.Format,
+                                            CurrentFunc->EntryKind))
     return false;
   const auto Disp = certifiedFrameStorageDisplacement(*Call.Operands[0]);
   if (!Disp)
@@ -9879,8 +10397,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (E.Operands.empty())
       return "/* bad load */";
     if (E.SourceObservedLoad)
-      return "(*(const volatile " + typeToC(E.Type) + " *)(uintptr_t)(" +
-             addrStr(*E.Operands[0]) + "))";
+      return "(" + observedObjectText(E.Type, *E.Operands[0], false) + ")";
     // A plain access through an integer alias has exactly the alias's type:
     // `*(_QWORD *)p` is a uint64_t.
     auto Access = [&](std::string Text) {
@@ -9988,6 +10505,15 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           equalSourceTypes(AddressType->Pointee, E.Type))
         return Access(bareLoad(
             "(*(" + memoryTypeName(E.Type) + " *)(" + Addr + "))", ParentPrec));
+    }
+    // Typed members, image objects and saved values above keep their own
+    // types. Only the raw scalar access can take the consumer's view.
+    if (Destination && Destination->IntegerView && UnalignedTypesWritten &&
+        E.MemoryOrdering == NdMemoryOrdering::None &&
+        E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+      const auto &View = Destination->IntegerView;
+      return typedText(E, bareLoad(memoryLoadExpr(View, Addr), ParentPrec),
+                       View->Size, View->IsSigned);
     }
     return Access(bareLoad(
         memoryLoadExpr(E.Type, Addr, E.MemoryOrdering, E.MemoryAddressSpace,
@@ -10686,6 +11212,8 @@ std::string HighCWriter::printedForwardedVar(const std::string &Name,
     }
     if (PrintedFrom)
       *PrintedFrom = Fwd->second;
+    if (auto Text = localArgumentConstant(Name, *Fwd->second))
+      return "(" + *Text + ")";
     return exprStr(*Fwd->second, ParentPrec);
   }
   if (auto Fwd = CtorThisForward.find(Name);
@@ -10832,7 +11360,14 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
   // A slot or veneer can only name an existing import. On a linked
   // kernel, probing every read-only symbol for an import thunk would scan
   // the entire function table once per symbol in a mixed RX load.
-  return Img.Imports.empty() || !Img.findImportAt(Addr);
+  if (Img.Imports.empty())
+    return true;
+  const Import *Imported = Img.findImportAt(Addr);
+  if (!Imported)
+    return true;
+  // ELF names no slot as COFF names `__imp_`: the GOT slot of an import is
+  // read as the data word it is, never by its bare address.
+  return Img.isELF() && Imported->IATAddr == Addr;
 }
 
 bool HighCWriter::isImageDataAddress(va_t Addr) const {
@@ -11034,11 +11569,73 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   }
   // C writes an initializer only up to the last nonzero byte: the bound
   // is on those bytes, however long the zeros after them.
-  if (Begin > Addr || End <= Addr ||
-      (End - Begin > limits::kMaxSingleGlobalEmbedLen &&
-       imageBytesEnd(Begin, End) - Begin > limits::kMaxSingleGlobalEmbedLen))
+  const auto Holds = [&](uint64_t Longest) {
+    return End - Begin <= Longest ||
+           imageBytesEnd(Begin, End) - Begin <= Longest;
+  };
+  if (Begin > Addr || End <= Addr)
+    return std::nullopt;
+  if (Holds(limits::kMaxSingleGlobalEmbedLen))
+    return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
+  // A unit of selected functions defines no longer an object. A whole
+  // program's holds the section no symbol divides whole: an address kept
+  // into it reaches any of its bytes, and nothing else gives them storage.
+  // A slot holding a code address no function begins at ends the stretch,
+  // as a symbol would: C names no such address for its initializer.
+  if (!Opts.WholeProgram)
+    return std::nullopt;
+  const unsigned SlotBytes = pointerBytes(Opts.TheArch);
+  const std::vector<va_t> &Unnamed = unnamedCodeSlots();
+  const auto Next = llvm::upper_bound(Unnamed, Addr);
+  if (Next != Unnamed.begin()) {
+    const va_t Before = *std::prev(Next);
+    if (Addr - Before < SlotBytes)
+      return std::nullopt;
+    Begin = std::max(Begin, Before + SlotBytes);
+  }
+  if (Next != Unnamed.end() && *Next < End)
+    End = *Next;
+  if (!Holds(limits::kMaxWholeProgramStretchLen))
     return std::nullopt;
   return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
+}
+
+const HighCImageFunctionSymbols &HighCWriter::imageFunctionSymbols() {
+  if (SharedFunctionSymbols)
+    return *SharedFunctionSymbols;
+  if (!OwnFunctionSymbols)
+    OwnFunctionSymbols = collectImageFunctionSymbols(*Opts.Image);
+  return *OwnFunctionSymbols;
+}
+
+void HighCWriter::readUnnamedCodeSlots() {
+  UnnamedCodeSlots.clear();
+  if (!Opts.Image || !Opts.WholeProgram)
+    return;
+  const unsigned SlotBytes = pointerBytes(Opts.TheArch);
+  const HighCImageFunctionSymbols &Symbols = imageFunctionSymbols();
+  const auto Begins = [&](va_t Entry) {
+    return DefinedFunctionsByAddress.count(Entry) || Symbols.count(Entry);
+  };
+  // The slots are in address order (CodePtrRelocSlots).
+  for (const va_t Slot : Opts.Image->CodePtrRelocSlots) {
+    const uint8_t *Bytes = Opts.Image->readVA(Slot, SlotBytes);
+    if (!Bytes)
+      continue;
+    va_t Target =
+        readPtr(Bytes, SlotBytes == 8, archLittleEndian(Opts.TheArch));
+    Target = nativePPC64DescriptorEntry(*Opts.Image, Target).value_or(Target);
+    // A Thumb function's address carries its mode in bit 0, and a compressed
+    // MIPS one its own tag (relocatedSlotTarget).
+    if (hasCompressedMIPSCode(Opts.Image->Mode)) {
+      if (const auto Entry = mips::serializedCodeTarget(*Opts.Image, Target);
+          Entry && Begins(*Entry))
+        continue;
+    } else if (Begins(Target) || Begins(Target & ~va_t{1})) {
+      continue;
+    }
+    UnnamedCodeSlots.push_back(Slot);
+  }
 }
 
 va_t HighCWriter::imageBytesEnd(va_t Begin, va_t End) const {
@@ -11628,7 +12225,8 @@ std::string HighCWriter::condStrImpl(const HighExpr &E) {
     return Z && Z->Kind == ExprKind::Const && Z->ConstVal == 0;
   };
   if (Cur && Cur->Kind == ExprKind::BinOp && Cur->Operands.size() == 2 &&
-      Cur->Operands[0] && Cur->Operands[1] && Cur->Op == NdOp::INT_NOTEQUAL) {
+      Cur->Operands[0] && Cur->Operands[1] && Cur->Op == NdOp::INT_NOTEQUAL &&
+      !comparisonConstant(*Cur)) {
     if (IsZeroLike(Cur->Operands[1]))
       return condStr(*Cur->Operands[0]);
     if (IsZeroLike(Cur->Operands[0]))
@@ -11880,7 +12478,7 @@ std::string HighCWriter::invertCondStrImpl(const HighExpr &E) {
       std::string R = invertCondStr(*Cur->Operands[1]);
       return joinLogicalConditions(std::move(L), std::move(R), BoolOr);
     }
-    if (Cur->Op == NdOp::INT_EQUAL) {
+    if (Cur->Op == NdOp::INT_EQUAL && !comparisonConstant(*Cur)) {
       const HighExpr *X = nullptr;
       if (IsZeroLike(Cur->Operands[1]) && Cur->Operands[0])
         X = Cur->Operands[0].get();

@@ -1620,6 +1620,109 @@ TEST(MIPSSourceReturnTargets, PrivateFrameSpillsDoNotPublishTheFrame) {
     }
 }
 
+TEST(MIPSSourceReturnTargets, OutputReloadNeedsTheDirectCalleesWriteBoundary) {
+  enum class Case { Valid, CalleeWritesCaller, Indirect, Overwritten, LostSP };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    const bool N32 = isMIPSN32(A);
+    for (auto C : {Case::Valid, Case::CalleeWritesCaller, Case::Indirect,
+                   Case::Overwritten, Case::LostSP}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
+      // The caller spills an output pointer, calls a local function,
+      // then publishes its result through the reloaded pointer.
+      std::vector<uint32_t> Caller{
+          0x67bdffe0,
+          0xffbf0018,
+          0xffbe0010,                      // save ra and fp
+          N32 ? 0xafa60000u : 0xffa60000u, // sw/sd a2,0(sp)
+          0x3c190001,
+          0x37390200, // t9 = 0x10200
+          0x0c004080,
+          0,                               // jal 0x10200; nop
+          N32 ? 0x8fa10000u : 0xdfa10000u, // lw/ld at,0(sp)
+          0xfc220000,                      // sd v0,0(at)
+          0xdfbe0010,
+          0xdfbf0018,
+          0x03e00008,
+          0x67bd0020};
+      std::vector<uint32_t> Callee{
+          0x67bdffe0,
+          0xffbf0018,
+          0x67a40010,                      // a0 = sp + 16
+          N32 ? 0x272100f0u : 0x672100f0u, // GP = t9 + 240
+          N32 ? 0x8c39ff90u : 0xdc39ff90u, // load t9 from GP - 112
+          0x0320f809,
+          0x64060008, // jalr t9; li a2,8
+          0xdfa20010,
+          0xdfbf0018,
+          0x03e00008,
+          0x67bd0020};
+      if (C == Case::CalleeWritesCaller)
+        Callee.insert(Callee.begin() + 1, 0xa3a00020); // sb zero,32(sp)
+      if (C == Case::Indirect)
+        Caller[6] = 0x00e0f809; // jalr a3
+      if (C == Case::Overwritten)
+        Caller[7] = 0xa3a00001; // sb zero,1(sp)
+      if (C == Case::LostSP)
+        Caller[7] = 0x03a7e82f; // dsubu sp,sp,a3
+      mips_test::ELFBytes File(
+          N32 ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32) : A);
+      File.abiFlags();
+      if (N32) {
+        File.put(36, 0x80000020, 4);
+        File.Bytes[0xe2] = 64;
+        File.Bytes[0xe4] = 2;
+      }
+      File.Bytes[0xe5] = 2;
+      File.Bytes[0xe7] = 1; // fpr64 hard-double; source requires an RA proof
+      File.Bytes.resize(0x288);
+      const size_t P = File.Is64 ? 64 : 52;
+      File.put(P + (File.Is64 ? 32 : 16), File.Bytes.size(), File.Is64 ? 8 : 4);
+      File.put(P + (File.Is64 ? 40 : 20), File.Bytes.size(), File.Is64 ? 8 : 4);
+      for (unsigned I = 0; I != Caller.size(); ++I)
+        File.put(0x100 + 4 * I, Caller[I], 4);
+      for (unsigned I = 0; I != Callee.size(); ++I)
+        File.put(0x200 + 4 * I, Callee[I], 4);
+      ELFLoader Loader;
+      auto Image = Loader.loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->MIPS);
+      Image->MIPS->PICGP = 0x102f0;
+      Image->Symbols.push_back(
+          Symbol::makeFunc(Image->Entry, Caller.size() * 4));
+      Image->Symbols.back().Name = "publish";
+      Image->Symbols.push_back(Symbol::makeFunc(0x10200, Callee.size() * 4));
+      Image->Symbols.back().Name = "read_word";
+      Import I;
+      I.Name = "memcpy";
+      I.IATAddr = 0x10280;
+      Image->Imports.push_back(std::move(I));
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry, 0x10200};
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        EXPECT_EQ(Result.Success, C == Case::Valid) << Result.Error;
+        if (!Result.Success)
+          EXPECT_NE(Result.Error.find("MIPS source return target"),
+                    std::string::npos)
+              << Result.Error;
+        else {
+          EXPECT_EQ(Result.MedFuncs.size(), 2u);
+          EXPECT_EQ(Result.MedIRVerifierFailures, 0u);
+          if (LLVM) {
+            ASSERT_TRUE(Result.LlvmModule);
+            EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST(MIPSSourceReturnTargets, LogicalZeroMovesRetainExactFrameIdentity) {
   for (Arch Target :
        {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL})
@@ -2187,6 +2290,45 @@ TEST_P(MIPSPipeline, AccumulatorPhiChecksOnlyReadJoinsAndRejectsAbsentEdges) {
                  LowToMedConversionError);
     Block.Phis[0].Args[0].second = MedVar::makeConst(9, Phi.Output.Size);
     EXPECT_NO_THROW(requireMIPSSourceAccumulators(Function));
+  }
+}
+
+TEST(MIPSSourceFrame, N32WordStackAdjustmentDoesNotExposeTheFrame) {
+  for (bool Little : {false, true}) {
+    SCOPED_TRACE(Little);
+    mips_test::ELFBytes File(Little ? Arch::MIPS32EL : Arch::MIPS32);
+    File.put(36, 0x80000020, 4);
+    File.put(0x100, 0x27bdfff0, 4); // addiu sp,sp,-16
+    File.put(0x104, 0xafa4000c, 4); // sw a0,12(sp)
+    File.put(0x108, 0x24a50001, 4); // addiu a1,a1,1
+    File.put(0x10c, 0x8fa8000c, 4); // lw t0,12(sp)
+    File.put(0x110, 0x0105102d, 4); // daddu v0,t0,a1
+    File.put(0x114, 0x03e00008, 4); // jr ra
+    File.put(0x118, 0x27bd0010, 4); // addiu sp,sp,16
+    ELFLoader Loader;
+    auto Image = Loader.loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, 28));
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Image->Entry};
+    Options.EmitDumpOutput = false;
+    auto Result = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.HighFuncs.size(), 1u);
+    CEmitterOptions Emit;
+    Emit.TheArch = Image->Arch;
+    Emit.Format = BinaryFormat::ELF;
+    Emit.Image = &*Image;
+    std::string Text;
+    llvm::raw_string_ostream Output(Text);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Output, Emit));
+    EXPECT_EQ(Text.find("stack_storage["), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("frame_base"), std::string::npos) << Text;
+    // A general GPR is not known to hold a sign-extended word on entry.
+    EXPECT_NE(Text.find("neverd_mips_require_word((uint64_t)(arg1))"),
+              std::string::npos)
+        << Text;
   }
 }
 

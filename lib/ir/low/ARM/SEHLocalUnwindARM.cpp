@@ -24,11 +24,15 @@
 #include "../SEHLocalUnwindProtocolDetail.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ExceptionFunction.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -117,6 +121,31 @@ llvm::Expected<SEHLocalUnwindConvention> armConvention(const LowFunc &Function,
   Convention.ResumeReturnValue = 0;
   Convention.HandlersSeeParentRegisters = true;
   return Convention;
+}
+
+llvm::StringRef armOwnUnwindRoutine(const BinaryImage &Image, va_t Address) {
+  // push.w {r11, lr}; mov r11, sp; sub sp, #1B0h; movs r2, #0; movs r3, #0;
+  // add.w r12, sp, #10h; bic r12, r12, #7; str.w r12, [sp]; str r3, [sp, #4]:
+  // no exception record, no return value, a context of its own and no history
+  static constexpr uint8_t Arguments[] = {
+      0x2d, 0xe9, 0x00, 0x48, 0xeb, 0x46, 0xec, 0xb0, 0x00,
+      0x22, 0x00, 0x23, 0x0d, 0xf1, 0x10, 0x0c, 0x2c, 0xf0,
+      0x07, 0x0c, 0xcd, 0xf8, 0x00, 0xc0, 0x01, 0x93};
+  constexpr size_t CallBytes = 4;
+  constexpr size_t Bytes = sizeof(Arguments) + CallBytes;
+  const va_t Entry =
+      normalizeCodeAddress(Address, Image.Arch, InstructionMode::Thumb);
+  const uint8_t *Code = Image.readVA(Entry, Bytes);
+  if (!Code || !std::equal(std::begin(Arguments), std::end(Arguments), Code) ||
+      !Image.isCodeRange(Entry, Bytes))
+    return {};
+  const auto Direct = decodeDirectBranch(
+      Image.Arch, InstructionMode::Thumb, Code + sizeof(Arguments), CallBytes,
+      Entry + sizeof(Arguments), {.Calls = true});
+  const std::optional<va_t> Target = Direct ? Direct->target() : std::nullopt;
+  return Target && entersSystemUnwinder(Image, *Target, "RtlUnwindEx")
+             ? llvm::StringRef(kRoutine)
+             : llvm::StringRef();
 }
 
 std::optional<uint64_t> armLiteralPoolValue(const BinaryImage &Image,

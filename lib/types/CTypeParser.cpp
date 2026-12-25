@@ -52,19 +52,161 @@ enum class TokenKind : uint8_t {
 /// wide its units are and, for a character, its type.
 enum class Encoding : uint8_t { Plain, Wide, UTF16, UTF32, UTF8 };
 
+// A word keeps its lexical role through macro expansion. Whether an
+// identifier names a type still depends on the library at the point of use.
+enum class WordKind : uint8_t {
+  Other,
+  Builtin,
+  Ignored,
+  Const,
+  Volatile,
+  Attribute,
+  Declspec,
+  Record,
+  Enumeration,
+  Typedef,
+  Typeof,
+  Typename,
+  NoReturn,
+  Alias,
+  Convention
+};
+
+struct WordInfo {
+  WordKind Kind = WordKind::Other;
+  CallingConvention Convention = CallingConvention::Unspecified;
+  Builtin Type = Builtin::Void;
+
+  bool builtin() const {
+    return Kind == WordKind::Builtin || Kind == WordKind::Alias;
+  }
+  std::optional<CallingConvention> convention() const {
+    if (Convention == CallingConvention::Unspecified)
+      return std::nullopt;
+    return Convention;
+  }
+};
+
+const llvm::StringMap<WordInfo> &declarationWords() {
+  static const auto Words = [] {
+    llvm::StringMap<WordInfo> Map;
+    auto add = [&](WordKind Kind,
+                   std::initializer_list<llvm::StringRef> Names) {
+      for (auto Name : Names)
+        Map[Name].Kind = Kind;
+    };
+    add(WordKind::Builtin,
+        {"void",     "char",        "short",     "int",        "long",
+         "signed",   "unsigned",    "float",     "double",     "bool",
+         "_Bool",    "wchar_t",     "__wchar_t", "__int8",     "__int16",
+         "__int32",  "__int64",     "__int128",  "__signed__", "__signed",
+         "_Complex", "__complex__", "__complex"});
+    add(WordKind::Ignored, {"extern",
+                            "static",
+                            "inline",
+                            "_inline",
+                            "__inline",
+                            "__inline__",
+                            "__forceinline",
+                            "__extension__",
+                            "__w64",
+                            "register",
+                            "auto",
+                            "constexpr",
+                            "virtual",
+                            "explicit",
+                            "mutable",
+                            "__unaligned",
+                            "NTKERNELAPI",
+                            "NTSYSAPI",
+                            "NTSYSCALLAPI",
+                            "NTHALAPI",
+                            "DECLSPEC_IMPORT",
+                            "FORCEINLINE",
+                            "__restrict",
+                            "restrict",
+                            "__restrict__",
+                            "_Atomic",
+                            "thread_local",
+                            "__ptr32",
+                            "__ptr64",
+                            "__sptr",
+                            "__uptr",
+                            "_Nonnull",
+                            "_Nullable",
+                            "_Null_unspecified",
+                            "_Nullable_result",
+                            "__based"});
+    add(WordKind::Const, {"const", "__const", "__const__"});
+    add(WordKind::Volatile, {"volatile", "__volatile", "__volatile__"});
+    add(WordKind::Attribute, {"__attribute__", "__attribute", "DECLSPEC_ALIGN",
+                              "alignas", "_Alignas", "__asm__", "__asm"});
+    add(WordKind::Declspec, {"__declspec", "_declspec"});
+    add(WordKind::Record, {"struct", "union", "class"});
+    add(WordKind::Enumeration, {"enum"});
+    add(WordKind::Typedef, {"typedef"});
+    add(WordKind::Typeof, {"__typeof__", "__typeof", "typeof"});
+    add(WordKind::Typename, {"typename"});
+    add(WordKind::NoReturn, {"noreturn", "_Noreturn", "DECLSPEC_NORETURN"});
+    auto convention = [&](CallingConvention CC,
+                          std::initializer_list<llvm::StringRef> Names) {
+      for (auto Name : Names)
+        Map[Name] = {WordKind::Convention, CC};
+    };
+    convention(CallingConvention::Cdecl, {"__cdecl", "_cdecl", "WINAPIV"});
+    convention(CallingConvention::Stdcall,
+               {"__stdcall", "_stdcall", "NTAPI", "WINAPI", "CALLBACK",
+                "APIENTRY", "STDMETHODCALLTYPE", "PASCAL"});
+    convention(CallingConvention::Fastcall,
+               {"__fastcall", "_fastcall", "FASTCALL"});
+    convention(CallingConvention::Thiscall, {"__thiscall"});
+    convention(CallingConvention::Vectorcall, {"__vectorcall"});
+    // Aliases are complete types but can also name a declarator. A keyword
+    // that is itself a renderer spelling (bool) keeps keyword precedence.
+    const auto alias = [&](llvm::StringRef Word, Builtin Type) {
+      if (!Word.contains(' '))
+        Map.try_emplace(Word, WordInfo{WordKind::Alias,
+                                       CallingConvention::Unspecified, Type});
+    };
+#define NEVERD_BUILTIN_TYPE(Name, Class, Signed, LLP64, LP64, ILP32, Keywords, \
+                            Windows)                                           \
+  alias(Windows, Builtin::Name);
+#include "neverd/types/BuiltinTypes.def"
+    for (const auto &[Word, Type] :
+         std::initializer_list<std::pair<const char *, Builtin>>{
+             {"int8_t", Builtin::SChar},
+             {"uint8_t", Builtin::UChar},
+             {"int16_t", Builtin::Short},
+             {"uint16_t", Builtin::UShort},
+             {"int32_t", Builtin::Int},
+             {"uint32_t", Builtin::UInt},
+             {"int64_t", Builtin::LongLong},
+             {"uint64_t", Builtin::ULongLong},
+             {"HRESULT", Builtin::HResult},
+             {"_Float16", Builtin::Half},
+             {"char8_t", Builtin::Char8},
+             {"char16_t", Builtin::Char16},
+             {"char32_t", Builtin::Char32}})
+      alias(Word, Type);
+    return Map;
+  }();
+  return Words;
+}
+
 struct Token {
   /// Ordinary spelling borrows the parse input; generated spelling belongs
   /// to that parse's arena. Both outlive all tokens, including macro copies.
   llvm::StringRef Text;
   uint32_t ValueIndex = 0;
-  TokenKind Kind = TokenKind::End;
+  TokenKind Kind : 3 = TokenKind::End;
   /// A quoted literal's prefix; a character constant's type follows it.
-  Encoding Quoted = Encoding::Plain;
+  Encoding Quoted : 3 = Encoding::Plain;
   /// Whether a number is a character constant ('A', L'A').
-  bool Character = false;
+  bool Character : 1 = false;
   /// A number with a point or an exponent, which no constant expression
   /// this reads takes.
-  bool Floating = false;
+  bool Floating : 1 = false;
+  WordInfo Word;
   unsigned Line = 1;
   unsigned Column = 1;
 };
@@ -182,13 +324,21 @@ public:
       // its invocation, which must be copied before expansion can grow Tokens.
       Token &Next = Tokens.emplace_back();
       token(Next);
-      if (Next.Kind == TokenKind::Word && !Macros.empty())
-        if (auto Found = Macros.find(Next.Text); Found != Macros.end()) {
-          const Token Invocation = Next;
-          Tokens.pop_back();
-          expand(Invocation, Found->second, Tokens, 0);
-          continue;
-        }
+      if (Next.Kind == TokenKind::Word) {
+        // The macro and declaration tables use the same spelling hash.
+        const auto Hash = Macros.hash(Next.Text);
+        const auto &Words = declarationWords();
+        if (auto It = Words.find(Next.Text, Hash); It != Words.end())
+          Next.Word = It->second;
+        if (!Macros.empty())
+          if (auto Found = Macros.find(Next.Text, Hash);
+              Found != Macros.end()) {
+            const Token Invocation = Next;
+            Tokens.pop_back();
+            expand(Invocation, Found->second, Tokens, 0);
+            continue;
+          }
+      }
       if (Next.Kind == TokenKind::End)
         Tokens.pop_back();
       else if (Limit && Tokens.size() >= Limit &&
@@ -635,111 +785,6 @@ private:
   llvm::StringMap<TokenList> Macros;
 };
 
-/// The builtins a single word names, in every spelling the renderers write.
-const llvm::StringMap<Builtin> &builtinWords() {
-  static const llvm::StringMap<Builtin> Words = [] {
-    llvm::StringMap<Builtin> Map;
-    const auto add = [&](llvm::StringRef Word, Builtin Type) {
-      if (!Word.contains(' '))
-        Map.try_emplace(Word, Type);
-    };
-#define NEVERD_BUILTIN_TYPE(Name, Class, Signed, LLP64, LP64, ILP32, Keywords, \
-                            Windows)                                           \
-  add(Windows, Builtin::Name);
-#include "neverd/types/BuiltinTypes.def"
-    for (const auto &[Word, Type] :
-         std::initializer_list<std::pair<const char *, Builtin>>{
-             {"int8_t", Builtin::SChar},
-             {"uint8_t", Builtin::UChar},
-             {"int16_t", Builtin::Short},
-             {"uint16_t", Builtin::UShort},
-             {"int32_t", Builtin::Int},
-             {"uint32_t", Builtin::UInt},
-             {"int64_t", Builtin::LongLong},
-             {"uint64_t", Builtin::ULongLong},
-             {"HRESULT", Builtin::HResult},
-             {"_Float16", Builtin::Half},
-             {"char8_t", Builtin::Char8},
-             {"char16_t", Builtin::Char16},
-             {"char32_t", Builtin::Char32}})
-      Map.try_emplace(Word, Type);
-    return Map;
-  }();
-  return Words;
-}
-
-/// The words that make builtin types together: unsigned long long int.
-bool builtinKeyword(llvm::StringRef Word) {
-  return llvm::is_contained(
-      std::initializer_list<llvm::StringRef>{
-          "void",     "char",        "short",     "int",        "long",
-          "signed",   "unsigned",    "float",     "double",     "bool",
-          "_Bool",    "wchar_t",     "__wchar_t", "__int8",     "__int16",
-          "__int32",  "__int64",     "__int128",  "__signed__", "__signed",
-          "_Complex", "__complex__", "__complex"},
-      Word);
-}
-
-std::optional<CallingConvention> conventionWord(llvm::StringRef Word) {
-  if (Word == "__cdecl" || Word == "_cdecl" || Word == "WINAPIV")
-    return CallingConvention::Cdecl;
-  if (Word == "__stdcall" || Word == "_stdcall" || Word == "NTAPI" ||
-      Word == "WINAPI" || Word == "CALLBACK" || Word == "APIENTRY" ||
-      Word == "STDMETHODCALLTYPE" || Word == "PASCAL")
-    return CallingConvention::Stdcall;
-  if (Word == "__fastcall" || Word == "_fastcall" || Word == "FASTCALL")
-    return CallingConvention::Fastcall;
-  if (Word == "__thiscall")
-    return CallingConvention::Thiscall;
-  if (Word == "__vectorcall")
-    return CallingConvention::Vectorcall;
-  return std::nullopt;
-}
-
-/// Words a declaration may hold that do not change its type.
-bool ignoredWord(llvm::StringRef Word) {
-  // Expose the fixed spellings to the compiler. A table walk here repeats
-  // for each type, declarator and parameter in the system headers.
-  return llvm::StringSwitch<bool>(Word)
-      .Case("extern", true)
-      .Case("static", true)
-      .Case("inline", true)
-      .Case("_inline", true)
-      .Case("__inline", true)
-      .Case("__inline__", true)
-      .Case("__forceinline", true)
-      .Case("__extension__", true)
-      .Case("__w64", true)
-      .Case("register", true)
-      .Case("auto", true)
-      .Case("constexpr", true)
-      .Case("virtual", true)
-      .Case("explicit", true)
-      .Case("mutable", true)
-      .Case("__unaligned", true)
-      .Case("NTKERNELAPI", true)
-      .Case("NTSYSAPI", true)
-      .Case("NTSYSCALLAPI", true)
-      .Case("NTHALAPI", true)
-      .Case("DECLSPEC_IMPORT", true)
-      .Case("FORCEINLINE", true)
-      .Case("__restrict", true)
-      .Case("restrict", true)
-      .Case("__restrict__", true)
-      .Case("_Atomic", true)
-      .Case("thread_local", true)
-      .Case("__ptr32", true)
-      .Case("__ptr64", true)
-      .Case("__sptr", true)
-      .Case("__uptr", true)
-      .Case("_Nonnull", true)
-      .Case("_Nullable", true)
-      .Case("_Null_unspecified", true)
-      .Case("_Nullable_result", true)
-      .Case("__based", true)
-      .Default(false);
-}
-
 /// Whether a target with 64-bit pointers keeps \p Convention.
 bool keptWide(CallingConvention Convention) {
   switch (Convention) {
@@ -762,24 +807,11 @@ bool calleePops(CallingConvention Convention) {
   return false;
 }
 
-/// const and volatile in GNU's spellings too.
-bool constWord(llvm::StringRef Word) {
-  return Word == "const" || Word == "__const" || Word == "__const__";
-}
-bool volatileWord(llvm::StringRef Word) {
-  return Word == "volatile" || Word == "__volatile" || Word == "__volatile__";
-}
-
 /// An attribute's name without GNU's underscores: __aligned__ is aligned.
 llvm::StringRef attributeName(llvm::StringRef Name) {
   if (Name.size() > 4 && Name.starts_with("__") && Name.ends_with("__"))
     return Name.drop_front(2).drop_back(2);
   return Name;
-}
-
-/// Microsoft's original spelling remains an alias in SDK/WDK headers.
-bool declspecWord(llvm::StringRef Word) {
-  return Word == "__declspec" || Word == "_declspec";
 }
 
 // Bundled declarations repeat a small set of immutable scalar and named
@@ -928,11 +960,11 @@ private:
   }
 
   // Names.
-  bool isTypeName(llvm::StringRef Word) const {
-    return builtinKeyword(Word) || builtinWords().count(Word) ||
-           exactLongDoubleBytes(Word) || findTypeName(Word) ||
-           Word == "size_t" || Word == "ptrdiff_t" || Word == "intptr_t" ||
-           Word == "uintptr_t" || Word == "ssize_t" ||
+  bool isTypeName(const Token &T) const {
+    const auto Word = T.Text;
+    return T.Word.builtin() || exactLongDoubleBytes(Word) ||
+           findTypeWord(Word) || Word == "size_t" || Word == "ptrdiff_t" ||
+           Word == "intptr_t" || Word == "uintptr_t" || Word == "ssize_t" ||
            (vaListWord(Word) && !Library.find(Word));
   }
   /// The compiler's va_list, as <stdarg.h>, glibc, bionic, musl and Darwin
@@ -987,30 +1019,36 @@ private:
       return true;
     if (T.Kind != TokenKind::Word)
       return false;
-    if (startsAttribute(Ahead))
+    // A typedef introduces a type but does not itself name one. Bare
+    // noreturn can also be a user name.
+    if (T.Word.Kind != WordKind::Other && T.Word.Kind != WordKind::Typedef &&
+        T.Text != "noreturn")
       return true;
-    return isTypeName(T.Text) || isPunct("::", Ahead + 1) ||
-           isPunct("<", Ahead + 1) || T.Text == "struct" || T.Text == "union" ||
-           T.Text == "enum" || T.Text == "class" || typeofWord(T.Text) ||
-           constWord(T.Text) || T.Text == "_Noreturn" ||
-           T.Text == "DECLSPEC_NORETURN" || volatileWord(T.Text) ||
-           T.Text == "typename" || conventionWord(T.Text) ||
-           ignoredWord(T.Text);
+    return isTypeName(T) || isPunct("::", Ahead + 1) || isPunct("<", Ahead + 1);
   }
 
   uint32_t pointerSize() const { return pointerBytes(Library.dataModel()); }
 
   /// A word that cannot name what a declarator declares.
-  static bool reservedWord(llvm::StringRef Word) {
-    return builtinKeyword(Word) || conventionWord(Word) || ignoredWord(Word) ||
-           Word == "struct" || Word == "union" || Word == "enum" ||
-           Word == "class" || Word == "const" || Word == "volatile" ||
-           Word == "typedef" || declspecWord(Word) || Word == "__attribute__" ||
-           Word == "sizeof" || typeofWord(Word);
-  }
-
-  static bool typeofWord(llvm::StringRef Word) {
-    return Word == "__typeof__" || Word == "__typeof" || Word == "typeof";
+  static bool reservedWord(const Token &T) {
+    switch (T.Word.Kind) {
+    case WordKind::Builtin:
+    case WordKind::Convention:
+    case WordKind::Ignored:
+    case WordKind::Record:
+    case WordKind::Enumeration:
+    case WordKind::Typedef:
+    case WordKind::Typeof:
+    case WordKind::Declspec:
+      return true;
+    case WordKind::Const:
+    case WordKind::Volatile:
+      return T.Text == "const" || T.Text == "volatile";
+    case WordKind::Attribute:
+      return T.Text == "__attribute__";
+    default:
+      return T.Text == "sizeof";
+    }
   }
 
   // The pack in force.
@@ -1030,7 +1068,7 @@ private:
       return;
     }
     if (Values[Pragma] == DefaultConventionPragma) {
-      DefaultConvention = conventionWord(Pragma.Text);
+      DefaultConvention = declarationWords().lookup(Pragma.Text).convention();
       if (!Pragma.Text.empty() && !DefaultConvention)
         fail(Pragma,
              "unknown default calling convention '" + Pragma.Text + "'");
@@ -1327,8 +1365,8 @@ private:
                           ((Existing->Record && !Existing->Record->Defined) ||
                            (Existing->Enum && Existing->Enum->Values.empty()));
     TypeExprRef Named;
-    if ((!Existing || Declared) && !builtinWords().count(Name) &&
-        !builtinKeyword(Name) && !exactLongDoubleBytes(Name)) {
+    if ((!Existing || Declared) && !declarationWords().lookup(Name).builtin() &&
+        !exactLongDoubleBytes(Name)) {
       LocalType Local;
       Local.Name = Name;
       Local.Kind = Kind;
@@ -1397,8 +1435,7 @@ private:
   void defineTypedef(const std::string &Name, const TypeExprRef &Type,
                      const Token &At) {
     // The renderers' preludes name builtins; a builtin's name stays its own.
-    if (builtinWords().count(Name) || builtinKeyword(Name) ||
-        exactLongDoubleBytes(Name))
+    if (declarationWords().lookup(Name).builtin() || exactLongDoubleBytes(Name))
       return;
     // typedef struct X X names the record by itself, which C may then name
     // by X alone.
@@ -1470,9 +1507,10 @@ private:
         continue;
       }
       if (!Spec.Type && !AnyWord &&
-          (isPunct("::") || (T.Kind == TokenKind::Word &&
-                             (isPunct("::", 1) || isPunct("<", 1)) &&
-                             T.Text != "typename" && !reservedWord(T.Text)))) {
+          (isPunct("::") ||
+           (T.Kind == TokenKind::Word &&
+            (isPunct("::", 1) || isPunct("<", 1)) &&
+            T.Word.Kind != WordKind::Typename && !reservedWord(T)))) {
         const std::string Name = typeName();
         if (Failed)
           return false;
@@ -1488,16 +1526,21 @@ private:
       if (T.Kind != TokenKind::Word)
         break;
       const llvm::StringRef W = T.Text;
-      if (W == "typedef") {
+      const auto Kind = T.Word.Kind;
+      if ((Spec.Type || AnyWord) &&
+          (Kind == WordKind::Other || Kind == WordKind::Alias))
+        break;
+      if (Kind == WordKind::Typedef) {
         take();
         Spec.Typedef = true;
-      } else if (constWord(W)) {
+      } else if (Kind == WordKind::Const) {
         take();
         Spec.Const = true;
-      } else if (volatileWord(W)) {
+      } else if (Kind == WordKind::Volatile) {
         take();
         Spec.Volatile = true;
-      } else if ((W == "__ptr32" || W == "__ptr64") && Spec.Type) {
+      } else if (Kind == WordKind::Ignored && Spec.Type &&
+                 (W == "__ptr32" || W == "__ptr64")) {
         const TypeExpr *Pointer = Spec.Type.get();
         if (Pointer->Kind == TypeExprKind::Named) {
           const LocalType *Resolved = Library.resolve(Pointer->Name);
@@ -1512,13 +1555,12 @@ private:
         Spec.Type = std::move(Sized);
         Spec.TypeName = false;
         take();
-      } else if (ignoredWord(W) || W == "typename") {
+      } else if (Kind == WordKind::Ignored || Kind == WordKind::Typename) {
         take();
-      } else if (W == "_Noreturn" || W == "DECLSPEC_NORETURN" ||
-                 W == "noreturn") {
+      } else if (Kind == WordKind::NoReturn) {
         take();
         Spec.NoReturn = true;
-      } else if (const auto Convention = conventionWord(W)) {
+      } else if (const auto Convention = T.Word.convention()) {
         PendingConvention = Convention;
         take();
       } else if (startsAttribute()) {
@@ -1528,17 +1570,17 @@ private:
         Spec.Asked.Alignment = std::max(Spec.Asked.Alignment, Read.Alignment);
         Spec.Asked.Packed |= Read.Packed;
         Spec.NoReturn |= Read.NoReturn;
-      } else if (W == "struct" || W == "union" || W == "class") {
+      } else if (Kind == WordKind::Record) {
         if (Spec.Type)
           break;
         take();
         Spec.Type = record(W == "union", Spec.Asked, Spec.Defines);
-      } else if (W == "enum") {
+      } else if (Kind == WordKind::Enumeration) {
         if (Spec.Type)
           break;
         take();
         Spec.Type = enumeration(Spec.Defines);
-      } else if (typeofWord(W)) {
+      } else if (Kind == WordKind::Typeof) {
         if (Spec.Type || AnyWord)
           break;
         // The type of a routine or a type declared before: musl's __REDIR
@@ -1572,7 +1614,7 @@ private:
         }
         if (!expect(")", "after the routine"))
           return false;
-      } else if (builtinKeyword(W)) {
+      } else if (Kind == WordKind::Builtin) {
         if (Spec.Type)
           break;
         take();
@@ -1614,8 +1656,8 @@ private:
       } else if (!Spec.Type && !AnyWord) {
         // Resolve the word and its kind together; ordinary typedefs need
         // only one lookup in the library.
-        if (auto Found = builtinWords().find(W); Found != builtinWords().end())
-          Spec.Type = builtinReference(Found->second);
+        if (Kind == WordKind::Alias)
+          Spec.Type = builtinReference(T.Word.Type);
         else if (const std::optional<unsigned> Bytes =
                      exactLongDoubleBytes(W)) {
           // The long double C's prelude declares exactly so large, which
@@ -1631,7 +1673,7 @@ private:
             return false;
           }
           Spec.Type = builtinReference(Builtin::LongDouble);
-        } else if (const LocalType *Named = findTypeName(W)) {
+        } else if (const LocalType *Named = findTypeWord(W)) {
           // A typedef the declarations made, such as glibc's size_t, keeps
           // its name, including va_list when the header defines it.
           Spec.Type = namedReference(*Named);
@@ -1726,6 +1768,12 @@ private:
     return makeNamed(Name.str(), Type ? Type->Kind : TypeKind::Typedef);
   }
 
+  // A single lexer word cannot contain a scope or template delimiter. It
+  // still sees typedefs at this point in the input and any projected names.
+  const LocalType *findTypeWord(llvm::StringRef Word) const {
+    return Options.TypeNames ? findTypeName(Word) : Library.find(Word);
+  }
+
   const LocalType *findTypeName(llvm::StringRef Name) const {
     if (Options.TypeNames)
       if (const auto It = Options.TypeNames->find(Name);
@@ -1737,6 +1785,11 @@ private:
   /// Read a qualified-id, including opaque template arguments. Only an
   /// existing catalog entry can give those arguments meaning or a layout.
   std::string typeName() {
+    // Only a projection or a qualified spelling can change a tag's name.
+    // The caller will look up or define the tag itself.
+    if (!Options.TypeNames && peek().Kind == TokenKind::Word &&
+        !isPunct("::", 1) && !isPunct("<", 1))
+      return take().Text.str();
     std::string Name;
     auto Append = [&] {
       const Token T = take();
@@ -1833,11 +1886,8 @@ private:
     const Token &T = peek(Ahead);
     if (isPunct("[", Ahead) && isPunct("[", Ahead + 1))
       return true;
-    return T.Kind == TokenKind::Word &&
-           (T.Text == "__attribute__" || T.Text == "__attribute" ||
-            declspecWord(T.Text) || T.Text == "DECLSPEC_ALIGN" ||
-            T.Text == "alignas" || T.Text == "_Alignas" ||
-            T.Text == "__asm__" || T.Text == "__asm");
+    return T.Word.Kind == WordKind::Attribute ||
+           T.Word.Kind == WordKind::Declspec;
   }
 
   /// Reads the attributes, alignment specifiers and assembler names that
@@ -1899,7 +1949,7 @@ private:
       }
       // __attribute__((a, b(x))) lists its attributes in a second pair of
       // parentheses; __declspec(a b(x)) in its one.
-      const bool Gnu = !declspecWord(Word);
+      const bool Gnu = At.Word.Kind != WordKind::Declspec;
       if (Gnu && !expect("(", "after " + Word.str() + "("))
         return false;
       while (!Failed && !isPunct(")")) {
@@ -1937,7 +1987,9 @@ private:
         else if (Attribute == "noreturn")
           Read.NoReturn = true;
         else if (std::optional<CallingConvention> Convention =
-                     conventionWord("__" + Attribute.str()))
+                     declarationWords()
+                         .lookup("__" + Attribute.str())
+                         .convention())
           PendingConvention = Convention;
         // Any other attribute says nothing of a type: skip its arguments.
         if (Arguments) {
@@ -2011,7 +2063,7 @@ private:
         defineType(std::move(Declared));
         noteType(Name);
       }
-      return makeNamed(Name, Kind);
+      return makeNamed(std::move(Name), Kind);
     }
     const Token Open = take();
     Defines = true;
@@ -2058,7 +2110,7 @@ private:
     Local.Record = std::move(Def);
     defineType(std::move(Local));
     noteType(Name);
-    return makeNamed(Name, Kind);
+    return makeNamed(std::move(Name), Kind);
   }
 
   /// A record's members up to its closing brace.
@@ -2225,7 +2277,7 @@ private:
         if (Fixed)
           noteType(Name);
       }
-      return makeNamed(Name, TypeKind::Enum);
+      return makeNamed(std::move(Name), TypeKind::Enum);
     }
     Defines = true;
     auto Def = std::make_shared<EnumDef>();
@@ -2285,7 +2337,7 @@ private:
     Local.Enum = std::move(Def);
     defineType(std::move(Local));
     noteType(Name);
-    return makeNamed(Name, TypeKind::Enum);
+    return makeNamed(std::move(Name), TypeKind::Enum);
   }
 
   struct DeclaratorPointer {
@@ -2321,6 +2373,20 @@ private:
   TypeExprRef declarator(TypeExprRef Base, std::string &Name, Token &NameToken,
                          bool Abstract) {
     Declared = Attributes();
+    // A bare name at the end of a field, parameter or typedef has no
+    // modifiers to collect or apply. Leave the delimiter to its owner.
+    const Token &First = peek();
+    if (First.Kind == TokenKind::Word &&
+        (First.Word.Kind == WordKind::Other ||
+         First.Word.Kind == WordKind::Alias) &&
+        !reservedWord(First) &&
+        (isPunct(";", 1) || isPunct(",", 1) || isPunct(")", 1) ||
+         isPunct(":", 1))) {
+      NameToken = take();
+      Name = NameToken.Text;
+      PendingConvention.reset();
+      return Base;
+    }
     llvm::SmallVector<DeclaratorPart> Parts;
     parseDeclarator(Name, NameToken, Parts);
     PendingConvention.reset();
@@ -2375,26 +2441,26 @@ private:
           continue;
         }
         const llvm::StringRef W = peek().Text;
-        if (constWord(W))
+        if (peek().Word.Kind == WordKind::Const)
           P.Const = true;
-        else if (volatileWord(W))
+        else if (peek().Word.Kind == WordKind::Volatile)
           P.Volatile = true;
         else if (W == "__ptr32")
           P.Bytes = 4;
         else if (W == "__ptr64")
           P.Bytes = 8;
-        else if (const auto Convention = conventionWord(W))
+        else if (const auto Convention = peek().Word.convention())
           PendingConvention = Convention;
-        else if (!ignoredWord(W))
+        else if (peek().Word.Kind != WordKind::Ignored)
           break;
         take();
       }
       Pointers.push_back(P);
     }
-    while ((peek().Kind == TokenKind::Word && conventionWord(peek().Text)) ||
+    while ((peek().Kind == TokenKind::Word && peek().Word.convention()) ||
            startsAttribute()) {
       if (!startsAttribute()) {
-        PendingConvention = conventionWord(take().Text);
+        PendingConvention = take().Word.convention();
         continue;
       }
       if (!attributes(Declared))
@@ -2403,7 +2469,8 @@ private:
     if (isPunct("(") && nestedDeclaratorFollows()) {
       take();
       while ((peek().Kind == TokenKind::Word &&
-              (conventionWord(peek().Text) || ignoredWord(peek().Text))) ||
+              (peek().Word.convention() ||
+               peek().Word.Kind == WordKind::Ignored)) ||
              startsAttribute()) {
         if (startsAttribute()) {
           if (!attributes(Declared))
@@ -2411,14 +2478,14 @@ private:
           continue;
         }
         if (std::optional<CallingConvention> Convention =
-                conventionWord(peek().Text))
+                peek().Word.convention())
           PendingConvention = Convention;
         take();
       }
       parseDeclarator(Name, NameToken, Parts);
       if (Failed || !expect(")", "after a declarator"))
         return;
-    } else if (peek().Kind == TokenKind::Word && !reservedWord(peek().Text)) {
+    } else if (peek().Kind == TokenKind::Word && !reservedWord(peek())) {
       // A type's name may be declared again: typedef uint8_t UCHAR.
       NameToken = peek();
       Name = take().Text;
@@ -2455,8 +2522,9 @@ private:
         // promise its least size ([restrict], [static 4], bionic's
         // [_Nonnull 2]), which change no layout local types hold.
         while (peek().Kind == TokenKind::Word &&
-               (constWord(peek().Text) || volatileWord(peek().Text) ||
-                ignoredWord(peek().Text)))
+               (peek().Word.Kind == WordKind::Const ||
+                peek().Word.Kind == WordKind::Volatile ||
+                peek().Word.Kind == WordKind::Ignored))
           take();
         // A parameter's array adjusts to a pointer, so its size may name
         // another parameter (C99's regexec takes `__pmatch[__nmatch]`).
@@ -2507,7 +2575,7 @@ private:
              Next.Text == "^";
     if (Next.Kind != TokenKind::Word)
       return false;
-    if (conventionWord(Next.Text))
+    if (Next.Word.convention())
       return true;
     return !startsType(1) && !isWord("void", 1);
   }

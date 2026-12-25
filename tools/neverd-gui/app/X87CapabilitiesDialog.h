@@ -16,13 +16,16 @@
 
 class QComboBox;
 class QLabel;
-class QPlainTextEdit;
+class QEvent;
+class QLineEdit;
 class QPushButton;
 class QSortFilterProxyModel;
-class QTableView;
+
 class QueryService;
 
 namespace neverd::gui {
+class RecordDetails;
+class ReportTable;
 class X87CapabilitiesModel;
 class X87CapabilitiesDialog final : public QDialog {
   Q_OBJECT
@@ -35,16 +38,24 @@ public:
 private:
   void refresh();
   void selectDimensions();
+  void updateResults(bool DimensionsChanged = false);
   void showDetails();
+  bool eventFilter(QObject *Object, QEvent *Event) override;
+
   QueryService &Queries;
   X87CapabilitiesModel *Model;
   QSortFilterProxyModel *Filter;
-  QTableView *Table;
-  QPlainTextEdit *Details;
+  QLineEdit *Search;
+  ReportTable *Table;
+  RecordDetails *Details;
+  QLabel *Empty;
   QLabel *Status;
   QPushButton *Reload;
   QHash<QString, QComboBox *> Selectors;
   bool ProviderKnown = false, Connected = false, Supported = false;
+  bool Sized = false;
+  bool InvalidReport = false;
+  QString Failure;
   quint64 Generation = 0;
 };
 } // namespace neverd::gui

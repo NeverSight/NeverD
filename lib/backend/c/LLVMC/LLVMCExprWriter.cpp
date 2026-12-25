@@ -168,8 +168,40 @@ bool integerComparisonNeedsNormalization(const llvm::Type *Type) {
          !Type->isIntegerTy(64) && !Type->isIntegerTy(128);
 }
 
+/// Whether \p S has, outside its parentheses and literals, a quotient, a
+/// remainder or a right shift: what these give depends on the signs of their
+/// operands.
+bool dependsOnOperandSigns(const std::string &S) {
+  unsigned Depth = 0;
+  char Quote = 0;
+  for (size_t I = 0; I < S.size(); ++I) {
+    const char C = S[I];
+    if (Quote) {
+      if (C == '\\')
+        ++I;
+      else if (C == Quote)
+        Quote = 0;
+    } else if (C == '"' || C == '\'') {
+      Quote = C;
+    } else if (C == '(' || C == '[') {
+      ++Depth;
+    } else if (C == ')' || C == ']') {
+      Depth -= Depth != 0;
+    } else if (Depth == 0 &&
+               (C == '/' || C == '%' ||
+                (C == '>' && I + 1 < S.size() && S[I + 1] == '>'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// \p S as an unsigned int. The cast binds the first operand alone, which
+/// gives a sum, a difference or a product the same bits and nothing else.
 std::string unsignedCmpOperand(const std::string &S) {
-  return looksUnsignedCExpr(S) ? S : "(unsigned)" + S;
+  if (looksUnsignedCExpr(S))
+    return S;
+  return dependsOnOperandSigns(S) ? "(unsigned)(" + S + ")" : "(unsigned)" + S;
 }
 
 unsigned signedIntegerCarrierWidth(unsigned Width) {
@@ -870,7 +902,11 @@ std::string LLVMCWriter::getName(const llvm::Value *V) {
     Variable.Id = SourceValueIds.at(V);
     Variable.Name = Name;
     Variable.Bytes = llvmAccessSize(Type);
-    if (Type->isFloatingPointTy())
+    if (auto View = PrintfLoadTypes.find(V); View != PrintfLoadTypes.end())
+      Variable.Type = View->second;
+    else if (auto Enum = argumentEnum(V))
+      Variable.Type = Enum;
+    else if (Type->isFloatingPointTy())
       Variable.Type = NdType::makeFloat(Variable.Bytes);
     else if (Type->isIntegerTy() || Type->isPointerTy())
       Variable.Type = NdType::makeInt(Variable.Bytes);
@@ -936,6 +972,10 @@ TypeRef LLVMCWriter::statedVariableType(const llvm::Value *V) const {
 
 std::string LLVMCWriter::sourceVariableDeclaration(const llvm::Instruction &I,
                                                    llvm::StringRef Name) {
+  if (auto View = PrintfLoadTypes.find(&I); View != PrintfLoadTypes.end())
+    return declarationToC(View->second, Name.str()) + ";";
+  if (auto Enum = argumentEnum(&I))
+    return declarationToC(Enum, Name.str()) + ";";
   std::string Text = typeToCLLVM(I.getType()) + " " + Name.str() + ";";
   if (const TypeRef Type = statedVariableType(&I))
     Text += " /* source type: " + declarationToC(Type, "") + " */";
@@ -963,6 +1003,14 @@ std::string LLVMCWriter::rawSourceName(const llvm::Value *V) {
   auto Name = freshVar(Hint);
   ValNames[V] = Name;
   return Name;
+}
+
+const llvm::Constant *
+LLVMCWriter::foldConstantExpr(const llvm::Constant *C) const {
+  if (!CurMod || !llvm::isa<llvm::ConstantExpr>(C))
+    return C;
+  checkConstantFoldBudget(C);
+  return llvm::ConstantFoldConstant(C, CurMod->getDataLayout());
 }
 
 std::string LLVMCWriter::constStr(const llvm::Constant *C,
@@ -1064,13 +1112,8 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
     // IRBuilder can retain scalar constant expressions containing vector
     // bitcasts/extracts. Resolve their complete bit pattern through LLVM's
     // layout-aware folder before choosing a C spelling.
-    if (CurMod) {
-      checkConstantFoldBudget(CE);
-      if (const auto *Folded =
-              llvm::ConstantFoldConstant(CE, CurMod->getDataLayout());
-          Folded != CE)
-        return constStr(Folded, PointerSpelling);
-    }
+    if (const auto *Folded = foldConstantExpr(CE); Folded != CE)
+      return constStr(Folded, PointerSpelling);
     if (CE->getOpcode() == llvm::Instruction::GetElementPtr) {
       std::string Image = imageDataCName(CE);
       if (!Image.empty())
@@ -1501,7 +1544,10 @@ bool LLVMCWriter::isReservedFrameName(llvm::StringRef Name) const {
   return false;
 }
 
-void LLVMCWriter::discoverSyntheticFrame(llvm::Function &Fn) {
+void LLVMCWriter::discoverFrameAndCalls(
+    llvm::Function &Fn, llvm::SmallVectorImpl<const llvm::CallBase *> &Calls) {
+  const bool ProjectCalls =
+      Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes;
   SyntheticFrame = nullptr;
   FrameBaseOffset = 0;
   const llvm::AllocaInst *Named = nullptr;
@@ -1510,8 +1556,13 @@ void LLVMCWriter::discoverSyntheticFrame(llvm::Function &Fn) {
   for (auto &BB : Fn) {
     for (auto &Inst : BB) {
       const auto *AI = llvm::dyn_cast<llvm::AllocaInst>(&Inst);
-      if (!AI)
+      if (!AI) {
+        if (ProjectCalls)
+          if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
+              Call && !Call->isInlineAsm() && !Call->arg_empty())
+            Calls.push_back(Call);
         continue;
+      }
       const auto *Arr = llvm::dyn_cast<llvm::ArrayType>(AI->getAllocatedType());
       if (!Arr || !Arr->getElementType()->isIntegerTy(8))
         continue;
@@ -2141,10 +2192,20 @@ bool LLVMCWriter::frameRecordAdmits(uint64_t Off, const TypeRef &Ty) const {
   return true;
 }
 
+std::string LLVMCWriter::frameRecordByteAddress(uint64_t Off) const {
+  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
+  return "((uint8_t *)" +
+         (IndirectFrameRecord ? FrameRecordName : "&" + FrameRecordName) +
+         " + " + std::to_string(Off - Begin) + ")";
+}
+
 std::string
 LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
+  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
   const uint64_t Size =
-      llvm::cast<llvm::ArrayType>(Frame.getAllocatedType())->getNumElements();
+      FrameRecordBounds ? FrameRecordBounds->second - Begin
+                        : llvm::cast<llvm::ArrayType>(Frame.getAllocatedType())
+                              ->getNumElements();
   std::set<std::string> Names;
   for (const auto &[Off, Slot] : FrameSlots)
     if (!Slot.Name.empty())
@@ -2158,9 +2219,10 @@ LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
   };
   std::string Members;
   uint64_t At = 0;
-  for (const auto &[Off, Slot] : FrameSlots) {
+  for (const auto &[Original, Slot] : FrameSlots) {
     if (Slot.Name.empty())
       continue;
+    const uint64_t Off = Original - Begin;
     if (Off > At)
       Members += Gap(At, Off - At);
     noteRecordValue(Slot.MemberType);
@@ -2205,6 +2267,13 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
   if (!Peeled || Peeled->first != SyntheticFrame)
     return std::nullopt;
   const uint64_t Off = Peeled->second;
+  if (FrameRecordBounds) {
+    if (!FrameScalarWidths.count(Off))
+      return std::nullopt;
+    Synthesize = true;
+  }
+  if (!FrameRecord && FrameScalarWidths.count(Off))
+    Synthesize = true;
   // Whether [Begin, Begin + Size) shares a byte with those an ambiguous
   // access covers from a raw location. A frame record's members lie where
   // the frame's bytes do, so there only the place a read through the pointer
@@ -2412,9 +2481,13 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       // An integer SIMD spill owns all sixteen bytes even when later reads
       // select only one word. Leaving its type unknown declares an eight-byte
       // local and truncates the store before that selection.
-      const TypeRef SynType = AccessSize && AccessSize <= 16
-                                  ? NdType::makeInt(AccessSize, false)
-                                  : nullptr;
+      uint16_t Width = AccessSize;
+      if (!FrameRecord || FrameRecordBounds)
+        if (auto It = FrameScalarWidths.find(Off);
+            It != FrameScalarWidths.end())
+          Width = It->second;
+      const TypeRef SynType =
+          Width && Width <= 16 ? NdType::makeInt(Width, false) : nullptr;
       if (const auto Known = FrameSlots.find(Off);
           FrameRecord &&
           (Known == FrameSlots.end() || Known->second.Name.empty()) &&
@@ -2458,8 +2531,13 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       return std::nullopt;
     TypedAccess Out;
     if (AddressOf) {
-      Out.Text = "&" + OwnerText;
-      Out.Type = NdType::makePtr(Member);
+      if (FrameRecordBounds) {
+        Out.Text = frameRecordByteAddress(Off);
+        Out.Type = NdType::makePtr(NdType::makeInt(1, false));
+      } else {
+        Out.Text = "&" + OwnerText;
+        Out.Type = NdType::makePtr(Member);
+      }
       return Out;
     }
     // The LLVM operation reads or writes an integer. A record of exactly
@@ -2510,6 +2588,15 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     if (AddressOf) {
       Out.Text = "&" + OwnerText;
       Out.Type = Owner->Type ? NdType::makePtr(Owner->Type) : nullptr;
+      return Out;
+    }
+    // A short store updates the bytes at this address, not the complete
+    // wider scalar. A memory view also preserves the target's byte order.
+    if (AccessSize && FrameScalarWidths.count(Off) && !Owner->DebugType &&
+        Owner->Type && Owner->Type->Kind == NdTypeKind::Int &&
+        AccessSize < Owner->Type->Size) {
+      Out.Type = NdType::makeInt(AccessSize, false);
+      Out.Text = "*(" + typeToC(Out.Type) + " *)&" + OwnerText;
       return Out;
     }
     // A value access to an array, or to a record this unit declares as its
@@ -3341,8 +3428,9 @@ LLVMCWriter::invertedRelationalTextImpl(const llvm::Value *V) {
       else if (LC && LC->isZero())
         Inner = RHS;
       if (Inner && (Ne || Eq)) {
-        if (integerComparisonNeedsNormalization(Inner->getType()) &&
-            !isNormalizedBoolean(Inner))
+        if ((!ArgumentFlow.empty() && !testConstant(Inner, 0).empty()) ||
+            (integerComparisonNeedsNormalization(Inner->getType()) &&
+             !isNormalizedBoolean(Inner)))
           return icmpInlineText(*ICmp, /*Invert=*/true);
         const llvm::Value *Shown = peelIntegerView(Inner);
         if (!Shown)
@@ -3476,8 +3564,9 @@ std::string LLVMCWriter::condStrImpl(const llvm::Value *V) {
       else if (LC && LC->isZero())
         Inner = RHS;
       if (Inner && (Ne || Eq)) {
-        if (integerComparisonNeedsNormalization(Inner->getType()) &&
-            !isNormalizedBoolean(Inner))
+        if ((!ArgumentFlow.empty() && !testConstant(Inner, 0).empty()) ||
+            (integerComparisonNeedsNormalization(Inner->getType()) &&
+             !isNormalizedBoolean(Inner)))
           return icmpInlineText(*ICmp);
         const llvm::Value *Shown = peelIntegerView(Inner);
         if (!Shown)
@@ -4061,7 +4150,11 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
         // Only an in-object or one-past address admits C pointer arithmetic;
         // other offsets retain their original modular integer expression.
         const std::string Name = getName(const_cast<llvm::AllocaInst *>(AI));
-        const int64_t Signed = static_cast<int64_t>(Peeled->second);
+        const uint64_t Begin = AI == SyntheticFrame && FrameRecordBounds
+                                   ? FrameRecordBounds->first
+                                   : 0;
+        const int64_t Signed =
+            static_cast<int64_t>(Peeled->second) - static_cast<int64_t>(Begin);
         if (Signed == 0)
           return AddressText("&" + Name);
         if (Signed > 0)
@@ -4708,10 +4801,18 @@ std::string LLVMCWriter::icmpInlineText(const llvm::ICmpInst &CI, bool Invert) {
     if (auto Text = scalarExpressionText(&CI, /*ForceExpression=*/true, Invert))
       return peelOperandWrap(*Text);
   const auto Predicate = Invert ? CI.getInversePredicate() : CI.getPredicate();
-  std::string LHS =
-      peelOperandWrap(comparedOperandText(CI.getOperand(0), CI.getOperand(1)));
-  std::string RHS =
-      peelOperandWrap(comparedOperandText(CI.getOperand(1), CI.getOperand(0)));
+  const auto Operand = [&](unsigned I) {
+    const auto *V = CI.getOperand(I);
+    const auto *Other = CI.getOperand(1 - I);
+    if (CI.isEquality() && !ArgumentFlow.empty())
+      if (const auto *C = llvm::dyn_cast<llvm::ConstantInt>(V);
+          C && C->getBitWidth() <= 64)
+        if (auto Text = testConstant(Other, C->getZExtValue()); !Text.empty())
+          return Text; // Keep grouping around a combination of flags.
+    return peelOperandWrap(comparedOperandText(V, Other));
+  };
+  std::string LHS = Operand(0);
+  std::string RHS = Operand(1);
   // Equality has higher precedence than bitwise operators in C.  Retain the
   // grouping of an inlined status-word bit test such as `(sw & C2) != 0`.
   auto GroupBitwise = [](const llvm::Value *V, std::string &Text) {
@@ -4967,10 +5068,10 @@ std::string LLVMCWriter::renderInlineImpl(const llvm::Instruction &Inst) {
     const bool NeedsIntegerPointerOperand = Inst.getType()->isIntegerTy();
     std::string LHS =
         logicalShiftLhs(Inst, NeedsIntegerPointerOperand
-                                  ? integerPointerOperandStr(Inst.getOperand(0))
+                                  ? argumentOperand(Inst, Inst.getOperand(0))
                                   : valueStr(Inst.getOperand(0)));
     const std::string RHS = NeedsIntegerPointerOperand
-                                ? integerPointerOperandStr(Inst.getOperand(1))
+                                ? argumentOperand(Inst, Inst.getOperand(1))
                                 : valueStr(Inst.getOperand(1));
     return "(" + binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType()) + ")";
   }

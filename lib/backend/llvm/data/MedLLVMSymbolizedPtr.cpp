@@ -283,6 +283,10 @@ MedLLVMEmitter::tryResolveCodePtrSegPtr(const MedVar &AddrVar,
     return Builder.CreateIntToPtr(Raw, llvm::PointerType::getUnqual(*Ctx),
                                   "cptr.direct");
   }
+  // The same holds for one a frame slot gives back.
+  if (llvm::Value *P =
+          trySymbolizedPointer(AddrVar, SegVA, Tbl, SegOut, Builder))
+    return P;
   // GEP by the original address minus the segment base, mirroring
   // tryResolveWritableData: getVar reproduces the original absolute slot VA
   // (the GOT base folds to 0), so `addr - segStart` is the in-segment byte

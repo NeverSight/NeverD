@@ -30,8 +30,10 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <utility>
 
@@ -491,27 +493,15 @@ static bool recoverPushedList(MedFunc &F, const BinaryImage &Image,
   return true;
 }
 
-// i386 passes every variadic argument on the stack, including in a regparm
-// kernel. The address just past the named words is the *value* of a
-// va_list. In a recompiled frame the corresponding local address is not a
-// substitute for it. Recover the two common forwarding shapes: a pushed
-// va_list and the pointer in a struct va_format { fmt, &args }.
-void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
-  const auto *Log = x86LinuxLogger(&Image, F.Entry);
-  if (Image.Arch != Arch::X86 || !Log || !Log->FixedCount ||
-      F.Params.size() != Log->FixedCount || F.NativeIntegerVaList ||
-      F.SourceParametersBound || F.SourceTypeHint || F.SkippedSSA ||
-      F.VariadicOverflowCount || !F.CompleteLiftCoverage || F.Blocks.empty() ||
-      F.Blocks.front().StartAddr != F.Entry ||
-      !F.Blocks.front().Preds.empty() || F.ExceptionMetadata ||
-      llvm::any_of(F.Params, [](const MedVar &P) {
-        return P.RegOff != kNoParamReg || P.Size != 4;
-      }))
-    return;
-  auto &Entry = F.Blocks.front();
-  auto &Ops = Entry.Ops;
+// A logger may send the same list to a stacked consumer in one arm and a
+// register consumer in the other. Keep the two lifetimes block-local.
+static bool recoverStoredList(MedFunc &F, MedBlock &Block,
+                              const BinaryImage &Image,
+                              EntryStackOffsetProof &Offsets, int64_t First,
+                              const MedVar &Format,
+                              const MedCallInfo *Expected = nullptr) {
+  auto &Ops = Block.Ops;
   MedDefSiteIndex Defs(F);
-  EntryStackOffsetProof Offsets(F, Arch::X86, BinaryFormat::ELF);
   auto Address = [&](MedVar V) {
     if (V.Size == 8) {
       const auto D = Defs.find(V);
@@ -521,11 +511,6 @@ void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     }
     return V;
   };
-  const int64_t First = 4 * (Log->FixedCount + 1);
-  const auto Format = F.Params[Log->formatIndex()];
-  if (F.IsVariadic && !Log->Scan &&
-      recoverPushedList(F, Image, Offsets, First, Format))
-    return;
   size_t Init = Ops.size(), Use = Ops.size();
   MedVar Home;
   std::optional<MedVar> Reload;
@@ -545,7 +530,7 @@ void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       if (Op.MemoryOrdering != NdMemoryOrdering::None ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
           Dest.Size != 4 || V.Size != 4 || !At || *At > -4 || *At % 4)
-        return;
+        return false;
       if (Init == Ops.size()) {
         Init = I;
         Home = Dest;
@@ -553,59 +538,190 @@ void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         continue;
       }
       if (*At == Slot || From == First)
-        return;
+        return false;
       if (V == Format) {
         if (Pair)
-          return;
+          return false;
         Pair = *At;
       } else if (Pair && !Linked && *At == *Pair + 4 && From == Slot) {
         Linked = true;
       } else {
-        return;
+        return false;
       }
     } else if (Init != Ops.size() && Op.Opcode == NdOp::LOAD) {
       if (Op.NumInputs != 1 || Op.Output.Size != 4 ||
           Op.MemoryOrdering != NdMemoryOrdering::None ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
-        return;
+        return false;
       // The fixed asmlinkage signature already materialized the load of
       // the pushed word. Retain it: after va_start it reads the real list.
       if (!Pair || Linked || Reload || Offsets.offset(Op.Inputs[0]) != Slot)
-        return;
+        return false;
       Reload = Op.Output;
     } else if (Init != Ops.size() && Op.Opcode == NdOp::CALL) {
-      const auto *C = F.findCall(Entry.Id, I);
-      if (!C || C->IsIndirect || C->SourceCallHint || Op.IsTailCall ||
-          Op.DoesNotReturn || !Pair || !Op.IntegerCallSignature ||
-          !Op.NumInputs || !Op.Inputs[0].isConst())
-        return;
+      const auto *C = F.findCall(Block.Id, I);
+      if (!C || (Expected && Expected != C) || C->IsIndirect ||
+          C->SourceCallHint || Op.IsTailCall || Op.DoesNotReturn || !Pair ||
+          !Op.IntegerCallSignature || !Op.NumInputs || !Op.Inputs[0].isConst())
+        return false;
       const auto *S = Image.findSymbolAt(Op.Inputs[0].ConstVal);
       if (!S)
-        return;
+        return false;
       if (Linked) {
         if (S->Name != "__dev_printk" || Reload || C->Args.size() != 3 ||
             Offsets.offset(C->Args.back()) != Pair)
-          return;
+          return false;
       } else if (S->Name != "vprintk" || !Reload || *Pair + 4 != Slot ||
                  C->Args.size() != 2 || C->Args.front() != Format ||
                  C->Args.back() != *Reload)
-        return;
+        return false;
       Use = I;
       break;
     } else if (Init != Ops.size() &&
                (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC))
-      return;
+      return false;
   }
   if (Use == Ops.size())
-    return;
+    return false;
   Ops[Init] = linuxVaLifetime(Intrinsic::X86LinuxVaStart, Ops[Init], Home);
   Ops.insert(Ops.begin() + Use + 1,
              linuxVaLifetime(Intrinsic::X86LinuxVaEnd, Ops[Use], Home));
   for (auto &C : F.CallInfos)
-    if (C.BlockId == Entry.Id && C.OpIdx >= 0 && size_t(C.OpIdx) > Use)
+    if (C.BlockId == Block.Id && C.OpIdx >= 0 && size_t(C.OpIdx) > Use)
       ++C.OpIdx;
-  F.IsVariadic = true;
-  F.NativeIntegerVaList = true;
+  return true;
+}
+
+// A register-only va_start has no stack home in the input. Do not borrow
+// a spill slot or point at the anonymous area of the reconstructed frame.
+// The value form of va_start returns the address of a private native list.
+static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
+                                EntryStackOffsetProof &Offsets, int64_t First,
+                                const MedVar &Format) {
+  MedDefSiteIndex Defs(F);
+  MedCallInfo *Use = nullptr;
+  const MedCallInfo *Stacked = nullptr;
+  for (auto &C : F.CallInfos) {
+    if (C.IsIndirect || C.SourceCallHint || !C.ArgumentsFromPrototype)
+      continue;
+    if (C.Args.size() == 2 && C.Args[0] == Format &&
+        Image.statedFunctionNameAt(C.TargetAddr) == "vprintk") {
+      if (Stacked || Image.functionHasBytePatch(C.TargetAddr))
+        return false;
+      Stacked = &C;
+      continue;
+    }
+    if (C.Args.size() != 3 || C.IntegerRegisterArgCount != 3 ||
+        C.Args[2].Size != 4 || C.Args[2].isConst())
+      continue;
+    const auto Name = Image.statedFunctionNameAt(C.TargetAddr);
+    if (Name != "seq_buf_vprintf" && Name != "seq_vprintf" &&
+        Name != "trace_seq_vprintf" && Name != "trace_check_vprintf")
+      continue;
+    if (C.Args[1] != Format) {
+      // trace_event_format(iter, fmt) can replace the format string.
+      // Only its actual result, not any later value in EAX, carries
+      // the named format to a trace consumer. Keep that result in EDX.
+      if ((Name != "trace_seq_vprintf" && Name != "trace_check_vprintf") ||
+          C.Args[1].isConst() || F.Params.size() < 2)
+        return false;
+      const auto *Convert = Defs.find(C.Args[1]).Op;
+      if (!Convert || Convert->Dead || Convert->Opcode != NdOp::CALL ||
+          !Convert->IntegerCallSignature || Convert->SourceCallHint ||
+          Convert->NumInputs != 3 || !Convert->Inputs[0].isConst() ||
+          Convert->Inputs[1] != F.Params.front() ||
+          Convert->Inputs[2] != Format ||
+          Image.statedFunctionNameAt(Convert->Inputs[0].ConstVal) !=
+              "trace_event_format" ||
+          Image.functionHasBytePatch(Convert->Inputs[0].ConstVal))
+        return false;
+    }
+    if (Use || Image.functionHasBytePatch(C.TargetAddr) ||
+        Offsets.offset(C.Args[2]) != First)
+      return false;
+    Use = &C;
+  }
+  if (!Use)
+    return false;
+  auto BlockFor = [&](const MedCallInfo &C) {
+    return llvm::find_if(F.Blocks,
+                         [&](const MedBlock &B) { return B.Id == C.BlockId; });
+  };
+  const auto B = BlockFor(*Use);
+  if (B == F.Blocks.end() || Use->OpIdx < 0 ||
+      size_t(Use->OpIdx) >= B->Ops.size())
+    return false;
+  auto &Ops = B->Ops;
+  const size_t At = Use->OpIdx;
+  auto &Call = Ops[At];
+  if (Call.Opcode != NdOp::CALL || Call.IsTailCall || Call.DoesNotReturn ||
+      !Call.IntegerCallSignature || Call.NumInputs != 4 ||
+      !Call.Inputs[0].isConst() || Call.Inputs[0].ConstVal != Use->TargetAddr ||
+      Call.Inputs[2] != Use->Args[1] || Call.Inputs[3] != Use->Args.back())
+    return false;
+  if (Stacked) {
+    const auto Other = BlockFor(*Stacked);
+    if (Other == F.Blocks.end() || Other == B ||
+        !recoverStoredList(F, *Other, Image, Offsets, First, Format, Stacked))
+      return false;
+  }
+
+  MedOp Start;
+  Start.Addr = Call.Addr;
+  Start.OriginSeq = Call.OriginSeq;
+  Start.Opcode = NdOp::INTRINSIC;
+  Start.addInput(
+      MedVar::makeConst(static_cast<unsigned>(Intrinsic::X86LinuxVaStart), 2));
+  Start.Output.TheArch = Arch::X86;
+  Start.Output.Id = med_calling_conv_detail::nextValueId(F);
+  Start.Output.Size = 4;
+  MedOp Read;
+  Read.Addr = Call.Addr;
+  Read.OriginSeq = Call.OriginSeq;
+  Read.Opcode = NdOp::LOAD;
+  Read.addInput(Start.Output);
+  Read.Output = Start.Output;
+  ++Read.Output.Id;
+  Call.Inputs[3] = Use->Args.back() = Read.Output;
+  auto End = linuxVaLifetime(Intrinsic::X86LinuxVaEnd, Call, Start.Output);
+  std::array Forward{std::move(Start), std::move(Read), std::move(Call)};
+  Call = std::move(End);
+  Ops.insert(Ops.begin() + At, std::make_move_iterator(Forward.begin()),
+             std::make_move_iterator(Forward.end()));
+  for (auto &C : F.CallInfos)
+    if (C.BlockId == B->Id && C.OpIdx >= 0 && size_t(C.OpIdx) >= At)
+      C.OpIdx += &C == Use ? 2 : 3;
+  return true;
+}
+
+// i386 passes every variadic argument on the stack, including in a regparm
+// kernel. The address just past the named words is the *value* of a
+// va_list. In a recompiled frame the corresponding local address is not a
+// substitute for it. A list may be forwarded in a register, on the
+// stack, or as a pointer in struct va_format { fmt, &args }.
+void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
+  const auto *Log = x86LinuxLogger(&Image, F.Entry);
+  if (Image.Arch != Arch::X86 || !Log || !Log->FixedCount ||
+      F.Params.size() != Log->FixedCount || F.NativeIntegerVaList ||
+      F.SourceParametersBound || F.SourceTypeHint || F.SkippedSSA ||
+      F.VariadicOverflowCount || !F.CompleteLiftCoverage || F.Blocks.empty() ||
+      F.Blocks.front().StartAddr != F.Entry ||
+      !F.Blocks.front().Preds.empty() || F.ExceptionMetadata ||
+      llvm::any_of(F.Params, [](const MedVar &P) {
+        return P.RegOff != kNoParamReg || P.Size != 4;
+      }))
+    return;
+  EntryStackOffsetProof Offsets(F, Arch::X86, BinaryFormat::ELF);
+  const int64_t First = 4 * (Log->FixedCount + 1);
+  const auto Format = F.Params[Log->formatIndex()];
+  if (F.IsVariadic && !Log->Scan &&
+      recoverPushedList(F, Image, Offsets, First, Format))
+    return;
+  if ((!Log->Scan && recoverRegisterList(F, Image, Offsets, First, Format)) ||
+      recoverStoredList(F, F.Blocks.front(), Image, Offsets, First, Format)) {
+    F.IsVariadic = true;
+    F.NativeIntegerVaList = true;
+  }
 }
 
 void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {

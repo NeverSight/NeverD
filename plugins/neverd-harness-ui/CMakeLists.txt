@@ -5,21 +5,71 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-harness")
-add_library(neverd-harness-ui MODULE HarnessUiPlugin.cpp ChatTranscript.cpp
+set(chat_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-harness-gui/app")
+add_library(neverd-harness-ui MODULE
+  HarnessUiPlugin.cpp
+  ChatFind.cpp
+  ChatPicker.cpp
+  ChatPrompts.cpp
+  ChatQueue.cpp
+  ChatTranscript.cpp
+  ChatUsage.cpp
+  MessageText.cpp
+  "${chat_dir}/MarkdownDocument.cpp" "${chat_dir}/SourceSyntax.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/platform/AppPaths.cpp")
 set_target_properties(neverd-harness-ui PROPERTIES AUTOMOC ON
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_features(neverd-harness-ui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-ui PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui" "${harness_dir}")
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui" "${harness_dir}" "${chat_dir}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-gui/app")
 target_link_libraries(neverd-harness-ui PRIVATE Qt6::Widgets Qt6::Svg)
-# Reuse the same Microsoft Codicon as the Harness chat command, including
-# in a plugin built without the workbench's main resource bundle.
+# Keep the workbench's Codicons available to a standalone plugin build.
+# Use the host's active appearance for the ink.
 set(harness_icons "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-gui/resources/icons")
 qt_add_resources(neverd-harness-ui harness_launcher
   PREFIX "/neverd-harness-ui/icons" BASE "${harness_icons}"
-  FILES "${harness_icons}/comment.svg")
+  FILES
+    "${harness_icons}/chevron_left-dark.svg"
+    "${harness_icons}/chevron_right-dark.svg"
+    "${harness_icons}/chevron_down-dark.svg"
+    "${harness_icons}/filter.svg"
+    "${harness_icons}/comment.svg"
+    "${harness_icons}/keyboard.svg"
+    "${harness_icons}/patch_nop.svg"
+    "${harness_icons}/forward.svg"
+    "${harness_icons}/search_text.svg"
+    "${harness_icons}/start_previous.svg"
+    "${harness_icons}/copy.svg"
+    "${harness_icons}/file_produce.svg"
+    "${harness_icons}/pin.svg"
+    "${harness_icons}/save.svg"
+    "${harness_icons}/rename.svg"
+    "${harness_icons}/options.svg"
+    "${harness_icons}/link.svg"
+    "${harness_icons}/view_list.svg"
+    "${harness_icons}/font.svg"
+    "${harness_icons}/check.svg"
+    "${harness_icons}/help.svg"
+    "${harness_icons}/undo.svg"
+    "${harness_icons}/view_details.svg"
+    "${harness_icons}/output_clear.svg"
+    "${harness_icons}/calculator.svg"
+    "${harness_icons}/zoom_reset.svg"
+    "${harness_icons}/list_remove.svg"
+    "${harness_icons}/up.svg"
+    "${harness_icons}/down.svg"
+    "${harness_icons}/start_new.svg"
+    "${harness_icons}/sync.svg"
+    "${harness_icons}/dock_back.svg"
+    "${harness_icons}/float.svg"
+    "${harness_icons}/text_view.svg"
+    "${harness_icons}/jump.svg"
+    "${harness_icons}/close_small.svg"
+    "${harness_icons}/package.svg"
+    "${harness_icons}/source_optimize.svg"
+    "${harness_icons}/source_control_flow.svg")
 # The conversation's own catalogs, loaded for the workbench's language.
 file(GLOB harness_ui_translations CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")

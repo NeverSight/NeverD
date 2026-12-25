@@ -8,6 +8,7 @@ add_neverd_component_library(NeverDIRMed
   X86/WindowsStartup.cpp
   X86/X64GuestEntry.cpp
   X86/X86LinuxVariadic.cpp
+  X86/X86LinuxNativeFrame.cpp
   X86/X86LinuxCall.cpp
   X86/X86PlainFloating.cpp
   X86/X86AddressIndex.cpp
@@ -22,6 +23,7 @@ add_neverd_component_library(NeverDIRMed
   MedDynamicStack.cpp
   MedPointerAccesses.cpp
   MedReturnArguments.cpp
+  MedSetjmpFrame.cpp
   X86/RegistrationFrame.cpp
   X86/RegistrationDisplayJoins.cpp
   X86/RegistrationCallback.cpp
@@ -127,6 +129,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedGoResults.cpp
   pass/MedImmutableTableScans.cpp
   pass/MedDCE.cpp
+  pass/MedProbingLoads.cpp
   pass/MedDominatedSelects.cpp
   pass/MedShiftedReturnPaths.cpp
   pass/MIPS/MedMIPSMergeValues.cpp

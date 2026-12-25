@@ -213,9 +213,14 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
     c_library::appendHeaderTypeNames(*Prototype, HeaderTags, &HeaderKeywords);
   // A header can supply only a tag. A temporary inferred later from a
   // field, such as _EXCEPTION_POINTERS::ContextRecord, needs that keyword
-  // even if its pointee was never requested as a record definition.
+  // even if its pointee was never requested as a record definition. One the
+  // unit's headers name by a typedef alone has no tag there, whatever the
+  // library's model of the prototype calls it: `struct glob_t *` declared
+  // another type than <glob.h>'s glob_t, and the unit's declaration of glob
+  // contradicted the header's.
   for (const auto &[Tag, Keyword] : HeaderKeywords)
-    if (Keyword != "enum")
+    if (Keyword != "enum" &&
+        !llvm::is_contained(RecordDefinitions.HeaderTypedefs, Tag))
       TagRecords.emplace(Tag, Keyword == "union");
   llvm::erase_if(Records, [&](const TypeRef &Type) {
     const TypeRef &Record =
@@ -261,7 +266,8 @@ bool HighCWriter::memberOfDefinedRecord(const HighExpr &Addr) const {
 
 void HighCWriter::writeSourceRecordDeclarations(
     const std::vector<HighFunc> &Funcs,
-    const std::set<std::string> &CallTargets) {
+    const std::set<std::string> &CallTargets,
+    llvm::ArrayRef<TypeRef> FramePointers) {
   std::set<std::string> Defined;
   for (const HighFunc &Function : Funcs)
     Defined.insert(Function.Name);
@@ -322,6 +328,8 @@ void HighCWriter::writeSourceRecordDeclarations(
         Visit(Field);
     }
   };
+  for (const TypeRef &Pointer : FramePointers)
+    Visit(Pointer);
   auto Signature = [&](const FunctionSym &Function) {
     Visit(Function.ReturnType);
     for (const auto &[Name, Type] : Function.Params)

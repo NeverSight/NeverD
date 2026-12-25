@@ -39,13 +39,56 @@ def conversation(cli, home, context):
             send(command="invoke", id=counter, method=method, arguments=arguments)
 
         send(command="initialize", protocol=1, mode="workbench", context=context)
-        until("ready")
-        yield invoke, until
+        ready = until("ready")
+        assert ready["modelControls"] is True
+        yield invoke, until, ready
         process.stdin.close()
         assert process.wait(timeout=10) == 0
 
 
+def local_chats(cli, root, context):
+    # New and history are local project operations. No model, attachment
+    # or shared settings are required. The original session has an empty ID.
+    home = root / "local"
+    home.mkdir()
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready.get("chatControls") and ready["session"] == ""
+        assert not (home / "workbench").exists()
+        invoke("listChats")
+        choices = until("chats")
+        assert choices["active"] == "" and len(choices["items"]) == 1
+        assert not (home / "workbench").exists()
+        invoke("newChat", "")
+        choices = until("chats")
+        second = choices["active"]
+        assert second and len(choices["items"]) == 2
+        assert all(set(row) == {"id", "title", "number", "pinned"} for row in choices["items"])
+        invoke("renameChat", second, "Sketch & notes")
+        assert until("chats")["items"][0]["title"] == "Sketch & notes"
+        invoke("pinChat", second, True)
+        assert until("chats")["items"][0]["pinned"]
+        invoke("switchChat", second, "not-a-chat")
+        assert not until("error")["running"]
+        invoke("switchChat", second, "")
+        assert until("chats")["active"] == ""
+        # Stale UI commands may not rename or edit a different chat.
+        invoke("renameChat", second, "No")
+        assert not until("error")["running"]
+        invoke("switchChat", "", second)
+        assert until("chats")["active"] == second
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["session"] == second and ready["number"] == 2
+        assert ready["title"] == "Sketch & notes"
+        invoke("listChats")
+        rows = until("chats")["items"]
+        assert rows[0]["title"] == "Sketch & notes" and rows[0]["pinned"]
+        invoke("pinChat", second, False)
+        assert not until("chats")["items"][0]["pinned"]
+    assert not (home / "config.json").exists()
+
+
 def run(cli, root, server, context, attachment):
+    local_chats(cli, root, context)
     server.requests, server.times = [], []
     # Both an unmapped address and a real function with no incoming references
     # can give a complete, successful, empty page. Only the latter is a target.
@@ -66,12 +109,42 @@ def run(cli, root, server, context, attachment):
                           url=f"http://127.0.0.1:{server.server_port}/responses"))
     workspace.close()
     home = root / "home"
-    with conversation(cli, home, context) as (invoke, until):
+    with conversation(cli, home, context) as (invoke, until, ready):
+        options = ready["options"]
+        assert set(options) == {"model", "effort", "levels"}
+        assert options["model"] == "mock" and options["levels"][0] == ""
+        assert not server.requests and not (home / "workbench").exists()
         invoke("prepare", attachment)
-        until("analysis_ready")
-        invoke("send", "Read the disassembly of ValidatePacket.", context)
+        assert until("analysis_ready")["options"] == options
+
+        # Saving a different model in the standalone dialog must reach the
+        # next request without re-attaching the worker or saving a local pick.
+        path = home / "config.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        # Do not advertise a profile that the normal workspace loader rejects.
+        path.write_text(json.dumps(dict(settings, version=-1)), encoding="utf-8")
+        invoke("modelOptions")
+        assert until("model_options")["options"] == {} and not server.requests
+        settings["model"].update(model="second", reasoningEffort="low",
+                                 capabilities={"effort": {"supported_levels": ["low", "high"]}})
+        path.write_text(json.dumps(settings), encoding="utf-8")
+        expected = dict(model="second", effort="low", levels=["", "low", "high"])
+        invoke("modelOptions")
+        assert until("model_options")["options"] == expected
+        invoke("refreshModel")
+        assert until("analysis_ready")["options"] == expected
+        invoke("send", "Unsupported setting", context, "xhigh")
+        assert not until("error")["running"] and not server.requests
+        # A rejected submission already has a terminal error. A trailing
+        # idle state would clear the error and finish the next turn early.
+        invoke("modelOptions")
+        assert until("model_options", "state")["type"] == "model_options"
+        invoke("send", "Read the disassembly of ValidatePacket.", context, "high")
         while until("state")["running"]:
             pass
+        assert server.requests[0]["model"] == "second"
+        assert server.requests[0]["reasoning"]["effort"] == "high"
+        assert json.loads(path.read_text(encoding="utf-8")) == settings
         for request in server.requests:
             names = {tool["name"] for tool in request.get("tools", [])}
             assert names.isdisjoint({"run_command", "fetch_url"}), names
@@ -111,9 +184,23 @@ def run(cli, root, server, context, attachment):
 
     # The saved preview can display the chat and execution summary without
     # starting a worker. It is not a live provider, even at the same epoch.
-    with conversation(cli, home, context) as (invoke, until):
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert "options" not in ready
         entries = until("messages")["entries"]
-        assert all(set(entry) <= {"role", "text", "status", "runId"} for entry in entries)
+        allowed = {"role", "text", "status", "runId", "editKey", "edited"}
+        assert all(set(entry) <= allowed for entry in entries)
+        question = next(row for row in entries if row["role"] == "user")
+        original_count = len(server.requests)
+        old_key = question["editKey"]
+        invoke("editMessage", "", old_key, "Edited in the workbench")
+        edited = until("messages")["entries"][0]
+        assert edited["edited"] and edited["text"] == "Edited in the workbench"
+        assert until("chats")["active"] == ""
+        key_after_edit = edited.pop("editKey")
+        assert old_key and key_after_edit and old_key != key_after_edit
+        invoke("editMessage", "", old_key, "Stale edit")
+        assert not until("error")["running"]
+        assert len(server.requests) == original_count
         run_id = evidence["runId"]
         assert any(entry.get("runId") == run_id for entry in entries)
         invoke("execution", run_id)
@@ -125,6 +212,49 @@ def run(cli, root, server, context, attachment):
         until("analysis_ready")
         invoke("evidence", key)
         assert until("navigate", "error")["type"] == "error"
+        invoke("newChat", "")
+        empty = until("messages")
+        assert empty["from"] == 0 and empty["entries"] == []
+        second = until("chats")["active"]
+        assert second
+        invoke("editMessage", second, key_after_edit, "Stale")
+        assert not until("error")["running"]
+        invoke("switchChat", second, "")
+        restored = until("messages")
+        new_key = restored["entries"][0].pop("editKey")
+        assert restored["from"] == 0 and restored["entries"][0] == edited
+        assert new_key and new_key != key_after_edit
+        assert until("chats")["active"] == ""
+        invoke("editMessage", "", key_after_edit, "Stale after switching back")
+        assert not until("error")["running"]
+        assert len(server.requests) == original_count
+
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["session"] == ""
+        restarted = until("messages")["entries"][0]
+        assert restarted.pop("editKey") != new_key
+        assert restarted == edited
+        invoke("editMessage", "", new_key, "Stale after restart")
+        assert not until("error")["running"]
+        # A per-chat choice reaches the next request without a transient
+        # effort argument. Neither the other chat nor config.json changes.
+        invoke("switchChat", "", second)
+        assert until("chats")["active"] == second
+        local = dict(model="chat-model", effort="low")
+        invoke("setSessionModel", second, local)
+        assert until("model_options")["sessionModel"]["overrides"] == local
+        invoke("prepare", attachment)
+        assert until("analysis_ready")["options"]["model"] == local["model"]
+        server.plan.append(dict(status="completed", output=[response_item("Done.")]))
+        invoke("send", "Summarize my notes.", context)
+        while until("state")["running"]:
+            pass
+        assert len(server.requests) == original_count + 1
+        assert server.requests[-1]["model"] == local["model"]
+        assert server.requests[-1]["reasoning"]["effort"] == local["effort"]
+        invoke("switchChat", second, "")
+        assert until("chats")["options"] == expected
+        assert json.loads((home / "config.json").read_text(encoding="utf-8")) == settings
 
 
 if __name__ == "__main__":

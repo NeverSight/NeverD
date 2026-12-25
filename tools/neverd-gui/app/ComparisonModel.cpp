@@ -12,6 +12,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
+#include "DiagnosticText.h"
 #include "Theme.h"
 
 #include <QHash>
@@ -791,8 +792,7 @@ void ComparisonModel::fetch(int Page) const {
             return;
           Self->Pending.remove(Page);
           if (Message["status"] != QJsonValue("ok")) {
-            emit Self->failed(
-                Message["error"].toObject()["message"].toString());
+            emit Self->failed(workerFailureText(Message));
             return;
           }
           const auto Result = Message["payload"].toObject();

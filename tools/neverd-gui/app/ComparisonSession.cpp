@@ -11,6 +11,7 @@
 #include "ComparisonSession.h"
 
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 
 #include <QJsonArray>
 #include <QTimer>
@@ -152,7 +153,7 @@ void ComparisonSession::command(const QString &Operation,
             emit changed();
             return;
           }
-          OperationMessage = Error["message"].toString();
+          OperationMessage = workerDiagnostic(Error["message"].toString());
           if (Restore && !Summary.isEmpty())
             OperationMessage = tr("Could not restore the comparison. Your "
                                   "previous comparison is still available. %1")

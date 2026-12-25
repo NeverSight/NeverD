@@ -1944,6 +1944,996 @@
     </message>
 </context>
 <context>
+    <name>OperandDiagnostic</name>
+    <message>
+        <source>This engine keeps no operand formats</source>
+        <translation>Этот движок не сохраняет форматы операндов.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before formatting an operand</source>
+        <translation>Перед форматированием операнда сохраните или перезагрузите подготовленные аннотации.</translation>
+    </message>
+    <message>
+        <source>Operand types are shown for x86, ARM, AArch64, SBF and EVM instructions only</source>
+        <translation>Типы операндов отображаются только для инструкций x86, ARM, AArch64, SBF и EVM.</translation>
+    </message>
+    <message>
+        <source>This engine shows no structure offsets of local types</source>
+        <translation>Этот движок не показывает смещения в структурах локальных типов.</translation>
+    </message>
+    <message>
+        <source>A structure offset has no sign or bits of its own to change</source>
+        <translation>У смещения в структуре нет собственного знака или битов, которые можно изменить.</translation>
+    </message>
+    <message>
+        <source>Only a structure offset goes to other instructions</source>
+        <translation>К другим инструкциям можно применить только смещение в структуре.</translation>
+    </message>
+    <message>
+        <source>Select an actual decoded immediate operand</source>
+        <translation>Выберите действительно декодированный непосредственный операнд.</translation>
+    </message>
+    <message>
+        <source>an operand index is 0 to 7</source>
+        <translation>Индекс операнда должен быть от 0 до 7.</translation>
+    </message>
+    <message>
+        <source>An enum operand requires a type and optional flags mode</source>
+        <translation>Для операнда-перечисления нужен тип. Режим флагов необязателен.</translation>
+    </message>
+    <message>
+        <source>only an enum operand has a flags mode</source>
+        <translation>Режим флагов доступен только для операндов-перечислений.</translation>
+    </message>
+    <message>
+        <source>only a structure offset names a type and a delta</source>
+        <translation>Только для смещения в структуре можно задать и тип, и дельту.</translation>
+    </message>
+    <message>
+        <source>a structure offset names its local type, an integer delta, and neither negates nor inverts</source>
+        <translation>Для смещения в структуре нужны локальный тип и целая дельта. Смена знака и инверсия битов недопустимы.</translation>
+    </message>
+    <message>
+        <source>This engine cannot fit local types to code</source>
+        <translation>Этот движок не может подобрать локальные типы для кода.</translation>
+    </message>
+    <message>
+        <source>accesses must be a list of at most 4096 accesses</source>
+        <translation>Поле accesses должно быть списком не более чем из 4096 обращений.</translation>
+    </message>
+    <message>
+        <source>A fit follows an instruction's pointer or a parameter, not both</source>
+        <translation>При подборе типа можно проследить указатель в инструкции либо параметр, но не оба сразу.</translation>
+    </message>
+    <message>
+        <source>the parameter does not arrive in an integer register, where NeverD follows a pointer's accesses</source>
+        <translation>Параметр не передаётся через целочисленный регистр, в котором NeverD отслеживает обращения по указателю.</translation>
+    </message>
+    <message>
+        <source>the function's analysis failed</source>
+        <translation>Не удалось проанализировать функцию.</translation>
+    </message>
+    <message>
+        <source>no structure or union named %1</source>
+        <translation>Нет структуры или объединения с именем %1</translation>
+    </message>
+    <message>
+        <source>No instruction starts at %1</source>
+        <translation>По адресу %1 не начинается ни одна инструкция.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number or displacement from a register to show as a structure offset</source>
+        <translation>В инструкции по адресу %1 нет числа или смещения относительно регистра, которое можно показать как смещение в структуре.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number to format</source>
+        <translation>В инструкции по адресу %1 нет числа для форматирования.</translation>
+    </message>
+    <message>
+        <source>%1 is not in the image</source>
+        <translation>Адрес %1 не входит в образ.</translation>
+    </message>
+    <message>
+        <source>%1 is not in executable code</source>
+        <translation>Адрес %1 не относится к исполняемому коду.</translation>
+    </message>
+    <message>
+        <source>no function starts at %1</source>
+        <translation>По адресу %1 не начинается ни одна функция.</translation>
+    </message>
+    <message>
+        <source>the instruction at %1 reaches no memory through a pointer</source>
+        <translation>Инструкция по адресу %1 не обращается к памяти через указатель.</translation>
+    </message>
+    <message>
+        <source>also lists at most %1 instructions</source>
+        <translation>Поле also вмещает не более %1 инструкций.</translation>
+    </message>
+    <message>
+        <source>An enumerator names at most 64 bits; this PUSH carries %1</source>
+        <translation>Значение перечисления занимает не более 64 бит, а в этой инструкции PUSH их %1.</translation>
+    </message>
+    <message>
+        <source>delta must be an integer</source>
+        <translation>delta должно быть целым числом.</translation>
+    </message>
+    <message>
+        <source>also lists instruction addresses</source>
+        <translation>В поле also нужно перечислить адреса инструкций.</translation>
+    </message>
+    <message>
+        <source>an operand format is a JSON object</source>
+        <translation>Формат операнда должен быть объектом JSON.</translation>
+    </message>
+    <message>
+        <source>an operand's base is number, hex, decimal, binary, char, offset, struct or enum</source>
+        <translation>Для поля base операнда допустимы number, hex, decimal, binary, char, offset, struct или enum.</translation>
+    </message>
+    <message>
+        <source>action is a base of OperandFormats.def, "negate" or "invert"</source>
+        <translation>Значением action должен быть базовый формат из OperandFormats.def, negate или invert.</translation>
+    </message>
+    <message>
+        <source>The value is outside the operand's logical width</source>
+        <translation>Значение выходит за пределы логической разрядности операнда.</translation>
+    </message>
+</context>
+<context>
+    <name>PatchDiagnostic</name>
+    <message>
+        <source>unsupported architecture for NOP patches</source>
+        <translation>Для этой архитектуры не поддерживаются патчи NOP.</translation>
+    </message>
+    <message>
+        <source>range does not fit whole architecture NOP instructions</source>
+        <translation>Длина диапазона не кратна длине инструкции NOP этой архитектуры.</translation>
+    </message>
+    <message>
+        <source>patch address has no image bytes</source>
+        <translation>Адресу патча не соответствуют байты образа.</translation>
+    </message>
+    <message>
+        <source>address does not decode in the image's instruction mode</source>
+        <translation>Данные по этому адресу не декодируются в режиме инструкций образа.</translation>
+    </message>
+    <message>
+        <source>structured edits inside a Thumb IT block require predication proof</source>
+        <translation>Для структурированных правок в блоке Thumb IT требуется доказательство предикации.</translation>
+    </message>
+    <message>
+        <source>instruction address is not aligned for its architecture</source>
+        <translation>Адрес инструкции не выровнен по требованиям архитектуры.</translation>
+    </message>
+    <message>
+        <source>instruction is not a call</source>
+        <translation>Это не инструкция вызова.</translation>
+    </message>
+    <message>
+        <source>unsupported conditional branch encoding</source>
+        <translation>Эта кодировка условного перехода не поддерживается.</translation>
+    </message>
+    <message>
+        <source>invalid NOP fill size</source>
+        <translation>Недопустимый размер заполнения NOP.</translation>
+    </message>
+    <message>
+        <source>unconditional target is out of range</source>
+        <translation>Цель безусловного перехода вне допустимого диапазона.</translation>
+    </message>
+    <message>
+        <source>return value does not fit this call's instruction length</source>
+        <translation>Длины инструкции вызова недостаточно для возвращаемого значения.</translation>
+    </message>
+    <message>
+        <source>instruction has no supported unique immediate field</source>
+        <translation>У инструкции нет однозначно определяемого поддерживаемого поля непосредственного операнда.</translation>
+    </message>
+    <message>
+        <source>constant does not fit the encoded immediate field</source>
+        <translation>Константа не помещается в поле непосредственного операнда.</translation>
+    </message>
+    <message>
+        <source>edited immediate does not decode</source>
+        <translation>Не удалось декодировать изменённый непосредственный операнд.</translation>
+    </message>
+    <message>
+        <source>requested value is changed by the immediate encoding's sign extension</source>
+        <translation>Знаковое расширение непосредственного операнда меняет запрошенное значение.</translation>
+    </message>
+    <message>
+        <source>unsupported patch action</source>
+        <translation>Эта операция с патчем не поддерживается.</translation>
+    </message>
+    <message>
+        <source>encoding overlaps following instructions; enable allow_overlap after reviewing the range</source>
+        <translation>Кодировка перекрывает следующие инструкции. Проверьте диапазон, прежде чем включать allow_overlap.</translation>
+    </message>
+    <message>
+        <source>shorter instruction requires fill_nops to preserve the original boundary</source>
+        <translation>Для более короткой инструкции требуется fill_nops, чтобы сохранить исходную границу.</translation>
+    </message>
+    <message>
+        <source>patch range is not a bounded sequence of decoded instructions</source>
+        <translation>Диапазон патча не соответствует последовательности декодированных инструкций с чёткими границами.</translation>
+    </message>
+    <message>
+        <source>patch range contains nested Thumb IT blocks</source>
+        <translation>В диапазоне патча есть вложенные блоки Thumb IT.</translation>
+    </message>
+    <message>
+        <source>invalid Thumb IT predicate mask</source>
+        <translation>Недопустимая маска предиката Thumb IT.</translation>
+    </message>
+    <message>
+        <source>patch would change Thumb predication outside its range; include the complete IT block</source>
+        <translation>Патч изменит условия выполнения инструкций Thumb за пределами диапазона. Включите весь блок IT.</translation>
+    </message>
+    <message>
+        <source>patch would leave a partial instruction at the end of the range</source>
+        <translation>В конце диапазона останется неполная инструкция.</translation>
+    </message>
+    <message>
+        <source>This patch replaces additional instructions.</source>
+        <translation>Этот патч заменяет и другие инструкции.</translation>
+    </message>
+    <message>
+        <source>patch byte count is outside the apply limit</source>
+        <translation>Число байтов патча выходит за допустимые пределы для одной операции.</translation>
+    </message>
+    <message>
+        <source>patch bytes do not decode completely</source>
+        <translation>Не удалось полностью декодировать байты патча.</translation>
+    </message>
+    <message>
+        <source>Patched bytes do not form a complete instruction sequence.</source>
+        <translation>Изменённые байты не образуют полную последовательность инструкций.</translation>
+    </message>
+    <message>
+        <source>assembling Thumb IT requires proof of the following predicated instructions</source>
+        <translation>Для ассемблирования Thumb IT требуется проверка следующих условных инструкций.</translation>
+    </message>
+    <message>
+        <source>Instruction preview is truncated; review the complete byte range.</source>
+        <translation>Предпросмотр инструкций сокращён. Проверьте весь диапазон байтов.</translation>
+    </message>
+    <message>
+        <source>assemble accepts one instruction, without labels or directives</source>
+        <translation>Можно ассемблировать только одну инструкцию без меток и директив.</translation>
+    </message>
+    <message>
+        <source>listing-only offset/short annotations are not assembly operands</source>
+        <translation>Пометки offset и short в листинге не являются операндами ассемблера.</translation>
+    </message>
+    <message>
+        <source>ARM assembly requires an explicit ARM or Thumb mode</source>
+        <translation>Для ассемблирования ARM явно укажите режим ARM или Thumb.</translation>
+    </message>
+    <message>
+        <source>unsupported architecture for assembly</source>
+        <translation>Ассемблирование для этой архитектуры не поддерживается.</translation>
+    </message>
+    <message>
+        <source>too many assembler symbols</source>
+        <translation>Слишком много символов ассемблера.</translation>
+    </message>
+    <message>
+        <source>invalid assembler symbol name</source>
+        <translation>Недопустимое имя символа ассемблера.</translation>
+    </message>
+    <message>
+        <source>branch targets must be explicit unsigned absolute addresses</source>
+        <translation>Цели переходов нужно явно задавать абсолютными адресами без знака.</translation>
+    </message>
+    <message>
+        <source>assembly failed</source>
+        <translation>Ошибка ассемблирования.</translation>
+    </message>
+    <message>
+        <source>unresolved assembly relocation</source>
+        <translation>Не удалось разрешить релокацию при ассемблировании.</translation>
+    </message>
+    <message>
+        <source>unresolved or ambiguous assembly symbol</source>
+        <translation>Символ ассемблера не разрешён или неоднозначен.</translation>
+    </message>
+    <message>
+        <source>unsupported branch relocation</source>
+        <translation>Такая релокация перехода не поддерживается.</translation>
+    </message>
+    <message>
+        <source>branch target is outside the encoding range</source>
+        <translation>Цель перехода вне диапазона кодирования.</translation>
+    </message>
+    <message>
+        <source>unsupported AArch64 assembly relocation</source>
+        <translation>Такая релокация при ассемблировании AArch64 не поддерживается.</translation>
+    </message>
+    <message>
+        <source>AArch64 branch target is unaligned or out of range</source>
+        <translation>Цель перехода AArch64 не выровнена или вне диапазона.</translation>
+    </message>
+    <message>
+        <source>ARM branch target is unaligned, out of range or changes instruction mode</source>
+        <translation>Цель перехода ARM не выровнена, вне диапазона или меняет режим инструкций.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is not halfword aligned</source>
+        <translation>Цель перехода Thumb не выровнена по границе полуслова.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is out of range</source>
+        <translation>Цель перехода Thumb вне диапазона.</translation>
+    </message>
+    <message>
+        <source>Thumb-2 branch target is out of range</source>
+        <translation>Цель перехода Thumb-2 вне диапазона.</translation>
+    </message>
+    <message>
+        <source>Thumb interworking branch requires a target mode proof</source>
+        <translation>Для межрежимного перехода Thumb требуется подтверждение целевого режима.</translation>
+    </message>
+    <message>
+        <source>unsupported Thumb branch relocation</source>
+        <translation>Такая релокация перехода Thumb не поддерживается.</translation>
+    </message>
+    <message>
+        <source>unsupported ARM branch relocation</source>
+        <translation>Такая релокация перехода ARM не поддерживается.</translation>
+    </message>
+    <message>
+        <source>this architecture's branch relocation is not supported</source>
+        <translation>Релокации переходов для этой архитектуры не поддерживаются.</translation>
+    </message>
+    <message>
+        <source>assembler did not retain the requested branch target</source>
+        <translation>Ассемблер не сохранил заданную цель перехода.</translation>
+    </message>
+    <message>
+        <source>assembly must decode as exactly one instruction</source>
+        <translation>Результат ассемблирования должен декодироваться ровно в одну инструкцию.</translation>
+    </message>
+    <message>
+        <source>decoded branch target differs from the requested address</source>
+        <translation>Декодированная цель перехода отличается от заданного адреса.</translation>
+    </message>
+    <message>
+        <source>unsupported Mach-O patch export byte order</source>
+        <translation>Такой порядок байтов не поддерживается при экспорте патчей Mach-O.</translation>
+    </message>
+    <message>
+        <source>duplicate Mach-O code signatures</source>
+        <translation>Повторяющиеся подписи кода Mach-O.</translation>
+    </message>
+    <message>
+        <source>input is signed; explicitly enable allow_unsigned to export</source>
+        <translation>Входной файл подписан. Для экспорта неподписанной копии необходимо явно включить allow_unsigned.</translation>
+    </message>
+    <message>
+        <source>patch originals do not match the export input</source>
+        <translation>Исходные байты патча не совпадают с входными данными экспорта.</translation>
+    </message>
+    <message>
+        <source>patch overlaps export-owned checksum or signature metadata</source>
+        <translation>Патч перекрывает метаданные контрольной суммы или подписи, обрабатываемые при экспорте.</translation>
+    </message>
+    <message>
+        <source>invalid Mach-O signature command extent</source>
+        <translation>Недопустимые границы команды подписи Mach-O.</translation>
+    </message>
+    <message>
+        <source>cannot compute PE checksum</source>
+        <translation>Не удалось вычислить контрольную сумму PE.</translation>
+    </message>
+    <message>
+        <source>hex bytes need pairs of digits within the byte limit</source>
+        <translation>Для каждого байта нужны две шестнадцатеричные цифры. Нельзя превышать лимит байтов.</translation>
+    </message>
+    <message>
+        <source>invalid hexadecimal byte</source>
+        <translation>Недопустимый шестнадцатеричный байт.</translation>
+    </message>
+    <message>
+        <source>patch row must be an object</source>
+        <translation>Запись патча должна быть объектом.</translation>
+    </message>
+    <message>
+        <source>invalid patch row fields</source>
+        <translation>Недопустимые поля записи патча.</translation>
+    </message>
+    <message>
+        <source>patch row key differs from file offset</source>
+        <translation>Ключ записи патча не совпадает со смещением в файле.</translation>
+    </message>
+    <message>
+        <source>patch row size does not match its bytes</source>
+        <translation>Размер записи патча не совпадает с числом байтов.</translation>
+    </message>
+    <message>
+        <source>patches.json must be a bounded array</source>
+        <translation>В patches.json должен быть массив, не превышающий ограничение размера.</translation>
+    </message>
+    <message>
+        <source>patches.json exceeds its size limit</source>
+        <translation>Файл patches.json превышает допустимый размер.</translation>
+    </message>
+    <message>
+        <source>a dyld shared cache image spans several files; its bytes cannot be patched in place</source>
+        <translation>Образ общего кеша dyld занимает несколько файлов. Изменить его байты на месте нельзя.</translation>
+    </message>
+    <message>
+        <source>cannot read the input file %1</source>
+        <translation>Не удаётся прочитать входной файл: %1</translation>
+    </message>
+    <message>
+        <source>input exceeds the interactive patch snapshot limit</source>
+        <translation>Входные данные превышают лимит размера снимка для интерактивного патча.</translation>
+    </message>
+    <message>
+        <source>input changed while taking its patch snapshot</source>
+        <translation>Во время создания снимка патча входные данные изменились.</translation>
+    </message>
+    <message>
+        <source>input changed since it was loaded</source>
+        <translation>Входные данные изменились после загрузки.</translation>
+    </message>
+    <message>
+        <source>an image of a Mach-O file set is not patched: its collection keeps its segments and fixups</source>
+        <translation>К образу из набора файлов Mach-O нельзя применить патч отдельно: его сегменты и корректировки хранятся в наборе.</translation>
+    </message>
+    <message>
+        <source>the static library lost the member its loader read</source>
+        <translation>В статической библиотеке больше нет элемента, прочитанного при загрузке.</translation>
+    </message>
+    <message>
+        <source>input no longer has the loaded binary format</source>
+        <translation>Двоичный формат входного файла изменился после загрузки.</translation>
+    </message>
+    <message>
+        <source>the universal input holds no slice its loader reads</source>
+        <translation>В универсальном двоичном файле нет доступного загрузчику среза.</translation>
+    </message>
+    <message>
+        <source>the universal input lost the slice its loader read</source>
+        <translation>В универсальном двоичном файле больше нет считанного загрузчиком среза.</translation>
+    </message>
+    <message>
+        <source>the input file holds %1 bytes; it has no bytes %2..+%3</source>
+        <translation>Входной файл содержит %1 байт и не охватывает диапазон %2..+%3.</translation>
+    </message>
+    <message>
+        <source>a code pointer relocation</source>
+        <translation>релокация указателя на код</translation>
+    </message>
+    <message>
+        <source>a data pointer relocation</source>
+        <translation>релокация указателя на данные</translation>
+    </message>
+    <message>
+        <source>a relative code relocation</source>
+        <translation>относительная релокация кода</translation>
+    </message>
+    <message>
+        <source>a relative data relocation</source>
+        <translation>относительная релокация данных</translation>
+    </message>
+    <message>
+        <source>an authenticated pointer fixup</source>
+        <translation>корректировка аутентифицированного указателя</translation>
+    </message>
+    <message>
+        <source>the import slot of %1</source>
+        <translation>слот импорта %1</translation>
+    </message>
+    <message>
+        <source>the bind slot of %1</source>
+        <translation>слот привязки %1</translation>
+    </message>
+    <message>
+        <source>a base relocation</source>
+        <translation>релокация базового адреса</translation>
+    </message>
+    <message>
+        <source>a relocation</source>
+        <translation>релокация</translation>
+    </message>
+    <message>
+        <source>a relocation against %1</source>
+        <translation>релокация по символу %1</translation>
+    </message>
+    <message>
+        <source>a patch changes at least one byte</source>
+        <translation>Патч должен изменять хотя бы один байт.</translation>
+    </message>
+    <message>
+        <source>a patch changes at most %1 bytes at once</source>
+        <translation>За один раз патч может изменить не более %1 байт.</translation>
+    </message>
+    <message>
+        <source>the patch passes the end of the address space</source>
+        <translation>Патч выходит за пределы адресного пространства.</translation>
+    </message>
+    <message>
+        <source>%1 is in no segment of the image</source>
+        <translation>Адрес %1 не входит ни в один сегмент образа.</translation>
+    </message>
+    <message>
+        <source>%1..+%2 has no file bytes: %3 holds %4 bytes of the file from %5, and memory the loader zero-fills has no input byte to patch</source>
+        <translation>Для %1..+%2 нет байтов файла: %3 содержит %4 байт файла начиная с %5. В памяти, заполненной загрузчиком нулями, нет входных байтов для изменения.</translation>
+    </message>
+    <message>
+        <source>its segment</source>
+        <translation>этот сегмент</translation>
+    </message>
+    <message>
+        <source>%1 at %2 reaches into the patch; the loader writes that field when it loads the image, over any patch</source>
+        <translation>По адресу %2 с патчем пересекается %1. При загрузке образа загрузчик запишет это поле поверх патча.</translation>
+    </message>
+    <message>
+        <source>the patch's file offset overflows</source>
+        <translation>Переполнение смещения патча в файле.</translation>
+    </message>
+    <message>
+        <source>patch overlaps binary load headers</source>
+        <translation>Патч перекрывает заголовки загрузки двоичного файла.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF load headers</source>
+        <translation>Патч перекрывает заголовки загрузки ELF.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF interpreter or dynamic loader metadata</source>
+        <translation>Патч перекрывает метаданные интерпретатора ELF или динамического загрузчика.</translation>
+    </message>
+    <message>
+        <source>patch bytes have ambiguous segment mappings</source>
+        <translation>Неоднозначное сопоставление байтов патча с сегментами.</translation>
+    </message>
+    <message>
+        <source>the image's byte at %1 (%2) is not the input file's (%3 at file offset %4): the loader rewrote it, as relocations do, so no input byte remains to restore</source>
+        <translation>Байт образа по адресу %1 (%2) не совпадает с байтом входного файла (%3 по смещению %4). Загрузчик изменил его, как при релокации, и восстанавливать нечего.</translation>
+    </message>
+    <message>
+        <source>patch request exceeds the per-apply byte limit</source>
+        <translation>Запрос патча превышает лимит байтов за одну операцию.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 patched bytes</source>
+        <translation>В одном проекте можно изменить не более %1 байт.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 separate patches</source>
+        <translation>В проекте допускается не более %1 отдельных патчей.</translation>
+    </message>
+    <message>
+        <source>nothing is patched at %1</source>
+        <translation>По адресу %1 нет патча.</translation>
+    </message>
+    <message>
+        <source>the range passes the end of the address space</source>
+        <translation>Диапазон выходит за пределы адресного пространства.</translation>
+    </message>
+    <message>
+        <source>nothing is patched in %1..+%2</source>
+        <translation>В диапазоне %1..+%2 нет патчей.</translation>
+    </message>
+    <message>
+        <source>reverting this range exceeds the patch row limit</source>
+        <translation>Откат этого диапазона приведёт к превышению лимита записей патчей.</translation>
+    </message>
+    <message>
+        <source>%1 (row at %2)</source>
+        <translation>%1 (запись по адресу %2)</translation>
+    </message>
+    <message>
+        <source>a patch row needs original and current bytes of equal, non-zero length</source>
+        <translation>Исходные и текущие байты записи патча должны иметь одинаковую ненулевую длину.</translation>
+    </message>
+    <message>
+        <source>the row's address maps to file offset %1, not %2: the patches describe another build or slice of the input</source>
+        <translation>Адрес записи соответствует смещению %1, а не %2. Патчи относятся к другой сборке или срезу файла.</translation>
+    </message>
+    <message>
+        <source>the input file's bytes are not the row's original bytes: the input changed since the patch was made</source>
+        <translation>Байты входного файла отличаются от исходных байтов записи. Файл изменился после создания патча.</translation>
+    </message>
+    <message>
+        <source>patch rows overlap</source>
+        <translation>Диапазоны записей патчей перекрываются.</translation>
+    </message>
+    <message>
+        <source>normalized patches exceed the patch row limit</source>
+        <translation>После нормализации превышен лимит записей патчей.</translation>
+    </message>
+    <message>
+        <source>patch text exceeds its size limit</source>
+        <translation>Текст патча превышает допустимый размер.</translation>
+    </message>
+    <message>
+        <source>assembly symbols must be a bounded object of signed integers</source>
+        <translation>Символы ассемблера должны быть объектом ограниченного размера со знаковыми целыми значениями.</translation>
+    </message>
+    <message>
+        <source>assembly symbol value must be a signed integer</source>
+        <translation>Значение символа ассемблера должно быть целым числом со знаком.</translation>
+    </message>
+    <message>
+        <source>byte patches require a loaded file-backed session</source>
+        <translation>Для побайтовых патчей нужен загруженный сеанс на основе файла.</translation>
+    </message>
+    <message>
+        <source>truncated byte patch options</source>
+        <translation>Параметры побайтового патча обрезаны.</translation>
+    </message>
+    <message>
+        <source>invalid patch kind, dialect or flags</source>
+        <translation>Недопустимый тип патча, диалект или флаги.</translation>
+    </message>
+    <message>
+        <source>patch preview is stale; preview the current bytes again</source>
+        <translation>Предпросмотр патча устарел. Заново просмотрите текущие байты.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot requires a loaded session</source>
+        <translation>Для снимка побайтового патча нужен загруженный сеанс.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot failed: %1</source>
+        <translation>Не удалось создать снимок побайтового патча: %1</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot requires a loaded session</source>
+        <translation>Для снимка диапазона побайтового патча нужен загруженный сеанс.</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot failed: %1</source>
+        <translation>Не удалось создать снимок диапазона побайтового патча: %1</translation>
+    </message>
+    <message>
+        <source>address has no mapped bytes</source>
+        <translation>Этому адресу не сопоставлены байты.</translation>
+    </message>
+    <message>
+        <source>project writer unavailable: %1</source>
+        <translation>Средство записи проекта недоступно: %1</translation>
+    </message>
+    <message>
+        <source>patches.json changed outside this session; reload it before saving</source>
+        <translation>Файл patches.json изменён вне сеанса. Перезагрузите его перед сохранением.</translation>
+    </message>
+    <message>
+        <source>cannot read patches.json within its size limit</source>
+        <translation>Не удалось прочитать patches.json в пределах допустимого размера.</translation>
+    </message>
+    <message>
+        <source>invalid patch export options</source>
+        <translation>Недопустимые параметры экспорта патча.</translation>
+    </message>
+    <message>
+        <source>invalid assembly options</source>
+        <translation>Недопустимые параметры ассемблирования.</translation>
+    </message>
+    <message>
+        <source>assembly mode does not match image evidence</source>
+        <translation>Режим ассемблирования не соответствует данным образа.</translation>
+    </message>
+    <message>
+        <source>assembled instruction does not decode in the image mode</source>
+        <translation>Собранная инструкция не декодируется в режиме образа.</translation>
+    </message>
+    <message>
+        <source>byte patch proof requires the exact C or LLVM-to-C representation</source>
+        <translation>Для проверки побайтового патча нужно точное представление C или LLVM в виде C.</translation>
+    </message>
+    <message>
+        <source>source emission has no exact mapping</source>
+        <translation>Для созданного исходного кода нет точного сопоставления.</translation>
+    </message>
+    <message>
+        <source>source line is outside the emitted function</source>
+        <translation>Строка исходного кода находится вне созданной функции.</translation>
+    </message>
+    <message>
+        <source>invalid source literal index</source>
+        <translation>Недопустимый индекс литерала в исходном коде.</translation>
+    </message>
+    <message>
+        <source>source line has multiple literals; an operand edit is ambiguous</source>
+        <translation>В строке несколько литералов. Нельзя однозначно определить изменяемый операнд.</translation>
+    </message>
+    <message>
+        <source>source literal has no exact integer value</source>
+        <translation>Литерал исходного кода не имеет точного целого значения.</translation>
+    </message>
+    <message>
+        <source>source proof has no canonical LowIR</source>
+        <translation>Нет канонического LowIR для проверки исходного кода.</translation>
+    </message>
+    <message>
+        <source>source occurrence is not a canonical instruction</source>
+        <translation>Этому месту в исходном коде не соответствует каноническая инструкция.</translation>
+    </message>
+    <message>
+        <source>source literal is not a direct scalar assignment or return</source>
+        <translation>Литерал не присваивается скаляру и не возвращается напрямую.</translation>
+    </message>
+    <message>
+        <source>source target needs exactly one proven instruction; mapping is missing or ambiguous</source>
+        <translation>Для фрагмента кода нужна ровно одна подтверждённая инструкция. Сопоставление отсутствует или неоднозначно.</translation>
+    </message>
+    <message>
+        <source>source target does not decode in the image mode</source>
+        <translation>Целевой фрагмент не декодируется в режиме образа.</translation>
+    </message>
+    <message>
+        <source>source constant proof currently requires a direct MOV immediate</source>
+        <translation>Сейчас для проверки константы исходного кода нужен прямой непосредственный операнд MOV.</translation>
+    </message>
+    <message>
+        <source>source literal is not the unique matching immediate operand</source>
+        <translation>Не удалось однозначно сопоставить литерал исходного кода с непосредственным операндом.</translation>
+    </message>
+    <message>
+        <source>source statement lacks complete instruction-effect provenance for this edit</source>
+        <translation>В исходном операторе не полностью прослежено происхождение эффектов инструкций, необходимое для этой правки.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before rewriting a function</source>
+        <translation>Перед перезаписью функции экспортируйте и откройте двоичный файл с изменёнными байтами.</translation>
+    </message>
+    <message>
+        <source>binary patching is not supported for virtual-machine inputs</source>
+        <translation>Двоичные патчи не поддерживаются для входных данных виртуальных машин.</translation>
+    </message>
+    <message>
+        <source>IR text is null</source>
+        <translation>Нулевой указатель на текст IR.</translation>
+    </message>
+    <message>
+        <source>inplace rewrite not supported for this format</source>
+        <translation>Этот формат не поддерживает перезапись на месте.</translation>
+    </message>
+    <message>
+        <source>section patch not supported for this format</source>
+        <translation>Этот формат не поддерживает патчи секций.</translation>
+    </message>
+    <message>
+        <source>patch failed</source>
+        <translation>Ошибка применения патча.</translation>
+    </message>
+    <message>
+        <source>no LLVM module produced</source>
+        <translation>Модуль LLVM не создан.</translation>
+    </message>
+    <message>
+        <source>unsupported binary format for patching</source>
+        <translation>Патчи для этого двоичного формата не поддерживаются.</translation>
+    </message>
+    <message>
+        <source>unsupported format for inplace rewrite</source>
+        <translation>Этот формат не поддерживает перезапись на месте.</translation>
+    </message>
+    <message>
+        <source>Engine does not support source replacement</source>
+        <translation>Этот движок не поддерживает замену исходного кода.</translation>
+    </message>
+    <message>
+        <source>Export and open the byte-patched binary before rewriting a function</source>
+        <translation>Перед перезаписью функции экспортируйте и откройте двоичный файл с изменёнными байтами.</translation>
+    </message>
+    <message>
+        <source>Unknown compiler</source>
+        <translation>Неизвестный компилятор.</translation>
+    </message>
+    <message>
+        <source>Invalid source bindings</source>
+        <translation>Недопустимые привязки исходного кода.</translation>
+    </message>
+    <message>
+        <source>Unknown source binding kind</source>
+        <translation>Неизвестный тип привязки исходного кода.</translation>
+    </message>
+    <message>
+        <source>Engine has no source patch proof</source>
+        <translation>Этот движок не может проверить патч исходного кода.</translation>
+    </message>
+    <message>
+        <source>This engine does not support byte patches</source>
+        <translation>Этот движок не поддерживает побайтовые патчи.</translation>
+    </message>
+    <message>
+        <source>Source text changed; reopen the patch menu</source>
+        <translation>Исходный код изменён. Снова откройте меню патчей.</translation>
+    </message>
+    <message>
+        <source>Requested edit is not proven by the source target</source>
+        <translation>Целевой фрагмент исходного кода не подтверждает запрошенное изменение.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before patching</source>
+        <translation>Перед применением патча сохраните или перезагрузите подготовленные аннотации.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols must be an object</source>
+        <translation>Символы ассемблера должны быть заданы объектом.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols exceed the text budget</source>
+        <translation>Текст символов ассемблера превышает ограничение длины.</translation>
+    </message>
+    <message>
+        <source>Unknown assembler dialect</source>
+        <translation>Неизвестный диалект ассемблера.</translation>
+    </message>
+    <message>
+        <source>Engine has no source preview</source>
+        <translation>В этом движке нет предпросмотра исходного кода.</translation>
+    </message>
+    <message>
+        <source>Invalid patch selection</source>
+        <translation>Недопустимый выбор диапазона патча.</translation>
+    </message>
+    <message>
+        <source>Patch history exceeds the worker transport budget; use the SDK for larger overlays</source>
+        <translation>История патчей превышает лимит передачи рабочего процесса. Для больших наложений используйте SDK.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before source replacement</source>
+        <translation>Перед заменой исходного кода экспортируйте и откройте двоичный файл с изменёнными байтами.</translation>
+    </message>
+    <message>
+        <source>source input must contain between 1 byte and %1 MiB</source>
+        <translation>Размер исходного кода должен быть от 1 байта до %1 МиБ.</translation>
+    </message>
+    <message>
+        <source>source patch options require the complete v1 structure</source>
+        <translation>Для параметров патча исходного кода нужна полная структура v1.</translation>
+    </message>
+    <message>
+        <source>unknown source patch option value</source>
+        <translation>Неизвестное значение параметра патча исходного кода.</translation>
+    </message>
+    <message>
+        <source>source replacement currently requires section installation</source>
+        <translation>Для замены исходного кода сейчас требуется размещение в секции.</translation>
+    </message>
+    <message>
+        <source>invalid or excessive source patch options</source>
+        <translation>Параметры патча исходного кода недопустимы или их слишком много.</translation>
+    </message>
+    <message>
+        <source>compiler argument is null</source>
+        <translation>Аргумент компилятора равен null.</translation>
+    </message>
+    <message>
+        <source>invalid original reference binding</source>
+        <translation>Недопустимая привязка исходной ссылки.</translation>
+    </message>
+    <message>
+        <source>invalid new dependency request</source>
+        <translation>Недопустимый запрос новой зависимости.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode does not admit additional loader dependencies</source>
+        <translation>В размещённом DynCode нельзя добавлять зависимости загрузчика.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires source and a verified producer sidecar</source>
+        <translation>Для размещённого DynCode нужны исходный код и проверенный сопутствующий файл генератора.</translation>
+    </message>
+    <message>
+        <source>text source/LLVM IR contains an embedded NUL byte</source>
+        <translation>Исходный текст или LLVM IR содержит встроенный байт NUL.</translation>
+    </message>
+    <message>
+        <source>input kind and artifact profile disagree</source>
+        <translation>Тип входных данных не соответствует профилю артефакта.</translation>
+    </message>
+    <message>
+        <source>a dependency conflicts with an original binding</source>
+        <translation>Зависимость конфликтует с исходной привязкой.</translation>
+    </message>
+    <message>
+        <source>session LLVM IR transforms do not apply to native objects</source>
+        <translation>Преобразования LLVM IR сеанса не применяются к машинным объектным файлам.</translation>
+    </message>
+    <message>
+        <source>cannot emit native object for layout planning</source>
+        <translation>Не удалось создать машинный объектный файл для планирования размещения.</translation>
+    </message>
+    <message>
+        <source>source patch failed: %1</source>
+        <translation>Ошибка применения патча исходного кода: %1</translation>
+    </message>
+    <message>
+        <source>source patch failed with an unknown exception</source>
+        <translation>Не удалось применить патч исходного кода из-за неизвестного исключения.</translation>
+    </message>
+    <message>
+        <source>source compiler: %1</source>
+        <translation>Компилятор исходного кода: %1</translation>
+    </message>
+    <message>
+        <source>cannot reset diagnostic file: %1</source>
+        <translation>Не удалось сбросить файл диагностики: %1</translation>
+    </message>
+    <message>
+        <source>cannot finish resetting diagnostic file</source>
+        <translation>Не удалось завершить сброс файла диагностики.</translation>
+    </message>
+    <message>
+        <source>process failed (%1): %2</source>
+        <translation>Ошибка процесса (%1): %2</translation>
+    </message>
+    <message>
+        <source>response files are not supported in compiler arguments</source>
+        <translation>Файлы ответов в аргументах компилятора не поддерживаются.</translation>
+    </message>
+    <message>
+        <source>missing value after %1</source>
+        <translation>Отсутствует значение после %1.</translation>
+    </message>
+    <message>
+        <source>machine entry padding requires the native object profile</source>
+        <translation>Для заполнения точки входа машинного кода нужен профиль машинного объектного файла.</translation>
+    </message>
+    <message>
+        <source>invalid machine entry padding</source>
+        <translation>Недопустимое заполнение точки входа машинного кода.</translation>
+    </message>
+    <message>
+        <source>unsupported source option: %1</source>
+        <translation>Неподдерживаемый параметр исходного кода: %1</translation>
+    </message>
+    <message>
+        <source>NeverC accepts C source only; select Clang or GCC for C++ source</source>
+        <translation>NeverC принимает только исходный код C. Для C++ выберите Clang или GCC.</translation>
+    </message>
+    <message>
+        <source>GCC requires the native object artifact profile</source>
+        <translation>Для GCC нужен профиль машинного объектного файла.</translation>
+    </message>
+    <message>
+        <source>NeverC code generation requires x64 or ARM64</source>
+        <translation>NeverC генерирует код только для x64 или ARM64.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires NeverC, a native object, one explicit entry and no original bindings</source>
+        <translation>Для размещённого DynCode нужны NeverC, машинный объектный файл и одна явно заданная точка входа без исходных привязок.</translation>
+    </message>
+    <message>
+        <source>selected executable not found: %1</source>
+        <translation>Выбранный исполняемый файл не найден: %1</translation>
+    </message>
+    <message>
+        <source>cannot create temporary directory: %1</source>
+        <translation>Не удалось создать временный каталог: %1</translation>
+    </message>
+    <message>
+        <source>executable identity does not match selected compiler</source>
+        <translation>Исполняемый файл не соответствует выбранному компилятору.</translation>
+    </message>
+    <message>
+        <source>cannot write source: %1</source>
+        <translation>Не удалось записать исходный код: %1</translation>
+    </message>
+    <message>
+        <source>cannot finish writing source</source>
+        <translation>Не удалось завершить запись исходного кода.</translation>
+    </message>
+    <message>
+        <source>selected GCC must match the loaded ELF architecture and ABI; use a matching cross driver</source>
+        <translation>Выбранный GCC должен соответствовать архитектуре и ABI загруженного ELF. Используйте подходящий драйвер кросс-компиляции.</translation>
+    </message>
+    <message>
+        <source>compiler did not produce the requested artifact</source>
+        <translation>Компилятор не создал запрошенный артефакт.</translation>
+    </message>
+    <message>
+        <source>NeverC did not produce hosted DynCode payload/audit</source>
+        <translation>NeverC не создал данные или отчёт аудита для размещённого DynCode.</translation>
+    </message>
+</context>
+<context>
     <name>ProjectDatabase</name>
     <message>
         <source>Cannot copy %1 to %2</source>
@@ -2038,6 +3028,2021 @@
     <message>
         <source>Unsupported encoding</source>
         <translation>Неподдерживаемое кодирование</translation>
+    </message>
+</context>
+<context>
+    <name>QueryDiagnostic</name>
+    <message>
+        <source>A binary path and identity are required</source>
+        <translation>Укажите путь к двоичному файлу и его идентификатор.</translation>
+    </message>
+    <message>
+        <source>A binary tool session is already open</source>
+        <translation>Сеанс инструмента для работы с двоичными файлами уже открыт.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the 2 MiB page budget</source>
+        <translation>Строка кода превышает лимит страницы в 2 MiB.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the page byte budget</source>
+        <translation>Строка кода превышает лимит байтов страницы.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed while it was read</source>
+        <translation>Входные данные сравнения изменились при чтении.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed; reload the comparison</source>
+        <translation>Входные данные изменились. Загрузите сравнение заново.</translation>
+    </message>
+    <message>
+        <source>A comparison input or output path is required</source>
+        <translation>Укажите путь к входному или выходному файлу сравнения.</translation>
+    </message>
+    <message>
+        <source>A function edit states one attribute or more</source>
+        <translation>Для правки функции укажите хотя бы один атрибут.</translation>
+    </message>
+    <message>
+        <source>A kept view reads a name since changed</source>
+        <translation>Имя в сохранённом представлении изменилось.</translation>
+    </message>
+    <message>
+        <source>A lineage file path is required</source>
+        <translation>Укажите путь к файлу графа версий.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; load it again</source>
+        <translation>Загруженный отладочный файл изменился. Загрузите его заново.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; restore analysis again</source>
+        <translation>Загруженный файл отладки изменился. Восстановите анализ ещё раз.</translation>
+    </message>
+    <message>
+        <source>A local name must be an identifier</source>
+        <translation>Локальное имя должно быть идентификатором.</translation>
+    </message>
+    <message>
+        <source>A manifest must contain 1 to 32 contributions</source>
+        <translation>Манифест должен содержать от 1 до 32 записей.</translation>
+    </message>
+    <message>
+        <source>A name is not empty and has no spaces or control characters</source>
+        <translation>Имя не должно быть пустым или содержать пробелы либо управляющие символы.</translation>
+    </message>
+    <message>
+        <source>A nonempty request_id string is required</source>
+        <translation>Значение request_id должно быть непустой строкой.</translation>
+    </message>
+    <message>
+        <source>A pending user-edit transaction requires a writable worker to recover</source>
+        <translation>Чтобы восстановить незавершённую транзакцию правки, нужен рабочий процесс с правом записи.</translation>
+    </message>
+    <message>
+        <source>A query requires an owner on its thread.</source>
+        <translation>Для запроса требуется владелец в том же потоке.</translation>
+    </message>
+    <message>
+        <source>A read that follows is a decompile naming its page, or the lines a listing shows</source>
+        <translation>Последующий запрос на чтение может запрашивать только указанную страницу декомпиляции или видимые строки листинга.</translation>
+    </message>
+    <message>
+        <source>A read that follows names its page with if_none_match</source>
+        <translation>При последующем чтении укажите страницу в if_none_match.</translation>
+    </message>
+    <message>
+        <source>A region has an invalid end</source>
+        <translation>Недопустимая граница конца области.</translation>
+    </message>
+    <message>
+        <source>A response envelope must be an object</source>
+        <translation>Контейнер ответа должен быть объектом.</translation>
+    </message>
+    <message>
+        <source>A search pattern and limit are required</source>
+        <translation>Требуется указать шаблон поиска и предел.</translation>
+    </message>
+    <message>
+        <source>A segment has an invalid size</source>
+        <translation>Недопустимый размер сегмента.</translation>
+    </message>
+    <message>
+        <source>A signature path and file/auto mode are required</source>
+        <translation>Укажите путь к сигнатурам и режим (file или auto).</translation>
+    </message>
+    <message>
+        <source>A source type needs its input image identity</source>
+        <translation>Для типа в исходном коде нужен идентификатор его входного образа.</translation>
+    </message>
+    <message>
+        <source>A user state file exceeds 16 MiB</source>
+        <translation>Размер файла состояния пользователя превышает 16 MiB.</translation>
+    </message>
+    <message>
+        <source>A valid artifact path and profile are required</source>
+        <translation>Укажите допустимый путь к артефакту и профиль.</translation>
+    </message>
+    <message>
+        <source>A value is 1, 2, 4 or 8 bytes</source>
+        <translation>Значение должно занимать 1, 2, 4 или 8 байт.</translation>
+    </message>
+    <message>
+        <source>ARM function modes require a native image loader</source>
+        <translation>Для режимов функций ARM нужен загрузчик нативных образов.</translation>
+    </message>
+    <message>
+        <source>Address is outside the mapped image</source>
+        <translation>Адрес находится за пределами отображённого образа.</translation>
+    </message>
+    <message>
+        <source>Address is outside the unsigned 64-bit range or contains invalid digits</source>
+        <translation>Адрес выходит за пределы 64-битного беззнакового числа или содержит недопустимые цифры.</translation>
+    </message>
+    <message>
+        <source>Address must be a 0x-prefixed 64-bit hexadecimal string</source>
+        <translation>Адрес должен быть 64-битной шестнадцатеричной строкой с префиксом 0x.</translation>
+    </message>
+    <message>
+        <source>Address selection requires a positive limit and no cursor</source>
+        <translation>Для выбора по адресу нужно положительное значение limit без курсора.</translation>
+    </message>
+    <message>
+        <source>Alignment must be a power of two</source>
+        <translation>Выравнивание должно быть степенью двойки.</translation>
+    </message>
+    <message>
+        <source>An interrupted edit must be recovered before another save</source>
+        <translation>Перед повторным сохранением восстановите прерванную правку.</translation>
+    </message>
+    <message>
+        <source>An operation string is required</source>
+        <translation>Укажите operation в виде строки.</translation>
+    </message>
+    <message>
+        <source>Analysis bytes must be hexadecimal pairs</source>
+        <translation>Байты анализа должны быть заданы парами шестнадцатеричных цифр.</translation>
+    </message>
+    <message>
+        <source>Analysis changed; restore a fresh replica</source>
+        <translation>Анализ изменился. Восстановите новую копию.</translation>
+    </message>
+    <message>
+        <source>Analysis restore needs a fresh worker and a snapshot</source>
+        <translation>Для восстановления анализа нужны новый рабочий процесс и снимок.</translation>
+    </message>
+    <message>
+        <source>Analysis section file changed or could not be read</source>
+        <translation>Файл разделов анализа изменён или недоступен для чтения.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar changed while reading</source>
+        <translation>Сопутствующий файл разделов анализа изменился при чтении.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar exceeds its byte limit</source>
+        <translation>Сопутствующий файл разделов анализа превышает предел в байтах.</translation>
+    </message>
+    <message>
+        <source>Analysis worker is not available.</source>
+        <translation>Рабочий процесс анализа недоступен.</translation>
+    </message>
+    <message>
+        <source>Annotation history value is invalid</source>
+        <translation>Недопустимое значение в истории аннотаций.</translation>
+    </message>
+    <message>
+        <source>Annotation text is missing</source>
+        <translation>Отсутствует текст аннотации.</translation>
+    </message>
+    <message>
+        <source>Append requires an existing graph and no reopen path</source>
+        <translation>Для добавления нужен существующий граф без пути для повторного открытия.</translation>
+    </message>
+    <message>
+        <source>Array extent exceeds 64 MiB</source>
+        <translation>Размер массива превышает 64 MiB.</translation>
+    </message>
+    <message>
+        <source>At most 32 call-site declarations are supported per function</source>
+        <translation>На одну функцию допускается не более 32 объявлений для мест вызова.</translation>
+    </message>
+    <message>
+        <source>Block is absent from comparison graph</source>
+        <translation>Этого блока нет в графе сравнения.</translation>
+    </message>
+    <message>
+        <source>Built-in contributions cannot be removed</source>
+        <translation>Нельзя удалить встроенные записи.</translation>
+    </message>
+    <message>
+        <source>Byte range overflows the address space</source>
+        <translation>Диапазон байтов выходит за пределы адресного пространства.</translation>
+    </message>
+    <message>
+        <source>Call-site declarations require Pseudocode or LLVM C</source>
+        <translation>Для объявлений в местах вызова требуется псевдокод или LLVM C.</translation>
+    </message>
+    <message>
+        <source>Cannot allocate version graph handle</source>
+        <translation>Не удалось выделить дескриптор графа версий.</translation>
+    </message>
+    <message>
+        <source>Cannot atomically replace sidecar</source>
+        <translation>Не удалось атомарно заменить сопутствующий файл.</translation>
+    </message>
+    <message>
+        <source>Cannot clean up recovered journal</source>
+        <translation>Не удалось очистить восстановленный журнал.</translation>
+    </message>
+    <message>
+        <source>Cannot create NeverD session</source>
+        <translation>Не удалось создать сеанс NeverD.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison handle</source>
+        <translation>Не удалось создать дескриптор сравнения.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison session</source>
+        <translation>Не удалось создать сеанс сравнения.</translation>
+    </message>
+    <message>
+        <source>Cannot create sidecar temporary file</source>
+        <translation>Не удалось создать временный сопутствующий файл.</translation>
+    </message>
+    <message>
+        <source>Cannot give the function's declaration back; restore a fresh replica</source>
+        <translation>Не удалось вернуть объявление функции. Восстановите новую копию.</translation>
+    </message>
+    <message>
+        <source>Cannot open user state file</source>
+        <translation>Не удалось открыть файл состояния пользователя.</translation>
+    </message>
+    <message>
+        <source>Cannot publish discovery state</source>
+        <translation>Не удалось опубликовать состояние обнаружения.</translation>
+    </message>
+    <message>
+        <source>Cannot read analysis section sidecar</source>
+        <translation>Не удалось прочитать сопутствующий файл разделов анализа.</translation>
+    </message>
+    <message>
+        <source>Cannot read bounded comparison file</source>
+        <translation>Не удалось прочитать файл сравнения в заданных пределах.</translation>
+    </message>
+    <message>
+        <source>Cannot read code edit sidecar</source>
+        <translation>Не удалось прочитать сопутствующий файл правок кода.</translation>
+    </message>
+    <message>
+        <source>Cannot read comparison file</source>
+        <translation>Не удалось прочитать файл сравнения.</translation>
+    </message>
+    <message>
+        <source>Cannot read project cache identity</source>
+        <translation>Не удалось прочитать идентификатор кеша проекта.</translation>
+    </message>
+    <message>
+        <source>Cannot read the local types sidecar</source>
+        <translation>Не удалось прочитать сопутствующий файл локальных типов.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's formats again</source>
+        <translation>Не удалось повторно прочитать форматы проекта.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's functions again</source>
+        <translation>Не удалось повторно прочитать функции проекта.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's items again</source>
+        <translation>Не удалось повторно прочитать элементы проекта.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's names again</source>
+        <translation>Не удалось повторно прочитать имена проекта.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's types again</source>
+        <translation>Не удалось повторно прочитать типы проекта.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested original-file range</source>
+        <translation>Не удалось прочитать запрошенный диапазон исходного файла.</translation>
+    </message>
+    <message>
+        <source>Cannot read the type libraries file</source>
+        <translation>Не удалось прочитать файл библиотек типов.</translation>
+    </message>
+    <message>
+        <source>Cannot read user state file</source>
+        <translation>Не удалось прочитать файл состояния пользователя.</translation>
+    </message>
+    <message>
+        <source>Cannot restore the owner's analysis image additions</source>
+        <translation>Не удалось восстановить дополнения владельца к образу анализа.</translation>
+    </message>
+    <message>
+        <source>Choose a file or inline bytes, not both</source>
+        <translation>Выберите либо файл, либо встроенные байты.</translation>
+    </message>
+    <message>
+        <source>Code belongs to its function; delete the function to define data in its bytes</source>
+        <translation>Код принадлежит функции. Чтобы определить данные в её байтах, сначала удалите функцию.</translation>
+    </message>
+    <message>
+        <source>Code definition exceeds 256 instructions</source>
+        <translation>В определении кода больше 256 инструкций.</translation>
+    </message>
+    <message>
+        <source>Code edit sidecar exceeds 16 MiB</source>
+        <translation>Сопутствующий файл правок кода превышает 16 MiB.</translation>
+    </message>
+    <message>
+        <source>Code edits need a source representation</source>
+        <translation>Для редактирования кода нужно представление исходного текста.</translation>
+    </message>
+    <message>
+        <source>Code-edit entries exceed their budget</source>
+        <translation>Записи изменений кода превышают установленный предел.</translation>
+    </message>
+    <message>
+        <source>Comparison file changed while reading</source>
+        <translation>Файл сравнения изменился во время чтения.</translation>
+    </message>
+    <message>
+        <source>Comparison mapping changed; refresh before retrying</source>
+        <translation>Сопоставление изменилось. Обновите данные и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Comparison payload must be an object</source>
+        <translation>Данные запроса на сравнение — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Comparison side must be primary or secondary</source>
+        <translation>Укажите основную или дополнительную сторону сравнения.</translation>
+    </message>
+    <message>
+        <source>Comparison stopped before loading an input</source>
+        <translation>Сравнение остановлено до загрузки входного файла.</translation>
+    </message>
+    <message>
+        <source>Computed string analysis was reset; scan again</source>
+        <translation>Анализ вычисленных строк сброшен. Повторите сканирование.</translation>
+    </message>
+    <message>
+        <source>Computed strings require x64 or AArch64</source>
+        <translation>Для вычисленных строк требуется x64 или AArch64.</translation>
+    </message>
+    <message>
+        <source>Contribution ID is not registered</source>
+        <translation>ID записи не зарегистрирован.</translation>
+    </message>
+    <message>
+        <source>Contribution IDs must be unique and prefixed by their namespace</source>
+        <translation>Идентификаторы записей должны быть уникальными и начинаться с имени своего пространства имён.</translation>
+    </message>
+    <message>
+        <source>Contribution execution accepts only id and address</source>
+        <translation>При выполнении запроса допустимы только id и address.</translation>
+    </message>
+    <message>
+        <source>Contribution kind must be command, panel or table</source>
+        <translation>Допустимые типы записей: command, panel и table.</translation>
+    </message>
+    <message>
+        <source>Contribution namespace is not registered</source>
+        <translation>Пространство имён записи не зарегистрировано.</translation>
+    </message>
+    <message>
+        <source>Contribution registry is limited to 16 namespaces / 128 items</source>
+        <translation>Реестр ограничен 16 пространствами имён и 128 записями.</translation>
+    </message>
+    <message>
+        <source>Contribution title is required</source>
+        <translation>Отсутствует заголовок записи.</translation>
+    </message>
+    <message>
+        <source>Contributions may only use whitelisted read-only query templates</source>
+        <translation>В записях можно использовать только шаблоны запросов на чтение из списка разрешённых.</translation>
+    </message>
+    <message>
+        <source>Could not read attached image metadata</source>
+        <translation>Не удалось прочитать метаданные прикреплённого образа.</translation>
+    </message>
+    <message>
+        <source>Could not read the input's metadata</source>
+        <translation>Не удалось прочитать метаданные входного файла.</translation>
+    </message>
+    <message>
+        <source>Could not reload the annotations, renames, function edits, data items or operand formats sidecar</source>
+        <translation>Не удалось повторно загрузить сопутствующий файл аннотаций, переименований, правок функций, элементов данных или форматов операндов.</translation>
+    </message>
+    <message>
+        <source>DWARF selection is {"mode":"none"} or a file</source>
+        <translation>Для DWARF выберите {"mode":"none"} или файл.</translation>
+    </message>
+    <message>
+        <source>Data item size is invalid</source>
+        <translation>Недопустимый размер элемента данных.</translation>
+    </message>
+    <message>
+        <source>Data symbol page did not advance</source>
+        <translation>Переход на следующую страницу символов данных не выполнен.</translation>
+    </message>
+    <message>
+        <source>Directory not found or unreadable</source>
+        <translation>Каталог не найден или недоступен для чтения.</translation>
+    </message>
+    <message>
+        <source>Downloaded PDBs require strict verification</source>
+        <translation>Загруженные файлы PDB требуют строгой проверки.</translation>
+    </message>
+    <message>
+        <source>Duplicate function in code edit table</source>
+        <translation>Функция продублирована в таблице правок кода.</translation>
+    </message>
+    <message>
+        <source>Duplicate graph node identifier</source>
+        <translation>Идентификатор узла графа повторяется.</translation>
+    </message>
+    <message>
+        <source>Each actual variadic argument needs a bounded type</source>
+        <translation>Для каждого фактического вариативного аргумента нужен тип с ограниченным размером.</translation>
+    </message>
+    <message>
+        <source>Each contribution requires a read-only query</source>
+        <translation>Каждой записи нужен запрос только для чтения.</translation>
+    </message>
+    <message>
+        <source>Embedded NUL in analysis section sidecar</source>
+        <translation>В сопутствующем файле разделов анализа есть встроенный символ NUL.</translation>
+    </message>
+    <message>
+        <source>Empty patch row</source>
+        <translation>Строка исправления пуста.</translation>
+    </message>
+    <message>
+        <source>Encoded JSON exceeds the output budget</source>
+        <translation>Объём закодированных данных JSON превышает лимит вывода.</translation>
+    </message>
+    <message>
+        <source>Engine did not provide a valid source SHA-256</source>
+        <translation>Движок не предоставил допустимое значение SHA-256 источника.</translation>
+    </message>
+    <message>
+        <source>Engine graph is missing node or edge arrays</source>
+        <translation>В графе движка отсутствует массив узлов или рёбер.</translation>
+    </message>
+    <message>
+        <source>Engine kept no declaration</source>
+        <translation>Движок не сохранил ни одного объявления.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the 32 MiB adapter budget</source>
+        <translation>Результат движка превышает лимит адаптера в 32 MiB.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the adapter budget</source>
+        <translation>Результат работы движка превышает лимит адаптера.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed JSON</source>
+        <translation>Движок вернул некорректный JSON.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed function edits</source>
+        <translation>Движок вернул правки функций в неверном формате.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed text cells</source>
+        <translation>Движок вернул текстовые ячейки неверного формата.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed type declarations</source>
+        <translation>Движок вернул некорректные объявления типов.</translation>
+    </message>
+    <message>
+        <source>Frame size must be between 1 byte and 8 MiB</source>
+        <translation>Размер кадра должен быть от 1 байта до 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Function attribute is invalid</source>
+        <translation>Недопустимый атрибут функции.</translation>
+    </message>
+    <message>
+        <source>Function color is invalid</source>
+        <translation>Недопустимый цвет функции.</translation>
+    </message>
+    <message>
+        <source>Function declaration is empty</source>
+        <translation>Объявление функции пусто.</translation>
+    </message>
+    <message>
+        <source>Function edit is empty</source>
+        <translation>Правка функции пуста.</translation>
+    </message>
+    <message>
+        <source>Function edit state is invalid</source>
+        <translation>Недопустимое состояние правки функции.</translation>
+    </message>
+    <message>
+        <source>Function navigation requires address order</source>
+        <translation>Для перехода между функциями отсортируйте их по адресу.</translation>
+    </message>
+    <message>
+        <source>Give stdin or stdin_hex, not both</source>
+        <translation>Укажите либо stdin, либо stdin_hex, но не оба сразу.</translation>
+    </message>
+    <message>
+        <source>Graph exceeds the preview budget of 500 nodes / 2000 edges; no partial graph was published</source>
+        <translation>Граф превышает лимит предпросмотра в 500 узлов или 2000 рёбер. Частичный граф не опубликован.</translation>
+    </message>
+    <message>
+        <source>Graph identifiers must be strings or integers</source>
+        <translation>Идентификаторы графа должны быть строками или целыми числами.</translation>
+    </message>
+    <message>
+        <source>Graph layout changed; request cfg_summary again</source>
+        <translation>Расположение элементов графа изменилось. Запросите cfg_summary ещё раз.</translation>
+    </message>
+    <message>
+        <source>Graph pagination requires its original layout.</source>
+        <translation>Для разбивки графа на страницы нужна исходная компоновка.</translation>
+    </message>
+    <message>
+        <source>Graph viewport no longer matches its summary.</source>
+        <translation>Область просмотра графа больше не соответствует сводке.</translation>
+    </message>
+    <message>
+        <source>History changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>После прерывания транзакции изменилась история. Автовосстановление отклонено.</translation>
+    </message>
+    <message>
+        <source>History command count is invalid</source>
+        <translation>Недопустимое число команд в истории.</translation>
+    </message>
+    <message>
+        <source>History command is incomplete</source>
+        <translation>Команда истории неполна.</translation>
+    </message>
+    <message>
+        <source>History command rows are invalid</source>
+        <translation>Недопустимые строки команды истории.</translation>
+    </message>
+    <message>
+        <source>History document is incomplete</source>
+        <translation>Документ истории неполон.</translation>
+    </message>
+    <message>
+        <source>History operation was saved but cannot be reloaded</source>
+        <translation>Операция с историей сохранена, но загрузить её повторно нельзя.</translation>
+    </message>
+    <message>
+        <source>History persistence requires the writer lock</source>
+        <translation>Для сохранения истории требуется блокировка записи.</translation>
+    </message>
+    <message>
+        <source>History reset requires the writer lock</source>
+        <translation>Для сброса истории требуется блокировка записи.</translation>
+    </message>
+    <message>
+        <source>History row address does not match its command</source>
+        <translation>Адрес строки истории не соответствует команде.</translation>
+    </message>
+    <message>
+        <source>History row value is invalid</source>
+        <translation>Недопустимое значение строки истории.</translation>
+    </message>
+    <message>
+        <source>History was reset but user state could not be reloaded</source>
+        <translation>История сброшена, но повторно загрузить состояние пользователя не удалось.</translation>
+    </message>
+    <message>
+        <source>Input changed while loading; retry after the writer finishes</source>
+        <translation>Входные данные изменились при загрузке. Повторите попытку после завершения записи.</translation>
+    </message>
+    <message>
+        <source>Input changed while the Session was open; reopen it before editing</source>
+        <translation>Входные данные изменились во время сеанса. Перед правкой откройте их заново.</translation>
+    </message>
+    <message>
+        <source>Input closed during a protocol frame</source>
+        <translation>Ввод закрыт во время чтения кадра протокола.</translation>
+    </message>
+    <message>
+        <source>Input is not an accessible regular file</source>
+        <translation>Входные данные не являются доступным обычным файлом.</translation>
+    </message>
+    <message>
+        <source>Interpreter recovery returned no report</source>
+        <translation>При восстановлении интерпретатора отчёт не получен.</translation>
+    </message>
+    <message>
+        <source>Invalid MAP inspection result</source>
+        <translation>Недопустимый результат проверки MAP.</translation>
+    </message>
+    <message>
+        <source>Invalid PDB inspection result</source>
+        <translation>Недопустимый результат проверки PDB.</translation>
+    </message>
+    <message>
+        <source>Invalid Python component ID</source>
+        <translation>Недопустимый ID компонента Python.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument type</source>
+        <translation>Недопустимый тип фактического аргумента переменной части вызова.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument types</source>
+        <translation>Недопустимые типы фактических аргументов переменной части вызова.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic types</source>
+        <translation>Недопустимые типы фактических вариативных аргументов.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis section byte count</source>
+        <translation>Недопустимое число байтов в секции анализа.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded IR view page</source>
+        <translation>Недопустимая страница ограниченного представления IR.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded code-edit state</source>
+        <translation>Недопустимое состояние редактирования кода с ограничениями.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site declaration</source>
+        <translation>Недопустимое объявление в месте вызова.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site identity</source>
+        <translation>Недопустимый идентификатор места вызова.</translation>
+    </message>
+    <message>
+        <source>Invalid code edit table</source>
+        <translation>Недопустимая таблица правок кода.</translation>
+    </message>
+    <message>
+        <source>Invalid code-comment anchor</source>
+        <translation>Недопустимая привязка комментария к коду.</translation>
+    </message>
+    <message>
+        <source>Invalid comparison block evidence</source>
+        <translation>Недопустимое обоснование сравнения блоков.</translation>
+    </message>
+    <message>
+        <source>Invalid fast view answer</source>
+        <translation>Недопустимый ответ быстрого представления.</translation>
+    </message>
+    <message>
+        <source>Invalid function catalog cache</source>
+        <translation>Недопустимый кэш каталога функций.</translation>
+    </message>
+    <message>
+        <source>Invalid global object type</source>
+        <translation>Недопустимый тип глобального объекта.</translation>
+    </message>
+    <message>
+        <source>Invalid graph identifier</source>
+        <translation>Недопустимый идентификатор графа.</translation>
+    </message>
+    <message>
+        <source>Invalid instruction size</source>
+        <translation>Недопустимый размер инструкции.</translation>
+    </message>
+    <message>
+        <source>Invalid local artifact path</source>
+        <translation>Недопустимый путь к локальному артефакту.</translation>
+    </message>
+    <message>
+        <source>Invalid local model path</source>
+        <translation>Недопустимый путь к локальной модели.</translation>
+    </message>
+    <message>
+        <source>Invalid metadata cache document</source>
+        <translation>Недопустимый документ кэша метаданных.</translation>
+    </message>
+    <message>
+        <source>Invalid new GGUF output path</source>
+        <translation>Недопустимый путь для вывода нового файла GGUF.</translation>
+    </message>
+    <message>
+        <source>Invalid number format</source>
+        <translation>Недопустимый числовой формат.</translation>
+    </message>
+    <message>
+        <source>Invalid number formats</source>
+        <translation>Недопустимые числовые форматы.</translation>
+    </message>
+    <message>
+        <source>Invalid number-format anchor</source>
+        <translation>Недопустимая привязка числового формата.</translation>
+    </message>
+    <message>
+        <source>Invalid or over-budget call-site declaration table</source>
+        <translation>Таблица объявлений в местах вызова недопустима или превышает ограничение.</translation>
+    </message>
+    <message>
+        <source>Invalid patch bytes</source>
+        <translation>Недопустимые байты исправления.</translation>
+    </message>
+    <message>
+        <source>Invalid query operation or revision policy.</source>
+        <translation>Недопустимая операция запроса или политика выбора ревизии.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction cursor</source>
+        <translation>Недопустимый курсор восстановленных инструкций.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction page</source>
+        <translation>Недопустимая страница восстановленных инструкций.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type identity</source>
+        <translation>Недопустимый идентификатор типа переменной исходного кода.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type table</source>
+        <translation>Недопустимая таблица типов переменных исходного кода.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type width</source>
+        <translation>Недопустимая разрядность типа переменной исходного кода.</translation>
+    </message>
+    <message>
+        <source>Invalid source_options for this representation</source>
+        <translation>Недопустимые параметры source_options для этого представления.</translation>
+    </message>
+    <message>
+        <source>Invalid stack frame table</source>
+        <translation>Недопустимая таблица кадров стека.</translation>
+    </message>
+    <message>
+        <source>Invalid table column</source>
+        <translation>Недопустимый столбец таблицы.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association identity</source>
+        <translation>Недопустимый идентификатор связи переменных.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association kind</source>
+        <translation>Недопустимый вид связи переменных.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association table</source>
+        <translation>Недопустимая таблица связей переменных.</translation>
+    </message>
+    <message>
+        <source>Invalid xref direction</source>
+        <translation>Недопустимое направление перекрёстной ссылки.</translation>
+    </message>
+    <message>
+        <source>JVM options must be an object</source>
+        <translation>Параметры JVM — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Lineage file must contain a reports array</source>
+        <translation>Файл графа версий должен содержать массив reports.</translation>
+    </message>
+    <message>
+        <source>Lineage inputs exceed the aggregate file allowance</source>
+        <translation>Общий размер входных файлов графа версий превышает ограничение.</translation>
+    </message>
+    <message>
+        <source>Lineage operation cancelled</source>
+        <translation>Операция с графом версий отменена.</translation>
+    </message>
+    <message>
+        <source>Lineage payload must be an object</source>
+        <translation>Данные запроса к графу версий — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Lineage query must be an object</source>
+        <translation>Запрос к графу версий — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Loaded PDB changed; load it again</source>
+        <translation>Загруженный файл PDB изменился. Загрузите его заново.</translation>
+    </message>
+    <message>
+        <source>Loaded signatures changed; reload them</source>
+        <translation>Загруженные сигнатуры изменились. Загрузите их заново.</translation>
+    </message>
+    <message>
+        <source>Local names must be distinct identifiers</source>
+        <translation>Локальные имена должны быть уникальными идентификаторами.</translation>
+    </message>
+    <message>
+        <source>Local types sidecar exceeds 4 MiB</source>
+        <translation>Сопутствующий файл локальных типов превышает 4 MiB.</translation>
+    </message>
+    <message>
+        <source>MAP mode is checked or unchecked</source>
+        <translation>Режим MAP должен быть checked или unchecked.</translation>
+    </message>
+    <message>
+        <source>MAP selection is {"mode":"none"} or a file</source>
+        <translation>Для MAP выберите {"mode":"none"} или файл.</translation>
+    </message>
+    <message>
+        <source>Manifest changed while it was being read</source>
+        <translation>Манифест изменился при чтении.</translation>
+    </message>
+    <message>
+        <source>Manifest component must be an object</source>
+        <translation>Компонент манифеста — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Manifest fields have invalid types or missing values</source>
+        <translation>Поля манифеста имеют недопустимый тип или не содержат значений.</translation>
+    </message>
+    <message>
+        <source>Manifest must be an accessible JSON file no larger than 64 KiB</source>
+        <translation>Манифест должен быть доступным файлом JSON размером не более 64 KiB.</translation>
+    </message>
+    <message>
+        <source>Manifest path is required</source>
+        <translation>Укажите путь к манифесту.</translation>
+    </message>
+    <message>
+        <source>Manifest version is required</source>
+        <translation>Отсутствует версия манифеста.</translation>
+    </message>
+    <message>
+        <source>Minimum function size exceeds maximum</source>
+        <translation>Минимальный размер функции превышает максимальный.</translation>
+    </message>
+    <message>
+        <source>Missing recovered instruction page</source>
+        <translation>Отсутствует страница восстановленных инструкций.</translation>
+    </message>
+    <message>
+        <source>Model options must be an object</source>
+        <translation>Параметры модели — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Model scan returned no report</source>
+        <translation>Проверка модели не вернула отчёт.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity</source>
+        <translation>Идентификатор двоичного файла, открытого в ND, не совпадает с ожидаемым.</translation>
+    </message>
+    <message>
+        <source>Name the types to remove in a list</source>
+        <translation>Укажите имена удаляемых типов в списке.</translation>
+    </message>
+    <message>
+        <source>Namespace must be a non-reserved lowercase identifier</source>
+        <translation>Имя пространства должно быть незарезервированным идентификатором в нижнем регистре.</translation>
+    </message>
+    <message>
+        <source>Native component export is unavailable</source>
+        <translation>Экспорт нативных компонентов недоступен.</translation>
+    </message>
+    <message>
+        <source>Native export requires a component, hash and new file path</source>
+        <translation>Для экспорта в собственном формате нужны компонент, хеш и путь к новому файлу.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol</source>
+        <translation>Нет функции или имени, соответствующего этому символу.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol. An address starts with 0x.</source>
+        <translation>Нет функции или имени, соответствующего этому символу. Адрес начинается с 0x.</translation>
+    </message>
+    <message>
+        <source>No listed function starts at this address</source>
+        <translation>Ни одна из функций в списке не начинается по этому адресу.</translation>
+    </message>
+    <message>
+        <source>No matching graph snapshot; request cfg_summary first</source>
+        <translation>Нет подходящего снимка графа. Сначала запросите cfg_summary.</translation>
+    </message>
+    <message>
+        <source>No session has kept this graph</source>
+        <translation>Ни один сеанс не сохранил этот граф.</translation>
+    </message>
+    <message>
+        <source>No session has kept this view</source>
+        <translation>Ни один сеанс не сохранил это представление.</translation>
+    </message>
+    <message>
+        <source>No version graph is loaded</source>
+        <translation>Граф версий не загружен.</translation>
+    </message>
+    <message>
+        <source>Node disassembly lines must be strings</source>
+        <translation>Строки дизассемблированного кода узла должны быть текстовыми.</translation>
+    </message>
+    <message>
+        <source>Node disassembly must be an array</source>
+        <translation>Результат дизассемблирования узла должен быть массивом.</translation>
+    </message>
+    <message>
+        <source>Object Inspector returned no report</source>
+        <translation>Инспектор объектов не вернул отчёт.</translation>
+    </message>
+    <message>
+        <source>Only a local name can be prepared</source>
+        <translation>Подготовить можно только локальное имя.</translation>
+    </message>
+    <message>
+        <source>Only a restored analysis replica can update names</source>
+        <translation>Имена может обновлять только восстановленная копия анализа.</translation>
+    </message>
+    <message>
+        <source>Only contribution schema version 1 is supported</source>
+        <translation>Поддерживается только версия 1 схемы записей.</translation>
+    </message>
+    <message>
+        <source>Only tables may declare up to 16 columns</source>
+        <translation>Объявлять столбцы можно только для таблиц, не более 16 на таблицу.</translation>
+    </message>
+    <message>
+        <source>Open a binary first</source>
+        <translation>Сначала откройте двоичный файл.</translation>
+    </message>
+    <message>
+        <source>Open a binary tool session first</source>
+        <translation>Сначала откройте сеанс инструмента для работы с двоичными файлами.</translation>
+    </message>
+    <message>
+        <source>Operand format flag is invalid</source>
+        <translation>Недопустимый флаг формата операнда.</translation>
+    </message>
+    <message>
+        <source>Operand formats are invalid</source>
+        <translation>Недопустимые форматы операндов.</translation>
+    </message>
+    <message>
+        <source>Operand index is invalid</source>
+        <translation>Недопустимый индекс операнда.</translation>
+    </message>
+    <message>
+        <source>Operand structure delta is invalid</source>
+        <translation>Недопустимое смещение структуры операнда.</translation>
+    </message>
+    <message>
+        <source>Original call analysis is unavailable</source>
+        <translation>Анализ исходных вызовов недоступен.</translation>
+    </message>
+    <message>
+        <source>Overlapping source name spans</source>
+        <translation>Диапазоны имён в исходном коде пересекаются.</translation>
+    </message>
+    <message>
+        <source>PDB mode is verified, analysis or display</source>
+        <translation>Режим PDB должен быть verified, analysis или display.</translation>
+    </message>
+    <message>
+        <source>PDB selection must be an object</source>
+        <translation>Выбор PDB — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Patch history key differs from its file offset</source>
+        <translation>Ключ истории исправлений не совпадает со смещением в файле.</translation>
+    </message>
+    <message>
+        <source>Patch history row is missing</source>
+        <translation>Отсутствует строка истории исправлений.</translation>
+    </message>
+    <message>
+        <source>Persisted user history exceeds 8 MiB</source>
+        <translation>Размер сохранённой истории пользователя превышает 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while opening analysis</source>
+        <translation>При открытии анализа изменились правки проекта.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while updating analysis</source>
+        <translation>При обновлении анализа изменились правки проекта.</translation>
+    </message>
+    <message>
+        <source>Project edits require transaction recovery</source>
+        <translation>Для правки проекта требуется восстановить транзакцию.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying</source>
+        <translation>Ревизия проекта изменилась. Обновите данные и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying.</source>
+        <translation>Ревизия проекта изменилась. Обновите данные и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Python recovery cancelled</source>
+        <translation>Восстановление Python отменено.</translation>
+    </message>
+    <message>
+        <source>Query limit must be positive</source>
+        <translation>Лимит запроса должен быть положительным.</translation>
+    </message>
+    <message>
+        <source>Recover the pending transaction before resetting history</source>
+        <translation>Перед сбросом истории восстановите незавершённую транзакцию.</translation>
+    </message>
+    <message>
+        <source>Recovered files could not be reloaded into the Session</source>
+        <translation>Не удалось заново загрузить восстановленные файлы в сеанс.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page changed</source>
+        <translation>Страница восстановленных инструкций изменилась.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page unavailable</source>
+        <translation>Страница восстановленных инструкций недоступна.</translation>
+    </message>
+    <message>
+        <source>Recovery history does not describe its target state</source>
+        <translation>История восстановления не соответствует целевому состоянию.</translation>
+    </message>
+    <message>
+        <source>Recovery history exceeds its command or byte budget</source>
+        <translation>В истории восстановления превышен лимит команд или байтов.</translation>
+    </message>
+    <message>
+        <source>Recovery journal does not match this input; no sidecars were overwritten</source>
+        <translation>Журнал восстановления не соответствует этим данным. Сопутствующие файлы не перезаписаны.</translation>
+    </message>
+    <message>
+        <source>Recovery journal exceeds 24 MiB</source>
+        <translation>Размер журнала восстановления превышает 24 MiB.</translation>
+    </message>
+    <message>
+        <source>Recovery journal is incomplete</source>
+        <translation>Журнал восстановления неполон.</translation>
+    </message>
+    <message>
+        <source>Refreshing a function requires analysis</source>
+        <translation>Для обновления функции требуется анализ.</translation>
+    </message>
+    <message>
+        <source>Release edit must be an object</source>
+        <translation>Изменение выпуска — требуется объект.</translation>
+    </message>
+    <message>
+        <source>Rename text is missing</source>
+        <translation>Отсутствует новое имя.</translation>
+    </message>
+    <message>
+        <source>Rename was saved but could not be reloaded</source>
+        <translation>Новое имя сохранено, но загрузить его заново не удалось.</translation>
+    </message>
+    <message>
+        <source>Report path must be a string</source>
+        <translation>Путь к отчёту должен быть строкой.</translation>
+    </message>
+    <message>
+        <source>Report paths must be an array</source>
+        <translation>Пути к отчётам должны быть заданы массивом.</translation>
+    </message>
+    <message>
+        <source>Request must be an object</source>
+        <translation>Запрос должен быть объектом.</translation>
+    </message>
+    <message>
+        <source>Request refers to a different project</source>
+        <translation>Запрос относится к другому проекту.</translation>
+    </message>
+    <message>
+        <source>Reset an association before adding more than 64 edits</source>
+        <translation>Прежде чем добавлять более 64 правок, сбросьте связь.</translation>
+    </message>
+    <message>
+        <source>Response exceeds the 8 MiB transport budget</source>
+        <translation>Размер ответа превышает лимит передачи в 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Review requires clean annotations</source>
+        <translation>Для проверки не должно оставаться несохранённых изменений аннотаций.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before declaring types</source>
+        <translation>Прежде чем объявить типы, сохраните или перезагрузите отложенные аннотации.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before defining data</source>
+        <translation>Прежде чем определить данные, сохраните или перезагрузите отложенные аннотации.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before editing a function</source>
+        <translation>Прежде чем изменить функцию, сохраните или перезагрузите отложенные аннотации.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before renaming</source>
+        <translation>Прежде чем переименовать объект, сохраните или перезагрузите отложенные аннотации.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before resetting history</source>
+        <translation>Прежде чем сбросить историю, сохраните или перезагрузите отложенные аннотации.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before undoing a rename or a function edit</source>
+        <translation>Прежде чем отменить переименование или правку функции, сохраните или перезагрузите отложенные аннотации.</translation>
+    </message>
+    <message>
+        <source>Save staged comments before a code edit</source>
+        <translation>Прежде чем править код, сохраните отложенные комментарии.</translation>
+    </message>
+    <message>
+        <source>Saved analysis section byte count differs</source>
+        <translation>Число байтов в сохранённых разделах анализа не совпадает.</translation>
+    </message>
+    <message>
+        <source>Saved analysis sections do not match the loaded input</source>
+        <translation>Сохранённые разделы анализа не соответствуют загруженным данным.</translation>
+    </message>
+    <message>
+        <source>Saved comparison and request need settings objects</source>
+        <translation>В сохранённом сравнении и в запросе должны быть объекты настроек.</translation>
+    </message>
+    <message>
+        <source>Saved comparison restore cancelled</source>
+        <translation>Восстановление сохранённого сравнения отменено.</translation>
+    </message>
+    <message>
+        <source>Script recovery returned no report</source>
+        <translation>Восстановление сценария не вернуло отчёт.</translation>
+    </message>
+    <message>
+        <source>Search kind must be bytes, text or immediate</source>
+        <translation>Тип поиска должен быть bytes, text или immediate.</translation>
+    </message>
+    <message>
+        <source>Select a DWARF file first</source>
+        <translation>Сначала выберите файл DWARF.</translation>
+    </message>
+    <message>
+        <source>Select a MAP file first</source>
+        <translation>Сначала выберите файл MAP.</translation>
+    </message>
+    <message>
+        <source>Select a PDB file first</source>
+        <translation>Сначала выберите файл PDB.</translation>
+    </message>
+    <message>
+        <source>Select an unambiguous local variable in the current source</source>
+        <translation>Выберите однозначно определяемую локальную переменную в текущем исходном коде.</translation>
+    </message>
+    <message>
+        <source>Session executor has exited</source>
+        <translation>Исполнитель сеанса завершил работу.</translation>
+    </message>
+    <message>
+        <source>Sidecars or history changed outside this worker; reload and inspect before editing</source>
+        <translation>Сопутствующие файлы или история изменились вне этого процесса. Перед правкой загрузите их заново и проверьте.</translation>
+    </message>
+    <message>
+        <source>Signatures changed during analysis restore</source>
+        <translation>При восстановлении анализа изменились сигнатуры.</translation>
+    </message>
+    <message>
+        <source>Size must be positive and the file offset must be within the input</source>
+        <translation>Размер должен быть положительным, а смещение в файле — находиться в пределах входных данных.</translation>
+    </message>
+    <message>
+        <source>Source options require a source view</source>
+        <translation>Для параметров исходного кода требуется представление исходного кода.</translation>
+    </message>
+    <message>
+        <source>Start a comparison first</source>
+        <translation>Сначала запустите сравнение.</translation>
+    </message>
+    <message>
+        <source>String previews require a positive text_limit</source>
+        <translation>Для просмотра строк требуется положительное значение text_limit.</translation>
+    </message>
+    <message>
+        <source>String references name a string the listing lacks</source>
+        <translation>Строка, на которую указывают ссылки, отсутствует в списке.</translation>
+    </message>
+    <message>
+        <source>Symbol table selection is {"mode":"none"}</source>
+        <translation>Для таблицы символов выберите {"mode":"none"}.</translation>
+    </message>
+    <message>
+        <source>Table query cancelled</source>
+        <translation>Запрос к таблице отменён.</translation>
+    </message>
+    <message>
+        <source>The MAP file describes another build; confirm loading it unchecked</source>
+        <translation>Файл MAP относится к другой сборке. Подтвердите загрузку без проверки.</translation>
+    </message>
+    <message>
+        <source>The PE has no PDB identity; confirm using this PDB for analysis</source>
+        <translation>В файле PE нет идентификатора PDB. Подтвердите использование этого PDB для анализа.</translation>
+    </message>
+    <message>
+        <source>The analysis input differs from the open project</source>
+        <translation>Входные данные анализа не соответствуют открытому проекту.</translation>
+    </message>
+    <message>
+        <source>The binary tool session's project changed</source>
+        <translation>Проект сеанса инструмента для работы с двоичными файлами изменился.</translation>
+    </message>
+    <message>
+        <source>The engine cannot check source variable types</source>
+        <translation>Этот движок не может проверить типы переменных исходного кода.</translation>
+    </message>
+    <message>
+        <source>The engine cannot decode text</source>
+        <translation>Движок не может декодировать текст.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this original call occurrence</source>
+        <translation>Этот движок не может определить это вхождение исходного вызова.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this variable unambiguously</source>
+        <translation>Этот движок не может однозначно определить эту переменную.</translation>
+    </message>
+    <message>
+        <source>The engine cannot inspect global object types</source>
+        <translation>Этот движок не может проверить типы глобальных объектов.</translation>
+    </message>
+    <message>
+        <source>The engine cannot load saved analysis sections</source>
+        <translation>Этот движок не может загрузить сохранённые секции анализа.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose editable source targets</source>
+        <translation>Этот движок не предоставляет редактируемых элементов исходного кода.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose original call occurrences</source>
+        <translation>Этот движок не предоставляет данных о местах исходных вызовов.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose source variables</source>
+        <translation>Этот движок не предоставляет переменных исходного кода.</translation>
+    </message>
+    <message>
+        <source>The engine does not support analysis sections</source>
+        <translation>Этот движок не поддерживает секции анализа.</translation>
+    </message>
+    <message>
+        <source>The engine finds only ASCII strings</source>
+        <translation>Этот движок находит только строки ASCII.</translation>
+    </message>
+    <message>
+        <source>The engine returned no WebAssembly report</source>
+        <translation>Движок не вернул отчёт WebAssembly.</translation>
+    </message>
+    <message>
+        <source>The engine returned no report</source>
+        <translation>Движок не вернул отчёт.</translation>
+    </message>
+    <message>
+        <source>The existing xref API does not expose architecture-specific references for this image</source>
+        <translation>Текущий API перекрёстных ссылок не предоставляет ссылки, зависящие от архитектуры этого образа.</translation>
+    </message>
+    <message>
+        <source>The function index exceeds one million entries</source>
+        <translation>В индексе функций больше миллиона записей.</translation>
+    </message>
+    <message>
+        <source>The interrupted transaction changed; reopen to inspect recovery</source>
+        <translation>Прерванная транзакция изменилась. Откройте проект заново, чтобы проверить восстановление.</translation>
+    </message>
+    <message>
+        <source>The loaded engine does not expose this layout view</source>
+        <translation>Загруженный движок не предоставляет этот вид компоновки.</translation>
+    </message>
+    <message>
+        <source>The original call analysis changed; select the call again</source>
+        <translation>Результаты исходного анализа вызова изменились. Выберите вызов заново.</translation>
+    </message>
+    <message>
+        <source>The original call analysis exceeds the editing budget</source>
+        <translation>Результаты исходного анализа вызова превышают лимит для редактирования.</translation>
+    </message>
+    <message>
+        <source>The original input changed; reopen it</source>
+        <translation>Исходные данные изменились. Откройте их заново.</translation>
+    </message>
+    <message>
+        <source>The owner's edits have not reached the project's files</source>
+        <translation>Правки владельца ещё не записаны в файлы проекта.</translation>
+    </message>
+    <message>
+        <source>The project files or history changed</source>
+        <translation>Файлы проекта или история изменились.</translation>
+    </message>
+    <message>
+        <source>The project has no folder</source>
+        <translation>У проекта нет папки.</translation>
+    </message>
+    <message>
+        <source>The project's files changed but could not be loaded</source>
+        <translation>Файлы проекта изменились, но загрузить их не удалось.</translation>
+    </message>
+    <message>
+        <source>The proposal was already used or its base changed</source>
+        <translation>Предложение уже использовано или его основа изменилась.</translation>
+    </message>
+    <message>
+        <source>The query context changed before delivery.</source>
+        <translation>Контекст запроса изменился до доставки результата.</translation>
+    </message>
+    <message>
+        <source>The query exceeds its request budget.</source>
+        <translation>Превышен лимит запроса.</translation>
+    </message>
+    <message>
+        <source>The query queue budget was reached.</source>
+        <translation>Очередь запросов заполнена.</translation>
+    </message>
+    <message>
+        <source>The query session changed.</source>
+        <translation>Сеанс запроса изменился.</translation>
+    </message>
+    <message>
+        <source>The query session was retired.</source>
+        <translation>Сеанс запроса завершён.</translation>
+    </message>
+    <message>
+        <source>The query subscriber limit was reached.</source>
+        <translation>Достигнут предел числа подписчиков запроса.</translation>
+    </message>
+    <message>
+        <source>The read's answer is read by itself</source>
+        <translation>Получите ответ на этот запрос чтения отдельно.</translation>
+    </message>
+    <message>
+        <source>The reviewed rename is not the latest edit</source>
+        <translation>Проверяемое переименование не является последней правкой.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file changed; select it again</source>
+        <translation>Выбранный файл DWARF изменился. Выберите его заново.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file is not a regular file</source>
+        <translation>Выбранный файл DWARF не является обычным файлом.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed while reading it</source>
+        <translation>Выбранный файл MAP изменился при чтении.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed; select it again</source>
+        <translation>Выбранный файл MAP изменился. Выберите его заново.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file is not a regular file</source>
+        <translation>Выбранный файл MAP не является обычным файлом.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed while reading it</source>
+        <translation>Выбранный файл PDB изменился при чтении.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed; select it again</source>
+        <translation>Выбранный файл PDB изменился. Выберите его заново.</translation>
+    </message>
+    <message>
+        <source>The selected PDB is not a regular file</source>
+        <translation>Выбранный файл PDB не является обычным файлом.</translation>
+    </message>
+    <message>
+        <source>The selected line no longer belongs to this source view</source>
+        <translation>Выбранной строки больше нет в этом представлении исходного кода.</translation>
+    </message>
+    <message>
+        <source>The selected number no longer belongs to this source view</source>
+        <translation>Выбранного числа больше нет в этом представлении исходного кода.</translation>
+    </message>
+    <message>
+        <source>The selected variable no longer belongs to this source view</source>
+        <translation>Выбранной переменной больше нет в этом представлении исходного кода.</translation>
+    </message>
+    <message>
+        <source>The source analysis changed; select the variable again</source>
+        <translation>Результаты анализа исходного кода изменились. Выберите переменную заново.</translation>
+    </message>
+    <message>
+        <source>The type libraries file exceeds 4 MiB</source>
+        <translation>Файл библиотек типов превышает 4 MiB.</translation>
+    </message>
+    <message>
+        <source>The type request must name the global object's address</source>
+        <translation>В запросе типа укажите адрес глобального объекта.</translation>
+    </message>
+    <message>
+        <source>This FAST page needs the full analysis worker</source>
+        <translation>Для этой страницы FAST нужен полный рабочий процесс анализа.</translation>
+    </message>
+    <message>
+        <source>This engine cannot choose a file's loader</source>
+        <translation>Этот движок не может выбрать загрузчик для файла.</translation>
+    </message>
+    <message>
+        <source>This engine cannot correct stack frames</source>
+        <translation>Этот движок не может исправить кадры стека.</translation>
+    </message>
+    <message>
+        <source>This engine cannot declare local types</source>
+        <translation>Этот движок не может объявить локальные типы.</translation>
+    </message>
+    <message>
+        <source>This engine cannot define native code</source>
+        <translation>Этот движок не может определить машинный код.</translation>
+    </message>
+    <message>
+        <source>This engine cannot disable debug information</source>
+        <translation>Этот движок не может отключить отладочную информацию.</translation>
+    </message>
+    <message>
+        <source>This engine cannot edit release metadata</source>
+        <translation>Этот движок не может изменить метаданные выпуска.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find DWARF</source>
+        <translation>Этот движок не может найти отладочные данные DWARF.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find MAP files</source>
+        <translation>Этот движок не может найти файлы MAP.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find PDB files</source>
+        <translation>Этот движок не может найти файлы PDB.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find symbol tables</source>
+        <translation>Этот движок не может найти таблицы символов.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify files</source>
+        <translation>Этот движок не может идентифицировать файлы.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify saved history</source>
+        <translation>Этот движок не может распознать сохранённую историю.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect instruction LowIR</source>
+        <translation>Этот движок не может проверить LowIR инструкции.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect stack frames</source>
+        <translation>Этот движок не может проверить кадры стека.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected DWARF file</source>
+        <translation>Этот движок не может загрузить выбранный файл DWARF.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected MAP file</source>
+        <translation>Этот движок не может загрузить выбранный файл MAP.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected PDB</source>
+        <translation>Этот движок не может загрузить выбранный файл PDB.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open a PE without its PDB</source>
+        <translation>Этот движок не может открыть файл PE без соответствующего PDB.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its DWARF</source>
+        <translation>Этот движок не может открыть образ без отладочных данных DWARF.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its MAP file</source>
+        <translation>Этот движок не может открыть образ без файла MAP.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its symbol table</source>
+        <translation>Этот движок не может открыть образ без таблицы символов.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare call summaries</source>
+        <translation>Этот движок не может подготовить сводки вызовов.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare source views</source>
+        <translation>Этот движок не может подготовить представления исходного кода.</translation>
+    </message>
+    <message>
+        <source>This engine cannot query register flow</source>
+        <translation>Этот движок не может запросить поток данных регистров.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read Python bytecode</source>
+        <translation>Этот движок не может прочитать байт-код Python.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read WebAssembly modules</source>
+        <translation>Этот движок не может прочитать модули WebAssembly.</translation>
+    </message>
+    <message>
+        <source>This engine cannot refresh function analysis</source>
+        <translation>Этот движок не может обновить анализ функции.</translation>
+    </message>
+    <message>
+        <source>This engine cannot use an unverified PDB for analysis</source>
+        <translation>Этот движок не может использовать непроверенный файл PDB для анализа.</translation>
+    </message>
+    <message>
+        <source>This engine chooses no type libraries</source>
+        <translation>Этот движок не может выбрать библиотеки типов.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the C support library</source>
+        <translation>Этот движок не предоставляет библиотеки поддержки C.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the IR reference</source>
+        <translation>Этот движок не предоставляет справочника по IR.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the instruction reference</source>
+        <translation>Этот движок не предоставляет справочника инструкций.</translation>
+    </message>
+    <message>
+        <source>This engine does not list string references</source>
+        <translation>Этот движок не выводит список ссылок на строки.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide JVM recovery</source>
+        <translation>Этот движок не предоставляет восстановления JVM.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Lua recovery</source>
+        <translation>Этот движок не предоставляет восстановления Lua.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Object Inspector</source>
+        <translation>Этот движок не предоставляет инспектора объектов.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Python recovery</source>
+        <translation>Этот движок не предоставляет восстановления Python.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide model scanning</source>
+        <translation>Этот движок не предоставляет сканирования моделей.</translation>
+    </message>
+    <message>
+        <source>This engine does not publish call paths</source>
+        <translation>Этот движок не предоставляет путей вызовов.</translation>
+    </message>
+    <message>
+        <source>This engine does not read C++ run-time type information</source>
+        <translation>Этот движок не может прочитать сведения о типах C++ во время выполнения.</translation>
+    </message>
+    <message>
+        <source>This engine does not report computed strings</source>
+        <translation>Этот движок не возвращает вычисленные строки.</translation>
+    </message>
+    <message>
+        <source>This engine does not report x87 capabilities</source>
+        <translation>Этот движок не предоставляет отчёт о поддержке x87.</translation>
+    </message>
+    <message>
+        <source>This engine does not show what callers pass a function</source>
+        <translation>Этот движок не показывает аргументы, передаваемые функции при вызове.</translation>
+    </message>
+    <message>
+        <source>This engine does not support cursor-based search</source>
+        <translation>Этот движок не поддерживает поиск по курсору.</translation>
+    </message>
+    <message>
+        <source>This engine does not support interpreter source recovery</source>
+        <translation>Этот движок не поддерживает восстановление исходного кода интерпретатора.</translation>
+    </message>
+    <message>
+        <source>This engine does not support memory-safety scans</source>
+        <translation>Этот движок не поддерживает проверку безопасности памяти.</translation>
+    </message>
+    <message>
+        <source>This engine does not support source options</source>
+        <translation>Этот движок не поддерживает параметры исходного кода.</translation>
+    </message>
+    <message>
+        <source>This engine has no comparison source view</source>
+        <translation>Этот движок не предоставляет представления исходного кода для сравнения.</translation>
+    </message>
+    <message>
+        <source>This engine has no fast pseudocode</source>
+        <translation>Этот движок не предоставляет быстрого псевдокода.</translation>
+    </message>
+    <message>
+        <source>This engine has no local types</source>
+        <translation>Этот движок не предоставляет локальных типов.</translation>
+    </message>
+    <message>
+        <source>This engine has no native comparison C API</source>
+        <translation>Этот движок не предоставляет C API для нативного сравнения.</translation>
+    </message>
+    <message>
+        <source>This engine has no offline version graph API</source>
+        <translation>Этот движок не предоставляет автономного API графа версий.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no data items</source>
+        <translation>Этот движок не сохраняет элементы данных.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function attributes</source>
+        <translation>Этот движок не сохраняет атрибуты функций.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function declarations</source>
+        <translation>Этот движок не сохраняет объявления функций.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function edits</source>
+        <translation>Этот движок не сохраняет изменения функций.</translation>
+    </message>
+    <message>
+        <source>This engine needs its ordinary FAST reader</source>
+        <translation>Этому движку требуется штатный модуль чтения FAST.</translation>
+    </message>
+    <message>
+        <source>This frame cannot be named in both C views</source>
+        <translation>Нельзя задать имя этого кадра в обоих представлениях C.</translation>
+    </message>
+    <message>
+        <source>This name already occurs in the function</source>
+        <translation>Это имя уже используется в функции.</translation>
+    </message>
+    <message>
+        <source>This number has no spelling in that base with its type</source>
+        <translation>Тип этого числа не допускает записи в выбранной системе счисления.</translation>
+    </message>
+    <message>
+        <source>This session is read-only</source>
+        <translation>Этот сеанс доступен только для чтения.</translation>
+    </message>
+    <message>
+        <source>This symbol download no longer applies to the loaded file</source>
+        <translation>Эта загрузка символов больше не относится к загруженному файлу.</translation>
+    </message>
+    <message>
+        <source>This variable association no longer exists</source>
+        <translation>Этой связи переменных больше нет.</translation>
+    </message>
+    <message>
+        <source>This worker requires protocol major version 1</source>
+        <translation>Этому рабочему процессу требуется основная версия протокола 1.</translation>
+    </message>
+    <message>
+        <source>Truncated metadata cache row</source>
+        <translation>Строка в кэше метаданных обрезана.</translation>
+    </message>
+    <message>
+        <source>Two comparison inputs are required</source>
+        <translation>Для сравнения нужны два входных файла.</translation>
+    </message>
+    <message>
+        <source>Type declaration is incomplete</source>
+        <translation>Объявление типа неполно.</translation>
+    </message>
+    <message>
+        <source>Type removal is invalid</source>
+        <translation>Недопустимая операция удаления типа.</translation>
+    </message>
+    <message>
+        <source>Unknown analysis query</source>
+        <translation>Неизвестный аналитический запрос.</translation>
+    </message>
+    <message>
+        <source>Unknown binary layout view</source>
+        <translation>Неизвестное представление структуры двоичного файла.</translation>
+    </message>
+    <message>
+        <source>Unknown code edit kind</source>
+        <translation>Неизвестный тип изменения кода.</translation>
+    </message>
+    <message>
+        <source>Unknown code representation</source>
+        <translation>Неизвестное представление кода.</translation>
+    </message>
+    <message>
+        <source>Unknown comparison operation</source>
+        <translation>Неизвестная операция сравнения.</translation>
+    </message>
+    <message>
+        <source>Unknown computed string sort field</source>
+        <translation>Неизвестное поле сортировки вычисленных строк.</translation>
+    </message>
+    <message>
+        <source>Unknown function category</source>
+        <translation>Неизвестная категория функции.</translation>
+    </message>
+    <message>
+        <source>Unknown lineage operation</source>
+        <translation>Неизвестная операция с графом версий.</translation>
+    </message>
+    <message>
+        <source>Unknown number base</source>
+        <translation>Неизвестное основание системы счисления.</translation>
+    </message>
+    <message>
+        <source>Unknown string encoding: %1</source>
+        <translation>Неизвестная кодировка строки: %1</translation>
+    </message>
+    <message>
+        <source>Unknown string sort field</source>
+        <translation>Неизвестное поле сортировки строк.</translation>
+    </message>
+    <message>
+        <source>Unknown text encoding: %1</source>
+        <translation>Неизвестная кодировка текста: %1</translation>
+    </message>
+    <message>
+        <source>Unknown variable association action</source>
+        <translation>Неизвестное действие со связью переменных.</translation>
+    </message>
+    <message>
+        <source>Unknown worker operation: %1</source>
+        <translation>Неизвестная операция рабочего процесса: %1</translation>
+    </message>
+    <message>
+        <source>Unsupported history command kind</source>
+        <translation>Тип команды истории не поддерживается.</translation>
+    </message>
+    <message>
+        <source>Unsupported history schema</source>
+        <translation>Схема истории не поддерживается.</translation>
+    </message>
+    <message>
+        <source>Unsupported representation in query template</source>
+        <translation>Неподдерживаемое представление в шаблоне запроса.</translation>
+    </message>
+    <message>
+        <source>User edits were saved but journal cleanup failed; retry Save to recover</source>
+        <translation>Правки пользователя сохранены, но очистить журнал не удалось. Повторите сохранение для восстановления.</translation>
+    </message>
+    <message>
+        <source>User history contains a non-JSON value</source>
+        <translation>В истории пользователя есть значение не в формате JSON.</translation>
+    </message>
+    <message>
+        <source>User history contains invalid JSON text</source>
+        <translation>История пользователя содержит недопустимый текст JSON.</translation>
+    </message>
+    <message>
+        <source>User sidecars changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>После прерывания транзакции изменились сопутствующие файлы пользователя. Автовосстановление отклонено.</translation>
+    </message>
+    <message>
+        <source>User state changed while it was being read</source>
+        <translation>Состояние пользователя изменилось во время чтения.</translation>
+    </message>
+    <message>
+        <source>User state contains duplicate addresses</source>
+        <translation>В состоянии пользователя есть повторяющиеся адреса.</translation>
+    </message>
+    <message>
+        <source>User state file exceeds its read budget</source>
+        <translation>Файл состояния пользователя превышает лимит чтения.</translation>
+    </message>
+    <message>
+        <source>User state file is not valid bounded JSON</source>
+        <translation>В файле состояния пользователя неверный JSON или превышены ограничения.</translation>
+    </message>
+    <message>
+        <source>User state item must be an object</source>
+        <translation>Элемент состояния пользователя — требуется объект.</translation>
+    </message>
+    <message>
+        <source>User state must be an object</source>
+        <translation>Состояние пользователя — требуется объект.</translation>
+    </message>
+    <message>
+        <source>User state rows in order leave a gap</source>
+        <translation>В упорядоченных строках состояния пользователя есть пропуск.</translation>
+    </message>
+    <message>
+        <source>User state table is missing</source>
+        <translation>Отсутствует таблица состояния пользователя.</translation>
+    </message>
+    <message>
+        <source>User state table keeps no rows</source>
+        <translation>В таблице состояния пользователя не осталось строк.</translation>
+    </message>
+    <message>
+        <source>Variable associations require Pseudocode or LLVM C</source>
+        <translation>Для связи переменных требуется псевдокод или LLVM C.</translation>
+    </message>
+    <message>
+        <source>Version graph changed; refresh before retrying</source>
+        <translation>Граф версий изменился. Обновите данные и повторите попытку.</translation>
+    </message>
+    <message>
+        <source>Version metadata must be an array</source>
+        <translation>Метаданные версии должны быть массивом.</translation>
+    </message>
+    <message>
+        <source>Version updates require a separate metadata array</source>
+        <translation>Для обновления версий нужен отдельный массив метаданных.</translation>
+    </message>
+    <message>
+        <source>What a patch says it wrote does not make the page</source>
+        <translation>Содержимое страницы не совпадает с данными, записанными согласно патчу.</translation>
+    </message>
+    <message>
+        <source>Worker named a page this client does not keep.</source>
+        <translation>Рабочий процесс указал страницу, которую этот клиент не хранит.</translation>
+    </message>
+    <message>
+        <source>Worker queue reached its request or byte limit</source>
+        <translation>В очереди рабочего процесса достигнут лимит запросов или байтов.</translation>
+    </message>
+    <message>
+        <source>Worker response belongs to a different query context.</source>
+        <translation>Ответ рабочего процесса относится к другому контексту запроса.</translation>
+    </message>
+    <message>
+        <source>Worker response has no terminal status.</source>
+        <translation>В ответе рабочего процесса нет конечного статуса.</translation>
+    </message>
+    <message>
+        <source>Worker response operation does not match the request.</source>
+        <translation>Операция в ответе рабочего процесса не соответствует запросу.</translation>
+    </message>
+    <message>
+        <source>Worker returned an unrelated graph snapshot.</source>
+        <translation>Рабочий процесс вернул посторонний снимок графа.</translation>
+    </message>
+    <message>
+        <source>action is "code", "data", "string" or "undefine"</source>
+        <translation>Для action укажите "code", "data", "string" или "undefine".</translation>
+    </message>
+    <message>
+        <source>analyzer must be both, audit or hunt</source>
+        <translation>analyzer должен иметь значение both, audit или hunt.</translation>
+    </message>
+    <message>
+        <source>archive_member is a member's name, id or position</source>
+        <translation>В archive_member укажите имя, id или позицию элемента.</translation>
+    </message>
+    <message>
+        <source>archive_member requires a native image loader</source>
+        <translation>Для archive_member нужен загрузчик нативных образов.</translation>
+    </message>
+    <message>
+        <source>cancel requires payload.request_id</source>
+        <translation>Для cancel требуется payload.request_id.</translation>
+    </message>
+    <message>
+        <source>commit_staged must be boolean</source>
+        <translation>commit_staged должен быть логическим значением.</translation>
+    </message>
+    <message>
+        <source>complete_anchor_item must be boolean</source>
+        <translation>complete_anchor_item должен быть логическим значением.</translation>
+    </message>
+    <message>
+        <source>computed_strings_step accepts no parameters</source>
+        <translation>computed_strings_step не принимает параметров.</translation>
+    </message>
+    <message>
+        <source>direction must be to or from</source>
+        <translation>Для direction укажите to или from.</translation>
+    </message>
+    <message>
+        <source>encodings must be a non-empty array of names</source>
+        <translation>В encodings нужен непустой массив названий кодировок.</translation>
+    </message>
+    <message>
+        <source>hybrid_view names the view of a hybrid PE image to read: x64</source>
+        <translation>hybrid_view задаёт представление гибридного образа PE для чтения: x64.</translation>
+    </message>
+    <message>
+        <source>hybrid_view requires a native image loader</source>
+        <translation>Для hybrid_view нужен загрузчик нативных образов.</translation>
+    </message>
+    <message>
+        <source>instruction_help needs a mnemonic</source>
+        <translation>Для instruction_help требуется мнемоника.</translation>
+    </message>
+    <message>
+        <source>instruction_help takes an object</source>
+        <translation>instruction_help — требуется объект.</translation>
+    </message>
+    <message>
+        <source>ir_help takes an object</source>
+        <translation>ir_help — требуется объект.</translation>
+    </message>
+    <message>
+        <source>limit must be at least 1</source>
+        <translation>Ограничение должно быть не меньше 1.</translation>
+    </message>
+    <message>
+        <source>listed_entry_only must be true or false</source>
+        <translation>listed_entry_only должен иметь значение true или false.</translation>
+    </message>
+    <message>
+        <source>load_options must be an object</source>
+        <translation>Параметр load_options должен быть объектом.</translation>
+    </message>
+    <message>
+        <source>loader is "binary", "evm" or absent</source>
+        <translation>Укажите для loader значение "binary" или "evm" либо опустите поле.</translation>
+    </message>
+    <message>
+        <source>max_callers must be at least 1</source>
+        <translation>max_callers должен быть не меньше 1.</translation>
+    </message>
+    <message>
+        <source>memory_safety_scan accepts an optional analyzer</source>
+        <translation>memory_safety_scan принимает необязательный параметр analyzer.</translation>
+    </message>
+    <message>
+        <source>min_length must be an integer from 1 to %1</source>
+        <translation>Значение min_length должно быть целым числом от 1 до %1.</translation>
+    </message>
+    <message>
+        <source>no binary loaded</source>
+        <translation>Двоичный файл не загружен.</translation>
+    </message>
+    <message>
+        <source>path is required</source>
+        <translation>Необходимо указать path.</translation>
+    </message>
+    <message>
+        <source>payload must be an object</source>
+        <translation>Параметр payload должен быть объектом.</translation>
+    </message>
+    <message>
+        <source>preferred must name a legacy code page</source>
+        <translation>В preferred укажите устаревшую кодовую страницу.</translation>
+    </message>
+    <message>
+        <source>prepare_call_summaries accepts no parameters</source>
+        <translation>prepare_call_summaries не принимает параметров.</translation>
+    </message>
+    <message>
+        <source>query is required</source>
+        <translation>Введите запрос.</translation>
+    </message>
+    <message>
+        <source>refresh must be true or false</source>
+        <translation>refresh должен иметь значение true или false.</translation>
+    </message>
+    <message>
+        <source>refresh requires the first source page</source>
+        <translation>Для refresh требуется первая страница исходного кода.</translation>
+    </message>
+    <message>
+        <source>render_store is read or write</source>
+        <translation>Допустимые значения render_store: read и write.</translation>
+    </message>
+    <message>
+        <source>request_id is already pending</source>
+        <translation>Запрос с таким значением request_id уже ожидает выполнения.</translation>
+    </message>
+    <message>
+        <source>size must be at least 1</source>
+        <translation>size должен быть не меньше 1.</translation>
+    </message>
+    <message>
+        <source>sort must be address, text, function or type</source>
+        <translation>Допустимые значения sort: address, text, function и type.</translation>
+    </message>
+    <message>
+        <source>source_options must be a bounded object</source>
+        <translation>В source_options требуется объект в пределах допустимого размера.</translation>
+    </message>
+    <message>
+        <source>stdin and unix_time apply to linux-elf64-v1 guests only</source>
+        <translation>stdin и unix_time применимы только к гостевым системам linux-elf64-v1.</translation>
+    </message>
+    <message>
+        <source>support_files takes file names</source>
+        <translation>Для support_files укажите имена файлов.</translation>
+    </message>
+    <message>
+        <source>support_files takes the names of files</source>
+        <translation>Для support_files укажите имена файлов.</translation>
+    </message>
+    <message>
+        <source>types must be an array of names</source>
+        <translation>В types требуется массив имён.</translation>
+    </message>
+    <message>
+        <source>write_behind must be boolean</source>
+        <translation>write_behind должен быть логическим значением.</translation>
+    </message>
+    <message>
+        <source>x87_capabilities accepts no parameters</source>
+        <translation>x87_capabilities не принимает параметров.</translation>
     </message>
 </context>
 <context>
@@ -10200,6 +13205,222 @@ Secondary SHA-256: %3
     <message>
         <source>unsupported</source>
         <translation>не поддерживается</translation>
+    </message>
+    <message>
+        <source>admitted-portable-instruction-slice; excluded-effects-refuse</source>
+        <translation>Поддерживается это подмножество переносимых инструкций. При исключённых эффектах операция отклоняется.</translation>
+    </message>
+    <message>
+        <source>analysis-requires-backend-none</source>
+        <translation>Для анализа выберите бэкенд none.</translation>
+    </message>
+    <message>
+        <source>binary80; ABI-specific padding</source>
+        <translation>binary80; заполнение зависит от ABI</translation>
+    </message>
+    <message>
+        <source>complete-x87-formal-model-unqualified</source>
+        <translation>Полная формальная модель x87 не проверена.</translation>
+    </message>
+    <message>
+        <source>concrete-backend-required</source>
+        <translation>Требуется бэкенд конкретного исполнения.</translation>
+    </message>
+    <message>
+        <source>conservative-unknown</source>
+        <translation>Неизвестно по оценке</translation>
+    </message>
+    <message>
+        <source>destination-lacks-qualified-x87-runtime</source>
+        <translation>Для целевой платформы нет проверенной среды выполнения x87.</translation>
+    </message>
+    <message>
+        <source>emission-does-not-qualify-complete-state-or-exceptions</source>
+        <translation>Генерация кода не подтверждает проверку полного состояния или исключений.</translation>
+    </message>
+    <message>
+        <source>exact-only by default; native-reference approximation never supplies exact or checked-equivalence evidence</source>
+        <translation>По умолчанию допустимы только точные результаты. Приближение нативного эталона не доказывает точность или проверенную эквивалентность.</translation>
+    </message>
+    <message>
+        <source>explicit C++ TranslationRuntimeProfileV1::PortableX87; native Linux AArch64 ELF; x64 owned state with authenticated neverd.x87.portable-v1 extension; version-matched runtime; checked object/registry/credential binding; exact-span memory; raw transport preserves encodings; RejectExecutableWrites or InvalidateOnExecutableWrite; RejectExecutableWrites requires no writable executable mappings; masked finite instruction domain; no integer-flag x87 forms, floating call ABI, MMX data operations or general environment operations; FNOP/EMMS/FEMMS retain their state effects; legacy C/Python/CLI translation object interfaces remain scalar-only</source>
+        <translation>Явно указать TranslationRuntimeProfileV1::PortableX87 в C++; нативный ELF Linux AArch64; собственное состояние x64 с аутентифицированным расширением neverd.x87.portable-v1; совпадающая версия среды выполнения; проверенная привязка объекта, реестра и учётных данных; точный диапазон памяти. Передача сырых данных сохраняет кодировки. Используется RejectExecutableWrites или InvalidateOnExecutableWrite; первый режим исключает доступные для записи исполняемые отображения. Только конечные операнды при маскированных исключениях; без форм x87 с целочисленными флагами, ABI вызова для чисел с плавающей точкой, операций с данными MMX и общих операций со средой. FNOP/EMMS/FEMMS сохраняют влияние на состояние. Прежние интерфейсы объектов трансляции C/Python/CLI по-прежнему поддерживают только скаляры.</translation>
+    </message>
+    <message>
+        <source>explicit C++ preparePortableX87Function/emitPortableX87; Linux little-endian x64/AArch64, LLVM/Clang 23; recovered x64 owned integer ABI with numeric guest arguments, explicit context and source-result pointer, uint32 status return; version-matched neverd_x87_runtime; authenticated state and exact-span memory; masked finite instruction domain; raw transport preserves encodings; no integer-flag x87 forms, floating/call ABI, ordinary guest memory operations, MMX data operations or general environment handoffs; FNOP/EMMS/FEMMS retain their state effects; failure preserves completed prefix and leaves source result unpublished</source>
+        <translation>Явно указать preparePortableX87Function/emitPortableX87 в C++; Linux x64/AArch64 с порядком little-endian, LLVM/Clang 23; восстановленный собственный целочисленный ABI x64 с числовыми аргументами гостя, явным контекстом и указателем на исходный результат, возвратом статуса uint32; совпадающая версия neverd_x87_runtime; аутентифицированное состояние и точный диапазон памяти. Только конечные операнды при маскированных исключениях. Передача сырых данных сохраняет кодировки. Не поддерживаются формы x87 с целочисленными флагами, ABI с плавающей точкой или вызовами, обычные операции с гостевой памятью, данными MMX и общая передача окружения. FNOP/EMMS/FEMMS сохраняют влияние на состояние. При ошибке сохраняется уже выполненная начальная часть, исходный результат не публикуется.</translation>
+    </message>
+    <message>
+        <source>explicit incoming state; validated encoding, memory and CFG/call contract</source>
+        <translation>Входное состояние задано явно; кодировка, память, граф потока управления и контракт вызовов проверены.</translation>
+    </message>
+    <message>
+        <source>explicit setX87PortableMode(true); x64 owned state; known CW/SW and read payloads; authenticated ordinary memory; no pending waiting exception or stack fault; data instructions require all exception masks; FLDCW admits only all-masked input; arithmetic/comparisons/integer stores require canonical finite operands; raw m80/register moves retain encodings; FNOP retains undefined condition codes, EMMS preserves payload provenance and FEMMS invalidates it; undefined C0/C2/C3/FOP/register FDP are not CPU identity</source>
+        <translation>Явно указать setX87PortableMode(true); собственное состояние x64; известные CW/SW и считываемые данные; аутентифицированная обычная память; нет отложенного исключения ожидания или ошибки стека. Для операций с данными требуются все маски исключений; FLDCW принимает только вход со всеми масками. Для арифметики, сравнений и записи целых нужны канонические конечные операнды. Прямые пересылки m80/регистров сохраняют кодировки. FNOP сохраняет неопределённые коды условий, EMMS сохраняет сведения о происхождении данных, FEMMS делает их недействительными. Неопределённые C0/C2/C3/FOP и FDP регистровых операций не подтверждают идентичность с процессором.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-generated-interface; ordinary-emission-unchanged</source>
+        <translation>Явно выбран интерфейс генерации переносимого кода. Обычная генерация не меняется.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-x87-translation-v1; excluded-effects-refuse</source>
+        <translation>Явно выбрана переносимая трансляция x87 v1. При исключённых эффектах выполнение отклоняется.</translation>
+    </message>
+    <message>
+        <source>explicitly-approximate</source>
+        <translation>Явное приближение</translation>
+    </message>
+    <message>
+        <source>generated-x87-runtime-unqualified</source>
+        <translation>Среда выполнения x87 для сгенерированного кода не проверена.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-profile</source>
+        <translation>Инструкция выходит за рамки переносимого профиля.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-runtime-profile</source>
+        <translation>Инструкция выходит за рамки профиля переносимой среды выполнения.</translation>
+    </message>
+    <message>
+        <source>instruction-refused-by-typed-stack</source>
+        <translation>Типизированный стек не допускает эту инструкцию.</translation>
+    </message>
+    <message>
+        <source>invalid-query</source>
+        <translation>Недопустимый запрос.</translation>
+    </message>
+    <message>
+        <source>invalid-query-dimension</source>
+        <translation>Недопустимое измерение запроса.</translation>
+    </message>
+    <message>
+        <source>join forms.coverage_class with coverage; source_paths records actual ABI contracts; explicit state-path coverage is ABI-independent; all unlisted dimensions/encodings are unsupported</source>
+        <translation>Связать forms.coverage_class с coverage. В source_paths записаны фактические контракты ABI. Покрытие явно заданных путей состояния не зависит от ABI. Отсутствующие в списке измерения и кодировки не поддерживаются.</translation>
+    </message>
+    <message>
+        <source>native-context-requires-x86-64-host</source>
+        <translation>Для собственного контекста процессора требуется хост x86-64.</translation>
+    </message>
+    <message>
+        <source>native-result-is-not-portable-or-formal-evidence</source>
+        <translation>Нативный результат не доказывает переносимость или формальную корректность.</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>Нет</translation>
+    </message>
+    <message>
+        <source>owned-context-requires-x86-64-source</source>
+        <translation>Для собственного контекста требуется исходная архитектура x86-64.</translation>
+    </message>
+    <message>
+        <source>portable-32-bit-host-unqualified</source>
+        <translation>Переносимый профиль не проверен на 32-разрядных хостах.</translation>
+    </message>
+    <message>
+        <source>portable-generated-requires-owned-x64-state</source>
+        <translation>Для генерации переносимого кода требуется собственное состояние x64.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-linux-aarch64</source>
+        <translation>Для переносимой трансляции требуется Linux на AArch64.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-owned-x64-state</source>
+        <translation>Для переносимой трансляции требуется собственное состояние x64.</translation>
+    </message>
+    <message>
+        <source>private stack; external state export/refresh required; override cannot qualify an x87 return ABI</source>
+        <translation>Отдельный стек; обязательны экспорт и обновление внешнего состояния. Переопределение не подтверждает ABI возврата x87.</translation>
+    </message>
+    <message>
+        <source>processor-dependent-operation-requires-native-reference</source>
+        <translation>Операциям, зависящим от процессора, нужен нативный эталонный бэкенд.</translation>
+    </message>
+    <message>
+        <source>representation-does-not-qualify-execution</source>
+        <translation>Возможность представить инструкцию не подтверждает её выполнение.</translation>
+    </message>
+    <message>
+        <source>supported-exact</source>
+        <translation>Точная поддержка</translation>
+    </message>
+    <message>
+        <source>test_sources are regression source references, not passing results, CPU qualifications or reusable proof receipts</source>
+        <translation>test_sources ссылается на исходники регрессионных тестов, а не на успешные результаты, проверку процессора или повторно используемые свидетельства доказательства.</translation>
+    </message>
+    <message>
+        <source>translation-requires-explicit-portable-runtime</source>
+        <translation>Для трансляции требуется явно указать переносимую среду выполнения.</translation>
+    </message>
+    <message>
+        <source>typed stack; independently prove parameters, ST0 results and stack effects; ABI does not authenticate payloads</source>
+        <translation>Типизированный стек; параметры, результаты ST0 и влияние на стек доказываются отдельно. ABI не подтверждает подлинность данных.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-complete-instruction-unqualified</source>
+        <translation>В типизированном конкретном исполнении поведение всей инструкции не проверено.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-uses-value-projection</source>
+        <translation>Типизированное конкретное исполнение использует проекцию значений.</translation>
+    </message>
+    <message>
+        <source>unsupported-or-malformed-encoding</source>
+        <translation>Кодировка не поддерживается или имеет неверный формат.</translation>
+    </message>
+    <message>
+        <source>x86 GCC/Clang GNU assembly and target x87; actual source/target ABI and long-double layout; FBLD numerical scope requires decimal digits 0-9; typed BCD guards require valid CW and all exception masks; out-of-scope typed BCD inputs trap before conversion; typed FPTAN/FSINCOS/FXTRACT pairs require proved source/destination tags, canonical finite input and valid all-masked CW; FPTAN/FSINCOS require abs(input) &lt; 2^63; other pair inputs trap before execution; HighC sampled-status helpers require initialized TLS; typed C value operations require 64-bit significand long double; admitted CFG/tag/control and call preconditions</source>
+        <translation>GNU-ассемблер GCC/Clang для x86 и x87 на целевой платформе; фактические исходный и целевой ABI и представление long double. Для FBLD требуются десятичные цифры 0–9. Для типизированных проверок BCD нужны допустимое CW и все маски исключений; выход за диапазон вызывает ловушку до преобразования. Для типизированных пар FPTAN/FSINCOS/FXTRACT нужны доказанные теги источника и назначения, канонический конечный аргумент и допустимое CW со всеми масками. Для FPTAN/FSINCOS требуется abs(input) &lt; 2^63. Прочие входы пар вызывают ловушку до исполнения. Функциям HighC для выборки состояния нужен инициализированный TLS. Операции над типизированными значениями C требуют long double с 64-битной мантиссой. Необходимо выполнить предусловия графа потока управления, тегов, управления и вызовов.</translation>
+    </message>
+    <message>
+        <source>x86-64 GCC/Clang; FXSAVE/FXRSTOR; SSE3 for FISTTP; known CW/SW, tags and demanded payloads; valid PC/RC; no pending unmasked exception at waiting boundaries; authenticated ordinary memory; FBLD requires decimal digits 0-9 (undefined digits are not native-reference inputs); processor-dependent operations require explicit non-strict native-reference mode</source>
+        <translation>GCC/Clang для x86-64; FXSAVE/FXRSTOR; SSE3 для FISTTP; известные CW/SW, теги и требуемые данные; допустимые PC/RC; отсутствие отложенных немаскированных исключений в точках ожидания; аутентифицированная обычная память. Для FBLD нужны десятичные цифры 0–9 (неопределённые цифры не допускаются на входе нативного эталона). Для операций, зависящих от процессора, нужно явно выбрать нестрогий нативный эталонный режим.</translation>
+    </message>
+    <message>
+        <source>checked-refinement</source>
+        <translation>Проверка уточнения</translation>
+    </message>
+    <message>
+        <source>concrete</source>
+        <translation>Конкретное исполнение</translation>
+    </message>
+    <message>
+        <source>ir-analysis</source>
+        <translation>Анализ IR</translation>
+    </message>
+    <message>
+        <source>lift</source>
+        <translation>Подъём инструкций</translation>
+    </message>
+    <message>
+        <source>native-reference</source>
+        <translation>Нативный эталон</translation>
+    </message>
+    <message>
+        <source>native-x86</source>
+        <translation>Нативный x86</translation>
+    </message>
+    <message>
+        <source>owned-context</source>
+        <translation>Собственный контекст</translation>
+    </message>
+    <message>
+        <source>portable</source>
+        <translation>Переносимый</translation>
+    </message>
+    <message>
+        <source>symbolic</source>
+        <translation>Символьное исполнение</translation>
+    </message>
+    <message>
+        <source>translation</source>
+        <translation>Двоичная трансляция</translation>
+    </message>
+    <message>
+        <source>typed-stack</source>
+        <translation>Типизированный стек</translation>
     </message>
 </context>
 <context>

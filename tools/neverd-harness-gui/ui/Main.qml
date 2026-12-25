@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
+import "ConversationHistory.js" as ConversationHistory
 
 ApplicationWindow {
     id: window
@@ -48,6 +49,35 @@ ApplicationWindow {
     property bool removeHasRecords: false
     property string lastProject: ""
     property string lastSession: ""
+    property var conversationVisits: ConversationHistory.empty()
+    property int pendingVisit: -1
+    readonly property int previousVisit: ConversationHistory.neighbor(conversationVisits, -1, backend.projects)
+    readonly property int nextVisit: ConversationHistory.neighbor(conversationVisits, 1, backend.projects)
+    readonly property bool canVisit: !!backend.activeId && pendingVisit < 0 && switchButton.enabled
+            && !editingFiles && !settingsDialog.visible && !chatSwitcher.visible && !filePicker.visible
+
+    function rememberConversation(projectId, sessionId) {
+        const destination = window.pendingVisit
+        if (destination >= 0 && !ConversationHistory.matches(conversationVisits.entries[destination], projectId, sessionId))
+            window.pendingVisit = -1
+        window.conversationVisits = ConversationHistory.visit(conversationVisits, projectId, sessionId, window.pendingVisit)
+    }
+    function retraceConversation(index) {
+        if (!canVisit || (index !== previousVisit && index !== nextVisit) || index < 0) return
+        const entry = conversationVisits.entries[index]
+        pendingVisit = index
+        try {
+            if (backend.selectSession(entry.projectId, entry.sessionId)
+                    && ConversationHistory.matches(entry, backend.activeId, backend.activeProject.sessionId || "")) {
+                // The workspace change usually records this synchronously; the
+                // repeated visit is harmless and preserves the forward path.
+                rememberConversation(backend.activeId, backend.activeProject.sessionId || "")
+                mainChat.focusComposer()
+            }
+        } finally {
+            pendingVisit = -1
+        }
+    }
     property string noticeText: ""
     property var sideViews: []
     property int sideIndex: 0
@@ -65,6 +95,25 @@ ApplicationWindow {
         if (sideOpen) sideOpen = false
         else if (sideViews.length) sideOpen = true
         else popupAt(viewMenu, panelToggle)
+    }
+    // The client updates its selection before it notifies QML. When a menu
+    // command selects a project and opens a panel in one action, clear the
+    // previous chat's tabs first, not after opening the requested view.
+    function syncConversation(requestedView = "") {
+        const session = backend.activeProject.sessionId || ""
+        const changedProject = lastProject !== backend.activeId
+        if (changedProject || lastSession !== session) {
+            chatSwitcher.close()
+            filePicker.close()
+            lastProject = backend.activeId
+            lastSession = session
+            rememberConversation(lastProject, lastSession)
+            sideViews = []
+            sideIndex = 0
+            if (!backend.activeId || !changedProject) sideOpen = false
+            else if (sideOpen && !requestedView) requestedView = "files"
+        }
+        if (requestedView) openSide(requestedView, "")
     }
     function openSide(kind, objectId) {
         if (!backend.activeId) return
@@ -137,7 +186,10 @@ ApplicationWindow {
     }
     function showContext(projectId, objectId, origin) {
         const point = origin.mapToItem(Overlay.overlay, 0, origin.height)
-        if (!backend.selectProject(projectId)) return
+        // Inspecting a project's menu (including its prompt) is not a visit.
+        // Object commands still depend on the workbench selection.
+        if (objectId && !backend.selectProject(projectId)) return
+        contextMenu.projectId = projectId
         menuObject = objectId
         if (objectId) backend.selectObject(objectId)
         contextMenu.fit()
@@ -150,6 +202,7 @@ ApplicationWindow {
         Theme.backdrop = workspaceBackdrop
         lastProject = backend.activeId
         lastSession = backend.activeProject.sessionId || ""
+        rememberConversation(lastProject, lastSession)
         if (startupError) {
             failureText.text = startupError
             failureDialog.open()
@@ -435,7 +488,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             z: 1
-            color: Theme.softLine
+            color: Theme.navigationLine
             readonly property int sidebarWidth: grip.panelWidth
             SidebarGrip {
                 id: grip
@@ -564,6 +617,26 @@ ApplicationWindow {
                         spacing: 0
                         readonly property bool inProject: backend.activeId.length > 0 && backend.previewTitle.length === 0
                         TitleAction {
+                            objectName: "previousVisitedConversation"
+                            visible: !!backend.activeId && window.conversationVisits.entries.length > 1
+                            enabled: window.canVisit && window.previousVisit >= 0
+                            glyph: "back"
+                            hint: qsTr("Back to visited conversation")
+                            Accessible.name: hint
+                            focusPolicy: Qt.TabFocus
+                            onClicked: window.retraceConversation(window.previousVisit)
+                        }
+                        TitleAction {
+                            objectName: "nextVisitedConversation"
+                            visible: !!backend.activeId && window.conversationVisits.entries.length > 1
+                            enabled: window.canVisit && window.nextVisit >= 0
+                            glyph: "forward"
+                            hint: qsTr("Forward to visited conversation")
+                            Accessible.name: hint
+                            focusPolicy: Qt.TabFocus
+                            onClicked: window.retraceConversation(window.nextVisit)
+                        }
+                        TitleAction {
                             visible: mainChat.canFind
                             glyph: "search"
                             hint: backend.previewTitle ? qsTranslate("ChatFindBar", "Find in file")
@@ -654,7 +727,8 @@ ApplicationWindow {
                             onFilesRequested: window.openSide("files", "")
                             onEditRequested: (path, location) => window.beginEditing(path, location, false)
                             onModelSettingsRequested: window.showModelSettings()
-                            onEffortRequested: modelSettingsDialog.openEffort()
+                            onEffortRequested: sessionModelDialog.showFor(false, true)
+                            onChatModelRequested: sessionModelDialog.showFor(false)
                             onRenameRequested: suggestion => nameDialog.begin(backend.activeId, backend.activeProject.sessionId, "",
                                                                              backend.activeProject.sessionTitle, suggestion)
                             onResumeRequested: query => {
@@ -779,7 +853,8 @@ ApplicationWindow {
         onEditorRequested: (git, reason) => window.beginEditing(git ? "" : backend.previewPath, 1, git, reason)
         onContextRequested: window.showContextPicker(true)
         onAddObjectRequested: objectFileDialog.open()
-        onEffortRequested: modelSettingsDialog.openEffort()
+        onEffortRequested: sessionModelDialog.showFor(true, true)
+        onChatModelRequested: sessionModelDialog.showFor(true)
         onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
         onRenameRequested: (id, title, suggestion) => nameDialog.begin(backend.activeId, backend.activeProject.sessionId,
                                                                         id, title, suggestion)
@@ -818,6 +893,11 @@ ApplicationWindow {
     component ViewMenuItem: WorkspaceMenuItem {
         objectName: "sideView-" + glyph
     }
+    component PromptMenuItem: WorkspaceMenuItem {
+        glyph: "quote"
+        ink: Theme.chrome("RowIconList")
+        text: qsTr("Edit system prompt…")
+    }
     ThemedMenu {
         id: sessionMenu
         objectName: "sessionContextMenu"
@@ -837,6 +917,10 @@ ApplicationWindow {
             glyph: "edit"
             text: qsTr("Rename conversation") + "…"
             onTriggered: nameDialog.begin(sessionMenu.projectId, sessionMenu.sessionId, "", sessionMenu.sessionTitle)
+        }
+        PromptMenuItem {
+            objectName: "editSessionPrompt"
+            onTriggered: settingsDialog.openPrompt(sessionMenu.projectId, sessionMenu.sessionId)
         }
         WorkspaceMenuItem {
             objectName: "exportSession"
@@ -872,6 +956,7 @@ ApplicationWindow {
     ThemedMenu {
         id: contextMenu
         objectName: "projectContextMenu"
+        property string projectId
         WorkspaceMenuItem { glyph: "float"; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
         WorkspaceMenuItem {
             glyph: "open"
@@ -895,15 +980,37 @@ ApplicationWindow {
         }
         WorkspaceMenuItem { glyph: "sync"; text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
         WorkspaceMenuItem { glyph: "bookmark"; text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
-        WorkspaceMenuItem { glyph: "folder"; text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
-        WorkspaceMenuItem { glyph: "comment"; text: qsTr("Open side chat"); onTriggered: window.openSide("chat", "") }
-        WorkspaceMenuItem { glyph: "file_load"; text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
+        WorkspaceMenuItem {
+            glyph: "folder"
+            text: qsTr("Show project files in the sidebar")
+            visible: !window.menuObject
+            onTriggered: if (backend.selectProject(contextMenu.projectId)) window.syncConversation("files")
+        }
+        WorkspaceMenuItem {
+            glyph: "comment"
+            text: qsTr("Open side chat")
+            onTriggered: if (backend.selectProject(contextMenu.projectId)) window.syncConversation("chat")
+        }
+        PromptMenuItem {
+            objectName: "editProjectPrompt"
+            visible: !window.menuObject
+            onTriggered: settingsDialog.openPrompt(contextMenu.projectId)
+        }
+        WorkspaceMenuItem {
+            glyph: "file_load"
+            text: qsTr("Add analysis object…")
+            visible: !window.menuObject
+            onTriggered: if (backend.selectProject(contextMenu.projectId)) objectFileDialog.open()
+        }
         ThemedSeparator { visible: !window.menuObject }
         WorkspaceMenuItem {
             glyph: "list_remove"
             text: qsTr("Remove project…")
             visible: !window.menuObject
-            onTriggered: window.confirmRemove(backend.activeProject.name, backend.activeProject.directory, true)
+            onTriggered: {
+                const target = backend.projects.find(project => project.id === contextMenu.projectId)
+                if (target) window.confirmRemove(target.name, target.directory, true)
+            }
         }
     }
     ThemedMenu {
@@ -1295,6 +1402,12 @@ ApplicationWindow {
     }
     ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
+    SessionModelDialog {
+        id: sessionModelDialog
+        backend: controller
+        parent: Overlay.overlay
+        onGlobalRequested: window.showModelSettings()
+    }
     GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
@@ -1376,20 +1489,6 @@ ApplicationWindow {
         function onSideChatOpened() { window.openSide("chat", "") }
         function onNotice(message) { window.noticeText = message; noticeTimer.restart() }
         function onOperationError(message) { failureText.text = message; failureDialog.open() }
-        function onWorkspaceChanged() {
-            const session = backend.activeProject.sessionId || ""
-            const changedProject = window.lastProject !== backend.activeId
-            if (changedProject || window.lastSession !== session) {
-                chatSwitcher.close()
-                filePicker.close()
-                window.lastProject = backend.activeId
-                window.lastSession = session
-                window.sideViews = []
-                window.sideIndex = 0
-                // The panel shows a project's views; with none open it closes.
-                if (!backend.activeId || !changedProject) window.sideOpen = false
-                else if (window.sideOpen) window.openSide("files", "")
-            }
-        }
+        function onWorkspaceChanged() { window.syncConversation() }
     }
 }

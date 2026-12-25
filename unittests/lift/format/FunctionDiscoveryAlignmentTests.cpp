@@ -10,6 +10,8 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/loader/DataSymbolBinding.h"
+#include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -28,6 +30,8 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <map>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -675,6 +679,135 @@ TEST(FunctionDiscoveryAlignment, UsesVirtualAddressForEveryArchitecture) {
       }
     }
   }
+}
+
+// A stub of .plt.got jumps through a GOT slot that only a GLOB_DAT
+// relocation binds. The function such a slot is bound to is an import as
+// one bound by a JUMP_SLOT is, so the stub forwards to it by name; a slot
+// bound to an object, to a function the image defines, or to two names is
+// none.
+TEST(FunctionDiscoveryAlignment, PairsPltGotStubsWithFunctionsGlobDatBinds) {
+  constexpr va_t StubVA = 0x2000, SlotVA = 0x4000;
+  enum Slot : va_t {
+    Malloc = SlotVA,
+    Stdout = SlotVA + 8,
+    Own = SlotVA + 16,
+    Free = SlotVA + 24,
+    Twice = SlotVA + 32,
+    Finalize = SlotVA + 40
+  };
+  // Six stubs of 16 bytes: endbr64; jmp [rip+slot]; nop.
+  std::vector<uint8_t> Stubs(6 * 16, 0x90);
+  for (unsigned N = 0; N < 6; ++N) {
+    const uint8_t Endbr64[] = {0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x25};
+    std::copy(std::begin(Endbr64), std::end(Endbr64), Stubs.begin() + N * 16);
+    writeLE<int32_t>(
+        Stubs.data() + N * 16 + 6,
+        static_cast<int32_t>(SlotVA + N * 8 - (StubVA + N * 16 + 10)));
+  }
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Img.Segments.push_back(executableSegment(StubVA, Stubs));
+  Segment Got;
+  Got.VA = SlotVA;
+  Got.Size = 6 * 8;
+  Got.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Got.Data.assign(Got.Size, 0);
+  Img.Segments.push_back(Got);
+  // The relocations as the loader records them, each slot's storage with it.
+  const auto Bind = [&](va_t Address, const char *Name, uint32_t Type,
+                        uint8_t SymbolType, bool Defined,
+                        uint8_t Binding = llvm::ELF::STB_GLOBAL) {
+    ELFRelocationSymbol Sym;
+    Sym.SectionIndex = Defined ? 1 : llvm::ELF::SHN_UNDEF;
+    Sym.Binding = Binding;
+    Sym.Type = SymbolType;
+    Sym.Name = Name;
+    RelocationEntry R;
+    R.Address = Address;
+    R.Type = Type;
+    R.HasExplicitAddend = true;
+    R.SymbolName = Name;
+    R.ELF = ELFRelocationProvenance{};
+    R.ELF->Symbol = Sym;
+    elf_loader::recordImportSlotBinding(Type, Address, Name, !Defined, 0, Img);
+    Img.Relocations.push_back(std::move(R));
+  };
+  using namespace llvm::ELF;
+  Bind(Malloc, "malloc", R_X86_64_GLOB_DAT, STT_FUNC, false);
+  Bind(Stdout, "stdout", R_X86_64_GLOB_DAT, STT_OBJECT, false);
+  Bind(Own, "own", R_X86_64_GLOB_DAT, STT_FUNC, true);
+  Bind(Free, "free", R_X86_64_JUMP_SLOT, STT_FUNC, false);
+  Bind(Finalize, "__cxa_finalize", R_X86_64_GLOB_DAT, STT_FUNC, false,
+       STB_WEAK);
+  // free's slot has its import already, as .rela.plt gives it one.
+  Img.Imports.push_back({"extern", "free", 0, Free});
+
+  // A read of such a slot is the function's address
+  // (collectDataSymbolBindings), null where a weak one has no definition.
+  // A PLT's slot may hold its stub until the first call: it binds no read.
+  const std::map<va_t, DataSymbolBinding> Bound =
+      collectDataSymbolBindings(Img);
+  ASSERT_EQ(Bound.count(Malloc), 1u);
+  EXPECT_EQ(Bound.at(Malloc).Name, "malloc");
+  EXPECT_TRUE(Bound.at(Malloc).Function);
+  EXPECT_FALSE(Bound.at(Malloc).Weak);
+  ASSERT_EQ(Bound.count(Finalize), 1u);
+  EXPECT_TRUE(Bound.at(Finalize).Function);
+  EXPECT_TRUE(Bound.at(Finalize).Weak);
+  EXPECT_FALSE(Bound.count(Free));
+  EXPECT_FALSE(Bound.count(Own));
+  ASSERT_EQ(Bound.count(Stdout), 1u);
+  EXPECT_FALSE(Bound.at(Stdout).Function);
+  // Two names for one slot are no binding to read, and no import.
+  Bind(Twice, "first", R_X86_64_GLOB_DAT, STT_FUNC, false);
+  Bind(Twice, "second", R_X86_64_GLOB_DAT, STT_FUNC, false);
+  EXPECT_THROW(collectDataSymbolBindings(Img), std::invalid_argument);
+
+  EXPECT_EQ(elf_loader::recordBoundFunctionImports(Img), 2u);
+  ASSERT_EQ(Img.Imports.size(), 3u);
+  EXPECT_EQ(Img.Imports[1].Name, "malloc");
+  EXPECT_EQ(Img.Imports[1].IATAddr, va_t(Malloc));
+  EXPECT_EQ(Img.Imports[2].Name, "__cxa_finalize");
+  EXPECT_EQ(elf_loader::recordBoundFunctionImports(Img), 0u);
+  EXPECT_EQ(Img.Imports.size(), 3u);
+
+  scanImportThunks(Img);
+  const struct {
+    unsigned Stub;
+    const char *Import;
+  } Forwards[] = {{0, "malloc"}, {1, nullptr}, {2, nullptr},
+                  {3, "free"},   {4, nullptr}, {5, "__cxa_finalize"}};
+  for (const auto &Forward : Forwards) {
+    SCOPED_TRACE(Forward.Stub);
+    const Import *Resolved = Img.findImportStubAt(StubVA + Forward.Stub * 16);
+    if (!Forward.Import) {
+      EXPECT_EQ(Resolved, nullptr);
+      continue;
+    }
+    ASSERT_NE(Resolved, nullptr);
+    EXPECT_EQ(Resolved->Name, Forward.Import);
+  }
+
+  // PowerPC64 ELFv1 binds a function descriptor's address into such a slot,
+  // which is what `&function` is there and no code a call through an
+  // import's slot reaches: the import rule names the architectures it is
+  // for and no other gains an import, while a read stays the address.
+  BinaryImage PPC;
+  PPC.Arch = Arch::PPC64ELFv1;
+  PPC.Bits = Bitness::Bits64;
+  PPC.Format = BinaryFormat::ELF;
+  PPC.Segments.push_back(Got);
+  RelocationEntry Descriptor = Img.Relocations.front();
+  Descriptor.Type = R_PPC64_GLOB_DAT;
+  PPC.Relocations.push_back(Descriptor);
+  EXPECT_EQ(elf_loader::recordBoundFunctionImports(PPC), 0u);
+  EXPECT_TRUE(PPC.Imports.empty());
+  const auto Read = collectDataSymbolBindings(PPC);
+  ASSERT_EQ(Read.size(), 1u);
+  EXPECT_TRUE(Read.begin()->second.Function);
 }
 
 TEST(FunctionDiscoveryAlignment, StartsIBTImportThunksAtTheirEndbr) {

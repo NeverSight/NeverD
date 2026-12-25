@@ -12,6 +12,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
+#include "DiagnosticText.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -348,7 +349,7 @@ void LineagePageView::page(qint64 First) {
         }
         if (Reply["status"] != QJsonValue("ok")) {
           const auto Failure = Reply["error"].toObject();
-          auto Error = Failure["message"].toString();
+          auto Error = workerDiagnostic(Failure["message"].toString());
           if (Failure["code"] == QJsonValue("resource_limited"))
             Error += tr(" Try fewer rows or adjust Resource settings.");
           Status->setText(Rows.isEmpty()

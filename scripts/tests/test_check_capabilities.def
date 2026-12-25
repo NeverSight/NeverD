@@ -4,5 +4,15 @@
   "analysis.mips.micromips32-r2": "experimental",
   "analysis.mips.dsp32-r2": "experimental",
   "analysis.mips.mips16-r2": "experimental",
-  "analysis.mips.msa32-r5": "experimental"
+  "analysis.mips.msa32-r5": "experimental",
+  "analysis.xbe-image": "experimental",
+  "analysis.psx-executable": "experimental",
+  "analysis.mips-r5900": "experimental",
+  "analysis.playstation-disc": "experimental",
+  "analysis.pe-hybrid": "experimental",
+  "analysis.xbox-disc": "experimental",
+  "analysis.static-library": "experimental",
+  "analysis.macho-fileset": "experimental",
+  "analysis.img4": "experimental",
+  "analysis.esp-app-image": "experimental"
 }

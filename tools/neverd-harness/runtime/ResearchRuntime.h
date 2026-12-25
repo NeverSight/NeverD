@@ -27,6 +27,7 @@
 namespace neverd::harness {
 class ExpertCheck;
 class ExpertBatch;
+class SeriesChannel;
 struct ObjectImportHost {
   QPointer<HarnessLoop> Loop;
   QString Scope;
@@ -46,6 +47,12 @@ struct RequestObjectImport {
 using RequestThreadFork =
     std::function<QJsonObject(const QString &title, const QString &through)>;
 
+// Resolved once for the owning conversation at the start of each turn.
+struct PromptInstructions {
+  QString Text;
+  bool Replace = false;
+};
+
 struct ResearchRunOptions {
   QString SessionId;
   bool CompactOnly = false;
@@ -57,6 +64,7 @@ struct ResearchRunOptions {
   QString WorkerPath;
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
+  PromptInstructions Instructions;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
   std::shared_ptr<const AnswerSchema> OutputSchema;
@@ -91,7 +99,7 @@ public:
   void messageEdited(const QJsonObject &usage);
   static QVariantMap savedPreviewTotals(const QString &directory);
   SessionUsage &sessionUsage() { return SessionTotals; }
-  void restoreRejectedInput(QJsonObject &conversation) const;
+  void finishInputs(QJsonObject &conversation);
   bool start(const Project &project, const ModelProfile &profile, QString key,
              QString mcp, const QString &prompt, const QString &objectId,
              QJsonArray sharedMemory, QString &error,
@@ -104,7 +112,7 @@ public:
   bool hasExperts() const { return ActiveBatch || !Experts.isEmpty(); }
   bool startBatch(const Project &project, const ModelProfile &profile,
                   const QString &key, const QJsonObject &settings,
-                  QString &error);
+                  QString &error, SeriesChannel *channel = nullptr);
   QVariantMap expertBatch() const { return LastBatch.toVariantMap(); }
   bool acceptsExpert() const {
     return AsyncAllowed && !Cancelling && !compactOnly() && !reviewPending();
@@ -125,6 +133,9 @@ public:
                            const QString &identity) const;
   QString selectedObjectId() const { return SelectedId; }
   bool reviewPending() const { return PendingReviews != 0; }
+  bool canSteer() const {
+    return Running && !Cancelling && Root && Root->canSteer();
+  }
   bool steer(const QString &inputId, const QString &text, QString &error,
              const QString &userText = {});
   bool running() const { return Running; }
@@ -179,6 +190,7 @@ private:
   bool openRun(QString &error);
   QString validateMember(Task &task, bool autoResume = false,
                          bool batch = false) const;
+  QString memberStorage(Task &task, bool autoResume) const;
   bool prepareSubtask(Task &task, QString &error);
   // An expert owns a private runtime and audit. Only per-chat admission,
   // usage and the result inbox live across foreground turns.
@@ -264,9 +276,17 @@ private:
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
   QString SessionId, ContextDirectory, UserPrompt;
+  PromptInstructions Instructions;
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
   QPointer<ModelClient> GoalReviewer;
+  QNetworkAccessManager *ReplyPool = nullptr;
+  QList<ModelClient *> ReplyClients;
+  QString PreviousUpdate;
+  QVariantMap SteerReplies;
+  ModelClient *steerReplyClient();
+  void replyToSteer(const QString &inputId, const QString &userText);
+  void stopSteerReplies();
   void reviewGoal(const QString &answer, std::function<void()> finish);
   QJsonArray SharedMemory;
   QJsonArray MemoryEvidence;

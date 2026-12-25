@@ -55,6 +55,7 @@
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -1322,6 +1323,50 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   };
   for (const MedFunc &F : Result.MedFuncs)
     enqueueCallees(calleesToRead(F, Img, Result));
+  // A maximum stack index proves no individual hole. Only selected calls
+  // need the extra body read, not all of a summarized callee's descendants.
+  // A COFF leaf need not have a runtime-function record. An export alone
+  // could be data, but an actual direct call to that exact exported code
+  // entry also supplies an edge for this bounded source-only read. Do not
+  // add exports as CFG boundaries or as authenticated function entries.
+  if (SourceParameterReads &&
+      (Convention->StackArgumentSummary ||
+       (Img.Format == BinaryFormat::COFF && !Img.Exports.empty()))) {
+    const auto Layout =
+        getTargetRegInfo(Img.Arch).sourceIntegerArgumentLayout(Img.abiFormat());
+    std::set<va_t> ExportCandidates;
+    for (const MedFunc &F : Result.MedFuncs)
+      for (const MedBlock &Block : F.Blocks)
+        for (const MedOp &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+              !Op.Inputs[0].isConst() || Op.SourceCallHint ||
+              Op.ExactArguments || Op.CalleeVariadicFrom >= 0 ||
+              Op.CalleeVectorArgs > 0)
+            continue;
+          if (Op.CalleeStackArgs >= 0 &&
+              Op.CalleeStackArgs <=
+                  static_cast<int>(Layout.Registers.size()) + 1)
+            continue;
+          const va_t Target = Op.Inputs[0].ConstVal;
+          if (Present.count(Target) || Queued.count(Target) ||
+              Result.CallPrototypeArguments.count(Target) ||
+              Result.CallUserPrototypes.count(Target))
+            continue;
+          if (Op.CalleeStackArgs >= 0)
+            enqueue(Target);
+          if (Img.Format == BinaryFormat::COFF && !Img.Exports.empty() &&
+              !Op.IsTailCall && !Queued.count(Target))
+            ExportCandidates.insert(Target);
+        }
+    if (!ExportCandidates.empty())
+      for (const Export &E : Img.Exports)
+        if (ExportCandidates.contains(E.Addr) &&
+            Img.isFunctionEntryCandidateAt(E.Addr) &&
+            Img.getSectionFor(E.Addr) && Img.isCodeAddress(E.Addr) &&
+            !Img.findImportAt(E.Addr) && !Img.isImportStubAt(E.Addr) &&
+            Queued.insert(E.Addr).second)
+          Pending.push_back(E.Addr);
+  }
   // A kept body's are read where it was kept.
   const auto enqueueSourcePrefixes =
       [&](const OmittedCalleeMemo::Conversion &Conversion) {
@@ -1516,6 +1561,86 @@ int integerParameterIndex(const MedVar &Param,
   return Param.Kind == MedVar::Param ? Param.Id : -1;
 }
 
+using ArgumentSlots = std::bitset<limits::kMaxCallArgs>;
+
+/// Is this a platform integer signature extending onto the stack? An i386
+/// cdecl argument starts on the stack, not after the fastcall registers.
+/// An amended register order or a promoted prefix does not prove this layout.
+ArgumentSlots platformStackWords(const MedFunc &F, const BinaryImage &Img) {
+  const auto Layout =
+      getTargetRegInfo(Img.Arch).sourceIntegerArgumentLayout(Img.abiFormat());
+  const size_t First = Layout.Registers.size();
+  if (F.Params.size() <= First || F.Params.size() > limits::kMaxCallArgs ||
+      F.SkippedSSA || F.AnalysisOnly || F.IsVariadic || F.SourceTypeHint ||
+      F.SourceParametersBound || F.EntryKind != StackEntryKind::Call ||
+      (F.ReturnType && F.ReturnType->Kind == NdTypeKind::Float) ||
+      F.RegistrationStates || F.StackArgumentsOnly || F.CalleePopBytes ||
+      !F.IntegerArgumentRegisters.empty() || !F.MultiReturn.empty() ||
+      F.ConsumesX87Argument || !F.FPParamScalarBytes.empty())
+    return {};
+  // An inline compact EHABI descriptor names a standard personality,
+  // but has no space for handler data. It only describes a frame step.
+  if (const auto &EH = F.ExceptionMetadata;
+      EH && !EH->describesUnwindOnly() &&
+      !(EH->ParseStatus == ExceptionParseStatus::Complete && EH->ARMEHABI &&
+        EH->ARMEHABI->Kind == ARMEHABIEntryKind::InlineCompact &&
+        !EH->hasLanguageTable() && !EH->HandlerDataVA && !EH->Rust &&
+        !EH->ObjC && !EH->Dwarf))
+    return {};
+  ArgumentSlots Words;
+  for (size_t I = 0; I < F.Params.size(); ++I) {
+    const auto &P = F.Params[I];
+    if (I < First) {
+      if (P.RegOff != Layout.Registers[I])
+        return {};
+    } else if (P.Kind != MedVar::Param || P.RegOff != kNoParamReg ||
+               P.Id != static_cast<int>(I) || P.Size != Layout.SlotBytes) {
+      return {};
+    } else {
+      Words.set(I);
+    }
+  }
+  return Words;
+}
+
+/// In a selection the C writers cannot see the omitted definition. A
+/// straight-line leaf with all incoming reads rewritten to parameters gives
+/// the same evidence as an emitted body. Require no residual reads, escapes
+/// through shared stores or implicit calls. A frame-pointer save to private
+/// memory does not read an incoming word.
+ArgumentSlots unreadLeafStackWords(const MedFunc &F, const BinaryImage &Img,
+                                   ArgumentSlots Unread) {
+  if (Unread.count() < 2 || F.Blocks.size() != 1 ||
+      !F.Blocks.front().Phis.empty() || F.Blocks.front().Ops.empty() ||
+      F.Blocks.front().Ops.back().Opcode != NdOp::RETURN ||
+      !F.MutableStackParamHomes.empty())
+    return {};
+  EntryStackOffsetProof Stack(F, Img.Arch, Img.abiFormat());
+  for (const auto &Op : F.Blocks.front().Ops) {
+    if (Op.Opcode == NdOp::STORE) {
+      const auto Off = Stack.offset(Op.Inputs[0]);
+      if (!Off || !isSourcePrivateFrameAccess(F, Img.Arch, Img.abiFormat(),
+                                              *Off, Op.Inputs[1].Size))
+        return {};
+    } else if (opcodeSupportsMemoryAddressSpace(Op.Opcode) ||
+               Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+               Op.Opcode == NdOp::INDIR_BR)
+      return {};
+    for (unsigned I = 0; I < Op.NumInputs; ++I) {
+      const auto &V = Op.Inputs[I];
+      if (V.Kind == MedVar::Stack)
+        return {};
+      if (V.Kind == MedVar::Param && V.RegOff == kNoParamReg) {
+        if (V.Id < 0 || static_cast<size_t>(V.Id) >= F.Params.size())
+          return {};
+        Unread.reset(V.Id);
+      }
+    }
+  }
+  // An actual last read anchors the positions, not a padded declaration.
+  return Unread.test(F.Params.size() - 1) ? ArgumentSlots{} : Unread;
+}
+
 /// An ordinary cached recovery needs only its final arity. A binary80
 /// consumer also needs its parameter carriers to preserve the last argument
 /// and materialize explicit unknowns for a missing ordinary prefix.
@@ -1587,10 +1712,11 @@ void boundRecoveredArguments(MedCallInfo &Call, const MedFunc &Callee) {
 /// ABI: the hidden result buffer stays an explicit trailing C parameter.
 std::optional<MedFunc> scalarCalleeDeclaration(const BinaryImage &Image,
                                                const MedFunc &Body,
-                                               size_t ParameterCount) {
-  if ((Image.Arch != Arch::X64 && Image.Arch != Arch::AArch64) ||
+                                               bool StackWords) {
+  const size_t ParameterCount = Body.Params.size();
+  if ((Image.Arch != Arch::X64 && Image.Arch != Arch::AArch64 &&
+       !(StackWords && (Image.Arch == Arch::ARM || Image.Arch == Arch::X86))) ||
       Body.SourceTypeHint || Body.SourceParametersBound || Body.IsVariadic ||
-      Body.Params.size() != ParameterCount ||
       Body.TypedParams.size() != ParameterCount ||
       !Body.IntegerArgumentRegisters.empty() || !Body.MultiReturn.empty() ||
       Body.ReturnsNoValue || Body.ReturnsVectorRegister ||
@@ -1630,10 +1756,10 @@ std::optional<MedFunc> scalarCalleeDeclaration(const BinaryImage &Image,
         return std::nullopt;
     }
   }
-  // AArch64's ordinary scalar parameter projection is unchanged by an unwind
-  // record. This declaration supplies neither the body nor its EH semantics.
-  // Other exception conventions retain their existing admission boundary.
-  if (Body.ExceptionMetadata &&
+  // An ordinary stack-word projection has already excluded language handlers.
+  // AArch64's floating declarations retain their existing admission boundary.
+  // This declaration supplies neither a body nor EH semantics.
+  if (Body.ExceptionMetadata && !StackWords &&
       (!(HasFloating || FloatingResult) || Image.Arch != Arch::AArch64))
     return std::nullopt;
   MedFunc Declaration;
@@ -1647,13 +1773,57 @@ std::optional<MedFunc> scalarCalleeDeclaration(const BinaryImage &Image,
   return Declaration;
 }
 
+/// A leaf's first stack word may follow unused register positions.
+/// detectStackParams gives these positions placeholders to keep the
+/// physical layout. Do not promote them to live-ins of its callers.
+/// A forwarding function can have real parameters without an entry
+/// definition; neither its placeholders nor a declared ABI are padding
+/// on that evidence alone.
+int incomingRegisterArity(const MedFunc &Func, int MaxRegisterIndex,
+                          const BinaryImage &Img) {
+  const int Count = MaxRegisterIndex + 1;
+  if (Count <= 0 || static_cast<size_t>(Count) >= Func.Params.size() ||
+      Func.Params[Count - 1].Id >= 0 || Func.IsVariadic ||
+      Func.SourceParametersBound || Func.SourceTypeHint ||
+      Func.ExactRegisterParameters || !Func.IntegerArgumentRegisters.empty() ||
+      Func.SkippedSSA || Func.Blocks.empty() || !Func.MultiReturn.empty() ||
+      !Func.CallInfos.empty())
+    return Count;
+  // A separate floating-point bank sits between the padded integer
+  // registers and the stack. A double passed on the stack does not make
+  // any of those padding positions live in the caller.
+  if (Func.Params[Count].RegOff != kNoParamReg) {
+    const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
+    if (!Convention || Convention->PositionalArgumentSlots)
+      return Count;
+    const auto &TRI = getTargetRegInfo(Img.Arch);
+    size_t I = Count;
+    while (I < Func.Params.size() &&
+           TRI.isFPArgReg(Func.Params[I].RegOff, Img.abiFormat()))
+      ++I;
+    if (I == Func.Params.size() || Func.Params[I].RegOff != kNoParamReg)
+      return Count;
+  }
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        return Count;
+  int Read = Count;
+  while (Read > 0 && Func.Params[Read - 1].Kind == MedVar::Param &&
+         Func.Params[Read - 1].RegOff != kNoParamReg &&
+         Func.Params[Read - 1].Id < 0)
+    --Read;
+  return Read;
+}
+
 /// The integer register arguments a call to \p Func passes through: its
 /// register parameters through \p MaxRegisterIndex, but only the named ones
 /// of a variadic function whose save area spills the rest, as AAPCS's save
 /// area (VariadicFirstRegister) or System V's va_start (VaStartNamedGPRs)
 /// counts them.  Past them a call passes what its caller sets.
-int callRegisterArity(const MedFunc &Func, int MaxRegisterIndex) {
-  const int Arity = MaxRegisterIndex + 1;
+int callRegisterArity(const MedFunc &Func, int MaxRegisterIndex,
+                      const BinaryImage &Img) {
+  const int Arity = incomingRegisterArity(Func, MaxRegisterIndex, Img);
   const int Named = Func.VariadicFirstRegister >= 0 ? Func.VariadicFirstRegister
                                                     : Func.VaStartNamedGPRs;
   return Func.IsVariadic && Named >= 0 ? std::min(Arity, Named) : Arity;
@@ -1749,7 +1919,7 @@ OmittedCalleeMemo::CalleeSummary summarizeCallee(const MedFunc &MF,
     }
   }
   std::sort(FPRegs.begin(), FPRegs.end());
-  Summary.RegArity = callRegisterArity(MF, MaxRegIdx);
+  Summary.RegArity = callRegisterArity(MF, MaxRegIdx, Img);
   Summary.TotalArity = callRecoveryTotalArity(MF, MaxIdx);
   Summary.IsVariadic = MF.IsVariadic;
   Summary.VectorArguments = MF.takesVectorArgumentRegisters();
@@ -1959,7 +2129,7 @@ OmittedCalleeMemo::ProbeSignature probeSignature(
     }
   }
   std::sort(Gives.FPRegs.begin(), Gives.FPRegs.end());
-  Gives.RegisterArity = callRegisterArity(Probe, MaxRegIdx);
+  Gives.RegisterArity = callRegisterArity(Probe, MaxRegIdx, Img);
   Gives.MaxArgumentIndex = MaxIdx;
   Gives.RecoveryTotalArity = callRecoveryTotalArity(Probe, MaxIdx);
   Gives.IsVariadic = Probe.IsVariadic;
@@ -2961,7 +3131,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     // without renaming the stack values already in the body. Bound the
     // signature by both the highest position and the distinct words.
     MaxI = std::max(MaxI, IntegerWords - 1);
-    return std::make_pair(MaxRI + 1, callRecoveryTotalArity(MF, MaxI));
+    return std::make_pair(incomingRegisterArity(MF, MaxRI, Img),
+                          callRecoveryTotalArity(MF, MaxI));
   };
   // Recovery changes the bodies it recovers: copies of the kept ones.  The
   // memo keeps what each recovery of a kept body read and gave, which one
@@ -3351,6 +3522,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // forwarder promotion, so incidental live registers do not become extra
   // arguments merely because output was restricted to its caller.
   std::map<va_t, RecoveredArgumentBound> SignatureBounds;
+  std::map<va_t, ArgumentSlots> UnreadStack;
   std::map<va_t, TypeRef> SourceCalleeTypes;
   std::set<va_t> DirectTargets, DeclaredTargets;
   std::map<va_t, uint16_t> ReturnBytes;
@@ -3373,6 +3545,11 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     for (const MedCallInfo &Call : Function.CallInfos)
       if (!Call.IsIndirect) {
         DirectTargets.insert(Call.TargetAddr);
+        if (SourceParameterReads &&
+            llvm::any_of(Call.Args, [](const MedVar &A) {
+              return A.Kind == MedVar::Unspecified;
+            }))
+          UnreadStack.try_emplace(Call.TargetAddr);
         // A register save area in an omitted variadic callee is not a
         // fixed scalar prototype. Publishing one pads shorter calls with
         // zeroes, overriding the argument list recovered from the format.
@@ -3387,21 +3564,28 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
     // A memo hit retains the final arity. Only publish types when recovery
     // kept the original complete carrier list; inserted forwarder operands
     // or a changed order cannot borrow the conversion's old typed prefix.
-    if ((SourceDeclarations || SourceParameterReads) && !Regparm &&
-        I < Recovered && Omitted[I].Bounds && Omitted[I].PreservesDeclaration &&
+    const bool Stable =
+        (SourceDeclarations || SourceParameterReads) && I < Recovered &&
+        Omitted[I].Bounds && Omitted[I].PreservesDeclaration &&
+        Omitted[I].Parameters == F.Params.size() &&
         DirectTargets.count(F.Entry) && !DeclaredTargets.count(F.Entry) &&
         !Result.CallPrototypeArguments.count(F.Entry) &&
-        !Result.CallUserPrototypes.count(F.Entry))
-      if (auto Declaration =
-              scalarCalleeDeclaration(Img, F, Omitted[I].Parameters))
+        !Result.CallUserPrototypes.count(F.Entry);
+    const auto Words = Stable ? platformStackWords(F, Img) : ArgumentSlots{};
+    if (Words.any())
+      if (auto It = UnreadStack.find(F.Entry); It != UnreadStack.end())
+        It->second = unreadLeafStackWords(F, Img, Words);
+    if (Stable && (!Regparm || Words.any()))
+      if (auto Declaration = scalarCalleeDeclaration(Img, F, Words.any()))
         // A cached scalar body cannot narrow a caller-proven register pair.
         // Leave the wider declaration to the ordinary call-result emitter.
         if (ReturnBytes[F.Entry] <= Declaration->ReturnType->Size &&
             (Declaration->ReturnType->Kind != NdTypeKind::Float ||
              !NonFloatingResults.contains(F.Entry))) {
-          // Both C routes use the same complete scalar types. Integer-only
-          // HighC declarations retain their established rendering policy.
-          if (!Declaration->FPParamScalarBytes.empty() ||
+          // Empty parentheses declare zero arguments in C23. Carry the
+          // actual fixed stack signature, not a variadic substitute: unnamed
+          // words can use a different location (notably on Darwin AArch64).
+          if (Words.any() || !Declaration->FPParamScalarBytes.empty() ||
               Declaration->ReturnType->Kind == NdTypeKind::Float) {
             std::vector<TypeRef> Parameters;
             for (const auto &Parameter : Declaration->TypedParams)
@@ -3443,8 +3627,17 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         continue;
       auto It = CI.IsIndirect ? SignatureBounds.end()
                               : SignatureBounds.find(CI.TargetAddr);
-      if (It != SignatureBounds.end())
+      if (It != SignatureBounds.end()) {
         boundRecoveredArguments(CI, It->second);
+        if (const auto Holes = UnreadStack.find(CI.TargetAddr);
+            CI.VarArgFixedCount < 0 && Holes != UnreadStack.end() &&
+            Holes->second.any() && CI.FloatingRegisterArgCount <= 0 &&
+            CI.Args.size() == It->second.Parameters &&
+            CI.Args.size() <= Holes->second.size())
+          for (size_t I = 0; I < CI.Args.size(); ++I)
+            if (CI.Args[I].Kind == MedVar::Unspecified && Holes->second.test(I))
+              CI.Args[I] = MedVar::makeConst(0, CI.Args[I].Size);
+      }
       if (auto Type = SourceCalleeTypes.find(CI.TargetAddr);
           !CI.IsIndirect && !CI.SourceCallHint &&
           Type != SourceCalleeTypes.end() &&
@@ -3470,22 +3663,26 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       foldX86LinuxUnreadMerges(F, Img.Arch);
 
   const auto Support = omittedPrintSupport(Img, Result, OmittedCallees);
-  if (Support.empty())
-    return;
-  // An arity-only memo cannot establish where a register went. Reuse the
-  // recovered bodies when present and rebuild only the missing transfers.
-  PipelineResult Proof;
-  copyCallSignatureFacts(Result, Proof);
-  Proof.MedFuncs.reserve(Support.size());
-  for (size_t I : Support) {
-    if (I < Recovered && Omitted[I].Body)
-      Proof.MedFuncs.push_back(std::move(*Omitted[I].Body));
-    else
-      recover(Proof.MedFuncs.emplace_back(*OmittedCallees[I]));
+  if (!Support.empty()) {
+    // An arity-only memo cannot establish where a register went. Reuse the
+    // recovered bodies when present and rebuild only the missing transfers.
+    PipelineResult Proof;
+    copyCallSignatureFacts(Result, Proof);
+    Proof.MedFuncs.reserve(Support.size());
+    for (size_t I : Support) {
+      if (I < Recovered && Omitted[I].Body)
+        Proof.MedFuncs.push_back(std::move(*Omitted[I].Body));
+      else
+        recover(Proof.MedFuncs.emplace_back(*OmittedCallees[I]));
+    }
+    matchCallsToCalleeSignatures(Img, Proof);
+    med_calling_conv_detail::bindOmittedPrintWords(Img, Result.MedFuncs,
+                                                   Proof.MedFuncs);
   }
-  matchCallsToCalleeSignatures(Img, Proof);
-  med_calling_conv_detail::bindOmittedPrintWords(Img, Result.MedFuncs,
-                                                 Proof.MedFuncs);
+  // Single-function LLVM views and source inlining also rebuild CallInfos.
+  // Keep their bounds here, before a consumer sizes overflow or observes
+  // the outgoing stack, not just in the two module pipelines.
+  med_calling_conv_detail::boundSourcePrintCalls(Img, Result.MedFuncs);
 }
 
 void matchCallsToCalleeSignatures(const BinaryImage &Img,

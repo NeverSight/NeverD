@@ -597,6 +597,45 @@ llvm::Value *MedLLVMEmitter::emitX86IntrinsicValue(const MedOp &Op,
             x86_linux::stateConstraints(TargetArch, *State), true),
         Args, "xstate.status");
   }
+  if (IC == I::X86LinuxVaStart) {
+    auto &F = *Builder.GetInsertBlock()->getParent();
+    if (TargetArch != Arch::X86 || Op.NumInputs != 1 || Op.Output.Size != 4 ||
+        !F.isVarArg() || F.arg_empty())
+      throw std::invalid_argument("invalid private Linux va_list");
+    // Allocate once per function invocation, but start the list only on
+    // the edge that actually forwards it.
+    auto &Entry = F.getEntryBlock();
+    llvm::IRBuilder<> Frame(&Entry, Entry.getFirstInsertionPt());
+    // Its MedIR load reads the native i386 address as an integer word.
+    auto *Home = Frame.CreateAlloca(Builder.getInt32Ty(), nullptr, "args");
+    Builder.CreateCall(llvm::Intrinsic::getOrInsertDeclaration(
+                           Mod, llvm::Intrinsic::vastart, {Home->getType()}),
+                       {Home});
+    return Builder.CreatePtrToInt(Home, Builder.getInt32Ty());
+  }
+  if (IC == I::X86LinuxGetUser64) {
+    if (TargetArch != Arch::X86 || Op.NumInputs != 3 || Op.Output.Size != 4 ||
+        Op.Inputs[1].Size != 4 || !Op.Inputs[2].isConst() ||
+        Op.Inputs[2].ConstVal > 1 || Op.IntrinsicOutputs.size() != 3)
+      throw std::invalid_argument("invalid i386 get_user result");
+    auto *Word = Builder.getInt32Ty();
+    auto *Address = getVar(Op.Inputs[1], Builder);
+    if (Address->getType()->isPointerTy())
+      Address = Builder.CreatePtrToInt(Address, Word);
+    if (Address->getType() != Word)
+      throw std::invalid_argument("invalid i386 get_user pointer");
+    auto *Type = llvm::FunctionType::get(
+        llvm::StructType::get(Word, Word, Word), {Word}, false);
+    const auto Text = Op.Inputs[2].ConstVal ? x86_linux::GetUser64NoCheckAsm
+                                            : x86_linux::GetUser64Asm;
+    auto *Call = Builder.CreateCall(
+        llvm::InlineAsm::get(Type, Text, x86_linux::GetUser64Constraints, true),
+        {Address}, "user.words");
+    PendingIntrinsicCount = 3;
+    for (unsigned I = 0; I < PendingIntrinsicCount; ++I)
+      PendingIntrinsicOutputs[I] = Builder.CreateExtractValue(Call, I);
+    return PendingIntrinsicOutputs[0];
+  }
   if (IC == I::X86LinuxStackPointer) {
     if (TargetArch != Arch::X86 || Op.NumInputs != 1 || Op.Output.Size != 4)
       throw std::invalid_argument("invalid i386 Linux stack read");

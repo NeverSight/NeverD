@@ -505,8 +505,8 @@ bool SessionIndex::save(const Project &project, QString &error) const {
       document, error);
 }
 
-bool SessionIndex::saveAfterDeletion(const Project &project, const QString &id,
-                                     const QStringList &branches,
+bool SessionIndex::saveAfterDeletion(const Project &project,
+                                     const QStringList &targets,
                                      QString &error) const {
   const QDir state(ProjectStore::stateDirectory(project));
   const auto local = [](const QString &path) {
@@ -523,8 +523,6 @@ bool SessionIndex::saveAfterDeletion(const Project &project, const QString &id,
   // The original chat shares router/ with project memory. Move only files
   // owned by these chats, leaving evidence, run audits and other notes alone.
   QStringList files, directories;
-  auto targets = branches;
-  targets.append(id);
   for (const auto &target : targets) {
     const auto root = ProjectStore::sessionDirectory(project, target);
     if (root.isEmpty() || !local(root))

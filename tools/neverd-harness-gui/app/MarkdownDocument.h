@@ -12,20 +12,17 @@
 #include "SourceSyntax.h"
 
 #include <QColor>
-#include <QPointer>
-#include <QQuickTextDocument>
+#include <QFont>
 #include <QTextDocument>
 #include <QVariantList>
 
 namespace neverd::harness {
 class MarkdownDocument : public QObject {
   Q_OBJECT
-  Q_PROPERTY(QQuickTextDocument *document READ document WRITE setDocument NOTIFY
-                 documentChanged)
 public:
   explicit MarkdownDocument(QObject *parent = nullptr);
-  QQuickTextDocument *document() const { return Target; }
-  void setDocument(QQuickTextDocument *document);
+  QTextDocument &textDocument() { return Document; }
+  void setCodeFont(const QFont &font) { CodeFamilies = font.families(); }
   Q_INVOKABLE void render(const QString &source, bool markdown, QColor text,
                           QColor codeText, QColor link, QColor emphasis,
                           const QFont &font = QFont(), qreal codePointSize = 0,
@@ -55,8 +52,6 @@ public:
   Q_INVOKABLE bool hasCodeAt(int position) const;
   Q_INVOKABLE void copyCodeAt(int position) const;
   const QTextDocument &textDocument() const { return Document; }
-signals:
-  void documentChanged();
 
 private:
   // Model Markdown does not fetch resources or load local images implicitly.
@@ -70,7 +65,7 @@ private:
     QString Text;
   };
   TextDocument Document;
-  QPointer<QQuickTextDocument> Target;
+  QStringList CodeFamilies;
   QString Source;
   syntax::State LastCodeLine;
   QList<CodeBlock> CodeBlocks;

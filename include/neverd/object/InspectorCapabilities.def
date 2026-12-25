@@ -89,6 +89,10 @@ NEVERD_OBJECT_PROFILE("native", "xbox-disc", "xdvdfs", "i386", "container",
                       true, true, false, false,
                       "Files of the volume's tree; default.xbe loaded by "
                       "neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "img4", "img4,im4p,im4m,im4r", "",
+                      "container", true, true, false, false,
+                      "Payload, keybags, manifest and restore info; the "
+                      "payload decoded or as kept, a Mach-O one loaded")
 NEVERD_OBJECT_PROFILE("native", "iso9660", "iso9660,raw-mode1,raw-mode2", "",
                       "container", true, true, false, false,
                       "Files of the primary volume's tree")

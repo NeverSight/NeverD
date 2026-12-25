@@ -54,6 +54,7 @@ Surface {
     signal modelSettingsRequested()
     property ShortcutGuide shortcutGuide
     signal effortRequested()
+    signal chatModelRequested()
     signal renameRequested(string suggestion)
     signal resumeRequested(string query)
     signal goalRequested(string objective)
@@ -364,7 +365,7 @@ Surface {
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
-            messages: conversation.backend.messages
+            sourceMessages: conversation.backend.messages
             onLinkRequested: link => conversation.backend.openTextLink(link)
         }
         ExpertTeam {
@@ -479,7 +480,12 @@ Surface {
                         onCompactionAction: (run, action) => conversation.backend.manageCompaction(false, run, action)
                         onBranchBeforeRequested: messageList.previewBranch("")
                         onCompactRequested: conversation.backend.compactSession(false)
-                        onSubmitRequested: conversation.backend.sendRequest(scope.currentIndex > 0 ? scope.currentValue : "")
+                        targetObjectId: scope.currentIndex > 0 ? scope.currentValue : ""
+                        onSubmitRequested: {
+                            if (canSteer) conversation.backend.steerDraft(targetObjectId, contextUsage.run.id, false)
+                            else queueRequested()
+                        }
+                        onQueueRequested: conversation.backend.sendRequest(targetObjectId)
                     }
                 }
                 GridLayout {
@@ -561,6 +567,7 @@ Surface {
                         ActionButton {
                             id: modelAction
                             objectName: "composerModel"
+                            readonly property string currentModel: conversation.backend.sessionModel?.model || conversation.backend.modelSettings.model || ""
                             chip: text.length > 0
                             font.pointSize: Theme.smallPointSize
                             elideMode: Text.ElideMiddle
@@ -573,13 +580,13 @@ Surface {
                             // Model IDs may elide in the middle. A translated
                             // command ending in an ellipsis must fit as a whole.
                             text: conversation.backend.modelConfigured
-                                ? (composerActions.modelSpace >= composerActions.modelMinimum ? conversation.backend.modelSettings.model : "")
+                                ? (composerActions.modelSpace >= composerActions.modelMinimum ? modelAction.currentModel : "")
                                 : (configureText.advanceWidth + Theme.iconSize + 28 <= composerActions.modelSpace
                                    ? configureText.text : "")
                             glyph: "options"
-                            hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
+                            hint: qsTr("Model settings… · %1").arg(modelAction.currentModel || qsTr("Not configured"))
                             Layout.maximumWidth: text ? composerActions.modelSpace : implicitWidth
-                            onClicked: conversation.modelSettingsRequested()
+                            onClicked: conversation.chatModelRequested()
                         }
                         ReasoningChoice {
                             id: effortMenu
@@ -621,8 +628,9 @@ Surface {
                         }
                         ActionButton {
                             objectName: "requestSend"
-                            glyph: inputQueue.queueing ? "clock" : "send"
-                            hint: inputQueue.queueing ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
+                            glyph: inputQueue.queueing && !composer.canSteer ? "clock" : "send"
+                            hint: composer.canSteer ? qsTr("Add to the current task")
+                                  : inputQueue.queueing ? qsTr("Queue for the next round · Enter") : qsTr("Send · Enter")
                             primary: true
                             round: true
                             enabled: composer.canSubmit
@@ -636,8 +644,17 @@ Surface {
                             ThemedMenu {
                                 id: sendMode
                                 y: -height - 8
-                                ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "steer") }
-                                ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: conversation.backend.submitRequest(scope.currentIndex > 0 ? scope.currentValue : "", "queue") }
+                                ThemedMenuItem {
+                                    text: qsTr("Add to the current task")
+                                    keyHint: conversation.backend.shortcutText("Return")
+                                    enabled: composer.canSteer && composer.canSubmit
+                                    onTriggered: composer.submitRequested()
+                                }
+                                ThemedMenuItem {
+                                    text: qsTr("Queue for the next round")
+                                    keyHint: conversation.backend.shortcutText("Ctrl+Shift+Return")
+                                    onTriggered: composer.queueRequested()
+                                }
                             }
                         }
                     }
@@ -692,7 +709,9 @@ Surface {
                 textFormat: Text.PlainText
                 visible: !messageList.navigationWidth && !composer.localCommand && (composerStatus.visible ? composerStatus.implicitWidth : 0)
                          + (parked.visible ? parked.implicitWidth : 0) + implicitWidth + 2 * Theme.spaceSmall <= parent.width
-                text: inputQueue.queueing ? qsTranslate("SideChatView", "Enter to queue for the next round · Shift+Enter for a new line")
+                text: composer.canSteer ? qsTr("Add to the current task") + " " + conversation.backend.shortcutText("Return")
+                                         + " · " + qsTr("Queue for the next round") + " " + conversation.backend.shortcutText("Ctrl+Shift+Return")
+                      : inputQueue.queueing ? qsTranslate("SideChatView", "Enter to queue for the next round · Shift+Enter for a new line")
                                           : qsTr("Enter to send · Shift+Enter for a new line")
                 color: Theme.quiet; font.pointSize: Theme.smallPointSize
             }

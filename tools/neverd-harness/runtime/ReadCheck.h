@@ -57,15 +57,45 @@ public:
     Verdict Status = Verdict::Unknown;
     const char *Reason = "unbound";
   };
-  Choices choices(const QStringList &parts) const;
+  Choices choices(QStringList parts) const;
   /// Retain directed bindings while observing the trial's ordered reads.
-  void trackDiscourse() { Discourse = true; }
+  void trackDiscourse(bool collectGraph = false) {
+    Discourse = true;
+    GraphTrial = collectGraph && Op == Operation::Lookup;
+  }
+  // All edges belong to the terminal receipt of one ordered file chain.
+  // Row and column numbers are one-based, including the header record.
+  struct EvidenceGraph {
+    struct Receipt {
+      QString Call, Path;
+    };
+    struct Field {
+      QString Name;
+      qsizetype Column = 0;
+    };
+    struct Edge {
+      QString Target;
+      qsizetype Record = 0; // No unique witness for a duplicate source.
+    };
+    QList<Receipt> Chain;
+    Field From, To;
+    qsizetype Rows = 0;
+    QHash<QString, Edge> Outgoing;
+  };
+  const EvidenceGraph *graph() const {
+    return GraphTrial && ready() ? &Graph : nullptr;
+  }
   // False invalidates the whole proof, never just the current file.
   bool observe(const QString &id, const QString &path, const QString &text);
   bool ready() const { return !Expected.isEmpty(); }
   Verdict check(const QString &answer) const;
   /// Compare an unambiguous conclusion, without rewriting the reply.
-  Comparison conclusion(const QString &answer) const;
+  Comparison conclusion(const QString &answer, bool bind = false) const;
+  /// Only an explicit single-key lookup can identify a receipt without
+  /// trusting a reference supplied by the model.
+  bool canCite() const { return ExplicitKey && graph(); }
+  Comparison citedConclusion(const QString &answer,
+                             const QString &citation) const;
   static QString previousValue(const QString &answer);
 
 private:
@@ -94,7 +124,11 @@ private:
   bool Follow = false;
   QSet<QString> Calls, Paths, Alternatives;
   bool Discourse = false;
-  QHash<QString, QString> Bindings;
+  bool GraphTrial = false;
+  bool ExplicitKey = false;
+  Comparison bindAnswer(const QString &text, const QString &cited = {}) const;
+  EvidenceGraph Graph;
+  bool bindGraphRows(QStringList &parts) const;
   QList<int> Values;
   Comparison compareValue(QString &value, const QString &original,
                           bool labelled, bool bound) const;

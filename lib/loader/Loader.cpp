@@ -16,6 +16,7 @@
 #include "AArch64LinuxKallsyms.h"
 
 #include "neverd/evm/bytecode/EVMBytecode.h"
+#include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/Archive/StaticLibraryLoader.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoader.h"
@@ -23,6 +24,7 @@
 #include "neverd/loader/ESP/ESPAppImage.h"
 #include "neverd/loader/ESP/ESPImageLoader.h"
 #include "neverd/loader/EVM/EVMLoader.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/MachO/MachOLoader.h"
@@ -367,6 +369,72 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                 .str();
       Rows.push_back(std::move(Row));
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               img4::isImg4(Bytes)) {
+      // An Image4 container's payload, decoded: a row for each row its own
+      // loader gives it, as each image of a kernel collection's file set.
+      LoadCandidate Row;
+      Row.Row = LoadRow::Img4;
+      Row.Format = BinaryFormat::Raw;
+      Row.First = true;
+      std::string Type = "IM4M or IM4R", Inner = "no payload";
+      std::vector<LoadCandidate> Payload;
+      llvm::Expected<img4::Container> C = img4::read(Bytes);
+      if (!C) {
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          llvm::toString(C.takeError()))
+                .str();
+      } else if (C->Image) {
+        Type = C->Image->Type;
+        llvm::Expected<std::vector<uint8_t>> Decoded =
+            img4::decode(*C->Image, limits::loader::kMaxImg4PayloadBytes);
+        if (!Decoded) {
+          Inner = "a payload NeverD does not decode";
+          Row.Reason =
+              llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                            llvm::toString(Decoded.takeError()))
+                  .str();
+        } else if (const llvm::MemoryBufferRef File(llvm::toStringRef(*Decoded),
+                                                    Ref.getBufferIdentifier());
+                   magicToFormat(llvm::identify_magic(File.getBuffer())) ==
+                   BinaryFormat::MachO) {
+          MachOLoader::identify(File, Payload);
+        } else {
+          Inner = "no Mach-O image";
+          Row.Reason =
+              llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                            "the " + Type +
+                                " payload is no Mach-O image; the object "
+                                "inspector extracts it")
+                  .str();
+        }
+      } else {
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          "the container holds no payload")
+                .str();
+      }
+      if (Payload.empty()) {
+        Row.Description =
+            llvm::formatv(getLoadRowText(LoadRow::Img4).data(), Type, Inner)
+                .str();
+        Rows.push_back(std::move(Row));
+      }
+      for (LoadCandidate &Inside : Payload) {
+        LoadCandidate Each = Row;
+        Each.TheArch = Inside.TheArch;
+        Each.Bits = Inside.Bits;
+        Each.BigEndian = Inside.BigEndian;
+        Each.Loadable = Inside.Loadable;
+        Each.Reason = Inside.Reason;
+        Each.ArchiveMember = Inside.ArchiveMember;
+        Each.First = &Inside == &Payload.front();
+        Each.Description = llvm::formatv(getLoadRowText(LoadRow::Img4).data(),
+                                         Type, Inside.Description)
+                               .str();
+        Rows.push_back(std::move(Each));
+      }
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                esp::isAppImage(Bytes)) {
       // Its header names the chip, whose cores run Xtensa or RISC-V code;
       // the app's description says which program it is. Only an image whose
@@ -491,6 +559,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
       return std::make_unique<xbe::XboxDiscLoader>();
     if (esp::isAppImage(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<ESPImageLoader>();
+    if (img4::isImg4(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<img4::Img4Loader>();
     if (archive::hasArchiveMagic(Bytes))
       return std::make_unique<archive::StaticLibraryLoader>();
     if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))

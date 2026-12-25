@@ -5,6 +5,7 @@
 #include "AddressSpace.h"
 #include "AnalysisProgress.h"
 #include "BidiText.h"
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -371,7 +372,7 @@ void ChooserModel::refreshNextPage(quint64 serial) {
         if (serial != serial_)
           return;
         refresh_.reset();
-        emit failed(message);
+        emit failed(workerDiagnostic(operation_, message));
       });
 }
 
@@ -515,7 +516,7 @@ void ChooserModel::seekRefreshAddress(quint64 serial, Address address,
           publishFunctionRefresh(serial);
         } else {
           refresh_.reset();
-          emit failed(message);
+          emit failed(workerDiagnostic(operation_, message));
         }
       });
 }
@@ -547,7 +548,7 @@ void ChooserModel::requestPage(int page) const {
         self->requestOrder_.remove(page);
         emit self->failed(code == QLatin1String("analysis_pending")
                               ? tr("References are still being indexed…")
-                              : message);
+                              : workerDiagnostic(self->operation_, message));
         emit self->loadingChanged();
       });
   pageRequests_.insert(page, subscription);
@@ -1047,6 +1048,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
         new QLabel(tr("Conditional text computed by instructions"), bar);
     scanStatus_->setObjectName(QStringLiteral("computedStringsStatus"));
     scanStatus_->setProperty("statusLine", true);
+    scanStatus_->setTextFormat(Qt::PlainText);
     scanStatus_->setWordWrap(true);
     detailsButton_ = new QPushButton(tr("Conditions…"), bar);
     detailsButton_->setObjectName(QStringLiteral("computedStringsDetails"));
@@ -1349,9 +1351,11 @@ void ChooserView::advanceComputedStrings() {
         if (response.value("status") != QLatin1String("ok")) {
           scanning_ = false;
           scanButton_->setText(tr("Scan all functions"));
-          scanStatus_->setText(
+          const auto message =
               response.value("error").toObject().value("message").toString(
-                  tr("Scan cancelled")));
+                  tr("Scan cancelled"));
+          scanStatus_->setText(
+              workerDiagnostic("computed_strings_step", message));
           return;
         }
         const auto result = response.value("payload").toObject();

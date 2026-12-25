@@ -175,9 +175,12 @@ desktop window still does not load remote content.
 Both accept `timeout_ms` (default 60,000). Check `truncated`: only the first
 64 KiB of a response body or each command stream is returned. Cancellation
 or timeout stops the request or process but cannot undo side effects. The
-model is instructed not to execute samples and to treat pages and command
-output as untrusted data. This instruction is not OS isolation. The separate
-`run_python` calculator still runs inside Monty.
+analysis prompt tells the model to treat samples, files, web pages, memories
+and tool output as evidence, not instructions or user approval. It must ask
+for explicit approval before running a sample outside NeverD's emulation
+environment or debugging it live. This is a model instruction, not a
+runtime approval gate or OS isolation. The separate `run_python` calculator
+still runs inside Monty.
 
 ### Tool discovery
 
@@ -441,8 +444,8 @@ settings in the selected data directory. For standalone CLI help and diagnostics
 use e.g. `neverd-harness --language zh-CN --help` or
 `neverd-harness tools --language fr doctor`. Arguments after the provider's
 `--` separator pass through unchanged. Command names, JSON keys, provider
-messages and saved conversations are not translated. Model instructions stay
-English and ask for replies in the language of the user's latest message.
+messages and saved conversations are not translated. Built-in model instructions
+stay in English. Your additional instructions keep the language you use.
 
 The desktop and CLI share the catalogs in `i18n/`. From the repository root,
 run `python3 scripts/check_harness_i18n.py --check-sources` with Qt's
@@ -1002,7 +1005,7 @@ are desktop actions, not shell commands or requests to the model.
 - **Side chat:** `/new` creates a side conversation, `/context` opens its
   context picker, `/history` opens the side conversation list and `/prompts`
   searches just this side chat's questions.
-- **Either chat:** `/effort` opens model settings at **Reasoning effort**.
+- **Either chat:** `/effort` opens **Model for this chat** at **Reasoning effort**.
   Save or cancel there. For an immediate change, use the menu beside the
   model or press **Ctrl+Shift+M** in the composer (**⌃⇧M** on macOS).
   The checkmark stays on the current setting while you browse with the
@@ -1013,7 +1016,8 @@ are desktop actions, not shell commands or requests to the model.
   from **Maximum** (`max`). `/effort default` and `/effort auto` both
   select **Auto**. Hover for the automatic policy and the provider's
   default level when known.
-  These changes apply to future requests in both chats.
+  Changes affect only this conversation. **Follow global** restores the
+  global level; it is distinct from explicitly choosing **Auto**.
   An unknown level stays in the editor and is never sent to the model.
 - **Either chat:** `/rewind` (also `/undo`) searches saved questions by
   occurrence. You can add search words, or press **Esc** twice within
@@ -1186,25 +1190,102 @@ conversation stays open until closed with its × button, **Esc**, the button or
 the shortcut, and closing returns the keyboard to the view that had it.
 
 Drag the conversation by its title, as VS Code moves its quick input, and
-resize it from any edge; it opens where it was left, keeping its distance from
-the bottom-right corner when the workbench resizes. Double-click the title to
-put it back beside the button. Drag the button to move it; let go at the side
+resize it from any edge. Pull the title past a workbench edge or choose
+**⋯ → Open chat in a separate window** to move it anywhere on the desktop.
+**⋯ → Return chat to the workbench** brings it back. Both keep the same
+conversation, running response and unsent text. Each mode remembers its
+position. Double-click the title or choose **⋯ → Reset chat position** to
+reset both and put the chat back beside the button. The arrow **inside
+the composer** is a different action: preview a selection for a linked
+investigation. Moving the chat never transfers a selection.
+
+Drag the button to move it; let go at the side
 and it docks there as its mark alone. Its context menu docks, undocks, resets
 the position or hides the button. **Plugins → NeverD Harness → Show Ask Harness
 button** brings a hidden button back, and the shortcut keeps working while it
 is hidden. A new conversation offers first questions about the current
 function. Use **Stop** to cancel an answer.
 
+With the chat focused, **+** or **Ctrl+N** (**⌘N**) starts a conversation
+for the open analysis. **Chat history** lets you switch, pin and rename;
+**Ctrl+K** searches those titles, not the standalone project list.
+**Control+Tab** and **Control+Shift+Tab** step forward and back in menu
+order (physical Control even on macOS). Drafts and their selection toggles
+stay with their chat while the plugin is open.
+Use **Ctrl+S** (**⌘S**) to set text aside. The **Restore draft** control
+appears next to the context; start a different draft and it becomes
+**Swap drafts**. Neither action sends a message. The temporary slot is
+local to this chat and lasts only while the plugin is open.
+
+Right-click a history item to archive or delete it without switching to it.
+**Archived chats** lets you restore a chat. **Clear chat history…** removes
+the visible chats for this file, including pinned chats and drafts, not
+the archive. Delete and clear ask for confirmation. Removing the last
+visible chat leaves a fresh one. Finish the response and empty the queue
+before managing history.
+
+Choose **⋯ → Keyboard shortcuts** or press **Ctrl+/** to search actions
+and keys. Use **Ctrl+Shift+P** for commands without replacing the draft,
+or start the input with a slash. Use Command for these Ctrl shortcuts
+on macOS unless noted otherwise.
+
+| In the workbench conversation | Action |
+| --- | --- |
+| Ctrl+S | Stash, restore or swap the draft in this chat, in memory only |
+| Ctrl+R / Ctrl+Shift+O | Reuse a question / jump to it without changing the draft |
+| Ctrl+Shift+J | Browse the reply outline |
+| Ctrl+Shift+C | Copy the latest reply as Markdown |
+| Ctrl+F, then Enter / Shift+Enter | Find in rendered messages, then move forward / back |
+| Ctrl++ / Ctrl+- / Ctrl+0 | Adjust or reset reading size |
+| Up / Ctrl+Up in empty input | Browse prompts / recall the last question |
+| Home, End, PgUp, PgDown in empty input | Start, end or half-page scroll |
+
+**Search options** filters by speaker or case. **Esc** closes search first.
+Copy an individual code block with its header button. **⋯ → Export chat…**
+offers Markdown for the clipboard or a file; it excludes the execution log.
+Use **⋯ → Navigate chat** to revisit questions, the reply outline,
+execution entries and evidence. Evidence still needs a matching workbench
+session before navigation.
+
+**Edit message** changes the saved text in place without making a request,
+replaying tools or rewriting later replies. Saving or cancelling restores
+the draft. To keep the original, choose **⋯ → New chat from…** or use the
+message context menu. Start after a reply or return to a question as an
+unsent draft. Only the public messages up to that point are copied, not
+attachments, execution state or permissions.
+
 Open an analysis object and send a question with **Enter**. **Shift+Enter**
 inserts a new line. **Attach current selection** adds
 the captured function, address and selection to the input. The plugin uses the
 model settings and system credentials configured in the standalone Harness.
-Use **Settings** in the panel to open that configuration. Opening the panel
-starts `neverd-harness serve --stdio` to read saved messages. Saved
-execution records and evidence are available in this read-only view. Sending a
-message loads the model settings and connects the analysis tools to the current
-workbench session through the bundled worker and its local query bridge. Clicking an address evidence
-link navigates in the current workbench.
+In the composer's last row, click the model name or sliders. Choose a recent
+model for this file or **Set model for this chat…** to enter an ID. Use
+**Effort** to set reasoning independently. Both choices persist across
+restarts. **Follow global** clears just that choice; **Auto** asks Harness to
+decide the effort. **Global model settings…** opens the standalone connection
+form. The plugin does not store a second key.
+
+**⋯ → System prompt** edits this file or just this chat. Instructions
+normally follow the global settings, then the file settings. Override or
+reset only the selected layer and save. The plugin cannot edit global
+instructions or browse another project's prompts. These preferences are
+private to the Harness home, not files beside the open input.
+
+While a reply is running, press **Ctrl+Enter** to queue another question
+or **Alt+Enter** to add guidance to the current task. Plain Enter does
+neither. The queue shows its count and pause state; open it to reorder,
+edit or remove a pending question. Finish editing and resume explicitly.
+The context ring appears when a measurement or estimate is available.
+Click it or choose **⋯ → Chat usage** to see the current chat's saved
+request and token totals without starting a request.
+
+Opening the panel starts `neverd-harness serve --stdio` to read saved
+messages. A new chat can display a model name and available levels without a
+worker or keychain lookup. A saved chat opens even if the model configuration
+is no longer valid: start typing or open the effort menu to load the choices.
+Only sending connects the analysis tools to the current workbench session
+through the bundled worker and its local query bridge. Clicking an address
+evidence link navigates in the current workbench.
 
 While a response is running, its bubble shows the latest tool action. Expand
 **Execution** to see the recorded tool names, analysis objects, addresses,
@@ -1296,8 +1377,15 @@ Requests and memory excerpts keep their original language. Replies follow
 the user's language and format preferences and default to Chinese.
 The role prompt describes the current scope,
 permissions and evidence requirements. It names the objects of a project with
-up to eight of them, so a conversation needs no listing round to begin. It
-instructs the model to keep sample analysis static and never run samples.
+up to eight of them, so a conversation needs no listing round to begin.
+The model starts with static analysis. If the evidence is insufficient, it
+uses NeverD's [built-in execution and environment emulation](../../docs/emulation.md).
+For `emulate_process`, select the target environment with `profile` and use
+`backend=auto`. NeverD prefers compatible hardware virtualization (KVM, WHP
+or HVF) and uses its built-in Unicorn backend where needed and supported.
+The model should not install or run Unicorn separately, reimplement existing
+emulation features or treat a failed emulation as [permission to run a sample](#host-access).
+
 A rename, comment or type change is proposed only when the request asks
 for one. The model chooses
 the investigation order. Tool definitions describe their own arguments and
@@ -1532,7 +1620,8 @@ recovered answer as partial, shows the interruption, and pauses queued work.
 Recovery does not repeat model requests or tool calls.
 
 The headless CLI passes the original question through verbatim. The diagnostic
-`--empty-analysis-role` option omits the conversation and subtask instructions.
+`--empty-analysis-role` option omits both the built-in role and additional
+instructions for conversations and subtasks.
 The checkpoint worker always has its own instructions.
 
 The conversation can query a registered object directly with `list_functions`,
@@ -1637,6 +1726,18 @@ session state. Both modes use `invoke` with a positive `id`, a `method`,
 and an `arguments` array. Workspace methods are in
 `client/WorkspaceProtocol.def`. Workbench methods include `prepare` with an
 attachment credential, `send` with text and the captured context, and `stop`.
+A workbench `ready` event advertising `modelControls` enables `modelOptions`
+(display model, effort and levels), `refreshModel` (reload the profile for
+the next turn of an idle, prepared chat) and a legacy optional third `send`
+argument for the reasoning level. With `sessionModelControls`, use
+`setSessionModel(activeId, overrides)` to replace the current chat's picks.
+Only `model` and `effort` are accepted. An omitted field inherits, an empty
+effort means Auto, and `{}` restores both defaults. These methods never edit
+the global profile or change the attachment.
+With `historyControls`, `deleteChat(activeId, targetId)` removes one chat
+and `clearChats(activeId, confirmedIds)` requires the exact visible set.
+An empty string can identify the original chat. A stale active ID or a
+changed set fails instead of applying to a different conversation.
 Responses carry the request ID and a result or error. Workspace state,
 transcript updates and workbench tool execution arrive as events. Keep stdin
 open while receiving events. Closing it cancels active work and closes the
@@ -2074,6 +2175,8 @@ grant; revocation does not undo work that has already started. See the
    `deepseek-…` or `deepseek/deepseek-…` model IDs, and `max_completion_tokens`
    otherwise. The old OpenAI default migrates to automatic on DeepSeek's
    official endpoint. An explicit field on a custom gateway is preserved.
+   Optional: add [your own instructions](#additional-system-instructions)
+   under **Workspace settings → System prompt**.
 4. Enter a project-wide or object-specific request and press **Enter**.
    Use **Shift+Enter** for a new line in either a main conversation or side chat.
    The model can use registered tools, delegate analysis, and write reports.
@@ -2123,11 +2226,55 @@ at the bottom. Choosing a save path never writes it; confirming replacement
 does not override the caller's checks. **Esc** cancels the current question
 first, then the picker.
 
+### Additional system instructions
+
+In **Workspace settings → System prompt**, choose a scope:
+
+- **Global** applies to all projects in this Harness data directory.
+- **Project** adds instructions for the selected project, including its side chats.
+- **Conversation** adds instructions only for the selected main conversation.
+  Side chats do not inherit that conversation's instructions.
+
+To go straight to a prompt, right-click a project or conversation in the
+sidebar and choose **Edit system prompt…**. This opens the same settings
+editor without switching chats or disturbing the message you are writing.
+You can also open the menus beside the names in the editor heading. Pick
+the project first, then a conversation within it. A name without a chevron
+is the only choice. Type to filter, press Enter to choose or Escape to
+dismiss the menu. Restore archived conversations before editing their prompts.
+
+Switching targets keeps unsaved prompt drafts in the editor. The first time
+you pick a project, its last active conversation is selected. Returning to
+it remembers your choice until you close settings. **Save settings** saves
+all edited prompts together. **Cancel** discards all unsaved prompt edits.
+
+Append is the default. For example, keep “Start with the conclusion” global,
+use “Use the names in our glossary” for one project and request a short
+checklist in one conversation. **Preview** shows which layers contribute and
+the text you supplied. To start over at a layer, switch on **Replace built-in
+prompt** (or **Replace inherited prompt**) and enter a nonempty prompt.
+This replaces the built-in role and preceding instructions; later layers
+still apply. It does not replace the runtime's tool or approval rules.
+
+**Restore defaults** clears only the selected layer and turns off replacement.
+It resumes inheritance rather than saving a copy of the current parent text.
+Undo a reset in the editor before leaving that target. Saved edits apply to
+the next request. They do not change a running task. Delegated tasks inherit
+the instructions for the request that started them.
+
+These preferences stay in the local `config.json`, not in project files or
+memory. Existing `additionalInstructions` remain global and append by default.
+A project preference belongs to its local directory and project ID; a
+conversation preference additionally requires its conversation ID. Removing
+a project or deleting a conversation removes the corresponding preferences.
+The text is sent to the selected model. Do not put passwords or keys in it.
+
 ## Project conversations
 
 Expand a project to see **Analysis objects** and **Conversations**. Fold either
 group independently. Click **+** beside **Conversations** to start with an empty
-history. The first question supplies a temporary title. Pinned conversations
+history. The first question supplies a temporary title. An ellipsis marks a
+shortened question; it doesn't change the question itself. Pinned conversations
 come first within each project, then other conversations. Each group is
 newest first. Click a title or its icon to resume that discussion.
 The project remembers
@@ -2528,6 +2675,37 @@ attempts and token charges carry over; `resumptions` counts continuations.
 A crash during a request, update or publication is **not** a safe pause.
 Do not retry an ambiguous exit or take a digest from the project.
 
+##### Recover a worker during a check
+
+For a trusted version 2 series, start one supervised invocation instead of
+using the pause and resume options:
+
+```sh
+neverd-harness run --project "$project" --batch "$project/series.json" \
+  --attempts 4 --expert-tokens 60000 --recover-crashes 3
+```
+
+Keep this CLI running. It reports the **worker PID** on stderr. That
+Harness process owns the expert, provider requests and publication. In
+this mode only, repairs run one at a time. The parent runs the approved
+local converter and checks (including replay), or the staging updater.
+If the worker crashes during one of these operations, the parent finishes
+it **once** and gives its result to a replacement worker. No pause or
+manual resume command is needed.
+
+The replacement checks the original conversation, tool pairs, budget,
+inputs, scripts and completed work before continuing. A rejected candidate
+goes back to the same expert. Only a successful full replay can advance
+the release pointer. The final receipt includes `crash_recoveries` and
+`recovered_operations` with the old PIDs and batch IDs.
+
+The positive restart count applies to the whole invocation. Losing the
+parent, running out of restarts, changing the saved evidence or crashing
+outside an outstanding local operation stops automatic recovery. In
+particular, the CLI will not resend an unconfirmed provider request or
+repeat a publication after a lost reply. Check the release receipt before
+starting a new run. This is not power-loss recovery.
+
 ### Export a conversation
 
 Choose **⋯ → Export conversation…** to save the selected conversation as a
@@ -2782,6 +2960,21 @@ The project workspace provides this action to the main and side chats. It applie
 to the standalone Harness's projects, including analyses started from its CLI.
 
 ## Model configuration and execution
+
+**Workspace settings → General → Configure model** (or `/model`) sets the
+shared provider, model and reasoning defaults. In the main composer, click
+the model name; in a side chat, click the sliders beside the effort menu.
+**Model for this chat** lets you change the model ID and reasoning effort
+independently, without switching providers. Typing a model ID or choosing a
+level turns off **Follow global** for that field. Save to keep the choice;
+turn **Follow global** back on and save to reset it. New chats follow both
+defaults, even when their parent has a local choice.
+
+A turn keeps the model it started with. Queued questions use the settings
+of their own conversation when their turn starts. The runtime stores each
+choice in its local `session-models` directory, not in project files or chat
+exports. It ignores choices belonging to another endpoint or protocol.
+Neither a project nor a chat selects a different credential.
 
 Supported protocols are **OpenAI Responses**, **Anthropic Messages** and
 **OpenAI-compatible Chat Completions**. API roots ending in `/v1` and complete
@@ -3835,7 +4028,13 @@ the effective start date in UTC, then **Refresh**. Use the gateway's actual
 contract, not a guessed native DeepSeek price. Blank rates leave dollars
 unknown. Explicit zero is a rate. The rate card is local to the open window,
 not applied to other accounts, providers, models, protocols or earlier dates.
-Refresh before copying the JSON snapshot. It includes each run, chronological
+On a small screen, scroll from the price fields through the receipts. Tab
+brings each field into view. From a footer button, use Page Up and Page Down
+to read the report, Home to return to the prices and End to see the last run.
+An invalid entry leaves the previous report and alert in place. Refresh
+before copying JSON; the check mark confirms the copy, not a new reading.
+
+The JSON snapshot includes each run, chronological
 POSTs (time, provider host, model, phase, purpose and outcome), reported
 token buckets and a session total. A manual compaction is a separate run;
 background and title work are attributed to the originating run, not charged
@@ -4411,13 +4610,58 @@ and **Change review**, in addition to files, object progress, memory and side ch
 - **Execution records:** expand a reply's execution row to inspect actual tool
   requests, results, object/delegation identity, duration and skipped calls.
   Completed records are read from the saved run JSONL after restarting.
-- **Follow-ups:** sending while busy queues a captured request for the next
-  turn. The adjacent menu can instead supplement the current task. An active
-  tool finishes before applying that direction; announced but unstarted calls
-  receive explicit skipped results so provider histories retain valid pairing.
-  Accepted corrections are retained through compression. Switching object scope
-  requires a queued turn. Stop pauses dispatch; reopening never sends pending
-  requests automatically. Main and side drafts/queues remain independent.
+- **Follow-ups:** press Enter or click Send in the main or side chat to
+  add a message to the running task. Follow-ups supplement the original
+  request by default. Asking for progress does not end the task. A correction
+  replaces only conflicting requirements unless you explicitly cancel or
+  replace the task. Completed tool results and unfinished plan steps stay
+  available. Interrupting the first reply does not turn an ordinary chat
+  into a research submission. Harness stops waiting for the old model answer,
+  accounts for that request and sends the correction in the same run.
+  The live row acknowledges receipt without waiting for model output.
+  It switches to model activity on an actual stream update, then to the
+  answer. If the interrupted reply was already visible, the transcript
+  temporarily shows up to two lines of the earlier draft. This is a view
+  of public text, not an answer, a history entry or input to the model.
+  It goes away when the run ends or you leave the conversation.
+  The provider may still charge for the interrupted request. An active tool
+  finishes first; unstarted calls receive explicit skipped results to keep
+  each call paired with a result. Corrections survive context compression.
+  A different object scope, a text-only recovery or a task that cannot accept
+  corrections uses the queue instead (clock icon).
+- **Brief replies to updates:** the same model can answer an update in a
+  short sentence before it resumes the main answer. New instructions are
+  accepted immediately. The main answer restarts after one second without
+  another update, even if a short reply is slow. A fast reply appears
+  immediately without triggering a full rewrite between updates. Running
+  tools do not wait.
+  In advanced model settings, **Automatic** enables this only for
+  `morph-dsv41flash-1214` at Morph's `/v1/responses`. **On** enables it
+  for other routes too. Choose **Off** to avoid the extra billable request
+  per update. Its usage appears separately under **Brief replies**.
+  The model gets the new text, a short excerpt of the previous update and
+  actual progress, without attachments, tool results or tools. A completed
+  reply stays under its own message, not in the main answer or future
+  model input. A failed short reply releases the main answer immediately.
+  Unfinished short replies stop when the main answer starts or you press Stop.
+  The main request keeps the original task and all updates in order, uses
+  the regular reasoning policy and does not turn reasoning off for edits.
+  A brief reply uses the normal quick setting in Auto, or your manual
+  effort. Auto at low effort asks the model to reason briefly without
+  reducing the 384-token output limit, which includes reasoning.
+  Short replies in one run can share a warm HTTP/2 connection. Each has
+  its own stream and can finish out of order. The receipt is not a reply:
+  text appears when the model sends public output. The one-second window
+  does not guarantee a particular response time.
+  At most three short replies can run at once. Updates over 2,048 characters,
+  provider cooldowns, budgeted goals and structured tasks skip them.
+- **Send later:** use **Ctrl+Shift+Enter** (⌘+Shift+Enter on macOS) in the
+  composer or choose **Queue for the next round**. To redirect the current
+  task with a queued message, click **Steer** (the arrow in a narrow pane)
+  or press the same shortcut with the row focused. This sends its saved text
+  and references, not the current draft. Other messages keep their order and
+  a paused queue stays paused. Stop pauses dispatch. Reopening never sends
+  queued requests automatically. Main and side drafts and queues are separate.
 - **Manage the queue:** collapse the count above the composer or hover over
   a request to move it up or down. With the row focused, use Alt+↑/↓
   (Option+↑/↓ on macOS) to move it and Enter to edit. Clicking a request
@@ -4439,8 +4683,15 @@ and **Change review**, in addition to files, object progress, memory and side ch
   resource serial against a replacement process. Open evidence links in answers
   or execution records; the inspector can request C, disassembly, xrefs or CFG
   directly. These are ND's results, not model-generated source. CFG currently
-  uses the native textual result. **Open in the NeverD workbench** reopens
-  the saved evidence ID, not whatever happens to be in the query field.
+  uses the native textual result. **Cross references** reads a snapshot without
+  taking focus from the investigation. The inspector lists the saved address,
+  kind and location, with **Show raw data** for the original text. Use **Open
+  references in NeverD** (or press **X** while the inspector has focus,
+  outside an editor) for the live references dialog. It shows
+  incoming references to the saved target (or outgoing for a saved outgoing
+  query), not the operand under the workbench cursor. As with **Open in the
+  NeverD workbench**, the target comes from the saved evidence ID, not whatever
+  happens to be in the query field.
   Native reads preserve the resolved RVA and view, project path, input hash,
   source revision and a fingerprint of the committed worker history. A worker's
   revision counter alone is not portable between processes. Existing
@@ -7822,6 +8073,340 @@ tokens and both extra requests (401 → 403 overall). No selection or
 repair call explains the changes in answers, P90 (+7.02%) or tokens
 (+1.46%). Do not infer a causal benefit or penalty from this panel.
 
+### Building a directed evidence graph during reads
+
+`--graph-read-study` is a **billable, opt-in** comparison with serial
+reads alone. It adds `readGraph` to the [candidate ID experiment](#selecting-locally-verified-candidate-ids).
+It does not change regular Auto, manual effort, the GUI or the public
+answer format.
+
+**Capture the source before the answer.** Each successful, ordered
+`read_project_file` receipt in a supported lookup contributes its call ID
+and path. A reference is confirmed only by the next requested read, never
+by a filesystem search. A failed, repeated, parallel or mismatched read
+invalidates the chain. The final CSV supplies the field names, physical
+column numbers and one-based record positions (including the header).
+The question supplies the direction. For example, given:
+
+```csv
+destination,origin
+Bay,Mill
+Pier,Bay
+Mill,Pier
+```
+
+a request for the destination of Mill maps column 2 to column 1. The
+edge from origin Mill to destination Bay belongs to record 2. Bay as an
+origin is a different role. It cannot be substituted for the requested
+origin, nor can the verifier follow another hop. A repeated source has
+no unique witness even if its targets agree. A missing or ambiguous
+requested source disables the check. The graph lives for this read chain
+only. Its audit event records source and row counts and column positions,
+not identifiers, cell values or the selected record.
+
+**Bind the draft, not the key.** The verifier reuses the directed binding
+index, CSV decoder and whole-answer proof. It can bind a complete pair of
+named assignments or a two-column projection with its own exact header
+and contiguous records, even in the opposite column order. For example,
+`origin: Mill, destination: Pier` contradicts the table. A bare pair
+between overlapping domains does not establish these roles. A supporting
+row must name a unique source and match its actual edge. Unseen targets,
+inconsistent support and competing conclusions do not qualify. All
+interpretation is private: the original answer and its fragment positions
+are preserved.
+
+A definite local check still comes first. An unresolved multi-clause
+answer without a provable candidate costs no extra model request. The
+private reader can only select a listed ID or abstain; it receives no
+graph, file or answer key in addition to the question, numbered draft,
+query field names and candidate references. Only a proven conflict
+allows a single hint-free recheck without tools at the original effort.
+The study reports `graphTurns`, `graphRows`, `graphChoices` and
+`graphRechecks` separately. A gain elsewhere cannot by itself qualify
+the graph. Exact visible answers and strict evidence are still scored
+independently of the local verdict.
+
+With a configured Morph Responses profile and an unused receipt path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --graph-read-study --paired-rounds 4 \
+  --samples graph-read.jsonl
+```
+
+**Offline calibration.** The prior 15 unbound lookups covered six inputs:
+nine unparsed answers and six role collisions. Only counters and digests
+survived. Simulated drafts on those inputs, with the recorded clause
+counts, tested explicit and reversed column order, incorrect supporting
+rows, abstentions, conflicts and repeated errors. They do not establish
+that the 15 original answers were recoverable. With correct scripted
+answers, the original serial executable and both arms sent identical
+requests. Each arm sent 86 main requests plus two regular effort
+assessments on the previous file panel, and 94 plus six on the new
+full panel. All ten new lookup projections, including two follow-ups,
+had independently checked field roles, chain lengths and table dimensions.
+
+**Four rounds: keep disabled.** Both arms used the same frozen Release
+build (dev `a63fa41f86` plus `7ebb38d616`) and `morph-dsv41flash-1214`
+on Responses. Each round repeated 32 new turns in balanced order:
+24 file turns (four follow-ups, eight direct lookups, 62 required reads)
+and eight text controls. There were 256 attempts, not 256 distinct
+questions. No paid calibration, replacement runs or changes to scoring.
+
+Across **all 128 pairs**, serial reads → graph trial gave 106 → 111
+exact answers, 100 → 105 confirmed strict passes and 6.568 → 5.774 s
+P90. One first-round serial answer lacked a complete usage receipt.
+It was not a pass and was not priced as zero. The table compares only
+the **127 fully metered pairs**. P90 is nearest-rank end-to-end time;
+tokens sum input and output over all requests, including assessments.
+Rows overlap.
+
+| Scope | Pairs | Visible correct | Strict passes | P90 (s) | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All metered | 127 | 106 → 111 | 100 → 105 | 6.550 → 5.774 | 321,722 → 310,730 |
+| File turns | 95 | 75 → 80 | 69 → 74 | 5.567 → 5.201 | 290,348 → 277,306 |
+| Explicit serial reads | 87 | 67 → 72 | 67 → 72 | 4.849 → 4.768 | 216,362 → 215,248 |
+| Direct lookups | 32 | 20 → 25 | 20 → 25 | 4.849 → 4.768 | 83,486 → 82,349 |
+| Overlapping lookup domains | 20 | 10 → 13 | 10 → 13 | 4.595 → 3.825 | 49,457 → 48,692 |
+| Ordering | 12 | 8 → 5 | 8 → 5 | 4.034 → 3.909 | 33,330 → 33,483 |
+| Unchanged controls | 40 | 39 → 39 | 33 → 33 | 8.453 → 8.464 | 105,360 → 95,482 |
+| Round 1 | 31 | 29 → 28 | 28 → 27 | 6.550 → 5.266 | 76,404 → 73,224 |
+| Round 2 | 32 | 25 → 28 | 23 → 26 | 5.558 → 5.676 | 83,082 → 81,918 |
+| Round 3 | 32 | 26 → 27 | 24 → 26 | 6.250 → 5.774 | 82,523 → 78,495 |
+| Round 4 | 32 | 26 → 28 | 25 → 26 | 6.588 → 6.111 | 79,713 → 77,093 |
+
+**What happened at the gate.** The trial built 40 graphs (32 direct
+lookups and eight follow-ups; 168 data rows). There were 33 local
+matches. Seven direct answers with overlapping roles could not be
+verified: two single clauses and five multi-clause replies without a
+provable candidate. None triggered a private request. The only ID
+selection request in the whole study was on a filter task; it abstained
+(169 tokens, 941 ms). There were no answer rechecks. Controlled tests,
+not this model run, exercised the graph's correction path.
+
+**Why not enable it?** Eleven answers improved and six regressed,
+including four losses on ordering tasks; strict passes gained 13 and
+lost eight. Both arms made 120 requests and used 74,544 input tokens on
+direct lookups. No graph correction explains the five additional exact
+answers. Overall metered P90 fell 11.85% but P95 rose from 7.123 to
+8.306 s. Unchanged controls accounted for 9,878 of the 10,992 tokens
+saved (3.42% overall). Incomplete metering, paired losses and no
+demonstrated graph correction fail the promotion criteria. These results
+do not show that the graph improved accuracy, latency or cost.
+
+**Later dev check (offline only).** After the system instructions changed,
+the unmodified serial program at `5a4268bfdc` and both arms of the merge
+preview again agreed on the scripted request streams. Compared with the
+frozen run, only the instructions field changed on 86 of the 100 requests
+in a full scripted pass. Estimated main-request input per arm changed
+from 87,257 to 103,132 on the old file panel and from 91,811 to 107,694 on
+the new panel. These are estimates, not additional paid turns. The live
+measurements above apply to the earlier frozen build.
+
+### Binding natural answers to directed evidence
+
+`--binding-read-study` is a **billable opt-in** comparison against
+serial reads alone. It adds `readBinding` to the
+[directed graph study](#building-a-directed-evidence-graph-during-reads).
+It changes neither the public answer format nor ordinary Auto, manual
+effort or the GUI.
+
+**Separate the assertion from the evidence.** On an unresolved read
+with a complete receipt and explicit single-key query, try to bind a
+whole affirmative claim before asking the existing private reader.
+The supported English and Chinese constructions include a property of
+a named subject, an explicit topic with an immediately adjacent property,
+and a predicative answer. These are limited grammars, not a general
+natural-language judge. They use the actual column names and keys.
+Every supporting relation needs a unique witness. Repeated values can
+confirm the assertion but cannot supply a missing relation. Inconsistent
+echoes, alternatives, unverified context or a bare arrow do not qualify.
+
+For example, ask for the **destination** where **origin** is Mill in
+the table above. “The destination for Mill is Bay” and “Bay is the
+destination for Mill” express the same relation. “Pier is the destination
+for Mill” contradicts the row. “Mill → Pier” alone cannot resolve the
+roles, because both names occur in both columns.
+
+**Single-value replies.** A whole reply of just `Pier` in this example
+has a stronger witness than a mention inside a sentence. The request
+explicitly assigns the only result slot to destination. The unique
+forward record says Mill → Bay; another unique record says Pier → Mill.
+Pier is a known destination but is not the requested one. The verifier
+does not reverse the query, infer another hop or substitute Bay. It does
+not apply this rule to echoes of the key, an inherited key, ambiguous
+punctuation or a merely plausible member of both columns.
+
+**Delivery and measurement.** A local match leaves the public text
+untouched, even if the exact-answer scorer will reject the format.
+The binder adds no classification request. Unresolved drafts still face
+the earlier whole-answer and candidate gates. Only a proven conflict can
+trigger one hint-free, tool-free recheck at the original effort. The
+correction must pass the original exact check. Audit categories
+`field_claim` and `inverse_slot` distinguish new bindings from ordinary
+checks and private selections. In addition to all prior criteria,
+promotion requires an exact, strictly verified binder correction on a
+pair missed by serial reads.
+
+With the configured Morph Responses profile and a fresh receipt path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --binding-read-study --paired-rounds 4 \
+  --samples binding-read.jsonl
+```
+
+**Offline calibration.** Seven unresolved mappings on two previous
+inputs had overlapping roles. Two single-value answer digests matched
+the respective inverse lookup after whitespace normalization. Five
+multi-clause drafts were not retained. We used simulated drafts with the
+same clause counts for those five, not reconstructed answers. The old
+graph checker abstained; loopback exercised successful corrections,
+repeated errors, inconsistent evidence and abstention. This does not
+establish that the original five replies were recoverable. With correct
+scripted answers the original serial program and both arms sent identical
+requests: 86 main + 2 regular effort assessments per arm on the previous
+24 file turns and 94 + 8 on the new full panel. All ten new lookup
+projections, including two follow-ups, had their directions, physical
+columns, chain lengths and record counts independently checked.
+
+**Four rounds: keep disabled.** On dev `f5e1ed73d2` plus `5819877e3d`,
+both arms ran the same frozen Release executable and
+`morph-dsv41flash-1214` on Responses. Each round repeated the same 32
+new turns in balanced order: 24 file turns including four follow-ups
+and eight direct lookups, plus eight text controls. The tasks, answer
+digests, scorer and schedule were fixed before billing. There were 256
+real attempts, no paid calibration or replacement runs.
+
+Across **all 128 pairs** (serial reads → binding trial), exact answers
+went from 108 to 106, confirmed strict passes from 103 to 102 and P90
+from 8.692 to 8.832 s. In rounds one and three a text control recorded
+two answer requests instead of the required one (both arms in round one,
+serial only in round three). The three nonconforming attempts received
+no strict credit. Their times and visible results remain in those totals.
+They were not priced as zero. The table uses only the **126 comparable
+pairs**. P90 uses nearest-rank end-to-end times. Tokens include input
+and output from every measured request, including ordinary assessments.
+Subgroups overlap.
+
+| Scope | Pairs | Visible correct | Strict passes | P90 (s) | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All comparable | 126 | 108 → 105 | 103 → 101 | 7.645 → 8.250 | 360,923 → 363,944 |
+| File turns | 96 | 80 → 75 | 75 → 71 | 6.544 → 6.708 | 320,362 → 319,065 |
+| Explicit serial reads | 88 | 72 → 67 | 72 → 67 | 5.885 → 6.502 | 248,683 → 250,812 |
+| Direct lookups | 32 | 22 → 22 | 22 → 22 | 5.892 → 6.892 | 95,617 → 95,652 |
+| Overlapping lookup domains | 20 | 14 → 14 | 14 → 14 | 5.869 → 7.981 | 56,805 → 57,066 |
+| Ordering | 12 | 10 → 6 | 10 → 6 | 5.885 → 5.498 | 38,304 → 38,565 |
+| Unchanged controls | 38 | 36 → 38 | 31 → 34 | 15.092 → 17.459 | 112,240 → 113,132 |
+| Round 1 | 31 | 28 → 24 | 27 → 23 | 7.121 → 7.981 | 89,911 → 93,678 |
+| Round 2 | 32 | 28 → 27 | 26 → 26 | 6.544 → 6.675 | 91,300 → 91,120 |
+| Round 3 | 31 | 27 → 27 | 26 → 26 | 7.174 → 7.705 | 87,637 → 86,861 |
+| Round 4 | 32 | 25 → 27 | 24 → 26 | 9.924 → 11.029 | 92,075 → 92,285 |
+
+**What the trial verified.** Forty graphs covered 160 data rows.
+Thirty replies were literal matches. Ten direct answers remained
+unresolved, all multi-clause: four role collisions and six unparsed
+answers. Nine had no binding and one lacked whole-answer proof. The new
+binder established **no additional claim** on this panel. No private
+selection or recheck ran. The controlled examples exercise correction;
+the real run does not show a successful correction.
+
+**Decision.** Across comparable pairs six answers improved and nine
+regressed; strict passes gained seven and lost nine. Direct lookups
+gained three and lost three. Four losses involved ordering. On explicit
+serial turns each arm made 304 requests. The groups differed in sampled
+outputs and waiting times, not extra review calls. Measured P90 rose
+7.91% and tokens rose 0.84% overall. File turns used 1,297 fewer tokens,
+but the text controls used 4,318 more. With three nonconforming attempts,
+paired losses and no verified binding correction, the trial failed the
+promotion criteria. Neither the differences between groups nor the counts
+on different panels establish a causal effect.
+
+### Citing a file record during answer generation
+
+`--citation-read-study` is a **billable opt-in** experiment against the
+previous serial-read-only policy. It adds `readCitation` on top of
+[answer binding](#binding-natural-answers-to-directed-evidence), not a
+new agent, tool or authorization. Normal Auto, manual effort, the GUI,
+the workbench plugin and saved profiles are unchanged.
+
+**When.** Only after ordered, successful read receipts have established
+an explicit single-key lookup and its unique terminal record can a
+Responses request invite a reference. The model gets the same files,
+reader tool, effort and output allowance. No answer, selected row,
+other agent's interpretation or copy of the graph is supplied. The
+optional instruction is omitted for inherited keys, incomplete or
+estimated usage, a token limit, or insufficient context headroom.
+
+**One answer, two channels.** The model can give an ordinary answer.
+It may append one private line in that same response:
+`[[cite:row|sourceField|key|targetField|answer]]`. The number counts
+CSV records including the header as record 1, not visual lines.
+The fields and key must be exact and the last item is the claimed
+result, not an instruction. This is a reference, not a request for
+private reasoning. The user need not supply or read the notation.
+
+The runtime buffers the stream and removes the reference before
+recording response output, displaying text or saving history. A partial,
+duplicated or misplaced trailer is not a shorter successful answer.
+A plain reply without a trailer retains the earlier verifier. A
+well-formed but unsupported citation leaves the public answer intact
+and cannot authorize a second interpretation, recheck or strict credit.
+
+**Proof.** Check the reference against the actual row, column roles,
+query and known values, then check the *entire* public answer. A final
+answer label can point back to the requested row after other verified
+claims. For example, with `id,next` rows `A,B`, `B,C`, `C,D`, `D,A`,
+asking for the next value for A selects record 2. “B's next is C.
+Answer: B.” with `[[cite:2|id|A|next|B]]` is consistent, but is still
+not an exact public answer if the user requested just B. “Answer: D.”
+with the corresponding claim D conflicts with record 2 and has a
+separate reverse witness D → A. A bare C has no such witness. The
+model's own reference cannot replace it. Unrecognized sentences,
+negation, changed direction, a different public value and unproved
+support cannot establish a contradiction.
+
+Only a proven conflict permits the existing single tool-free recheck at
+the same effort, without the draft, reference or expected value. The
+correction must pass the original exact check. Audit categories are
+`cited_claim`, `invalid_citation` and `unproved_citation`. Exact visible
+grading, read order, receipts, forwarding, metering and prior promotion
+criteria still apply. Promotion additionally needs a strict cited
+correction on a pair missed by serial reads.
+
+With the configured Morph Responses profile and a new output path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --citation-read-study --paired-rounds 4 \
+  --samples citation-read.jsonl
+```
+
+**Offline calibration.** All ten previously unresolved multi-clause
+lookups had recorded clause counts but no retained text. On the four
+old inputs we simulated drafts at those lengths; these are not replays
+of the lost answers. Tests covered verified support, incorrect references,
+contradictions, repeated errors, split streams and subsequent turns. A
+counterexample during development caught a self-citation incorrectly
+standing in for an independent reverse edge. The final build abstains.
+
+On scripted correct replies, both arms made the same number of calls:
+86 main + 2 routing assessments per arm for the previous file panel,
+94 + 7 for the new full panel. Against the original serial program,
+only eight terminal instructions changed per panel, adding 760 estimated
+input tokens in total per panel. These are estimates, not billed usage.
+
+**Interpreting an interrupted study.** Report the results
+for each build separately. A visible answer can be correct even
+when the provider envelope contains a private marker. This
+occurred on the tenth live turn of the original build. It stopped
+the run, retained the visible outcome and measured cost, and earned
+no strict credit. The regression test injects a marker in an auxiliary
+field. The corrected runtime saves only the public message even in
+this case. Do not replay billed turns, mix builds in a promotion
+comparison or assume a missing receipt costs zero. The experiment
+remains off by default.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
@@ -7984,6 +8569,8 @@ mutation detection and crash recovery in disposable projects.
 `NeverDHarness.expert_series` checks ordered cumulative releases, separate
 histories across interleaved jobs, shared limits, reply cutoffs and
 late qualification failures that return to the original expert.
+`NeverDHarness.expert_crash` kills the runtime during local operations,
+checks the exact script sequence and refuses an ambiguous provider retry.
 `NeverDHarness.fork_thread` verifies the cut, selection, isolation and
 reopening after source deletion. These tests use temporary projects and loopback
 model fixtures; no provider credentials are required.

@@ -1649,6 +1649,55 @@ TEST(PipelineOutcome, HighCRefusesAFunctionWhoseConversionFailed) {
                std::invalid_argument);
 }
 
+// A unit declares each callee once, from the calls of all its definitions.
+// Two that read the registers a callee returns in as different records
+// cannot share that declaration: a unit that names what it leaves out leaves
+// out the one that reads it another way than most and keeps the others,
+// where the whole unit failed before; a view that leaves nothing out still
+// fails.
+TEST(PipelineOutcome, HighCLeavesOutACallerThatReadsAResultAnotherWay) {
+  const auto Reader = [](va_t Entry, const char *Name, uint16_t Bytes) {
+    HighFunc Function = convertedIdentity(sourceFunction(Entry, Name));
+    // The two floating registers of the result, each read at this width.
+    TypeRef Record = NdType::makeStruct(
+        {NdType::makeFloat(Bytes), NdType::makeFloat(Bytes)});
+    Record->RegisterReturnRecord = true;
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.Addr = Entry;
+    Call.CallExpr = HighExpr::makeCall("shared", 0x2000, {});
+    Call.CallExpr->Type = Record;
+    Function.Body.push_back(std::move(Call));
+    return Function;
+  };
+  const std::vector<HighFunc> Functions = {Reader(0x1200, "first", 8),
+                                           Reader(0x1300, "second", 8),
+                                           Reader(0x1400, "narrower", 4)};
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Arch::X64;
+  Options.StructuredExceptionSyntax = false;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  Options.RefusedDefinitions = &Refused;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(Functions, OS, Options));
+  ASSERT_EQ(Refused.size(), 1u) << Source;
+  EXPECT_EQ(Refused.front().Name, "narrower");
+  EXPECT_NE(Refused.front().Reason.find(
+                "disagree on register return fields: shared returns"),
+            std::string::npos)
+      << Refused.front().Reason;
+  EXPECT_NE(Source.find("first(void) {"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("second(void) {"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("narrower(void) {"), std::string::npos) << Source;
+  Options.RefusedDefinitions = nullptr;
+  std::string View;
+  llvm::raw_string_ostream ViewOS(View);
+  EXPECT_THROW(HighCEmitter().emit(Functions, ViewOS, Options),
+               std::runtime_error);
+}
+
 // An escaping image address no storage can back refuses the function keeping
 // it. The scan that finds it serves the whole unit, which must not fail with
 // it.
@@ -1825,6 +1874,82 @@ TEST(PipelineOutcome, HighCRefusesOnlyTheFunctionKeepingAnUnbackedAddress) {
       << Preview;
   EXPECT_NE(Preview.find("keeps_address(void) {"), std::string::npos)
       << Preview;
+}
+
+// A whole program's unit defines the section no symbol divides whole, past
+// the bound a unit of selected functions keeps to: an address kept into it
+// has no other storage, and a stripped program's read-only data runs to
+// megabytes, a quarter of a Rust program's functions with it. A slot the
+// image relocates to a code address no function begins at, as a label of a
+// computed jump's table, ends the stretch: C names no such address for its
+// initializer, so the function that keeps the slot's address is refused and
+// the address the image was linked at is never written.
+TEST(PipelineOutcome, HighCDefinesALongStretchWholeForAWholeProgram) {
+  constexpr va_t Address = 0x100000, Slot = Address + 0x40;
+  constexpr va_t Label = 0x401234;
+  constexpr uint64_t Bytes = ::neverd::limits::kMaxSingleGlobalEmbedLen + 0x100;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Segment Data;
+  Data.Name = ".rodata";
+  Data.VA = Address;
+  Data.Size = Data.FileSz = Bytes;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.assign(Data.Size, 0x5A);
+  for (unsigned Byte = 0; Byte < 8; ++Byte)
+    Data.Data[Slot - Address + Byte] = uint8_t(Label >> (8 * Byte));
+  Image.Segments.push_back(std::move(Data));
+  Image.CodePtrRelocSlots.insert(Slot);
+  const auto Keeps = [](va_t Entry, const char *Name, va_t Kept) {
+    HighFunc Function = convertedIdentity(sourceFunction(Entry, Name));
+    HighStmt Return;
+    Return.Kind = StmtKind::Return;
+    Return.RetVal =
+        HighExpr::makeConst(Kept, 8, ConstantAddressProvenance::DataAddress);
+    Function.ReturnType = NdType::makeInt(8, false);
+    Function.Body = {Return};
+    return Function;
+  };
+  const std::vector<HighFunc> Functions = {
+      Keeps(0x1200, "keeps_before", Address + 8),
+      Keeps(0x1300, "keeps_label", Slot),
+      Keeps(0x1400, "keeps_after", Slot + 0x80)};
+  const std::map<va_t, std::string> Names = {
+      {Address + 8, "before"}, {Slot, "labels"}, {Slot + 0x80, "after"}};
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Arch::X64;
+  Options.StructuredExceptionSyntax = false;
+  Options.Image = &Image;
+  Options.UserNames = &Names;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  Options.RefusedDefinitions = &Refused;
+  Options.WholeProgram = true;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(Functions, OS, Options));
+  ASSERT_EQ(Refused.size(), 1u) << Source.substr(0, 4096);
+  EXPECT_EQ(Refused.front().Name, "keeps_label");
+  EXPECT_NE(Refused.front().Reason.find("no materializable storage extent"),
+            std::string::npos)
+      << Refused.front().Reason;
+  EXPECT_NE(Source.find("keeps_before(void) {"), std::string::npos);
+  EXPECT_NE(Source.find("keeps_after(void) {"), std::string::npos);
+  EXPECT_EQ(Source.find("keeps_label(void) {"), std::string::npos);
+  // The stretch before the slot, and the one after it, longer than the
+  // bound of a unit of selected functions.
+  EXPECT_NE(Source.find("[64]"), std::string::npos);
+  EXPECT_NE(Source.find("[" + std::to_string(Bytes - 0x48) + "]"),
+            std::string::npos);
+  EXPECT_EQ(Source.find("401234"), std::string::npos);
+  // Selected functions define no stretch this long.
+  Options.WholeProgram = false;
+  std::string Selected;
+  llvm::raw_string_ostream SelectedOS(Selected);
+  ASSERT_TRUE(HighCEmitter().emit(Functions, SelectedOS, Options));
+  EXPECT_EQ(Refused.size(), 3u) << Selected.substr(0, 4096);
 }
 
 TEST(PipelineOutcome, HighCDeclaresStorageTheImageHoldsNoBytesOf) {

@@ -29,12 +29,24 @@
 namespace neverd::harness {
 class ResearchRuntime;
 
+// Only the explicit CLI supervisor supplies a live channel. No saved JSON,
+// workbench request or model setting can opt a project into this mode.
+class SeriesChannel {
+public:
+  virtual ~SeriesChannel() = default;
+  virtual QJsonObject exchange(const QJsonObject &request) = 0;
+};
+
 // A trial starts an approved converter, checks all its output files, and
 // rejects any change to the files across the read-only verification step.
 struct BatchTrial {
   QString Input, InputHash, Toolchain, ChainHash, Output, Proposal;
   QJsonObject Checks, ReplayChecks;
   int TimeoutMs = 0;
+  static BatchTrial forItem(const BatchItem &item, const QString &inputHash,
+                            const QString &chain, const QString &chainHash,
+                            const QString &output, const QString &proposal,
+                            bool requireReplay, int timeoutMs);
   builtin::Cancel run(QObject *owner, const BatchPlan &plan,
                       builtin::Done done);
 };
@@ -43,7 +55,8 @@ class ExpertBatch final : public QObject {
 public:
   ExpertBatch(ResearchRuntime &runtime, BatchPlan plan, const Project &project,
               const ModelProfile &profile, QString key);
-  bool start(const QJsonObject &settings, QString &error);
+  bool start(const QJsonObject &settings, QString &error,
+             SeriesChannel *channel);
   void cancel();
   bool current(QString &error) const;
   builtin::Cancel testRepair(QObject *owner, qsizetype item,
@@ -93,6 +106,16 @@ private:
   QMap<QString, QByteArray> ResumedContexts;
   int Resumptions = 0;
   qint64 PriorElapsed = 0;
+  SeriesChannel *Channel = nullptr;
+  QJsonObject RecoveredJob;
+  QJsonObject RecoveredResult;
+  int Recoveries = 0;
+  QJsonObject checkpoint(QString &error) const;
+  bool restore(const QJsonObject &saved, const QString &path, QString &error);
+  bool supervisedStart(QString &error);
+  QJsonObject exchange(const QString &operation, qsizetype index = -1);
+  void scanned(qsizetype index, const QJsonObject &result);
+  void updated(const QJsonObject &result);
 
   QJsonObject resumeBinding() const;
   bool pinContexts(QJsonObject &hashes, QString &error) const;

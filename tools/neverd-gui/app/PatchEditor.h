@@ -39,7 +39,10 @@ protected:
 
 private:
   void preview();
-  void showPreview(const QString &text);
+  enum class Preview { Waiting, Plan, Failed, InputChanged };
+  void renderPreview();
+  QString planText() const;
+  void markError();
   void apply();
   void place();
   QJsonObject request() const;
@@ -54,6 +57,8 @@ private:
   QPushButton *apply_;
   QTimer debounce_;
   QJsonObject planned_;
+  Preview presentation_ = Preview::Waiting;
+  QString refusal_;
   QWidget *header_;
   QRect anchor_;
   QPoint dragStart_, dragPosition_;

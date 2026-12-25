@@ -2104,6 +2104,41 @@ TEST(COFFExceptionIR, HighCAddressedRuntimeFunctionPrecedesSEH) {
   checkStandaloneSEHSource(Source, /*CompileObject=*/true);
 }
 
+TEST(COFFExceptionIR, AddressAndCallAgreeOnTheI386ImportSymbol) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("addressed-winapi", Context);
+  for (llvm::StringRef Name :
+       {"RtlMoveMemory", "GetCurrentProcessId", "memcpy"}) {
+    auto *Symbol = new llvm::GlobalVariable(
+        Module, llvm::Type::getInt8Ty(Context), false,
+        llvm::GlobalValue::ExternalLinkage, nullptr, Name);
+    data_symbol::markImport(*Symbol);
+    new llvm::GlobalVariable(Module, Symbol->getType(), false,
+                             llvm::GlobalValue::ExternalLinkage, Symbol,
+                             Name + "_address");
+  }
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    CEmitterOptions Options;
+    Options.TheArch = A;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options));
+    EXPECT_NE(Source.find(A == Arch::X86 ? "__asm__(\"_RtlMoveMemory@12\")"
+                                         : "__asm__(\"RtlMoveMemory\")"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(A == Arch::X86 ? "__asm__(\"_GetCurrentProcessId@0\")"
+                                         : "__asm__(\"GetCurrentProcessId\")"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(A == Arch::X86 ? "__asm__(\"_memcpy\")"
+                                         : "__asm__(\"memcpy\")"),
+              std::string::npos)
+        << Source;
+  }
+}
+
 TEST(COFFExceptionIR, LLVMCAddressedImportUsesPrototypeHeadersAndWeakLinkage) {
   llvm::LLVMContext Context;
   llvm::Module Module("addressed-runtime-headers", Context);
@@ -4488,6 +4523,10 @@ TEST(COFFExceptionIR, LLVMCCxxCleanupWrapContainsDestructor) {
   EXPECT_NE(CleanupAt, std::string::npos) << Source;
   EXPECT_NE(CallAt, std::string::npos) << Source;
   EXPECT_LT(CleanupAt, CallAt) << Source;
+  EXPECT_LT(Source.find("catch (...)", CleanupAt), CallAt) << Source;
+  EXPECT_NE(Source.find("throw;", CallAt), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("return; /* __finally */"), std::string::npos)
+      << Source;
   EXPECT_EQ(Source.find("release_string();"), Source.rfind("release_string();"))
       << Source;
 }
@@ -4519,7 +4558,7 @@ TEST(COFFExceptionIR, LLVMCUnwindOnlyAttachmentOmitsFakeTryWrap) {
   EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
 }
 
-TEST(COFFExceptionIR, LLVMCAnalysisOnlyCxxUsesUnwindCleanupWrap) {
+TEST(COFFExceptionIR, LLVMCAnalysisOnlyCxxDoesNotInventACleanup) {
   llvm::LLVMContext Context;
   llvm::Module Module("llvm-c-cxx-cleanup", Context);
   Module.setTargetTriple(llvm::Triple("x86_64-pc-windows-msvc"));
@@ -4544,8 +4583,11 @@ TEST(COFFExceptionIR, LLVMCAnalysisOnlyCxxUsesUnwindCleanupWrap) {
   Builder.CreateRetVoid();
 
   std::string Source = emitLLVMC(Module);
-  EXPECT_NE(Source.find("try {"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("} /* unwind cleanup */"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("neverd.cxx: not lowered"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("use_string();"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("try {"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("} /* unwind cleanup */"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("__except"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("catch ("), std::string::npos) << Source;
 }
@@ -6344,11 +6386,10 @@ TEST(COFFExceptionIR, UnstructuredSEHEntryMayHaveNoLiveRegisterCopies) {
   EXPECT_THROW(emitHighC({Function}), std::invalid_argument);
 }
 
-TEST(COFFExceptionIR, SEHRangeLeavingAGuardedCallOutsideStaysUnstructured) {
+TEST(COFFExceptionIR, SEHRangeLeavingAGuardedCallOutsideHoldsTheOthers) {
   // X(); if (c) Z(); else Y(); with X and Y guarded and Z not.  The if/else
-  // crosses the range, so the only slice a __try could wrap is Y alone, and
-  // the guarded X would run unprotected.  The region is reported
-  // unstructured instead, and every call, the handler's included, prints.
+  // crosses the range, so the __try takes X, the test and Y, and the arm that
+  // leaves the range runs after it.
   constexpr va_t F = 0x140001000;
   const NestedSEHBlockSpec Specs[] = {
       {F, F + 0x10, 0x140008000, false, 0, F + 0x30},
@@ -6361,12 +6402,220 @@ TEST(COFFExceptionIR, SEHRangeLeavingAGuardedCallOutsideStaysUnstructured) {
       makeNestedSEHFixture("seh_range_crossing_if", Specs, Scopes, F + 0x60);
 
   HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
-  EXPECT_EQ(High.StructuredExceptionRegions, 0u);
-  EXPECT_EQ(High.UnstructuredExceptionRegions, 1u);
+  EXPECT_EQ(High.StructuredExceptionRegions, 1u);
+  EXPECT_EQ(High.UnstructuredExceptionRegions, 0u);
   const std::string Source = emitHighC({High});
-  for (const char *Call : {"sub_140008000();", "sub_140009000();",
-                           "sub_14000A000();", "sub_14000B000();"})
-    EXPECT_NE(Source.find(Call), std::string::npos) << Call << "\n" << Source;
+  const size_t Try = Source.find("__try {");
+  const size_t Except = Source.find("} __except (EXCEPTION_EXECUTE_HANDLER) {");
+  ASSERT_NE(Try, std::string::npos) << Source;
+  ASSERT_NE(Except, std::string::npos) << Source;
+  const size_t AfterTry = Source.find("\n    }\n", Except);
+  ASSERT_NE(AfterTry, std::string::npos) << Source;
+  const auto At = [&](const char *Call) {
+    const size_t First = Source.find(Call);
+    EXPECT_NE(First, std::string::npos) << Call << "\n" << Source;
+    EXPECT_EQ(Source.find(Call, First + 1), std::string::npos) << Call << "\n"
+                                                               << Source;
+    return First;
+  };
+  for (const char *Guarded : {"    sub_140008000();", "    sub_140009000();"}) {
+    EXPECT_GT(At(Guarded), Try) << Source;
+    EXPECT_LT(At(Guarded), Except) << Source;
+  }
+  EXPECT_GT(At("    sub_14000B000();"), Except) << Source;
+  EXPECT_LT(At("    sub_14000B000();"), AfterTry) << Source;
+  EXPECT_GT(At("    sub_14000A000();"), AfterTry) << Source;
+}
+
+namespace {
+
+SEHScopeRecord finallyScope(va_t Begin, va_t End, va_t HandlerVA) {
+  SEHScopeRecord Scope;
+  Scope.GuardedRange = {Begin, End};
+  Scope.Kind = SEHScopeKind::Finally;
+  Scope.FilterOrFinallyVA = HandlerVA;
+  Scope.HandlerVA = HandlerVA;
+  return Scope;
+}
+
+/// Whether \p Source holds each of \p Parts after the one before it.
+testing::AssertionResult holdsInOrder(const std::string &Source,
+                                      llvm::ArrayRef<llvm::StringRef> Parts) {
+  size_t At = 0;
+  for (llvm::StringRef Part : Parts) {
+    At = Source.find(Part.str(), At);
+    if (At == std::string::npos)
+      return testing::AssertionFailure()
+             << "no `" << Part.str() << "` in its place\n"
+             << Source;
+    At += Part.size();
+  }
+  return testing::AssertionSuccess();
+}
+
+} // namespace
+
+TEST(COFFExceptionIR, AHandlerThatOnlyJumpsIsTheArmOfAnInnerScope) {
+  // __try { __try { __try { __try { A(); } __except (1) {} } __finally { }
+  // B(); } __except (1) {} } __finally { } C();  clang-cl puts both handlers
+  // after the return, each one jump back: the first into the range of the two
+  // outer scopes, the second past it.
+  constexpr va_t F = 0x140001000;
+  const NestedSEHBlockSpec Specs[] = {
+      {F, F + 0x10, 0x140008000, false, 0},
+      {F + 0x10, F + 0x20, 0x140009000, false, 0},
+      {F + 0x20, F + 0x30, 0x14000A000, true, 0},
+      {F + 0x30, F + 0x34, 0, false, F + 0x10},
+      {F + 0x34, F + 0x38, 0, false, F + 0x20}};
+  const SEHScopeRecord Scopes[] = {
+      catchAllScope(F, F + 0x10, F + 0x30),
+      finallyScope(F, F + 0x10, 0x14000E000),
+      catchAllScope(F, F + 0x10, F + 0x34),
+      finallyScope(F, F + 0x10, 0x14000F000),
+      catchAllScope(F + 0x10, F + 0x20, F + 0x34),
+      finallyScope(F + 0x10, F + 0x20, 0x14000F000)};
+  MedFunc Func =
+      makeNestedSEHFixture("seh_jumping_handlers", Specs, Scopes, F + 0x38);
+
+  HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
+  EXPECT_EQ(High.StructuredExceptionRegions, 6u);
+  EXPECT_EQ(High.UnstructuredExceptionRegions, 0u);
+  // The first handler's entry goes back to the second call, here as the end
+  // of a loop around it: what falls off the label runs that code again.
+  EXPECT_TRUE(holdsInOrder(
+      emitHighC({High}),
+      {"__try {",           "__try {",
+       "__try {",           "__try {",
+       "sub_140008000();",  "} __except (EXCEPTION_EXECUTE_HANDLER) {",
+       "goto L_140001030;", "} __finally {",
+       "0x14000E000",       "} __except (EXCEPTION_EXECUTE_HANDLER) {",
+       "goto L_140001034;", "} __finally {",
+       "0x14000F000",       "while (1) {",
+       "sub_140009000();",  "} __except (EXCEPTION_EXECUTE_HANDLER) {",
+       "goto L_140001034;", "} __finally {",
+       "0x14000F000",       "sub_14000A000();",
+       "return;",           "L_140001030:\n        ;\n    }\n",
+       "L_140001034:",      "sub_14000A000();"}));
+}
+
+TEST(COFFExceptionIR, AJumpIntoASEHRangeEntersItsTryAtTheStart) {
+  // P(); if (c) { X(); goto M; } __try { A(); M: B(); } __except (1) { H(); }
+  // C();  X stands outside the range, so it may not move into the `__try`,
+  // and C enters that only at its start.
+  constexpr va_t F = 0x140001000;
+  const NestedSEHBlockSpec Specs[] = {
+      {F, F + 0x10, 0x140007000, false, 0, F + 0x50},
+      {F + 0x10, F + 0x20, 0x140008000, false, 0},
+      {F + 0x20, F + 0x30, 0x140009000, false, 0},
+      {F + 0x30, F + 0x40, 0x14000A000, true, 0},
+      {F + 0x40, F + 0x50, 0x14000B000, false, F + 0x30},
+      {F + 0x50, F + 0x60, 0x14000C000, false, F + 0x20}};
+  const SEHScopeRecord Scopes[] = {catchAllScope(F + 0x10, F + 0x30, F + 0x40)};
+  MedFunc Func =
+      makeNestedSEHFixture("seh_entered_late", Specs, Scopes, F + 0x60);
+  HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
+  EXPECT_EQ(High.StructuredExceptionRegions, 1u);
+  EXPECT_EQ(High.UnstructuredExceptionRegions, 0u);
+  EXPECT_TRUE(holdsInOrder(
+      emitHighC({High}),
+      {"t1 = 0;\n    sub_140007000();\n    if (arg0) {\n"
+       "        sub_14000C000();\n        t1 = 1;\n    }\n    __try {\n"
+       "        if (t1 == 1) {\n            t1 = 0;\n        } else {\n"
+       "            sub_140008000();\n        }\n        sub_140009000();\n",
+       "} __except (EXCEPTION_EXECUTE_HANDLER) {", "sub_14000B000();",
+       "sub_14000A000();"}));
+}
+
+TEST(COFFExceptionIR, AnInnerScopeOfOneRangeKeepsItsArm) {
+  // The same range under two scopes, where the inner handler is one jump:
+  // P(); if (c) { X(); goto M; }
+  // __try { __try { A(); M: B(); } __except (1) { goto N; } }
+  // __except (1) { H(); } C(); N: D();
+  constexpr va_t F = 0x140001000;
+  const NestedSEHBlockSpec Specs[] = {
+      {F, F + 0x10, 0x140007000, false, 0, F + 0x60},
+      {F + 0x10, F + 0x20, 0x140008000, false, 0},
+      {F + 0x20, F + 0x30, 0x140009000, false, 0},
+      {F + 0x30, F + 0x38, 0x14000A000, false, 0},
+      {F + 0x38, F + 0x40, 0x14000D000, true, 0},
+      {F + 0x40, F + 0x48, 0, false, F + 0x38},
+      {F + 0x50, F + 0x60, 0x14000B000, false, F + 0x30},
+      {F + 0x60, F + 0x70, 0x14000C000, false, F + 0x20}};
+  const SEHScopeRecord Scopes[] = {catchAllScope(F + 0x10, F + 0x30, F + 0x40),
+                                   catchAllScope(F + 0x10, F + 0x30, F + 0x50)};
+  MedFunc Func = makeNestedSEHFixture("seh_inner_arm", Specs, Scopes, F + 0x70);
+  HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
+  EXPECT_EQ(High.StructuredExceptionRegions, 2u);
+  EXPECT_EQ(High.UnstructuredExceptionRegions, 0u);
+  const std::string Source = emitHighC({High});
+  EXPECT_TRUE(holdsInOrder(
+      Source, {"__try {", "__try {", "sub_140008000();", "sub_140009000();",
+               "} __except (EXCEPTION_EXECUTE_HANDLER) {", "goto L_140001038;",
+               "} __except (EXCEPTION_EXECUTE_HANDLER) {", "sub_14000B000();",
+               "sub_14000A000();", "L_140001038:", "sub_14000D000();"}));
+  // The handler is that arm, and no block of its own.
+  EXPECT_EQ(Source.find("L_140001040"), std::string::npos) << Source;
+}
+
+TEST(COFFExceptionIR, ALoopFromTheStartOfAFinallyTryStaysInside) {
+  // P(); __try { do A(); while (c); B(); } __finally { } C();  The loop's
+  // head is the start of the range, so the machine never leaves the try to
+  // go round: a loop around the `__try` would run its handler each time.
+  constexpr va_t F = 0x140001000;
+  const NestedSEHBlockSpec Specs[] = {
+      {F, F + 0x10, 0x140007000, false, 0},
+      {F + 0x10, F + 0x20, 0x140008000, false, 0, F + 0x10},
+      {F + 0x20, F + 0x30, 0x140009000, false, 0},
+      {F + 0x30, F + 0x40, 0x14000A000, true, 0}};
+  const SEHScopeRecord Scopes[] = {
+      finallyScope(F + 0x10, F + 0x30, 0x14000E000)};
+  MedFunc Func =
+      makeNestedSEHFixture("seh_loop_from_start", Specs, Scopes, F + 0x40);
+  HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
+  EXPECT_EQ(High.StructuredExceptionRegions, 1u);
+  EXPECT_EQ(High.UnstructuredExceptionRegions, 0u);
+  EXPECT_TRUE(holdsInOrder(
+      emitHighC({High}),
+      {"sub_140007000();\n    __try {\n        while (1) {", "sub_140008000();",
+       "break;", "        }\n        sub_140009000();\n", "    } __finally {",
+       "sub_14000A000();"}));
+}
+
+TEST(COFFExceptionIR, SEHRangesThatShareOnlyQuietCodeAreApart) {
+  // __try { A(); } __except (1) { G(); } __try { B(); } __except (1) { H(); }
+  // Clang's first range ends past the code that raises, inside what the
+  // second one protects.  Where the shared code may raise, both handlers see
+  // it, the first one's first, which two `__try`s in a row do not say.
+  constexpr va_t F = 0x140001000;
+  const NestedSEHBlockSpec Specs[] = {
+      {F, F + 0x10, 0x140008000, false, 0},
+      {F + 0x10, F + 0x20, 0x140009000, false, 0},
+      {F + 0x20, F + 0x21, 0, true, 0},
+      {F + 0x30, F + 0x40, 0x14000A000, false, F + 0x10},
+      {F + 0x40, F + 0x50, 0x14000B000, false, F + 0x20}};
+  // The second range's call is at its fifth byte.
+  for (const va_t Shared : {1, 8}) {
+    SCOPED_TRACE(Shared);
+    const SEHScopeRecord Scopes[] = {
+        catchAllScope(F, F + 0x10 + Shared, F + 0x30),
+        catchAllScope(F + 0x10, F + 0x20, F + 0x40)};
+    MedFunc Func =
+        makeNestedSEHFixture("seh_shared_code", Specs, Scopes, F + 0x50);
+    const HighFunc High = MedToHighConverter().convert(Func, Arch::X64);
+    if (Shared != 1) {
+      EXPECT_NE(High.UnstructuredExceptionRegions, 0u);
+      continue;
+    }
+    EXPECT_EQ(High.StructuredExceptionRegions, 2u);
+    EXPECT_EQ(High.UnstructuredExceptionRegions, 0u);
+    EXPECT_TRUE(holdsInOrder(
+        emitHighC({High}), {"__try {\n        sub_140008000();\n    } __except "
+                            "(EXCEPTION_EXECUTE_HANDLER) {",
+                            "sub_14000A000();",
+                            "__try {\n        sub_140009000();\n    } __except "
+                            "(EXCEPTION_EXECUTE_HANDLER) {",
+                            "sub_14000B000();", "return;"}));
+  }
 }
 
 TEST(COFFExceptionIR, OuterSEHRangeIsNeverNestedInsideTheTryItHolds) {

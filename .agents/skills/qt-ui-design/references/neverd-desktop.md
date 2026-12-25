@@ -624,8 +624,26 @@ foreground. Disabled items, checkmarks and other menus retain their roles.
 
 In the Harness workspace settings rail, keep each section's row icon color
 through hover, press and selection in all four themes. Change the plate and
-label instead. Check the rendered icon, not only the color assigned to its
-button. Primary and disabled controls still own their foreground.
+label instead. In graphite, use three neutral steps for reading paper,
+navigation and selection, in that order. Use a brighter selected title and
+a modest weight change without resizing the row. Reserve saturated color for
+semantic marks. Keep the contrast themes' paired foregrounds. Check the
+rendered icon, not only the color assigned to its button. Primary and
+disabled controls still own their foreground.
+
+Use `Theme.navigationLine` between Harness panes. It is opaque, mixed
+against the reading surface so the same split does not brighten above
+a different window background. Keep the one-pixel line separate from the
+11 px resize target and its short hover grip. Within one surface use
+`Theme.sectionLine` for group and footer rules. Leave toolbar marks, table
+rows and focus cues distinct. Check both scales (1× and 2×) in light and
+dark, and preserve the theme separator in both high-contrast modes.
+
+Align the selected settings row with the search field on both sides. For
+these single-line rows, reserve a scrollbar gutter only on overflow; keep
+a stable gutter for wrapping text. Resize through the compact breakpoint
+in both directions. Check the German title and archive label at minimum
+width and the trailing gutter in Arabic.
 See [Fluent's icon families](https://fluent2.microsoft.design/iconography)
 and [VS Code's icon roles](https://code.visualstudio.com/api/references/theme-color).
 
@@ -1666,6 +1684,13 @@ replacement and deletion with Cancel as the default.
 
 ### Filtered lists and previews
 
+- In a report with a filter and a detail pane, let Up, Down and page keys
+  browse without leaving the filter. Show matches out of the total while
+  narrowing. Clear stale details on no matches; restore a real selection
+  when rows return. Losing the provider is not an empty search. Size
+  leading columns on first load, then respect a width the reader dragged
+  through filtering, reloads and palette changes. Check a long final field
+  in a narrow pane and one complete selection outline in high contrast.
 - Use `makeFilterEdit` for a dedicated list filter. It shares the command
   center's 12 px lens and 6 px gap. The lens is painted, not a leading
   action: no click interception, tab stop or new shortcut. Mirror the text
@@ -2298,8 +2323,22 @@ in every language and compared every text of the main window across them.
   `KDDockWidgets::Core::TitleBar`. Qt's own dialogs and key names use the
   `qtbase_<language>.qm` Qt ships. `LanguageSwitchTests` checks a few
   strings of each such source.
-- Known limit: messages the analysis engine sends, such as why an operand has
-  no structure offset, are English in every language.
+- The worker and the screen serve different readers. Translate a known
+  refusal at its display site, including disabled menu rows, preview text
+  and the output window. An English error arriving as data is invisible
+  to `lupdate` without an explicit key. Match the complete message for
+  the operation, bind addresses, counts and paths as values and leave
+  unfamiliar diagnostics and compiler output alone. Never drive an action
+  from the translation. Switch languages with a refusal visible: the
+  explanation should change without another request or enabling Apply.
+  Check both the worker's output line and the child window's own failure
+  callback. A view with its own status label can bypass Output. Keep the
+  raw reply available to clients, and test a known message, a longer
+  message that starts the same way and an unknown path in the same locale.
+- Show support levels and report explanations in the interface language.
+  Keep the original value available on hover and searchable alongside the
+  translation. Leave profile names, instruction IDs and test paths literal.
+  Changing language must not alter the report or its selected dimensions.
 
 ## Plugin views and the Agent
 
@@ -2316,10 +2355,9 @@ the workbench.
   gone. That gap crashed the workbench when a file opened while its window
   was still taking its size.
 - The workbench's **Ask Harness** launcher has one surface. In the
-  everyday themes use a restrained, opaque tint from the menu and link
-  roles. Do not trace a floating-window border around the button or put a
-  second blue disc behind the glyph. Use the same 16-unit Microsoft
-  `comment` as the standalone chat, 8 pixels before the label. Keep a
+  everyday themes mix the neutral menu and text roles. Reserve navigation
+  ink for the same 16-unit Microsoft `comment` as the standalone chat.
+  Leave 7 pixels before the label. No blue plate or nested disc. Keep a
   44-pixel or taller target even when the face is slimmer. The docked form
   keeps just the glyph; a progress arc and unread dot must still fit.
 - Hover and press change the fill, not the geometry. The open button is a
@@ -2329,6 +2367,67 @@ the workbench.
   `ToolButtonChecked` face. Check normal, hover, open, Tab, dock, reset,
   hide and shortcut access. Inspect the actual mixed Chinese/Latin label
   at desktop and Retina scale.
+- Give the compact chat a real window escape, not just a draggable
+  overlay clamped to the workbench. Test a full-size card, pull past
+  the host edge, move across the desktop, close/reopen, lend the view to
+  focus mode, return and reset. Keep the same draft, process and stream.
+  Leave the title grabbable between its grip and four quiet commands.
+- Keep New, History, More and Close in the heading. Use a horizontal
+  ellipsis for secondary actions. Group reading and export above settings,
+  then put detach/return and reset last. Show only one window direction;
+  returning to the workbench is not resetting placement. Leave the transfer
+  arrow in the composer next to its context. Test opening the menu twice:
+  no orphan submenus, stale state or changes to the draft.
+- Use the same titles, shortcut spellings and rendered Markdown as the
+  full chat. Keep history, queue and private settings in their own scope.
+  The command picker floats above the composer, which stays put. Hide an
+  obstructed welcome message, never half-cover it. Test an empty input,
+  selected draft, IME preedit, code block, RTL and a short, narrow panel.
+- Match a shortcut exactly in native and portable notation. A focused
+  chat can own Save for draft exchange, but the host must still own Save
+  outside the panel. Make empty-input reading keys discoverable without
+  taking caret keys away from a nonempty draft. Check that selected text
+  starts Find on the occurrence the reader was looking at.
+- In the workbench, show Restore draft beside the current selection only
+  while text is set aside. Change it to Swap drafts when typing again.
+  Keep the full caption when space permits. Slash completion consumes
+  its input, unlike a menu action; never stash a command as its own draft.
+  The plugin slot is in memory, not the standalone chat's durable slot.
+- Preserve the chat's opaque reading surface when it becomes a tool
+  window. Don't turn on `WA_TranslucentBackground` as a mounted card
+  changes roles: its styled fill can vanish and stay missing on return.
+  Grab the card itself and check alpha and the theme's `Base` at the
+  title, empty body edges and footer, not just the solid input. Check a
+  saved detached launch, resizing, focus mode and docking in each theme.
+- New chat is a new conversation, not an empty transcript. Keep unsent
+  text with its chat. Editing and searching need local Escape behavior;
+  distinguish Save from Send by shape and wording. Test both actions
+  against a mock provider and check that edits never call it.
+- Distinguish reading saved evidence from opening a live window. Show
+  cross-reference rows as selectable text with the address, kind and
+  location in a narrow rail. Keep raw data accessible. A local X must
+  not steal the x in 0x or an editor shortcut. Verify the workbench
+  destination against the saved record, never an unsent address field.
+- In the workbench composer, the selection is not permission to send or
+  transfer. Keep transfer distinct from the up arrow. Use the standalone
+  model settings dialog; no second connection form. Show only the model
+  name and choices the runtime advertises. Label unknown effort as a
+  command, not an assertion that Auto is selected. Test the actual next
+  request against a local fixture and verify the workspace file did not
+  change. A context ring needs actual usage and a readable text equivalent.
+- For scoped prompts, use the editor heading as the picker. Leave a sole
+  name as text. When there are choices, use a quiet chevron and a searchable
+  menu. In Conversation, put the project before the title and use the
+  switcher's numbering for duplicate titles. Preview both the inheritance
+  chain and the selected destination, not a copy of the parent's text in
+  the child. Append by default; make replacement explicit and reset only
+  the selected layer. Test cancel and undo, including the switch.
+- A prompt target is not a chat visit. Right-click an inactive project
+  or its original conversation (empty ID) and enter the same editor
+  directly. Neither opening the menu nor saving may switch chats or
+  disturb the composer. Change two targets, switch back, and check
+  that Save includes both while Cancel discards both. Archive one
+  before saving: the other edit must not be partially applied.
 - Let a floating entry button take focus by Tab only (`Qt::TabFocus`). A
   click that moved focus onto it made the panel record the button as the
   view to return to, so Escape left the keyboard on the button instead of
@@ -2890,8 +2989,13 @@ the workbench.
   can reset delegate x after positioning the first row. For rows measured
   minus the scrollbar, use the shared row offset. Check several mapped
   rectangles, not just the first delegate or a raw x binding.
-  In the cost sheet compare the date and rate columns at equal widths,
-  and keep unknown amounts distinct from zero.
+  In the cost sheet keep captions above equally sized date and rate fields.
+  Reflow four fields to two or one before shortening a date. Keep blank
+  prices distinct from zero, and the last refreshed total distinct from
+  unsaved edits. Use one scrolling surface for fields and receipts, with
+  validation and actions still visible. At a short height, Tab back to the
+  first field and press End from a footer action. Check the bottom of the
+  last wrapped receipt, not just whether its delegate exists.
 - In **Quote in a new chat**, pair the title with the same quote glyph
   and ink as the entry point. Use the measured width of the longer
   speaker label. Keep one line per choice and a quiet selected face.
@@ -2997,9 +3101,15 @@ the workbench.
   composer value to **Default**, using the workbench translation for each
   locale. Put a known server level in the tooltip and accessible description,
   not the label. Default means no explicit effort, not a guessed level.
-  A direct choice updates the saved profile for future requests; the
-  form stages changes until Save. Verify failed
-  writes, unrelated fields, credentials, side chat and large text.
+  In the composer, a direct choice affects this chat only. Separate model
+  from effort and distinguish Auto from Follow global. The sheet stages
+  changes until Save. Keep connection and credential edits in the global
+  form. Check the model actually sent in two chats, a side chat and a queued
+  turn after switching. Verify restarts, failed writes and large RTL text.
+- In workbench history, right-clicking an inactive chat must not activate
+  it. Confirm the named target or the full visible set including pinned
+  chats, with Cancel as the default. Verify that cancel preserves drafts,
+  clearing leaves one empty chat, and other files are unchanged.
   Use a single column of localized names. Reserve a trailing check for
   the selected value, mirrored in RTL. Separate **Default** from explicit
   levels with an inset rule. Fit the longest translation, not a second
@@ -3655,6 +3765,13 @@ dense tool window; a window that holds a conversation takes these instead
   Check RTL, IME composition and a width too narrow for the clear glyph.
   In settings, Ctrl/⌘F and ↑/↓ should find and visit matching groups
   without starting a chat search or saving anything.
+- Keep the scope of a workspace instruction above the writing surface.
+  Put its label and **Restore defaults** inside the surface, apart from
+  the page's **Cancel** and **Save**. Hide Restore on an empty draft
+  without moving the first line. Restore edits the draft and can be
+  undone. Leave the safety note outside the scrolling text. Check that
+  visiting a search result keeps focus in search, entering it focuses the
+  editor, and larger text still leaves the note and Save reachable.
 - Preview a long or multiline question before recall, jump or rewind.
   Reserve the result rows first. Grow the preview away from the draft,
   keep the query and results still when changing rows, and scroll the

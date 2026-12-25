@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "Address.h"
+#include "DiagnosticText.h"
 #include "EmptyState.h"
 #include "FlowLayout.h"
 #include "IconLabel.h"
@@ -280,7 +281,7 @@ void JumpDialog::search() {
         if (serial != serial_)
           return;
         namesPending_ = false;
-        hint_->setText(message);
+        hint_->setText(workerDiagnostic("names", message));
         updatePanes();
       });
 }

@@ -46,7 +46,9 @@ public:
   /// move every view to another window the person works in, such as focus
   /// mode's workspace, and back, keeping each shown or hidden; a view then
   /// receives QEvent::ParentChange, and one that keeps a place relative to
-  /// its parent places itself again.
+  /// its parent places itself again. A mounted child that subsequently
+  /// becomes a tool window keeps its owner and screen geometry across that
+  /// move; the host only places it while it is embedded.
   virtual QWidget *mountView(const QString &id, const Placement &placement,
                              Factory factory, QString &error) = 0;
   virtual QJsonObject captureContext() const = 0;
@@ -96,7 +98,8 @@ protected:
 /// workbench sends to every widget when its interface language changes.
 class AppearanceContext {
 public:
-  /// The role's color in the current theme; invalid for an unknown role.
+  /// ChromeColors.def and ThemeColors.def roles in the active theme;
+  /// invalid for an unknown name.
   virtual QColor themeColor(const QString &role) const = 0;
   /// The workbench's interface language: "en", "zh-CN", "ar", ...
   virtual QString language() const = 0;

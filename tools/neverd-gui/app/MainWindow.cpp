@@ -10,6 +10,7 @@
 #include "CommandInput.h"
 #include "ComparisonDialog.h"
 #include "ConnectionsDialog.h"
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
 #include "Docking.h"
@@ -56,6 +57,7 @@
 #include "PluginServices.h"
 #include "ProjectDatabase.h"
 #include "QuickStartDialog.h"
+#include "ReportTable.h"
 #include "Resolve.h"
 #include "SafetyScanDialog.h"
 #include "ScriptRecoveryDialog.h"
@@ -157,6 +159,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <array>
@@ -188,11 +191,86 @@ ActionId lockColorAction(int slot) {
 }
 
 constexpr char LayoutFileName[] = "desktop.json";
-// Application settings own main-window geometry. Automatic pane restoration
-// must neither show the unfinished startup window nor unmaximize a visible one.
-constexpr KDDockWidgets::RestoreOptions kPaneRestoreOptions{
-    KDDockWidgets::RestoreOption_RelativeToMainWindow,
-    KDDockWidgets::RestoreOption_AbsoluteFloatingDockWindows};
+enum class DesktopFrame { Keep, Restore };
+
+QJsonObject layoutRect(const QRect &rect) {
+  return {{"x", rect.x()},
+          {"y", rect.y()},
+          {"width", rect.width()},
+          {"height", rect.height()}};
+}
+
+bool restorePanes(QWidget &window, const QByteArray &data,
+                  DesktopFrame frame = DesktopFrame::Keep) {
+  auto layout = QJsonDocument::fromJson(data).object();
+  if (layout.isEmpty())
+    return false;
+
+  // A docked or closed tab keeps its last floating rect. Older restores
+  // repeatedly scaled these rectangles until detaching could allocate an
+  // enormous backing store. Drop only the unusable hint, not the tab's slot.
+  const auto *screen = window.screen();
+  const auto desktop = screen->virtualGeometry().size();
+  const auto oversized = [desktop](const QJsonObject &rect) {
+    return rect.value("width").toDouble() > desktop.width() ||
+           rect.value("height").toDouble() > desktop.height();
+  };
+  auto docks = layout.value("allDockWidgets").toArray();
+  for (auto item : docks) {
+    auto dock = item.toObject();
+    auto position = dock.value("lastPosition").toObject();
+    if (oversized(position.value("lastFloatingGeometry").toObject())) {
+      position.remove("lastFloatingGeometry");
+      dock.insert("lastPosition", position);
+      item = dock;
+    }
+  }
+  if (!docks.isEmpty())
+    layout.insert("allDockWidgets", docks);
+
+  for (const auto *key : {"mainWindows", "floatingWindows"}) {
+    auto windows = layout.value(key).toArray();
+    if (windows.isEmpty())
+      continue;
+    for (auto item : windows) {
+      auto saved = item.toObject();
+      for (const auto *field : {"geometry", "normalGeometry"}) {
+        if (oversized(saved.value(field).toObject())) {
+          saved.insert(field, layoutRect(screen->availableGeometry()));
+          item = saved;
+        }
+      }
+    }
+    layout.insert(key, windows);
+  }
+
+  KDDockWidgets::RestoreOptions options;
+  if (frame == DesktopFrame::Keep) {
+    // Keep the startup / maximized frame. AbsoluteFloatingDockWindows
+    // protects open windows, but KDDockWidgets still scales each hidden
+    // lastFloatingGeometry by current/saved main size. Use a 1:1 reference.
+    options = {KDDockWidgets::RestoreOption_RelativeToMainWindow,
+               KDDockWidgets::RestoreOption_AbsoluteFloatingDockWindows};
+    auto windows = layout.value("mainWindows").toArray();
+    if (!windows.isEmpty() && windows.first().isObject()) {
+      auto main = windows.first().toObject();
+      const auto *handle = window.windowHandle();
+      main.insert("geometry",
+                  layoutRect(handle ? handle->geometry() : window.geometry()));
+      windows[0] = main;
+      layout.insert("mainWindows", windows);
+    }
+  }
+  return KDDockWidgets::LayoutSaver(options).restoreLayout(
+      QJsonDocument(layout).toJson(QJsonDocument::Compact));
+}
+
+bool loadDesktop(QWidget &window, const QString &path, DesktopFrame frame) {
+  QFile file(path);
+  return file.open(QIODevice::ReadOnly) &&
+         restorePanes(window, file.readAll(), frame);
+}
+
 /// The level of a session message that reports an error.
 constexpr int ErrorMessageLevel = 2;
 // Whether the code windows and the disassembly follow each other's cursor.
@@ -1769,9 +1847,7 @@ void MainWindow::retitleCodeDocks() {
 void MainWindow::initializeLayout() {
   if (std::exchange(layoutInitialized_, true))
     return;
-  if (!QFile::exists(layoutPath()) ||
-      !KDDockWidgets::LayoutSaver(kPaneRestoreOptions)
-           .restoreFromFile(layoutPath()))
+  if (!loadDesktop(*this, layoutPath(), DesktopFrame::Keep))
     applyDefaultLayout();
   else
     rememberDesktopPositions();
@@ -2600,7 +2676,9 @@ void MainWindow::activateCodeName(CodeView *view, const QString &name,
         // LLVM intrinsic, shows at its declaration.
         if (!view->text()->showUnresolvedDeclaration(name) &&
             !isMissingPseudocodeSymbol(representation, code))
-          output_->append(tr("Cannot jump to %1: %2").arg(name, error), 2);
+          output_->append(tr("Cannot jump to %1: %2")
+                              .arg(name, workerDiagnostic("resolve", error)),
+                          2);
       });
 }
 
@@ -3803,7 +3881,7 @@ void MainWindow::openAskingForSymbols(const QString &path,
       },
       [this, path, options](const QString &, const QString &message) {
         output_->append(tr("Could not tell whether %1 has a symbol table: %2")
-                            .arg(path, message),
+                            .arg(path, workerDiagnostic(message)),
                         1);
         openAskingForDebugFiles(path, options);
       });
@@ -3849,8 +3927,9 @@ void MainWindow::openAskingForDebugFiles(const QString &path,
         });
       },
       [this, path, options](const QString &, const QString &message) {
-        output_->append(
-            tr("Could not tell which PDB %1 names: %2").arg(path, message), 1);
+        output_->append(tr("Could not tell which PDB %1 names: %2")
+                            .arg(path, workerDiagnostic(message)),
+                        1);
         openNow(path, options);
       });
 }
@@ -3887,9 +3966,9 @@ void MainWindow::openAskingForDwarf(const QString &path, LoadOptions options) {
         });
       },
       [this, path, options](const QString &, const QString &message) {
-        output_->append(
-            tr("Could not tell whether %1 has DWARF: %2").arg(path, message),
-            1);
+        output_->append(tr("Could not tell whether %1 has DWARF: %2")
+                            .arg(path, workerDiagnostic(message)),
+                        1);
         openNow(path, options);
       });
 }
@@ -3931,7 +4010,7 @@ void MainWindow::openAskingForMap(const QString &path, LoadOptions options) {
       },
       [this, path, options](const QString &, const QString &message) {
         output_->append(tr("Could not tell whether %1 has a MAP file: %2")
-                            .arg(path, message),
+                            .arg(path, workerDiagnostic(message)),
                         1);
         openNow(path, options);
       });
@@ -4058,8 +4137,9 @@ void MainWindow::chooseLoader(const QString &path) {
         openAskingForDebugInfo(path, dialog.options());
       },
       [this, path](const QString &, const QString &message) {
-        output_->append(
-            tr("Cannot determine how to load %1: %2").arg(path, message), 1);
+        output_->append(tr("Cannot determine how to load %1: %2")
+                            .arg(path, workerDiagnostic(message)),
+                        1);
         openFile(path);
       });
 }
@@ -4542,7 +4622,9 @@ void MainWindow::showCrossReferences(std::optional<Address> address, bool to) {
       [this, query, valid, representation](const QString &code,
                                            const QString &error) {
         if (valid() && !isMissingPseudocodeSymbol(representation, code))
-          output_->append(tr("Cannot jump to %1: %2").arg(query, error), 2);
+          output_->append(tr("Cannot jump to %1: %2")
+                              .arg(query, workerDiagnostic("resolve", error)),
+                          2);
       });
 }
 
@@ -4582,21 +4664,11 @@ void MainWindow::showLocalReferences(CodeView *origin,
   dialog->setWindowIcon(icon(QStringLiteral("xrefs")));
   dialog->resize(760, 360);
   auto *layout = new QVBoxLayout(dialog);
-  auto *table = new QTableView(dialog);
-  table->setObjectName(QStringLiteral("localReferencesTable"));
   auto *model = new LocalReferencesModel(
       std::move(references), {tr("Line"), tr("Column"), tr("Code")}, dialog);
-  table->setModel(model);
-  table->setSelectionBehavior(QAbstractItemView::SelectRows);
-  table->setSelectionMode(QAbstractItemView::SingleSelection);
-  table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  table->setWordWrap(false);
-  table->verticalHeader()->hide();
-  table->horizontalHeader()->setSectionResizeMode(
-      0, QHeaderView::ResizeToContents);
-  table->horizontalHeader()->setSectionResizeMode(
-      1, QHeaderView::ResizeToContents);
-  table->horizontalHeader()->setStretchLastSection(true);
+  auto *table = new ReportTable(dialog, model, "localReferencesTable", {2});
+  // Fit the two locations once. ResizeToContents locks their dividers.
+  table->fitLeadingColumns(2);
   table->selectRow(0);
   // Preview inside the originating document without taking focus from the
   // list. clicked also covers clicking its already selected initial row.
@@ -4923,7 +4995,7 @@ void MainWindow::searchBinary(const QString &kind, bool again) {
           },
           [this, serial, epoch](const QString &, const QString &message) {
             if (serial == searchSerial_ && epoch == session_.epoch())
-              output_->append(message, 2);
+              output_->append(workerDiagnostic(message), 2);
           });
     };
     (*request)(false);
@@ -5035,12 +5107,12 @@ void MainWindow::queryRegister(const QString &kind) {
             },
             [this, epoch, revision](const QString &, const QString &message) {
               if (epoch == session_.epoch() && revision == session_.revision())
-                output_->append(message, 2);
+                output_->append(workerDiagnostic(message), 2);
             });
       },
       [this, epoch, revision](const QString &, const QString &message) {
         if (epoch == session_.epoch() && revision == session_.revision())
-          output_->append(message, 2);
+          output_->append(workerDiagnostic(message), 2);
       });
 }
 
@@ -5214,7 +5286,9 @@ void MainWindow::showStringOptions() {
   const QPointer<QWidget> owner = commandWindow();
   const auto epoch = session_.epoch();
   const auto failed = [this](const QString &, const QString &message) {
-    output_->append(tr("String options are unavailable: %1").arg(message), 2);
+    output_->append(tr("String options are unavailable: %1")
+                        .arg(workerDiagnostic("string_options", message)),
+                    2);
   };
   session_.read(
       QStringLiteral("string_encodings"), {}, this,
@@ -5922,8 +5996,9 @@ void MainWindow::exportSupportFiles(const QString &text, const QString &path) {
         }
       },
       [this](const QString &, const QString &message) {
-        output_->append(
-            tr("Could not write the C support files: %1").arg(message), 2);
+        output_->append(tr("Could not write the C support files: %1")
+                            .arg(workerDiagnostic(message)),
+                        2);
       });
 }
 
@@ -7129,7 +7204,9 @@ void MainWindow::convertToStruct() {
               epoch);
       },
       [this](const QString &, const QString &message) {
-        output_->append(tr("Cannot convert the parameter: %1").arg(message), 2);
+        output_->append(tr("Cannot convert the parameter: %1")
+                            .arg(workerDiagnostic(message)),
+                        2);
       });
 }
 
@@ -7395,7 +7472,7 @@ void MainWindow::leaveFocusMode() {
     toolbar->deleteLater();
   }
   actions_.action(ActionId::ViewFocusMode)->setChecked(false);
-  if (!KDDockWidgets::LayoutSaver(kPaneRestoreOptions).restoreLayout(layout))
+  if (!restorePanes(*this, layout))
     output_->append(tr("Could not restore the layout before focus mode."), 1);
   if (focus && focus->isVisible()) {
     focus->window()->raise();
@@ -7474,14 +7551,12 @@ void MainWindow::restoreWorkspace(Workspace target) {
   leaveFocusMode();
   const auto current = currentWorkspace();
   closeDesktopPanes();
-  if (KDDockWidgets::LayoutSaver(kPaneRestoreOptions)
-          .restoreLayout(target.panes)) {
+  if (restorePanes(*this, target.panes)) {
     previousWorkspace_ = current;
     workspaceKey_ = target.key;
   } else {
     closeDesktopPanes();
-    KDDockWidgets::LayoutSaver(kPaneRestoreOptions)
-        .restoreLayout(current.panes);
+    restorePanes(*this, current.panes);
     target = current;
     QMessageBox::warning(
         this, actions_.menu(QStringLiteral("WorkspaceLayouts"))->title(),
@@ -7506,7 +7581,7 @@ void MainWindow::saveDesktop() {
 void MainWindow::restoreDesktop() {
   leaveFocusMode();
   resetWorkspaceHistory();
-  if (!KDDockWidgets::LayoutSaver().restoreFromFile(layoutPath()))
+  if (!loadDesktop(*this, layoutPath(), DesktopFrame::Restore))
     output_->append(tr("No saved desktop"), 1);
   else
     rememberDesktopPositions();
@@ -7707,7 +7782,7 @@ void MainWindow::restoreProjectState() {
   if (const auto desktop =
           state.value(QString::fromLatin1(ProjectDatabase::DesktopState));
       !desktop.isEmpty()) {
-    if (KDDockWidgets::LayoutSaver(kPaneRestoreOptions).restoreLayout(desktop))
+    if (restorePanes(*this, desktop))
       rememberDesktopPositions();
     else
       output_->append(

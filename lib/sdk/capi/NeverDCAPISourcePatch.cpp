@@ -13,6 +13,7 @@
 #include "neverd/backend/codegen/SourcePatchBindings.h"
 #include "neverd/backend/codegen/SourcePatchPreparation.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/support/CloneModule.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -20,7 +21,6 @@
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/SHA256.h"
 #include "llvm/Support/SourceMgr.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <cstddef>
 #include <cstring>
@@ -399,7 +399,7 @@ int patchSource(Session &S, const void *Input, size_t InputSize,
 
   std::string LayoutObject;
   if (S.Img.isMachO()) {
-    auto Copy = llvm::CloneModule(*Module);
+    auto Copy = cloneModule(*Module);
     Codegen Generator;
     auto Object = Generator.compile(*Copy, S.Img.Arch, S.Img.Format,
                                     Module->getTargetTriple().str());

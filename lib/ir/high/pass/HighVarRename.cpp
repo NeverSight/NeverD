@@ -104,7 +104,7 @@ static void collectStmtRefsLocal(const std::vector<HighStmt> &Stmts,
                                  VarKeySet &Refs) {
   HighExprSet Seen;
   walkStmts(Stmts, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Val)
+    if (S.Val)
       collectRefExprLocal(S.Val, Refs, Seen);
     if (S.Kind == StmtKind::Store) {
       collectRefExprLocal(S.StoreAddr, Refs, Seen);
@@ -144,7 +144,7 @@ static bool eliminateDeadAssignsLocal(std::vector<HighStmt> &Stmts,
       return true;
     }
     if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
-        S.Dst->Kind == ExprKind::Var && S.Val->Kind != ExprKind::Call &&
+        S.Dst->Kind == ExprKind::Var && !containsCall(S.Val.get()) &&
         !S.Val->hasOrderedMemoryAccess() && Refs.count(VK(S.Dst->Var)) == 0) {
       Changed = true;
       return true;
@@ -152,6 +152,11 @@ static bool eliminateDeadAssignsLocal(std::vector<HighStmt> &Stmts,
     return false;
   });
   for (auto &S : Stmts) {
+    // A read that must happen needs no name for what it reads.
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
+        S.Dst->Kind == ExprKind::Var && !Refs.count(VK(S.Dst->Var)) &&
+        keepObservedRead(S))
+      Changed = true;
     if (!S.Body.empty() && eliminateDeadAssignsLocal(S.Body, Refs, Entered))
       Changed = true;
     if (!S.ElseBody.empty() &&
@@ -212,12 +217,8 @@ static void postRenameCleanupImpl(std::vector<HighStmt> &Stmts,
       if (Curr.Val)
         CheckRef(Curr.Val);
       if (!CurrUsesPrev) {
-        if (Prev.Val && Prev.Val->Kind == ExprKind::Call) {
-          Prev.Kind = StmtKind::Call;
-          Prev.CallExpr = Prev.Val;
-          Prev.Dst = nullptr;
-          Prev.Val = nullptr;
-        } else if (!Prev.Val || !Prev.Val->hasOrderedMemoryAccess()) {
+        if (!Prev.Val ||
+            (!Prev.Val->hasOrderedMemoryAccess() && !keepOnlyEffects(Prev))) {
           if (Prev.Addr != 0 && Prev.Addr != InvalidVA &&
               Entered.count(Prev.Addr)) {
             // The overwritten value is dead; its label stays.
@@ -242,11 +243,15 @@ static void postRenameCleanupImpl(std::vector<HighStmt> &Stmts,
   };
   PostConsecElim(Stmts);
 
-  VarKeySet FinalRefs;
-  if (SourceCapture)
-    FinalRefs.insert(VK(*SourceCapture));
-  collectStmtRefsLocal(Stmts, FinalRefs);
-  eliminateDeadAssignsLocal(Stmts, FinalRefs, Entered);
+  // An assignment this removes may have been the last reader of another.
+  bool Changed;
+  do {
+    VarKeySet FinalRefs;
+    if (SourceCapture)
+      FinalRefs.insert(VK(*SourceCapture));
+    collectStmtRefsLocal(Stmts, FinalRefs);
+    Changed = eliminateDeadAssignsLocal(Stmts, FinalRefs, Entered);
+  } while (Changed);
 }
 
 void postRenameCleanup(std::vector<HighStmt> &Stmts) {

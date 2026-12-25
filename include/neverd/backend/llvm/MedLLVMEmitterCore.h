@@ -446,7 +446,9 @@ private:
   llvm::Function *sourceMsvcFunction(va_t Address);
   llvm::GlobalVariable *sourceMsvcThrowDescriptor(va_t ThrowInfo);
   llvm::GlobalVariable *sourceMsvcFunctionTable(const MedFunc &Func,
-                                                llvm::Function &LLVMFunc);
+                                                llvm::Function &LLVMFunc,
+                                                llvm::Constant *Jumps,
+                                                size_t JumpCount);
   /// Lower a decoded Itanium LSDA to the landing-pad EH model: a personality,
   /// an `invoke` for every call the call-site table protects, and a
   /// `landingpad` carrying the clauses the action chain names.  Rust rides the
@@ -1205,6 +1207,13 @@ private:
   /// store.
   bool frameSlotReloadUsedLocally(const MedVar &StoreAddr) const;
 
+  /// The read-only image address whose rebuilt counterpart a store of
+  /// \p Stored to \p StoreAddr writes in its place, or nothing where the store
+  /// writes what getVar gives. Whoever follows a frame reload to its stores
+  /// has the rebuilt address in that case and must not move it again.
+  std::optional<uint64_t> rebuiltStoredAddress(const MedVar &StoreAddr,
+                                               const MedVar &Stored) const;
+
   /// Drop the stack-slot address-predicate memo caches when \ref CurMedFunc
   /// changes, so each function starts with empty caches.
   void ensureAddrPredCache() const;
@@ -1263,6 +1272,24 @@ private:
   /// Writable-data and code-pointer-segment resolvers use the result directly
   /// rather than re-basing it, which would apply the relocated base twice.
   bool addrHasSymbolizedSegConst(const MedVar &AddrVar, uint64_t SegVA) const;
+
+  /// What getVar gives for an address: the original one, that of the rebuilt
+  /// data, or one of the two by the path taken.
+  enum class PointerAddressModel { Raw, Symbolized, Mixed };
+
+  /// The model of \p AddrVar, an address in the segment at \p SegVA, from its
+  /// MedIR expression: phis are lowered through edge copies and allocas, so
+  /// the emitted value is only a load.
+  PointerAddressModel pointerAddressModel(const MedVar &AddrVar,
+                                          uint64_t SegVA) const;
+
+  /// getVar's value of \p AddrVar as a pointer into \p Run, the rebuilt data
+  /// from \p RunStart on, where it is or can be a rebuilt address already;
+  /// where it can be both, the program tells them apart. Null where it is the
+  /// original address, which the caller moves into \p Run.
+  llvm::Value *trySymbolizedPointer(const MedVar &AddrVar, uint64_t SegVA,
+                                    llvm::Constant *Run, uint64_t RunStart,
+                                    llvm::IRBuilder<> &Builder);
 
   std::optional<uint64_t> traceSSAConst(const MedVar &V) const;
 
@@ -2882,6 +2909,19 @@ private:
   // direct call or native exception lowering promotes the placeholder to its
   // recovered llvm::Function and rewrites every pointer-table initializer use.
   std::map<std::string, llvm::GlobalVariable *> ImportedSymbolPlaceholders;
+
+  /// The placeholder data has for the import \p Name, or null.
+  llvm::GlobalVariable *importPlaceholder(llvm::StringRef Name) const;
+
+  /// Whether the exception lowering can declare the runtime routine \p Name
+  /// with \p Type: nothing has the name, its exact declaration does, or an
+  /// import's placeholder.
+  bool canDeclareRuntimeRoutine(llvm::StringRef Name,
+                                const llvm::FunctionType *Type) const;
+
+  /// Declares it.  A placeholder becomes the function wherever data names it.
+  llvm::FunctionCallee declareRuntimeRoutine(llvm::StringRef Name,
+                                             llvm::FunctionType *Type);
   // One embedded global per read-only segment (keyed by segment base VA): all
   // constants in the segment GEP into the SAME global instead of each embedding
   // its own [Addr, segment_end] copy (which duplicated the rodata O(N) times
@@ -2939,11 +2979,19 @@ private:
     uint64_t EstablisherBytes = 0;
     /// Each call in a state, by its address.
     std::map<va_t, SourceMsvcCall> Calls;
+    /// Each call of setjmp in another state than the floor, by its address,
+    /// and that state (neverd_eh_msvc_setjmp).
+    std::map<va_t, int32_t> Setjmps;
     /// A catch block: the continuations it returns, numbers its parent's
     /// switch compares rather than addresses the C reads.
     std::set<va_t> CatchReturns;
     va_t NativeFuncInfoVA = 0;
   };
+  /// Makes \p Plan's calls of setjmp through neverd_eh_msvc_setjmp, and
+  /// returns the table it notes them in.
+  llvm::GlobalVariable *
+  emitSourceMsvcSetjmps(llvm::Function &LLVMFunc, const SourceMsvcPlan &Plan,
+                        const std::multimap<va_t, llvm::CallInst *> &CallsAt);
   bool isSourceMsvcContinuation(uint64_t Value) const;
   /// Whether every constant that reaches \p Value through copies and joins
   /// is a continuation the current catch funclet returns

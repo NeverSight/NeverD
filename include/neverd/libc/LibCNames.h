@@ -175,6 +175,19 @@ constexpr bool isFloatingType(std::string_view Type) {
   return Type == "float" || Type == "double" || Type == "long double";
 }
 
+/// Bytes popped by a fixed Windows API routine on i386, when every
+/// parameter occupies one word. A stdcall link name encodes this same count.
+constexpr std::optional<unsigned>
+i386WinapiStackBytes(const LibCPrototype &Prototype) {
+  if (!Prototype.Winapi || Prototype.Variadic)
+    return std::nullopt;
+  for (unsigned I = 0; I < Prototype.ParamCount; ++I)
+    if (isFloatingType(Prototype.Params[I]) ||
+        isWiderThanStackWord(Prototype.Params[I]))
+      return std::nullopt;
+  return Prototype.ParamCount * 4;
+}
+
 /// The bytes of the scalar float a routine \p Prototype declares returns in
 /// the vector return register: 4 for `float`, 8 for `double`, else 0.
 constexpr uint16_t floatReturnBytes(const LibCPrototype &Prototype) {

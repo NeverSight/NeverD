@@ -261,6 +261,62 @@ TEST(X64FunctionAddresses, RequiresPointerInstructionOwnershipAndCallableExit) {
 // conditional branch jumps over, and the padding scan guesses a function
 // start past it. The callback, whose address a `lea` takes, reaches its own
 // return there: it is an entry, and the guess inside it is none.
+TEST(X64FunctionAddresses, AForwarderThroughAWritableWordIsACallback) {
+  // `jmp [pointer]` is all of a function that tail-calls through a pointer
+  // the program sets.  Taking its address then names a function.  A word the
+  // loader binds, one in code or in constants, and an indexed table say
+  // nothing about where the jump goes, or are described by other evidence.
+  enum class Word { Written, Constant, Code, Imported, Indexed, Outside };
+  const auto Detect = [](Word Kind) {
+    BinaryImage Img = peImage();
+    const va_t Target = Img.Base + 0x20;
+    const va_t Slot = Kind == Word::Code      ? Img.Base + 0x180
+                      : Kind == Word::Outside ? Img.Base + 0x9000
+                                              : Img.Base + 0x1000;
+    const SegmentFlags DataFlags =
+        Kind == Word::Constant
+            ? SegmentFlags::Readable
+            : SegmentFlags::Readable | SegmentFlags::Writable;
+    Segment Data;
+    Data.VA = Img.Base + 0x1000;
+    Data.Size = 0x40;
+    Data.Flags = DataFlags;
+    Data.Data.assign(0x40, 0);
+    Img.Segments.push_back(std::move(Data));
+    Section Named;
+    Named.Name = ".data";
+    Named.VA = Img.Base + 0x1000;
+    Named.Size = 0x40;
+    Named.Flags = DataFlags;
+    Img.Sections.push_back(std::move(Named));
+    if (Kind == Word::Imported)
+      Img.Imports.push_back({"extern", "bound", 0, Slot});
+    addressInsn(Img, Img.Entry, Target);
+    auto *Body = Img.Segments.front().Data.data() + (Target - Img.Base);
+    if (Kind == Word::Indexed) {
+      const uint8_t Table[] = {0xff, 0x24, 0xc5}; // jmp [rax*8+disp32]
+      std::copy(std::begin(Table), std::end(Table), Body);
+      writeLE<int32_t>(Body + 3, static_cast<int32_t>(Slot));
+    } else {
+      Body[0] = 0xff;
+      Body[1] = 0x25; // jmp [rip+disp32]
+      writeLE<int32_t>(Body + 2, static_cast<int32_t>(Slot - (Target + 6)));
+    }
+    Decoder Dec;
+    if (!Dec.init(Img)) {
+      ADD_FAILURE() << "decoder initialization";
+      return false;
+    }
+    return hasEntry(FuncDetector().detect(Img, Dec), Target);
+  };
+  EXPECT_TRUE(Detect(Word::Written));
+  EXPECT_FALSE(Detect(Word::Constant));
+  EXPECT_FALSE(Detect(Word::Code));
+  EXPECT_FALSE(Detect(Word::Imported));
+  EXPECT_FALSE(Detect(Word::Indexed));
+  EXPECT_FALSE(Detect(Word::Outside));
+}
+
 TEST(X64FunctionAddresses, ADebugBreakInACallbackIsNoFunctionBoundary) {
   const auto PreviousWorkers = workerThreadOverride().load();
   auto RestoreWorkers =

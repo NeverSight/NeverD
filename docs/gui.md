@@ -383,6 +383,11 @@ high contrast, a line across the top identifies each group's current tab.
 A tab shows its close button while it is
 current or under the pointer. Docking tabs use the same workbench style and
 close-button dimensions on every desktop.
+Double-click a tab to float it. In **Strings**, double-click a row instead
+to jump to its address. Restoring a layout keeps floating sizes independent
+of the main window. If an old size exceeds the desktop, the pane opens at
+a usable size without resetting your other panes.
+
 Floating windows keep an inner title bar: drag it onto a docking target,
 double-click it or click its dock button to return. A floating tab also
 offers **Dock back into
@@ -1221,6 +1226,19 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 
 ## Keyboard
 
+With the optional [Harness plugin](../tools/neverd-harness/README.md#chat-in-neverd-gui),
+**Ctrl+Alt+I** (**⌘⌥I** on macOS) opens or focuses **Ask Harness**. While
+chat has focus, **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists
+shortcuts, **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
+instead of saving the analysis. Focus a workbench view for its shortcuts.
+
+The chat header holds **New chat**, **Chat history**, **⋯** and **Close**.
+Use **⋯** for reading size, history navigation, Markdown export, local
+system prompts and window controls. Drag the title past the workbench edge
+or choose **⋯ → Open chat in a separate window**. Return it from the same
+menu. Double-click the title to reset its position. Neither action sends
+a selection: the arrow in the composer opens a separate transfer preview.
+
 | Key | Action |
 | --- | --- |
 | G | Jump to an address, name or expression |
@@ -1301,6 +1319,12 @@ default button is a dialog's (**Import plugin…**, **Connect**, **Trace**,
 it and Return does not press it from elsewhere. A dialog that states a
 correction (Change stack pointer, Stack variables, Set call type) applies it on
 Return; **Reset** always takes a click.
+
+In **x87 support**, filter by instruction, operand, a translated support
+level or its original report value. Use Up, Down, Page Up and Page Down
+to browse matches without leaving the filter. The details follow the
+selected instruction. Hover over a support level or a profile selector
+for its original value.
 
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
@@ -2366,6 +2390,12 @@ reason in Output. No missing argument is filled with an invented value.
 The UI starts in English and bundles all 11 project languages; **Options →
 Language** switches immediately without reloading the analysis, and Arabic
 mirrors the window chrome while code and addresses stay left to right.
+The workbench displays known diagnostics in the interface language when
+opening files, restoring history, comparing versions and editing types,
+operands or patches. Switching languages updates an open patch preview
+without requesting another preview. Addresses, paths, tool output and
+unrecognized messages stay as received. Previously logged lines are not
+rewritten.
 
 **Options → General** groups the theme and listing columns under **Appearance**.
 **Pseudocode** and **Opening files** group the defaults for those tasks.

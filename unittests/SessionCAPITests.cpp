@@ -8884,6 +8884,92 @@ TEST_F(SessionCAPIKernelInputs, KernelExportsTakeTheirPrototypesWithoutThePDB) {
   EXPECT_EQ(Pool.find("unknown"), std::string::npos) << Pool;
 }
 
+// A dynamically linked ELF program builds again from its whole-program C and
+// runs as it did. The unit leaves out the linker's stubs for its imports
+// and calls each import by its name. Before, each stub was a function of
+// the unit that called a name nothing defined (`glob_10B0_3FD0`), so no such
+// program linked again; and the declaration of a routine that takes a
+// record its header names by a typedef alone (`glob_t`) spelled a tag,
+// which beside <glob.h> names another type.
+TEST_F(SessionCAPITest, ADynamicELFProgramBuildsAgainFromItsWholeProgramC) {
+#if defined(__linux__) && defined(__x86_64__)
+  const std::string Program = buildProgram(
+      "globs", "#include <glob.h>\n"
+               "#include <string.h>\n"
+               "static int count(const char *pattern) {\n"
+               "  glob_t found;\n"
+               "  int n = -1;\n"
+               "  if (glob(pattern, 0, 0, &found) == 0) {\n"
+               "    n = (int)found.gl_pathc;\n"
+               "    globfree(&found);\n"
+               "  }\n"
+               "  return n;\n"
+               "}\n"
+               "int main(int argc, char **argv) {\n"
+               "  return count(\"/\") * 7 +\n"
+               "         (int)strlen(argc > 5 ? argv[5] : \"abc\");\n"
+               "}\n");
+  ASSERT_FALSE(Program.empty());
+  std::string Message;
+  ASSERT_EQ(llvm::sys::ExecuteAndWait(Program, {Program}, std::nullopt, {}, 60,
+                                      0, &Message),
+            10)
+      << Message;
+  ASSERT_EQ(neverd_session_load(Session, Program.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  const std::string Unit =
+      takeString(neverd_decompile_all(Session, Program.c_str(), 0, 0, 0));
+  ASSERT_FALSE(Unit.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_EQ(Unit.find("neverd.not-decompiled"), std::string::npos) << Unit;
+  EXPECT_EQ(Unit.find("struct glob_t"), std::string::npos) << Unit;
+  const std::string Source = write("globs-again.c", Unit);
+  const std::string Again = (Directory / "globs-again").string();
+  ASSERT_EQ(llvm::sys::ExecuteAndWait(NEVERD_RUNTIME_FIXTURE_COMPILER,
+                                      {NEVERD_RUNTIME_FIXTURE_COMPILER, "-O1",
+                                       "-fno-strict-aliasing", "-w", Source,
+                                       "-o", Again},
+                                      std::nullopt, {}, 60, 0, &Message),
+            0)
+      << Message << Unit;
+  EXPECT_EQ(llvm::sys::ExecuteAndWait(Again, {Again}, std::nullopt, {}, 60, 0,
+                                      &Message),
+            10)
+      << Message << Unit;
+  // A main that never returns is still the program's main. C allows its
+  // declaration no function specifier, so the unit named it otherwise to
+  // keep `_Noreturn`, and the program it builds had no main.
+  const std::string Leaves = buildProgram(
+      "leaves", "#include <stdlib.h>\n"
+                "#include <string.h>\n"
+                "int main(int argc, char **argv) {\n"
+                "  exit(4 + (int)strlen(argc > 5 ? argv[5] : \"abc\"));\n"
+                "}\n");
+  ASSERT_FALSE(Leaves.empty());
+  ASSERT_EQ(neverd_session_load(Session, Leaves.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  const std::string LeavesUnit =
+      takeString(neverd_decompile_all(Session, Leaves.c_str(), 0, 0, 0));
+  ASSERT_FALSE(LeavesUnit.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_EQ(LeavesUnit.find("_Noreturn int32_t main"), std::string::npos)
+      << LeavesUnit;
+  const std::string LeavesSource = write("leaves-again.c", LeavesUnit);
+  const std::string LeavesAgain = (Directory / "leaves-again").string();
+  ASSERT_EQ(llvm::sys::ExecuteAndWait(NEVERD_RUNTIME_FIXTURE_COMPILER,
+                                      {NEVERD_RUNTIME_FIXTURE_COMPILER, "-O1",
+                                       "-fno-strict-aliasing", "-w",
+                                       LeavesSource, "-o", LeavesAgain},
+                                      std::nullopt, {}, 60, 0, &Message),
+            0)
+      << Message << LeavesUnit;
+  EXPECT_EQ(llvm::sys::ExecuteAndWait(LeavesAgain, {LeavesAgain}, std::nullopt,
+                                      {}, 60, 0, &Message),
+            7)
+      << Message << LeavesUnit;
+#else
+  GTEST_SKIP() << "builds and runs an x86-64 Linux program";
+#endif
+}
+
 TEST_F(SessionCAPITest, WholeProgramsHoldTheRecordsTheirLocalTypesDefine) {
   // Decompiling the whole program the session holds reads it as each
   // function's decompilation does: with the program's local types.
@@ -15287,7 +15373,8 @@ TEST_F(SessionCAPITest, APLTEntryOfALibrarysOwnVariadicRoutineIsTheRoutine) {
   // A shared object calls report, a variadic routine it defines itself,
   // through report's PLT entry, whose slot the loader starts at report.  The
   // entry passes every argument on, which C cannot, so it shows as report;
-  // the call through it passes the format and value its caller wrote.
+  // the call through it passes the format and value its caller wrote.  The
+  // entry itself is the linker's, which a whole program's unit leaves out.
   const auto Source =
       write("variadic-own.c", "#include <stdarg.h>\n"
                               "#include <stdio.h>\n"
@@ -15311,7 +15398,7 @@ TEST_F(SessionCAPITest, APLTEntryOfALibrarysOwnVariadicRoutineIsTheRoutine) {
   const std::string Page = takeString(
       neverd_decompile_all(Session, Library.c_str(), /*UseLlvmRoute=*/0, 0, 0));
   ASSERT_FALSE(Page.empty()) << takeString(neverd_last_error(Session));
-  EXPECT_NE(Page.find("jumps to the import report,"), std::string::npos)
+  EXPECT_EQ(Page.find("jumps to the import report,"), std::string::npos)
       << Page;
   EXPECT_NE(Page.find("report((int64_t)(uintptr_t)(\"%d\"), "),
             std::string::npos)

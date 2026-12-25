@@ -321,6 +321,13 @@ inline constexpr uint32_t kMaxDiscConfigBytes = 64u << 10;
 inline constexpr uint32_t kMaxDiscEntries = 1u << 18;
 inline constexpr uint64_t kMaxDiscFileBytes = uint64_t(1) << 30;
 
+// lib/loader/Apple/Img4.cpp
+/// The largest decoded payload of an Image4 container read (a kernel cache
+/// decodes to some hundred MiB), and the most elements one DER element of it
+/// may hold.
+inline constexpr uint64_t kMaxImg4PayloadBytes = uint64_t(1) << 30;
+inline constexpr uint32_t kMaxImg4Elements = 1u << 16;
+
 // lib/loader/XBE/XboxDisc.cpp
 /// The largest default.xbe read from an Xbox disc: the console has 64 MiB
 /// of RAM.

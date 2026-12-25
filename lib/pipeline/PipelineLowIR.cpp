@@ -55,7 +55,6 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
-#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
@@ -584,10 +583,19 @@ struct LocalUnwindContinuationEvidence {
   }
 };
 
-/// The runtime routine whose calls name a local-unwind continuation.  Only a
-/// call to an import stub of this routine is local-unwind evidence.
+/// An import whose calls name a local-unwind continuation, whatever module
+/// exports it.  Only what isLowSEHLocalUnwindCallee accepts says how such a
+/// call resumes.
 bool isLocalUnwindImport(const Import &Imported) {
   return stripLeadingUnderscores(Imported.Name) == "local_unwind";
+}
+
+/// Whether a call of \p Callee names a local-unwind continuation: the stub of
+/// such an import, or the routine the image holds itself.
+bool entersLocalUnwind(const BinaryImage &Img, va_t Callee) {
+  const Import *Imported = Img.findImportStubAt(Callee);
+  return (Imported && isLocalUnwindImport(*Imported)) ||
+         isLowSEHLocalUnwindCallee(Img, Callee);
 }
 
 enum class ModuleAddressEdgeTraversal : uint8_t {
@@ -600,10 +608,10 @@ enum class ModuleAddressEdgeTraversal : uint8_t {
 };
 
 struct ModuleEvidenceBudget {
-  explicit ModuleEvidenceBudget(std::optional<size_t> TestLimit)
-      : Remaining(
-            std::min(TestLimit.value_or(limits::kMaxJumpTableEvidenceWork),
-                     size_t{limits::kMaxJumpTableEvidenceWork})) {}
+  explicit ModuleEvidenceBudget(
+      std::optional<size_t> TestLimit,
+      size_t Allowance = limits::kMaxJumpTableEvidenceWork)
+      : Remaining(std::min(TestLimit.value_or(Allowance), Allowance)) {}
 
   size_t Remaining = 0;
 
@@ -682,6 +690,8 @@ bool adjustFrameOffsets(ModuleAddressFacts &Facts, uint64_t RawDelta,
 /// numeric coincidence never creates a use.  Each function's solve reads no
 /// other function's state, so a caller that consumes only some functions'
 /// results passes them as FunctionScope and the inventory reads those alone.
+/// A function of a scope whose returned code or local unwinds cannot be read
+/// then withholds its own evidence, which says nothing of the others'.
 bool collectLowAddressUses(
     const BinaryImage &Img, const std::vector<LowFunc> &Funcs,
     const std::vector<ModuleJumpTableOwner> &Owners,
@@ -724,7 +734,8 @@ bool collectLowAddressUses(
   // in both the fixed point and the final recording pass is charged as well.
   size_t ScanOps = 0;
   for (size_t FuncIndex = 0; FuncIndex < Funcs.size(); ++FuncIndex)
-    if (inScope(FuncIndex))
+    // The frame proof of a local unwind reads the callees of its function.
+    if (inScope(FuncIndex) || LocalUnwind)
       for (const LowBlock &Block : Funcs[FuncIndex].Blocks)
         ScanOps += Block.Ops.size();
   const size_t FixpointAllowance = std::max(
@@ -1622,7 +1633,8 @@ bool collectLowAddressUses(
             return false;
         } else if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
                    (Op.Opcode == NdOp::INTRINSIC &&
-                    !lowIntrinsicHasOnlyValueEffects(Op)) ||
+                    !lowIntrinsicHasOnlyValueEffects(Op) &&
+                    !lowIntrinsicMovesX87State(Op)) ||
                    Op.Opcode == NdOp::RETURN) {
           if (Op.Opcode == NdOp::RETURN) {
             ModuleAddressFacts Returned;
@@ -1731,8 +1743,7 @@ bool collectLowAddressUses(
                 Img.Arch == Arch::X64 && Img.Format == BinaryFormat::COFF) {
               const va_t CalleeVA = normalizeCodeAddress(
                   static_cast<va_t>(Op.Inputs[0].Offset), Img.Arch, Img.Mode);
-              const Import *Imported = Img.findImportStubAt(CalleeVA);
-              if (Imported && isLocalUnwindImport(*Imported)) {
+              if (entersLocalUnwind(Img, CalleeVA)) {
                 LocalUnwind->SawCallByFunction[FuncIndex] = true;
                 if (TRI.Win64ParamRegs.size() < 2 || TRI.PointerSize == 0) {
                   LocalUnwind->CompleteByFunction[FuncIndex] = false;
@@ -1751,10 +1762,7 @@ bool collectLowAddressUses(
                       LocalUnwind->CompleteByFunction[FuncIndex] = false;
                     else {
                       LocalUnwind->TargetsByFunction[FuncIndex].insert(Target);
-                      const bool KnownRuntime =
-                          coff_loader::isX86ContinuationRuntimeProvider(
-                              Imported->Module);
-                      if (KnownRuntime) {
+                      if (isLowSEHLocalUnwindCallee(Img, CalleeVA)) {
                         // The complete decoded LowIR proof owns equality of
                         // the physical SP and the frame argument. The address
                         // inventory owns only continuation identity and uses;
@@ -2403,9 +2411,23 @@ bool collectLowAddressUses(
     Accounts.Transfer = TransferWorkRemaining;
     Accounts.SEHFrame = SEHFrameWorkRemaining;
     Accounts.Evidence = Budget.Remaining;
-    for (size_t FuncIndex = 0; FuncIndex < Funcs.size(); ++FuncIndex)
-      if (inScope(FuncIndex) && !solveFunction(FuncIndex, Accounts))
+    for (size_t FuncIndex = 0; FuncIndex < Funcs.size(); ++FuncIndex) {
+      if (!inScope(FuncIndex) || solveFunction(FuncIndex, Accounts))
+        continue;
+      if (!FunctionScope)
         return false;
+      if (ReturnedCode) {
+        ReturnedCode->TargetsByFunction[FuncIndex].clear();
+        ReturnedCode->CompleteByFunction[FuncIndex] = false;
+        ReturnedCode->OccurrencesByFunction[FuncIndex].clear();
+        ReturnedCode->ExitsCompleteByFunction[FuncIndex] = false;
+      }
+      if (LocalUnwind) {
+        LocalUnwind->TargetsByFunction[FuncIndex].clear();
+        LocalUnwind->CompleteByFunction[FuncIndex] = false;
+        LocalUnwind->SameFrameCallsByFunction[FuncIndex].clear();
+      }
+    }
     Budget.Remaining = Accounts.Evidence;
     Uses.insert(Uses.end(), std::make_move_iterator(Accounts.Uses.begin()),
                 std::make_move_iterator(Accounts.Uses.end()));
@@ -2584,8 +2606,7 @@ namespace {
 /// code reference.
 std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
                                      const TargetRegInfo &TRI,
-                                     ModuleEvidenceBudget &Budget,
-                                     bool &AnalysisComplete) {
+                                     ModuleEvidenceBudget &Budget) {
   const NdVar X0 = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
   const LowBlock *Block = &Exit;
   const LowOp *Add = nullptr;
@@ -2593,10 +2614,8 @@ std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
     if (!Block->ExceptionalPreds.empty())
       return std::nullopt;
     for (auto I = Block->Ops.rbegin(); I != Block->Ops.rend(); ++I) {
-      if (!Budget.consume()) {
-        AnalysisComplete = false;
+      if (!Budget.consume())
         return std::nullopt;
-      }
       if (I->Opcode == NdOp::CALL || I->Opcode == NdOp::INDIR_CALL ||
           I->Opcode == NdOp::INTRINSIC)
         return std::nullopt;
@@ -2633,6 +2652,81 @@ std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
     Block = &Pred;
   }
   return std::nullopt;
+}
+
+/// Whether \p Func names an address in one of \p Containers, or one of an
+/// unknown container.  collectLowAddressUses starts its facts at exactly
+/// these constants and materialized outputs, so it records no use of such an
+/// address for any other function.
+bool namesAddressIn(const LowFunc &Func, const std::set<va_t> &Containers) {
+  for (const RelocatedInstructionAddressOccurrence &Occurrence :
+       Func.RelocatedInstructionAddressOccurrences)
+    if (Occurrence.DefinesOutput &&
+        (Occurrence.OutputMayDepend ||
+         Containers.count(Occurrence.TargetOwnerVA)))
+      return true;
+  for (const LowBlock &Block : Func.Blocks)
+    for (const LowOp &Op : Block.Ops)
+      for (uint8_t I = 0; I < Op.NumInputs; ++I)
+        if (const NdVar &Value = Op.Inputs[I];
+            Value.isConst() && isExactAddressProvenance(Value.Provenance) &&
+            (Value.AddressOwnerVA == InvalidVA ||
+             Containers.count(Value.AddressOwnerVA)))
+          return true;
+  return false;
+}
+
+/// A local-unwind target every known call of which resumes the frame it is
+/// made in, and those calls.
+struct SameFrameUnwindTarget {
+  size_t FuncIndex = 0;
+  va_t Target = InvalidVA;
+  /// The section or segment the target lies in, as address facts name it.
+  va_t Container = InvalidVA;
+  std::vector<LowSEHLocalUnwindEvidence> Calls;
+  /// Whether nothing but those calls uses the address.
+  bool Exclusive = true;
+};
+
+/// Clear SameFrameUnwindTarget::Exclusive for each target that one of
+/// \p Uses, other than its own calls, names or may name.
+void findForeignUses(std::vector<SameFrameUnwindTarget> &Targets,
+                     const std::vector<ModuleAddressUse> &Uses) {
+  std::map<va_t, std::vector<SameFrameUnwindTarget *>> ByAddress, ByContainer;
+  for (SameFrameUnwindTarget &Target : Targets) {
+    ByAddress[Target.Target].push_back(&Target);
+    ByContainer[Target.Container].push_back(&Target);
+  }
+  for (const ModuleAddressUse &Use : Uses) {
+    // The generic call-use summary includes unspecified registers and frame
+    // contents.  This exact runtime ABI consumes only the two arguments the
+    // call's evidence certifies, the exact target among them.
+    auto Loses = [&](SameFrameUnwindTarget *Target) {
+      if (Use.FuncIndex == Target->FuncIndex &&
+          Use.UseKind == ModuleAddressUse::Kind::PointerEscape &&
+          llvm::any_of(Target->Calls, [&](const auto &Call) {
+            return Use.Addr == Call.CallAddr && Use.Seq == Call.CallSeq;
+          }))
+        return false;
+      Target->Exclusive = false;
+      return true;
+    };
+    // A target leaves a list as it loses, and a use is the own call of one
+    // target at most, so each list is walked in full once.
+    auto LoseIn = [&](auto &Lists, va_t Key) {
+      if (auto Found = Lists.find(Key); Found != Lists.end())
+        llvm::erase_if(Found->second, Loses);
+    };
+    for (const ModuleAddressAnchor &Exact : Use.ExactAddresses)
+      LoseIn(ByAddress, Exact.Address);
+    for (const ModuleAddressRootScope &Root : Use.RootScopes) {
+      if (Root.OwnerKind != ModuleAddressOwnerKind::Unknown)
+        LoseIn(ByContainer, Root.OwnerVA);
+      else
+        for (auto &[Container, Held] : ByContainer)
+          llvm::erase_if(Held, Loses);
+    }
+  }
 }
 
 EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
@@ -2826,7 +2920,15 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   LocalUnwindContinuationEvidence LocalUnwind;
   std::vector<ModuleAddressUse> IgnoredUses;
   const std::vector<ModuleJumpTableOwner> NoTableOwners;
-  ModuleEvidenceBudget Budget(TestBudget);
+  size_t ModuleOps = 0;
+  for (const LowFunc &Func : Funcs)
+    for (const LowBlock &Block : Func.Blocks)
+      ModuleOps += Block.Ops.size();
+  ModuleEvidenceBudget Budget(
+      TestBudget,
+      std::max(size_t{limits::kMaxJumpTableEvidenceWork},
+               ModuleOps /
+                   ::neverd::limits::pipeline::kPipelineLowIROpsPerAddressUse));
   // Ordinary catch returns and local-unwind call uses have different entry
   // domains. Preserve the ordinary-only returned-value proof. A separate
   // address inventory visits runtime activation roots from unknown state and
@@ -2834,10 +2936,10 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // decoded-frame authority, never from this inventory or the runtime name.
   //
   // Only a catch funclet's returned value is read below, so that inventory
-  // reads the funclets alone.  The local-unwind inventory reads the whole
-  // module, whose uses decide whether a continuation escapes, but only where
-  // the image imports the routine: without the import no call can be its
-  // evidence, and every result below is the one a complete inventory gives.
+  // reads the funclets alone, as the local-unwind inventory reads the
+  // functions that call the routine.  What one of them names is a fact of its
+  // own code: one that cannot be read, or that computes its target, withholds
+  // its own continuations and no other function's.
   if (ARM64) {
     const auto &TRI = getTargetRegInfo(Img.Arch);
     Returned.TargetsByFunction.resize(Funcs.size());
@@ -2854,10 +2956,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         for (const LowOp &Op : B.Ops) {
           if (Op.Opcode != NdOp::RETURN)
             continue;
-          const auto Target =
-              arm64CatchTarget(F, B, TRI, Budget, Result.AnalysisComplete);
-          if (!Result.AnalysisComplete)
-            return Result;
+          const auto Target = arm64CatchTarget(F, B, TRI, Budget);
           if (&Op != &B.Ops.back() || Op.NumInputs != 1 ||
               !Op.Inputs[0].isReg() ||
               !TRI.isLinkRegister(Op.Inputs[0].Offset) ||
@@ -2887,22 +2986,37 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
       return Result;
     }
   }
-  if (ARM64 || llvm::none_of(Img.Imports, isLocalUnwindImport)) {
-    LocalUnwind.reset(Funcs.size());
-  } else if (!collectLowAddressUses(
-                 Img, Funcs, NoTableOwners, IgnoredUses, Budget, TestBudget,
-                 &CandidateTargets, nullptr,
-                 ModuleAddressEdgeTraversal::IndependentlyRootedOrdinaryOnly,
-                 &LocalUnwind, nullptr, SEHWritable)) {
-    Result.AnalysisComplete = false;
-    return Result;
+  std::vector<bool> Unwinders(Funcs.size(), false);
+  bool HasUnwinder = false;
+  if (!ARM64) {
+    std::map<va_t, bool> Routines;
+    for (size_t I = 0; I < Funcs.size(); ++I)
+      for (const LowBlock &Block : Funcs[I].Blocks)
+        for (const LowOp &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+              !Op.Inputs[0].isConst())
+            continue;
+          const va_t Callee = normalizeCodeAddress(
+              static_cast<va_t>(Op.Inputs[0].Offset), Img.Arch, Img.Mode);
+          const auto [Known, New] = Routines.try_emplace(Callee, false);
+          if (New)
+            Known->second = entersLocalUnwind(Img, Callee);
+          if (Known->second)
+            Unwinders[I] = HasUnwinder = true;
+        }
   }
+  if (!HasUnwinder ||
+      !collectLowAddressUses(
+          Img, Funcs, NoTableOwners, IgnoredUses, Budget, TestBudget,
+          &CandidateTargets, nullptr,
+          ModuleAddressEdgeTraversal::IndependentlyRootedOrdinaryOnly,
+          &LocalUnwind, nullptr, SEHWritable, &Unwinders))
+    LocalUnwind.reset(Funcs.size());
 
   // A same-function unwind target is not an independent machine entry merely
   // because LEA takes its address. Certify every observable use before giving
   // it that narrower role. Relocation-backed pointers, foreign uses, widened
   // values, and calls with a different/unknown frame retain the ordinary role.
-  const detail::AbsoluteRelocationRootIndex RelocationRoots(Img);
   std::set<va_t> InspectedEntries;
   for (const LowFunc &F : Funcs) {
     CompleteModule &= !F.Blocks.empty() && F.hasCompleteLiftCoverage();
@@ -2914,6 +3028,8 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
        CompleteModule && Entry != FunctionEntries.end(); ++Entry)
     if (!InspectedEntries.count(*Entry) && !Img.findImportStubAt(*Entry))
       CompleteModule = false;
+  std::vector<SameFrameUnwindTarget> SameFrame;
+  std::optional<detail::AbsoluteRelocationRootIndex> RelocationRoots;
   for (size_t I = 0; CompleteModule && I < Funcs.size(); ++I) {
     const LowFunc &F = Funcs[I];
     if (!F.ExceptionMetadata || !F.ExceptionMetadata->SEH ||
@@ -2921,54 +3037,51 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         LocalUnwind.SameFrameCallsByFunction[I].empty())
       continue;
     const auto &EH = *F.ExceptionMetadata;
-    std::map<va_t, std::set<va_t>> RelocationSources;
-    if (!RelocationRoots.collectSources(Img, EH.CodeRange.Begin,
-                                        EH.CodeRange.End, RelocationSources))
-      continue;
     std::map<va_t, std::vector<LowSEHLocalUnwindEvidence>> Candidates;
     for (const auto &Call : LocalUnwind.SameFrameCallsByFunction[I])
       if (Call.Target != F.Entry && EH.ownsCode(Call.Target) &&
-          !isFunctionEntry(Call.Target) &&
-          !RelocationSources.count(Call.Target))
+          !isFunctionEntry(Call.Target))
         Candidates[Call.Target].push_back(Call);
-    for (const auto &[Target, Calls] : Candidates) {
+    for (auto &[Target, Calls] : Candidates) {
+      if (!RelocationRoots)
+        RelocationRoots.emplace(Img);
+      std::map<va_t, std::set<va_t>> Sources;
+      if (!RelocationRoots->collectSources(Img, Target - 1, Target + 1,
+                                           Sources) ||
+          !Sources.empty())
+        continue;
       const Section *Section = Img.getSectionFor(Target);
       const Segment *Segment = Img.getSegmentFor(Target);
-      const va_t Container = Section   ? Section->VA
-                             : Segment ? Segment->VA
-                                       : InvalidVA;
-      bool Exclusive = true;
-      for (const auto &Use : IgnoredUses) {
-        if (!Budget.consume()) {
-          Result.AnalysisComplete = false;
-          Result.LocalUnwindsByOwner.clear();
-          return Result;
+      SameFrame.push_back({I, Target,
+                           Section   ? Section->VA
+                           : Segment ? Segment->VA
+                                     : InvalidVA,
+                           std::move(Calls)});
+    }
+  }
+  if (!SameFrame.empty()) {
+    std::set<va_t> Targets, Containers;
+    for (const SameFrameUnwindTarget &Target : SameFrame) {
+      Targets.insert(Target.Target);
+      Containers.insert(Target.Container);
+    }
+    std::vector<bool> Namers(Funcs.size(), false);
+    for (size_t I = 0; I < Funcs.size(); ++I)
+      Namers[I] = namesAddressIn(Funcs[I], Containers);
+    // An inventory that is not complete shows no address to be exclusive.
+    std::vector<ModuleAddressUse> Uses;
+    if (collectLowAddressUses(
+            Img, Funcs, NoTableOwners, Uses, Budget, TestBudget, &Targets,
+            nullptr,
+            ModuleAddressEdgeTraversal::IndependentlyRootedOrdinaryOnly,
+            nullptr, nullptr, nullptr, &Namers)) {
+      findForeignUses(SameFrame, Uses);
+      for (const SameFrameUnwindTarget &Target : SameFrame)
+        if (Target.Exclusive) {
+          auto &Calls =
+              Result.LocalUnwindsByOwner[Funcs[Target.FuncIndex].Entry];
+          Calls.insert(Calls.end(), Target.Calls.begin(), Target.Calls.end());
         }
-        const bool Exact = llvm::any_of(Use.ExactAddresses, [&](const auto &A) {
-          return A.Address == Target;
-        });
-        const bool May = llvm::any_of(Use.RootScopes, [&](const auto &Root) {
-          return Root.OwnerKind == ModuleAddressOwnerKind::Unknown ||
-                 Root.OwnerVA == Container;
-        });
-        if (!Exact && !May)
-          continue;
-        // The generic call-use summary includes unspecified registers and
-        // frame contents. This exact runtime ABI consumes only the two
-        // arguments independently certified above, including an exact target.
-        if (Use.FuncIndex != I ||
-            Use.UseKind != ModuleAddressUse::Kind::PointerEscape ||
-            !llvm::any_of(Calls, [&](const auto &Call) {
-              return Use.Addr == Call.CallAddr && Use.Seq == Call.CallSeq;
-            })) {
-          Exclusive = false;
-          break;
-        }
-      }
-      if (Exclusive)
-        Result.LocalUnwindsByOwner[F.Entry].insert(
-            Result.LocalUnwindsByOwner[F.Entry].end(), Calls.begin(),
-            Calls.end());
     }
   }
 
@@ -2976,11 +3089,6 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     if (FuncIndex >= LocalUnwind.SawCallByFunction.size() ||
         !LocalUnwind.SawCallByFunction[FuncIndex])
       continue;
-    if (FuncIndex >= LocalUnwind.CompleteByFunction.size() ||
-        !LocalUnwind.CompleteByFunction[FuncIndex]) {
-      Result.AnalysisComplete = false;
-      return Result;
-    }
     const LowFunc &Source = Funcs[FuncIndex];
     const ExceptionFunction *SourceRuntimeFunction = nullptr;
     bool SourceRuntimeFunctionAmbiguous = false;
@@ -3893,6 +4001,7 @@ struct CalleeFacts {
   LocalRegisterEffect Effect;
   std::vector<std::pair<va_t, GPRReadWidths>> FormattedReads;
   std::vector<std::pair<va_t, std::optional<GPRReadWidths>>> Consulted;
+  Win64ArgumentTransfer Transfer;
   bool ForwardsToGuardDispatch = false;
 };
 
@@ -4124,6 +4233,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::CallBodyMayWriteGPRs) BodyMayWrite;
   decltype(PipelineResult::CallExitConstants) ExitConstants;
   decltype(PipelineResult::CallRegisterLeaves) RegisterLeaves;
+  decltype(PipelineResult::CallArgumentTransfers) ArgumentTransfers;
   decltype(PipelineResult::CallEntryReadGPRs) EntryReads;
   decltype(PipelineResult::CallUnreadGPRs) Unread;
   decltype(PipelineResult::CallEntryStackArgs) EntryStackArgs;
@@ -4151,6 +4261,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.BodyMayWrite = std::move(Solved.CallBodyMayWriteGPRs);
   Image.ExitConstants = std::move(Solved.CallExitConstants);
   Image.RegisterLeaves = std::move(Solved.CallRegisterLeaves);
+  Image.ArgumentTransfers = std::move(Solved.CallArgumentTransfers);
   Image.EntryReads = std::move(Solved.CallEntryReadGPRs);
   Image.Unread = std::move(Solved.CallUnreadGPRs);
   Image.EntryStackArgs = std::move(Solved.CallEntryStackArgs);
@@ -4179,6 +4290,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallBodyMayWriteGPRs = Image.BodyMayWrite;
   Result.CallExitConstants = Image.ExitConstants;
   Result.CallRegisterLeaves = Image.RegisterLeaves;
+  Result.CallArgumentTransfers = Image.ArgumentTransfers;
   Result.CallEntryReadGPRs = Image.EntryReads;
   Result.CallUnreadGPRs = Image.Unread;
   Result.CallEntryStackArgs = Image.EntryStackArgs;
@@ -4210,6 +4322,71 @@ bool forwardsToGuardDispatch(const BinaryImage &Img,
               Slot.Offset, RuntimeCallablePointerSlotKind::GuardCFDispatch) ||
           Img.hasRuntimeCallablePointerSlotAt(
               Slot.Offset, RuntimeCallablePointerSlotKind::GuardXFGDispatch));
+}
+
+// The register solver already visits omitted callees, including ones
+// whose stack bounds mean no later MedIR body is needed. Keep just the
+// transfer, not a second lift or a copy of the instructions. A Win64
+// wrapper can swap arguments through RAX, and a dword move only forwards
+// the low four bytes even though it writes the whole register.
+Win64ArgumentTransfer argumentTransfer(const BinaryImage &Img,
+                                       const CallRegisterBodyView &Body) {
+  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
+      Img.IsRelocatable || Body.Blocks.size() != 1 ||
+      !lowBlocksShowEveryEntry(Body))
+    return {};
+  const auto &B = Body.Blocks.front();
+  if (!B.ExceptionalSuccs.empty() || !B.Succs.empty() || !B.Preds.empty() ||
+      B.Ops.empty() || B.Ops.back().Opcode != NdOp::RETURN)
+    return {};
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Args = TRI.Win64ParamRegs;
+  using Input = Win64ArgumentTransfer::Input;
+  std::array<Input, kX64VectorFamilyBase> Registers{};
+  Win64ArgumentTransfer Result;
+  for (unsigned I = 0; I < Args.size(); ++I)
+    Registers[Args[I] / 8] = {static_cast<uint8_t>(I), 8};
+  const auto Word = [&](const NdVar &V) {
+    return V.isReg() && V.Offset % 8 == 0 && V.Offset / 8 < Registers.size() &&
+           (V.Size == 4 || V.Size == 8);
+  };
+  for (const auto &Op : llvm::ArrayRef(B.Ops).drop_back()) {
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+      if (Result.Target != InvalidVA || Op.NumInputs != 1 ||
+          !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 8)
+        return {};
+      Result.Target = Op.Inputs[0].Offset;
+      Result.ThroughSlot = Op.Opcode == NdOp::INDIR_CALL;
+      for (unsigned I = 0; I < Args.size(); ++I)
+        Result.Arguments[I] = Registers[Args[I] / 8];
+      continue;
+    }
+    const auto &Out = Op.Output;
+    // Shadow-space reservation/release also writes flags and temporaries.
+    // None may observe an argument or feed a forwarded register.
+    if (Out.isTemp() || (Out.isReg() && TRI.isFlag(Out.Offset, Out.Size))) {
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I].isReg() && !TRI.isStackPointer(Op.Inputs[I].Offset))
+          return {};
+      continue;
+    }
+    if (!Word(Out))
+      return {};
+    if (TRI.isStackPointer(Out.Offset) && Op.NumInputs == 2 &&
+        (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+        Op.Inputs[0] == Out && Op.Inputs[1].isConst())
+      continue;
+    if (Result.Target != InvalidVA || Op.NumInputs != 1 ||
+        (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT))
+      return {};
+    const auto &In = Op.Inputs[0];
+    if (!In.isConst() && !Word(In))
+      return {};
+    auto &Value = Registers[Out.Offset / 8];
+    Value = In.isConst() ? Input{} : Registers[In.Offset / 8];
+    Value.Bytes = std::min<unsigned>(Value.Bytes, std::min(In.Size, Out.Size));
+  }
+  return Result;
 }
 
 using DeclaredCallArguments =
@@ -4449,10 +4626,7 @@ ImportPrototypeArguments importPrototypeArguments(
       // A Windows API routine pops what it takes, one word for each parameter
       // where each fills one.  Without that the stack pointer after it is
       // wrong, and what a frame without EBP reads through it.
-      if (!RegisterArguments && Prototype->Winapi && Result.Floats.empty() &&
-          llvm::none_of(
-              llvm::ArrayRef(Prototype->Params.data(), Prototype->ParamCount),
-              libc::isWiderThanStackWord)) {
+      if (!RegisterArguments && libc::i386WinapiStackBytes(*Prototype)) {
         Result.Slots = true;
         Result.CalleePops = true;
       }
@@ -4617,12 +4791,16 @@ ImportPrototypeArguments importPrototypeArguments(
       // alone cannot place: the table's types.  Counted a word each,
       // `__stdio_common_vfprintf`'s 64-bit options were two arguments, on
       // ARM32 (which no Windows header library covers) and x86 alike.
+      // A headerless WINAPI call also needs the fixed contract before
+      // SSA: the same imported pointer can survive a preceding call in a
+      // nonvolatile register. A count alone does not bind that target.
       if (!Function)
         if (std::optional<FunctionSym> Table =
                 libc::tablePrototype(Name, Img.abiFormat(), Img.Arch);
-            Table && llvm::any_of(Table->Params, [&](const auto &Param) {
-              return Param.second->Size > TRI.PointerSize;
-            }))
+            Table && (libc::libcPrototype(Name, Img.abiFormat())->Winapi ||
+                      llvm::any_of(Table->Params, [&](const auto &Param) {
+                        return Param.second->Size > TRI.PointerSize;
+                      })))
           Function = std::move(Table);
       // The base AAPCS returns a routine's floating value in the integer
       // registers the call already writes: the floating bank holds none of it.
@@ -5693,6 +5871,9 @@ bool computeCallRegisterEffects(
           pipeline_detail::mergeFixedCallReads(FixedCallReads,
                                                Facts->FormattedReads);
           if (pipeline_detail::consultedReadsHold(*Facts, FixedCallReads)) {
+            if (Facts->Transfer.Target != InvalidVA)
+              Result.CallArgumentTransfers.mutate().emplace(Callee,
+                                                            Facts->Transfer);
             Effects[Callee] = &Facts->Effect;
             Kept.push_back(Facts);
             if (Facts->ForwardsToGuardDispatch)
@@ -5716,6 +5897,10 @@ bool computeCallRegisterEffects(
         auto Reads = CollectFormattedCalls(Body, /*Converted=*/false);
         auto Facts = std::make_shared<pipeline_detail::CalleeFacts>();
         Facts->Effect = Summarize(Body);
+        Facts->Transfer = argumentTransfer(Img, Body);
+        if (Facts->Transfer.Target != InvalidVA)
+          Result.CallArgumentTransfers.mutate().emplace(Callee,
+                                                        Facts->Transfer);
         Effects[Callee] = &Facts->Effect;
         Kept.push_back(Facts);
         const bool Forwards = forwardsToGuardDispatch(Img, Body.Blocks);
@@ -6508,6 +6693,7 @@ void warmCalleeFacts(
         LinuxCalls.get());
     Callee->Consulted =
         pipeline_detail::consultedCallReads(Body.Blocks, FixedCallReads);
+    Callee->Transfer = argumentTransfer(Img, Body);
     Callee->ForwardsToGuardDispatch = forwardsToGuardDispatch(Img, Body.Blocks);
     Known.insert(Missing[I], std::move(Callee), /*Evict=*/false);
   }

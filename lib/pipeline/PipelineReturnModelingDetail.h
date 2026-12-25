@@ -222,6 +222,16 @@ void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
 void remodelStructReturnForwarderCalls(const BinaryImage &Img,
                                        PipelineResult &Result);
 
+/// Give a function of this module and each direct call of it one register
+/// record.  The passes above type a call by what its own caller reads of
+/// each register and the function by one of its callers, so callers that
+/// read different widths (`test al, 1` and `test eax, eax` after a call
+/// that returns a tag and a value) disagreed with the definition: C then
+/// had no one type for the function.  The function returns in each integer
+/// register what the widest reading of it reads, every call takes that
+/// record, and each caller keeps its own views of it.  x86-64 only.
+void unifyRegisterRecordCalls(const BinaryImage &Img, PipelineResult &Result);
+
 } // namespace neverd
 
 #endif // NEVERD_LIB_PIPELINE_PIPELINERETURNMODELINGDETAIL_H

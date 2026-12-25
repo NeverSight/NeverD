@@ -85,6 +85,7 @@
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QScrollBar>
@@ -2407,6 +2408,7 @@ private slots:
   }
 
   void fileLocationUsesTextOnlyWhenClosed() {
+    QTest::failOnWarning(QRegularExpression("^QPainter::begin:"));
     QTemporaryDir root;
     QVERIFY(root.isValid());
     QFileDialog dialog(nullptr, QString(), root.path());

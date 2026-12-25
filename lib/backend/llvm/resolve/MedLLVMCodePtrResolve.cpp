@@ -64,6 +64,16 @@ namespace neverd {
 
 namespace {
 
+/// STOS writes its accumulator to memory, never into the completed cursor
+/// or count. Its emitter resolves the fill independently. Keep tracing the
+/// actual address and count; in particular SCAS is not a store.
+bool isRepStoreFill(const MedOp &Op, unsigned Input, Arch A) {
+  return Input == 3 && Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst() &&
+         Op.Inputs[0].ConstVal ==
+             static_cast<unsigned>(Intrinsic::X86RepStosState) &&
+         x86RepShapeIsValid(Intrinsic::X86RepStosState, x86RepMedShape(Op, A));
+}
+
 // Values consumed by emitter records, outside ordinary operation operands.
 // Both table-load omission and address-operation omission must see these uses.
 bool visitMedAuxiliaryUses(const MedFunc &Func,
@@ -2832,6 +2842,9 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
               Source, Depth + 1, Seen, /*DirectPhiConstant=*/false);
           if (SourceProof.Role == AddressRole::Invalid)
             return invalidProof();
+          if (SourceProof.Role == AddressRole::PointerTable &&
+              rebuiltStoredAddress(Def->Inputs[0], Source))
+            SourceProof.Model = AddressModel::Symbolized;
           if (!Merged)
             Merged = SourceProof;
           else if (Merged->Role != SourceProof.Role ||
@@ -3325,6 +3338,8 @@ bool MedLLVMEmitter::codeIdentityOccurrenceMayRelocate(
       break;
     }
     for (uint8_t I = 0; I < Def->NumInputs; ++I) {
+      if (isRepStoreFill(*Def, I, TargetArch))
+        continue;
       // Layout membership is final-sink evidence for an identity-preserving
       // value, not proof that every numeric operand of an arithmetic result
       // is a code address.  This distinction matters for low-VA ET_REL: an
@@ -3896,6 +3911,8 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
     CodeProof Combined;
     bool Complete = true;
     for (uint8_t I = 0; I < Def->NumInputs; ++I) {
+      if (isRepStoreFill(*Def, I, TargetArch))
+        continue;
       // Operation results may carry a relocated relation, but mere executable
       // layout membership of one numeric operand is not code identity. The
       // operation emitter applies the same narrow role to each operand.

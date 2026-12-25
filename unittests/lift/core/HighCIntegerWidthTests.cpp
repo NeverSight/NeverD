@@ -1163,6 +1163,55 @@ TEST(HighCIntegerWidths, ArithmeticRightShiftRestoresTypeBeforeComparison) {
   compileAndExecute(emitFunctions(Functions) + executionHarness(Checks), true);
 }
 
+TEST(HighCIntegerWidths, GuardInsideImageBackingKeepsItsAddressResidue) {
+  // Naming a captured import can leave only its alignment precondition.
+  // Its address is still part of the backing even without a typed load
+  // at the guarded address.
+  constexpr va_t Base = 0x140002000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Segment Data;
+  Data.Name = ".got";
+  Data.VA = Base;
+  Data.Data.resize(24);
+  Data.Data[15] = 0x80;
+  Data.Size = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Symbol Entries;
+  Entries.Name = "entries";
+  Entries.Addr = Base;
+  Entries.Size = Data.Size;
+  Image.Symbols.push_back(std::move(Entries));
+  Image.Segments.push_back(std::move(Data));
+  Import I;
+  I.Name = "memcpy";
+  I.IATAddr = Base + 16;
+  Image.Imports.push_back(std::move(I));
+
+  HighFunc F;
+  F.Name = "checked_address";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeInt(8, false);
+  HighStmt Guard;
+  Guard.Kind = StmtKind::Call;
+  Guard.CallExpr = HighExpr::makeCall(
+      "require_aligned", 0,
+      {HighExpr::makeConst(Base + 16, 8,
+                           ConstantAddressProvenance::DataAddress),
+       HighExpr::makeConst(8, 8)});
+  Guard.CallExpr->IntrinsicId = Intrinsic::RequireAligned;
+  F.Body.push_back(std::move(Guard));
+  returnValue(F, HighExpr::makeConst(Base + 8, 8,
+                                     ConstantAddressProvenance::DataAddress));
+  const auto Source = emitFunctions({F}, &Image);
+  EXPECT_NE(Source.find("_Alignas(8) unsigned char entries[24]"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("entries[16]"), std::string::npos) << Source;
+}
+
 TEST(HighCIntegerWidths, OverlappingX87ImageStoresUpdateOne80BitValue) {
   constexpr va_t Base = 0x140002000;
   BinaryImage Image;

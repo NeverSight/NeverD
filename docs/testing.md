@@ -886,6 +886,17 @@ shared returns, and both LLVM type projection modes. O0/O2 builds with UBSan
 check every branch, output memory and an early return with a null pointer.
 Late conditional folding cannot consume a block that the statement walk has
 already printed with its own inlined exits.
+`LLVMCValues.EveryBlockPrintsWhereItsPathsLead` draws 24 small functions, block by
+block in layout order: which block marks its visit, stores, joins two values or
+only jumps, and where each goes on at. The printed C and the IR run on the same
+answers and must visit the same blocks in the same order. Every drawing printed
+wrong before the rule it stands for, one of them a call through
+`neverd_eh_invoke` whose normal return ran into its landing pad.
+`AnArmLaidOutBehindTheJoinIsPrinted` and `ACombinedTestSkipsOnlyToWhatPrintsNext`
+hold the shapes in which a kernel routine lost its body and another its `xrstor`,
+and `ACallRunsWhicheverTestDecides` keeps a call a statement where the second
+operand of an `||` reads it. A generator of random functions with the same
+answers found them; it is a private tool, so a new form needs a drawing here.
 
 [← Documentation Index](README.md)
 
@@ -977,8 +988,18 @@ groups), `NeverDExecutableCodeOwnerTests` (COFF content flags independently of
 page permissions), `NeverDMedPrologueSavesTests` (observed versus dead restore
 joins), and `NeverDSessionFunctionDiscoveryTests` (completed discovery,
 refuted guesses and explicit user identities, and a guess code calls that
-either discovery tells the session's image is none). Replaced-PC and recursive
-fixtures execute both C routes at O0/O2 with independent callbacks or return
+either discovery tells the session's image is none).
+`NeverDMedProbingLoadsTests` marks the loads of small MedIR functions whose fault
+a program can notice. A load nobody reads is marked in a COFF image, but not
+in one of another format or of Go. A value that is read,
+returned or left in a result register needs no mark. The function's own frame, a
+complete image object, a variable of the C runtime, and the frame and exception
+records the dispatcher hands a callback are always there, through joins, loops
+and long chains of either. A second look at a place asks nothing new, a
+read-modify-write faults at its write, and a store that writes back what is
+there is a touch unless a call came between. `NeverDCloneModuleTests` copies a
+module in which a function names a block of a later one.
+Replaced-PC and recursive fixtures execute both C routes at O0/O2 with independent callbacks or return
 values; malformed return-slot and arbitrary-write controls remain refused.
 Discarded internal calls must retain the parent's exact stack and physical
 return slot before either a RET or a tail transfer. The owner tests cover
@@ -1387,6 +1408,19 @@ funclet whose tail maps back to its own try gets no region of it, nor of a
 parent try its states never reach, while another handler's try still protects
 it.
 
+Seven `COFFExceptionIR` cases hold a hand-built scope table to the C it means.
+`SEHRangeLeavingAGuardedCallOutsideHoldsTheOthers` moves an arm that leaves the
+range behind its `__try`, `AJumpIntoASEHRangeEntersItsTryAtTheStart` gives a
+jump into the middle of a range a selector, and
+`ALoopFromTheStartOfAFinallyTryStaysInside` keeps a loop whose head is the
+range's first address inside the `__try`, whose handler must not run each time
+round. `AHandlerThatOnlyJumpsIsTheArmOfAnInnerScope` and
+`AnInnerScopeOfOneRangeKeepsItsArm` print a handler block that is one jump back
+into earlier code as the arm of its own scope. `SEHRangesThatShareOnlyQuietCodeAreApart`
+prints two tries in a row where the first range ends one byte into the second,
+in code that raises nothing, and leaves both unstructured where the shared
+code may raise.
+
 `NeverDCOFFExceptionIRTests` executes split protected-range loops with every
 test exception mask at O0/O2, checks unprotected operations remain outside the
 range, and rejects conflicting or nested scope states. The portable harness
@@ -1537,6 +1571,116 @@ routes for an object whose constant pool, writable `volatile double` and
 strings lie a few bytes apart. The double is its own object, not bytes of the
 constants around it, so the LLVM route's C reads it rather than zeros.
 
+`MedStackAlignment.FrameFootprint*` checks independent epilogues, reordered
+blocks and a real incoming load at a stack join. The same target checks
+a killed SP and a frame alias carried around a balanced loop. The
+`COFFARMPipeline.LLVMStackStorageMergesHeadroomAndPreservesX64Residue`
+case distinguishes fixed incoming bytes from variadic overflow space.
+`HeaderLibrary.RuntimeMemoryImports*` checks both Windows providers.
+`CDisplayFrameRecord.AResolvedSymbolKeepsOnlyItsOwnCallSlot` distinguishes
+a folded import from an unbound or retargeted call. Test a whole unit as
+well as the selected caller: optimization may expose the symbol in just
+one of them. `ACallUsesThePointerTypeItActuallyDeclares` checks the saved
+callee's pointer type as well as the argument conversion. The Win64
+record-return test requires the exact direct integer carrier, not just
+the right parameter count. Compile with C23 to catch an accidental empty
+parameter list.
+`RecordCallContract.ARegisterTransferMaySpillItsImportAndItsCount`
+exercises a saved target and length across adjacent and overlapping writes.
+`MedCachedCallTarget.ASlotPrototypeTypesTheCaptureEvenWithoutAnSDK`
+checks the indirect pointer cast in C23 and rejects a different library or
+arity. `CDisplayFrameRecord.SparseArgumentsKeepTheirRegisterOrStackPosition`
+checks unused positions separately from an unused suffix and from a
+private ABI. Compile the caller separately so that it cannot adopt a
+wrong, shorter signature.
+`CDisplayFrameRecord.StackedFloatsDoNotFillAnIndependentIntegerBank`
+and the stack-double cases in `AArch64_HighCExecution` and
+`X86_64_CallAbi` check the opposite case: a full floating-point bank
+does not imply a full integer bank. `CallStackRange.AlignmentCheckDoesNotEscapeTheIncomingVectorSlot`
+checks an address guard alone, with a two-word load, and with invalid
+alignment. `X86_64_CallAbi.ARecordCopiedToTheStackPassesEverySlot`
+executes both C exports with and without contraction disabled in the
+input: the same fields can be loaded separately or as a vector.
+
+For mixed stores, run `MedABIPass.DirectStackWordsUseTheirLastWriterPerByte`
+and `AArch64_VariadicSaveArea.NamedScalarAndAggregateSpillsRemainParameters`.
+The latter includes a Darwin arm64 object where integer and floating-point
+stores supply different halves of the same stack word. The Darwin x86-64
+cases also load constants across sections. Compare the input object with
+its linked image; a repeated section base changes the load before either
+backend sees it. `MachORelocation.LocalUnsignedAlreadyIncludesTheSectionAddress`
+and `MachOX64Relocation.PCRelativeUsesEndOfFieldAddendAndTailSize`
+check those address calculations with fixed fields and addends.
+
+`RecordCallContract.SparseStackInputDoesNotPromoteTheCallersRegisters`
+instead recovers both sides of a call. On x64, ARM and AArch64 the caller
+supplies a computed ninth word, despite missing earlier stores or
+registers. It still takes one input of its own in both C backends. Check
+the caller-only selection too, including a Windows leaf with no runtime
+function record and an ARM leaf with an inline unwind descriptor. In C23
+the omitted definition needs a nine-argument declaration, not empty
+parentheses. Changing the callee to read an uninitialized eighth word
+must retain an explicit failure on both routes.
+`MedStackAlignment.StackParametersFollowSignedNativeFrameAdjustments`
+distinguishes a local below the original SP from a stack argument after a
+32-bit negative ADD on ARM, RISC-V and both byte orders of PowerPC.
+`SPARCFrame` and `SPARCTarget.WindowCopies*` cover biased entry addresses,
+subword access, register-window copies and a leaf reading only the ninth
+word in `NeverDELFIntegerTargetTests`.
+`CDisplayFrameRecord.OnlyConfinedImportedTransfersCanUseScalarLocals`
+checks both writers on COFF, ELF and Mach-O: the short copy preserves the
+initialized upper bytes, but a larger transfer, an additional unknown
+consumer or the same spelling without an import retains shared storage.
+The adjacent-word and alignment cases in the same suite keep a shared
+record without its synthetic margins. `LLVMCFrameMemory` also checks
+partial overwrites and the difference between a widened pointer and
+a genuinely truncated value.
+
+`SourceUnknownSpills.InputReadBeforeInitializingAPrivateWord` separates
+input loads from private frame reads without dropping a fault or proving
+a physical register overwrite. Pair this with
+`CDisplayFrameRecord.AShortFillKeepsTheRestOfThePrivateWord`: it compiles
+the intrinsic and narrow-store forms, with and without a separate spill,
+at both -O0 and -O2. `CDisplayFrameRecord.AHeaderBuffer*` checks the
+subobject size seen by a checked header for synthetic and declared slots.
+The Linux x86-64 call ABI fixtures exercise the formatted write itself;
+use a target sysroot with headers when cross-compiling them.
+
+For a spilled import, pair `I386CallContract.ASpilledImport*` with
+`COFFExceptionIR.AddressAndCall*`: the former checks callee pops after
+reloads and the latter checks the object-file symbol used for the address.
+Try both an unoptimized **input** and an optimized one; changing only the
+compiler flags used on the exported C does not exercise both spill shapes.
+`MedBoundCallStackArguments.AnAdjustedSP*` pairs a get-PC adjustment
+in a predecessor with local stores and controls for SSA and width.
+`MedBoundCallStackArguments.ASpilledCount*` checks both views of a
+bound call and distinguishes a write ending at the spilled length from
+one writing its first byte. Exercise the unoptimized AArch64 input on
+both C routes: a changed ABI record alone leaves HighC using the old
+operand and LLVM rejecting the call.
+`SourceFrameBorrows.OnlyUnreadPrivateArgumentWordsDisappear` checks
+what can still observe those stores after the arguments are bound.
+`ReturnContracts.AZeroExitCanSupplyTheUnwrittenSecondWord` checks that
+an early exit can supply the other word of a proven pair, but cannot
+widen a projected low byte into a full return word.
+`MIPSReturnTargets.ImportedDestination*` checks both byte orders and both
+64-bit register ABIs with a write ending at the link or one byte beyond.
+`MIPSReturnTargets.FinalResultStore*` distinguishes a terminal output
+from an escape followed by another call or an external read.
+`MIPSReturnTargets.SpilledGPAndCount*` checks PIC calls with a spilled
+GP, input and length on o32, n32 and n64. Pair it with
+`MedCachedCallTarget.HighIRNamesOnlyImports*` to check that the original
+runtime observation still reaches the named call.
+`MIPSSourceReturnTargets.OutputReloadNeeds*` exercises the direct caller
+and callee together. `HighCIntegerWidths.GuardInsideImageBacking*` checks
+the alignment of the emitted image, not just the target address in IR.
+
+When comparing exception fixtures, select the same entry in each image
+before and after the change. Count source refusals and analysis-only
+annotations separately from successful command exits. Syntax-check C++
+cleanups as C++, not plain C; a successful parse alone does not test the
+runtime's exception dispatch.
+
 `NeverDMedStackAlignmentTests` checks bounded dynamic allocations on x64 and
 AArch64 across COFF/ELF/Mach-O, including unsigned wrapping, PHI alternatives
 and separate unseeded cycles. Scaled allocation bounds also cover x86 and ARM,
@@ -1561,7 +1705,10 @@ retain the ordinary entry register marker needed to omit an unobserved RBP
 save from both source projections.
 `MedSEHEstablisherFrame.EpilogueAfterTheGuardedRangeIsUnchecked` checks a
 clang-cl range that ends one byte past a call's return address, with a range
-covering the epilogue as its negative control. `MedStackAlignment.ExceptionalStackRangesAreQueryLocalAndKeepAllEntries`
+covering the epilogue as its negative control. `MedStackAlignment.LongJoinChainsHaveOneDistanceToTheEntryStack`
+follows the stack pointer through more joins than the recursive proof has
+steps for, and gives no distance where one of them brings another value.
+`MedStackAlignment.ExceptionalStackRangesAreQueryLocalAndKeepAllEntries`
 checks that a range seed cannot become an exact executable value or survive
 query removal, detached definitions or conflicting bounds.
 `MedStackAlignment.AGuardedCounterBoundsRepeatedStackAllocations` checks x86,
@@ -1672,9 +1819,10 @@ dispatch reads its own five slots and each entry dispatch slot 0. An exhausted
 account publishes nothing, and a second machine seeded from the first machine's
 exit state reads before its table and stays unresolved. The `x64tt_twomachine`
 and `x64tt_threemachine` round trips in `NeverDTwoTableXformTests` execute the
-same shape. `JTE_X86_64.SecondMachineBehindAnOpenEntryDispatchStaysUnreachable`
+same shape. `JTE_X86_64.SecondMachineBehindAnOpenEntryDispatchProvesNoTable`
 enters a second machine only through a first entry dispatch that can never
-close: that dispatch stays unresolved and no block past it is reachable.
+close: no table is proved, and each of the three jumps goes by value to the five
+labels its own table names.
 `JTE_X86_64.NarrowGuardPastTheSignBitBoundsOnlyAZeroExtendedIndex` bounds a
 byte lane with `cmpb $0x81, %dl; ja`: indexed by the lane zero-extended, the
 dispatch reads all 130 slots, while sign extension after the compare, into
@@ -3254,6 +3402,14 @@ checks the same three continuations in the FH3 build, where the funclets
 return them, and `ARustPanicContinuationKeepsItsCode` the continuation of
 Rust's windows-msvc runtime entry that drops a panic's payload and returns
 101.
+`HighCPointerAddresses.ADecoratedMemberStatesItsArgumentCount` reads the
+argument count of a member function from its decorated name, `this` first, and
+none from a static member, a variadic one, a plain function or a cut-off name;
+`AConstructorCallPassesWhatItsNameStates` prints the word such a name states
+although nothing shows that it was set for the call.
+`HighCPointerAddresses.LoopTailEndingInAHandlerEntryStays` and
+`LoopWithAHandlerEntryAtItsEndIsNotUnwrapped` keep loops at whose end an
+exception dispatcher enters, which no `goto` shows.
 `HighCPointerAddresses.AnArrayAccessedWholeGoesThroughAScalar` loads and
 stores eight bytes over a `[2]uint32` member and runs the C: both go through
 `(*(uint64_t*)&m->sigmask)`; it fails where the member is assigned or read as
@@ -6242,6 +6398,48 @@ It verifies every result and checks canonical dump hashes outside the measured
 interval. Its single-thread timings exclude pipeline-owned interprocedural
 summaries and do not establish end-to-end CLI or GUI latency.
 
+`NeverDInstructionPatternTests` reads instruction patterns and matches them
+against x86-64 and AArch64 instructions decoded from their bytes: what is no
+pattern and why, globs, operand classes and immediate values within their
+operand's bits, operand text with and without x86's size prefix, the name of
+a transfer's destination or of the slot an indirect one reads, and gaps that
+take as few instructions as let the rest match. `NeverDSearchCAPITests` runs
+the same patterns through `neverd_search_page` on a flat image: pages in both
+directions, a sequence that would span two functions refused, and a failing
+pattern's reason; the worker's immediate test and the MCP protocol test ask
+for the instructions kind through their own layers. Against `objdump`'s
+listing of system binaries the single-instruction and two-instruction
+patterns compared gave the same addresses (not a test in the tree: it needs
+those binaries).
+
+`NeverDRemoteDebugTests` checks the GDB remote client against stubs the test
+serves on a local socket, on every host: a refused packet sent again, a
+reply of a wrong checksum asked for again or refused, a description in GDB's
+layout (in two files, in parts, with registers commented out) and in
+`lldb-server`'s (offsets in no order of the numbers, parts of registers, a
+register past the `g` packet), memory in chunks the packet size bounds, a
+breakpoint stepped past where the thread stands, a run interrupted when it
+does not stop, a program resumed without waiting and its stop taken later,
+an auxiliary vector of escaped bytes and the list of shared libraries; on
+POSIX hosts also a command whose standard input and output are the stream.
+`NeverDDebugRemoteCLI` (`tools/neverd/tests/debug_remote_test.py`) runs
+`neverd debug` against a stub of its own, listening and as a command, for
+the command's reports and failures: names, link addresses, the line of
+pseudocode at a stop, the load bias from the auxiliary vector, a given
+address or the library list. Where the host has `lldb-server` or `gdbserver`
+and a C compiler, it also runs programs under the real stub: a breakpoint by
+function name, memory by symbol name, a step off the breakpoint, the stop's
+line, a watchpoint, the exit status, and a function of a shared library the
+program loads. A host without them, or one that forbids tracing, skips that
+part and says so.
+
+`NeverDAppleCompressionTests` decodes streams Apple's reference LZFSE encoder
+wrote (a block of compressed tables over text and over zeros, an LZVN block),
+the same block with its tables written out, a raw block that the next block's
+match reaches back into, an LZSS stream laid out by hand, and streams cut
+short, corrupted or decoding to more than allowed, each failing with its
+reason.
+
 `NeverDDigestTests` owns the former Lift `InputDigest.*` vector checks and adds
 multi-block vectors, every byte alignment and padding boundary, read-only input
 next to an inaccessible page, bounded progress, cancellation and retry.
@@ -7500,6 +7698,20 @@ missing, truncated or modified source artifacts.
 <!-- i18n-section: desktop-gui-workflow -->
 ## Desktop GUI checks on Windows, Linux and macOS
 
+For the compact workbench chat, build `neverd-gui-native-ui-tests`,
+`NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
+`NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.
+Run CTest with
+`-R '^(NeverDGuiNativeUi|NeverDHarness\.(SessionModels|Handoff|Markdown|Interactions|Appearance))$'`.
+Use a disposable home and the local fixtures. The native UI test includes
+the attached-worker row when `NEVERD_HARNESS_ND_WORKER` and
+`NEVERD_HARNESS_FIXTURE` name the built worker and the compiled message
+codec fixture. Set `NEVERD_HARNESS_UI_CAPTURES` to an empty directory to
+inspect the panel and menus, including the separate window. Repeat with
+`QT_SCALE_FACTOR=2` in a different directory. Exercise the ⋯ menu from
+both window modes and check that a rejected submission doesn't finish
+the next turn. Do not use a real model or the user's chat data.
+
 Run `gh workflow run gui.yml --ref BRANCH` with the branch under review.
 Use the defaults for the full desktop suite with the fixture SDK.
 It exercises native pointer gestures before offscreen CTest: a system
@@ -7860,6 +8072,10 @@ and floating.
 reference selection. These cases also run in the native Windows/macOS checks;
 `NEVERD_SHORTCUT_CAPTURES` captures the source selection and list in both themes.
 
+`stringsDetachWithSafeDesktopGeometry` restores desktop and project layouts
+into a differently sized main window. It checks both intact and oversized
+floating bounds before double-clicking the Strings tab, painting, docking
+back and double-clicking a row to navigate.
 `floatingDocksReturnToWorkbench` checks returning through the client title bar,
 its dock button and the tab context menu in both themes. Direct dock actions
 work with the floating lock enabled; title-bar docking first unlocks it.
@@ -8282,6 +8498,8 @@ program computes; it fails where the merged test drops the first test's label.
 `__except` handler, and an `if` arm, with a jump to the statement after them:
 tail copying copies nothing there and the arm still computes the same; it
 fails where the pass copies the tail over such a jump.
+`HighControlFlowSemantics.RecoveredSwitchKeepsAHandlerBehindIt` keeps the code
+behind a switch whose cases all return when an exception dispatcher enters it.
 `HighControlFlowSemantics.MemoryBoundaryLeavesRetainTheirAncestors` checks
 boundary-bearing leaves, shared parents and indirect call targets, including
 fresh analysis after boundary metadata changes and root-order reversal.
@@ -8946,6 +9164,34 @@ register callbacks. Where a bitmap search and an SMP dispatch share a
 mask, check both uses against the relocated address. The bit count stays
 numeric. In a named Xen suspend hook, popping the wait word into EAX
 during stack cleanup does not make it an integer result.
+For the i386 eight-byte user load, vary both halves of the signal mask
+and check them at the consumer. Run a zero- and a nonzero-length list
+through the actual indirect successor, not a returning stub. For the
+control page check both PAE settings, both stack choices and the peer
+return. Distinguish intercepted control-register writes from a hardware
+paging test. On amd64, check the RSP jump target before any prologue,
+both incoming flags paths through the tracing epilogue and a callback
+that changes the saved PC. For a folded cold error exit check the warning,
+state changes, free order and canary failure as well as the error code.
+A nested backedge alone is not evidence of reachability; a branch from
+another region to that very same statement must still work.
+
+For the amd64 Linux entry paths, test single and joint selections. Compare
+the incoming user stack, the per-CPU save and the new stack at each named
+handoff. Vary saved CS, each Xen segment mismatch and the NMI swap flag.
+Check the resume address after relinking and the order of CR writes. Count
+an intercepted IRETQ as an observation at that boundary, not a guest return.
+For VERW compare the section, alignment, symbol type and every byte,
+including padding; a successful call is not a test of a selector object.
+
+Exercise a Xen caller with and without the trampoline selected. Observe
+the operation, command and actual frame contents at the destination. Vary
+a spilled callback slot and overlap it with a one-byte store as negative
+controls. For a variadic callback, check the receiver, format and payload
+on each incoming edge, not only the number of emitted arguments. Recompile
+the i386 caller with regparm(3) and inspect the stack at the callback: the
+ellipsis moves even its two named parameters off the register bank.
+
 In a specialized Xen machine-log reader, compare the
 guest handle passed to the fetch operation even when the compiler has
 eliminated the converter's original pointer argument.
@@ -11935,8 +12181,14 @@ sessions, unchanged bytes/project revisions, malformed requests, and refusal
 by the legacy mock engine that lacks the optional symbol.
 `NeverDGuiX87Capabilities` checks factorized joins, separate numerical/state
 claims, unlisted cells, invalid schemas, cancelled/retired replies, filtering,
-keyboard navigation and the real worker through `QueryService`. No fixture
-executes an imported program. Build these targets with the normal
+keyboard navigation and the real worker through `QueryService`. It also
+checks that a language change preserves the original report, supports
+filtering by both a translated level and its original code, and does not
+request a new report. `NeverDGuiLanguages` checks the fixed worker messages
+in each language, the failure label in the type editor and an open patch
+preview across a language change. Paths, longer messages with a known prefix
+and unrecognized errors must survive intact. No fixture executes an imported
+program. Build these targets with the normal
 `scripts/build.py` wrapper; a standalone GUI build may use
 `NEVERD_ENGINE_LIBRARY` to select the matching shared engine.
 
@@ -12936,6 +13188,9 @@ stackless PE/ELF leaves, ownership and instruction boundaries, rejected prefixes
 and narrower operands, callable exits, cancellation and identical results with
 1/2/4/16 workers. Long independently addressed ENDBR64 bodies remain candidates;
 wrong-mode markers, own labels and definite decode/ownership failures do not.
+`X64FunctionAddresses.AForwarderThroughAWritableWordIsACallback` takes the
+address of a lone `jmp [pointer]` for a function, and not where the word is an
+import's, is read-only, lies in code or has an index.
 `ELFFunctionAddresses.AddressTakenBodyOwnsPaddingAndDataPointerGuesses` recovers
 one assembly body while refuting two interior weak starts. Independent symbols,
 calls and relocated pointers, possible tails, call-return boundaries and
@@ -15653,7 +15908,16 @@ the save, so both keep it a prologue save.
 `NeverDMedPrologueSavesTests` runs the same save, restore, overlapping-store,
 return-address and process-entry cases through separate and combined source
 annotations. It also checks a function that has both a saved register and a
-return-address read. Scratch-spill cases cover post-entry registers,
+return-address read. `OwnHandlersTakeTheFrameAndNotTheSave` passes the frame to a
+function's own SEH handler and to another routine, of which only the second may
+read a save through it, `AnAlignmentCheckReadsNothingOfTheSave` separates the check
+of a `movaps` from an instruction that reads its operand, and
+`AnUnreadArgumentInItsHomeSlotIsNoStore` drops the home store of an argument the
+register summary calls unread. `UndefinedScratchStores.*` pushes registers that
+carry nothing into a function. The store goes unless a path, also an exceptional
+one, reads one of its bytes back before other code writes it; an address of the
+slot in a call fills it, and an unknown jump may read it. Scratch-spill cases cover
+post-entry registers,
 temporaries and unavailable values across x86, x64, ARM and AArch64 with
 COFF/ELF/Mach-O frame models. Explicit x86 flags transfers keep their effects
 without observing unrelated lifted-frame bytes. Malformed transfers, exceptional
@@ -17204,7 +17468,7 @@ intermediate. The opt-in tests check Clang IR as well as machine results:
 an emulator may accept a misaligned access that the instruction forbids.
 
 For the Harness orchestration itself, run `ctest --test-dir build-harness
--C Release -R '^NeverDHarness\.(expert_batch|expert_series|Appearance)$'
+-C Release -R '^NeverDHarness\.(expert_batch|expert_series|expert_crash|Appearance)$'
 --no-tests=error --output-on-failure`. The series test runs the
 [series fixture](../tools/neverd-harness/examples/batch/series.json)
 with a local test provider and real project scripts. It checks per-expert
@@ -17215,6 +17479,10 @@ It also restarts the CLI between repairs, compares the provider's actual
 message sequence with the persisted native calls and results, checks that
 the supervisor carries the budget forward and refuses changed checkpoints,
 inputs, profiles, ledgers or transcripts. A consumed digest cannot run twice.
+The crash test kills the worker during a scan, a rejected candidate replay,
+an update after it writes the new tree, and the final replay. It checks
+script order, provider history and charges, and stops on changed evidence,
+an unconfirmed request or an exhausted restart allowance.
 These are scheduler tests, not evidence of target-code equivalence.
 
 The [Fast series](../tools/neverd-harness/examples/fast-acceptance/README.md#run-three-batches-without-restarting)
@@ -17560,7 +17828,7 @@ which would otherwise get 1 MiB there against 8 MiB on Linux and macOS.
 | `unittests/loader` | `NeverDRawISATests` | Binary files: instruction-set identification from the bytes (data, the test's own code, code two bytes in, 32- versus 64-bit encodings per family, files that start with zeros) and the Cortex-M vector table. `scripts/validate_isa_model.py --engine build/bin/libneverd.so` checks the model on 180 real programs and libraries it never saw, downloaded by hash; it needs the network and is not part of CTest |
 | `unittests/loader/CortexMLoadTests.cpp` | `NeverDCortexMLoadTests` | Cortex-M images: an M-profile ELF image's build attributes make every instruction Thumb; a binary file that opens with a vector table loads without options, placed where the strings and call targets its own addresses name land, with each handler named and the code addresses its literals and tables hold proposed to discovery |
 | `unittests/loader/PEHybridTests.cpp` | `NeverDPEHeaderMappingTests` | ARM64EC and ARM64X images Clang and lld-link build (`PEHybridFixture.h`, skipped without them): the code map keeps x64 code out, exports reach the ARM64EC code their thunks lead to, an ARM64X image exports both views' functions, the auxiliary IAT names its imports, an ARM64EC image's function records come from its ExtraRFETable, the call checkers' slots are recorded, a code map naming no known machine is refused, and the x64 view of either kind reads its x64 code (an ARM64X image's as LLVM's hybrid view gives it, whose PE inventory holds), with its exception directory's records, the x64 view's export of a name the native view exports taking a `#`, and a row of its own in `identify` |
-| `unittests/loader/MachOFilesetTests.cpp` | `NeverDMachOFilesetTests` | A synthetic base kernel collection of two images, arm64 and x86-64: a load row for each image, each loaded on its own by its id or position with the collection's kernel cache fixups applied (also where a chain runs on from the other image's pointer), a load that names no image or an unknown one refused with the list of images, and a pointer into another collection refused |
+| `unittests/loader/MachOFilesetTests.cpp` | `NeverDMachOFilesetTests` | A synthetic base kernel collection of two images, arm64 and x86-64: a load row for each image, each loaded on its own by its id or position with the collection's kernel cache fixups applied (also where a chain runs on from the other image's pointer), a load that names no image or an unknown one refused with the list of images, and a pointer into another collection refused; the same collection as an Image4 payload, plain, in a `complzss` header's LZSS, in LZFSE and in an IMG4 with its manifest, each image loaded and listed, and a payload that is encrypted, decodes to other than it says or is no Mach-O image refused with why |
 | `unittests/fast/FastHybridTests.cpp` | `NeverDFastDecompileTests` | The fast route reads a call through ARM64EC's call checker as the call of the pointer, a jump through it into the image's x64 code as a tail call of that function, the x64 view's x64 function, and each x64 thunk as a tail call of its ARM64EC code |
 | `unittests/SessionHybridTests.cpp` | `NeverDSessionCAPITests` | The default route reads the same call so, refuses a function of a hybrid image's x64 code with that reason, and in the x64 view finds the thunks and writes each, in both C routes, as the jump into the ARM64EC code it leads to |
 | `unittests/InteropImportCAPITests.cpp` | `NeverDSearchCAPITests` | `neverd_interop_import_json` on a library Clang builds: an IDC script's functions, names, comments and declaration, an nm symbol list, a CSV table and a Ghidra XML export give the user's names; made-up and unmapped names are refused with why; a dry run changes nothing; a file of another build and one of no known format are refused; `neverd_interop_export_json` writes the functions, names, comments and declarations one session has so that each format the import reads gives them to a copy of the library, and its map reads as the copy's MAP |
@@ -24095,6 +24363,35 @@ handlers need: a renamed stack pointer addresses the handler's slots, and an
 unread name goes although a nested clause reads another of its number.
 `SEHTerminationFrame.AFrameRegisterLocatesTheEstablisherBelowItsOffset` reads
 the frame below a frame register's coded offset.
+`SEHTerminationFrame.AHandlerCodeAlsoReachesComputesTheStackPointer` requires an
+`__except` block that ordinary code jumps to as well to take RSP from the entry
+RSP and the frame's size, as the dispatcher runs neither predecessor's copies.
+`SEHExitRouting.*` (`unittests/lift/eh/SEHExitRoutingTests.cpp`) generates 4,000
+functions of nested tries that end, jump, loop, return and unwind in every way a
+compiler lets them, with exceptions, clauses that jump and clauses that hold
+tries of their own in half of them. Each runs on the same inputs as the machine
+runs it, where a jump runs no handler, and after `attachSEHFinallyBodies` as C
+runs it, where every way out does: calls, stores and results must agree in order.
+`SEHFaultCareTests.cpp` holds what a fault without a call can show.
+`SEHStateFlow.*` finds the landings of a jump out of a `__try` that Clang would
+still guard, `SEHFaultConstants.*` the constants one computation serves on both
+sides of a fault, over graphs of a few points, and `SEHFaultCare.*` reads the
+`optnone`, the `noinline` or neither that LLVM C prints for a small function.
+`SEHGuardedAccesses.*` checks which accesses of protected IR become volatile: a
+handler sees the bytes its own code reads, an indexed read the whole frame, and
+a callback every byte. `SEHGuardedCalls.OnlyAssemblyThatCallsNeedsALandingPad` gives
+a landing pad to the assembly of a call and none to that of an instruction, and
+`HighCPointerAddresses.AFailingDivisionRaisesTheErrorOfItsPlatform` prints the divide
+error for COFF and the trap elsewhere.
+`SEHRangeExit.AWayOutOfAHandlersLoopPrintsOnce` prints the jump out of a loop in an
+`__except` arm once.
+`X86SEHDisplay.ADivisionRaisesItsErrorInsideItsTry` requires the divide error of a
+guarded division in a 32-bit registration frame inside the `__try` of both views,
+`AFilterThatDividesKeepsItsTry` the `__try` of a filter that divides,
+`TheDivideErrorIsRaisedByAFunctionOfItsOwn` a helper Clang does not expand, and
+`ARewriteOfAFrameHoldsNoAssembly` the plain trap where the image is rewritten.
+`SEHLocalUnwind.AHandlerThatUnwindsGoesOnInItsParent` requires a call of the handler
+to return although the routine the handler calls never does.
 `SEHLocalUnwind.*` imports `_local_unwind` and
 certifies its saved-frame slot: a return out of the `__try` becomes a jump
 whose filled clause runs the handler's abnormal work, with the normal-path
@@ -24108,6 +24405,13 @@ masks it into the cookie slot its GS data places, which still certifies;
 `AMaskedFrameNoGSDataPlacesKeepsTheCall` and
 `AnUnmaskedFrameInTheCookieSlotKeepsTheCall` keep the runtime call when no GS
 data places the masked frame or the frame reaches the cookie slot unmasked.
+`AnIndexIntoAFrameObjectStaysInThatObject` lets a loop write an array of the
+frame beside the saved frame, and `AnIndexFromTheFrameItselfMayReachItsSlot`
+keeps the call where the index starts from the frame itself.
+`TheImagesOwnRoutineUnwindsAsTheImportedOneDoes`, with its ARM64 and ARM
+counterparts `TheImagesOwnRoutineIsKnownByItsCode`, certifies calls of a copy of
+the routine the image holds, and `OnlyTheRoutinesCodeMakesItTheImagesOwn` none
+where a byte of it differs or only its name says so.
 `AnAuthenticatedSetjmpTakesTheFrame` hands the frame to the runtime's
 `__intrinsic_setjmpex`, which still certifies, and
 `AFrameAFunctionOfTheImageReadsKeepsTheCall` keeps the runtime call when the
@@ -24383,6 +24687,29 @@ x86_64-pc-windows-msvc, whose panics are Microsoft C++ exceptions that
 image the translated ones call that the rest of a program does not define, as
 a crate's own drop glue, is translated after the link that misses it.
 Elsewhere it skips where clang, lld-link or Wine is missing.
+`NeverDSEHSourceRunTests` does the same for table SEH, with whole programs. It
+builds each fixture with clang and lld-link, exports the image whole in both
+views, builds the program again from that C alone at `-O0`, `-O1` and `-O2`, and
+requires the original's transcript under Wine. No function may be left out or
+lose its handlers on the way. Four fixtures hold their functions as assembler
+text, because clang builds no such code: `seh_local_unwinds` jumps out of
+`__finally` blocks through `_local_unwind`, once imported and once with the
+routine linked into the image (`seh_own_unwind.s`), `seh_split` lays guarded code
+out in a cold part, `seh_switch` dispatches through a table of RVAs whose index
+nothing bounds, and `seh_x87` hands x87 state over at the calls of guarded code.
+The others are C: `seh_faults` reads what nobody uses, writes back what is there
+and faults between two changes of what a handler reads, `seh_operations` guards
+divisions, repeated string operations and atomic updates and tests the code of
+the faults, `seh_callers` keeps values over callees whose handlers take a fault,
+`seh_flow` jumps out of tries and leaves handlers through loops and jump tables,
+and `seh_filters` has filters that alone read or write a local. An optimized
+original can itself lose a value to the dispatch of a fault, so these functions
+read what a handler needs from volatile objects, and some run with an original
+built at `-O0` as well. Wine's own `__C_specific_handler` runs both programs,
+so the last line a test names holds no value that depends on it.
+Wine reports every divide error as a division by zero, so no run here tells
+STATUS_INTEGER_OVERFLOW from it. The lane skips where clang, lld-link or Wine is
+missing.
 `DataSymbolBindings.PartialUnitsLinkABIIdentitiesAndCopiedObjects` requires
 `collectLinkedDataObjects` to list the type_info, name, vtable and VTT of a
 type with external linkage and a copied object, each with its symbol's extent,
@@ -24422,7 +24749,9 @@ record states that continuation and its count.
 `0x1400010F0` from the stripped VS2019 FH3 and FH4 `/GS /O2` probes. Both
 plain-C views pass the live cookie and slot offsets 128 and 112 respectively
 to all four invocations. `GuardedDispatchRequiresACompleteBoundedFrame`
-rejects incomplete, realigned and out-of-frame slots and missing storage.
+rejects incomplete, realigned and out-of-frame slots and missing storage. It
+also accepts a record that asks for the C++ handler in the unwind phase alone
+only for a frame without try blocks that is not `noexcept`.
 In [run 48960026900](https://github.com/NeverSight/NeverD/actions/runs/48960026900)
 both views at `-O0` and `-O2` matched the original result and cleanup count
 on all 128 indices per build. The first HighC link in run 48958918054 had
@@ -24725,6 +25054,26 @@ falls through: the text holds no `goto` and no label.
 orders: an `__except` arm that jumps past a copy of its own frame alias, and
 one that jumps past a copy between two names another definition aliased to one
 slot, print the same text alone, first and after any other definition.
+`WindowsEHModesCorpus.EveryScopeTableEntryIsATry` counts the entries of the
+scope tables of twelve `xcpt4`, `seh_probe` and `xframe_eh_exe` images (x64,
+ARM64 and ARM, `/O0` and `/O2`) and requires HighC to leave out no function and
+no region. `ALoopInsideAFinallyScopeStaysInItsTry` pins the loop of xcpt4's
+Test85 inside its outer `__try`, `AHandlerThatIsNeverRunNormallyDoesNotAsk` the
+inner clause of Test84 without `AbnormalTermination()`, and
+`EachExitOfNestedTriesRunsTheHandlersItMust` the ARM64 `/O2` form of Test85,
+where one exit runs both handlers, one the inner alone and the body's end
+neither. `LLVMCHandlersReturnWhereTheirOwnUnwindWent` requires a handler that
+unwinds into its parent on one path to return that address, or zero, and the
+parent's `__finally` to test it, and `LLVMCSeparatesScopesThatShareAQuietByte`
+the `__try`s of clang-cl's `/O2` `seh_probe` in LLVM C.
+`SetjmpNamesTheFrameALongjmpUnwindsTo` checks both views of an x64, an ARM64 and
+an ARM image for the function's own frame in each `setjmp` call, and
+`ASetjmpInACxxStateHasItsEntryInTheTable` the `jumps` entry of a C++ frame that
+calls one, with and without `/GS`. `ARegisteredForwarderIsAFunction` defines the
+one-instruction handler that the `/O2` `xframe_eh_exe` registers.
+These read text; the behaviour was compared by building every x64 image of the
+corpus from its export in both views at `-O0`, `-O1` and `-O2` and running it
+beside the original.
 `WindowsEHModesCorpus.LLVMCTakesAClangClRangeEndingInsideAnInstruction` prints
 the LLVM C of clang-cl's x64 `/O0` nested_collided, whose scope at
 0x1400010C0 ends one byte past its call's return address, inside the jump that

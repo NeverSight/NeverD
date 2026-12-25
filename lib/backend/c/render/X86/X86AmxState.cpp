@@ -39,7 +39,7 @@ std::optional<NativeCall> nativeCall(const llvm::CallInst &Call) {
   const auto *F = Call.getCalledFunction();
   if (!F)
     return {};
-  const auto Descriptor = x86AmxNativeDescriptor(F->getName().str());
+  const auto Descriptor = x86AmxNativeDescriptor(F->getName());
   if (!Descriptor)
     return {};
   const auto ID = llvm::Intrinsic::lookupIntrinsicID(F->getName());

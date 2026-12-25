@@ -49,9 +49,14 @@ llvm::Value *MedLLVMEmitter::emitX86RepState(const MedOp &Op, Intrinsic Id,
     // also derive from a process pointer, as a pointer difference does.
     if ((Copy || Id == Intrinsic::X86RepStosState) && I == (Copy ? 3u : 2u))
       return getRawRepeatCount(V, B);
-    if (Id == Intrinsic::X86RepStosState && I == 3 && V.isConst() &&
-        !isExactAddressProvenance(V.Provenance))
-      return getRawSegmentOffset(V, B);
+    if (Id == Intrinsic::X86RepStosState && I == 3) {
+      if (V.isConst() && !isExactAddressProvenance(V.Provenance))
+        return getRawSegmentOffset(V, B);
+      // The pattern is the stored value, not an input to the completed
+      // address. A function pointer here still needs its relocated identity.
+      if (auto *Code = tryResolveCodeIdentityOperand(V, B))
+        return Code;
+    }
     const bool AddressOperand =
         (Copy || Id == Intrinsic::X86RepStosState) && I <= (Copy ? 2u : 1u);
     // Zero-count operations do not access memory. A segment override or

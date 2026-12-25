@@ -876,7 +876,9 @@ TEST(AVRTarget, AnInterruptHandlerKeepsEveryRegister) {
 }
 
 // A caller that leaves an argument on the stack, from its stack pointer
-// up, for a callee that finds it past the return address.
+// up, for a callee that finds it past the return address. The word keeps
+// its place past the nine register pairs the callee leaves unread, and the
+// caller takes none of those pairs as a parameter of its own.
 //   in r30, SPL; in r31, SPH; sbiw r30, 2; (SP = Z with interrupts off)
 //   ldi r24, 10; ldi r25, 0; std Z+2, r25; std Z+1, r24; rcall pick
 //   (SP = Z + 2 with interrupts off); ret
@@ -890,8 +892,10 @@ TEST(AVRTarget, ACallersStackArgumentReachesItsCallee) {
                0xb60f, 0x94f8, 0xbffe, 0xbe0f, 0xbfed, 0x9508, 0x93cf, 0x93df,
                0xb7cd, 0xb7de, 0x818d, 0x819e, 0x91df, 0x91cf, 0x9508}),
       0x85, {0, 0x2c});
-  EXPECT_NE(Text.find("sub_2C(10)"), std::string::npos) << Text;
-  EXPECT_NE(Text.find("return arg0;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("int16_t sub_0(void)"), std::string::npos) << Text;
+  EXPECT_NE(Text.find(", 10);"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("int16_t arg9)"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return arg9;"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("0x800000"), std::string::npos) << Text;
 }

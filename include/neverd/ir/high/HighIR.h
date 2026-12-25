@@ -119,7 +119,7 @@ struct HighExpr {
   ConstantAddressProvenance ConstProvenance =
       ConstantAddressProvenance::Unknown;
   /// A distinct machine read, not a repeatable value of the same pointer.
-  /// Corresponds to MedOp::SourceObservedLoad; no atomic order is implied.
+  /// Corresponds to MedOp::SourceObserved; no atomic order is implied.
   bool SourceObservedLoad = false;
   /// For Call
   bool IsIndirectCall = false;
@@ -133,6 +133,11 @@ struct HighExpr {
   /// another function, or to a part of this one another unwind record
   /// describes. No call-site table of this function covers what it runs.
   bool IsTailCall = false;
+  /// The call unwinds the frame of its first operand to the address its second
+  /// one names: its callee is the Windows runtime's local unwind, or the
+  /// image's own copy of it, whatever either is named
+  /// (isLowSEHLocalUnwindCallee).
+  bool IsLocalUnwind = false;
   /// The last operand is the storage the call hands its callee for a result
   /// returned in memory in the indirect result location register (AArch64
   /// X8: MedCallInfo::IndirectResultArgument).
@@ -403,6 +408,9 @@ struct HighStmt {
   /// For Store
   ExprPtr StoreAddr;
   ExprPtr StoreVal;
+  /// C must keep the write even where it puts back what is there
+  /// (MedOp::SourceObserved).
+  bool ObservedStore = false;
 
   /// For Call
   ExprPtr CallExpr;
@@ -700,6 +708,9 @@ struct HighFunc {
   /// Bytes reserved below and above the synthetic entry stack pointer.
   int64_t FrameSize = 0;
   int64_t FrameHeadroom = 0;
+  /// A nonzero bias means all memory accesses fit in the physical frame.
+  /// Stack displacements still refer to the original register value.
+  int64_t PrivateFrameBias = 0;
   std::string Name;
   std::string DebugName;
   /// Source-only receiver declarations at exact native call instructions.

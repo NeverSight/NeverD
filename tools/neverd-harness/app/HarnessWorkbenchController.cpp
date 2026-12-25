@@ -7,10 +7,12 @@
 
 #include "HarnessWorkbenchController.h"
 
+#include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
 #include "runtime/ExecutionTrace.h"
+#include "runtime/SessionUsage.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -73,9 +75,12 @@ WorkbenchConversation::open(const QString &dataDirectory,
   chat.Snapshot = ProjectStore::open(chat.Directory, error);
   QJsonObject conversation;
   if (!chat.Snapshot ||
-      !ProjectStore::readConversation(*chat.Snapshot, conversation, error) ||
+      !SessionIndex::load(*chat.Snapshot, chat.Index, error) ||
+      !ProjectStore::readConversation(*chat.Snapshot, conversation, error,
+                                      chat.Index.Active) ||
       !recoverWorkbenchInputs(conversation, error))
     return std::nullopt;
+  chat.Title = conversationTitle(conversation);
   chat.Messages = conversation.value("messages").toArray();
   for (qsizetype i = 0; i < chat.Messages.size(); ++i) {
     auto message = chat.Messages.at(i).toObject();
@@ -107,6 +112,51 @@ QString WorkbenchConversation::evidenceIssue(const QString &id) const {
   return HarnessController::historicalEvidence();
 }
 
+bool HarnessController::reloadWorkbenchModel(QString &error) {
+  QJsonObject config;
+  const auto model = readConfiguredModel(config, error);
+  if (!model)
+    return false;
+  if (model->Model.isEmpty()) {
+    error = tr("Configure a model in the standalone NeverD Harness first.");
+    return false;
+  }
+  if (!model->validate(error))
+    return false;
+  // Refresh only the model after editing it in the standalone dialog. The
+  // attachment, project lock and authorized tools belong to this session.
+  Profile = *model;
+  WorkbenchEffort.reset();
+  reloadCredential();
+  return true;
+}
+
+bool HarnessController::submitWorkbenchInput(const QString &text,
+                                             const QString &selection,
+                                             const QString &title,
+                                             const QString &mode) {
+  const auto *project = findProject(ActiveId);
+  if (!WorkbenchClient || !project || project->Objects.isEmpty() ||
+      text.trimmed().isEmpty())
+    return false;
+  // Workbench drafts live in the editor. Capture this selection with this
+  // turn, not via a second autosave that could leak it into a later draft.
+  QJsonArray context;
+  if (!selection.isEmpty()) {
+    const QJsonObject item{
+        {"kind", "selection"}, {"title", title}, {"text", selection}};
+    QString error;
+    if (!EvidenceStore::validateReference(item, error)) {
+      emit operationError(error);
+      return false;
+    }
+    context.append(item);
+  }
+  return submitCapturedInput(
+      ConversationInput::capture(text, project->Objects.front().Id, context),
+      mode);
+}
+
 bool HarnessController::initializeWorkbench(
     const WorkbenchConversation &conversation, const QString &attachment,
     QString &error) {
@@ -123,7 +173,24 @@ bool HarnessController::initializeWorkbench(
   }
   if (!Profile.validate(error))
     return false;
+  WorkbenchAttachment = attachment;
+  Sharing = false;
+  WorkbenchEffort.reset();
+  if (!openWorkbenchChats(conversation, error))
+    return false;
+  reloadCredential();
+  return true;
+}
 
+bool HarnessController::openWorkbenchChats(
+    const WorkbenchConversation &conversation, QString &error) {
+  // Binding for the first local write must not consult, overwrite or
+  // start a background request with the user's standalone profile.
+  if (WorkbenchClient && !ActiveId.isEmpty())
+    return true;
+  WorkbenchClient = true;
+  if (WorkbenchAttachment.isEmpty())
+    GenerateMemory = false;
   const auto &directory = conversation.Directory;
   if (!QDir().mkpath(directory)) {
     error = tr("Cannot create the workbench conversation directory.");
@@ -150,14 +217,26 @@ bool HarnessController::initializeWorkbench(
                                            conversation.Input, error)) {
     return false;
   }
-  WorkbenchAttachment = attachment;
-  Sharing = false;
-  if (!selectProject(bound->Id)) {
+  if (!readWorkbenchPrompts(*bound, WorkbenchPrompts, error))
+    return false;
+  // A read-only preview doesn't hold the editor lock. Don't redirect a
+  // pending action if another client switched conversations in the meantime.
+  if (SessionIndexes.value(bound->Id).Active != conversation.Index.Active ||
+      !selectProject(bound->Id)) {
+    error = tr("Cannot open the workbench conversation.");
+    return false;
+  }
+  return activateWorkbenchChat(error);
+}
+
+bool HarnessController::activateWorkbenchChat(QString &error) {
+  const auto *bound = findProject(ActiveId);
+  if (!WorkbenchClient || !bound || bound->Objects.isEmpty()) {
     error = tr("Cannot open the workbench conversation.");
     return false;
   }
   selectObject(bound->Objects.front().Id);
-
+  WorkbenchEffort.reset();
   auto current = activeConversation();
   if (!recoverWorkbenchInputs(current, error))
     return false;
@@ -165,7 +244,87 @@ bool HarnessController::initializeWorkbench(
     error = tr("Cannot save the workbench conversation.");
     return false;
   }
-  reloadCredential();
   return true;
+}
+
+bool HarnessController::deleteWorkbenchChats(const QStringList &ids,
+                                             bool clear) {
+  const auto *project = findProject(ActiveId);
+  auto index = SessionIndexes.value(ActiveId);
+  // Clear only the visible rows the user confirmed. A preview may have
+  // gone stale before acquiring the editor lock. Never delete a new row.
+  const QSet<QString> selected(ids.cbegin(), ids.cend());
+  if (!WorkbenchClient || !project || ids.isEmpty() ||
+      selected.size() != ids.size() || (!clear && ids.size() != 1) ||
+      (clear && ids.size() != index.Ids.size() - index.Archived.size())) {
+    emit operationError(tr("This conversation is no longer available."));
+    return false;
+  }
+  for (const auto &id : ids) {
+    if (!index.visible(id)) {
+      emit operationError(tr("This conversation is no longer available."));
+      return false;
+    }
+    if (sessionBusy({ActiveId, id})) {
+      emit operationError(
+          tr("Stop the analysis in this conversation or its side chat first."));
+      return false;
+    }
+    index.Pinned.remove(id);
+  }
+  index.Ids.removeIf([&](const auto &id) { return selected.contains(id); });
+  return commitSessionIndex(*project, std::move(index), ids);
+}
+
+QJsonObject
+HarnessController::workbenchUsage(const WorkbenchConversation *preview,
+                                  const QString &id, QString &error) const {
+  // Read only the saved numeric counters. Opening a historical chat must
+  // not start a runtime or expose checkpoint text from contextUsage().
+  if (ActiveId.isEmpty() && preview && id == preview->Index.Active) {
+    if (!preview->Snapshot)
+      return {};
+    return SessionUsage::saved(
+        ProjectStore::sessionDirectory(*preview->Snapshot, id));
+  }
+  if (WorkbenchClient && !ActiveId.isEmpty() && id == activeSession().Id)
+    if (const auto *project = findProject(ActiveId))
+      return SessionUsage::saved(ProjectStore::sessionDirectory(*project, id));
+  error = tr("This conversation is no longer available.");
+  return {};
+}
+
+QJsonObject
+HarnessController::workbenchChats(const WorkbenchConversation *preview,
+                                  bool archived, QString &error) const {
+  // Keep history read-only until an explicit write. The client gets names
+  // and opaque session keys in this one binding, never project paths,
+  // context, object lists, side chats or other transcripts. An archive
+  // request is explicit and never mixed into a clear-history confirmation.
+  const bool snapshot = ActiveId.isEmpty();
+  const auto index = snapshot ? preview->Index : SessionIndexes.value(ActiveId);
+  QJsonArray pinned, items;
+  int number = 0;
+  for (const auto &id : index.Ids) {
+    ++number;
+    if (index.Archived.contains(id) != archived)
+      continue;
+    QJsonObject conversation;
+    if (!snapshot)
+      conversation = Conversations.value({ActiveId, id});
+    else if (preview->Snapshot &&
+             !ProjectStore::readConversation(*preview->Snapshot, conversation,
+                                             error, id))
+      return {};
+    const bool pin = index.Pinned.contains(id);
+    (pin ? pinned : items)
+        .prepend(QJsonObject{{"id", id},
+                             {"title", conversationTitle(conversation)},
+                             {"number", number},
+                             {"pinned", pin}});
+  }
+  for (const auto &row : std::as_const(items))
+    pinned.append(row);
+  return {{"active", index.Active}, {"items", pinned}};
 }
 } // namespace neverd::harness

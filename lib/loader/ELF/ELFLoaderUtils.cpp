@@ -26,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 
 #define DEBUG_TYPE "neverd-elf-loader"
 
@@ -241,6 +242,49 @@ bool recordImportSlotBinding(uint32_t RelocType, va_t Slot,
     return false;
   return Img.recordImportStorageSlot(Slot, Symbol, Addend,
                                      ImportStorageEvidence::LoaderBind);
+}
+
+bool isELFEagerFunctionSlot(Arch Target, uint32_t RelocType) {
+#define NEVERD_ELF_EAGER_FUNCTION_SLOT(TargetArch, Kind)                       \
+  if (Target == Arch::TargetArch && RelocType == Kind)                         \
+    return true;
+#include "ELFDynamicRelocations.def"
+  return false;
+}
+
+size_t recordBoundFunctionImports(BinaryImage &Img) {
+  // What each bound slot is bound to: one name, or names that disagree.
+  std::map<va_t, llvm::StringRef> Bound;
+  std::set<va_t> Disagreeing;
+  for (const RelocationEntry &R : Img.Relocations) {
+    if (!R.ELF || !isELFSlotBinding(Img.Arch, R.Type))
+      continue;
+    const auto [Slot, Fresh] = Bound.try_emplace(R.Address, R.SymbolName);
+    if (!Fresh && Slot->second != R.SymbolName)
+      Disagreeing.insert(R.Address);
+  }
+  std::set<va_t> Owned;
+  for (const Import &Imp : Img.Imports)
+    if (Imp.IATAddr)
+      Owned.insert(Imp.IATAddr);
+  std::vector<Import> Added;
+  for (const RelocationEntry &R : Img.Relocations) {
+    if (!R.ELF || !R.ELF->Symbol || R.SymbolName.empty() ||
+        R.ELF->Symbol->isDefined() || !R.ELF->Symbol->isFunction() ||
+        (R.HasExplicitAddend && R.Addend != 0) ||
+        !isELFEagerFunctionSlot(Img.Arch, R.Type) ||
+        Disagreeing.count(R.Address) ||
+        Img.ConflictingImportStorageSlots.count(R.Address) ||
+        !Owned.insert(R.Address).second)
+      continue;
+    Import Imp;
+    Imp.Module = kExternModule.str();
+    Imp.Name = R.SymbolName;
+    Imp.IATAddr = R.Address;
+    Added.push_back(std::move(Imp));
+  }
+  Img.Imports.insert(Img.Imports.end(), Added.begin(), Added.end());
+  return Added.size();
 }
 
 bool recordIRelativeResolver(uint32_t RelocType, va_t Slot,

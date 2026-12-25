@@ -195,11 +195,12 @@ int main(int c, char **v) {
 }
 
 // A position-dependent program that takes qsort's address makes its PLT
-// entry the routine's canonical address: the program defines that entry by
-// the routine's name, and the entry calls the import, which the unit then
+// entry the routine's canonical address.  LLVM C defines that entry by the
+// routine's name, and the entry calls the import, which the unit then
 // names otherwise and declares from its types.  The entry's comparator
 // converts to the parameter as that declaration spells it; qsort's own
 // declaration's `const void *` made an incompatible function pointer.
+// HighC leaves the entry out of a whole program's unit and calls qsort.
 TEST_F(X86_64_DebugRecords, ARenamedImportTakesArgumentsAsItsDeclarationSays) {
 #if !defined(__linux__) || !defined(__x86_64__)
   GTEST_SKIP() << "needs a dynamically linked x86-64 Linux program";
@@ -242,10 +243,13 @@ int main(int c, char **v) {
     ASSERT_TRUE(Ifs.good()) << CFile;
     const std::string Source((std::istreambuf_iterator<char>(Ifs)),
                              std::istreambuf_iterator<char>());
-    // The entry's own definition calls the import by another name.
-    if (!LLVM && Source.find("extern void qsort_") == std::string::npos)
-      GTEST_SKIP() << "the linker made qsort's PLT entry no canonical "
-                      "address the program defines";
+    // A whole program's HighC unit leaves the entry out, as the linker's
+    // stub for the import it is: its call names qsort, which <stdlib.h>
+    // declares, and nothing defines the entry under another name.
+    if (!LLVM) {
+      EXPECT_EQ(Source.find("extern void qsort_"), std::string::npos) << Source;
+      EXPECT_NE(Source.find("qsort("), std::string::npos) << Source;
+    }
     const auto Checked =
         exec(NEVERD_TEST_CLANG,
              {"-std=c11", "-fsyntax-only", "-Werror=int-conversion",

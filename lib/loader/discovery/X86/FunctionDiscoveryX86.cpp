@@ -20,12 +20,18 @@
 
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/LinkerThunk.h"
+#include "neverd/loader/PointerRelocation.h"
+#include "neverd/loader/RelocationProvenance.h"
+#include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/support/ISAEncoding.h"
+#include "neverd/support/ProloguePatterns.h"
 
+#include <algorithm>
 #include <capstone/capstone.h>
 #include <capstone/x86.h>
 #include <cstring>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -125,6 +131,24 @@ bool isLiteralTextByte(uint8_t Byte) {
          Byte == '\r';
 }
 
+// Return a whole UTF-16 literal, including its terminator. As for narrow
+// text, a scan of executable bytes accepts only the ASCII subset.
+size_t wideLiteralSize(const uint8_t *Bytes, size_t Limit) {
+  size_t I = 0;
+  while (I + 1 < Limit && isLiteralTextByte(Bytes[I]) && !Bytes[I + 1])
+    I += 2;
+  return I && I + 1 < Limit && !Bytes[I] && !Bytes[I + 1] ? I + 2 : 0;
+}
+
+bool stableLiteralBytes(const BinaryImage &Img, va_t Begin, size_t Size,
+                        const RelocationProvenanceIndex *Relocations) {
+  const va_t Reach = Img.getPointerSize() - 1;
+  return !Img.hasBytePatchIn(Begin, Size) &&
+         !hasRelocationProvenanceIn(Img, Begin - std::min(Begin, Reach),
+                                    Begin + Size, Relocations) &&
+         !overlapsRuntimeCallablePointerSlot(Img, Begin, Size, Relocations);
+}
+
 bool isLegacyPrefix(uint8_t Byte) {
   switch (Byte) {
 #define NEVERD_X86_LEGACY_PREFIX(Value) case Value:
@@ -192,6 +216,13 @@ bool X86StringLiteralRuns::at(const Segment &Seg, size_t Offset) {
           Data[RegionEnd] == x86::kInt3))
     ++RegionEnd;
 
+  return trapsWithin(Seg, Offset, RegionEnd);
+}
+
+bool X86StringLiteralRuns::trapsWithin(const Segment &Seg, size_t Offset,
+                                       size_t RegionEnd) {
+  const uint8_t *Data = Seg.Data.data();
+  const size_t Size = Seg.Data.size();
   if (!Dec) {
     auto Opened = std::make_unique<Decoder>();
     if (cs_open(CS_ARCH_X86, Img.Arch == Arch::X64 ? CS_MODE_64 : CS_MODE_32,
@@ -258,7 +289,7 @@ bool X86StringLiteralRuns::at(const Segment &Seg, size_t Offset) {
           Detail.x86.op_count != 1 || Detail.x86.operands[0].type != X86_OP_IMM)
         return false;
       const uint64_t Target = static_cast<uint64_t>(Detail.x86.operands[0].imm);
-      if (Target < Seg.VA + Offset || Target - Seg.VA >= RegionEnd)
+      if (Target <= Seg.VA + At || Target - Seg.VA >= RegionEnd)
         return false;
       Pending.push_back(static_cast<size_t>(Target - Seg.VA));
     }
@@ -268,6 +299,152 @@ bool X86StringLiteralRuns::at(const Segment &Seg, size_t Offset) {
     Pending.push_back(Next);
   }
   return true;
+}
+
+// x64 leaf functions need not have unwind records. A candidate pool can
+// stop before one only if the whole suffix consists of straight-line
+// returning bodies separated by padding. It remains code, not pool data.
+bool X86StringLiteralRuns::endsInLeaves(const uint8_t *Bytes, size_t Size,
+                                        va_t Address) {
+  size_t Count = 0;
+  while (Size) {
+    if (!isPrologueAt(Bytes, Size, Img.Arch))
+      return false;
+    for (;;) {
+      if (!Size || *Bytes == x86::kInt3 ||
+          ++Count >
+              limits::loader::kFunctionDiscoveryX86MaxLiteralInstructions ||
+          !cs_disasm_iter(Dec->Handle, &Bytes, &Size, &Address, Dec->Insn))
+        return false;
+      if (Dec->Insn->id == X86_INS_RET)
+        break;
+      const cs_detail &Detail = *Dec->Insn->detail;
+      for (uint8_t Index = 0; Index < Detail.groups_count; ++Index)
+        switch (Detail.groups[Index]) {
+        case CS_GRP_JUMP:
+        case CS_GRP_CALL:
+        case CS_GRP_RET:
+        case CS_GRP_INT:
+        case CS_GRP_IRET:
+          return false;
+        default:
+          break;
+        }
+    }
+    if (Size && *Bytes != x86::kInt3)
+      return false;
+    while (Size && *Bytes == x86::kInt3) {
+      ++Bytes;
+      ++Address;
+      --Size;
+    }
+  }
+  return true;
+}
+
+// A linked x64 image need not relocate a RIP-relative address. In a gap
+// between unwind ranges, accept a pool only as a whole: int3 padding before
+// every literal, complete little-endian text including the terminator, no
+// mutable bytes, and no way to enter a literal and leave it as code.
+void X86StringLiteralRuns::collectPaddedWidePools(
+    std::vector<DataInCodePool> &Pools) {
+  if (Img.Format != BinaryFormat::COFF || Img.IsRelocatable ||
+      Img.Arch != Arch::X64 || Img.KnownCodeRanges.size() < 2)
+    return;
+  std::optional<RelocationProvenanceIndex> Relocations;
+  std::vector<va_t> Exports;
+  const auto Gap = [&](va_t Begin, va_t End) {
+    // Even one aligned character needs padding, a code unit and a terminator.
+    if (End <= Begin || End - Begin < 1 + 2 * sizeof(uint16_t) ||
+        End - Begin > limits::loader::kFunctionDiscoveryX86MaxLiteralRegion)
+      return;
+    const auto *Bytes = Img.readVA(Begin, End - Begin);
+    if (!Bytes || Bytes[0] != x86::kInt3)
+      return;
+
+    const size_t Size = End - Begin;
+    std::vector<va_t> Starts;
+    size_t I = 0;
+    while (I < Size) {
+      if (Bytes[I] != x86::kInt3)
+        return;
+      while (I < Size && Bytes[I] == x86::kInt3)
+        ++I;
+      if (I == Size)
+        break;
+      const size_t Start = I;
+      if ((Begin + Start) % 2)
+        return;
+      const size_t LiteralSize = wideLiteralSize(Bytes + I, Size - I);
+      if (!LiteralSize)
+        break;
+      I += LiteralSize;
+      Starts.push_back(Begin + Start);
+    }
+    if (Starts.empty())
+      return;
+    const Segment *Seg = Img.getSegmentFor(Begin);
+    const Section *Sec = Img.getSectionFor(Begin);
+    if (!Seg || !Seg->isReadable() || !Seg->isExecutable() ||
+        Seg->isWritable() || !Img.isCodeRange(Begin, Size) ||
+        End - Seg->VA > Seg->FileSz || (Sec && Sec->isWritable()))
+      return;
+    if (!Relocations) {
+      Relocations.emplace(Img);
+      for (const auto &Export : Img.Exports)
+        Exports.push_back(Export.Addr);
+      std::sort(Exports.begin(), Exports.end());
+    }
+    const va_t PoolEnd = Begin + I;
+    const auto Export = std::lower_bound(Exports.begin(), Exports.end(), Begin);
+    if (Export != Exports.end() && *Export < PoolEnd)
+      return;
+    if (!stableLiteralBytes(Img, Begin, Size, &*Relocations))
+      return;
+    // Bound each walk by the next literal. A large pool must not cause
+    // quadratic rescans of its suffix.
+    for (size_t J = 0; J < Starts.size(); ++J) {
+      const va_t Limit = J + 1 < Starts.size() ? Starts[J + 1] : PoolEnd;
+      if (!trapsWithin(*Seg, Starts[J] - Seg->VA, Limit - Seg->VA))
+        return;
+    }
+    if (I != Size && !endsInLeaves(Bytes + I, Size - I, PoolEnd))
+      return;
+    Pools.push_back({Begin, PoolEnd, std::move(Starts)});
+  };
+
+  // The loader sorts ranges by start. Nested or overlapping entries own
+  // their union; their interior is not padding.
+  va_t PreviousEnd = 0;
+  for (const auto &[Begin, End] : Img.KnownCodeRanges) {
+    if (PreviousEnd && PreviousEnd < Begin)
+      Gap(PreviousEnd, Begin);
+    PreviousEnd = std::max(PreviousEnd, End);
+  }
+}
+
+std::optional<SymbolStringLiteral>
+paddedWideLiteralAt(const BinaryImage &Img, va_t Addr,
+                    const RelocationProvenanceIndex *Relocations) {
+  if (Img.Format != BinaryFormat::COFF || Img.IsRelocatable ||
+      Img.Arch != Arch::X64 || Addr % 2 || !Img.DataInCode.count(Addr))
+    return std::nullopt;
+  const Segment *Seg = Img.getSegmentFor(Addr);
+  if (!Seg || !Seg->isExecutable() || !Seg->isReadable() || Seg->isWritable() ||
+      Addr == Seg->VA)
+    return std::nullopt;
+  const size_t Offset = Addr - Seg->VA;
+  const size_t Limit = std::min<size_t>(Seg->FileSz, Seg->Data.size());
+  if (Offset >= Limit || Seg->Data[Offset - 1] != x86::kInt3)
+    return std::nullopt;
+  const size_t Size = wideLiteralSize(
+      Seg->Data.data() + Offset,
+      std::min(Limit - Offset,
+               limits::loader::kFunctionDiscoveryX86MaxLiteralRegion));
+  if (!Size || !Img.isCodeRange(Addr, Size) ||
+      !stableLiteralBytes(Img, Addr, Size, Relocations))
+    return std::nullopt;
+  return SymbolStringLiteral{Size - 2, 2, Size};
 }
 
 } // namespace neverd

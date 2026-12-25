@@ -15,6 +15,7 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
@@ -75,7 +76,7 @@ bool chargeFrameMetadata(const LowFunc &F, size_t &Remaining) {
 
 bool completeLowSEHFrameCFG(const LowFunc &F,
                             const std::map<int, size_t> &Positions,
-                            size_t &Remaining, bool AllowResolvedDispatches) {
+                            size_t &Remaining, LowSEHDispatches Dispatches) {
   std::map<va_t, va_t> Ranges;
   for (const auto &B : F.Blocks) {
     if (!consume(Remaining, B.Preds.size() + B.Succs.size() + B.Ops.size() +
@@ -120,25 +121,38 @@ bool completeLowSEHFrameCFG(const LowFunc &F,
         return false;
       const auto &Last = B.Ops.back();
       if (Last.Opcode == NdOp::INDIR_BR) {
-        if (!AllowResolvedDispatches || Last.NumInputs != 1 ||
+        const bool Source = Dispatches == LowSEHDispatches::Source;
+        const bool Proved = !F.UnsafeIndirectBranchAddresses.count(Last.Addr);
+        if (Dispatches == LowSEHDispatches::None || Last.NumInputs != 1 ||
             Last.Output.Size ||
             !hasLowInstructionControlFlag(
                 Insn.ControlFlags, LowInstructionControlFlag::Indirect) ||
-            F.UnsafeIndirectBranchAddresses.count(Last.Addr) ||
-            !consume(Remaining, F.JumpTables.size() + 1))
+            !(Proved || Source) ||
+            !consume(Remaining,
+                     F.JumpTables.size() + F.ValueDispatches.size() + 1))
           return false;
         const JumpTable *Table = nullptr;
-        for (const auto &Candidate : F.JumpTables)
-          if (Candidate.InsnAddr == Last.Addr) {
-            if (Table || Candidate.MutatedUnsafe || Candidate.Targets.empty())
-              return false;
-            Table = &Candidate;
-          }
-        if (!Table || !consume(Remaining, Table->Targets.size()))
+        if (Proved)
+          for (const auto &Candidate : F.JumpTables)
+            if (Candidate.InsnAddr == Last.Addr) {
+              if (Table || Candidate.MutatedUnsafe || Candidate.Targets.empty())
+                return false;
+              Table = &Candidate;
+            }
+        if (Source)
+          for (const auto &Candidate : F.ValueDispatches)
+            if (Candidate.InsnAddr == Last.Addr) {
+              if (Table || Candidate.Targets.empty())
+                return false;
+              Table = &Candidate;
+            }
+        if (Table ? !consume(Remaining, Table->Targets.size())
+                  : !Source || !B.Succs.empty())
           return false;
         // The resolver owns the dispatch. The frame projection must visit
         // every published target, including duplicate case destinations.
-        Expected.insert(Table->Targets.begin(), Table->Targets.end());
+        if (Table)
+          Expected.insert(Table->Targets.begin(), Table->Targets.end());
       } else {
         const bool Conditional = Last.Opcode == NdOp::COND_BR;
         if ((!Conditional && Last.Opcode != NdOp::BRANCH) ||
@@ -247,11 +261,14 @@ bool transfer(const LowBlock &Block, State &S, const TargetRegInfo &TRI,
     // Ordinary FP completion preserves integer storage, but a local filter
     // may change that storage before continuing a faulting instruction. The
     // x64 proof has no callback-effect receipt yet. Reading MXCSR cannot trap;
-    // other FP effects need a callback-free invocation here.
+    // other FP effects need a callback-free invocation here. Nor can the x87
+    // state trap that a function hands over around each call.
     const bool PreservesFrame =
-        isX86FramePreservingIntrinsic(Op, TRI.TheArch) && Calls &&
-        (!Calls->HasExceptionCallbacks ||
-         Op.Inputs[0].Offset == static_cast<unsigned>(Intrinsic::X86ReadMXCSR));
+        lowIntrinsicMovesX87State(Op) ||
+        (isX86FramePreservingIntrinsic(Op, TRI.TheArch) && Calls &&
+         (!Calls->HasExceptionCallbacks ||
+          Op.Inputs[0].Offset ==
+              static_cast<unsigned>(Intrinsic::X86ReadMXCSR)));
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
         (Op.Opcode == NdOp::INTRINSIC && !PreservesFrame)) {
       const auto CurrentSP = S.get(SP);
@@ -768,7 +785,8 @@ proveLowSEHFrames(const LowFunc &F, const TargetRegInfo &TRI, size_t &Remaining,
                   const LowSEHRuntimeMemory *RuntimeMemory) {
   if (TRI.TheArch != Arch::X64 || TRI.PointerSize != 8 ||
       TRI.Win64ParamRegs.empty() || F.Blocks.empty() ||
-      !F.hasCompleteLiftCoverage() || !F.FunctionTemporaries.empty())
+      !F.hasCompleteLiftCoverage() ||
+      !lowFunctionTemporariesAreX87ContextHandles(F, Remaining).value_or(false))
     return {};
   const size_t N = F.Blocks.size();
   CallContext Calls;

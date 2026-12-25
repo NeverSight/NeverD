@@ -44,8 +44,33 @@ class HarnessController final : public QObject {
 public:
   explicit HarnessController(QString directory, QObject *parent = nullptr);
   bool initialize(QString &error);
+  // Managing the workbench's own sessions doesn't require a model or
+  // authorization to access the live analysis.
+  bool openWorkbenchChats(const WorkbenchConversation &conversation,
+                          QString &error);
+  QJsonObject workbenchChats(const WorkbenchConversation *preview,
+                             bool archived, QString &error) const;
+  QJsonObject workbenchUsage(const WorkbenchConversation *preview,
+                             const QString &id, QString &error) const;
+  QJsonObject workbenchPromptSettings(const WorkbenchConversation *preview,
+                                      const QString &id, QString &error) const;
+  bool updateWorkbenchPromptSettings(const QJsonObject &before,
+                                     const QJsonObject &layers, QString &error);
+  bool activateWorkbenchChat(QString &error);
+  bool copyWorkbenchChat(qsizetype row, bool rewind);
+  bool deleteWorkbenchChats(const QStringList &ids, bool clear);
   bool initializeWorkbench(const WorkbenchConversation &conversation,
                            const QString &attachment, QString &error);
+  void addWorkbenchModels(QJsonObject &result,
+                          const WorkbenchConversation *preview,
+                          bool readSettings = false) const;
+  bool updateWorkbenchModel(const WorkbenchConversation *preview,
+                            const QString &id, const QJsonObject &overrides,
+                            QString &error);
+  bool reloadWorkbenchModel(QString &error);
+  bool setWorkbenchEffort(const QString &level, QString &error);
+  bool submitWorkbenchInput(const QString &text, const QString &selection,
+                            const QString &title, const QString &mode);
   bool flush(QString &error);
   ShutdownStatus prepareShutdown();
   bool prepareClose();
@@ -66,6 +91,10 @@ public:
   QVariantList sharedMemory() const { return SharedMemory; }
   QString dataDirectory() const { return DataDirectory; }
   QString guiPath() const { return GuiPath; }
+  QString additionalInstructions() const { return GlobalPrompt.Text; }
+  QVariantMap promptSettings();
+  QVariantMap promptSettingsFor(const QVariantMap &target);
+  bool updatePromptSettings(const QVariantMap &changes);
   bool sharing() const { return Sharing; }
   bool useMemory() const { return UseMemory; }
   bool generateMemory() const { return GenerateMemory; }
@@ -75,6 +104,7 @@ public:
   bool lightTheme() const { return LightTheme; }
   QString toolAccess() const;
   bool updateToolAccess(const QString &mode);
+  bool updateAdditionalInstructions(const QString &text);
   bool autoAddAnalysisObjects() const { return AutoAddAnalysisObjects; }
   QVariantList analysisObjectApprovals() const;
   bool busy() const { return PendingImports != 0; }
@@ -82,6 +112,9 @@ public:
   QString previewPath() const { return PreviewPath; }
   QString previewText() const { return PreviewText; }
   QVariantMap modelSettings() const;
+  QVariantMap sessionModel() const;
+  QVariantMap sideSessionModel() const;
+  bool updateSessionModel(const QVariantMap &changes);
   QString mcpPath() const { return McpPath; }
   bool modelConfigured() const { return !Profile.Model.isEmpty(); }
   bool credentialBusy() const { return CredentialJobs != 0; }
@@ -93,6 +126,8 @@ public:
   QVariantMap expertBatch() const;
   QVariantMap previewBatch(const QString &manifest);
   bool startBatch(bool side, const QVariantMap &settings);
+  bool startSupervisedBatch(const QVariantMap &settings,
+                            SeriesChannel &channel);
   QJsonObject rollbackBatch(const QString &manifest, const QString &expected,
                             QString &error) const;
   QVariantMap expertActivity() const;
@@ -217,6 +252,8 @@ public:
   void setEagerHeadlessTools(bool enabled) { EagerTools = enabled; }
   void setHeadlessReviewAllGaps(bool enabled) { ReviewAllGaps = enabled; }
   void discardQueuedInput(const QString &id);
+  bool steerDraft(const QString &objectId, const QString &runId, bool side);
+  bool steerQueuedInput(const QString &id, const QString &runId, bool side);
   bool updateQueuedInput(const QString &id, const QString &action,
                          const QString &text, bool side);
   bool resumeInputQueue();
@@ -261,6 +298,7 @@ signals:
   void objectChanged();
   void filesChanged();
   void settingsChanged();
+  void sessionModelChanged();
   void analysisObjectApprovalsChanged();
   void memoryChanged();
   void credentialChanged();
@@ -312,13 +350,16 @@ private:
   ResearchRuntime *chatRuntime(bool side) const;
   ResearchRuntime *ensureRuntime(const SessionKey &session);
   enum class Assignment { Arm, Direct, Batch };
-  bool prepareExpert(bool side, const QVariantMap &settings, Assignment mode);
+  bool prepareExpert(bool side, const QVariantMap &settings, Assignment mode,
+                     SeriesChannel *channel = nullptr);
   QJsonArray completedHistory(bool side) const;
   void discardInactiveCompactions(bool all);
   QJsonObject activeConversation() const {
     return Conversations.value(activeSession());
   }
   bool loadSession(const Project &project, const QString &id, QString &error);
+  bool commitNewSession(const Project &project, const QJsonObject &seed,
+                        const QJsonObject &context, QString *detachedId);
   bool createSessionWithHistory(const QString &projectId,
                                 const QJsonObject &seed,
                                 const QJsonObject &context,
@@ -331,6 +372,8 @@ private:
   bool activateSession(const Project &project, SessionIndex index);
   enum class SessionAction { Archive, Restore, Delete };
   bool changeSession(const SessionKey &session, SessionAction action);
+  bool commitSessionIndex(const Project &project, SessionIndex index,
+                          const QStringList &removed);
   bool sessionBusy(const SessionKey &session, bool includePaused = false) const;
   void showSession(const Project &project);
   void releaseSession(const SessionKey &session);
@@ -366,6 +409,8 @@ private:
                                  const AnalysisObject &object,
                                  const char *decision);
   void objectAdded(const Project &project);
+  std::optional<ModelProfile> readConfiguredModel(QJsonObject &config,
+                                                  QString &error) const;
   bool loadConfiguration(QJsonObject &config, QString &error);
   Project *findProject(const QString &id);
   const Project *findProject(const QString &id) const;
@@ -417,6 +462,7 @@ private:
                     const QString &objectId, bool goalRound,
                     const QJsonObject &input = {});
   bool commitConversation(const SessionKey &session, const QJsonObject &value);
+  bool submitCapturedInput(const ConversationInput &input, const QString &mode);
   bool dispatchQueuedInput(const SessionKey &session);
   bool setQueuePaused(const SessionKey &session, bool paused);
   bool appendContext(const QJsonObject &reference, bool side);
@@ -427,6 +473,13 @@ private:
   void pauseSessionGoal(const SessionKey &session);
   QString DataDirectory;
   QString WorkbenchAttachment;
+  std::optional<QString> WorkbenchEffort;
+  bool WorkbenchClient = false;
+  QJsonObject WorkbenchPrompts;
+  bool readWorkbenchPrompts(const Project &project, QJsonObject &entry,
+                            QString &error) const;
+  bool writeWorkbenchPrompts(const Project &project, QJsonObject entry,
+                             QString &error);
   // A listed folder that did not open: its name as far as it is known,
   // and the reason.
   struct UnavailableProject {
@@ -439,6 +492,15 @@ private:
   QString ActiveId;
   QString SelectedObjectId;
   QString GuiPath;
+  PromptInstructions GlobalPrompt;
+  QJsonObject ProjectPrompts;
+  bool loadPromptSettings(const QJsonObject &config);
+  QJsonObject projectPrompts(const Project &project) const;
+  QVariantMap promptSnapshot(const SessionKey &session) const;
+  PromptInstructions
+  resolvedPrompt(const Project &project,
+                 const std::optional<QString> &session = std::nullopt) const;
+  void forgetSessionPrompt(const Project &project, const QString &id);
   bool Sharing = false;
   bool UseMemory = true, GenerateMemory = true;
   MemoryLearner Learner;
@@ -462,7 +524,21 @@ private:
   QString PreviewTitle;
   QString PreviewPath;
   QString PreviewText;
+  // Only Profile owns the connection. Session settings are local choices,
+  // never imported from an analysis project or saved into its transcript.
   ModelProfile Profile;
+  QHash<SessionKey, QJsonObject> SessionModels;
+  QString modelChoicePath(const QString &directory, const SessionKey &session,
+                          bool workbench) const;
+  bool loadSessionModel(const Project &project, const QString &id,
+                        QString &error);
+  void forgetSessionModel(const Project &project, const QString &id);
+  ModelProfile effectiveModel(const SessionKey &session) const;
+  ModelProfile chatModel(bool side) const;
+  QVariantMap sessionModelView(const SessionKey &session, bool side) const;
+  bool saveSessionModel(const QString &directory, const SessionKey &session,
+                        bool workbench, const ModelProfile &base,
+                        const QJsonObject &overrides, QString &error);
   int CredentialJobs = 0;
   QString CachedCredentialId, CachedKey, CredentialError;
   QString McpPath, ConnectionStatus;
@@ -473,6 +549,10 @@ private:
   int ToolRequestId = 0;
   bool EncryptingBackups = false;
   QPointer<ModelMetadataLookup> ContextLookup, ListLookup;
+  // The most recent explicit list for the current connection. Only the
+  // selected model's public limits can enter a conversation preference.
+  QString ListedFor;
+  QJsonArray ListedModels;
   int ContextRequestId = 0;
   QDeadlineTimer StartupContextExpiry;
   int StartupContextTokens = 0;

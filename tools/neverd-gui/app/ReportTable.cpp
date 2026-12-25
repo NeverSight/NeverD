@@ -1,4 +1,4 @@
-//===- ComparisonTable.cpp - Tables shared by comparison views ------------===//
+//===- ReportTable.cpp - Read-only report rows --------------------------===//
 //
 // NeverD Decompiler
 //
@@ -7,12 +7,12 @@
 /// Read-only result tables with a common row height and selection behavior.
 //===----------------------------------------------------------------------===//
 
-#include "ComparisonTable.h"
+#include "ReportTable.h"
 
-#include "ComparisonModel.h"
 #include "DevicePixels.h"
 #include "Theme.h"
 
+#include <QAbstractItemModel>
 #include <QAbstractItemView>
 #include <QEvent>
 #include <QFontMetrics>
@@ -32,7 +32,7 @@ namespace neverd::gui {
 
 // Qt flags the cell under the pointer, even in SelectRows mode. Tint the
 // entire line, leaving text, selection and keyboard focus to the style.
-class ComparisonTable::RowDelegate final : public QStyledItemDelegate {
+class ReportTable::RowDelegate final : public QStyledItemDelegate {
 public:
   using QStyledItemDelegate::QStyledItemDelegate;
   int HoverY = -1;
@@ -48,9 +48,8 @@ public:
   }
 };
 
-ComparisonTable::ComparisonTable(QWidget *Parent, ComparisonModel *Model,
-                                 const char *Name,
-                                 std::initializer_list<int> Text)
+ReportTable::ReportTable(QWidget *Parent, QAbstractItemModel *Model,
+                         const char *Name, std::initializer_list<int> Text)
     : QTableView(Parent), Rows(new RowDelegate(this)), Columns(Text) {
   setObjectName(Name);
   viewport()->setAttribute(Qt::WA_Hover);
@@ -68,10 +67,9 @@ ComparisonTable::ComparisonTable(QWidget *Parent, ComparisonModel *Model,
   verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 8);
 }
 
-ComparisonTable *ComparisonTable::byHeadings(QWidget *Parent,
-                                             ComparisonModel *Model,
-                                             const char *Name) {
-  auto *View = new ComparisonTable(Parent, Model, Name);
+ReportTable *ReportTable::byHeadings(QWidget *Parent, QAbstractItemModel *Model,
+                                     const char *Name) {
+  auto *View = new ReportTable(Parent, Model, Name);
   auto *Header = View->horizontalHeader();
   Header->setStretchLastSection(true);
   for (int I = 0; I < Model->columnCount(); ++I)
@@ -83,21 +81,30 @@ ComparisonTable *ComparisonTable::byHeadings(QWidget *Parent,
   return View;
 }
 
-void ComparisonTable::setInitialWidth(int Column, int Width) {
+void ReportTable::setInitialWidth(int Column, int Width) {
   setColumnWidth(Column,
                  std::max(Width, horizontalHeader()->sectionSizeHint(Column)));
 }
 
-void ComparisonTable::fitText() {
+void ReportTable::fitLeadingColumns(int Count) {
+  const int Gap = fontMetrics().horizontalAdvance(QLatin1Char('M'));
+  for (int I = 0; I < Count; ++I) {
+    resizeColumnToContents(I);
+    setColumnWidth(I, columnWidth(I) + Gap);
+  }
+  fitText();
+}
+
+void ReportTable::fitText() {
   Columns.fit(*horizontalHeader(), viewport()->width());
 }
 
-void ComparisonTable::resizeEvent(QResizeEvent *Event) {
+void ReportTable::resizeEvent(QResizeEvent *Event) {
   QTableView::resizeEvent(Event);
   fitText();
 }
 
-void ComparisonTable::paintEvent(QPaintEvent *Event) {
+void ReportTable::paintEvent(QPaintEvent *Event) {
   QTableView::paintEvent(Event);
   // The high-contrast palettes can have a transparent selection. Draw
   // their edge once around the row, not around each cell. Other themes
@@ -116,7 +123,7 @@ void ComparisonTable::paintEvent(QPaintEvent *Event) {
   }
 }
 
-bool ComparisonTable::viewportEvent(QEvent *Event) {
+bool ReportTable::viewportEvent(QEvent *Event) {
   if (Event->type() == QEvent::HoverLeave)
     Rows->HoverY = -1;
   else if (Event->type() == QEvent::HoverMove ||

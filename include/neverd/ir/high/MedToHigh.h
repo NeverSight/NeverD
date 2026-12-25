@@ -40,6 +40,7 @@ struct DarwinVariadicStackValue;
 struct BinaryImage;
 struct CompareTreeSwitch;
 namespace detail {
+class FunctionLookups;
 class HighEntryStackOffsets;
 class HighSemanticSimplifier;
 } // namespace detail
@@ -143,7 +144,9 @@ bool busiestExitFollowsTheSwitch(std::vector<HighStmt> &Body);
 bool breakToTheLoopFollow(std::vector<HighStmt> &Body);
 /// `X: S...` where jumps from inside S return to X becomes
 /// `while (1) { S...; break; }` with those jumps as `continue`. A jump to X
-/// from elsewhere still lands on the first statement of the loop body.
+/// from elsewhere still lands on the first statement of the loop body. Where
+/// S is a try that starts at X and runs a termination handler when it is left,
+/// the jumps from its protected code stay in it, and so does their loop.
 bool loopifyBackwardGotos(std::vector<HighStmt> &Body);
 /// A label on the first statement of a `while (1)` or do-while body that is
 /// entered only from outside the loop moves onto the loop statement.
@@ -429,11 +432,33 @@ public:
 
 private:
   HighFunc convertOnce(const MedFunc &Med, Arch TheArch);
-  /// Lay out an SEH frame in address order for this conversion.
-  bool SEHAddressOrder = false;
+  /// How a conversion lays out a frame of Windows SEH scopes.
+  enum class SEHLayout : uint8_t {
+    /// Reverse postorder, which reads best.
+    ReversePostorder,
+    /// Address order, which keeps a guarded range together.
+    AddressOrder,
+    /// Address order, with each `__try` installed over the plain blocks
+    /// before branches fold into arms that share only part of a range.
+    RegionsFirst,
+  };
+  SEHLayout Layout = SEHLayout::ReversePostorder;
+  /// How many tries of the last conversion a jump enters past their start, and
+  /// so through a variable that says where it goes on.
+  unsigned LateTryEntries = 0;
   void buildExpressions(const MedFunc &Med);
   void structureControlFlow(HighFunc &Func, const MedFunc &Med);
   void structureExceptionRegions(HighFunc &Func, const MedFunc &Med);
+  /// Whether \p Size bytes at \p Address are always there for the access:
+  /// they lie in the running function's own frame, or in one segment of the
+  /// image that allows it.
+  bool staysMapped(const HighExpr &Address, uint64_t Size, bool Write);
+  /// Whether \p Op of the function being converted may raise an exception.
+  bool mayRaise(const MedOp &Op);
+  /// Whether \p Med runs code in \p Range that may raise an exception.
+  bool guardsAnything(const MedFunc &Med, const ExceptionAddressRange &Range);
+  /// A 32-bit variable that neither \p Func nor \p Med uses.
+  MedVar takeUnusedFlag(const HighFunc &Func, const MedFunc &Med) const;
   /// Put the copies a handler block's PHIs take on the dispatcher's entry in
   /// the `__except` arm that reaches it (see PhiNode::ExceptionalEntry).
   void attachSEHHandlerEntryCopies(HighFunc &Func, const MedFunc &Med);
@@ -525,7 +550,8 @@ private:
     size_t CallIdx = 0;
   };
   CallTargetUseSite CallTargetUse;
-  bool memoryReadReachesCallTarget(const MedVar &Value) const;
+  bool memoryReadReachesCallTarget(const MedVar &Value,
+                                   bool ImportedSlot = false);
 
   int regToArgIdx(uint64_t RegOff) const;
   /// Map a MedIR parameter or its entry register to the ABI slot index in
@@ -701,6 +727,10 @@ private:
   /// conversion. A second conversion of the same MedFunc starts fresh.
   std::shared_ptr<detail::HighEntryStackOffsets> EntryStackOffsets;
   const MedFunc *EntryOffsetDefsFor = nullptr;
+  /// CurMed's lookups for the walks that follow a register back from a
+  /// block, kept for one immutable conversion (detail::FunctionLookups).
+  mutable std::shared_ptr<detail::FunctionLookups> RegisterWalks;
+  detail::FunctionLookups *registerWalks() const;
   const BinaryImage *Image = nullptr;
   std::function<TypeRef(const MedOp &, const MedVar &)> SourcePointerResolver;
   std::function<void(const MedOp &, const ExprPtr &)> ExpressionObserver;

@@ -18,6 +18,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GoInlinedRoutine.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/libc/LibCNames.h"
@@ -828,7 +829,8 @@ va_t stackArgumentReader(const BinaryImage &Img,
   if (DirectTarget && !importCalleeName(Img, Op.Inputs[0].Offset).empty() &&
       !importOwnRoutine(Img, ArgumentSources, Op.Inputs[0].Offset))
     return Op.Inputs[0].Offset;
-  return pointerVariableArgumentsFrom(ArgumentSources, F.Blocks, Block, I, Op)
+  return pointerVariableArgumentsFrom(ArgumentSources, F.Blocks, Block, I, Op,
+                                      &Img.BoundObjectCells)
       .value_or(InvalidVA);
 }
 
@@ -1006,6 +1008,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
     };
     for (size_t I = 0; I < Block.Ops.size() && !Unknown; ++I) {
       const LowOp &Op = Block.Ops[I];
+      // A guard tests the address, not the bytes at it. The following
+      // load, not the guard, determines the range of incoming arguments.
+      if (isDefaultAddressAlignmentGuard(Op))
+        continue;
       auto In = [&](unsigned K) {
         return K < Op.NumInputs ? stackValueOf(S, Op.Inputs[K]) : StackValue{};
       };
@@ -1311,9 +1317,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
                : Img.findImportAt(Op.Inputs[0].Offset) != nullptr) &&
           !importOwnRoutine(Img, ArgumentSources, Op.Inputs[0].Offset);
       const std::optional<va_t> ArgumentsFrom =
-          ImportTarget ? std::nullopt
-                       : pointerVariableArgumentsFrom(ArgumentSources, F.Blocks,
-                                                      Block, I, Op);
+          ImportTarget
+              ? std::nullopt
+              : pointerVariableArgumentsFrom(ArgumentSources, F.Blocks, Block,
+                                             I, Op, &Img.BoundObjectCells);
       if (DirectTarget && EntryStack &&
           (ImportTarget ||
            (Op.Opcode != NdOp::INDIR_CALL && Op.Opcode != NdOp::INDIR_BR)))
@@ -2650,7 +2657,8 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
           Step.ImportCallee = Op.Inputs[0].Offset;
         else if (const std::optional<va_t> Source =
                      pointerVariableArgumentsFrom(ArgumentSources, F.Blocks,
-                                                  Block, I, Op))
+                                                  Block, I, Op,
+                                                  &Img.BoundObjectCells))
           Step.ArgumentsFrom = *Source;
         break;
       case NdOp::INDIR_BR:

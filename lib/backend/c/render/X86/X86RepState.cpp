@@ -10,6 +10,9 @@
 
 #include "X86RepState.h"
 
+#include "neverd/support/IntegerLiterals.h"
+
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
@@ -269,13 +272,27 @@ renderX86RepExpression(Arch A, const HighExpr &E, const std::string &ResultType,
   S.OutputSize = E.Type ? E.Type->Size : 0;
   S.Arguments = E.Operands.size();
   std::vector<std::string> Arguments;
+  const unsigned Count = E.IntrinsicId == Intrinsic::X86RepMovsState ||
+                                 E.IntrinsicId == Intrinsic::X86RepCmpsState
+                             ? 2
+                             : 1;
   for (unsigned I = 0; I < S.Arguments && I < S.InputSizes.size(); ++I) {
     const auto &V = E.Operands[I];
     S.InputSizes[I] = V && V->Type ? V->Type->Size : 0;
     S.ScalarInputs[I] =
         V && V->Type &&
         (V->Type->Kind == NdTypeKind::Int || V->Type->Kind == NdTypeKind::Ptr);
-    if (V)
+    // A repeat count can coincide with a mapped object (e.g. a per-CPU
+    // symbol in a low segment). Only explicit address evidence can turn
+    // that scalar into a relocatable reference.
+    if (I == Count && V && V->Kind == ExprKind::Const &&
+        !isAddressProvenance(V->ConstProvenance))
+      Arguments.push_back(V->ConstVal <= INT32_MAX &&
+                                  naturalLiteralRadix(V->ConstVal) ==
+                                      LiteralRadix::Decimal
+                              ? std::to_string(V->ConstVal)
+                              : "0x" + llvm::utohexstr(V->ConstVal));
+    else if (V)
       Arguments.push_back(Expr(*V));
   }
   if (S.Arguments == S.InputSizes.size() && E.Operands.back() &&

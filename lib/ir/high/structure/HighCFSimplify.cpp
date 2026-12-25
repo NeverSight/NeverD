@@ -30,6 +30,7 @@
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -684,10 +685,10 @@ static TryContext bodyTryContext(const TryContext &Outer, const HighStmt &S) {
 }
 
 /// Whether evaluating \p E may raise an exception.  Only integer and boolean
-/// arithmetic on registers and constants cannot: a load may fault, a
-/// division may trap, a call may do anything, and floating point stays out
-/// of the claim.
-static bool exprMayFault(const HighExpr *E) {
+/// arithmetic on registers and constants cannot, and a load \p Quiet names:
+/// any other load may fault, a division may trap, a call may do anything, and
+/// floating point stays out of the claim.
+static bool exprMayFault(const HighExpr *E, HighQuietAccess Quiet = nullptr) {
   if (!E)
     return false;
   if (E->MemoryOrdering != NdMemoryOrdering::None ||
@@ -742,16 +743,21 @@ static bool exprMayFault(const HighExpr *E) {
       return true;
     }
     break;
+  case ExprKind::Load:
+    if (!Quiet || E->Operands.size() != 1 || !E->Operands.front() || !E->Type ||
+        !Quiet(*E->Operands.front(), E->Type->Size, /*Write=*/false))
+      return true;
+    break;
   default:
     return true;
   }
   for (const auto &Operand : E->Operands)
-    if (exprMayFault(Operand.get()))
+    if (exprMayFault(Operand.get(), Quiet))
       return true;
   return false;
 }
 
-bool highStmtMayFault(const HighStmt &S) {
+bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet) {
   switch (S.Kind) {
   case StmtKind::Nop:
   case StmtKind::Block:
@@ -765,17 +771,24 @@ bool highStmtMayFault(const HighStmt &S) {
   case StmtKind::Assign:
     return !S.Dst ||
            (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi) ||
-           exprMayFault(S.Val.get());
+           exprMayFault(S.Val.get(), Quiet);
+  case StmtKind::Store:
+    return S.MemoryOrdering != NdMemoryOrdering::None ||
+           S.MemoryAddressSpace != NdMemoryAddressSpace::Default || !Quiet ||
+           !S.StoreAddr || !S.StoreVal || !S.StoreVal->Type ||
+           !Quiet(*S.StoreAddr, S.StoreVal->Type->Size, /*Write=*/true) ||
+           exprMayFault(S.StoreAddr.get(), Quiet) ||
+           exprMayFault(S.StoreVal.get(), Quiet);
   case StmtKind::Return:
-    return exprMayFault(S.RetVal.get());
+    return exprMayFault(S.RetVal.get(), Quiet);
   case StmtKind::If:
   case StmtKind::IfElse:
   case StmtKind::While:
   case StmtKind::DoWhile:
   case StmtKind::For:
-    return exprMayFault(S.Cond.get());
+    return exprMayFault(S.Cond.get(), Quiet);
   case StmtKind::Switch:
-    return exprMayFault(S.SwitchExpr.get());
+    return exprMayFault(S.SwitchExpr.get(), Quiet);
   default:
     return true;
   }
@@ -955,6 +968,19 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
   return Changed;
 }
 
+/// The addresses a jump or an exception handler entry reaches.
+static std::set<va_t> collectEntryTargets(const std::vector<HighStmt> &Body) {
+  std::set<va_t> Targets;
+  walkStmts(Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
+        S.GotoTarget != InvalidVA)
+      Targets.insert(S.GotoTarget);
+    for (const HighEHClause &Clause : S.EHClauses)
+      Targets.insert(Clause.HandlerVA);
+  });
+  return Targets;
+}
+
 /// `__try { ...; goto L; } __except (...) { ...; return; }` leaves the
 /// protected body through its last jump just as falling off its end would
 /// reach a `goto L` after the statement.  The jump moves there, where the
@@ -963,11 +989,7 @@ bool duplicateSmallJumpTails(std::vector<HighStmt> &Body,
 /// through, or that has no statements of its own, keeps the jump in place,
 /// and so does a target inside the try statement.
 bool hoistTryExitJumps(std::vector<HighStmt> &Body) {
-  std::set<va_t> Targets;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto)
-      Targets.insert(S.GotoTarget);
-  });
+  const std::set<va_t> Targets = collectEntryTargets(Body);
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -2167,6 +2189,16 @@ static bool jumpsOutOfATerminationHandler(const std::vector<HighStmt> &Stmts,
   return false;
 }
 
+/// Whether leaving \p Try's protected code, which starts at \p X, runs a
+/// termination handler: a jump from it to X stays inside.
+static bool guardsItsStart(const HighStmt &Try, va_t X) {
+  return Try.Addr == X &&
+         llvm::any_of(Try.EHClauses, [](const HighEHClause &Clause) {
+           return Clause.Kind == HighEHClauseKind::SEHFinally ||
+                  Clause.Kind == HighEHClauseKind::CxxCleanup;
+         });
+}
+
 bool loopifyBackwardGotos(std::vector<HighStmt> &Body) {
   std::map<va_t, unsigned> Uses;
   std::set<va_t> Pinned;
@@ -2195,7 +2227,8 @@ bool loopifyBackwardGotos(std::vector<HighStmt> &Body) {
         N = M < 0 ? -1 : N + M;
       }
     };
-    Add(S.Body);
+    if (!guardsItsStart(S, X))
+      Add(S.Body);
     Add(S.ElseBody);
     for (const auto &C : S.Cases)
       Add(C.Body);
@@ -2212,7 +2245,8 @@ bool loopifyBackwardGotos(std::vector<HighStmt> &Body) {
             S.GotoTarget = 0;
             continue;
           }
-          ToContinue(S.Body, X);
+          if (!guardsItsStart(S, X))
+            ToContinue(S.Body, X);
           ToContinue(S.ElseBody, X);
           for (auto &C : S.Cases)
             ToContinue(C.Body, X);
@@ -2222,10 +2256,16 @@ bool loopifyBackwardGotos(std::vector<HighStmt> &Body) {
         }
       };
   bool Changed = false;
-  std::function<void(std::vector<HighStmt> &)> Visit =
-      [&](std::vector<HighStmt> &L) {
+  // \p Start is where a try's protected code starts, whose first statement
+  // may have gone.
+  std::function<void(std::vector<HighStmt> &, va_t)> Visit =
+      [&](std::vector<HighStmt> &L, va_t Start) {
         for (size_t K = 0; K < L.size(); ++K) {
-          const va_t X = L[K].Addr;
+          const bool AtStart = K == 0 && Uses.count(Start) &&
+                               llvm::any_of(L, [&](const HighStmt &S) {
+                                 return Count(S, Start, false) != 0;
+                               });
+          const va_t X = AtStart ? Start : L[K].Addr;
           if (X == 0 || X == InvalidVA || Pinned.count(X) ||
               (K > 0 && L[K - 1].Addr == X) || !Uses.count(X))
             continue;
@@ -2251,7 +2291,8 @@ bool loopifyBackwardGotos(std::vector<HighStmt> &Body) {
               std::make_move_iterator(L.begin() + M + 1));
           // A jump out of a try body or an __except handler back to X leaves
           // it the way `continue` does, running any termination handler on
-          // the way. A jump out of a termination handler itself stays.
+          // the way, unless the try itself starts at X. A jump out of a
+          // termination handler itself stays.
           if (hasLooseBreakOrContinue(Region) ||
               jumpsOutOfATerminationHandler(Region, X)) {
             std::move(Region.begin(), Region.end(), L.begin() + K);
@@ -2275,16 +2316,16 @@ bool loopifyBackwardGotos(std::vector<HighStmt> &Body) {
           Changed = true;
         }
         for (HighStmt &S : L) {
-          Visit(S.Body);
-          Visit(S.ElseBody);
+          Visit(S.Body, S.EHClauses.empty() ? 0 : S.Addr);
+          Visit(S.ElseBody, 0);
           for (auto &C : S.Cases)
-            Visit(C.Body);
-          Visit(S.DefaultBody);
+            Visit(C.Body, 0);
+          Visit(S.DefaultBody, 0);
           for (auto &ClauseBody : S.EHClauseBodies)
-            Visit(ClauseBody);
+            Visit(ClauseBody, 0);
         }
       };
-  Visit(Body);
+  Visit(Body, 0);
   return Changed;
 }
 
@@ -2614,12 +2655,7 @@ static HighStmt *findOnlyLoopBreak(std::vector<HighStmt> &Stmts,
 }
 
 bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body) {
-  std::set<va_t> Targets;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      Targets.insert(S.GotoTarget);
-  });
+  const std::set<va_t> Targets = collectEntryTargets(Body);
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -2682,19 +2718,6 @@ bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body) {
       };
   Visit(Body);
   return Changed;
-}
-
-/// The addresses a jump or an exception handler entry reaches.
-static std::set<va_t> collectEntryTargets(const std::vector<HighStmt> &Body) {
-  std::set<va_t> Targets;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      Targets.insert(S.GotoTarget);
-    for (const HighEHClause &Clause : S.EHClauses)
-      Targets.insert(Clause.HandlerVA);
-  });
-  return Targets;
 }
 
 /// The statement that ends \p Body, looking into a trailing block; a label
@@ -3684,12 +3707,7 @@ bool breakToTheLoopFollow(std::vector<HighStmt> &Body) {
 }
 
 bool unwrapLoopsThatNeverRepeat(std::vector<HighStmt> &Body) {
-  std::set<va_t> Targets;
-  walkStmts(Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
-        S.GotoTarget != InvalidVA)
-      Targets.insert(S.GotoTarget);
-  });
+  const std::set<va_t> Targets = collectEntryTargets(Body);
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
@@ -5659,8 +5677,13 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
                             });
             const va_t After = ExceptOnly ? Next : InvalidVA;
             DropFallthrough(S.Body, After, 0);
-            for (auto &ClauseBody : S.EHClauseBodies)
-              DropFallthrough(ClauseBody, After, 0);
+            for (auto &ClauseBody : S.EHClauseBodies) {
+              // An __except clause without a body is a jump to its handler,
+              // so an arm that is one jump keeps it.
+              const bool OneJump = ClauseBody.size() == 1 &&
+                                   ClauseBody.front().Kind == StmtKind::Goto;
+              DropFallthrough(ClauseBody, OneJump ? InvalidVA : After, 0);
+            }
             break;
           }
           default:
@@ -5717,7 +5740,7 @@ void MedToHighConverter::simplifyControlFlow(HighFunc &Func,
   detectAndConvertLoops(Func, AddrToBlock, Med, IsMega);
   auto TSwitch = Now();
   if (!IsMega)
-    recoverSwitchStatements(Func);
+    recoverSwitchStatements(Func, dispatcherEntries());
   if (!IsMega)
     pullCompareTreeCases(Func, Med);
 

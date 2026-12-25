@@ -12,9 +12,9 @@ from source_synthesis_test import elf, ENTRY
 from source_variable_types_test import ok, source
 
 
-def page(client, pattern, **options):
+def page(client, pattern, kind="immediate", **options):
     for _ in range(10000):
-        result = ok(client, "search", {"kind": "immediate", "pattern": pattern, **options})
+        result = ok(client, "search", {"kind": kind, "pattern": pattern, **options})
         if not result["building"]:
             return result
     raise AssertionError("bounded immediate index failed to finish")
@@ -75,6 +75,17 @@ def run(worker, executable=None):
             assert result["value"] == "0x2A", result
             result = cli(executable, "search", str(path), "--immediate", "42")
             assert [int(row["addr"],16) for row in result["items"]] == [ENTRY], result
+        # A sequence of instructions, through the worker and the CLI alike.
+        sequence = page(client, "mov reg32, 42; mov reg32, reg32; add reg32, imm", "instructions")
+        hit, = sequence["items"]
+        assert (int(hit["address"], 16), int(hit["end"], 16)) == (ENTRY, ENTRY + 10), sequence
+        assert hit["context"] == "mov eax, 0x2a; mov ecx, eax; add eax, 7", sequence
+        assert page(client, "mov reg32, 43", "instructions")["items"] == []
+        refused = client.call("search", {"kind": "instructions", "pattern": "mov; ..."})
+        assert refused["status"] == "error", refused
+        if executable:
+            result = cli(executable, "search", str(path), "--insns", "mov reg32, 42; ...; ret")
+            assert [int(row["addr"], 16) for row in result["items"]] == [ENTRY], result
         # ENTER has two immediates: one instruction, one pagination cursor.
         other = root / "immediates.elf"
         other.write_bytes(elf(bytes.fromhex("b8ffffffff c8070007 b807000000 b807000000 c3")))

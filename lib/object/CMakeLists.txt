@@ -3,6 +3,7 @@ add_neverd_component_library(NeverDObjectInspector
   ObjectEditor.cpp
   PlayStationMedia.cpp
   PlayStationPackages.cpp
+  ../loader/Apple/Img4Inspector.cpp
   ../loader/COFF/COFFInspector.cpp
   ../loader/COFF/PEResources.cpp
   ../loader/ELF/ELFInspector.cpp

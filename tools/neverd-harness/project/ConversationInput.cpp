@@ -102,6 +102,25 @@ void ConversationInput::enqueue(QJsonObject &conversation) const {
   pending.append(entry);
   conversation["pendingInputs"] = pending;
 }
+void ConversationInput::appendSteer(QJsonObject &conversation) const {
+  auto messages = conversation["messages"].toArray();
+  // The replacement stream reuses this reply ID. Its first delta must not
+  // be concatenated to an abandoned draft.
+  for (auto i = messages.size(); i > 0; --i) {
+    auto reply = messages.at(i - 1).toObject();
+    if (reply["inputKind"] == "steer")
+      continue;
+    if (reply["role"] == "assistant" && reply["status"] == "running") {
+      reply["text"] = "";
+      messages[i - 1] = reply;
+    }
+    break;
+  }
+  auto entry = message("pending");
+  entry["inputKind"] = "steer";
+  messages.append(entry);
+  conversation["messages"] = messages;
+}
 QJsonObject ConversationInput::message(const QString &status) const {
   auto result = toJson();
   result["role"] = "user";

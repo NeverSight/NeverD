@@ -13,10 +13,10 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
-#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "EmptyState.h"
 #include "Icons.h"
+#include "ReportTable.h"
 #include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
@@ -117,8 +117,7 @@ ComparisonImpactDialog::ComparisonImpactDialog(ComparisonSession &S,
   TopLayout->addWidget(FunctionKind);
   Functions = new ComparisonModel(Session,
                                   ComparisonModel::Kind::ImpactFunctions, this);
-  FunctionTable =
-      ComparisonTable::byHeadings(Top, Functions, "impactFunctions");
+  FunctionTable = ReportTable::byHeadings(Top, Functions, "impactFunctions");
   FunctionTable->setColumnWidth(1, 200);
   TopLayout->addWidget(FunctionTable, 1);
   Inspect = new QPushButton(tr("Inspect original function"), Top);
@@ -145,7 +144,7 @@ ComparisonImpactDialog::ComparisonImpactDialog(ComparisonSession &S,
       new ComparisonModel(Session, ComparisonModel::Kind::ImpactSites, this);
   SiteTabs = new QTabWidget(Bottom);
   SiteTabs->setObjectName("impactSiteTabs");
-  SiteTable = ComparisonTable::byHeadings(SiteTabs, Sites, "impactSites");
+  SiteTable = ReportTable::byHeadings(SiteTabs, Sites, "impactSites");
   SiteTable->setColumnWidth(0, 160);
   SiteTable->setColumnWidth(2, 160);
   SiteTable->setColumnWidth(3, 180);

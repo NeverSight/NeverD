@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>插隊簡短回覆</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>使用者明確要求深度推理</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>手動選擇</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>正在調整草稿</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>已補充到目前工作</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>繼續處理任務…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>已收到補充，繼續目前的工作</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>模型正在處理補充…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>上一版草稿：%1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -1615,6 +1639,30 @@
 <context>
     <name>EvidenceView</name>
     <message>
+        <source>Open references in NeverD</source>
+        <translation>在工作台開啟參照視窗</translation>
+    </message>
+    <message>
+        <source>Incoming references</source>
+        <translation>參照到此處</translation>
+    </message>
+    <message>
+        <source>Outgoing references</source>
+        <translation>從此處參照</translation>
+    </message>
+    <message>
+        <source>Show raw data</source>
+        <translation>顯示原始資料</translation>
+    </message>
+    <message>
+        <source>No references found.</source>
+        <translation>找不到交叉參照。</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>上一頁</translation>
+    </message>
+    <message>
         <source>Analysis object for evidence</source>
         <translation>證據的分析物件</translation>
     </message>
@@ -2020,6 +2068,10 @@ Analysis revision %3 · %4</source>
         <translation>繼續傳送</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>插隊</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>從佇列中移除</translation>
     </message>
@@ -2050,6 +2102,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Back to visited conversation</source>
+        <translation>退回上一個瀏覽過的對話</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>前往下一個瀏覽過的對話</translation>
+    </message>
     <message>
         <source>Search files or paste path:line:column</source>
         <translation>搜尋檔案或貼上「路徑:行號:欄號」</translation>
@@ -2362,6 +2422,10 @@ Analysis revision %3 · %4</source>
         <source>No matches. Expand folders in Project files.</source>
         <translation>無相符結果。請在「專案檔案」中展開資料夾。</translation>
     </message>
+    <message>
+        <source>Edit system prompt…</source>
+        <translation>編輯系統提示詞…</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2529,7 +2593,38 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Global model settings…</source>
+        <translation>全域模型設定…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>此對話的模型</translation>
+    </message>
+    <message>
+        <source>Uses your global provider. Changes apply to the next request in this chat.</source>
+        <translation>沿用全域服務供應商，僅適用於此對話，從下次請求起生效。</translation>
+    </message>
+    <message>
+        <source>Follow global</source>
+        <translation>沿用全域設定</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>插隊時簡短回覆</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>開啟</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>每次插隊可能多計一次模型請求的費用。「自動」只會為 Morph DeepSeek 1214 開啟。</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>自動選擇</translation>
@@ -3348,6 +3443,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Invalid model settings for this chat.</source>
+        <translation>此對話的模型設定無效。</translation>
+    </message>
+    <message>
+        <source>Could not reset the model settings for this chat.</source>
+        <translation>無法重設此對話的模型設定。</translation>
+    </message>
+    <message>
+        <source>The project or conversation changed. Reopen settings and try again.</source>
+        <translation>目前的專案或對話已變更。請重新開啟設定再試一次。</translation>
+    </message>
+    <message>
+        <source>Invalid system prompt. Enter text to replace the prompt or restore defaults.</source>
+        <translation>系統提示詞無效。請輸入新的提示詞或還原預設值。</translation>
+    </message>
     <message>
         <source>Continue from the end of the unfinished reply without repeating it.</source>
         <translation>請從上則未完成回覆的結尾繼續，不要重複已有內容。</translation>
@@ -4252,6 +4363,10 @@ Notes, scripts and reports appear here.</source>
         <translation>無法啟動專家。請檢查模型、工具權限及代理程式上限。</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>在受監督的本機檢查或更新期間，最多依指定次數重新啟動批次序列的工作行程。</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>完成一輪修復後，在下次修復前暫停批次序列。</translation>
     </message>
@@ -4289,6 +4404,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Captured workbench context</source>
         <translation>擷取的工作台上下文</translation>
+    </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>佇列已變更，請檢查待傳送訊息後再試一次。</translation>
     </message>
 </context>
 <context>
@@ -5714,7 +5833,106 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>PromptSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>附加指令</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>例如：先給出結論，再列出對應的檔名和位址。</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>這些內容會傳送給模型。請勿填寫密碼或 API 金鑰。</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>還原預設值</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>全域</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>專案</translation>
+    </message>
+    <message>
+        <source>Conversation</source>
+        <translation>對話</translation>
+    </message>
+    <message>
+        <source>All projects</source>
+        <translation>所有專案</translation>
+    </message>
+    <message>
+        <source>Replace built-in prompt</source>
+        <translation>覆寫內建提示詞</translation>
+    </message>
+    <message>
+        <source>Replace inherited prompt</source>
+        <translation>覆寫繼承的提示詞</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>內建</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>套用範圍</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>返回編輯</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>預覽</translation>
+    </message>
+    <message>
+        <source>Added to the built-in prompt for all projects, starting with the next request.</source>
+        <translation>在內建提示詞後附加指示。儲存後，下次請求起對所有專案生效。</translation>
+    </message>
+    <message>
+        <source>Added after the global instructions for this project, including its side chats.</source>
+        <translation>在全域指示後附加，僅套用至所選專案及其側邊對話。</translation>
+    </message>
+    <message>
+        <source>Added after the project instructions for this conversation only. Side chats use the project settings.</source>
+        <translation>在專案指示後附加，僅套用至所選對話。側邊對話沿用專案設定。</translation>
+    </message>
+    <message>
+        <source>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</source>
+        <translation>以下內容會取代內建提示詞及繼承的指示。工具權限維持不變。</translation>
+    </message>
+    <message>
+        <source>Describe the role, language and response format.</source>
+        <translation>請描述模型的角色、語言及回覆格式。</translation>
+    </message>
+    <message>
+        <source>Enter a replacement prompt or restore defaults.</source>
+        <translation>請輸入新的提示詞或還原預設值。</translation>
+    </message>
+    <message>
+        <source>Using the built-in prompt without additional instructions.</source>
+        <translation>使用內建提示詞，未附加指示。</translation>
+    </message>
+    <message>
+        <source>Search projects</source>
+        <translation>搜尋專案</translation>
+    </message>
+    <message>
+        <source>Search conversations</source>
+        <translation>搜尋對話</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>System prompt</source>
+        <translation>系統提示詞</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>自動允許</translation>
@@ -5850,6 +6068,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>工作區設定</translation>
+    </message>
+    <message>
+        <source>Unsaved prompts: %1</source>
+        <translation>%1 處提示詞尚未儲存</translation>
     </message>
 </context>
 <context>
@@ -6038,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>行編輯</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>跳到對話結尾</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>向下捲動半頁</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>向上捲動半頁</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>跳到對話開頭</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>輸入框為空時</translation>
     </message>
 </context>
 <context>
@@ -6713,12 +6955,36 @@ Notes, scripts and reports appear here.</source>
         <translation>命中 / 未命中 / 輸出：%1 / %2 / %3</translation>
     </message>
     <message>
-        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
-        <translation>費用下限 %1 美元 · %3 次請求中有 %2 次費用不明</translation>
+        <source>From (UTC)</source>
+        <translation>生效日 (UTC)</translation>
     </message>
     <message>
-        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
-        <translation>每百萬 token 的美元單價 · 生效日期（UTC）· 留白表示未知</translation>
+        <source>USD per million tokens · Blank = unknown</source>
+        <translation>每百萬 token 的美元單價 · 留空表示未知</translation>
+    </message>
+    <message>
+        <source>Session total</source>
+        <translation>工作階段合計</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1</source>
+        <translation>≥ %1 美元</translation>
+    </message>
+    <message>
+        <source>Cost unknown</source>
+        <translation>費用未知</translation>
+    </message>
+    <message>
+        <source>Unknown cost: %1 of %2 requests</source>
+        <translation>%2 次請求中有 %1 次費用未知</translation>
+    </message>
+    <message>
+        <source>Requests: %1</source>
+        <translation>%1 次請求</translation>
+    </message>
+    <message>
+        <source>Refresh to apply changes.</source>
+        <translation>重新整理後套用變更。</translation>
     </message>
     <message>
         <source>Hit</source>

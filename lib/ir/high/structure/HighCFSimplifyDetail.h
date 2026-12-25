@@ -20,7 +20,10 @@
 
 #include "neverd/ir/high/HighIR.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <algorithm>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -81,15 +84,22 @@ void detectAndConvertLoops(HighFunc &Func,
                            const std::unordered_map<va_t, int> &AddrToBlock,
                            const MedFunc &Med, bool IsMega);
 
-/// Recover switch statements from if-chains comparing the same variable.
+/// Recover switch statements from if-chains comparing the same variable.  An
+/// exception dispatcher enters \p DispatcherEntries without a jump.
 /// Defined in HighIfChainToSwitch.cpp.
-void recoverSwitchStatements(HighFunc &Func);
+void recoverSwitchStatements(HighFunc &Func,
+                             const std::set<va_t> &DispatcherEntries);
 /// True when control never reaches the statement after \p S: a return,
 /// jump, noreturn call or endless loop.
 bool highStmtEndsItsBlock(const HighStmt &S);
+/// Whether \p Size bytes at \p Address are always there to read, or with
+/// \p Write to write, so that the access raises nothing.
+using HighQuietAccess = llvm::function_ref<bool(const HighExpr &Address,
+                                                uint64_t Size, bool Write)>;
 /// Whether running \p S itself, not the statements nested in it, may raise
-/// an exception: only integer and boolean work on registers cannot.
-bool highStmtMayFault(const HighStmt &S);
+/// an exception: only integer and boolean work on registers cannot, and with
+/// \p Quiet a plain access it names.
+bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet = nullptr);
 void cleanupGuardBeforeSwitch(HighFunc &Func);
 
 /// Fold if(cond){goto} patterns into if/else trees, up to \p MaxPasses

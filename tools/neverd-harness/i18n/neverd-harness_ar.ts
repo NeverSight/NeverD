@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>ردود موجزة</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>طلب صريح للاستدلال المتعمّق</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>اختيار يدوي</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>مراجعة المسودة الحالية</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>أُضيفت إلى المهمة الحالية</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>جارٍ متابعة المهمة…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>تم استلام الإضافة · العمل مستمر</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>يردّ النموذج على الإضافة…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>المسودة السابقة: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -1615,6 +1639,30 @@
 <context>
     <name>EvidenceView</name>
     <message>
+        <source>Open references in NeverD</source>
+        <translation>فتح المراجع في بيئة العمل</translation>
+    </message>
+    <message>
+        <source>Incoming references</source>
+        <translation>المراجع الواردة</translation>
+    </message>
+    <message>
+        <source>Outgoing references</source>
+        <translation>المراجع الصادرة</translation>
+    </message>
+    <message>
+        <source>Show raw data</source>
+        <translation>عرض البيانات الخام</translation>
+    </message>
+    <message>
+        <source>No references found.</source>
+        <translation>لم يُعثر على مراجع.</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>الصفحة السابقة</translation>
+    </message>
+    <message>
         <source>Analysis object for evidence</source>
         <translation>كائن التحليل الخاص بالأدلة</translation>
     </message>
@@ -2020,6 +2068,10 @@ Analysis revision %3 · %4</source>
         <translation>استئناف قائمة الانتظار</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>توجيه</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>إزالة من قائمة الانتظار</translation>
     </message>
@@ -2050,6 +2102,14 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>Main</name>
+    <message>
+        <source>Back to visited conversation</source>
+        <translation>الرجوع إلى المحادثة السابقة في السجل</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>التقدّم إلى المحادثة التالية في السجل</translation>
+    </message>
     <message>
         <source>Search files or paste path:line:column</source>
         <translation>ابحث عن ملف أو ألصق المسار:السطر:العمود</translation>
@@ -2362,6 +2422,10 @@ Analysis revision %3 · %4</source>
         <source>No matches. Expand folders in Project files.</source>
         <translation>لا نتائج. وسّع المجلدات في ملفات المشروع.</translation>
     </message>
+    <message>
+        <source>Edit system prompt…</source>
+        <translation>تحرير تعليمات النظام…</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2529,7 +2593,38 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Global model settings…</source>
+        <translation>إعدادات النموذج العامة…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>نموذج هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Uses your global provider. Changes apply to the next request in this chat.</source>
+        <translation>يُستخدم مزوّد الخدمة العام. تسري التغييرات بدءًا من الطلب التالي في هذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>Follow global</source>
+        <translation>اتباع الإعداد العام</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>ردود موجزة على الإضافات</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>تشغيل</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>قد تُحتسب تكلفة طلب إضافي للنموذج عند كل إضافة. يُفعّل الوضع التلقائي هذه الميزة لنموذج Morph DeepSeek 1214 فقط.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>تلقائي</translation>
@@ -3348,6 +3443,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Invalid model settings for this chat.</source>
+        <translation>إعدادات النموذج غير صالحة لهذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>Could not reset the model settings for this chat.</source>
+        <translation>تعذّرت إعادة ضبط إعدادات النموذج لهذه المحادثة.</translation>
+    </message>
+    <message>
+        <source>The project or conversation changed. Reopen settings and try again.</source>
+        <translation>تغيّر المشروع أو المحادثة. أعد فتح الإعدادات وحاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Invalid system prompt. Enter text to replace the prompt or restore defaults.</source>
+        <translation>موجّه النظام غير صالح. أدخل موجّهًا بديلًا أو استعد الإعدادات الافتراضية.</translation>
+    </message>
     <message>
         <source>Continue from the end of the unfinished reply without repeating it.</source>
         <translation>تابع من نهاية الإجابة غير المكتملة دون تكرارها.</translation>
@@ -4252,6 +4363,10 @@ Notes, scripts and reports appear here.</source>
         <translation>تعذّر بدء الخبير. تحقّق من النموذج وأذونات الأدوات وحدود الوكلاء.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>الحد الأقصى لمرات إعادة تشغيل عامل السلسلة أثناء عمليات التحقق أو التحديث المحلية الخاضعة للإشراف.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>إيقاف السلسلة مؤقتًا بعد إتمام جولة إصلاح وقبل الإصلاح التالي.</translation>
     </message>
@@ -4289,6 +4404,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Captured workbench context</source>
         <translation>سياق مساحة العمل الملتقط</translation>
+    </message>
+    <message>
+        <source>The queue changed. Check the pending messages and try again.</source>
+        <translation>تغيّرت قائمة الانتظار. راجع الرسائل المعلّقة وحاول مجددًا.</translation>
     </message>
 </context>
 <context>
@@ -5714,7 +5833,106 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>PromptSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>تعليمات إضافية</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>مثال: ابدأ بالخلاصة، ثم اذكر أسماء الملفات والعناوين.</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>يُرسَل هذا النص إلى النموذج. لا تُدرج كلمات المرور أو مفاتيح API.</translation>
+    </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>استعادة الإعدادات الافتراضية</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>عام</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>المشروع</translation>
+    </message>
+    <message>
+        <source>Conversation</source>
+        <translation>المحادثة</translation>
+    </message>
+    <message>
+        <source>All projects</source>
+        <translation>كل المشاريع</translation>
+    </message>
+    <message>
+        <source>Replace built-in prompt</source>
+        <translation>استبدال الموجّه المدمج</translation>
+    </message>
+    <message>
+        <source>Replace inherited prompt</source>
+        <translation>استبدال الموجّه الموروث</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>المدمج</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>النطاق</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>العودة للتحرير</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>معاينة</translation>
+    </message>
+    <message>
+        <source>Added to the built-in prompt for all projects, starting with the next request.</source>
+        <translation>تُضاف التعليمات إلى الموجّه المدمج في كل المشاريع بدءًا من الطلب التالي.</translation>
+    </message>
+    <message>
+        <source>Added after the global instructions for this project, including its side chats.</source>
+        <translation>تُضاف بعد التعليمات العامة في هذا المشروع ومحادثاته الجانبية.</translation>
+    </message>
+    <message>
+        <source>Added after the project instructions for this conversation only. Side chats use the project settings.</source>
+        <translation>تُضاف بعد تعليمات المشروع لهذه المحادثة فقط. تستخدم المحادثات الجانبية إعدادات المشروع.</translation>
+    </message>
+    <message>
+        <source>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</source>
+        <translation>يستبدل الموجّه المدمج والتعليمات الموروثة. لا تتغير أذونات الأدوات.</translation>
+    </message>
+    <message>
+        <source>Describe the role, language and response format.</source>
+        <translation>صِف الدور واللغة وتنسيق الإجابة.</translation>
+    </message>
+    <message>
+        <source>Enter a replacement prompt or restore defaults.</source>
+        <translation>أدخل موجّهًا بديلًا أو استعد الإعدادات الافتراضية.</translation>
+    </message>
+    <message>
+        <source>Using the built-in prompt without additional instructions.</source>
+        <translation>يُستخدَم الموجّه المدمج دون تعليمات إضافية.</translation>
+    </message>
+    <message>
+        <source>Search projects</source>
+        <translation>البحث في المشاريع</translation>
+    </message>
+    <message>
+        <source>Search conversations</source>
+        <translation>البحث في المحادثات</translation>
+    </message>
+</context>
+<context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>System prompt</source>
+        <translation>تعليمات النظام</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>السماح تلقائيًا</translation>
@@ -5850,6 +6068,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>إعدادات مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Unsaved prompts: %1</source>
+        <translation>توجيهات غير محفوظة: %1</translation>
     </message>
 </context>
 <context>
@@ -6038,6 +6260,26 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Line editing</source>
         <translation>تحرير الأسطر</translation>
+    </message>
+    <message>
+        <source>End of chat</source>
+        <translation>نهاية المحادثة</translation>
+    </message>
+    <message>
+        <source>Scroll down half a page</source>
+        <translation>تمرير نصف صفحة لأسفل</translation>
+    </message>
+    <message>
+        <source>Scroll up half a page</source>
+        <translation>تمرير نصف صفحة لأعلى</translation>
+    </message>
+    <message>
+        <source>Start of chat</source>
+        <translation>بداية المحادثة</translation>
+    </message>
+    <message>
+        <source>When the composer is empty</source>
+        <translation>عندما يكون حقل الكتابة فارغًا</translation>
     </message>
 </context>
 <context>
@@ -6713,12 +6955,36 @@ Notes, scripts and reports appear here.</source>
         <translation>إصابة / إخفاق / إخراج: %1 / %2 / %3</translation>
     </message>
     <message>
-        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
-        <translation>التكلفة الدنيا %1 دولار · التكلفة مجهولة لـ %2 من %3 طلبات</translation>
+        <source>From (UTC)</source>
+        <translation>من تاريخ (UTC)</translation>
     </message>
     <message>
-        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
-        <translation>دولار لكل مليون رمز · يسري من (UTC) · فارغ = مجهول</translation>
+        <source>USD per million tokens · Blank = unknown</source>
+        <translation>بالدولار الأمريكي لكل مليون رمز · الفراغ يعني أن السعر غير معروف</translation>
+    </message>
+    <message>
+        <source>Session total</source>
+        <translation>إجمالي الجلسة</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1</source>
+        <translation>%1 دولار أمريكي على الأقل</translation>
+    </message>
+    <message>
+        <source>Cost unknown</source>
+        <translation>التكلفة غير معروفة</translation>
+    </message>
+    <message>
+        <source>Unknown cost: %1 of %2 requests</source>
+        <translation>التكلفة غير معروفة لـ %1 من %2 طلب</translation>
+    </message>
+    <message>
+        <source>Requests: %1</source>
+        <translation>الطلبات: %1</translation>
+    </message>
+    <message>
+        <source>Refresh to apply changes.</source>
+        <translation>حدّث لتطبيق التغييرات.</translation>
     </message>
     <message>
         <source>Hit</source>
