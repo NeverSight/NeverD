@@ -20166,7 +20166,10 @@ signature bounding. Bind register-only calls before SSA so an incoming
 argument used without a setup move survives. The count does not supply
 values: recover the stack operands from actual stores. Query the matching
 definition for a void return even for an omitted direct target. A literal
-written to EAX for a segment load need not be a result.
+written to EAX for a segment load need not be a result. When HighC
+compacts unused parameters, match the kernel register prefix before
+dropping any positions. The stack-only cdecl order would move an ECX
+argument into EAX.
 
 For a joint source projection, preventing inlining
 alone does not preserve these calls: LLVM can replace unused arguments by

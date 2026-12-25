@@ -8974,7 +8974,7 @@ TEST(X86LinuxKernelSource, TracedEndbrNeedsUnpatchedSiteAndTable) {
 
 void addRegparmDefinition(BinaryImage &I, uint8_t Offset, uint8_t Length,
                           llvm::ArrayRef<uint8_t> RegisterLocations,
-                          std::optional<uint8_t> StackOffset, bool IsVoid) {
+                          llvm::ArrayRef<uint8_t> StackOffsets, bool IsVoid) {
   I.Symbols.front().Size = Offset;
   I.addSymbol("consume", Entry + Offset, Length, true).Origin =
       NameOrigin::Stated;
@@ -9006,8 +9006,8 @@ void addRegparmDefinition(BinaryImage &I, uint8_t Offset, uint8_t Length,
   Info.insert(Info.end(), {1, 0x9c});
   for (uint8_t Op : RegisterLocations)
     Info.insert(Info.end(), {3, 14, 0, 0, 0, 1, Op});
-  if (StackOffset)
-    Info.insert(Info.end(), {3, 14, 0, 0, 0, 2, 0x91, *StackOffset});
+  for (uint8_t Slot : StackOffsets)
+    Info.insert(Info.end(), {3, 14, 0, 0, 0, 2, 0x91, Slot});
   Info.insert(Info.end(), {0, 0});
   Info[0] = Info.size() - 4;
   Add(".debug_info", std::move(Info));
@@ -9031,7 +9031,7 @@ TEST(X86LinuxKernelSource, RegparmLiveThroughDoesNotNeedASetupMove) {
       0xb8, 0xd8, 0, 0, 0, 0x8e, 0xe0, 0xc3}, ".rodata", 8);
   // clang-format on
   constexpr uint8_t Offset = 12;
-  addRegparmDefinition(I, Offset, 8, {0x50}, std::nullopt, true);
+  addRegparmDefinition(I, Offset, 8, {0x50}, {}, true);
   for (bool Selected : {true, false}) {
     checkKernelProjection(
         I,
@@ -9061,7 +9061,7 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsRegparmHoleBeforePushedWord) {
   // clang-format on
   constexpr uint8_t Offset = 26, Length = 7;
   auto I = linkedSiteImage(Arch::X86, Code, ".rodata", 8);
-  addRegparmDefinition(I, Offset, Length, {0x50, 0x52, 0x51}, 0, false);
+  addRegparmDefinition(I, Offset, Length, {0x50, 0x52, 0x51}, {0}, false);
   for (bool Selected : {true, false}) {
     checkKernelProjection(
         I,
@@ -9072,10 +9072,25 @@ TEST(X86LinuxKernelSource, EmbeddedDwarfKeepsRegparmHoleBeforePushedWord) {
   }
   // A gap in the stack locations is not a consecutive regparm layout.
   auto Other = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 8);
-  addRegparmDefinition(Other, Offset, Length, {0x50, 0x52, 0x51}, 4, false);
+  addRegparmDefinition(Other, Offset, Length, {0x50, 0x52, 0x51}, {4}, false);
   checkKernelProjection(Other, [&](const MedFunc &, llvm::StringRef C) {
     EXPECT_FALSE(C.contains("consume(1, 3, 5, 7)")) << C.str();
   });
+}
+
+TEST(X86LinuxKernelSource, RegparmCallbackKeepsUnusedPrefixBeforeEcx) {
+  // The externally callable definition reads only its third parameter.
+  // Four unused words would ordinarily permit signature compaction.
+  auto I = linkedSiteImage(Arch::X86, {0xc3, 0x89, 0xc8, 0xc3}, ".rodata", 8);
+  addRegparmDefinition(I, 1, 3, {0x50, 0x52, 0x51}, {0, 4}, false);
+  checkKernelProjection(
+      I,
+      [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_TRUE(C.contains(" arg2,") && C.contains(" arg4)")) << C.str();
+        EXPECT_TRUE(C.contains("return arg2;") || C.contains(")arg2;"))
+            << C.str();
+      },
+      Entry + 1);
 }
 
 TEST(X86LinuxKernelSource, I386DevresRelocatesOnlyTheCallbackAndStackName) {
