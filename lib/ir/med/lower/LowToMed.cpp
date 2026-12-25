@@ -1068,6 +1068,74 @@ void bindIndexedPerCpuBase(MedBlock &B, const BinaryImage &Image) {
   }
 }
 
+// In a loop over adjacent arrays, the index may advance before the
+// last access. The encoded displacement is then table - stride, often
+// inside a different symbol. Recover table + old_index only when the
+// feedback and exit test prove a complete walk of the stated object.
+void bindAdvancedTableIndex(MedBlock &B, const MedOp &Test,
+                            const BinaryImage &Image, unsigned Word) {
+  const auto &Target = B.Ops.back().Inputs[0];
+  if (Test.Opcode != NdOp::INT_NOTEQUAL || !Target.isConst() ||
+      Target.ConstVal != B.StartAddr || B.Preds.size() != 2 ||
+      !B.ExceptionalPreds.empty() || !Image.LoadsAtLinkAddress ||
+      Image.IsRelocatable)
+    return;
+  const auto &Next = Test.Inputs[0];
+  const auto *Add = localDefinition(B, Next);
+  if (!Add || Add->Opcode != NdOp::INT_ADD || !Add->Inputs[1].isConst() ||
+      Add->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+    return;
+  const auto &Index = Add->Inputs[0];
+  const auto Step = Add->Inputs[1].ConstVal;
+  const auto Limit = Test.Inputs[1].ConstVal;
+  if (Index.Size != Word || !Step || Step >= Limit || Limit % Step)
+    return;
+  auto Phi = llvm::find_if(B.Phis,
+                           [&](const PhiNode &P) { return P.Output == Index; });
+  if (Phi == B.Phis.end() || Phi->ExceptionalEntry || Phi->Args.size() != 2)
+    return;
+  const auto Back = Phi->Args[0].first == B.Id ? 0 : 1;
+  const auto &[From, Seed] = Phi->Args[1 - Back];
+  if (Phi->Args[Back].first != B.Id || Phi->Args[Back].second != Next ||
+      From == B.Id || !Seed.isConst() || Seed.ConstVal)
+    return;
+
+  for (size_t I = 1; I < B.Ops.size(); ++I) {
+    const auto &Read = B.Ops[I];
+    if (Read.Dead || Read.Opcode != NdOp::LOAD || Read.Output.Size > Step ||
+        Read.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      continue;
+    size_t J = I - 1;
+    const MedVar *Address = &Read.Inputs[0];
+    const auto &Ext = B.Ops[J];
+    if (Word == 4 && J && Ext.Opcode == NdOp::INT_ZEXT &&
+        Ext.Output == *Address && Ext.Addr == Read.Addr) {
+      Address = &Ext.Inputs[0];
+      --J;
+    }
+    auto &Sum = B.Ops[J];
+    if (Sum.Dead || Sum.Addr != Read.Addr || Sum.Opcode != NdOp::INT_ADD ||
+        Sum.Output.Size != Word || Sum.Output != *Address ||
+        Sum.Inputs[0] != Next)
+      continue;
+    auto &Base = Sum.Inputs[1];
+    if (!Base.isConst() || Base.Size != Word ||
+        Base.Provenance != ConstantAddressProvenance::DataAddress ||
+        Base.AddressOwnerVA != InvalidVA || Step > InvalidVA - Base.ConstVal)
+      continue;
+    const auto Start = Base.ConstVal + Step;
+    if (!Image.isDataAddress(Start))
+      continue;
+    const auto *S = Image.findSymbolAt(Start);
+    if (S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
+        S->Origin == NameOrigin::Stated && S->Size == Limit &&
+        !isLinkedPerCpuOffset(Image, Start)) {
+      Sum.Inputs[0] = Index;
+      Base.ConstVal = Start;
+    }
+  }
+}
+
 void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
                       unsigned Word, llvm::function_ref<int()> NewId) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
@@ -1088,6 +1156,7 @@ void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
       Limit.Provenance = ConstantAddressProvenance::DataAddress;
       return;
     }
+    bindAdvancedTableIndex(B, *Test, Image, Word);
     if (!isX86LinuxCircularListHead(Image, Limit.ConstVal)) {
       bindContainerHead(F, B, *Test, Image, Word, NewId);
       return;

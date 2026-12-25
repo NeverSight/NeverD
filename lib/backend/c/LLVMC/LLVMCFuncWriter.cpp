@@ -12311,7 +12311,8 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     if (Fn.getName().starts_with(kAArch64IndirectResultBodyPrefix))
       SignatureOS << "__attribute__((used)) ";
     // An inlined entry-SP read would see the caller's own argument area.
-    if ((Img && FunctionEntry && isX86LinuxTracedEntry(*Img, *FunctionEntry)) ||
+    if ((Img && FunctionEntry &&
+         isX86LinuxPatchableEntry(*Img, *FunctionEntry)) ||
         (Fn.hasFnAttribute(llvm::Attribute::NoInline) &&
          llvm::any_of(llvm::instructions(Fn), [](const auto &I) {
            const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&I);

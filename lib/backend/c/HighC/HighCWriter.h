@@ -2811,6 +2811,7 @@ public:
     std::string Literal;
     uint64_t ArrayBytes;
   };
+  const InteriorLiteral *interiorStringAt(va_t Addr) const;
   mutable std::unordered_map<va_t, std::optional<InteriorLiteral>>
       InteriorLiterals;
   /// The constants a call passes to a narrow string parameter, which print

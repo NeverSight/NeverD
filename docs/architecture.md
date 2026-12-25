@@ -20185,6 +20185,12 @@ unlisted call does not qualify. When the initial probe is selected too,
 preserve a proved plain return or jump to the return thunk as a native
 frame. An empty C body would let recompilation erase the probe.
 
+A linked x86 Linux static-call trampoline can change its destination.
+Index the stated function only when the complete slot is an unpatched
+direct jump to code followed by the UD1 signature. Retain the call
+boundary in both C writers so recompiling the caller cannot inline the
+initial target. This is not an ftrace site or a model of runtime patching.
+
 When LLVM combines adjacent x86 kernel frame stores into a nonvolatile
 constant-length fill, LLVMC uses an inline fill for the proved subrange
 of the local allocation. An external call to `memset`, a dynamic count
@@ -20935,6 +20941,13 @@ with the object; the same bits printed as an integer must not.
 An EDX loop phi cannot establish a wide result when every continuation
 overwrites all of EDX before any read, implicit call use or return.
 
+An unnamed i386 kernel definition can also expose EAX and EDX followed
+by at least two physical stack words. Recheck that split after recovering
+forwarded arguments, since a later pass may expose ECX. A stack suffix
+in this layout still needs `regparm(2)` even when there is no source type
+for the pair. Do not replace an explicit contract or a cold entry's
+private register order.
+
 When the ABI proves two full integer return words, copy propagation may
 remove the write to the first return register. Both projections must use
 the complete word reaching `RETURN`, not an unrelated entry register.
@@ -20986,12 +20999,28 @@ Neither an atomic ordering nor extra alignment follows from access width.
 A real indexed atomic update needs storage for the declared array, not just
 its result type.
 
+A zero test does not cancel a subsequent store of zero. Adjacent fields
+can be separate machine writes even when a wider store would leave the
+same bytes. In linked x86 Linux source views, preserve scalar writes to
+writable image locations and through incoming, loaded or returned pointers.
+Track full-word copies, constant displacements and PHIs on demand. One
+publishing arm is enough to retain the shared write, not to infer a type or
+a pointer identity for other arms. This does not make a private frame slot
+observable or turn a store into an atomic access.
+
+An increment before an indexed load can leave the encoded displacement in
+the previous symbol. Use the old index and the next object's base only for
+a zero-based feedback loop with an exact stride, bound and declared object
+extent. The index update and exit test still use their original values.
+
 A pointer-sized address published through an incoming argument may identify
 immutable text in the kernel's read-only data. Check the complete terminated
 string and keep that identity on the stored operand, not on other uses of the
 number. Local spill bindings remain with their ABI consumers. In HighC, a
 string address stored or returned as a value uses its image object rather
-than a new anonymous literal that the linker can pool.
+than a new anonymous literal that the linker can pool. For a short suffix
+of a merged literal, retain the bytes from the referenced address through
+its terminator.
 
 For source views, a nonempty REP SCAS or CMPS defines all arithmetic flags
 on normal completion. MedIR drops their contribution to the input status

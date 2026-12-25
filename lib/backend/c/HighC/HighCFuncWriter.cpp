@@ -8015,7 +8015,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     const bool NativeEntry =
         Func.UsesNativeVariadicStack && Opts.TheArch == Arch::AArch64;
     if (NativeEntry || EntryStack ||
-        (Opts.Image && isX86LinuxTracedEntry(*Opts.Image, Func.Entry)))
+        (Opts.Image && isX86LinuxPatchableEntry(*Opts.Image, Func.Entry)))
       OS << c_stack::kRetainStackFrame;
     if (Func.DoesNotReturn && !isProgramMain(Func))
       OS << "_Noreturn ";
