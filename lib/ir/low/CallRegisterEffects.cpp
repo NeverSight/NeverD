@@ -21,6 +21,7 @@
 #include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/X86/X64EntryFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -1440,6 +1441,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
           : nullptr;
   const bool CallbacksSeeHomes =
       Exception && Exception->SEH && sehCallbacksReceiveFrame(*Exception->SEH);
+  // What lies above a function a processor exception enters is the machine
+  // frame, no caller's arguments.
+  if (Exception && x64EntryMachineFrameBytes(*Exception, Entry, F.Blocks))
+    StackArgs = ExactStackArgs = 0;
   for (size_t K = 0; K < NumArgRegs; ++K) {
     if (!HomeSpill[K])
       continue;

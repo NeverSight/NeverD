@@ -917,6 +917,33 @@ struct MedFunc {
   /// drop the update. Each entry is (param_index, byte offset above frame_end).
   std::vector<std::pair<int, int64_t>> MutableStackParamHomes;
 
+  /// Windows x64: the bytes from the stack pointer the function is entered
+  /// with that hold a machine frame, and what a stub pushed below it, where a
+  /// call would leave a return address and home slots
+  /// (x64EntryMachineFrameBytes).  Zero for a function that is called.
+  uint32_t EntryMachineFrameBytes = 0;
+  /// Source views only: the words of that frame, or of the stack a jump
+  /// entered the function on, that it reads in place or lets other code
+  /// reach, by their offset from the entry's stack pointer.  The emitter
+  /// stores the word the stack holds into the function's own frame at entry,
+  /// as it does a parameter into its MutableStackParamHomes
+  /// (markSourceStackAccesses).
+  std::vector<int64_t> EntryFrameWords;
+  /// Those words as runs without a gap: the offset of each and its bytes.  A
+  /// run longer than the processor pushes holds what a stub or a context
+  /// restore laid out there, and is copied whole.
+  std::vector<std::pair<int64_t, uint64_t>>
+  entryFrameRuns(unsigned WordBytes) const {
+    std::vector<std::pair<int64_t, uint64_t>> Runs;
+    for (const int64_t Word : EntryFrameWords)
+      if (!Runs.empty() &&
+          Runs.back().first + int64_t(Runs.back().second) == Word)
+        Runs.back().second += WordBytes;
+      else
+        Runs.emplace_back(Word, WordBytes);
+    return Runs;
+  }
+
   /// Resolved jump tables (carried from LowFunc) so the LLVM emitter can
   /// lower an INDIR_BR into a switch on the table index.
   std::vector<JumpTable> JumpTables;

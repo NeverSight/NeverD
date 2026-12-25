@@ -50,6 +50,7 @@
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/loader/X86/X86GetPcThunk.h"
 
@@ -585,9 +586,9 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
            ExceptionPersonality::CSpecificHandler ||
        Func.ExceptionMetadata->Personality ==
            ExceptionPersonality::CxxFrameHandler3);
-  const bool NeedsFrameSetup = Func.FrameSize > 0 || Func.FrameHeadroom > 0 ||
-                               Func.IsVariadic ||
-                               !Func.MutableStackParamHomes.empty();
+  const bool NeedsFrameSetup =
+      Func.FrameSize > 0 || Func.FrameHeadroom > 0 || Func.IsVariadic ||
+      !Func.MutableStackParamHomes.empty() || !Func.EntryFrameWords.empty();
   llvm::BasicBlock *FrameSetupBB = nullptr;
   if (NeedsFrameSetup || NeedsWindowsEHPrologue) {
     llvm::BasicBlock *InsertBefore =
@@ -648,6 +649,9 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       for (const auto &Home : Func.MutableStackParamHomes)
         MaxHomeEnd = std::max(MaxHomeEnd,
                               positiveRangeEnd(Home.second, TRI.PointerSize));
+      for (const int64_t Word : Func.EntryFrameWords)
+        MaxHomeEnd =
+            std::max(MaxHomeEnd, positiveRangeEnd(Word, TRI.PointerSize));
       if (MaxHomeEnd > 0) {
         // Only a va_arg walk can read past its last materialized word.
         // Fixed incoming accesses already include their complete widths.
@@ -723,6 +727,41 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
           auto *AddrPtr =
               FrameB.CreateIntToPtr(AddrInt, llvm::PointerType::get(*Ctx, 0));
           FrameB.CreateStore(ArgPtrs[PIdx], AddrPtr);
+        }
+      }
+
+      // The machine frame a processor exception enters below: what a call
+      // would leave as the return address and home slots, read where the
+      // stack holds it. The address (not the value) of the C return slot is
+      // the stack pointer at entry, which inlining would lose.
+      if (!Func.EntryFrameWords.empty()) {
+        LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
+        auto *Entry = FrameB.CreateIntrinsic(
+            llvm::Intrinsic::addressofreturnaddress, {FrameB.getPtrTy()}, {},
+            nullptr, "entry_sp");
+        const llvm::Align Alignment(TRI.PointerSize);
+        const auto Incoming = [&](int64_t Off) -> llvm::Value * {
+          return Off ? FrameB.CreateConstGEP1_64(FrameB.getInt8Ty(), Entry, Off)
+                     : Entry;
+        };
+        const auto Slot = [&](int64_t Off) {
+          return FrameB.CreateIntToPtr(
+              FrameB.CreateAdd(FrameBaseInt, FrameB.getInt64(Off)),
+              FrameB.getPtrTy());
+        };
+        for (const auto &[Off, Bytes] : Func.entryFrameRuns(TRI.PointerSize)) {
+          if (Bytes > kX64MachineFrameBytes + kX64ErrorCodeBytes) {
+            FrameB.CreateMemCpy(Slot(Off), Alignment, Incoming(Off), Alignment,
+                                Bytes);
+            continue;
+          }
+          for (int64_t Word = Off; Word < Off + int64_t(Bytes);
+               Word += TRI.PointerSize)
+            FrameB.CreateAlignedStore(
+                FrameB.CreateAlignedLoad(FrameB.getIntNTy(TRI.PointerSize * 8),
+                                         Incoming(Word), Alignment,
+                                         "machine_frame"),
+                Slot(Word), Alignment);
         }
       }
     }

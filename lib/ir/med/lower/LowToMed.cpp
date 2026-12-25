@@ -62,6 +62,7 @@
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
+#include "neverd/ir/low/X86/X64EntryFrame.h"
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
@@ -2776,6 +2777,7 @@ MedFunc LowToMedConverter::convertFunction(
   Func.ExceptionMetadata = Low.ExceptionMetadata;
   Func.SEHTerminationFrameBytes = collectLowSEHTerminationFrames(Low, TheArch);
   Func.SEHHomedArguments = collectLowSEHHomedArguments(Low, TheArch);
+  Func.EntryMachineFrameBytes = x64EntryMachineFrameBytes(Low, TheArch);
   Func.RegistrationStates = Low.RegistrationStates;
   Func.RegistrationPhysicalFrame = PhysicalFrame;
   if (SEHPhysical)

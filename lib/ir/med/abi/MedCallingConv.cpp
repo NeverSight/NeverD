@@ -2397,7 +2397,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           : std::nullopt;
   // A routine with fixed operands takes no stack word: a register stub writes
   // the slots it passes on itself, and a write barrier's frame is its own.
-  if (!Func.IsVariadic && !GoFixedOperands &&
+  // Nor does one a processor exception enters: those words are the machine
+  // frame's (MedFunc::EntryFrameWords).
+  if (!Func.IsVariadic && !GoFixedOperands && !Func.EntryMachineFrameBytes &&
       (!BoundRegisters || BoundStackWords || InterruptFrame)) {
     // A hidden-result wrapper still sees a physical entry body. Its callee
     // declaration gives the object boundaries even without typed parameters.

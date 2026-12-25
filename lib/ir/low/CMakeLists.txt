@@ -13,6 +13,7 @@ add_neverd_component_library(NeverDIRLowValidation
   X86/SEHFrameFormat.cpp
   Windows/SEHScalarFormat.cpp
   Windows/SEHImageFormat.cpp
+  X86/X64EntryFrame.cpp
   X86/X87PartialRemainder.cpp
   X86/X87Arithmetic.cpp
   X86/X87PortableContext.cpp

@@ -15635,6 +15635,44 @@ the return address the call pushed. HighC prints it as
 Neither view gives the frame a slot holding that address, so the read would
 otherwise print as an unassigned local or a zero.
 
+An x64 function on Windows need not be entered by a call. The processor pushes
+RIP, CS, RFLAGS, RSP and SS for an interrupt or an exception, below them an
+error code for some, and jumps to the handler, so these words stand where a
+call leaves the return address and the home slots a callee may use as it
+likes. The handler's unwind record says so (`UWOP_PUSH_MACHFRAME`,
+`x64EntryMachineFrame`), counting what a stub pushed below the frame before it
+jumped on. A record may declare the frame behind the function's first
+instructions; then it was there at the entry only if none of them writes RSP
+(`x64EntryMachineFrameBytes`, over LowIR), as the handler of `int 29h` first
+steps the saved RIP back, while a system service stub pushes such a frame
+itself. None of the words is a parameter: neither the entry-read summary nor
+stack-parameter recovery counts them. In a source view
+`markSourceStackAccesses` lists the ones the function's own frame must hold
+(`MedFunc::EntryFrameWords`): each one a load reads, and, where an address of
+the frame leaves the function's own accesses, each one its receiver may reach,
+as a routine handed the trap frame reads the saved registers behind it and may
+change them. Each emitter stores those words into the frame at the entry, from
+the stack the function was entered on (`llvm.addressofreturnaddress`, which
+both C views print; the function is then not inlined), as it stores a
+parameter into its `MutableStackParamHomes`: word by word, or as one block
+copy where a run of them is longer than what the processor pushes, as the
+context a stub saved below the frame is. A load of the return slot reads
+the copy too where a store or a receiver may have changed it, and
+`__builtin_return_address(0)` otherwise. The other accesses need nothing new:
+the frame they read is the one the entry filled.
+
+The stack pointer's phase at an entry follows from the same facts
+(`functionEntryKind`). The processor aligns the stack before it pushes, so a
+handler below an error code enters aligned on sixteen bytes and one without
+it eight bytes off, as behind a call. Code that resumes a saved context jumps
+to a routine with RSP at the record it reads, and no record says so. The
+routine's own accesses do: `movaps [rsp+1a0h]` faults unless RSP is aligned,
+which it never is behind a call. Where every guarded access at a known offset
+from the entry's stack pointer is aligned with it aligned, no call entered the
+function, and what lies above is what the jump's side left there. A function
+that returns by the word it was entered on (`returnsWhereItWasEntered`) was
+called for all that: it faults at such an access, and both views keep the check.
+
 Restore uses include dead copies, zero extensions, fixed byte slices and
 PHIs. These total bit views do not observe a restored value by themselves;
 an ordinary consumer of any derived view still prevents save removal.

@@ -2376,13 +2376,418 @@ TEST(ExceptionEntry, AnErrorCodeLeavesTheStackAligned) {
     EXPECT_EQ(LLVM.find("__builtin_trap()") != std::string::npos, !ErrorCode)
         << LLVM;
   }
-  // The handler returns to what the processor pushed above the error code.
+  // The handler returns to what the processor pushed above the error code,
+  // which it reads where the stack holds it. None of it is a parameter.
   const std::string High =
       parentText(decompileHighC(makeExceptionEntryImage(true)));
-  EXPECT_NE(High.find("neverd_interrupt_return(var_8, (int64_t)var_10, var_18, "
-                      "var_20, "),
+  EXPECT_NE(High.find("neverd_interrupt_return(var_8, "
+                      "(int64_t)(uint16_t)var_10, var_18, var_20, "
+                      "(int64_t)(uint16_t)var_28);"),
             std::string::npos)
       << High;
+  for (const char *Word : {"8", "10", "18", "20", "28"})
+    EXPECT_NE(High.find(std::string("    var_") + Word + " = *(uint64_t *)"),
+              std::string::npos)
+        << Word << High;
+}
+
+// --- What the processor pushed below that function ---
+
+enum class EntryFrameShape {
+  /// Reads CS, SS and RSP, sets the carry in RFLAGS and steps RIP over two
+  /// bytes: every word of the frame, two of them written.
+  Plain,
+  /// The same above an error code, which it stores on the interrupted stack.
+  ErrorCode,
+  /// Steps RIP first, as `int 29h`'s handler steps it back, so the record
+  /// declares the frame after that instruction.
+  StepsFirst,
+  /// Hands the frame's address to a routine that does what Plain does.
+  HandsOn,
+  /// Hands it to a routine it does not come back from.
+  HandsOnForGood,
+  /// Hands on the frame with the two words a stub pushed below it before it
+  /// jumped here, which the record declares with the frame.
+  HandsOnAStubsWords,
+  /// Goes back to the interrupted stack and stores through RCX there.
+  LeavesTheStack,
+  /// Stores the interrupted address through RCX and returns there.
+  ReadsTheAddress,
+  /// Pushes a frame of its own, as a system service stub does, and reads a
+  /// home slot its caller left unset.
+  BuildsItsOwn,
+};
+
+constexpr va_t FrameRoutine = Entry + 0x40;
+
+BinaryImage makeEntryFrameImage(EntryFrameShape Kind) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Img.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = 0x80;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xcc);
+  uint32_t Size = 0;
+  uint8_t Allocated = 4, Declared = 0;
+  switch (Kind) {
+  case EntryFrameShape::Plain:
+    Size = 0x2f;
+    place(Text.Data, 0x00,
+          {0x48, 0x83, 0xec, 0x28,       // sub rsp, 28h
+           0x0f, 0xb7, 0x44, 0x24, 0x30, // movzx eax, word [rsp+30h]
+           0x83, 0xe0, 0x03,             // and eax, 3
+           0x83, 0xf8, 0x03,             // cmp eax, 3
+           0x75, 0x05,                   // jne ring0
+           0x83, 0x4c, 0x24, 0x38, 0x01, // or dword [rsp+38h], 1
+           0x0f, 0xb7, 0x4c, 0x24, 0x48, // ring0: movzx ecx, word [rsp+48h]
+           0x48, 0x8b, 0x54, 0x24, 0x40, // mov rdx, [rsp+40h]
+           0x48, 0x89, 0x0a,             // mov [rdx], rcx
+           0x48, 0x83, 0x44, 0x24, 0x28, 0x02, // add qword [rsp+28h], 2
+           0x48, 0x83, 0xc4, 0x28,             // add rsp, 28h
+           0x48, 0xcf});                       // iretq
+    break;
+  case EntryFrameShape::ErrorCode:
+    Size = 0x38;
+    place(Text.Data, 0x00,
+          {0x48, 0x83, 0xec, 0x28,       // sub rsp, 28h
+           0x0f, 0xb7, 0x44, 0x24, 0x38, // movzx eax, word [rsp+38h]
+           0x83, 0xe0, 0x03,             // and eax, 3
+           0x83, 0xf8, 0x03,             // cmp eax, 3
+           0x75, 0x05,                   // jne ring0
+           0x83, 0x4c, 0x24, 0x40, 0x01, // or dword [rsp+40h], 1
+           0x0f, 0xb7, 0x4c, 0x24, 0x50, // ring0: movzx ecx, word [rsp+50h]
+           0x48, 0x8b, 0x54, 0x24, 0x48, // mov rdx, [rsp+48h]
+           0x48, 0x89, 0x0a,             // mov [rdx], rcx
+           0x48, 0x8b, 0x4c, 0x24, 0x28, // mov rcx, [rsp+28h]
+           0x48, 0x89, 0x4a, 0x08,       // mov [rdx+8], rcx
+           0x48, 0x83, 0x44, 0x24, 0x30, 0x02, // add qword [rsp+30h], 2
+           0x48, 0x83, 0xc4, 0x30,             // add rsp, 30h
+           0x48, 0xcf});                       // iretq
+    break;
+  case EntryFrameShape::StepsFirst:
+    Size = 0x2e;
+    Declared = 5;
+    Allocated = 9;
+    place(Text.Data, 0x00,
+          {0x48, 0x83, 0x04, 0x24, 0x02, // add qword [rsp], 2
+           0x48, 0x83, 0xec, 0x28,       // sub rsp, 28h
+           0x0f, 0xb7, 0x44, 0x24, 0x30, // movzx eax, word [rsp+30h]
+           0x83, 0xe0, 0x03,             // and eax, 3
+           0x83, 0xf8, 0x03,             // cmp eax, 3
+           0x75, 0x05,                   // jne ring0
+           0x83, 0x4c, 0x24, 0x38, 0x01, // or dword [rsp+38h], 1
+           0x0f, 0xb7, 0x4c, 0x24, 0x48, // ring0: movzx ecx, word [rsp+48h]
+           0x48, 0x8b, 0x54, 0x24, 0x40, // mov rdx, [rsp+40h]
+           0x48, 0x89, 0x0a,             // mov [rdx], rcx
+           0x48, 0x83, 0xc4, 0x28,       // add rsp, 28h
+           0x48, 0xcf});                 // iretq
+    break;
+  case EntryFrameShape::HandsOn:
+    Size = 0x14;
+    place(Text.Data, 0x00, {0x48, 0x83, 0xec, 0x28,       // sub rsp, 28h
+                            0x48, 0x8d, 0x4c, 0x24, 0x28, // lea rcx, [rsp+28h]
+                            0xe8, 0x32, 0x00, 0x00, 0x00, // call FrameRoutine
+                            0x48, 0x83, 0xc4, 0x28,       // add rsp, 28h
+                            0x48, 0xcf});                 // iretq
+    place(Text.Data, FrameRoutine - Entry,
+          {0x0f, 0xb7, 0x41, 0x08, // movzx eax, word [rcx+8]
+           0x83, 0xe0, 0x03,       // and eax, 3
+           0x83, 0xf8, 0x03,       // cmp eax, 3
+           0x75, 0x04,             // jne ring0
+           0x83, 0x49, 0x10, 0x01, // or dword [rcx+10h], 1
+           0x0f, 0xb7, 0x41, 0x20, // ring0: movzx eax, word [rcx+20h]
+           0x48, 0x8b, 0x51, 0x18, // mov rdx, [rcx+18h]
+           0x48, 0x89, 0x02,       // mov [rdx], rax
+           0x48, 0x83, 0x01, 0x02, // add qword [rcx], 2
+           0xc3});                 // ret
+    break;
+  case EntryFrameShape::HandsOnForGood:
+    Size = 0x10;
+    place(Text.Data, 0x00,
+          {0x48, 0x83, 0xec, 0x28,       // sub rsp, 28h
+           0x48, 0x8d, 0x4c, 0x24, 0x28, // lea rcx, [rsp+28h]
+           0xe8, 0x32, 0x00, 0x00, 0x00, // call FrameRoutine
+           0x0f, 0x0b});                 // ud2
+    place(Text.Data, FrameRoutine - Entry,
+          {0x48, 0x8b, 0x41, 0x20, // mov rax, [rcx+20h]
+           0x48, 0x8b, 0x51, 0x18, // mov rdx, [rcx+18h]
+           0x48, 0x89, 0x02,       // mov [rdx], rax
+           0xc3});                 // ret
+    break;
+  case EntryFrameShape::HandsOnAStubsWords:
+    Size = 0x14;
+    place(Text.Data, 0x00, {0x48, 0x83, 0xec, 0x28,       // sub rsp, 28h
+                            0x48, 0x8d, 0x4c, 0x24, 0x28, // lea rcx, [rsp+28h]
+                            0xe8, 0x32, 0x00, 0x00, 0x00, // call FrameRoutine
+                            0x48, 0x83, 0xc4, 0x38,       // add rsp, 38h
+                            0x48, 0xcf});                 // iretq
+    place(Text.Data, FrameRoutine - Entry,
+          {0x0f, 0xb7, 0x41, 0x18,       // movzx eax, word [rcx+18h]
+           0x83, 0xe0, 0x03,             // and eax, 3
+           0x83, 0xf8, 0x03,             // cmp eax, 3
+           0x75, 0x04,                   // jne ring0
+           0x83, 0x49, 0x20, 0x01,       // or dword [rcx+20h], 1
+           0x0f, 0xb7, 0x41, 0x30,       // ring0: movzx eax, word [rcx+30h]
+           0x48, 0x8b, 0x51, 0x28,       // mov rdx, [rcx+28h]
+           0x48, 0x89, 0x02,             // mov [rdx], rax
+           0x48, 0x8b, 0x41, 0x08,       // mov rax, [rcx+8]
+           0x48, 0x89, 0x42, 0x08,       // mov [rdx+8], rax
+           0x48, 0x83, 0x41, 0x10, 0x02, // add qword [rcx+10h], 2
+           0xc3});                       // ret
+    break;
+  case EntryFrameShape::LeavesTheStack:
+    Size = 0x0c;
+    Allocated = 0;
+    place(Text.Data, 0x00,
+          {0x48, 0x8b, 0x64, 0x24, 0x18,       // mov rsp, [rsp+18h]
+           0xc7, 0x01, 0x01, 0x00, 0x00, 0x00, // mov [rcx], 1
+           0xc3});                             // ret
+    break;
+  case EntryFrameShape::ReadsTheAddress:
+    Size = 0x09;
+    Allocated = 0;
+    place(Text.Data, 0x00,
+          {0x48, 0x8b, 0x04, 0x24, // mov rax, [rsp]
+           0x48, 0x89, 0x01,       // mov [rcx], rax
+           0x48, 0xcf});           // iretq
+    break;
+  case EntryFrameShape::BuildsItsOwn:
+    Allocated = 0;
+    Size = 0x19;
+    Declared = 0x0c;
+    place(Text.Data, 0x00, {0x48, 0x89, 0xe0,             // mov rax, rsp
+                            0x48, 0x83, 0xec, 0x10,       // sub rsp, 10h
+                            0x50,                         // push rax
+                            0x9c,                         // pushfq
+                            0x6a, 0x10,                   // push 10h
+                            0x51,                         // push rcx
+                            0x48, 0x8b, 0x54, 0x24, 0x38, // mov rdx, [rsp+38h]
+                            0x48, 0x89, 0x11,             // mov [rcx], rdx
+                            0x48, 0x83, 0xc4, 0x30,       // add rsp, 30h
+                            0xc3});                       // ret
+    break;
+  }
+  Img.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = ".text";
+  Code.VA = Entry;
+  Code.Size = 0x80;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Sections.push_back(std::move(Code));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry, Size));
+  if (Kind == EntryFrameShape::HandsOn)
+    Img.Symbols.push_back(Symbol::makeFunc(FrameRoutine, 0x20));
+  if (Kind == EntryFrameShape::HandsOnForGood)
+    Img.Symbols.push_back(Symbol::makeFunc(FrameRoutine, 0x0c));
+  if (Kind == EntryFrameShape::HandsOnAStubsWords)
+    Img.Symbols.push_back(Symbol::makeFunc(FrameRoutine, 0x29));
+  ExceptionFunction Handler;
+  Handler.CodeRange = {Entry, Entry + Size};
+  Handler.Encoding = ExceptionEncoding::X64UnwindV1;
+  Handler.UnwindVersion = 1;
+  Handler.PrologueSize = std::max(Allocated, Declared);
+  if (Allocated)
+    Handler.UnwindOperations.push_back(
+        unwindOp(UnwindOperationKind::AllocateSmall, Allocated, 0x28));
+  if (Kind == EntryFrameShape::HandsOnAStubsWords)
+    Handler.UnwindOperations.push_back(
+        unwindOp(UnwindOperationKind::AllocateSmall, 0, 0x10));
+  UnwindOperation Machine =
+      unwindOp(UnwindOperationKind::PushMachineFrame, Declared);
+  Machine.OpInfo = Kind == EntryFrameShape::ErrorCode;
+  Handler.UnwindOperations.push_back(Machine);
+  Img.ExceptionMetadata.Functions.push_back(std::move(Handler));
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+/// Interrupts itself as the processor does and enters the handler at the C
+/// function `sub_140001000`: the frame holds this code's own selectors, flags
+/// with the carry clear, and a stack with two words for the handler to fill.
+/// The handler returns past the `ud2` it interrupts, with the carry set.
+constexpr const char *InterruptDriver = R"(
+__attribute__((naked, noreturn)) void
+neverd_interrupt_return(uint64_t Ip, uint64_t Cs, uint64_t Flags, uint64_t Sp,
+                        uint64_t Ss) {
+  __asm__("pushq %r8\n\tpushq %rcx\n\tpushq %rdx\n\tpushq %rsi\n\t"
+          "pushq %rdi\n\tiretq");
+}
+__attribute__((naked, noinline)) static uint64_t interrupted(uint64_t *Seen) {
+  __asm__("pushq %rbx\n\tpushq %rbp\n\tpushq %r12\n\tpushq %r13\n\t"
+          "pushq %r14\n\tpushq %r15\n\tpushq %rdi\n\tpushq $0\n\tpushq $0\n\t"
+          "movq %rsp, %rax\n\tandq $-16, %rsp\n\t"
+          ERROR_ALIGN
+          "movl %ss, %ecx\n\tpushq %rcx\n\tpushq %rax\n\tclc\n\tpushfq\n\t"
+          "movl %cs, %ecx\n\tpushq %rcx\n\tleaq 1f(%rip), %rcx\n\tpushq %rcx\n\t"
+          ERROR_PUSH
+          "jmp sub_140001000\n"
+          "1:\tud2\n\t"
+          "setc %al\n\tmovzbl %al, %eax\n\tpopq %rcx\n\tpopq %rdx\n\t"
+          "popq %rdi\n\tmovq %rcx, (%rdi)\n\tmovq %rdx, 8(%rdi)\n\t"
+          "popq %r15\n\tpopq %r14\n\tpopq %r13\n\tpopq %r12\n\tpopq %rbp\n\t"
+          "popq %rbx\n\tretq");
+}
+int main(void) {
+  uint64_t Seen[2] = {0, 0};
+  uint32_t Selector;
+  if (interrupted(Seen) != 1)
+    return 1;
+  __asm__("movl %%ss, %0" : "=r"(Selector));
+  if (Seen[0] != Selector)
+    return 2;
+  return Seen[1] == ERROR_CODE ? 0 : 3;
+}
+)";
+
+TEST(ExceptionEntry, TheProcessorsWordsAreReadFromTheStack) {
+  // Where a call leaves its return address and the home slots of four
+  // registers, which the callee may use as it likes, the processor pushed RIP,
+  // CS, RFLAGS, RSP and SS.  Both views printed the last four as variables
+  // nothing sets; the LLVM route folded the tests of them away.
+  for (const EntryFrameShape Kind :
+       {EntryFrameShape::Plain, EntryFrameShape::ErrorCode,
+        EntryFrameShape::StepsFirst, EntryFrameShape::HandsOn,
+        EntryFrameShape::HandsOnAStubsWords}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    const BinaryImage Img = makeEntryFrameImage(Kind);
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const std::string Source =
+          LLVM ? decompileLLVMC(Img) : decompileHighC(Img);
+      const std::string Text = definitionOf(Source, Entry);
+      ASSERT_FALSE(Text.empty()) << Source;
+      EXPECT_NE(Text.find("llvm.addressofreturnaddress"), std::string::npos)
+          << Text;
+      // Win64 passes a fifth argument where SS stands above an error code.
+      EXPECT_EQ(Text.substr(0, Text.find('\n')).find("arg4"), std::string::npos)
+          << Text;
+      EXPECT_NE(Text.find("neverd_interrupt_return("), std::string::npos)
+          << Text;
+#if defined(__linux__) && defined(__x86_64__)
+      const bool ErrorCode = Kind == EntryFrameShape::ErrorCode;
+      const bool Stub = Kind == EntryFrameShape::HandsOnAStubsWords;
+      const std::string Defines =
+          std::string("#define ERROR_ALIGN \"") +
+          (ErrorCode ? "subq $8, %rsp\\n\\t" : "") +
+          "\"\n#define ERROR_PUSH \"" +
+          (ErrorCode || Stub ? "pushq $0x1234\\n\\t" : "") +
+          (Stub ? "pushq $0x5678\\n\\t" : "") + "\"\n#define ERROR_CODE " +
+          (ErrorCode || Stub ? "0x1234" : "0") + "\n";
+      source_call_execution_test::compileAndRun(Source + Defines +
+                                                InterruptDriver);
+#endif
+    }
+  }
+}
+
+TEST(ExceptionEntry, ARecordReadWithAlignedAccessesIsWhatTheStackHolds) {
+  // The kernel's processor startup stub begins `mov rdi, rsp` and reads the
+  // block it was entered on with movaps.  Behind a call each of those would
+  // fault, and both views stopped at the first; the words a call would leave
+  // unset are the block's.
+  BinaryImage Img = makeExceptionEntryImage(false);
+  place(Img.Segments[0].Data, 0x00,
+        {0x48, 0x89, 0xe7,       // mov rdi, rsp
+         0x0f, 0x28, 0x47, 0x40, // movaps xmm0, [rdi+40h]
+         0x48, 0x8b, 0x4f, 0x08, // mov rcx, [rdi+8]
+         0x0f, 0x11, 0x01,       // movups [rcx], xmm0
+         0x0f, 0x0b,             // ud2
+         0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc});
+  Img.ExceptionMetadata.Functions[0].UnwindOperations.clear();
+  Img.ExceptionMetadata.Functions[0].PrologueSize = 0;
+  Img.ExceptionMetadata.rebuildIndex();
+  for (const std::string &Source : {decompileHighC(Img), decompileLLVMC(Img)}) {
+    const std::string Text = definitionOf(Source, Entry);
+    ASSERT_FALSE(Text.empty()) << Source;
+    EXPECT_EQ(Text.find("& 15) != 0)"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("llvm.addressofreturnaddress"), std::string::npos)
+        << Text;
+    EXPECT_LE(occurrences(Text, "__builtin_trap()"), 1u) << Text;
+  }
+}
+
+TEST(ExceptionEntry, ARoutineHandedTheFrameFindsAllOfIt) {
+  // The handler reads none of the words itself, so only the address it hands
+  // on says that its frame holds them.
+  const BinaryImage Img = makeEntryFrameImage(EntryFrameShape::HandsOnForGood);
+  const std::string High = definitionOf(decompileHighC(Img), Entry);
+  for (const char *Word : {"0", "8", "10", "18", "20"})
+    EXPECT_NE(High.find(std::string("stack_storage.var_") + Word +
+                        " = *(uint64_t *)"),
+              std::string::npos)
+        << Word << High;
+  const std::string LLVM = definitionOf(decompileLLVMC(Img), Entry);
+  EXPECT_NE(LLVM.find("llvm.addressofreturnaddress"), std::string::npos)
+      << LLVM;
+}
+
+TEST(ExceptionEntry, WhatAStubLaidOutIsCopiedWhole) {
+  // Two pushes of a stub and the machine frame, 38h bytes in all, reach the
+  // routine: one copy says so better than a statement for each word.
+  const BinaryImage Img =
+      makeEntryFrameImage(EntryFrameShape::HandsOnAStubsWords);
+  const std::string High = definitionOf(decompileHighC(Img), Entry);
+  EXPECT_EQ(occurrences(High, "__neverd_entry_sp()"), 1u) << High;
+  EXPECT_NE(High.find("__builtin_memcpy("), std::string::npos) << High;
+  EXPECT_NE(High.find("(uint64_t)0x38);"), std::string::npos) << High;
+  const std::string LLVM = definitionOf(decompileLLVMC(Img), Entry);
+  EXPECT_EQ(occurrences(LLVM, "memcpy("), 1u) << LLVM;
+}
+
+TEST(ExceptionEntry, AWordNothingPrintedReadsNamesNoStack) {
+  // `mov rsp, [rsp+18h]` goes back to the interrupted stack. No C statement
+  // reads the stack pointer after it, so none needs the word either.
+  const BinaryImage Img = makeEntryFrameImage(EntryFrameShape::LeavesTheStack);
+  const std::string High = definitionOf(decompileHighC(Img), Entry);
+  EXPECT_NE(High.find("*(uint32_t *)arg0 = 1;"), std::string::npos) << High;
+  EXPECT_EQ(High.find("entry_sp"), std::string::npos) << High;
+  EXPECT_EQ(High.find("noinline"), std::string::npos) << High;
+}
+
+TEST(ExceptionEntry, TheInterruptedAddressHasANameOfItsOwn) {
+  // Nothing changes the word a call would leave as the return address, so C's
+  // name for that serves both reads of it, and the frame holds no copy.
+  const BinaryImage Img = makeEntryFrameImage(EntryFrameShape::ReadsTheAddress);
+  for (const std::string &Source : {decompileHighC(Img), decompileLLVMC(Img)}) {
+    const std::string Text = definitionOf(Source, Entry);
+    ASSERT_FALSE(Text.empty()) << Source;
+    EXPECT_NE(Text.find("__builtin_return_address(0)"), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("var_0"), std::string::npos) << Text;
+  }
+}
+
+TEST(ExceptionEntry, NoCallerPassesAMachineFrame) {
+  // SS stands above an error code where Win64 passes a fifth argument.
+  const BinaryImage Img = makeEntryFrameImage(EntryFrameShape::ErrorCode);
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Summary = Result.CallEntryStackArgs.find(Entry);
+  if (Summary != Result.CallEntryStackArgs.end())
+    EXPECT_EQ(Summary->second, 0);
+  ASSERT_EQ(Result.MedFuncs.size(), 1u);
+  EXPECT_LE(Result.MedFuncs[0].Params.size(), 4u);
+}
+
+TEST(ExceptionEntry, AStubThatPushesTheFrameIsCalled) {
+  // `mov rax, rsp; sub rsp, 10h; push rax; pushfq; ...`: the record declares
+  // the machine frame once the function has built it, below the return address
+  // and home slots of an ordinary call.
+  const BinaryImage Img = makeEntryFrameImage(EntryFrameShape::BuildsItsOwn);
+  for (const std::string &Source : {decompileHighC(Img), decompileLLVMC(Img)}) {
+    const std::string Text = definitionOf(Source, Entry);
+    ASSERT_FALSE(Text.empty()) << Source;
+    EXPECT_EQ(Text.find("addressofreturnaddress"), std::string::npos) << Text;
+  }
 }
 
 // --- The frame a callback takes ---

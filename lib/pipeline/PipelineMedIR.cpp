@@ -183,7 +183,8 @@ void prepareMedStackAccesses(MedFunc &Func, const LowFunc &Source,
                              const MedCallReturnRanges *CallReturns,
                              bool WaitForCalleeFacts,
                              bool CallFreeMachineSource) {
-  Func.EntryKind = functionEntryKind(Func, Image.stackEntryKindAt(Func.Entry));
+  Func.EntryKind = functionEntryKind(Func, Image.stackEntryKindAt(Func.Entry),
+                                     Image.Arch, Image.abiFormat());
   // Tentative display bodies retain their physical operations. Native source
   // frame proofs cannot reject that view or turn it into an executable ABI.
   if (Projection != MedStackProjection::Source || Func.AnalysisOnly)
