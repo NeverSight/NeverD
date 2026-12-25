@@ -2602,5 +2602,38 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         self.assertNotIn("scripts.tests.test_check_docs_i18n", main)
 
 
+class MarkdownLinkCacheTests(unittest.TestCase):
+    def test_repeated_links_parse_each_destination_only_once_per_check(self):
+        source = Path("docs/example.md")
+        target = Path("docs/target.md")
+        other = Path("docs/other.md")
+        view = _PathTextView({
+            source: "[first](target.md#heading) [same](target.md#heading) "
+                    "[missing](target.md#missing) [other](other.md#section) "
+                    "[again](other.md#section)",
+            target: "# Heading",
+            other: "# Section",
+        })
+        with patch.object(view, "exists", side_effect=lambda path: path in (source, target, other),
+                          create=True), patch.object(
+            view, "read_text", wraps=view.read_text
+        ) as reads:
+            errors = []
+            i18n.validate_links((source,), errors, view)
+            self.assertEqual(errors, [
+                "docs/example.md: missing Markdown anchor 'missing' in docs/target.md"
+            ])
+            self.assertEqual([call.args[0] for call in reads.call_args_list],
+                             [source, target, other])
+            # A second invocation has a fresh cache and sees updated documents.
+            view._texts[target] = "# Heading\n# Missing"
+            reads.reset_mock()
+            errors = []
+            i18n.validate_links((source,), errors, view)
+            self.assertEqual(errors, [])
+            self.assertEqual([call.args[0] for call in reads.call_args_list],
+                             [source, target, other])
+
+
 if __name__ == "__main__":
     unittest.main()
