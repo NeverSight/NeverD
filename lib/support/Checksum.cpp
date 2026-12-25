@@ -69,7 +69,11 @@ bool consumeNightlyMarker(std::string_view &Text) {
 
 bool debianNightlyNamesMatch(std::string_view Left, std::string_view Right) {
   while (!Left.empty() && !Right.empty()) {
-    if (consumeNightlyMarker(Left) && consumeNightlyMarker(Right))
+    const bool LeftMarker = consumeNightlyMarker(Left);
+    const bool RightMarker = consumeNightlyMarker(Right);
+    if (LeftMarker != RightMarker)
+      return false;
+    if (LeftMarker)
       continue;
     if (Left.front() != Right.front())
       return false;
