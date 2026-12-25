@@ -535,7 +535,8 @@ TEST(UpdateCheck, FetchesManifestThenFallsBackToReleases) {
   ASSERT_TRUE(Fallback) << Error;
   EXPECT_EQ(Fallback->Version.ReleaseId, "3389.0.8");
   ASSERT_EQ(Fallback->Assets.size(), 2u);
-  EXPECT_EQ(Fallback->Assets[0].Url, "https://example.test/download/NeverD.pkg");
+  EXPECT_EQ(Fallback->Assets[0].Url,
+            "https://example.test/download/NeverD.pkg");
   ASSERT_NE(sumsAsset(*Fallback), nullptr);
   EXPECT_EQ(sumsAsset(*Fallback)->Url,
             "https://example.test/download/SHA256SUMS");
