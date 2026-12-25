@@ -434,7 +434,20 @@ TEST(X86NativeStateAudit, RepTransfersRetainOrderedMemoryAndCompleteState) {
       ASSERT_NE(It, Ops.end());
       EXPECT_EQ(It->Inputs[1], NdVar::reg(Fill ? x86reg::RDI : x86reg::RSI, 8));
       EXPECT_EQ(It->Inputs[2], NdVar::reg(Fill ? x86reg::RCX : x86reg::RDI, 8));
-      EXPECT_EQ(It->Inputs[3], NdVar::reg(Fill ? x86reg::RAX : x86reg::RCX, 8));
+      if (Fill && Width < 8) {
+        // A fill narrower than a word reads its element's lane of the
+        // accumulator alone, widened into the word the operation carries.
+        const auto Lane = std::find_if(Ops.begin(), It, [&](const LowOp &Op) {
+          return Op.Output == It->Inputs[3];
+        });
+        ASSERT_NE(Lane, It);
+        EXPECT_EQ(Lane->Opcode, NdOp::INT_ZEXT);
+        EXPECT_EQ(Lane->Inputs[0], NdVar::reg(x86reg::RAX, Width));
+        EXPECT_EQ(It->Inputs[3].Size, 8U);
+      } else {
+        EXPECT_EQ(It->Inputs[3],
+                  NdVar::reg(Fill ? x86reg::RAX : x86reg::RCX, 8));
+      }
       EXPECT_EQ(It->Inputs[4].Size, X86RepStatusBytes);
       EXPECT_EQ(detail::stringTransferShape(*It)->CompleteState, true);
       for (bool Backward : {false, true})
