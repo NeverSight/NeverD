@@ -511,8 +511,35 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
             RR.IsFP = TRI.isVectorReg(Ex.Output.RegOff);
             Desc.push_back(RR);
           }
-          if (Desc.size() >= 2)
-            StructRetCallees[Op.Inputs[0].ConstVal] = Desc;
+          if (Desc.size() < 2)
+            continue;
+          // A caller reads as much of each register as it uses, so two
+          // callers read different widths of one: `test al, 1` and
+          // `test eax, eax` after a call that returns a tag and a value.
+          // The callee returns in each register what the widest reads of
+          // it, whichever caller is met last; each call takes that record
+          // (widenRecordCarrier) and keeps its own views of it. Callers
+          // that read other registers leave the last one's, as before.
+          const auto [Known, New] =
+              StructRetCallees.try_emplace(Op.Inputs[0].ConstVal, Desc);
+          if (New)
+            continue;
+          std::vector<MedReturnReg> &Shape = Known->second;
+          const bool SameRegisters =
+              Shape.size() == Desc.size() &&
+              std::equal(Shape.begin(), Shape.end(), Desc.begin(),
+                         [](const MedReturnReg &A, const MedReturnReg &B) {
+                           return A.RegOff == B.RegOff && A.IsFP == B.IsFP;
+                         });
+          // Only where every call then takes the function's record
+          // (unifyRegisterRecordCalls): x86-64, outside Go's own results.
+          if (!SameRegisters || Img.Arch != Arch::X64 ||
+              Img.ExceptionMetadata.GoModule) {
+            Shape = std::move(Desc);
+            continue;
+          }
+          for (size_t Field = 0; Field < Shape.size(); ++Field)
+            Shape[Field].Size = std::max(Shape[Field].Size, Desc[Field].Size);
         }
     if (!StructRetCallees.empty())
       for (auto &MF : Result.MedFuncs)

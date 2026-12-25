@@ -1044,6 +1044,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // mode; without the remodel the RETURN finds the trailing registers only
   // before the call, which may change them.
   remodelStructReturnForwarderCalls(Img, Result);
+  unifyRegisterRecordCalls(Img, Result);
   // A va_start forwarder passes C's own va_list only to a parameter that
   // takes one: an import's or a function's named as a routine's va_list form,
   // or one of a function in this image the analysis follows.

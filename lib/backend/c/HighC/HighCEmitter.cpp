@@ -2519,15 +2519,17 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             }
           }
           // A caller that uses the result as an integer or a pointer of up
-          // to a register reads the first register. One that reads any
-          // other value, as a floating one, reads another register.
-          if (!E.IsIndirectCall && E.Type && !E.Type->RegisterReturnRecord &&
+          // to a register, or as the register it comes in with no type of
+          // its own, reads the first register. One that reads any other
+          // value, as a floating one, reads another register.
+          if (!E.IsIndirectCall && !(E.Type && E.Type->RegisterReturnRecord) &&
               (&E != Top || S.Kind != StmtKind::Call)) {
-            const bool Word = E.Type->Kind == NdTypeKind::Int ||
+            const bool Word = !E.Type || E.Type->Kind == NdTypeKind::Int ||
                               E.Type->Kind == NdTypeKind::Ptr;
-            if (Word && E.Type->Size <= RegisterBytes)
+            if (Word && (!E.Type || E.Type->Size <= RegisterBytes))
               ReadAsOneRegister.insert(Name);
-            else if (!Word || E.Type->Size != 2 * RegisterBytes)
+            else if (E.Type->Kind != NdTypeKind::Void &&
+                     (!Word || E.Type->Size != 2 * RegisterBytes))
               OtherThanPair.insert(Name);
           }
           // A recovered register-pair result is wider than one machine word.

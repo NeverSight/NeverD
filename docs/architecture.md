@@ -17180,7 +17180,17 @@ member from the wrong place. A caller that reads only the first register
 reads the low half of the pair, where the record its other callers read gave
 an integer nothing to convert from. Win64 returns `__int128` through a pointer and
 Go code returns a list of values in registers of its own, so their callees
-keep one record. So is one whose
+keep one record. A function the unit defines needs no such declaration: the
+pipeline gives it and every direct call of it one record on x86-64
+(`unifyRegisterRecordCalls`). A call is first typed by what its own caller
+reads of each register and the function by one of its callers, so a caller
+that tests the low byte of a tag and one that tests all of EAX read two
+records of one function. The function returns in each integer register what
+the widest reading reads, each call's result becomes that record, and a read
+of fewer bytes of a field reads them of the whole field, which a temporary
+takes out of the record (`widenRecordCarrier`). The
+definition had taken the widths of whichever caller the pipeline met last
+before, and the callers kept were not always the ones that matched it. So is one whose
 IR fails verification, as
 given or after the C source passes (`c-emission-failed; IR verification
 failed: PHI node has multiple entries for the same basic block with different

@@ -4300,6 +4300,25 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     S = c_detail::sourceRecordValue(
         Defined->ReturnType, typeToC(Defined->ReturnType), typeToC(E.Type), S);
   }
+  // A caller that reads the first of the registers a function of the unit
+  // returns a record in reads the record's first member. One that reads
+  // more of the register than the function returns has no value in C.
+  if (Defined && StatementCall != &E && !E.IsIndirectCall && E.Type &&
+      !E.Type->RegisterReturnRecord &&
+      (E.Type->Kind == NdTypeKind::Int || E.Type->Kind == NdTypeKind::Ptr) &&
+      E.Type->Size <= pointerBytes(Opts.TheArch))
+    if (const TypeRef Returned = declaredFunctionReturnType(*Defined);
+        readsRegisterPair(Returned)) {
+      const TypeRef &First = Returned->Fields.front();
+      if (E.Type->Size > First->Size)
+        throw std::runtime_error(
+            "HighC call reads more of a register than its callee returns");
+      S = "(" + S + ").field_0";
+      if (E.Type->Kind == NdTypeKind::Ptr)
+        S = "(" + typeToC(E.Type) + ")(uintptr_t)" + S;
+      else if (E.Type->Size != First->Size)
+        S = "(" + typeToC(E.Type) + ")" + S;
+    }
   // A callee declared as the register pair it returns in gives this call
   // the record it reads of the two registers.
   if (!E.IsIndirectCall && readsRegisterPair(E.Type) &&

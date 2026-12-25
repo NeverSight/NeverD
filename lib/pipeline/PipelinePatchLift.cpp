@@ -343,6 +343,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
     refineSourcePointerParameters(Img, Result, Dbg);
 
   remodelStructReturnForwarderCalls(Img, Result);
+  unifyRegisterRecordCalls(Img, Result);
 
   // Variadic callees: size each one's overflow stack-parameter list from its
   // now recovered call sites, append the trailing stack parameters, and pad

@@ -284,6 +284,110 @@ void widenPairCarrier(MedBlock &B, size_t I, const TargetRegInfo &TRI,
   }
 }
 
+// A call remodeled from what its own caller reads (modelCallStructReturn)
+// takes the record its callee returns, which holds the widest reading of
+// each register among the callers (unifyRegisterRecordCalls). Its carrier
+// becomes that record. Every read of the carrier, the extract of a field or
+// the view of a clobbered register, read a whole field of the old carrier or
+// bytes of one: it now reads them of the whole field, which a temporary
+// takes out of the record, so the carrier is still read a field at a time.
+// A whole integer pair is one integer, which its readers slice where they
+// read it, as widenPairCarrier leaves them. A carrier read any other way is
+// left as it is. \p Fresh holds identities \p F does not name yet.
+void widenRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
+                        const TargetRegInfo &TRI,
+                        const std::vector<MedReturnReg> &Record,
+                        std::optional<std::pair<int, int>> &Fresh) {
+  MedOp &Call = F.Blocks[BlockIndex].Ops[OpIndex];
+  if (!Call.RegisterReturnFields ||
+      Call.RegisterReturnFields->size() != Record.size())
+    return;
+  const std::vector<MedReturnReg> Views = *Call.RegisterReturnFields;
+  std::vector<uint16_t> Was(Views.size()), Is(Views.size());
+  uint16_t Before = 0, After = 0;
+  bool Wider = false;
+  for (size_t K = 0; K < Record.size(); ++K) {
+    if (Views[K].IsFP || Record[K].IsFP ||
+        Views[K].RegOff != Record[K].RegOff || Views[K].Size > Record[K].Size)
+      return;
+    Was[K] = Before;
+    Is[K] = After;
+    Before += Views[K].Size;
+    After += Record[K].Size;
+    Wider |= Views[K].Size < Record[K].Size;
+  }
+  if (!Wider)
+    return;
+  const MedVar Old = Call.Output;
+  // The reads of the carrier: where each is, the field it reads and where
+  // in the field its bytes begin.
+  struct Read {
+    size_t Block;
+    size_t Op;
+    size_t Field;
+    uint16_t At;
+  };
+  std::vector<Read> Reads;
+  for (size_t B = 0; B < F.Blocks.size(); ++B) {
+    for (const PhiNode &Phi : F.Blocks[B].Phis)
+      for (const auto &Arg : Phi.Args)
+        if (Arg.second == Old)
+          return;
+    const std::vector<MedOp> &Ops = F.Blocks[B].Ops;
+    for (size_t I = 0; I < Ops.size(); ++I)
+      for (unsigned In = 0; In < Ops[I].NumInputs; ++In) {
+        if (Ops[I].Inputs[In] != Old)
+          continue;
+        if (Ops[I].Opcode != NdOp::SUBBYTES || In != 0 ||
+            Ops[I].NumInputs != 2 || !Ops[I].Inputs[1].isConst())
+          return;
+        const uint64_t At = Ops[I].Inputs[1].ConstVal;
+        size_t K = 0;
+        while (K < Views.size() && (At < Was[K] || At + Ops[I].Output.Size >
+                                                       Was[K] + Views[K].Size))
+          ++K;
+        if (K == Views.size())
+          return;
+        Reads.push_back({B, I, K, static_cast<uint16_t>(At - Was[K])});
+      }
+  }
+  Call.RegisterReturnFields =
+      std::make_shared<const std::vector<MedReturnReg>>(Record);
+  Call.Output.Size = After;
+  const MedVar Carrier = Call.Output;
+  if (!Fresh)
+    Fresh = freshIdentities(F);
+  const bool OneInteger = isWholeIntegerReturnPair(Record, TRI);
+  // From the last read back, so that a temporary put before one moves none
+  // still to come.
+  for (const Read &Each : llvm::reverse(Reads)) {
+    std::vector<MedOp> &Ops = F.Blocks[Each.Block].Ops;
+    MedOp &Reader = Ops[Each.Op];
+    if (OneInteger ||
+        (Each.At == 0 && Reader.Output.Size == Record[Each.Field].Size)) {
+      Reader.Inputs[0] = Carrier;
+      Reader.Inputs[1] =
+          MedVar::makeConst(Is[Each.Field] + Each.At, TRI.PointerSize);
+      continue;
+    }
+    MedVar Whole;
+    Whole.Kind = MedVar::Temp;
+    Whole.TheArch = Carrier.TheArch;
+    Whole.Id = Fresh->first++;
+    Whole.SSAVer = 0;
+    Whole.Size = Record[Each.Field].Size;
+    MedOp Extract;
+    Extract.Opcode = NdOp::SUBBYTES;
+    Extract.Addr = Reader.Addr;
+    Extract.Output = Whole;
+    Extract.addInput(Carrier);
+    Extract.addInput(MedVar::makeConst(Is[Each.Field], TRI.PointerSize));
+    Reader.Inputs[0] = Whole;
+    Reader.Inputs[1] = MedVar::makeConst(Each.At, TRI.PointerSize);
+    Ops.insert(Ops.begin() + Each.Op, std::move(Extract));
+  }
+}
+
 } // namespace
 
 /// Every direct call of a function of this module whose register record is
@@ -857,6 +961,66 @@ bool forwardsOwnImport(const BinaryImage &Img, const MedFunc &Stub,
 // earlier in the list and forward in turn (`__fixxfti` tail-calls the stub of
 // `__fixunsxfti`), so the remodel repeats until no call changes; a remodeled
 // call writes a temp and is not remodeled again.
+void unifyRegisterRecordCalls(const BinaryImage &Img, PipelineResult &Result) {
+  // Go code returns a list of values in registers of its own, which its
+  // own passes type (materializeGoCallResults).
+  if (Img.Arch != Arch::X64 || Img.ExceptionMetadata.GoModule)
+    return;
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  llvm::DenseMap<va_t, MedFunc *> Records;
+  for (MedFunc &MF : Result.MedFuncs)
+    if (MF.MultiReturn.size() >= 2 && !MF.SourceParametersBound &&
+        llvm::none_of(MF.MultiReturn,
+                      [](const MedReturnReg &F) { return F.IsFP; }))
+      Records.try_emplace(MF.Entry, &MF);
+  if (Records.empty())
+    return;
+  // The call of \p Op whose fields its own caller's reads sized, and the
+  // function it calls.
+  const auto Callee = [&](const MedOp &Op) -> MedFunc * {
+    if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 ||
+        !Op.Inputs[0].isConst() || Op.Output.Kind != MedVar::Temp ||
+        !Op.RegisterReturnFields || Op.SourceCallHint)
+      return nullptr;
+    MedFunc *Function = Records.lookup(Op.Inputs[0].ConstVal);
+    if (!Function ||
+        Function->MultiReturn.size() != Op.RegisterReturnFields->size())
+      return nullptr;
+    const auto &Views = *Op.RegisterReturnFields;
+    for (size_t K = 0; K < Views.size(); ++K)
+      if (Views[K].IsFP || Views[K].RegOff != Function->MultiReturn[K].RegOff)
+        return nullptr;
+    return Function;
+  };
+  for (const MedFunc &MF : Result.MedFuncs)
+    for (const MedBlock &Blk : MF.Blocks)
+      for (const MedOp &Op : Blk.Ops)
+        if (MedFunc *Function = Callee(Op))
+          for (size_t K = 0; K < Function->MultiReturn.size(); ++K)
+            Function->MultiReturn[K].Size =
+                std::max(Function->MultiReturn[K].Size,
+                         (*Op.RegisterReturnFields)[K].Size);
+  for (MedFunc &MF : Result.MedFuncs) {
+    // The calls to widen, by the identity each keeps while temporaries move
+    // the operations around it.
+    std::vector<std::pair<uint32_t, const MedFunc *>> Calls;
+    for (const MedBlock &Blk : MF.Blocks)
+      for (const MedOp &Op : Blk.Ops)
+        if (const MedFunc *Function = Callee(Op))
+          Calls.emplace_back(Op.CallSiteId, Function);
+    std::optional<std::pair<int, int>> Fresh;
+    for (const auto &[Site, Function] : Calls)
+      for (size_t B = 0, Found = 0; B < MF.Blocks.size() && !Found; ++B)
+        for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I)
+          if (MF.Blocks[B].Ops[I].CallSiteId == Site &&
+              Callee(MF.Blocks[B].Ops[I]) == Function) {
+            widenRecordCarrier(MF, B, I, TRI, Function->MultiReturn, Fresh);
+            Found = 1;
+            break;
+          }
+  }
+}
+
 void remodelStructReturnForwarderCalls(const BinaryImage &Img,
                                        PipelineResult &Result) {
   const auto &TRI = getTargetRegInfo(Img.Arch);

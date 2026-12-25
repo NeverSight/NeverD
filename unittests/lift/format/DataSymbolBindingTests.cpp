@@ -1304,6 +1304,162 @@ TEST_F(DataSymbolBindingTest, CallersBuildTheirRecordsFromTheRegisterPair) {
     EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
 }
 
+// Callers of a function the unit defines read different widths of the
+// registers it returns in: one tests the low byte of the first, another all
+// four bytes of it. The definition took the widths of whichever caller the
+// pipeline met last, so the others read a record it does not return: they
+// were left out of the unit or did not compile, and the ones kept were not
+// the ones that matched. The function now returns in each register what the
+// widest reads of it, every call takes that record, and each caller keeps
+// its own view of it.
+TEST_F(DataSymbolBindingTest, CallersOfADefinedCalleeReadTheRecordItReturns) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const char *Target = "x86_64-linux-gnu";
+  struct Case {
+    const char *Name;
+    const char *Code;
+    std::vector<const char *> Functions;
+    const char *Harness;
+  };
+  // Hidden callees: their callers call them, not their PLT entries.
+  const Case Cases[] = {
+      // Every reading joins to the whole pair.
+      {"joined",
+       "struct pair { long tag; long value; };\n"
+       "__attribute__((noinline, visibility(\"hidden\")))\n"
+       "struct pair make(long v) {\n"
+       "  struct pair p = {v & 1, v + 7};\n"
+       "  return p;\n"
+       "}\n"
+       "long byte_reader(long v) {\n"
+       "  struct pair p = make(v);\n"
+       "  return (signed char)p.tag ? p.value : -1;\n"
+       "}\n"
+       "long word_reader(long v) {\n"
+       "  struct pair p = make(v + 2);\n"
+       "  return (int)p.tag == 1 ? (int)p.value : -2;\n"
+       "}\n"
+       "long word_reader2(long v) {\n"
+       "  struct pair p = make(v + 4);\n"
+       "  return (int)p.tag == 1 ? (int)p.value * 3 : -3;\n"
+       "}\n",
+       {"make", "byte_reader", "word_reader", "word_reader2"},
+       "long byte_reader(long); long word_reader(long);\n"
+       "long word_reader2(long);\n"
+       "int main(void) {\n"
+       "  return byte_reader(3) != 10 || byte_reader(4) != -1 ||\n"
+       "         word_reader(3) != 12 || word_reader(4) != -2 ||\n"
+       "         word_reader2(3) != 42 || word_reader2(4) != -3;\n"
+       "}\n"},
+      // The second register stays four bytes, so the function returns a
+      // record, and the caller that reads only its tag reads the result
+      // once: the call is printed where the read is.
+      {"tagged",
+       "struct pair { long tag; int value; };\n"
+       "__attribute__((noinline, visibility(\"hidden\")))\n"
+       "struct pair make(long v) {\n"
+       "  struct pair p = {v & 1, (int)v + 7};\n"
+       "  return p;\n"
+       "}\n"
+       "long byte_reader(long v) {\n"
+       "  struct pair p = make(v);\n"
+       "  return (signed char)p.tag ? p.value : -1;\n"
+       "}\n"
+       "long whole_reader(long v) {\n"
+       "  struct pair p = make(v + 2);\n"
+       "  return p.tag + p.value;\n"
+       "}\n"
+       "long tag_only(long v) { return make(v + 6).tag * 5; }\n",
+       {"make", "byte_reader", "whole_reader", "tag_only"},
+       "long byte_reader(long); long whole_reader(long); long tag_only(long);\n"
+       "int main(void) {\n"
+       "  return byte_reader(3) != 10 || byte_reader(4) != -1 ||\n"
+       "         whole_reader(3) != 13 || whole_reader(4) != 13 ||\n"
+       "         tag_only(3) != 5 || tag_only(4) != 0;\n"
+       "}\n"}};
+  for (const Case &Each : Cases) {
+    SCOPED_TRACE(Each.Name);
+    auto Loaded = loadBinary(sharedLibrary(Target, Each.Name, Each.Code));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    for (const char *Name : Each.Functions) {
+      const auto *Symbol = Loaded->findSymbol(Name);
+      ASSERT_NE(Symbol, nullptr) << Name;
+      Options.OnlyFunctionEntries.insert(Symbol->Addr);
+    }
+    auto Result = Pipeline().run(*Loaded, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.HighFuncs.size(), Each.Functions.size());
+    CEmitterOptions Emit;
+    Emit.TheArch = Loaded->Arch;
+    Emit.Format = Loaded->Format;
+    Emit.Image = &*Loaded;
+    Emit.EmitIncludes = true;
+    Emit.StructuredExceptionSyntax = false;
+    std::vector<CEmitterOptions::RefusedDefinition> Refused;
+    Emit.RefusedDefinitions = &Refused;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Emit));
+    EXPECT_TRUE(Refused.empty()) << C;
+    for (const char *Kept : Each.Functions)
+      EXPECT_NE(C.find(std::string(Kept) + "("), std::string::npos)
+          << Kept << '\n'
+          << C;
+    const auto Output = tmpFile(std::string(Each.Name) + ".c");
+    std::ofstream(Output) << C;
+    const auto Program = tmpFile(Each.Name);
+    std::vector<std::string> Args = {"-O2", "-fno-strict-aliasing",
+                                     Output.string()};
+    if (CanRunX64ELF) {
+      const auto Harness = tmpFile(std::string(Each.Name) + "-main.c");
+      std::ofstream(Harness) << Each.Harness;
+      Args.push_back(Harness.string());
+    } else {
+      Args.push_back("--target=" + std::string(Target));
+      Args.push_back("-ffreestanding");
+      Args.push_back("-c");
+    }
+    Args.push_back("-o");
+    Args.push_back(Program.string());
+    const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+    EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+    if (CanRunX64ELF && Compile.ok())
+      EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+  }
+  // The LLVM route gave the function an aggregate of one caller's widths
+  // and each call its own: the module failed verification (`zext i64 to
+  // i40`), and with it the whole unit.
+  auto Loaded = loadBinary(sharedLibrary(Target, "tagged-llvm", Cases[1].Code));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  const std::string LLVMC =
+      source(*Loaded, /*LLVM=*/true,
+             {"make", "byte_reader", "whole_reader", "tag_only"});
+  const auto Output = tmpFile("tagged-llvm.c");
+  std::ofstream(Output) << LLVMC;
+  const auto Program = tmpFile("tagged-llvm");
+  std::vector<std::string> Args = {"-O2", "-fno-strict-aliasing", "-w",
+                                   Output.string()};
+  if (CanRunX64ELF) {
+    const auto Harness = tmpFile("tagged-llvm-main.c");
+    std::ofstream(Harness) << Cases[1].Harness;
+    Args.push_back(Harness.string());
+  } else {
+    Args.push_back("--target=" + std::string(Target));
+    Args.push_back("-ffreestanding");
+    Args.push_back("-c");
+  }
+  Args.push_back("-o");
+  Args.push_back(Program.string());
+  const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+  EXPECT_TRUE(Compile.ok()) << Compile.err << LLVMC;
+  if (CanRunX64ELF && Compile.ok())
+    EXPECT_TRUE(exec(Program.string(), {}).ok()) << LLVMC;
+}
+
 // A caller that reads only the first register of a callee's result reads the
 // low half of the pair. The callee had kept the record its other callers
 // read, which no integer converts from: the caller did not compile.

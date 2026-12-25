@@ -800,8 +800,19 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     TypeRef Record = E.Operands[0]->Type;
     if ((!Record || !Record->RegisterReturnRecord) &&
         (E.Operands[0]->Kind == ExprKind::Var ||
-         E.Operands[0]->Kind == ExprKind::Phi))
+         E.Operands[0]->Kind == ExprKind::Phi)) {
       Record = declaredTypeOf(*E.Operands[0], exprStr(*E.Operands[0]));
+      // A result read once prints as its call, which no declaration types:
+      // the record is the call's.
+      if (!Record || !Record->RegisterReturnRecord)
+        if (const auto Forwarded =
+                ValueForward.find(copyForwardName(varName(E.Operands[0]->Var)));
+            Forwarded != ValueForward.end() && Forwarded->second &&
+            Forwarded->second->Kind == ExprKind::Call &&
+            Forwarded->second->Type &&
+            Forwarded->second->Type->RegisterReturnRecord)
+          Record = Forwarded->second->Type;
+    }
     if (Record && Record->RegisterReturnRecord && E.Type) {
       uint64_t Packed = 0;
       for (size_t I = 0; I < Record->Fields.size(); ++I) {
