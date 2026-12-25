@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import contextlib
+import io
 import tempfile
 import unittest
 
@@ -96,6 +98,30 @@ class CheckGuiIconsTest(unittest.TestCase):
         self.assertEqual(len(self.problems('<path d="M2 2h4" transform="translate(.5 0)" '
                                            'stroke="#3B4250"/>')), 1)
         self.assertEqual(len(self.problems('<path d="M2 2h4z 5" stroke="#3B4250"/>')), 1)
+
+    def test_invalid_svg_reports_a_diagnostic_and_continues_the_batch(self) -> None:
+        broken = self.root / "broken.svg"
+        broken.write_text("<svg><path>", encoding="utf-8")
+        bad = self.icon('<path d="M6 4h8.5" stroke="#3B4250"/>', name="bad")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = icons.main([str(broken), str(bad), "--record", str(icons.RECORD)])
+        self.assertEqual(result, 1)
+        self.assertIn("broken.svg:", stderr.getvalue())
+        self.assertIn("bad.svg:", stderr.getvalue())
+
+    def test_unusable_view_box_and_drawn_sizes_are_reported(self) -> None:
+        for box, size in (("0 0 0 16", "16"), ("0 0 16 0", "16"),
+                          ("nan 0 16 16", "16"), ("0 0 16 16", "nan"),
+                          ("0 0 16 16", "0"), ("0 0 invalid 16", "16")):
+            with self.subTest(box=box, size=size):
+                path = self.root / "bad-size.svg"
+                path.write_text(
+                    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}" '
+                    f'width="{size}" height="16"/>', encoding="utf-8")
+                problems = icons.check_icon(path, set())
+                self.assertEqual(len(problems), 1)
+                self.assertIn("bad-size.svg:", problems[0])
 
     def test_main_reports_and_fails(self) -> None:
         bad = self.icon('<path d="M6 4h8.5" stroke="#3B4250"/>', name="bad")

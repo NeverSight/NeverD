@@ -160,12 +160,21 @@ def check_icon(path: Path, allowed: set[str]) -> list[str]:
     """The lines of one icon that fall between two pixels."""
     if path.stem in allowed:
         return []
-    root = ET.parse(path).getroot()
-    view_box = [float(value) for value in root.get("viewBox", "").split()]
-    if len(view_box) != 4:
-        return [f"{path.name}: has no viewBox to tell the size it is drawn on"]
-    width = float(root.get("width", view_box[2]))
-    height = float(root.get("height", view_box[3]))
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as error:
+        return [f"{path.name}: cannot read SVG: {error}"]
+    try:
+        view_box = [float(value) for value in root.get("viewBox", "").split()]
+        if len(view_box) != 4:
+            return [f"{path.name}: has no viewBox to tell the size it is drawn on"]
+        width = float(root.get("width", view_box[2]))
+        height = float(root.get("height", view_box[3]))
+    except ValueError as error:
+        return [f"{path.name}: invalid SVG dimensions: {error}"]
+    if (not all(math.isfinite(value) for value in (*view_box, width, height))
+            or min(view_box[2], view_box[3], width, height) <= 0):
+        return [f"{path.name}: SVG dimensions must be finite and sizes positive"]
     scale_x, scale_y = width / view_box[2], height / view_box[3]
     origin_x, origin_y = view_box[:2]
     strokes: list[tuple[Line, float, str]] = []
@@ -243,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
-        print(f"{len(problems)} line(s) fall between pixels in "
+        print(f"{len(problems)} problem(s) found in "
               f"{len({problem.split(':')[0] for problem in problems})} icon(s)",
               file=sys.stderr)
         return 1
