@@ -9213,6 +9213,33 @@ integer, then move the storage. Only the pointer follows the move.
 Compare the widths and order of volatile image accesses, not just their
 final bytes. A sequence of byte stores is not one word store.
 
+For i386 Linux replay, load the ELF per-CPU template into a distinct CPU
+area. Set the FS descriptor base to the CPU area minus `__per_cpu_start`
+modulo the address width, as in `arch/x86/kernel/setup_percpu.c`. Keep
+the ordinary data and stack segments flat and 32-bit. Check the actual
+FS base, `this_cpu_off` and a nonzero stack guard with a segmented load.
+Do not map the old image at its original address in the relinked run to
+make a bad flat reference succeed. A failed canary check or a transfer
+to an unmodeled handler is not a normal return.
+
+When the backing image moves, account for absolute pointers **inside**
+its data too. Check the loadable bytes against the matching decompressed
+kernel before using its relocation trailer. Follow the table order and
+widths in `arch/x86/boot/compressed/misc.c`, including the subtractive
+32-bit table on amd64. An empty list whose next pointer names itself
+must still be empty after the move. Never slide arbitrary integers just
+because their bit patterns fall inside the image. Keep the baseline
+observations separate from runs with corrected backing data.
+
+Test fixed kernel calls both with and without the callee selected.
+Exercise unused lockdep operands, an ignored hook argument, and a name
+above a pushed node ID. Recompile the same emitted caller separately
+from its callees too: an optimizing C compiler may inline a local callee,
+or elide a call to an empty tracing hook. Keep the joint observations
+and record the independent result separately. When changing a replay
+model, run the preceding objects with the same model before attributing
+an improvement to a decompiler change.
+
 For Linux timer setup, test the caller both alone and with the callee
 selected. Check all five arguments, including the lockdep name and key
 when they are both null. On i386 compare both stack slots at call entry;

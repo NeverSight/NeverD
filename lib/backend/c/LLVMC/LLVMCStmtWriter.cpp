@@ -4564,6 +4564,31 @@ static const char *overflowArithmeticBuiltin(llvm::Intrinsic::ID Kind) {
   }
 }
 
+// LLVM can merge adjacent frame stores into llvm.memset. Recompiling
+// "memset" in a freestanding kernel would introduce an out-of-line call,
+// even at -O0. Only use the inline builtin for a fixed, in-bounds part of
+// an automatic object. A call to the kernel's actual memset isn't an
+// intrinsic and doesn't come through here.
+bool LLVMCWriter::isInlineFrameFill(const llvm::CallBase &Call) const {
+  const auto *Fill = llvm::dyn_cast<llvm::MemSetInst>(&Call);
+  if (!Opts.Image || !Opts.Image->X86LinuxSites || !Fill || Fill->isVolatile())
+    return false;
+  const auto *Count = llvm::dyn_cast<llvm::ConstantInt>(Fill->getLength());
+  if (!Count || Count->getBitWidth() > 64)
+    return false;
+  const auto &Layout = Call.getModule()->getDataLayout();
+  int64_t Offset = 0;
+  const auto *Slot =
+      llvm::dyn_cast<llvm::AllocaInst>(llvm::GetPointerBaseWithConstantOffset(
+          Fill->getRawDest(), Offset, Layout));
+  if (!Slot || !Slot->isStaticAlloca() || Offset < 0)
+    return false;
+  const auto Size = Slot->getAllocationSize(Layout);
+  return Size && !Size->isScalable() &&
+         uint64_t(Offset) <= Size->getFixedValue() &&
+         Count->getZExtValue() <= Size->getFixedValue() - uint64_t(Offset);
+}
+
 bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if (const auto UD0 = renderX86UD0Call(Opts.TheArch, Call)) {
     emitIndent(Indent);
@@ -5283,7 +5308,8 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   }
   if (IID == llvm::Intrinsic::memset) {
     emitIndent(Indent);
-    OS << "memset(" << valueStr(Call.getArgOperand(0)) << ", "
+    OS << (isInlineFrameFill(Call) ? "__builtin_memset_inline(" : "memset(")
+       << valueStr(Call.getArgOperand(0)) << ", "
        << valueStr(Call.getArgOperand(1)) << ", "
        << valueStr(Call.getArgOperand(2)) << ");\n";
     return true;
