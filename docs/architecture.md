@@ -17053,6 +17053,18 @@ words at the call, and take the value the block stored in a word where it
 stored the same bytes last (`forwardBoundCallStackArguments`). Without this
 a call through the ordinary scan could pass the register arguments alone and
 leave out every word the format named.
+A format a message catalog translates names what its message names. The
+result of a lookup (`gettext`, `dcgettext`, `ngettext` and their domain
+forms, `libintlFormatArguments`) whose message registers hold constants is a
+translation of one of those messages, whatever its address is: the scan keeps
+the messages under a key of the result register beside the constants a
+register may hold, a whole copy of the register carries them, any other
+write ends them, and they join across blocks as constants do. A formatted
+call whose format register holds such a translation binds as it would with
+the messages themselves, each of which must name the same arguments. A
+lookup of a message the function is handed, or of two messages that differ,
+says nothing of the call. Before this a translated format with a `double`
+past the vector registers passed vectors for its arguments.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
 Writable or unsupported formats supply no contract. Darwin and Windows retain

@@ -1904,6 +1904,112 @@ TEST(SysVCallContract, ACallTwoPathsShareTakesTheArgumentsBothFormatsName) {
   EXPECT_FALSE(FiveArguments.match(Different)) << Different;
 }
 
+TEST(SysVCallContract, AFormatACatalogTranslatesNamesItsMessagesArguments) {
+  // say(n, who) = printf(gettext("%d of %s\n"), n, who), with RCX left
+  // holding n as well. What the catalog returns has the conversions of the
+  // message it was passed, so the call passes the two the message names and
+  // not the register after them. A lookup of a message the function is
+  // handed says nothing, and neither do two messages that name different
+  // arguments or of which one is handed in, nor a translation the format
+  // register held before another value replaced it.
+  constexpr va_t Say = Text, Lookup = Text + 0x40, Print = Text + 0x48,
+                 Message = 0x402000, Other = 0x402010;
+  enum class Passed {
+    Constant,
+    Given,
+    TwoAlike,
+    TwoDifferent,
+    OneOfTwoGiven,
+    Replaced
+  };
+  const auto Lift = [&](Passed Kind) {
+    const bool Plural = Kind == Passed::TwoAlike ||
+                        Kind == Passed::TwoDifferent ||
+                        Kind == Passed::OneOfTwoGiven;
+    std::vector<uint8_t> Code(0x50, 0xCC);
+    std::vector<uint8_t> SayCode = {0x53,                   // push rbx
+                                    0x41, 0x54,             // push r12
+                                    0x48, 0x83, 0xEC, 0x08, // sub rsp, 8
+                                    0x89, 0xFB,             // mov ebx, edi
+                                    0x49, 0x89, 0xF4};      // mov r12, rsi
+    if (Kind == Passed::Given) {
+      // mov rdi, rsi, and four bytes of nop
+      for (uint8_t B : {0x48, 0x89, 0xF7, 0x0F, 0x1F, 0x40, 0x00})
+        SayCode.push_back(B);
+    } else {
+      for (uint8_t B : {0x48, 0x8D, 0x3D}) // lea rdi, [message]
+        SayCode.push_back(B);
+      for (uint8_t B : rel32(Say + 19, Message))
+        SayCode.push_back(B);
+    }
+    if (Kind == Passed::OneOfTwoGiven) {
+      // mov rsi, r12, and four bytes of nop
+      for (uint8_t B : {0x4C, 0x89, 0xE6, 0x0F, 0x1F, 0x40, 0x00})
+        SayCode.push_back(B);
+    } else if (Plural) {
+      for (uint8_t B : {0x48, 0x8D, 0x35}) // lea rsi, [other]
+        SayCode.push_back(B);
+      for (uint8_t B : rel32(Say + 26, Other))
+        SayCode.push_back(B);
+    }
+    if (Plural)
+      for (uint8_t B : {0x48, 0x63, 0xD3}) // movsxd rdx, ebx
+        SayCode.push_back(B);
+    va_t AfterLookup = Say + (Plural ? 34 : 24);
+    SayCode.push_back(0xE8); // call the lookup
+    for (uint8_t B : rel32(AfterLookup, Lookup))
+      SayCode.push_back(B);
+    for (uint8_t B : {0x48, 0x89, 0xC7}) // mov rdi, rax
+      SayCode.push_back(B);
+    if (Kind == Passed::Replaced) {
+      for (uint8_t B : {0x4C, 0x89, 0xE7}) // mov rdi, r12
+        SayCode.push_back(B);
+      AfterLookup += 3;
+    }
+    for (uint8_t B : {0x89, 0xDE,       // mov esi, ebx
+                      0x4C, 0x89, 0xE2, // mov rdx, r12
+                      0x89, 0xD9,       // mov ecx, ebx
+                      0x31, 0xC0,       // xor eax, eax
+                      0xE8})            // call printf
+      SayCode.push_back(B);
+    for (uint8_t B : rel32(AfterLookup + 17, Print))
+      SayCode.push_back(B);
+    for (uint8_t B : {0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                      0x41, 0x5C,             // pop r12
+                      0x5B,                   // pop rbx
+                      0xC3})                  // ret
+      SayCode.push_back(B);
+    put(Code, Say, SayCode);
+    BinaryImage Img = makeImportImage(
+        Code, {{Say, "say"}},
+        {{Lookup, Plural ? "ngettext" : "gettext"}, {Print, "printf"}});
+    addReadOnlyData(Img, Message, "%d of %s\n");
+    addReadOnlyData(Img, Other,
+                    Kind == Passed::TwoDifferent ? "%s of them\n"
+                                                 : "%d of %s!\n");
+    return liftEntries(Img, {Say});
+  };
+  const llvm::Regex TwoArguments("printf\\([^,;]+, [^,;]+, [^,;]+\\);");
+  for (const Passed Kind : {Passed::Constant, Passed::TwoAlike}) {
+    SCOPED_TRACE(int(Kind));
+    const std::string Source = Lift(Kind);
+    const std::string Body = body(Source, "say");
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_TRUE(TwoArguments.match(Body)) << Body;
+    compileAndRun(Source + R"C(
+int main(void) { return say(3, (int64_t)(uintptr_t)"seven") < 11; }
+)C");
+  }
+  for (const Passed Kind : {Passed::Given, Passed::TwoDifferent,
+                            Passed::OneOfTwoGiven, Passed::Replaced}) {
+    SCOPED_TRACE(int(Kind));
+    const std::string Body = body(Lift(Kind), "say");
+    ASSERT_FALSE(Body.empty());
+    EXPECT_NE(Body.find("printf("), std::string::npos) << Body;
+    EXPECT_FALSE(TwoArguments.match(Body)) << Body;
+  }
+}
+
 TEST(SysVCallContract, MachOConstantFormatMustFitTheReadOnlyDataSection) {
   // Linked Mach-O sections inherit __TEXT's execute permission. Only the
   // format and one integer reach printf, even if later registers are live.
