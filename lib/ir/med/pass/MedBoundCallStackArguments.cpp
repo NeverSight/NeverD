@@ -204,8 +204,27 @@ bool forwardBoundCallStackArguments(MedFunc &Func, BoundStackStores Stores) {
   for (MedBlock &Block : Func.Blocks)
     for (size_t C = 0; C < Block.Ops.size(); ++C) {
       MedOp &Call = Block.Ops[C];
-      if ((Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL) ||
-          !Call.IntegerCallSignature)
+      if (Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL)
+        continue;
+      // A formatted call's stack operands are the loads made for it at the
+      // call (LowToMedConverter::bindFormattedCall).
+      if (Call.ExactArguments && !Call.IntegerCallSignature &&
+          Stores == BoundStackStores::Proven) {
+        for (unsigned I = 1; I < Call.NumInputs; ++I) {
+          MedVar &Operand = Call.Inputs[I];
+          const auto Load = definitionBefore(Block, C, Operand);
+          if (!Load || Block.Ops[*Load].Opcode != NdOp::LOAD ||
+              Block.Ops[*Load].Addr != Call.Addr)
+            continue;
+          if (const auto Value =
+                  storedValue(Block, *Load, Definitions, nullptr, Stores)) {
+            Operand = *Value;
+            Changed = true;
+          }
+        }
+        continue;
+      }
+      if (!Call.IntegerCallSignature)
         continue;
       const auto &Parameters = Call.IntegerCallSignature->Parameters;
       if (Call.NumInputs != Parameters.size() + 1 ||

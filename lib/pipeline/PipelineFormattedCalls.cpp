@@ -204,21 +204,26 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
   unsigned Vectors = 0;
   for (const SourceParameterTypeHint &Parameter : Signature.Parameters) {
     const SourceABIValueLocation &Location = Parameter.Location;
-    const bool Floating =
-        Location.Kind == SourceABICarrierKind::FloatingRegister;
-    // The amd64 kernel uses integer words only. Once the register bank
-    // fills, the same placement supplies the exact stack offsets. Other
-    // stack conventions still use the ordinary argument scan.
+    const bool Vector = Location.Kind == SourceABICarrierKind::FloatingRegister;
+    // Once a register bank of the amd64 convention fills, each further
+    // argument of its class is one stack word, a double too, and the same
+    // placement supplies the exact stack offsets. The kernel uses integer
+    // words only. Other stack conventions still use the ordinary argument
+    // scan.
     const bool Stack =
-        KernelLog && Location.Kind == SourceABICarrierKind::Stack;
-    if (!Stack && !Floating &&
+        Img.Arch == Arch::X64 && Location.Kind == SourceABICarrierKind::Stack;
+    if (!Stack && !Vector &&
         Location.Kind != SourceABICarrierKind::IntegerRegister)
+      return std::nullopt;
+    const bool Floating = Vector || (Stack && Parameter.Type &&
+                                     Parameter.Type->Kind == NdTypeKind::Float);
+    if (Stack && Location.EntryStackOffset <= 0)
       return std::nullopt;
     Result.Arguments.push_back(
         {Location.RegisterOffset, Location.ValueBytes, Floating,
          Parameter.Type && Parameter.Type->Kind == NdTypeKind::Ptr,
          Stack ? static_cast<uint32_t>(Location.EntryStackOffset) : 0u});
-    Vectors += Floating;
+    Vectors += Vector;
   }
   // The caller counts the vector arguments in AL; a format that disagrees
   // with it is not the one the call passes.
@@ -415,13 +420,20 @@ void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
     for (const va_t Root : *Each)
       if (Root != F.Entry)
         Roots.insert(Root);
-  const bool AtBlocks = llvm::all_of(Roots, [&](va_t Root) {
-    return llvm::any_of(F.Blocks, [&](const LowBlock &Block) {
-      return Block.StartAddr == Root;
+  // Every function of a run comes here: one without other roots, as most
+  // are, needs no index of where its blocks begin.
+  bool AtBlocks = true;
+  if (!Roots.empty()) {
+    std::vector<va_t> Starts;
+    Starts.reserve(F.Blocks.size());
+    for (const LowBlock &Block : F.Blocks)
+      Starts.push_back(Block.StartAddr);
+    llvm::sort(Starts);
+    AtBlocks = llvm::all_of(Roots, [&](va_t Root) {
+      return std::binary_search(Starts.begin(), Starts.end(), Root);
     });
-  });
-  collectFormattedCalls(Img, F.Blocks, Calls,
-                        CallRegisterBodyView(F).HasIndependentRoots,
+  }
+  collectFormattedCalls(Img, F.Blocks, Calls, !Roots.empty(),
                         AtBlocks ? &Roots : nullptr);
 }
 

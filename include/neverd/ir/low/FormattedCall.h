@@ -20,8 +20,9 @@
 namespace neverd {
 
 /// One argument of a formatted call, in source order. A floating argument
-/// is the low lane of its vector register. An amd64 kernel integer argument
-/// past the register bank occupies a stack slot above the return address.
+/// is the low lane of its vector register. An amd64 argument past its
+/// register bank occupies a stack word above the return address, a double
+/// as that word's bits.
 struct FormattedCallArgument {
   uint64_t Register = 0;
   uint16_t Bytes = 0;

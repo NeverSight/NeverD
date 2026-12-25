@@ -17040,8 +17040,19 @@ exceptional entry, the function's entry and each other root begin with
 nothing known, and a block waits until one of its predecessors is scanned.
 Bodies whose block view keeps only the presence of other roots, not where
 they begin, keep block-local format analysis, including when read from the
-callee cache. Without a format, an AArch64 call took a register only some
-way set as a variadic argument, whose unset way traps.
+callee cache. A function of the run knows where its roots begin on every
+architecture: C++ code ends a block at each call that may throw, so a format
+set just before such a call is one block away from it, and x86-64 functions
+with landing pads read block by block passed a parser's trace calls the
+registers a format never named. Without a format, an AArch64 call took a
+register only some way set as a variadic argument, whose unset way traps.
+On x86-64 the same placement gives each argument past its register bank one
+stack word above the return address, a `double` as that word's bits
+(`FormattedCallArgument::EntryStackOffset`): the call's inputs load those
+words at the call, and take the value the block stored in a word where it
+stored the same bytes last (`forwardBoundCallStackArguments`). Without this
+a call through the ordinary scan could pass the register arguments alone and
+leave out every word the format named.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
 Writable or unsupported formats supply no contract. Darwin and Windows retain

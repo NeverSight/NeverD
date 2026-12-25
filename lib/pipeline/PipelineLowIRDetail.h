@@ -199,8 +199,8 @@ WindowsEHContinuationRootTestResult collectWindowsEHContinuationRootsForTesting(
 
 /// The calls in \p F to a printf-family routine whose format is a constant
 /// string the image holds, keyed by the call instruction's address, added
-/// to \p Calls.  Only a convention whose formatted calls pass every argument
-/// in a register lists them (CallArgumentConvention::FormattedCallArguments).
+/// to \p Calls.  Only a convention that places every argument a format
+/// names lists them (CallArgumentConvention::FormattedCallArguments).
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
                            std::map<va_t, FormattedCall> &Calls);
 /// The same for \p Blocks, which other roots than the first block enter

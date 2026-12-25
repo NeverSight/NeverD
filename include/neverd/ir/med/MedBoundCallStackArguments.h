@@ -6,8 +6,9 @@
 ///
 /// \file
 /// The stack arguments of a call whose integer contract binds them before SSA
-/// (MedOp::IntegerCallSignature) are loads of the caller's outgoing slots at
-/// the call.  Where the block itself stored a slot last, the call passes the
+/// (MedOp::IntegerCallSignature), and those a format names
+/// (MedOp::ExactArguments), are loads of the caller's outgoing slots at the
+/// call.  Where the block itself stored a slot last, the call passes the
 /// stored value, as a call whose arguments ABI recovery collects from that
 /// store does.
 ///

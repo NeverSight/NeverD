@@ -1560,6 +1560,139 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, AFormatNamesTheStackWordsAFormattedCallPasses) {
+  // fmt_five(buf, n, a, b, c, d) = snprintf(buf, n, "%ld %ld %ld %ld %ld",
+  // a, b, c, d, a): the format names five arguments, of which d and a go
+  // in stack words. The call passes all five, where it passed the three in
+  // registers alone.
+  constexpr va_t FmtFive = Text, Stub = Text + 0x30, Format = 0x402000;
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  std::vector<uint8_t> FmtFiveCode = {0x48, 0x83, 0xEC, 0x08, // sub rsp, 8
+                                      0x52,                   // push rdx
+                                      0x41, 0x51,             // push r9
+                                      0x4D, 0x89, 0xC1,       // mov r9, r8
+                                      0x49, 0x89, 0xC8,       // mov r8, rcx
+                                      0x48, 0x89, 0xD1,       // mov rcx, rdx
+                                      0x48, 0x8D, 0x15};      // lea rdx, [fmt]
+  for (uint8_t B : rel32(FmtFive + 23, Format))
+    FmtFiveCode.push_back(B);
+  for (uint8_t B : {0x31, 0xC0, // xor eax, eax
+                    0xE8})      // call snprintf
+    FmtFiveCode.push_back(B);
+  for (uint8_t B : rel32(FmtFive + 30, Stub))
+    FmtFiveCode.push_back(B);
+  for (uint8_t B : {0x48, 0x83, 0xC4, 0x18, // add rsp, 0x18
+                    0xC3})                  // ret
+    FmtFiveCode.push_back(B);
+  put(Code, FmtFive, FmtFiveCode);
+  BinaryImage Img =
+      makeImportImage(Code, {{FmtFive, "fmt_five"}, {Stub, "snprintf_stub"}},
+                      {{Stub, "snprintf"}});
+  addReadOnlyData(Img, Format, "%ld %ld %ld %ld %ld");
+  const std::string Source = liftEntries(Img, {FmtFive});
+  const std::string Body = body(Source, "fmt_five");
+  ASSERT_FALSE(Body.empty()) << Source;
+  // The pushed registers themselves, not the words they were pushed to.
+  EXPECT_EQ(Body.find("var_"), std::string::npos) << Body;
+  const size_t Call = Body.find("\"%ld %ld %ld %ld %ld\", ");
+  ASSERT_NE(Call, std::string::npos) << Body;
+  const llvm::StringRef Passed = llvm::StringRef(Body).substr(Call).take_until(
+      [](char C) { return C == ';'; });
+  EXPECT_EQ(Passed.count(','), 5u) << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("unknown"), std::string::npos) << Body;
+  compileAndRun(Source + R"(
+#include <string.h>
+int main(void) {
+  char Text[32];
+  fmt_five((int64_t)(uintptr_t)Text, sizeof Text, 1, 2, 3, 4);
+  return strcmp(Text, "1 2 3 4 1") == 0 ? 0 : 1;
+}
+)");
+}
+
+TEST(SysVCallContract, AFormatReachesItsCallInAFunctionAnotherRootEnters) {
+  // fmt_show(buf, n, a, x) = snprintf(buf, n, "%d %.2f", a, x), the format
+  // set one block before the call, as C++ code that may throw at the call
+  // has it, in a function a second root enters: a block of its own whose
+  // address the function takes. The format still reaches the call; read
+  // block by block, the call took its arguments from the ordinary scan.
+  constexpr va_t FmtShow = Text, Stub = Text + 0x40, Format = 0x402000;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  std::vector<uint8_t> FmtShowCode = {0x48, 0x8D, 0x05}; // lea rax, [other]
+  for (uint8_t B : rel32(FmtShow + 7, FmtShow + 0x24))
+    FmtShowCode.push_back(B);
+  for (uint8_t B : {0x48, 0x89, 0x07,  // mov [rdi], rax
+                    0x89, 0xD1,        // mov ecx, edx
+                    0x48, 0x8D, 0x15}) // lea rdx, [fmt]
+    FmtShowCode.push_back(B);
+  for (uint8_t B : rel32(FmtShow + 19, Format))
+    FmtShowCode.push_back(B);
+  for (uint8_t B : {0xEB, 0x00, // jmp +0: the call begins a block
+                    0xB0, 0x01, // mov al, 1
+                    0xE9})      // jmp snprintf
+    FmtShowCode.push_back(B);
+  for (uint8_t B : rel32(FmtShow + 28, Stub))
+    FmtShowCode.push_back(B);
+  put(Code, FmtShow, FmtShowCode);
+  put(Code, FmtShow + 0x24, {0x31, 0xC0, 0xC3}); // xor eax, eax; ret
+  BinaryImage Img =
+      makeImportImage(Code, {{FmtShow, "fmt_show"}, {Stub, "snprintf_stub"}},
+                      {{Stub, "snprintf"}});
+  addReadOnlyData(Img, Format, "%d %.2f");
+  const std::string Source = liftEntries(Img, {FmtShow});
+  const std::string Body = body(Source, "fmt_show");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("\"%d %.2f\", arg2, arg3)"), std::string::npos) << Body;
+}
+
+TEST(SysVCallContract, ADoubleAFormatNamesInAStackWordIsItsBits) {
+  // fmt_nine(buf, n, x0 .. x7) = snprintf(buf, n, "%.1f ... %.1f", x0 ..
+  // x7, x0): the ninth double finds the vector registers full and goes in a
+  // stack word.
+  constexpr va_t FmtNine = Text, Stub = Text + 0x30, Format = 0x402000;
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  std::vector<uint8_t> FmtNineCode = {0x48, 0x83, 0xEC, 0x18, // sub rsp, 0x18
+                                      0xF2, 0x0F, 0x11, 0x04,
+                                      0x24,              // movsd [rsp], xmm0
+                                      0x48, 0x8D, 0x15}; // lea rdx, [fmt]
+  for (uint8_t B : rel32(FmtNine + 16, Format))
+    FmtNineCode.push_back(B);
+  for (uint8_t B : {0xB0, 0x08, // mov al, 8
+                    0xE8})      // call snprintf
+    FmtNineCode.push_back(B);
+  for (uint8_t B : rel32(FmtNine + 23, Stub))
+    FmtNineCode.push_back(B);
+  for (uint8_t B : {0x48, 0x83, 0xC4, 0x18, // add rsp, 0x18
+                    0xC3})                  // ret
+    FmtNineCode.push_back(B);
+  put(Code, FmtNine, FmtNineCode);
+  BinaryImage Img =
+      makeImportImage(Code, {{FmtNine, "fmt_nine"}, {Stub, "snprintf_stub"}},
+                      {{Stub, "snprintf"}});
+  addReadOnlyData(Img, Format, "%.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f");
+  const std::string Source = liftEntries(Img, {FmtNine});
+  const std::string Body = body(Source, "fmt_nine");
+  ASSERT_FALSE(Body.empty()) << Source;
+  const size_t Call = Body.find("%.1f\", ");
+  ASSERT_NE(Call, std::string::npos) << Body;
+  const llvm::StringRef Passed = llvm::StringRef(Body).substr(Call).take_until(
+      [](char C) { return C == ';'; });
+  EXPECT_EQ(Passed.count(','), 9u) << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+  // The stored double itself, not the word it was stored to.
+  EXPECT_EQ(Body.find("var_"), std::string::npos) << Body;
+  compileAndRun(Source + R"(
+#include <string.h>
+int main(void) {
+  char Text[64];
+  fmt_nine((int64_t)(uintptr_t)Text, sizeof Text, 1.5, 2.5, 3.5, 4.5, 5.5,
+           6.5, 7.5, 8.5);
+  return strcmp(Text, "1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 1.5") == 0 ? 0 : 1;
+}
+)");
+}
+
 TEST(SysVCallContract, ASharedCallTakesTheFormatAnotherBodyGivesIt) {
   // b(x) = printf("%d", x) loads the format and calls; a jumps straight to
   // that call with its own registers, a(f, x) = printf(f, x).  A run that

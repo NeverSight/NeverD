@@ -5599,10 +5599,8 @@ bool computeCallRegisterEffects(
   if (ImageSummaries) {
     // The run's formatted calls, joined in its functions' order as below.
     for (const LowFunc &LF : Result.LowFuncs) {
-      const CallRegisterBodyView Body(LF);
       std::map<va_t, FormattedCall> Calls;
-      pipeline_detail::collectFormattedCalls(Img, Body.Blocks, Calls,
-                                             Body.HasIndependentRoots);
+      pipeline_detail::collectFormattedCalls(Img, LF, Calls);
       for (auto &[Address, Call] : Calls)
         Result.FormattedCalls.emplace(Address, std::move(Call));
     }
@@ -5651,8 +5649,11 @@ bool computeCallRegisterEffects(
     ReadOnlyBytesScope ReadScope(Img);
     for (size_t I; (I = Claim()) < N;) {
       const CallRegisterBodyView Body(Result.LowFuncs[I]);
-      pipeline_detail::collectFormattedCalls(Img, Body.Blocks, OwnCalls[I],
-                                             Body.HasIndependentRoots);
+      // A function of the run knows where its other roots begin, its
+      // landing pads among them: a format one block sets reaches the call
+      // the next block makes, as C++ code that may throw splits them.
+      pipeline_detail::collectFormattedCalls(Img, Result.LowFuncs[I],
+                                             OwnCalls[I]);
       OwnReads[I] = pipeline_detail::formattedCallReadsOf(Img, OwnCalls[I]);
       // The run's own bounds checks read as a callee's do
       // (formattedCallReads), where every function of a whole image is the

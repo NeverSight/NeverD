@@ -1516,6 +1516,9 @@ bool LowToMedConverter::bindFormattedCall(MedBlock &MB, MedOp &MOp,
     if (Argument.Pointer)
       MOp.ExactPointerInputs |= uint64_t(1) << (MOp.NumInputs - 1);
     if (Argument.EntryStackOffset) {
+      // A double in a stack word is that word's bits.
+      if (Argument.Floating)
+        MOp.ExactFloatInputs |= uint64_t(1) << (MOp.NumInputs - 1);
       MOp.addInput(loadCallStackArgument(MB, LOp, Argument.EntryStackOffset,
                                          Argument.Bytes, MOp.IsTailCall));
       continue;
