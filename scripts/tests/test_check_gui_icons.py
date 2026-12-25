@@ -56,6 +56,17 @@ class CheckGuiIconsTest(unittest.TestCase):
         # A 16 px grid drawn at 32 px doubles every coordinate and stroke.
         self.assertEqual(self.problems('<path d="M6 4h8" stroke="#3B4250"/>', size=32), [])
 
+    def test_view_box_origin_moves_lines_to_the_drawn_pixel_grid(self) -> None:
+        glyph = self.root / "offset.svg"
+        header = ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
+                  'viewBox="0.5 -0.5 16 16">')
+        for coordinate, expected in ((4, 0), (4.5, 2)):
+            with self.subTest(coordinate=coordinate):
+                glyph.write_text(
+                    header + f'<path d="M2 {coordinate}h8M{coordinate} 2v8" '
+                    'fill="none" stroke="black"/></svg>', encoding="utf-8")
+                self.assertEqual(len(icons.check_icon(glyph, set())), expected)
+
     def test_fill_edge_between_pixels_needs_a_stroke_over_it(self) -> None:
         # The warning's bar had its top edge inside a pixel row.
         bar = '<path d="M7 5.5h2v4.5H7z" fill="#FFFFFF"/>'
