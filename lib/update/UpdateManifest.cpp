@@ -19,12 +19,20 @@ void setError(std::string *Error, std::string Message) {
     *Error = std::move(Message);
 }
 
-std::optional<UpdateAsset> parseAsset(const Json &Value) {
+enum class AssetSource { Manifest, GitHubRelease };
+
+std::optional<UpdateAsset> parseAsset(const Json &Value, AssetSource Source) {
   if (!Value.is_object())
     return std::nullopt;
   UpdateAsset Asset;
   Asset.Name = Value.value("name", "");
-  Asset.Url = Value.value("url", Value.value("browser_download_url", ""));
+  if (Source == AssetSource::GitHubRelease) {
+    Asset.Url = Value.value("browser_download_url", "");
+    if (Asset.Url.empty())
+      Asset.Url = Value.value("url", "");
+  } else {
+    Asset.Url = Value.value("url", Value.value("browser_download_url", ""));
+  }
   Asset.Size = Value.value("size", std::uint64_t{0});
   Asset.Sha256 = Value.value("sha256", "");
   if (Value.contains("install_modes") && Value["install_modes"].is_array()) {
@@ -98,7 +106,7 @@ std::optional<UpdateRelease> parseManifest(std::string_view JsonText,
     Release.Tag = "v" + Version->ReleaseId;
   if (Root.contains("assets") && Root["assets"].is_array()) {
     for (const auto &Item : Root["assets"])
-      if (auto Asset = parseAsset(Item))
+      if (auto Asset = parseAsset(Item, AssetSource::Manifest))
         Release.Assets.push_back(std::move(*Asset));
   }
   return Release;
@@ -149,7 +157,7 @@ std::optional<UpdateRelease> parseGitHubReleases(std::string_view JsonText,
   Best.Version = *BestVersion;
   if (BestItem->contains("assets") && (*BestItem)["assets"].is_array()) {
     for (const auto &AssetJson : (*BestItem)["assets"])
-      if (auto Asset = parseAsset(AssetJson))
+      if (auto Asset = parseAsset(AssetJson, AssetSource::GitHubRelease))
         Best.Assets.push_back(std::move(*Asset));
   }
   return Best;
