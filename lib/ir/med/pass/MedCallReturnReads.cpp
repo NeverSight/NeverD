@@ -1094,15 +1094,25 @@ static bool checkSourceCallReturnReads(
     for (const MedOp *Call : Registration.PrivateCallbacks)
       CallEnds.erase(Call);
   }
-  std::vector<const MedOp *> UnboundedCalls;
-  std::vector<MedVar> UnboundedStacks;
-  for (const auto &[Call, End] : CallEnds)
-    if (!End)
+  // The calls no end is known for yet, in program order: a proof keeps what
+  // it learned for the calls that follow.
+  const auto Unbounded = [&](std::vector<const MedOp *> &Pending,
+                             std::vector<MedVar> &Stacks, auto Wanted) {
+    for (const MedOp *Call : Calls) {
+      const auto End = CallEnds.find(Call);
+      if (End == CallEnds.end() || End->second || !Wanted(Call))
+        continue;
       if (const auto Found = StackPointers.find(Call);
           Found != StackPointers.end()) {
-        UnboundedCalls.push_back(Call);
-        UnboundedStacks.push_back(Found->second);
+        Pending.push_back(Call);
+        Stacks.push_back(Found->second);
       }
+    }
+  };
+  std::vector<const MedOp *> UnboundedCalls;
+  std::vector<MedVar> UnboundedStacks;
+  Unbounded(UnboundedCalls, UnboundedStacks,
+            [](const MedOp *) { return true; });
   if (!UnboundedCalls.empty()) {
     const auto Bounds =
         entryStackOffsetRanges(Func, UnboundedStacks, Image.Arch,
@@ -1192,13 +1202,7 @@ static bool checkSourceCallReturnReads(
   {
     std::vector<const MedOp *> Pending;
     std::vector<MedVar> PendingStacks;
-    for (const auto &[Call, End] : CallEnds)
-      if (!End)
-        if (const auto Found = StackPointers.find(Call);
-            Found != StackPointers.end()) {
-          Pending.push_back(Call);
-          PendingStacks.push_back(Found->second);
-        }
+    Unbounded(Pending, PendingStacks, [](const MedOp *) { return true; });
     if (!Pending.empty()) {
       if (!charge(Remaining, Pending.size()))
         return Exhausted();
@@ -1228,14 +1232,11 @@ static bool checkSourceCallReturnReads(
   if (!Loads.empty()) {
     std::vector<const MedOp *> Pending;
     std::vector<MedVar> PendingStacks;
-    for (const auto &[Call, End] : CallEnds)
-      if (!End && !CallBelow.count(Call) &&
-          sourceCallReturnAddressBias(&Image, Image.Arch, Call->Addr) == Width)
-        if (const auto Found = StackPointers.find(Call);
-            Found != StackPointers.end()) {
-          Pending.push_back(Call);
-          PendingStacks.push_back(Found->second);
-        }
+    Unbounded(Pending, PendingStacks, [&](const MedOp *Call) {
+      return !CallBelow.count(Call) &&
+             sourceCallReturnAddressBias(&Image, Image.Arch, Call->Addr) ==
+                 Width;
+    });
     if (!Pending.empty()) {
       if (!charge(Remaining, Pending.size()))
         return Exhausted();

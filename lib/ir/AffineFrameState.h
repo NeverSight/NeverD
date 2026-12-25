@@ -64,8 +64,16 @@ public:
   static constexpr uint64_t MaxAlignment =
       ::neverd::limits::ir::kAffineFrameStateMaxAlignment;
 
-  explicit AffineFrameState(llvm::function_ref<bool(size_t)> Consume)
-      : Consume(Consume) {}
+  /// The incoming stack pointer is \p EntryResidue modulo \p EntryAlignment,
+  /// a power of two: a mask no stronger takes a known amount off one of its
+  /// coordinates.
+  explicit AffineFrameState(llvm::function_ref<bool(size_t)> Consume,
+                            uint64_t EntryAlignment = 1,
+                            uint64_t EntryResidue = 0)
+      : Consume(Consume), EntryAlignment(EntryAlignment),
+        EntryResidue(EntryResidue) {
+    assert(std::has_single_bit(EntryAlignment));
+  }
 
   static Result invalid() { return {}; }
   static Result constant(int64_t Offset) { return {Kind::Value, Offset}; }
@@ -179,11 +187,17 @@ public:
     return std::pair(Low, High);
   }
 
-  void clear() {
+  /// Drops the equations but keeps the anchors: a value read before still
+  /// names its own.
+  void clearEquations() {
     Nodes.clear();
     Pending.clear();
-    Anchors.clear();
     SolvedCount = 0;
+  }
+
+  void clear() {
+    clearEquations();
+    Anchors.clear();
   }
 
 private:
@@ -243,6 +257,16 @@ private:
       if (const auto Offset =
               checkedAffineOffset(Source.Offset, U.Delta, U.Subtract))
         Out = {StateKind::Value, *Offset, Source.Anchor};
+      return true;
+    }
+    if (Source.Anchor == 0 && U.Alignment <= EntryAlignment) {
+      const uint64_t Low =
+          (static_cast<uint64_t>(Source.Offset) + EntryResidue) &
+          (U.Alignment - 1);
+      if (const auto Offset =
+              checkedAffineOffset(Source.Offset, static_cast<int64_t>(Low),
+                                  /*Subtract=*/true))
+        Out = {StateKind::Value, *Offset, 0};
       return true;
     }
     // An anchor at least as aligned is a multiple of the alignment, which
@@ -366,6 +390,8 @@ private:
   }
 
   llvm::function_ref<bool(size_t)> Consume;
+  uint64_t EntryAlignment;
+  uint64_t EntryResidue;
   std::vector<Node> Nodes;
   std::vector<PendingEdge> Pending;
   std::vector<Origin> Anchors;

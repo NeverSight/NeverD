@@ -14193,6 +14193,25 @@ cycles, unknown roots, conflicting anchors, intermediate overflow, budget
 exhaustion, incremental graph growth and cache reset. A seeded independent
 backward path-constraint oracle checks cyclic equation results. Repeated
 diamond graphs check linear evidence growth rather than a wall-clock cutoff.
+`AMaskNoStrongerThanTheEntryIsAnExactOffset` takes a stack that is 12 modulo
+16 at entry: a mask up to 16 has an exact offset there, and one of 32 starts an
+anchor. `DroppingTheEquationsKeepsTheAnchors` reads an anchor again after the
+equations of the query that made it are gone.
+
+`MedStackAlignment.ARealignedFrameKeepsItsBoundsPastAnyNumberOfCalls` in
+`NeverDMedStackAlignmentTests` pushes and pops more often after `and sp, -64`
+than a nested proof follows, and each value keeps its range of 63 bytes and its
+upper bound. `ALoopOfBalancedCallsKeepsARealignedFrame` does so around a loop
+with one calling arm, and expects no bound where that arm pops a word too many.
+`ArmsThatEndAtDifferentDepthsKeepTheHigherBound` joins an arm that leaves an
+argument on the stack, and `AMaskTheEntrySettlesIsExactInALoop` masks the x64
+stack pointer on each turn, exact only where the frame already is aligned.
+`I386CallContract.ARealignedFrameReadsItsArgumentPastCalls` runs the C of an
+unoptimized i386 function that realigns its stack, makes room for each double
+with `lea esp, [esp-8]`, calls in a loop and up to forty times after it, and
+reads its parameter through EBX each time. Where the proof loses the pointer in
+the 64-bit address a LEA computes, the second call may write its return address
+over the parameter and the function is refused.
 
 `HighEntryStackOffsets.*` in `NeverDHighControlFlowTests` checks the shared
 affine solver's SSA adapter against independent path constraints and the prior

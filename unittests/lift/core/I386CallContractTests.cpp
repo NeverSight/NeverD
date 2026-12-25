@@ -1514,6 +1514,63 @@ int main(void) {
             [](const std::string &) {});
 }
 
+TEST(I386CallContract, ARealignedFrameReadsItsArgumentPastCalls) {
+  // int wrap(int count) {
+  //   int total = count;
+  //   for (int i = 0; i < count; ++i) total += lrint(i);
+  //   ... total += lrint(count), as often as Calls says ...
+  //   return total + count; }
+  // GCC code that realigns the stack keeps where its arguments are in EBX,
+  // and every use of count reads it there again. No call writes its return
+  // address over it: each is made below the frame, where
+  // `lea esp, [esp-8]` made room for its double.
+  for (const unsigned Calls : {0u, 40u}) {
+    SCOPED_TRACE(Calls);
+    std::vector<uint8_t> Code = {
+        0x8D, 0x4C, 0x24, 0x04,                   // lea ecx, [esp+4]
+        0x83, 0xE4, 0xF0,                         // and esp, -16
+        0xFF, 0x71, 0xFC,                         // push [ecx-4]
+        0x55, 0x89, 0xE5,                         // push ebp; mov ebp, esp
+        0x53, 0x51,                               // push ebx; push ecx
+        0x83, 0xEC, 0x10,                         // sub esp, 0x10
+        0x89, 0xCB,                               // mov ebx, ecx
+        0x8B, 0x03, 0x89, 0x45, 0xF4,             // mov eax, [ebx]
+                                                  // mov [ebp-0xc], eax
+        0xC7, 0x45, 0xF0, 0x00, 0x00, 0x00, 0x00, // mov [ebp-0x10], 0
+        0xEB, 0x1D};                              // jmp test
+    const std::vector<uint8_t> Through = callThroughSlot(slot(0));
+    // sub esp, 8; fild dword ptr [ebp-0x10]; lea esp, [esp-8]
+    // fstp qword ptr [esp]; call [slot]; add esp, 0x10; add [ebp-0xc], eax
+    std::vector<uint8_t> Call = {0x83, 0xEC, 0x08, 0xDB, 0x45, 0xF0, 0x8D,
+                                 0x64, 0x24, 0xF8, 0xDD, 0x1C, 0x24};
+    Call.insert(Call.end(), Through.begin(), Through.end());
+    Call.insert(Call.end(), {0x83, 0xC4, 0x10, 0x01, 0x45, 0xF4});
+    Code.insert(Code.end(), Call.begin(), Call.end());
+    Code.insert(Code.end(), {0x83, 0x45, 0xF0, 0x01, // add [ebp-0x10], 1
+                             0x8B, 0x03,             // test: mov eax, [ebx]
+                             0x39, 0x45, 0xF0,       // cmp [ebp-0x10], eax
+                             0x7C, 0xDC});           // jl to the call
+    for (unsigned I = 0; I < Calls; ++I)
+      Code.insert(Code.end(), Call.begin(), Call.end());
+    Code.insert(Code.end(), {0x8B, 0x03,       // mov eax, [ebx]
+                             0x03, 0x45, 0xF4, // add eax, [ebp-0xc]
+                             0x8D, 0x65, 0xF8, // lea esp, [ebp-8]
+                             0x59, 0x5B, 0x5D, // pop ecx; pop ebx; pop ebp
+                             0x8D, 0x61, 0xFC, // lea esp, [ecx-4]
+                             0xC3});           // ret
+    runOnI386(makeELFImage(Code, {"lrint"}),
+              R"(#include <math.h>
+#define lrint neverd_test_lrint
+long lrint(double);
+)",
+              R"(
+long lrint(double value) { return value * value; }
+int main(void) { return wrap(5) != 40 + 25 * )" +
+                  std::to_string(Calls) + ";\n}\n",
+              [](const std::string &) {});
+  }
+}
+
 TEST(I386CallContract, ACallKeepsTheVolatileRegistersItsCalleeNeverWrites) {
   // MSVC /O2 passes a value in ECX across a local callee that never writes
   // it, as a throw passes the object a constructor left there: every i386

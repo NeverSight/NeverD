@@ -1237,6 +1237,19 @@ displacements and joins the value depends on together: every edge into a join
 must agree, and every loop of joins needs a way in from the entry. One solution
 answers for each value of its system, so the queries of a function visit a
 definition once (`kMedStackAlignmentMaxJointSteps`).
+A realignment the entry's own alignment does not settle, as the `and esp, -16`
+of an i386 function entered on any multiple of four, has no exact offset. It
+starts an origin of its own in the same equations (`jointStackOffset`), a
+bounded number of bytes below the value it rounds, and everything at a constant
+distance from it keeps that distance and has bounds from the entry, however
+many calls push and pop in between. A call's return address is thereby known
+to lie below a frame slot read after the call. A 32-bit LEA computes its
+address in a 64-bit container, and both this proof and the nested one take the
+low half of a zero-extended pointer for that pointer: unoptimized GCC code
+makes room for each double with `lea esp, [esp-8]`. Where the ways into a join
+differ, as after an arm that leaves its arguments on the stack, the highest of
+them still bounds the join from above, and one bound holds for every query
+that reaches the value (`entryStackOffsetUpperBounds`).
 GCC's stack clash protection allocates a frame larger than a page in a loop
 (`lea -SIZE(%rsp), %r11; L: sub $PAGE, %rsp; orq $0, (%rsp); cmp %r11, %rsp;
 jne L`), whose RSP no constant offset describes. The loop falls out only where

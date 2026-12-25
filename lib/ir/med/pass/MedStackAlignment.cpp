@@ -142,6 +142,9 @@ public:
         AddressBytes(TRI.addressRegisterBytes()), Architecture(Architecture),
         Format(Format), Entry(Entry), FollowJoins(FollowJoins),
         OnlySeededRoots(OnlySeededRoots), Definitions(definitionCapacity(Func)),
+        JointFrame(JointWork,
+                   guaranteedEntryStackAlignment(Architecture, Format, Entry),
+                   syntheticEntryStackResidue(Architecture, Format, Entry)),
         CallReturns(CallReturns), RangeImage(RangeImage) {
     for (const MedBlock &Block : Func.Blocks) {
       for (const PhiNode &Phi : Block.Phis) {
@@ -204,6 +207,9 @@ public:
     }
   }
 
+  StackOffsetProof(const StackOffsetProof &) = delete;
+  StackOffsetProof &operator=(const StackOffsetProof &) = delete;
+
   std::optional<AlignmentResult> alignment(const MedOp &Op,
                                            unsigned Depth = 0) {
     if (Depth == 0)
@@ -259,24 +265,60 @@ public:
                : std::nullopt;
   }
 
+  std::optional<int64_t> cyclicStackOffset(const MedVar &Value) {
+    const auto Joint = jointStackOffset(Value);
+    return Joint && !Joint->Anchor ? std::optional(Joint->Offset)
+                                   : std::nullopt;
+  }
+
+private:
+  /// Where the joint equations put a value: at \p Offset from the entry
+  /// stack pointer, or from the \p Anchor a realignment of it made.
+  struct JointOffset {
+    int64_t Offset = 0;
+    uint32_t Anchor = 0;
+  };
+
+  /// The bounds of \p Joint from the entry stack pointer, both of which the
+  /// native width must hold.
+  std::optional<EntryStackOffsetRange> bounds(const JointOffset &Joint) const {
+    const auto Anchor = JointFrame.anchorBounds(Joint.Anchor);
+    if (!Anchor)
+      return std::nullopt;
+    const auto Lower =
+        safety::detail::checkedStackOffset(Anchor->first, Joint.Offset, false);
+    const auto Upper =
+        safety::detail::checkedStackOffset(Anchor->second, Joint.Offset, false);
+    if (!Lower || !Upper || !fitsPointerOffset(*Lower) ||
+        !fitsPointerOffset(*Upper))
+      return std::nullopt;
+    return EntryStackOffsetRange{*Lower, *Upper};
+  }
+
+  std::optional<EntryStackOffsetRange> jointRange(const MedVar &Value) {
+    if (!FollowJoins || OnlySeededRoots || AllowedDefinitions)
+      return std::nullopt;
+    const auto Joint = jointStackOffset(Value);
+    return Joint ? bounds(*Joint) : std::nullopt;
+  }
+
   // A join of SP versions may close over several overlapping loops, each
   // with different outgoing stack arguments. Solve the reachable equations
   // together: all incoming edges must agree, every component needs an entry
   // origin, and even an adjustment cancelled later must fit the pointer.
+  // A realignment the entry's own alignment does not settle starts an origin
+  // of its own, whose distance from the entry stack pointer is only bounded.
   // One solution answers for every value of its system, so all queries of a
   // function visit each definition once; a system over the limit refuses its
   // values.
-  std::optional<int64_t> cyclicStackOffset(const MedVar &Root) {
+  std::optional<JointOffset> jointStackOffset(const MedVar &Root) {
     using Frame = detail::AffineFrameState;
-    size_t Remaining = kMaxJointSteps;
-    bool Complete = true;
-    auto Charge = [&](size_t N) {
-      if (N > Remaining)
-        return Complete = false;
-      Remaining -= N;
-      return true;
-    };
-    Frame State(Charge);
+    JointWork = {kMaxJointSteps, true};
+    JointFrame.clearEquations();
+    auto &Remaining = JointWork.Remaining;
+    auto &Complete = JointWork.Complete;
+    auto &Charge = JointWork;
+    auto &State = JointFrame;
     llvm::DenseMap<Key, Frame::Result> Nodes;
     llvm::SmallVector<std::pair<ValueDefinition *, Frame::Result>, 16> Pending;
     auto Input = [&](const MedVar &V) {
@@ -295,7 +337,8 @@ public:
           !sameOccurrence(Def->Join ? Def->Join->Output : Def->Op->Output, V))
         return Frame::invalid();
       if (const auto Known = JointOffsets.find(K); Known != JointOffsets.end())
-        return Known->second ? Frame::constant(*Known->second)
+        return Known->second ? Frame::anchored(Known->second->Anchor,
+                                               Known->second->Offset)
                              : Frame::invalid();
       auto [At, New] = Nodes.try_emplace(K);
       if (New) {
@@ -321,6 +364,11 @@ public:
         return Frame::invalid();
       if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
         return Input(Op.Inputs[0]);
+      Steps = 0;
+      if (const MedVar *Native = nativeAddressRoundTrip(Op))
+        return Input(*Native);
+      if (const auto Mask = alignmentMask(Op, AddressBytes))
+        return State.align(Input(Op.Inputs[Mask->BaseIndex]), Mask->Alignment);
       if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB) ||
           Op.NumInputs != 2)
         return Frame::invalid();
@@ -343,10 +391,11 @@ public:
       State.define(Node, Transfer(*Def));
     }
     const auto Answer =
-        [&](const Frame::Result &Node) -> std::optional<int64_t> {
+        [&](const Frame::Result &Node) -> std::optional<JointOffset> {
       const auto At = Complete ? State.value(Node) : Frame::invalid();
-      return At.K == Frame::Kind::Value && Complete ? std::optional(At.Offset)
-                                                    : std::nullopt;
+      if (At.K != Frame::Kind::Value || !Complete)
+        return std::nullopt;
+      return JointOffset{At.Offset, At.Anchor};
     };
     if (Result.K != Frame::Kind::Reference)
       return Answer(Result);
@@ -355,13 +404,14 @@ public:
     if (AddressBytes < 8)
       for (const auto &Entry : Nodes)
         if (const auto Offset = Answer(Entry.second);
-            Offset && !fitsPointerOffset(*Offset))
+            Offset && !bounds(*Offset))
           Complete = false;
     for (const auto &Entry : Nodes)
       JointOffsets.try_emplace(Entry.first, Answer(Entry.second));
     return JointOffsets.lookup(key(Root));
   }
 
+public:
   std::optional<int64_t> independentOffset(const MedVar &Value) {
     // Keep a root query's budget and cycle state independent of earlier roots.
     // Active definitions and assumptions are restored by the traversal itself.
@@ -374,7 +424,13 @@ public:
     return offset(Value);
   }
 
+  /// The bounds of \p Value's offset from the entry stack pointer. The joint
+  /// equations answer for a value at a constant distance from a realigned
+  /// stack pointer, however many pushes and joins lie between; the nested
+  /// proof takes bounded dynamic amounts too.
   std::optional<EntryStackOffsetRange> range(const MedVar &Value) {
+    if (const auto Joint = jointRange(Value))
+      return Joint;
     Steps = 0;
     return resolveRange(Value, 0);
   }
@@ -390,6 +446,8 @@ public:
   /// cycle that can raise the offset, or an input with no way from an exact
   /// offset, leaves no bound.
   std::optional<int64_t> upperBound(const MedVar &Value) {
+    if (const auto Joint = jointRange(Value))
+      return Joint->Max;
     Steps = 0;
     const auto *SavedCallReturns = CallReturns;
     const auto RestoreCalls =
@@ -405,14 +463,18 @@ public:
         return Bounded->Max;
       CallReturns = nullptr;
     }
+    struct Node;
     struct Edge {
-      Key From;
+      Node *From;
       int64_t Delta;
     };
     struct Node {
       std::optional<int64_t> Bound;
       std::vector<Edge> In;
+      MedVar Occurrence;
       bool Exact = false;
+      bool Expanded = false;
+      bool Ordered = false;
     };
     std::map<Key, Node> Nodes;
     std::vector<MedVar> Work{Value};
@@ -423,9 +485,18 @@ public:
           (Current.Kind != MedVar::Reg && Current.Kind != MedVar::Temp))
         return std::nullopt;
       const Key K = key(Current);
-      if (Nodes.count(K))
-        continue;
       Node &N = Nodes[K];
+      if (N.Expanded)
+        continue;
+      N.Expanded = true;
+      N.Occurrence = Current;
+      if (const auto Known = UpperBounds.find(K);
+          Known != UpperBounds.end() &&
+          sameOccurrence(Known->second.first, Current)) {
+        N.Bound = Known->second.second;
+        N.Exact = true;
+        continue;
+      }
       const auto Found = Definitions.find(K);
       ValueDefinition *Definition =
           Found == Definitions.end() ? nullptr : &Found->second;
@@ -459,7 +530,7 @@ public:
         continue;
       }
       const auto Follow = [&](const MedVar &From, int64_t Delta) {
-        N.In.push_back({key(From), Delta});
+        N.In.push_back({&Nodes[key(From)], Delta});
         Work.push_back(From);
       };
       if (Definition->Join) {
@@ -518,30 +589,40 @@ public:
       if (Displacement.getUnsignedMax().isNegative()) {
         if (!stableScalarConstant(Delta) || !Displacement.isSingleElement())
           return std::nullopt;
-        if (Subtract) {
-          // SUB SP, -N cleans up outgoing arguments just like ADD SP, N.
-          // Keep this as a rising edge, not a new root: the complete cycle
-          // must still prove that every way back balances the pushes.
-          const auto Raise = safety::detail::checkedStackOffset(
-              0, Displacement.getUnsignedMax().getSExtValue(), true);
-          if (!Raise || !fitsPointerOffset(*Raise))
-            return std::nullopt;
-          Follow(Op->Inputs[BaseIndex], *Raise);
-          continue;
-        }
-        // ADD SP, -N is an allocation. Require checked native-width bounds
-        // (including any realignment) rather than an unbounded backedge.
-        const auto Bounded = resolveRange(Current, 0);
-        if (!Bounded || Steps > kMaxProofSteps)
+        // SUB SP, -N cleans up outgoing arguments just like ADD SP, N, and
+        // ADD SP, -N allocates just like SUB SP, N. Keep the first as a
+        // rising edge, not a new root: the complete cycle must still prove
+        // that every way back balances the pushes.
+        const auto Step = safety::detail::checkedStackOffset(
+            0, Displacement.getUnsignedMax().getSExtValue(), Subtract);
+        if (!Step || !fitsPointerOffset(*Step))
           return std::nullopt;
-        N.Bound = Bounded->Max;
-        N.Exact = true;
+        Follow(Op->Inputs[BaseIndex], *Step);
         continue;
       }
       const int64_t Raise =
           Subtract ? -int64_t(Displacement.getUnsignedMin().getZExtValue())
                    : int64_t(Displacement.getUnsignedMax().getZExtValue());
       Follow(Op->Inputs[BaseIndex], Raise);
+    }
+    // Take a value after the ones it is reached from, as far as no loop
+    // forbids it: pushes, pops and joins then settle in one round.
+    Node &Root = Nodes.at(key(Value));
+    std::vector<Node *> Order;
+    std::vector<std::pair<Node *, size_t>> Path{{&Root, 0}};
+    Root.Ordered = true;
+    while (!Path.empty()) {
+      auto &[N, Next] = Path.back();
+      if (Next == N->In.size()) {
+        Order.push_back(N);
+        Path.pop_back();
+        continue;
+      }
+      Node *From = N->In[Next++].From;
+      if (!From->Ordered) {
+        From->Ordered = true;
+        Path.emplace_back(From, 0);
+      }
     }
     // Relax every way in until nothing rises. Without a cycle that raises the
     // offset this settles within one round per value.
@@ -550,31 +631,34 @@ public:
       if (Round > Nodes.size())
         return std::nullopt;
       Changed = false;
-      for (auto &[K, N] : Nodes) {
-        if (N.Exact)
+      for (Node *N : Order) {
+        if (N->Exact)
           continue;
-        for (const Edge &E : N.In) {
+        for (const Edge &E : N->In) {
           if (++Steps > kMaxProofSteps)
             return std::nullopt;
-          const auto From = Nodes.find(E.From);
-          if (From == Nodes.end() || !From->second.Bound)
+          if (!E.From->Bound)
             continue;
           const auto Raised = safety::detail::checkedStackOffset(
-              *From->second.Bound, E.Delta, false);
+              *E.From->Bound, E.Delta, false);
           if (!Raised || !fitsPointerOffset(*Raised))
             return std::nullopt;
-          if (!N.Bound || *Raised > *N.Bound) {
-            N.Bound = Raised;
+          if (!N->Bound || *Raised > *N->Bound) {
+            N->Bound = Raised;
             Changed = true;
           }
         }
       }
     }
-    for (const auto &[K, N] : Nodes)
-      for (const Edge &E : N.In)
-        if (!Nodes.at(E.From).Bound)
+    for (const Node *N : Order)
+      for (const Edge &E : N->In)
+        if (!E.From->Bound)
           return std::nullopt;
-    return Nodes.at(key(Value)).Bound;
+    // Each value reached has every way into it here, so its bound is its own
+    // whichever query asks.
+    for (const auto &[K, N] : Nodes)
+      UpperBounds.insert_or_assign(K, std::pair{N.Occurrence, *N.Bound});
+    return Root.Bound;
   }
 
   llvm::ConstantRange scalar(const MedVar &Value) {
@@ -878,6 +962,8 @@ private:
       return std::nullopt;
     if (Op->Opcode == NdOp::COPY && Op->NumInputs == 1)
       return resolveResidue(Op->Inputs[0], Alignment, Depth + 1);
+    if (const MedVar *Native = nativeAddressRoundTrip(*Op))
+      return resolveResidue(*Native, Alignment, Depth + 2);
     if ((Op->Opcode != NdOp::INT_ADD && Op->Opcode != NdOp::INT_SUB) ||
         Op->NumInputs != 2 || Op->Inputs[0].Size != AddressBytes ||
         Op->Inputs[1].Size != AddressBytes)
@@ -1114,6 +1200,8 @@ private:
       return std::nullopt;
     if (Op->Opcode == NdOp::COPY && Op->NumInputs == 1)
       return resolveRange(Op->Inputs[0], Depth + 1);
+    if (const MedVar *Native = nativeAddressRoundTrip(*Op))
+      return resolveRange(*Native, Depth + 2);
     if (const auto Mask = alignmentMask(*Op, AddressBytes)) {
       // A stronger alignment than the entry ABI guarantees still only
       // subtracts 0..alignment-1 bytes. Do not assume an exact residue.
@@ -1689,8 +1777,23 @@ private:
   llvm::DenseMap<Key, llvm::SmallVector<FailedRoot, 1>> FailedRoots;
   /// The definitions the kept failed proofs looked at, in all.
   size_t FailedRootDefinitions = 0;
-  /// What cyclicStackOffset answered for each value of a system it solved.
-  llvm::DenseMap<Key, std::optional<int64_t>> JointOffsets;
+  /// What upperBound answered for each value a query reached.
+  llvm::DenseMap<Key, std::pair<MedVar, int64_t>> UpperBounds;
+  /// The work the joint equations of one query may still take.
+  struct JointBudget {
+    size_t Remaining = 0;
+    bool Complete = true;
+    bool operator()(size_t N) {
+      if (N > Remaining)
+        return Complete = false;
+      Remaining -= N;
+      return true;
+    }
+  } JointWork;
+  /// The equations of the current query and the anchors of every one so far.
+  detail::AffineFrameState JointFrame;
+  /// What jointStackOffset answered for each value of a system it solved.
+  llvm::DenseMap<Key, std::optional<JointOffset>> JointOffsets;
   bool ExactQuery = false;
   unsigned ActiveJoins = 0;
   /// The single-input definitions active above the first join of an exact

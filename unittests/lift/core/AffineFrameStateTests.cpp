@@ -13,6 +13,7 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <tuple>
 #include <utility>
 
 using Frame = neverd::detail::AffineFrameState;
@@ -360,4 +361,52 @@ TEST(AffineFrameState, AlignmentOfAReferenceSolvesWithItsInput) {
   EXPECT_EQ(P.Graph.anchorBounds(Value.Anchor),
             std::make_pair(int64_t{-27}, int64_t{-12}));
   EXPECT_EQ(P.Graph.align(Frame::constant(-12), 16).Anchor, Value.Anchor);
+}
+
+TEST(AffineFrameState, AMaskNoStrongerThanTheEntryIsAnExactOffset) {
+  // An i386 stack that is 12 modulo 16 at entry: `sub esp, 8; and esp, -16`
+  // takes 4 more bytes off, as (12 - 8) & 15 says. A stronger mask takes an
+  // amount the entry does not tell, and starts an anchor.
+  size_t Work = 0;
+  const auto Consume = [&](size_t Amount) {
+    Work += Amount;
+    return true;
+  };
+  Frame Graph(Consume, /*EntryAlignment=*/16, /*EntryResidue=*/12);
+  const auto At = [&](int64_t Offset, uint64_t Alignment) {
+    return Graph.value(Graph.align(Frame::constant(Offset), Alignment));
+  };
+  for (const auto &[Offset, Alignment, Expected] :
+       {std::tuple<int64_t, uint64_t, int64_t>{-8, 16, -12},
+        {-12, 16, -12},
+        {-13, 16, -28},
+        {0, 16, -12},
+        {4, 16, 4},
+        {-6, 4, -8},
+        {-7, 8, -12}}) {
+    SCOPED_TRACE(Offset);
+    SCOPED_TRACE(Alignment);
+    const auto Result = At(Offset, Alignment);
+    ASSERT_EQ(Result.K, Frame::Kind::Value);
+    EXPECT_EQ(Result.Anchor, 0u);
+    EXPECT_EQ(Result.Offset, Expected);
+  }
+  const auto Stronger = At(-8, 32);
+  ASSERT_EQ(Stronger.K, Frame::Kind::Value);
+  EXPECT_NE(Stronger.Anchor, 0u);
+}
+
+TEST(AffineFrameState, DroppingTheEquationsKeepsTheAnchors) {
+  Proof P;
+  const auto Aligned = P.Graph.value(P.Graph.align(Frame::constant(-4), 16));
+  ASSERT_EQ(Aligned.K, Frame::Kind::Value);
+  ASSERT_NE(Aligned.Anchor, 0u);
+  const auto Bounds = P.Graph.anchorBounds(Aligned.Anchor);
+  P.Graph.clearEquations();
+  // The value still names its anchor, and a later alignment another one.
+  EXPECT_EQ(P.Graph.anchorBounds(Aligned.Anchor), Bounds);
+  const auto Later = P.Graph.value(P.Graph.align(Frame::constant(-64), 16));
+  ASSERT_EQ(Later.K, Frame::Kind::Value);
+  EXPECT_NE(Later.Anchor, Aligned.Anchor);
+  EXPECT_NE(P.Graph.anchorBounds(Later.Anchor), Bounds);
 }
