@@ -17060,9 +17060,10 @@ into incoming argument storage.
 
 Constant printf formats may reach a shared call from several blocks. A bounded
 fixed point retains at most four constants per register and publishes only
-after convergence. Every possible format must assign the same argument
-registers, widths and classes; an argument is a pointer only if every format
-says so. Missing predecessors and partial writes discard incoming facts, and
+after convergence. Every possible format must place its arguments in the same
+registers and stack words, class for class. A place one format reads as an
+`int` and another as a `long` is passed whole, as the machine passes it: the
+`int` is its low bytes. An argument is a pointer only if every format says so. Missing predecessors and partial writes discard incoming facts, and
 a call those of the registers the convention does not preserve: a loop keeps
 its format in AArch64's X22 across its calls. An Itanium landing pad begins
 with what the calls that unwind into it leave in the preserved registers,
@@ -17096,6 +17097,22 @@ the messages themselves, each of which must name the same arguments. A
 lookup of a message the function is handed, or of two messages that differ,
 says nothing of the call. Before this a translated format with a `double`
 past the vector registers passed vectors for its arguments.
+Paths whose formats name different arguments can still share a call: a
+compiler merges the equal ends of `fprintf(f, "%s", a)` and
+`fprintf(f, "%s %s", a, b)`, each path having set its format and its own last
+words up before it jumps to the rest. No one argument list is that call's, and
+the scan of the shared block passed only the words that block pushes. The
+format scan records such a call with what each path passes
+(`SharedFormattedCall`), and a source view converts a copy of the function in
+which each path that jumps there makes the call itself
+(`projectSharedFormattedCalls`): its block runs the shared operations up to the
+call in place of the jump and goes on where the call returns, as the program
+was written. The copied operations take the jump's address, which no label and
+no other call has, so the shared block and its call keep theirs. A path that
+falls through, and one whose format nothing is known of, stay with the shared
+block, whose call is bound only where all that stay agree. Shared operations
+that call, or a block an exception enters or leaves, are not copied, and
+machine views keep the function as it is.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
 Writable or unsupported formats supply no contract. Darwin and Windows retain

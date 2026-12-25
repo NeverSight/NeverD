@@ -467,6 +467,10 @@ struct PipelineResult {
   /// The calls in LowFuncs whose constant format names every argument they
   /// read, keyed by the call instruction's address.
   std::map<va_t, FormattedCall> FormattedCalls;
+  /// The formatted calls in LowFuncs that paths with different formats
+  /// share, by function entry.  Source views give each path its own
+  /// (projectSharedFormattedCalls).
+  std::map<va_t, std::vector<SharedFormattedCall>> SharedFormattedCalls;
   /// Positional arguments implied by the incoming stack slots a lifted callee
   /// reads, including through tail calls (0 when none), keyed by callee
   /// entry. Absent entries leave the stack arguments to the call-site scan.

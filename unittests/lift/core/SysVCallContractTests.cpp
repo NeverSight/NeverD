@@ -1854,8 +1854,8 @@ TEST(SysVCallContract, ACallTwoPathsShareTakesTheArgumentsBothFormatsName) {
   // report(flag, n, s, c) prints n with "%lu%c" in one arm and s with
   // "%s%c" in the other, and both arms jump to one __fprintf_chk call, as
   // sed's cross-jumped calls do.  Each arm sets the format and its two
-  // arguments; the call passes them all whichever arm ran.  Formats that name
-  // their arguments in different registers say nothing about the call.
+  // arguments; the call passes them all whichever arm ran.  Where the formats
+  // name different arguments, each arm makes the call its own describes.
   constexpr va_t Report = Text, Stub = Text + 0x40, First = 0x402000,
                  Second = 0x402010;
   const auto Lift = [&](const char *FirstFormat, const char *SecondFormat) {
@@ -1900,8 +1900,12 @@ TEST(SysVCallContract, ACallTwoPathsShareTakesTheArgumentsBothFormatsName) {
   EXPECT_TRUE(FiveArguments.match(Shared)) << Shared;
   const std::string Different = Lift("%lu%c", "%s");
   ASSERT_FALSE(Different.empty());
-  EXPECT_NE(Different.find("__fprintf_chk("), std::string::npos) << Different;
-  EXPECT_FALSE(FiveArguments.match(Different)) << Different;
+  const llvm::Regex FourArguments(
+      "__fprintf_chk\\([^,]+, 2, \"%s\", [^,]+\\);");
+  EXPECT_TRUE(FiveArguments.match(Different)) << Different;
+  EXPECT_TRUE(FourArguments.match(Different)) << Different;
+  EXPECT_EQ(llvm::StringRef(Different).count("__fprintf_chk("), 2u)
+      << Different;
 }
 
 TEST(SysVCallContract, AFormatACatalogTranslatesNamesItsMessagesArguments) {
@@ -2007,6 +2011,182 @@ int main(void) { return say(3, (int64_t)(uintptr_t)"seven") < 11; }
     ASSERT_FALSE(Body.empty());
     EXPECT_NE(Body.find("printf("), std::string::npos) << Body;
     EXPECT_FALSE(TwoArguments.match(Body)) << Body;
+  }
+}
+
+TEST(SysVCallContract, EachPathToASharedCallPassesWhatItsFormatNames) {
+  // pick(buf, v, kind) = sprintf(buf, "...", v[0..5]) where kind is not
+  // zero, and sprintf(buf, "...", v[0..4]) where it is. The compiler merged
+  // the two calls: each path sets its format up and pushes the words the
+  // other does not, then both push v[4] and call. No one argument list is
+  // that call's, and the ordinary scan passed what the shared block set up
+  // alone. Each path has its call again.
+  constexpr va_t Pick = Text, Stub = Text + 0x80, Six = Text + 0x1000,
+                 Five = Text + 0x1040;
+  const std::vector<uint8_t> TwoPaths = {
+      0x4C, 0x8B, 0x56, 0x20, 0x4C, 0x8B, 0x5E, 0x28, 0x48, 0x8B, 0x4E, 0x08,
+      0x4C, 0x8B, 0x46, 0x10, 0x4C, 0x8B, 0x4E, 0x18, 0x48, 0x89, 0xD0, 0x48,
+      0x8B, 0x16, 0x48, 0x85, 0xC0, 0x74, 0x0F, 0x48, 0x8D, 0x35, 0xDA, 0x0F,
+      0x00, 0x00, 0x48, 0x83, 0xEC, 0x08, 0x41, 0x53, 0xEB, 0x0B, 0x48, 0x8D,
+      0x35, 0x0B, 0x10, 0x00, 0x00, 0x48, 0x83, 0xEC, 0x10, 0x41, 0x52, 0x31,
+      0xC0, 0xE8, 0x3E, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x18, 0xC3};
+  const std::vector<uint8_t> ThreePaths = {
+      0x4C, 0x8B, 0x56, 0x20, 0x4C, 0x8B, 0x5E, 0x28, 0x48, 0x8B, 0x4E, 0x08,
+      0x4C, 0x8B, 0x46, 0x10, 0x4C, 0x8B, 0x4E, 0x18, 0x48, 0x89, 0xD0, 0x48,
+      0x8B, 0x16, 0x48, 0x85, 0xC0, 0x74, 0x21, 0x48, 0x83, 0xF8, 0x01, 0x74,
+      0x0C, 0x48, 0x8B, 0x76, 0x30, 0x48, 0x83, 0xEC, 0x08, 0x41, 0x53, 0xEB,
+      0x1A, 0x48, 0x8D, 0x35, 0xC8, 0x0F, 0x00, 0x00, 0x48, 0x83, 0xEC, 0x08,
+      0x41, 0x53, 0xEB, 0x0B, 0x48, 0x8D, 0x35, 0xF9, 0x0F, 0x00, 0x00, 0x48,
+      0x83, 0xEC, 0x10, 0x41, 0x52, 0x31, 0xC0, 0xE8, 0x2C, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xC4, 0x18, 0xC3};
+  const auto Lift = [&](const std::vector<uint8_t> &PickCode, const char *First,
+                        const char *Second) {
+    std::vector<uint8_t> Code(0x90, 0xCC);
+    put(Code, Pick, PickCode);
+    BinaryImage Img =
+        makeImportImage(Code, {{Pick, "pick"}}, {{Stub, "sprintf"}});
+    addReadOnlyData(Img, Six, First);
+    addReadOnlyData(Img, Five, Second);
+    return liftEntries(Img, {Pick});
+  };
+  // The calls of \p Body with \p Format, and what each passes after it.
+  const auto Arguments = [](llvm::StringRef Body, llvm::StringRef Format) {
+    std::vector<size_t> Counts;
+    for (size_t At = Body.find(Format); At != llvm::StringRef::npos;
+         At = Body.find(Format, At + 1))
+      Counts.push_back(Body.substr(At)
+                           .take_until([](char C) { return C == ';'; })
+                           .count(','));
+    return Counts;
+  };
+  constexpr const char *SixLongs = "%ld %ld %ld %ld %ld %ld.",
+                       *FiveLongs = "%ld %ld %ld %ld %ld!";
+  const std::string Two = Lift(TwoPaths, SixLongs, FiveLongs);
+  const std::string Body = body(Two, "pick");
+  ASSERT_FALSE(Body.empty()) << Two;
+  EXPECT_EQ(Arguments(Body, SixLongs), std::vector<size_t>{6}) << Body;
+  EXPECT_EQ(Arguments(Body, FiveLongs), std::vector<size_t>{5}) << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+  compileAndRun(Two + R"(
+#include <string.h>
+int main(void) {
+  char Text[64];
+  int64_t Values[6] = {1, 2, 3, 4, 5, 6};
+  pick((int64_t)(uintptr_t)Text, Values, 1);
+  if (strcmp(Text, "1 2 3 4 5 6."))
+    return 1;
+  pick((int64_t)(uintptr_t)Text, Values, 0);
+  return strcmp(Text, "1 2 3 4 5!") ? 2 : 0;
+}
+)");
+  // Two formats that name the same places need no call of their own, though
+  // one reads an `int` where the other reads a `long`: the place is passed
+  // whole, and the `int` is its low bytes.
+  const std::string Alike =
+      Lift(TwoPaths, "%ld %d %ld %ld %ld.", "%ld %ld %ld %ld %d!");
+  const std::string One = body(Alike, "pick");
+  ASSERT_FALSE(One.empty()) << Alike;
+  EXPECT_EQ(llvm::StringRef(One).count("sprintf("), 1u) << One;
+  compileAndRun(Alike + R"(
+#include <string.h>
+int main(void) {
+  char Text[64];
+  int64_t Values[6] = {1, (5ll << 32) + 2, 3, 4, (7ll << 32) + 5, 6};
+  pick((int64_t)(uintptr_t)Text, Values, 1);
+  if (strcmp(Text, "1 2 3 4 30064771077."))
+    return 1;
+  pick((int64_t)(uintptr_t)Text, Values, 0);
+  return strcmp(Text, "1 21474836482 3 4 5!") ? 2 : 0;
+}
+)");
+  // A third path takes its format from the caller, which says nothing of
+  // the call: a path with a format of its own still leaves with it.
+  const std::string Three = Lift(ThreePaths, SixLongs, FiveLongs);
+  const std::string Given = body(Three, "pick");
+  ASSERT_FALSE(Given.empty()) << Three;
+  EXPECT_EQ(Arguments(Given, SixLongs), std::vector<size_t>{6}) << Given;
+}
+
+TEST(SysVCallContract, ASharedCallIsBoundOnlyWhereEveryPathThatStaysAgrees) {
+  // Three blocks lead to one call. Each sets the format's register: to a
+  // string that names two arguments, to one that names one, and to a
+  // constant or to what the caller passed. Where the caller passed it, the
+  // second block falls through to the call instead of jumping to it.
+  constexpr va_t Stub = Text + 0x80, First = 0x402000, Second = First + 0x20;
+  for (const bool Given : {false, true}) {
+    SCOPED_TRACE(Given);
+    BinaryImage Img = makeImportImage(std::vector<uint8_t>(0x90, 0xCC),
+                                      {{Text, "report"}}, {{Stub, "printf"}});
+    addReadOnlyData(Img, First, "%s %s");
+    addReadOnlyData(Img, Second, "%s");
+    const auto Op = [](va_t Addr, NdOp Opcode, NdVar Output, NdVar Input) {
+      LowOp Result;
+      Result.Opcode = Opcode;
+      Result.Addr = Addr;
+      Result.Output = Output;
+      Result.addInput(Input);
+      return Result;
+    };
+    LowFunc F;
+    F.Entry = Text;
+    F.Blocks.resize(5);
+    for (int I = 0; I < 5; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = Text + I * 0x10;
+    }
+    LowBlock &Call = F.Blocks[4];
+    for (int I : {1, 2, 3}) {
+      LowBlock &Path = F.Blocks[I];
+      F.Blocks[0].Succs.push_back(I);
+      Path.Preds = {0};
+      Path.Succs = {4};
+      Call.Preds.push_back(I);
+      const NdVar Format = I == 1             ? NdVar::cst(First, 8)
+                           : I == 2 || !Given ? NdVar::cst(Second, 8)
+                                              : NdVar::reg(x86reg::RSI, 8);
+      Path.Ops = {
+          Op(Path.StartAddr, NdOp::COPY, NdVar::reg(x86reg::RDI, 8), Format)};
+      if (!Given || I != 2)
+        Path.Ops.push_back(Op(Path.StartAddr + 7, NdOp::BRANCH, {},
+                              NdVar::cst(Call.StartAddr, 8)));
+    }
+    Call.Ops = {Op(Call.StartAddr, NdOp::COPY, NdVar::reg(x86reg::RAX, 4),
+                   NdVar::cst(0, 4)),
+                Op(Call.StartAddr + 2, NdOp::CALL, NdVar::reg(x86reg::RAX, 8),
+                   NdVar::cst(Stub, 8))};
+    std::map<va_t, FormattedCall> Calls;
+    std::vector<SharedFormattedCall> Shared;
+    pipeline_detail::collectFormattedCalls(Img, F, Calls, &Shared);
+    EXPECT_TRUE(Calls.empty());
+    ASSERT_EQ(Shared.size(), 1u);
+    EXPECT_EQ(Shared[0].Call, Call.StartAddr + 2);
+    // One path stays with the shared call and the others leave with theirs.
+    // A path that does not jump cannot leave, and neither does one whose
+    // format nothing is known of: the call the two share is no format's.
+    ASSERT_EQ(Shared[0].Copies.size(), Given ? 1u : 2u);
+    EXPECT_EQ(Shared[0].Kept.has_value(), !Given);
+    if (!Given)
+      EXPECT_EQ(Shared[0].Kept->Arguments.size(), 3u);
+    std::map<va_t, FormattedCall> Own;
+    const std::optional<LowFunc> Apart =
+        pipeline_detail::projectSharedFormattedCalls(F, Shared, Own);
+    ASSERT_TRUE(Apart.has_value());
+    EXPECT_EQ(Own.count(Call.StartAddr + 2), Given ? 0u : 1u);
+    EXPECT_EQ(Own.size(), Given ? 1u : 3u);
+    // Each path that left makes the call at its own jump and ends there, as
+    // the shared block does.
+    ASSERT_EQ(Apart->Blocks.size(), 5u);
+    EXPECT_EQ(Apart->Blocks[4].Preds.size(), Given ? 2u : 1u);
+    for (const auto &[Jump, Passed] : Shared[0].Copies) {
+      const auto Path =
+          llvm::find_if(Apart->Blocks, [&](const LowBlock &Block) {
+            return Block.Id != 4 && Block.Ops.size() &&
+                   Block.Ops.back().Addr == Jump;
+          });
+      ASSERT_NE(Path, Apart->Blocks.end());
+      EXPECT_EQ(Path->Ops.back().Opcode, NdOp::CALL);
+      EXPECT_TRUE(Path->Succs.empty());
+    }
   }
 }
 

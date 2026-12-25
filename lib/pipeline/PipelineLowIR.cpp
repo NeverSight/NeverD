@@ -5531,9 +5531,13 @@ bool computeCallRegisterEffects(
   if (Img.Arch != Arch::X64) {
     // Format bindings carry explicit operands into MedIR independently of
     // the register-effect summaries below.
-    for (const LowFunc &Function : Result.LowFuncs)
+    for (const LowFunc &Function : Result.LowFuncs) {
+      std::vector<SharedFormattedCall> Shared;
       pipeline_detail::collectFormattedCalls(Img, Function,
-                                             Result.FormattedCalls);
+                                             Result.FormattedCalls, &Shared);
+      if (!Shared.empty())
+        Result.SharedFormattedCalls.emplace(Function.Entry, std::move(Shared));
+    }
     // Where an import takes every argument on the stack (i386: regparm is
     // for internal calls only), there are no register summaries, but a
     // prototyped import still reads its count of stack arguments.
@@ -5603,9 +5607,12 @@ bool computeCallRegisterEffects(
     // The run's formatted calls, joined in its functions' order as below.
     for (const LowFunc &LF : Result.LowFuncs) {
       std::map<va_t, FormattedCall> Calls;
-      pipeline_detail::collectFormattedCalls(Img, LF, Calls);
+      std::vector<SharedFormattedCall> Shared;
+      pipeline_detail::collectFormattedCalls(Img, LF, Calls, &Shared);
       for (auto &[Address, Call] : Calls)
         Result.FormattedCalls.emplace(Address, std::move(Call));
+      if (!Shared.empty())
+        Result.SharedFormattedCalls.emplace(LF.Entry, std::move(Shared));
     }
     pipeline_detail::applyImageCallSummaries(*ImageSummaries, Result);
     return true;
@@ -5647,6 +5654,7 @@ bool computeCallRegisterEffects(
     for (const LowBlock &Block : Result.LowFuncs[I].Blocks)
       OwnWeights[I] += Block.Ops.size();
   std::vector<std::map<va_t, FormattedCall>> OwnCalls(Own);
+  std::vector<std::vector<SharedFormattedCall>> OwnShared(Own);
   std::vector<std::vector<std::pair<va_t, GPRReadWidths>>> OwnReads(Own);
   parallelForEachWeighted(OwnWeights, [&](auto Claim, size_t N) {
     ReadOnlyBytesScope ReadScope(Img);
@@ -5656,7 +5664,7 @@ bool computeCallRegisterEffects(
       // landing pads among them: a format one block sets reaches the call
       // the next block makes, as C++ code that may throw splits them.
       pipeline_detail::collectFormattedCalls(Img, Result.LowFuncs[I],
-                                             OwnCalls[I]);
+                                             OwnCalls[I], &OwnShared[I]);
       OwnReads[I] = pipeline_detail::formattedCallReadsOf(Img, OwnCalls[I]);
       // The run's own bounds checks read as a callee's do
       // (formattedCallReads), where every function of a whole image is the
@@ -5674,6 +5682,9 @@ bool computeCallRegisterEffects(
   for (size_t I = 0; I < Own; ++I) {
     for (auto &[Address, Call] : OwnCalls[I])
       Result.FormattedCalls.emplace(Address, std::move(Call));
+    if (!OwnShared[I].empty())
+      Result.SharedFormattedCalls.emplace(Result.LowFuncs[I].Entry,
+                                          std::move(OwnShared[I]));
     for (const auto &[Address, Widths] : OwnReads[I]) {
       const auto [Joined, Added] = FixedCallReads.try_emplace(Address);
       const GPRReadWidths Before = Joined->second;

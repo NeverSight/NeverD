@@ -201,8 +201,10 @@ WindowsEHContinuationRootTestResult collectWindowsEHContinuationRootsForTesting(
 /// string the image holds, keyed by the call instruction's address, added
 /// to \p Calls.  Only a convention that places every argument a format
 /// names lists them (CallArgumentConvention::FormattedCallArguments).
+/// With \p Shared, also the calls that paths with different formats share.
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
-                           std::map<va_t, FormattedCall> &Calls);
+                           std::map<va_t, FormattedCall> &Calls,
+                           std::vector<SharedFormattedCall> *Shared = nullptr);
 /// The same for \p Blocks, which other roots than the first block enter
 /// where \p HasIndependentRoots: where \p Roots gives the addresses they
 /// begin at, a block one begins begins with nothing known, as the first does
@@ -211,7 +213,17 @@ void collectFormattedCalls(const BinaryImage &Img,
                            llvm::ArrayRef<LowBlock> Blocks,
                            std::map<va_t, FormattedCall> &Calls,
                            bool HasIndependentRoots = false,
-                           const std::set<va_t> *Roots = nullptr);
+                           const std::set<va_t> *Roots = nullptr,
+                           std::vector<SharedFormattedCall> *Shared = nullptr);
+/// \p Source with a call of its own on each path of \p Shared, as the
+/// program was written before the compiler merged the paths' equal ends:
+/// the path's block runs a copy of the shared block up to the call, and goes
+/// on where the call returns.  \p Calls gets what the calls of the result
+/// pass, by the address each has there.  None where nothing changes.
+std::optional<LowFunc>
+projectSharedFormattedCalls(const LowFunc &Source,
+                            llvm::ArrayRef<SharedFormattedCall> Shared,
+                            std::map<va_t, FormattedCall> &Calls);
 
 /// The index in \p Audits of each entry's first audit, the one a search from
 /// the front finds: each of a whole image's functions looks up its own.

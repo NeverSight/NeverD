@@ -262,6 +262,12 @@ public:
   void setFormattedCalls(const std::map<va_t, FormattedCall> *M) {
     FormattedCalls = M;
   }
+  /// The formatted calls of the one function converted next, read before
+  /// those: the calls its own copy of a shared block makes
+  /// (projectSharedFormattedCalls).
+  void setOwnFormattedCalls(const std::map<va_t, FormattedCall> *M) {
+    OwnFormattedCalls = M;
+  }
   void setCallVariadicFrom(const std::map<va_t, int> *M) {
     CallVariadicFrom = M;
   }
@@ -648,6 +654,7 @@ private:
   const std::map<va_t, std::vector<uint16_t>> *CallEntryVariadicArguments =
       nullptr;
   const std::map<va_t, FormattedCall> *FormattedCalls = nullptr;
+  const std::map<va_t, FormattedCall> *OwnFormattedCalls = nullptr;
   /// Argument registers DispatchCallDefinedArgs tracks, one bit each.
   static constexpr size_t kTrackedArgSlots = 8;
   /// The calling convention's argument registers (bit I = its Ith integer

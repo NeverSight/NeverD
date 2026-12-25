@@ -66,6 +66,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/MathExtras.h"
@@ -2314,6 +2315,20 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           throw std::runtime_error(Error);
         Projected = std::make_unique<LowFunc>(std::move(*FrameSource));
       }
+      // A source view gives each path that shares a formatted call its own:
+      // a call the user declared something about stays the one it names.
+      std::map<va_t, FormattedCall> OwnCalls;
+      const auto ForgetOwnCalls =
+          llvm::make_scope_exit([&] { Local.setOwnFormattedCalls(nullptr); });
+      if (const auto Shared =
+              Result.SharedFormattedCalls.find(Result.LowFuncs[I].Entry);
+          Shared != Result.SharedFormattedCalls.end() && !Projected &&
+          !Opts.usesMachineMedIR() && Sites == SourceSites.end())
+        if (auto Apart = pipeline_detail::projectSharedFormattedCalls(
+                Result.LowFuncs[I], Shared->second, OwnCalls)) {
+          Projected = std::make_unique<LowFunc>(std::move(*Apart));
+          Local.setOwnFormattedCalls(&OwnCalls);
+        }
       const auto &Low = Projected ? *Projected : Result.LowFuncs[I];
       if (!MIPSFrames.empty()) {
         const bool Original = !Projected && !Low.AnalysisOnly &&
@@ -2672,6 +2687,7 @@ neverd::PipelineResult neverd::Pipeline::rebuildSourceCalls(
   COPY_SOURCE_FACT(CallArgumentTransfers);
   COPY_SOURCE_FACT(CallVariadicFrom);
   COPY_SOURCE_FACT(FormattedCalls);
+  COPY_SOURCE_FACT(SharedFormattedCalls);
   COPY_SOURCE_FACT(OmittedCallees);
   COPY_SOURCE_FACT(CallFloatReturns);
   COPY_SOURCE_FACT(SEHWritableImageRanges);

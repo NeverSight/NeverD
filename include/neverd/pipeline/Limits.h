@@ -128,6 +128,11 @@ inline constexpr uint64_t kPipelineCallAbiDetailMemoryShare = 8;
 inline constexpr size_t kPipelineFormattedCallsMaxJoinedFormatConstants = 4;
 inline constexpr size_t kPipelineFormattedCallsMaxFormatJoinRounds = 8;
 inline constexpr uint32_t kPipelineFormattedCallsMaxUnits = 65536;
+/// The operations of a block up to a call several paths share that each path
+/// may take a copy of, and the paths that may: a compiler merges the few
+/// instructions that set the last arguments up.
+inline constexpr size_t kPipelineFormattedCallsMaxSharedOps = 256;
+inline constexpr size_t kPipelineFormattedCallsMaxSharedPaths = 16;
 
 // lib/pipeline/PipelineHighIR.cpp
 /// Optional library expression matching, independent of statement navigation.

@@ -1567,21 +1567,23 @@ void splitEntryLoopHeader(MedFunc &Func) {
 
 bool LowToMedConverter::bindFormattedCall(MedBlock &MB, MedOp &MOp,
                                           const LowOp &LOp) {
-  if (!FormattedCalls ||
-      (LOp.Opcode != NdOp::CALL && LOp.Opcode != NdOp::INDIR_CALL) ||
+  if ((LOp.Opcode != NdOp::CALL && LOp.Opcode != NdOp::INDIR_CALL) ||
       MOp.NumInputs < 1)
     return false;
-  const auto Call = FormattedCalls->find(LOp.Addr);
-  if (Call == FormattedCalls->end() ||
-      Call->second.Arguments.size() >
-          static_cast<size_t>(limits::kMaxBoundSourceCallArgs))
+  const FormattedCall *Bound = nullptr;
+  for (const auto *Calls : {OwnFormattedCalls, FormattedCalls})
+    if (Calls && !Bound)
+      if (const auto Call = Calls->find(LOp.Addr); Call != Calls->end())
+        Bound = &Call->second;
+  if (!Bound || Bound->Arguments.size() >
+                    static_cast<size_t>(limits::kMaxBoundSourceCallArgs))
     return false;
   // Every argument the format names, in the source's order.  A floating one
   // is the low lane of its whole vector register, whose value every write
   // reaches.
   const uint16_t VectorBytes = getTargetRegInfo(TargetArch).FPABIRegWidth;
   MOp.NumInputs = 1;
-  for (const FormattedCallArgument &Argument : Call->second.Arguments) {
+  for (const FormattedCallArgument &Argument : Bound->Arguments) {
     if (Argument.Pointer)
       MOp.ExactPointerInputs |= uint64_t(1) << (MOp.NumInputs - 1);
     if (Argument.EntryStackOffset) {

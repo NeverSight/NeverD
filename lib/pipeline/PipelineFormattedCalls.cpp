@@ -235,17 +235,29 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
   return Result;
 }
 
-/// Whether \p A and \p B pass their arguments in the same locations, each
-/// of the same width and class.
-bool sameCarriers(const FormattedCall &A, const FormattedCall &B) {
-  return A.Arguments.size() == B.Arguments.size() &&
-         std::equal(A.Arguments.begin(), A.Arguments.end(), B.Arguments.begin(),
-                    [](const FormattedCallArgument &X,
-                       const FormattedCallArgument &Y) {
-                      return X.Register == Y.Register && X.Bytes == Y.Bytes &&
-                             X.Floating == Y.Floating &&
-                             X.EntryStackOffset == Y.EntryStackOffset;
-                    });
+/// Joins into \p Bound the call \p Each describes, where both pass their
+/// arguments in the same locations and classes; false where they do not. A
+/// register or a stack word is passed whole whichever format reads it, so
+/// one that one format reads as an `int` and the other as a pointer is
+/// passed at the wider width: the `int` is its low bytes. An argument
+/// carries an address only where both say so.
+bool joinCarriers(FormattedCall &Bound, const FormattedCall &Each) {
+  if (Bound.Arguments.size() != Each.Arguments.size() ||
+      !std::equal(
+          Bound.Arguments.begin(), Bound.Arguments.end(),
+          Each.Arguments.begin(),
+          [](const FormattedCallArgument &X, const FormattedCallArgument &Y) {
+            return X.Register == Y.Register && X.Floating == Y.Floating &&
+                   (!X.Floating || X.Bytes == Y.Bytes) &&
+                   X.EntryStackOffset == Y.EntryStackOffset;
+          }))
+    return false;
+  for (size_t I = 0; I < Bound.Arguments.size(); ++I) {
+    FormattedCallArgument &Joined = Bound.Arguments[I];
+    Joined.Bytes = std::max(Joined.Bytes, Each.Arguments[I].Bytes);
+    Joined.Pointer &= Each.Arguments[I].Pointer;
+  }
+  return true;
 }
 
 /// The constants each integer register family may hold: one where a block
@@ -486,10 +498,89 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
   return Constants;
 }
 
+/// The call \p Call of block \p At, which no one argument list describes,
+/// as the paths into the block share it, given what each path passes
+/// (\p PassedFrom): the paths that jump to the block with a format of their
+/// own take a copy of it up to the call. None where no path can.
+std::optional<SharedFormattedCall> shareFormattedCall(
+    llvm::ArrayRef<LowBlock> Blocks, const std::map<int, size_t> &IndexOf,
+    size_t At, const LowOp &Call,
+    llvm::function_ref<std::optional<FormattedCall>(int)> PassedFrom) {
+  const LowBlock &Block = Blocks[At];
+  const size_t Before = static_cast<size_t>(&Call - Block.Ops.data());
+  if (At == 0 || Block.Preds.size() < 2 ||
+      Block.Preds.size() >
+          ::neverd::limits::pipeline::kPipelineFormattedCallsMaxSharedPaths ||
+      Before >
+          ::neverd::limits::pipeline::kPipelineFormattedCallsMaxSharedOps ||
+      !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty() ||
+      // The shared operations set arguments up and do nothing else.
+      llvm::any_of(
+          llvm::ArrayRef(Block.Ops).take_front(Before), [](const LowOp &Op) {
+            return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+                   Op.Opcode == NdOp::INTRINSIC;
+          }))
+    return std::nullopt;
+  // The jump that alone ends \p Pred and leads to the block.
+  const auto JumpOf = [&](int Pred) -> std::optional<va_t> {
+    const auto It = IndexOf.find(Pred);
+    if (It == IndexOf.end() || It->second == At)
+      return std::nullopt;
+    const LowBlock &From = Blocks[It->second];
+    if (From.Ops.empty() || From.Succs.size() != 1 ||
+        !From.ExceptionalSuccs.empty() ||
+        From.InstructionBoundaries.empty() !=
+            Block.InstructionBoundaries.empty())
+      return std::nullopt;
+    const LowOp &Jump = From.Ops.back();
+    if (Jump.Opcode != NdOp::BRANCH || Jump.NumInputs != 1 ||
+        !Jump.Inputs[0].isConst() || Jump.Inputs[0].Offset != Block.StartAddr ||
+        (From.Ops.size() > 1 && From.Ops.end()[-2].Addr == Jump.Addr))
+      return std::nullopt;
+    return Jump.Addr;
+  };
+  SharedFormattedCall Shared;
+  Shared.Call = Call.Addr;
+  std::vector<std::pair<va_t, FormattedCall>> Jumping;
+  // The paths that stay with the block: those that do not jump to it, and
+  // those whose format is unknown. They agree on a call or leave it open.
+  bool Stays = false, Known = true;
+  const auto Stay = [&](const std::optional<FormattedCall> &Passed) {
+    Known &= Passed.has_value();
+    if (Known && !Shared.Kept)
+      Shared.Kept = Passed;
+    else if (Known)
+      Known = joinCarriers(*Shared.Kept, *Passed);
+    Stays = true;
+  };
+  for (const int Pred : Block.Preds) {
+    std::optional<FormattedCall> Passed = PassedFrom(Pred);
+    const std::optional<va_t> Jump = JumpOf(Pred);
+    if (Passed && Jump)
+      Jumping.emplace_back(*Jump, std::move(*Passed));
+    else
+      Stay(Passed);
+  }
+  for (auto &[Jump, Passed] : Jumping) {
+    FormattedCall Joined;
+    if (!Stays ||
+        (Known && (Joined = *Shared.Kept, joinCarriers(Joined, Passed))))
+      Stay(Passed);
+    else
+      Shared.Copies.emplace_back(Jump, std::move(Passed));
+  }
+  if (!Known)
+    Shared.Kept.reset();
+  if (Shared.Copies.empty())
+    return std::nullopt;
+  return Shared;
+}
+
 } // namespace
 
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
-                           std::map<va_t, FormattedCall> &Calls) {
+                           std::map<va_t, FormattedCall> &Calls,
+                           std::vector<SharedFormattedCall> *Shared) {
   // The function's other roots, its landing pads among them: each begins a
   // block, or their positions say nothing a block view can use.
   std::set<va_t> Roots;
@@ -512,14 +603,15 @@ void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
     });
   }
   collectFormattedCalls(Img, F.Blocks, Calls, !Roots.empty(),
-                        AtBlocks ? &Roots : nullptr);
+                        AtBlocks ? &Roots : nullptr, Shared);
 }
 
 void collectFormattedCalls(const BinaryImage &Img,
                            llvm::ArrayRef<LowBlock> Blocks,
                            std::map<va_t, FormattedCall> &Calls,
                            bool HasIndependentRoots,
-                           const std::set<va_t> *Roots) {
+                           const std::set<va_t> *Roots,
+                           std::vector<SharedFormattedCall> *Shared) {
   const CallArgumentConvention *Convention =
       callArgumentConvention(Img.Arch, Img.abiFormat());
   if (!Convention || !Convention->FormattedCallArguments || Blocks.empty())
@@ -527,23 +619,25 @@ void collectFormattedCalls(const BinaryImage &Img,
   // A call that paths setting different formats share passes the one its
   // path set: each must name the arguments in the same locations, and an
   // argument carries an address only where every format says so.
-  const auto Bind = [&](const LowOp &Call, const PrintfCallee &Callee,
-                        const std::set<uint64_t> &Formats,
-                        std::optional<uint8_t> VectorCount) {
+  const auto Describe =
+      [&](const PrintfCallee &Callee, const std::set<uint64_t> &Formats,
+          std::optional<uint8_t> VectorCount) -> std::optional<FormattedCall> {
     std::optional<FormattedCall> Bound;
     for (const uint64_t Format : Formats) {
       std::optional<FormattedCall> Each =
           formattedCall(Img, Callee, Format, VectorCount);
-      if (!Each || (Bound && !sameCarriers(*Bound, *Each)))
-        return;
-      if (!Bound) {
+      if (!Each || (Bound && !joinCarriers(*Bound, *Each)))
+        return std::nullopt;
+      if (!Bound)
         Bound = std::move(Each);
-        continue;
-      }
-      for (size_t I = 0; I < Bound->Arguments.size(); ++I)
-        Bound->Arguments[I].Pointer &= Each->Arguments[I].Pointer;
     }
-    if (Bound)
+    return Bound;
+  };
+  const auto Bind = [&](const LowOp &Call, const PrintfCallee &Callee,
+                        const std::set<uint64_t> &Formats,
+                        std::optional<uint8_t> VectorCount) {
+    if (std::optional<FormattedCall> Bound =
+            Describe(Callee, Formats, VectorCount))
       Calls.emplace(Call.Addr, std::move(*Bound));
   };
   const va_t Caller = Blocks.front().StartAddr;
@@ -657,14 +751,166 @@ void collectFormattedCalls(const BinaryImage &Img,
   }
   if (!Stable)
     return;
-  for (size_t I = 0; I < Blocks.size(); ++I)
-    scanBlock(Img, Caller, Blocks[I], In(I).value_or(FamilyConstants{}),
+  for (size_t I = 0; I < Blocks.size(); ++I) {
+    const LowBlock &Block = Blocks[I];
+    const LowOp *Unbound = nullptr;
+    scanBlock(Img, Caller, Block, In(I).value_or(FamilyConstants{}),
               [&](const LowOp &Call, const PrintfCallee &Callee,
                   const std::set<uint64_t> *Formats,
                   std::optional<uint8_t> VectorCount) {
                 if (Formats && !Calls.count(Call.Addr))
                   Bind(Call, Callee, *Formats, VectorCount);
+                if (!Unbound && !Callee.KernelLog && !Calls.count(Call.Addr))
+                  Unbound = &Call;
               });
+    if (!Shared || !Unbound || (Roots && Roots->count(Block.StartAddr)))
+      continue;
+    // What the call passes when \p Pred leads to it.
+    const auto PassedFrom = [&](int Pred) -> std::optional<FormattedCall> {
+      const auto It = IndexOf.find(Pred);
+      if (It == IndexOf.end() || !Out[It->second])
+        return std::nullopt;
+      std::optional<FormattedCall> Passed;
+      scanBlock(Img, Caller, Block, *Out[It->second],
+                [&](const LowOp &Call, const PrintfCallee &Callee,
+                    const std::set<uint64_t> *Formats,
+                    std::optional<uint8_t> VectorCount) {
+                  if (&Call == Unbound && Formats)
+                    Passed = Describe(Callee, *Formats, VectorCount);
+                });
+      return Passed;
+    };
+    if (auto Call =
+            shareFormattedCall(Blocks, IndexOf, I, *Unbound, PassedFrom))
+      Shared->push_back(std::move(*Call));
+  }
+}
+
+namespace {
+
+/// Splits block \p At of \p F before its operation \p Op, which begins an
+/// instruction: the block keeps its start, and what follows is the next one.
+/// A block's id is its index, so every later block moves up by one.
+void splitLowBlock(LowFunc &F, size_t At, size_t Op) {
+  const int Head = F.Blocks[At].Id;
+  const auto Shift = [Head](int &Id) { Id += Id > Head; };
+  for (LowBlock &Block : F.Blocks) {
+    Shift(Block.Id);
+    for (std::vector<int> *Edges : {&Block.Succs, &Block.Preds})
+      llvm::for_each(*Edges, Shift);
+    for (std::vector<ExceptionalEdge> *Edges :
+         {&Block.ExceptionalSuccs, &Block.ExceptionalPreds})
+      for (ExceptionalEdge &Edge : *Edges)
+        Shift(Edge.BlockId);
+  }
+  LowBlock &First = F.Blocks[At];
+  LowBlock Rest;
+  Rest.Id = Head + 1;
+  Rest.StartAddr = First.Ops[Op].Addr;
+  Rest.EndAddr = std::exchange(First.EndAddr, Rest.StartAddr);
+  Rest.Ops.assign(First.Ops.begin() + Op, First.Ops.end());
+  First.Ops.erase(First.Ops.begin() + Op, First.Ops.end());
+  const auto Moved = llvm::find_if(
+      First.InstructionBoundaries,
+      [&](const LowInstructionBoundary &B) { return B.FirstOp >= Op; });
+  Rest.InstructionBoundaries.assign(Moved, First.InstructionBoundaries.end());
+  First.InstructionBoundaries.erase(Moved, First.InstructionBoundaries.end());
+  for (LowInstructionBoundary &Boundary : Rest.InstructionBoundaries)
+    Boundary.FirstOp -= Op;
+  Rest.Succs = std::exchange(First.Succs, {Rest.Id});
+  Rest.Preds = {Head};
+  for (LowBlock &Block : F.Blocks)
+    if (llvm::is_contained(Rest.Succs, Block.Id))
+      llvm::replace(Block.Preds, Head, Rest.Id);
+  F.Blocks.insert(F.Blocks.begin() + At + 1, std::move(Rest));
+}
+
+} // namespace
+
+std::optional<LowFunc>
+projectSharedFormattedCalls(const LowFunc &Source,
+                            llvm::ArrayRef<SharedFormattedCall> Shared,
+                            std::map<va_t, FormattedCall> &Calls) {
+  for (size_t I = 0; I < Source.Blocks.size(); ++I)
+    if (Source.Blocks[I].Id != static_cast<int>(I))
+      return std::nullopt;
+  LowFunc F = Source;
+  bool Changed = false;
+  for (const SharedFormattedCall &Call : Shared) {
+    // The block that makes the call, and the end of the call's instruction.
+    size_t At = 0, End = 0;
+    for (; At < F.Blocks.size() && !End; ++At)
+      for (size_t I = 0; I < F.Blocks[At].Ops.size() && !End; ++I)
+        if (const LowOp &Op = F.Blocks[At].Ops[I];
+            Op.Addr == Call.Call &&
+            (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
+          End = I + 1;
+          while (End < F.Blocks[At].Ops.size() &&
+                 F.Blocks[At].Ops[End].Addr == Call.Call)
+            ++End;
+        }
+    if (!End)
+      continue;
+    --At;
+    if (End < F.Blocks[At].Ops.size())
+      splitLowBlock(F, At, End);
+    LowBlock &Tail = F.Blocks[At];
+    if (Tail.Succs.size() > 1)
+      continue;
+    LowBlock *After = Tail.Succs.empty() ? nullptr : &F.Blocks[Tail.Succs[0]];
+    for (const auto &[Jump, Passed] : Call.Copies) {
+      const auto From = llvm::find_if(F.Blocks, [&](const LowBlock &Block) {
+        return !Block.Ops.empty() && Block.Ops.back().Addr == Jump &&
+               Block.Succs == std::vector<int>{Tail.Id};
+      });
+      if (From == F.Blocks.end() || From->Ops.back().Opcode != NdOp::BRANCH)
+        continue;
+      // The path's block runs its own copy of the shared operations in place
+      // of the jump to them. They take the jump's address, which no other
+      // operation has: a label or a call site of the shared block names the
+      // shared block alone.
+      LowOp Leave = From->Ops.back();
+      From->Ops.pop_back();
+      const size_t First = From->Ops.size();
+      int Seq = 0;
+      for (LowOp Op : Tail.Ops) {
+        Op.Addr = Jump;
+        Op.Seq = Seq++;
+        From->Ops.push_back(std::move(Op));
+      }
+      if (!From->InstructionBoundaries.empty()) {
+        LowInstructionBoundary Left = From->InstructionBoundaries.back();
+        From->InstructionBoundaries.pop_back();
+        for (LowInstructionBoundary Boundary : Tail.InstructionBoundaries) {
+          Boundary.Address = Jump;
+          Boundary.FirstOp += First;
+          From->InstructionBoundaries.push_back(std::move(Boundary));
+        }
+        if (After) {
+          Left.FirstOp = From->Ops.size();
+          Left.OpCount = 1;
+          Left.Immediate = After->StartAddr;
+          From->InstructionBoundaries.push_back(std::move(Left));
+        }
+      }
+      llvm::erase(Tail.Preds, From->Id);
+      From->Succs.clear();
+      if (After) {
+        Leave.Inputs[0].Offset = After->StartAddr;
+        Leave.Seq = Seq;
+        From->Ops.push_back(std::move(Leave));
+        From->Succs = {After->Id};
+        After->Preds.push_back(From->Id);
+      }
+      Calls.insert_or_assign(Jump, Passed);
+      Changed = true;
+    }
+    if (Call.Kept)
+      Calls.insert_or_assign(Call.Call, *Call.Kept);
+  }
+  if (!Changed)
+    return std::nullopt;
+  return F;
 }
 
 } // namespace neverd::pipeline_detail
