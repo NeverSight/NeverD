@@ -9179,6 +9179,39 @@ TEST(Win64CallContract, ASelectedCallerUsesTheOmittedRoutinesWin64WordPair) {
   }
 }
 
+TEST(Win64CallContract, ADeclaredRoutineReturnsWhatItsPrototypeSays) {
+  // The routine writes RDX on every way out, as IoGetRelatedDeviceObject does
+  // with the device it looks at last, and use() reads RDX behind a call of it.
+  // Two words are its result only where no prototype says it returns a
+  // pointer.
+  constexpr va_t Next = Text + 0x20;
+  std::vector<uint8_t> Code(0x30, 0xCC);
+  std::vector<uint8_t> Use = {0x48, 0x83, 0xEC, 0x28, 0xE8}; // call next
+  for (uint8_t B : rel32(Text + 9, Next))
+    Use.push_back(B);
+  Use.insert(Use.end(), {0x48, 0x01, 0xD0, // add rax, rdx
+                         0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Text, Use);
+  put(Code, Next,
+      {0x48, 0x8B, 0x01,       // mov rax, [rcx]
+       0x48, 0x8B, 0x50, 0x08, // mov rdx, [rax+8]
+       0xC3});
+  for (const char *Name : {"next", "IoGetRelatedDeviceObject"}) {
+    SCOPED_TRACE(Name);
+    const BinaryImage Img = makeImage(Code, {{Text, "use"}, {Next, Name}}, {});
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Body = llvm::find_if(
+        Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Next; });
+    ASSERT_NE(Body, Result.MedFuncs.end());
+    EXPECT_EQ(Body->MultiReturn.size(),
+              llvm::StringRef(Name) == "next" ? 2u : 0u);
+  }
+}
+
 TEST(Win64CallContract, ALocalInAnArgumentsHomeSlotIsNoParameter) {
   // MSVC gives wait()'s counter the home slot of R8, which the function does
   // not take, and stores the register there first:
