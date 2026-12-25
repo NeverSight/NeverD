@@ -2150,16 +2150,16 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     OS << "}\n";
     return;
   }
-  // Every write to image data is volatile, and a named object needs no word of
-  // it. One through a pointer may be a touch, or stand where a fault shows what
-  // was written before: a Windows program can catch either.
+  // A scalar store through a pointer can be a fault-observable touch or the
+  // write half of a machine bit update. Dropping volatile on the latter lets
+  // the compiler narrow the write even if the load remained volatile.
   if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
       SI && SI->getPointerAddressSpace() == 0 &&
       (SI->isAtomic() ||
-       (SI->isVolatile() && (SI->getValueOperand()->getType()->isIntegerTy(8) ||
-                             (Opts.Format == BinaryFormat::COFF &&
-                              isScalarOfC(*SI->getValueOperand()->getType()) &&
-                              isThroughPointer(SI->getPointerOperand())))))) {
+       (SI->isVolatile() &&
+        (SI->getValueOperand()->getType()->isIntegerTy(8) ||
+         (KeepPointerStores && isScalarOfC(*SI->getValueOperand()->getType()) &&
+          isThroughPointer(SI->getPointerOperand())))))) {
     const llvm::Value *Address = SI->getPointerOperand();
     std::string AddressText;
     if (std::string Image = imageDataCName(Address); !Image.empty())

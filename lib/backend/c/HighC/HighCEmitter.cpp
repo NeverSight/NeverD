@@ -4854,9 +4854,19 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
         !E.Operands.empty() && E.Operands[0]) {
       NoteAccessAddress(E.Operands[0]);
-      if (auto VA = constAddress(*E.Operands[0]))
+      const auto &Address = *E.Operands[0];
+      if (auto VA = constAddress(Address)) {
         noteImageObject(*VA, E.Type, true, true);
-      NoteAtomic(*E.Operands[0], E.Type);
+        NoteAtomic(Address, E.Type);
+      } else if (const HighExpr *Base = indexedImageBase(Address)) {
+        // The RMW result describes one element, not the extent of the
+        // declared table. Keep the base's alignment residue for every slot.
+        if (const auto Object = sizedObjectAt(Base->ConstVal);
+            Object && NoteWhole(Base->ConstVal, E.Type, true) && E.Type) {
+          auto &Bytes = ImageObjects[Object->first].AtomicBytes;
+          Bytes = std::max(Bytes, E.Type->Size);
+        }
+      }
     }
     if (E.Kind == ExprKind::Addr && !E.Operands.empty() && E.Operands[0] &&
         E.Operands[0]->Kind == ExprKind::Load &&
@@ -4895,6 +4905,19 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         noteImageObject(Load->Addr, Expected, false);
     }
   };
+  // A stored or returned string must keep its image identity. Folding it
+  // to an anonymous literal lets the linker merge distinct addresses. Use
+  // the same string test as exprStr; a scalar or a slice stays numeric.
+  auto NoteTextAddress = [&](const ExprPtr &Value) {
+    if (!Value || Value->Kind != ExprKind::Const || !Value->Type ||
+        Value->Type->Size != pointerBytes(Opts.TheArch) ||
+        Value->ConstProvenance == ConstantAddressProvenance::Scalar ||
+        Value->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+        !isImageDataAddress(Value->ConstVal) || !stringLiteral(Value->ConstVal))
+      return;
+    noteImageAddress(Value->ConstVal);
+    ImageObjects[Value->ConstVal].AddressTaken = true;
+  };
   for (size_t I = 0; I < Funcs.size(); ++I) {
     const HighFunc &Func = Funcs[I];
     // A function that returns no value prints its returns bare (a returned
@@ -4923,6 +4946,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (BareReturns && S.Kind == StmtKind::Return && S.RetVal &&
           !highCExpressionHasEffect(*S.RetVal))
         return;
+      if (Opts.Image->X86LinuxSites) {
+        if (S.Kind == StmtKind::Store)
+          NoteTextAddress(S.StoreVal);
+        else if (S.Kind == StmtKind::Return)
+          NoteTextAddress(S.RetVal);
+        else if (S.Kind == StmtKind::Assign)
+          NoteTextAddress(S.Val);
+      }
       if (S.Kind == StmtKind::Store &&
           S.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
           S.StoreAddr) {

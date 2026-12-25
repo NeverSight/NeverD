@@ -16931,6 +16931,194 @@ TEST(X86LinuxKernelSource, SpinRestoreConsumesSavedFlagsWithoutReturningThem) {
       }
 }
 
+TEST(X86LinuxKernelSource, BitUpdateKeepsTheMachineAccessWidth) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const uint8_t Base = A == Arch::X64 ? 7 : 0;
+    for (bool Set : {false, true}) {
+      SCOPED_TRACE(Set);
+      // A non-locked dword update. Recompiling an ordinary C |= or &=
+      // permits narrowing both accesses to a byte at a different offset.
+      auto I = image(A, BinaryFormat::ELF,
+                     {0x81, uint8_t((Set ? 0x48 : 0x60) | Base), 5,
+                      uint8_t(Set ? 0 : 0xff), uint8_t(Set ? 0 : 0xfd),
+                      uint8_t(Set ? 1 : 0xff), uint8_t(Set ? 0 : 0xff), 0xc3});
+      checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+        unsigned Reads = 0, Writes = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.SourceObserved) {
+              EXPECT_EQ(Op.MemoryOrdering, NdMemoryOrdering::None);
+              Reads += Op.Opcode == NdOp::LOAD && Op.Output.Size == 4;
+              Writes += Op.Opcode == NdOp::STORE && Op.Inputs[1].Size == 4;
+            }
+        EXPECT_EQ(Reads, 1u) << C.str();
+        EXPECT_EQ(Writes, 1u);
+        EXPECT_GE(C.count("volatile"), 2u) << C.str();
+        EXPECT_FALSE(C.contains("__atomic_"));
+        EXPECT_FALSE(C.contains("__builtin_trap"));
+      });
+    }
+    // In a split load/mask/store, compare both the register version and
+    // displacement. A value from the neighboring field is not a bit update.
+    for (uint8_t Offset : {5, 9}) {
+      SCOPED_TRACE(Offset);
+      auto I = image(A, BinaryFormat::ELF,
+                     {0x8b, uint8_t(0x50 | Base), 5, 0x81, 0xca, 0, 0, 1, 0,
+                      0x89, uint8_t(0x50 | Base), Offset, 0xc3});
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        unsigned Observed = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            Observed += !Op.Dead && Op.SourceObserved;
+        EXPECT_EQ(Observed, Offset == 5 ? 2u : 0u) << C.str();
+      });
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, JoinedMaskRequiresEveryArmToReadTheSameWord) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const uint8_t Base = A == Arch::X64 ? 0x47 : 0x42; // rdi or edx
+    const uint8_t Test = A == Arch::X64 ? 0xf6 : 0xc0; // esi or eax
+    for (uint8_t Offset : {5, 7}) {
+      SCOPED_TRACE(Offset);
+      // Both arms contribute AX to a single store. Only one sets a bit.
+      // clang-format off
+      auto I = image(A, BinaryFormat::ELF,
+                     {0x85, Test, 0x74, 9,     // test; jz plain
+                      0x0f, 0xb7, Base, 5,      // movzx eax, word [base+5]
+                      0x83, 0xc8, 1, 0xeb, 4,   // or eax, 1; jmp join
+                      0x0f, 0xb7, Base, Offset, // plain: same or adjacent word
+                      0x66, 0x89, Base, 5,      // join: mov [base+5], ax
+                      0xc3});
+      // clang-format on
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        unsigned Reads = 0, Writes = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.SourceObserved) {
+              Reads += Op.Opcode == NdOp::LOAD && Op.Output.Size == 2;
+              Writes += Op.Opcode == NdOp::STORE && Op.Inputs[1].Size == 2;
+            }
+        EXPECT_EQ(Reads, Offset == 5 ? 2u : 0u) << C.str();
+        EXPECT_EQ(Writes, Offset == 5 ? 1u : 0u);
+        if (Offset == 5) {
+          // LLVM may sink the two mutually exclusive reads into the join.
+          EXPECT_TRUE(C.contains("const volatile int16_t") ||
+                      C.contains("const volatile uint16_t") ||
+                      C.contains("uint16_t volatile*"))
+              << C.str();
+          EXPECT_TRUE(C.contains("*(volatile int16_t") ||
+                      C.contains("*(volatile uint16_t"))
+              << C.str();
+        }
+        EXPECT_FALSE(C.contains("__builtin_trap"));
+      });
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, SplitMaskRequiresTheSameImageWord) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Same : {false, true}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(Same);
+      // mov eax, [word]; or eax, 4; mov [word or neighbor], eax.
+      std::vector<uint8_t> Code{0x8b, 5,    0, 0, 0, 0, 0x83, 0xc8,
+                                4,    0x89, 5, 0, 0, 0, 0,    0xc3};
+      for (size_t At : {2u, 11u}) {
+        const va_t PC = A == Arch::X64 ? Entry + At + 4 : 0;
+        const va_t Target = SiteData + (At == 11 && !Same ? 4 : 0);
+        llvm::support::endian::write32le(Code.data() + At, Target - PC);
+      }
+      auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
+      I.addSymbol("state_word", SiteData, 4).Origin = NameOrigin::Stated;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        unsigned Observed = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            Observed += !Op.Dead && Op.SourceObserved;
+        EXPECT_EQ(Observed, Same ? 2u : 0u) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap"));
+      });
+    }
+}
+
+TEST(X86LinuxKernelSource, IndexedCompareExchangeRetainsTheArray) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x89, uint8_t(A == Arch::X64 ? 0xf9 : 0xc1), // mov ecx, edi/eax
+        0x83, 0xe1, 3, 0x31, 0xc0, // and ecx, 3; xor eax, eax
+        0xf0, 0x0f, 0xb1, 0x14, 0x8d, 0, 0, 0, 0, // lock cmpxchg [slots+ecx*4], edx
+        0xc3};
+    // clang-format on
+    llvm::support::endian::write32le(Code.data() + 12, SiteData);
+    auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
+    I.LoadsAtLinkAddress = true;
+    I.Segments.back().Data[0x100] = 0;
+    I.addSymbol("slots", SiteData, 16).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+      EXPECT_TRUE(C.contains("__atomic_compare_exchange_n")) << C.str();
+      const auto Range = "0x" + llvm::utohexstr(SiteData) + " .. 0x" +
+                         llvm::utohexstr(SiteData + 16);
+      EXPECT_TRUE(C.contains("original loaded image storage") ||
+                  C.contains(Range))
+          << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, EscapedStringRetainsItsImageAddress) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    std::vector<uint8_t> Code;
+    if (A == Arch::X64)
+      Code.push_back(0x48);
+    Code.insert(Code.end(), {0xc7, uint8_t(A == Arch::X64 ? 0x47 : 0x40), 8, 0,
+                             0, 0, 0, 0xc3});
+    llvm::support::endian::write32le(Code.data() + Code.size() - 5, SiteData);
+    auto I = linkedSiteImage(A, std::move(Code), ".data.rel", 8);
+    I.LoadsAtLinkAddress = true;
+    I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+    I.Sections.back().Name = ".rodata";
+    I.Sections.back().Flags = I.Segments.back().Flags = SegmentFlags::Readable;
+    constexpr char Text[] = "sample field";
+    std::copy_n(Text, sizeof(Text), I.Segments.back().Data.begin() + 0x100);
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      EXPECT_FALSE(C.contains("(uintptr_t)\"sample field\"")) << C.str();
+      EXPECT_TRUE(C.contains("neverd.image:")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, ReturningTextKeepsItsImageIdentity) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    std::vector<uint8_t> Code{0xb8, 0, 0, 0, 0, 0xc3};
+    llvm::support::endian::write32le(Code.data() + 1, SiteData);
+    auto I = linkedSiteImage(A, std::move(Code), ".data.rel", 8);
+    I.LoadsAtLinkAddress = true;
+    I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+    I.Sections.back().Name = ".rodata";
+    I.Sections.back().Flags = I.Segments.back().Flags = SegmentFlags::Readable;
+    constexpr char Text[] = "sample name";
+    std::copy_n(Text, sizeof(Text), I.Segments.back().Data.begin() + 0x100);
+    checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+      EXPECT_TRUE(C.contains("neverd.image:")) << C.str();
+      EXPECT_TRUE(C.contains("original loaded image storage") ||
+                  C.contains("[] = \"sample name\";"))
+          << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, PreserveDiscardedReadbackBeforeUnlock) {
   for (Arch A : {Arch::X86, Arch::X64})
     for (bool Store : {false, true}) {

@@ -5127,7 +5127,7 @@ MedFunc LowToMedConverter::convertFunction(
         runDce(Func);
         debugVerifyMedFunc(Func, "foldEfiSelectorSpill");
       }
-      preserveX86LinuxObservations(Func, TheArch);
+      preserveX86LinuxObservations(Func, *Image);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

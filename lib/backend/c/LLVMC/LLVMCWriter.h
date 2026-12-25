@@ -32,6 +32,7 @@
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -113,6 +114,11 @@ public:
         Relocations(Relocations) {
     if (Img)
       this->Opts.Image = Img;
+    const BinaryImage *Image = this->Opts.Image;
+    KeepPointerStores =
+        Opts.Format == BinaryFormat::COFF ||
+        (Image && (Image->Arch == Arch::X86 || Image->Arch == Arch::X64) &&
+         Image->isELF() && isLinuxKernelTypeImage(*Image));
     if (Img && itaniumCxxOnCOFF(*Img))
       this->Opts.ItaniumCxxABI = true;
     if (Img && importNamesAreCNames(Opts.Format))
@@ -1104,6 +1110,7 @@ public:
   DebugContext *Dbg;
   const BinaryImage *Img;
   const llvm::Module *CurMod = nullptr;
+  bool KeepPointerStores;
   bool NeedsAArch64ShadowStack = false;
   bool GuardAnalysisOnlyFunctions;
   CSourceRecorder *SourceRecorder = nullptr;
