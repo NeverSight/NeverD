@@ -870,8 +870,45 @@ throughput, branch and state benchmarks, each row validated, and
 - **Let the counts name the avoidable work.** A store beside code took 634
   instructions. By function, 194 of them were two lookups of the same
   mapping, 135 a bitmap test behind a page walk, and 170 a helper written
-  for stores that need hooks. A check of the page's tag and bitmap in
-  front of all that left 130.
+  for stores that need hooks. Answering the lookups and the bitmap test
+  directly, in the functions that held them, left 414 and touched nothing
+  else. A check of the page's tag and bitmap in front of all of it leaves
+  130, in the file the next point is about.
+- **A hot file can sit at the compiler's inline budget.** That check went
+  into the file where the helpers of translated loads and stores are
+  compiled. The boards then read four rows with memory hooks at 0.77x to
+  0.91x, rows that never take the new path: the added lines had changed
+  what the compiler inlines into the store helper, and a hooked store ran
+  33 instructions more. One call added to the slow function still cost 8.
+  Before a validation run, compare the hot object with the last landed
+  round byte for byte (`objdump -dr` of the object taken out of each
+  archive) and count a loop of one hooked store and one hooked load. If
+  the object has to change, state the inlining with attributes first, and
+  count under both compilers: Clang had left 80 more instructions in
+  calls than GCC on that loop.
+- **Equal instructions are not equal time.** Two builds whose helpers have
+  the same code read the rows with memory hooks up to 5% apart, by where
+  the linker puts them. Fourteen instructions fewer in 497 did not show
+  against that with GCC. Claim an instruction count for such a change,
+  and a time only where it clears the placement noise, as it did with
+  Clang at 12% to 35%.
+- **A comparison that masks constants does not see a moved field.** The
+  object comparison of the validation run replaces hexadecimal constants,
+  so a field added in the middle of the engine structure, which moves
+  every offset behind it, shows nothing. Add fields at the end, and use
+  the byte-for-byte comparison when identity is the claim.
+- **Keep the sibling thread idle.** Two logical cores share one P-core. A
+  sanitizer run on one moved the paired readings on the other by 2% to
+  9%, and the same pairs read level an hour later. Run nothing of your
+  own on the sibling of the core you time on, and no instruction counter
+  anywhere meanwhile.
+- **A test of a fast path has to end where the fast path's result
+  shows.** A loop that ends in the LOOP instruction leaves the flags of
+  its body, but the last trip runs in translated code and writes them
+  again: only a budget that ends the run inside the next trip, in front
+  of the instruction that writes the flags, reads what the fast path
+  left. Mutations that the first test did not catch named each missing
+  stop.
 - **Time the case a new fast path still refuses.** Making byte loops
   eligible for lowering sent each trip of a loop that could not be
   entered through the entry check first: 77 ns where it had been 62,
