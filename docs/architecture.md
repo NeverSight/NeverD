@@ -6804,7 +6804,15 @@ never wrote the result register, where no parameter arrives in it, shows the
 function means no value, and so does a path that hands back what a callee
 left when that callee returned and returns nothing; a constant another path
 holds is then what the code happened to hold (`xor eax, eax` to store a
-zero). Such a path may end at a join a written path also reaches, where SSA
+zero). An x86 path that pops the register back from the word the entry block
+pushed it into (`push rax; call helper; pop rax; ret`) never wrote it either,
+where nothing else can have written the word: no other store reaches it, and
+each address in the frame stays in loads, stores, comparisons and arithmetic
+whose results are followed the same way. An address that a call, an
+intrinsic, a stored value or an argument register takes leaves the frame.
+`push rax` also makes the room for a local whose address is passed on
+(`push rax; mov rdi, rsp; call get; mov rax, [rsp]`), and what `get` wrote
+there is the function's result. Such a path may end at a join a written path also reaches, where SSA
 names the register's entry value at version -1, a function that takes no
 parameter in the register having no entry seed to define version 0. MSVC
 ARM's `__security_init_cookie` hands back what `QueryPerformanceCounter` left
@@ -16555,7 +16563,12 @@ read-back test is per byte and follows the flow graph from the store
 byte, a load of it observes it, and so does a load through a frame address
 the proof cannot place or a call, intrinsic or atomic operation that
 receives a frame address, so a slot the function reuses before it reads it
-(`push rax; movsd [rsp], xmm1`) holds no read of the push. A frame address
+(`push rax; movsd [rsp], xmm1`) holds no read of the push. The proof places a
+load through any variable one statement assigns, wherever that stands
+(`singleFrameAddresses`): the pops after a call step a pointer computed after
+it, and a load taken for one from elsewhere left the variable it reads
+without a value. A store through such a variable counts as an overwrite only
+where the assignment runs before it on every path (`writtenAt`). A frame address
 stored to memory, an unresolved goto and any try statement or handler
 continuation decline the proof. A scratch register the convention gives a
 value in some functions (i386 EAX under regparm) is dropped the same way

@@ -154,6 +154,75 @@ TEST(HighEntryScratchStores, AReadOnAnyPathBeforeTheOverwriteKeepsThePush) {
   EXPECT_FALSE(removed(Cycle));
 }
 
+// `push rax; push r12; call g; pop rdx; pop rax`: the pops step a pointer the
+// function computes only after the call, and the second reads RAX's word back.
+TEST(HighEntryScratchStores, APopAfterACallReadsThePushBack) {
+  const Frame X(Arch::X64);
+  for (const bool Second : {false, true}) {
+    SCOPED_TRACE(Second);
+    const auto Next = HighExpr::makeBinop(NdOp::INT_ADD, X.temp(7, 8),
+                                          HighExpr::makeConst(8, 8));
+    Next->Type = NdType::makeInt(8, false);
+    HighFunc F = X.function(
+        {X.store(X.slot(8), X.rax()), X.store(X.slot(16), X.temp(5, 8)),
+         X.call(), X.assign(X.temp(7, 8), X.slot(16)),
+         X.assign(X.temp(8, 8), Next),
+         X.returning(X.load(X.temp(Second ? 8 : 7, 8), 8))});
+    elimUndefinedEntryScratchStores(F, Arch::X64, BinaryFormat::ELF);
+    EXPECT_EQ(removed(F), !Second);
+  }
+}
+
+// x64o69_f32rec: `if (!n) return; push rax; [rsp+4] = x; call g; y = [rsp+4]`
+// computes the pushed word's address past a branch. The spill overwrites the
+// upper half only where that computation ran before it.
+TEST(HighEntryScratchStores, AnOverwriteThroughAnAddressAssignedByThenCounts) {
+  const Frame X(Arch::X64);
+  for (const bool Always : {false, true}) {
+    SCOPED_TRACE(Always);
+    HighStmt Leaves;
+    Leaves.Kind = StmtKind::If;
+    Leaves.Cond = X.temp(3, 1);
+    Leaves.Body = {X.returning(X.temp(4, 4))};
+    HighStmt Computes = X.assign(X.temp(7, 8), X.slot(8));
+    if (!Always) {
+      HighStmt Sometimes;
+      Sometimes.Kind = StmtKind::If;
+      Sometimes.Cond = X.temp(6, 1);
+      Sometimes.Body = {std::move(Computes)};
+      Computes = std::move(Sometimes);
+    }
+    const auto Upper = [&] {
+      auto Address = HighExpr::makeBinop(NdOp::INT_ADD, X.temp(7, 8),
+                                         HighExpr::makeConst(4, 8));
+      Address->Type = NdType::makeInt(8, false);
+      return Address;
+    };
+    HighFunc F =
+        X.function({std::move(Leaves), std::move(Computes),
+                    X.store(X.slot(8), X.rax()), X.store(Upper(), X.temp(5, 4)),
+                    X.call(), X.returning(X.load(Upper(), 4))});
+    elimUndefinedEntryScratchStores(F, Arch::X64, BinaryFormat::ELF);
+    EXPECT_EQ(removed(F, 2), Always);
+  }
+}
+
+// A load at a run-time index into the frame may read the word; one through a
+// pointer from elsewhere does not.
+TEST(HighEntryScratchStores, ALoadAtAnUnknownFrameOffsetMayReadThePush) {
+  const Frame X(Arch::X64);
+  for (const bool InFrame : {false, true}) {
+    SCOPED_TRACE(InFrame);
+    const auto Address = HighExpr::makeBinop(
+        NdOp::INT_ADD, InFrame ? X.slot(16) : X.temp(9, 8), X.temp(6, 8));
+    Address->Type = NdType::makeInt(8, false);
+    HighFunc F = X.function({X.store(X.slot(8), X.rax()), X.call(),
+                             X.returning(X.load(Address, 8))});
+    elimUndefinedEntryScratchStores(F, Arch::X64, BinaryFormat::ELF);
+    EXPECT_EQ(removed(F), !InFrame);
+  }
+}
+
 // A function that stores both R10 and R11 as it was entered with them was not
 // called: it keeps the registers of the code it interrupted, RAX among them,
 // for whom its call may show them to.

@@ -16090,7 +16090,13 @@ variadic or the callee comes from a pointer, and a return, tail call or
 untracked jump leaves the word to its target.
 `SysVCallContract.AWordPushedToAlignTheStackReadsNoResult` runs the C of a
 function that pushes what a `void` routine left in RAX, with a word that is
-popped and returned as the negative control.
+popped and returned as the negative control. Where the pushed word is the room
+of a local, `ALocalInAPushedWordIsNotTheRegisterPushed` runs the functions that
+return what a callee wrote there, beside one whose word only aligns the stack
+and that returns nothing. `HighEntryScratchStores.APopAfterACallReadsThePushBack`
+and `ALoadAtAnUnknownFrameOffsetMayReadThePush` keep the store of a word that
+later loads may read, and `AnOverwriteThroughAnAddressAssignedByThenCounts`
+drops one whose read half a spill past a branch overwrites first.
 Scratch-spill cases cover post-entry registers, temporaries and unavailable
 values across x86, x64, ARM and AArch64 with COFF/ELF/Mach-O frame models.
 Explicit x86 flags transfers keep their effects

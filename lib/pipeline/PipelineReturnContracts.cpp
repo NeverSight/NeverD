@@ -310,6 +310,29 @@ bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
          !Image.functionHasBytePatch(Op.Inputs[0].ConstVal);
 }
 
+bool isComparison(NdOp Opcode) {
+  switch (Opcode) {
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
+  case NdOp::INT_LESS:
+  case NdOp::INT_SLESS:
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESSEQUAL:
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR:
+  case NdOp::BOOL_NOT:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
+    return true;
+  default:
+    return false;
+  }
+}
+
 /// The integer register at a return, including definitions that every edge
 /// of a join carries unchanged. Keep the answers at predecessor block ends
 /// between queries on the same function.
@@ -473,37 +496,63 @@ private:
   /// Whether the frame slot at \p Slot, of \p Bytes, holds the result
   /// register's entry value from the entry block on (readsBackEntryValue).
   bool holdsOnlyEntryValue(int64_t Slot, uint16_t Bytes) {
+    const auto IsStack = [&](const MedVar &V) {
+      return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer;
+    };
+    const auto InFrame = [&](const MedVar &V) {
+      if (V.isConst())
+        return false;
+      if (IsStack(V))
+        return true;
+      const auto At = Frame->offset(V);
+      return At && *At < 0;
+    };
+    // A frame address may move on only to a value whose own uses this walk
+    // judges: the stack pointer, or a temporary or a register no call takes
+    // an argument in, at an offset the proof knows. Anywhere else it leaves:
+    // `push rax; mov rdi, rsp; call get; pop rax` returns what get wrote.
+    const auto Followed = [&](const MedVar &V) {
+      return IsStack(V) ||
+             (Frame->offset(V) &&
+              (V.Kind == MedVar::Temp ||
+               (V.Kind == MedVar::Reg &&
+                TRI.isCallPreserved(V.RegOff, V.Size, Image.abiFormat()))));
+    };
+    for (const MedCallInfo &Call : Func.CallInfos)
+      if (llvm::any_of(Call.Args, InFrame))
+        return false;
     const MedBlock &Entry = Func.Blocks.front();
     bool EntryStore = false;
     // A call can leave its result in the register with no output of its own
     // before results are bound: the register's entry value is the one the
     // entry block stores only before any call.
     bool EntryCall = false;
-    for (const MedBlock &B : Func.Blocks)
+    for (const MedBlock &B : Func.Blocks) {
+      for (const PhiNode &Phi : B.Phis)
+        if (!Followed(Phi.Output) &&
+            llvm::any_of(Phi.Args,
+                         [&](const auto &Arm) { return InFrame(Arm.second); }))
+          return false;
       for (const MedOp &Op : B.Ops) {
         if (&B == &Entry &&
             (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
              Op.Opcode == NdOp::INTRINSIC))
           EntryCall = true;
+        if (Op.Dead)
+          continue;
         for (uint8_t I = 0; I < Op.NumInputs; ++I) {
           const MedVar &Input = Op.Inputs[I];
           if (Input.isConst())
             continue;
-          const bool Address =
-              (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && I == 0;
-          if (!Address) {
-            // The stack pointer moves and is handed to calls; any other
-            // frame address used but as an access's address leaves.
-            if (Input.Kind == MedVar::Reg && Input.RegOff == TRI.StackPointer)
-              continue;
-            if (const auto At = Frame->offset(Input); At && *At < 0)
+          if ((Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE) || I) {
+            if (InFrame(Input) && !isComparison(Op.Opcode) &&
+                (!computesAddress(Op.Opcode) || !Followed(Op.Output)))
               return false;
             continue;
           }
           const auto At = Frame->offset(Input);
           // A stack pointer the proof cannot place may address the slot.
-          if (!At && Input.Kind == MedVar::Reg &&
-              Input.RegOff == TRI.StackPointer)
+          if (!At && IsStack(Input))
             return false;
           if (!At || Op.Opcode != NdOp::STORE || Op.NumInputs < 2 ||
               !Op.Inputs[1].Size || *At >= Slot + static_cast<int64_t>(Bytes) ||
@@ -517,7 +566,23 @@ private:
           EntryStore = true;
         }
       }
+    }
     return EntryStore;
+  }
+
+  /// Whether an operation makes an address of the address it is given.
+  static bool computesAddress(NdOp Opcode) {
+    switch (Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_AND:
+    case NdOp::INT_ZEXT:
+    case NdOp::SUBBYTES:
+      return true;
+    default:
+      return false;
+    }
   }
 
   std::optional<ReturnRegister> definitionIn(const MedBlock &Block,
@@ -1461,29 +1526,6 @@ static bool selectsLiteralReturns(const FunctionFacts &F,
             F.Phis, Visited, Work))
       return true;
   return false;
-}
-
-bool isComparison(NdOp Opcode) {
-  switch (Opcode) {
-  case NdOp::INT_EQUAL:
-  case NdOp::INT_NOTEQUAL:
-  case NdOp::INT_LESS:
-  case NdOp::INT_SLESS:
-  case NdOp::INT_LESSEQUAL:
-  case NdOp::INT_SLESSEQUAL:
-  case NdOp::BOOL_AND:
-  case NdOp::BOOL_OR:
-  case NdOp::BOOL_XOR:
-  case NdOp::BOOL_NOT:
-  case NdOp::FLOAT_EQUAL:
-  case NdOp::FLOAT_NOTEQUAL:
-  case NdOp::FLOAT_LESS:
-  case NdOp::FLOAT_LESSEQUAL:
-  case NdOp::FLOAT_ISNAN:
-    return true;
-  default:
-    return false;
-  }
 }
 
 class ReturnContracts {

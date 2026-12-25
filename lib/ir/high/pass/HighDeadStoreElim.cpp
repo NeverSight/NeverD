@@ -1335,6 +1335,58 @@ void elimUnreadPrivateFrameStores(HighFunc &Func, Arch Architecture) {
 }
 
 namespace {
+/// A frame address, as an entry-stack offset, and the one statement that
+/// assigns it to a variable.
+struct FramePlace {
+  int64_t Offset;
+  const HighStmt *Assignment;
+};
+} // namespace
+
+/// The offset of a frame address \p E where \p Places holds the variables'.
+static std::optional<int64_t>
+placedFrameAddress(const ExprPtr &E, const HighFunc &Func, Arch Architecture,
+                   size_t &Budget, const VarKeyMap<FramePlace> &Places) {
+  return high_detail::frameAddressOffsetFrom(
+      E, Func, Architecture, Budget, 0,
+      [&](const MedVar &V, unsigned) -> std::optional<int64_t> {
+        const auto It = Places.find(varKey(V));
+        return It == Places.end() ? std::nullopt
+                                  : std::optional(It->second.Offset);
+      });
+}
+
+/// The frame address each variable holds that a single statement assigns,
+/// wherever it stands: a run of pops steps such a pointer after the last call.
+/// Unlike an alias of the entry prefix, the assignment is not known to run
+/// before every use, so these place what a load reads; a write is placed only
+/// where the assignment runs before it (FrameStoreObservers::writtenAt). A
+/// stack variable is memory a store or a callee may change, and has no place.
+static VarKeyMap<FramePlace>
+singleFrameAddresses(const HighFunc &Func, Arch Architecture, size_t &Budget) {
+  VarKeyMap<unsigned> Definitions;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Dst && S.Dst->Kind == ExprKind::Var)
+      ++Definitions[varKey(S.Dst->Var)];
+    forEachExpr(S, [&](const ExprPtr &E) {
+      if (E)
+        for (const MedVar &Output : E->IntrinsicOutputs)
+          ++Definitions[varKey(Output)];
+    });
+  });
+  VarKeyMap<FramePlace> Places;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
+        S.Dst->Var.Kind != MedVar::Stack &&
+        Definitions[varKey(S.Dst->Var)] == 1)
+      if (const auto At =
+              placedFrameAddress(S.Val, Func, Architecture, Budget, Places))
+        Places.emplace(varKey(S.Dst->Var), FramePlace{*At, &S});
+  });
+  return Places;
+}
+
+namespace {
 
 /// Whether anything can observe the value a private frame store writes before
 /// the function overwrites it: the control-flow form of "the function reads
@@ -1351,11 +1403,13 @@ namespace {
 /// propagation never sees, and proves nothing.
 class FrameStoreObservers {
 public:
-  FrameStoreObservers(const HighFunc &Func, Arch Architecture)
+  FrameStoreObservers(const HighFunc &Func, Arch Architecture,
+                      const VarKeyMap<FramePlace> &Places)
       : Func(Func), Architecture(Architecture),
         TRI(getTargetRegInfo(Architecture)),
         // Every statement continues: a path too many only adds observers.
-        Graph(Func.Body, [](const HighStmt &) { return false; }) {
+        Graph(Func.Body, [](const HighStmt &) { return false; }),
+        Places(Places) {
     // An unwinder enters a handler, and a handler its parent's continuation,
     // along no edge of the graph; a jump it cannot resolve leaves it
     // incomplete.
@@ -1368,11 +1422,16 @@ public:
                 S.EHClauseBodies.empty() &&
                 S.CxxContinuationReturnTargets.empty();
     });
-    if (!Usable)
-      return;
     Aliases = entryFrameAliases(Func, Architecture, Budget, nullptr,
                                 /*PastStores=*/true);
     collectFrameAddresses();
+  }
+
+  /// Whether \p E may compute an address in the frame.
+  bool holdsFrameAddress(const ExprPtr &E) {
+    Effects Ignored;
+    Memo Seen;
+    return scan(E, Ignored, Seen);
   }
 
   /// Whether nothing observes the value \p Store writes to the \p Bytes
@@ -1462,6 +1521,7 @@ private:
   Arch Architecture;
   const TargetRegInfo &TRI;
   HighFlowGraph Graph;
+  const VarKeyMap<FramePlace> &Places;
   size_t Budget =
       ::neverd::limits::ir::kHighDeadStoreElimFrameStoreObserversBudget;
   bool Usable = false;
@@ -1470,6 +1530,8 @@ private:
   VarKeySet Derived;
   std::unordered_map<size_t, Effects> Cache;
   std::vector<std::vector<size_t>> Predecessors;
+  /// The nodes a path from the entry reaches without running a node, by it.
+  std::unordered_map<size_t, std::vector<bool>> ReachedWithout;
 
   bool frameAddressVar(const MedVar &V) const {
     return (V.Kind == MedVar::Reg && TRI.isStackPointer(V.RegOff)) ||
@@ -1556,8 +1618,8 @@ private:
       if (E->Operands.size() == 1 && E->Type && E->Type->Size &&
           E->MemoryOrdering == NdMemoryOrdering::None &&
           E->MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        At = high_detail::frameAddressOffset(E->Operands[0], Func, Architecture,
-                                             Budget, 0, &Aliases);
+        At = placedFrameAddress(E->Operands[0], Func, Architecture, Budget,
+                                Places);
       if (At)
         Out.Reads.emplace_back(*At, *At + int64_t(E->Type->Size));
       else
@@ -1591,12 +1653,6 @@ private:
     return Address;
   }
 
-  bool holdsFrameAddress(const ExprPtr &E) {
-    Effects Ignored;
-    Memo Seen;
-    return scan(E, Ignored, Seen);
-  }
-
   void collectFrameAddresses() {
     // A stack slot is memory; any other variable is a name for its value.
     const auto Names = [](const HighStmt &S) {
@@ -1624,6 +1680,54 @@ private:
     Usable &= Budget != 0;
   }
 
+  /// Whether every path from the entry to \p Node runs \p First before it.
+  bool runsBefore(size_t First, size_t Node) {
+    const auto [It, Added] = ReachedWithout.try_emplace(First);
+    std::vector<bool> &Reached = It->second;
+    if (Added) {
+      Reached.resize(Graph.Nodes.size());
+      std::vector<size_t> Work;
+      const auto Enter = [&](size_t At) {
+        if (At != First && !Reached[At]) {
+          Reached[At] = true;
+          Work.push_back(At);
+        }
+      };
+      Enter(Graph.Entry);
+      while (!Work.empty() && Budget) {
+        --Budget;
+        const size_t At = Work.back();
+        Work.pop_back();
+        for (const size_t Next : Graph.Nodes[At].Successors)
+          Enter(Next);
+      }
+    }
+    return Budget && First != Node && !Reached[Node];
+  }
+
+  /// The frame address \p E is when \p Node runs, if each variable it goes
+  /// through is one of the entry prefix or was assigned by then.
+  std::optional<int64_t> writtenAt(const ExprPtr &E, size_t Node,
+                                   unsigned Depth = 0) {
+    return high_detail::frameAddressOffsetFrom(
+        E, Func, Architecture, Budget, Depth,
+        [&](const MedVar &V, unsigned At) -> std::optional<int64_t> {
+          if (const auto Alias = Aliases.find(varKey(V));
+              Alias != Aliases.end())
+            return high_detail::frameAddressOffset(
+                Alias->second, Func, Architecture, Budget, At + 1, &Aliases);
+          const auto Place = Places.find(varKey(V));
+          if (Place == Places.end())
+            return std::nullopt;
+          const HighStmt &Assignment = *Place->second.Assignment;
+          const auto Assigned = Graph.NodeOf.find(&Assignment);
+          if (Assigned == Graph.NodeOf.end() ||
+              !runsBefore(Assigned->second, Node))
+            return std::nullopt;
+          return writtenAt(Assignment.Val, Assigned->second, At + 1);
+        });
+  }
+
   const Effects &effectsOf(size_t Node) {
     const auto [It, Added] = Cache.try_emplace(Node);
     Effects &Out = It->second;
@@ -1638,8 +1742,7 @@ private:
       std::optional<int64_t> At;
       if (Bytes && S.StoreAddr && S.MemoryOrdering == NdMemoryOrdering::None &&
           S.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-        At = high_detail::frameAddressOffset(S.StoreAddr, Func, Architecture,
-                                             Budget, 0, &Aliases);
+        At = writtenAt(S.StoreAddr, Node);
       // A write the proof cannot place reads nothing: only what computing
       // its address reads counts.
       if (At)
@@ -1804,6 +1907,10 @@ void elimUndefinedEntryScratchStores(HighFunc &Func, Arch Architecture,
     for (uint64_t I = 0; I < Bytes; ++I)
       ReadBytes.insert(At + int64_t(I));
   };
+  const VarKeyMap<FramePlace> Places =
+      singleFrameAddresses(Func, Architecture, Budget);
+  // The addresses of the loads those do not place.
+  std::vector<ExprPtr> Unplaced;
   HighExprSet Seen;
   if (AnyUndefined)
     walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -1819,12 +1926,14 @@ void elimUndefinedEntryScratchStores(HighFunc &Func, Arch Architecture,
           if (!E || !Seen.insert(E).second)
             continue;
           --Budget;
-          if (E->Kind == ExprKind::Load && E->Type && E->Operands.size() == 1)
-            if (const auto At = high_detail::frameAddressOffset(
-                    E->Operands[0], Func, Architecture, Budget, 0, &Aliases)) {
+          if (E->Kind == ExprKind::Load && E->Type && E->Operands.size() == 1) {
+            if (const auto At = placedFrameAddress(
+                    E->Operands[0], Func, Architecture, Budget, Places)) {
               RecordRead(*At, E->Type->Size);
               continue;
             }
+            Unplaced.push_back(E->Operands[0]);
+          }
           // A stack slot's value, or its address, which may be read through.
           const HighExpr *Slot =
               E->Kind == ExprKind::Addr && E->Operands.size() == 1
@@ -1846,12 +1955,18 @@ void elimUndefinedEntryScratchStores(HighFunc &Func, Arch Architecture,
   // every path reaches after an overwrite does not. Every proof reads the
   // function as it is, so the stores go together afterwards.
   std::optional<FrameStoreObservers> Observers;
+  if (!Unplaced.empty())
+    Observers.emplace(Func, Architecture, Places);
+  // A load through a frame address no offset places may read any slot.
+  const bool AnySlotRead = llvm::any_of(Unplaced, [&](const ExprPtr &Address) {
+    return Observers->holdsFrameAddress(Address);
+  });
   std::vector<HighStmt *> Unobserved;
   for (const auto &[S, At, Bytes, Undefined] : Candidates) {
-    if (!Undefined ||
+    if (!Undefined || AnySlotRead ||
         ReadBytes.lower_bound(At) != ReadBytes.lower_bound(At + Bytes)) {
       if (!Observers)
-        Observers.emplace(Func, Architecture);
+        Observers.emplace(Func, Architecture, Places);
       if (!Observers->unobserved(*S, At, Bytes, Undefined))
         continue;
     }

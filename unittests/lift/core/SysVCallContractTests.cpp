@@ -2252,6 +2252,66 @@ int main(void) {
   EXPECT_EQ(ReadBack.find("void ensure("), std::string::npos) << ReadBack;
 }
 
+TEST(SysVCallContract, APushedRegisterNothingSetFailsWhereItIsReturned) {
+  // ensure never writes RAX, so the word `pop rax` returns is what label was
+  // entered with. No convention defines that: it must not read as a value,
+  // nor as a variable no statement sets.
+  const std::string Source =
+      liftAlignedLabel(/*WritesRAX=*/false, /*PopsRAX=*/true);
+  EXPECT_NE(Source.find("void ensure("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, ALocalInAPushedWordIsNotTheRegisterPushed) {
+  // void get(long *p) { *p = 42; }
+  // long filled(void) { long x; get(&x); return x; }
+  // `push rax` makes the room for x, so the word filled hands back is what get
+  // wrote there. loaded is the same function as clang -O2 ends it.
+  // long indexed(long i) { long x[1]; x[i] = 5; return x[0]; }
+  // stepped only aligns the stack, and another push and pop in between move
+  // the stack pointer: it hands back the RAX it was entered with, no value.
+  constexpr va_t Get = Text, Helper = Text + 0x10, Filled = Text + 0x20,
+                 Loaded = Text + 0x30, Stepped = Text + 0x40,
+                 Indexed = Text + 0x50;
+  std::vector<uint8_t> Code(0x60, 0xCC);
+  put(Code, Get, {0x48, 0xC7, 0x07, 0x2A, 0x00, 0x00, 0x00, 0xC3});
+  put(Code, Helper, {0xC3});
+  put(Code, Filled,
+      {0x50,                         // push rax
+       0x48, 0x89, 0xE7,             // mov rdi, rsp
+       0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call get
+       0x58, 0xC3});                 // pop rax; ret
+  put(Code, Loaded,
+      {0x50, 0x48, 0x89, 0xE7, 0xE8, 0xC7, 0xFF, 0xFF, 0xFF, 0x48, 0x8B, 0x04,
+       0x24,         // mov rax, [rsp]
+       0x59, 0xC3}); // pop rcx; ret
+  put(Code, Stepped,
+      {0x50, 0x6A, 0x01, 0x5E, // push rax; push 1; pop rsi
+       0xE8, 0xC7, 0xFF, 0xFF, 0xFF, 0x58, 0xC3});
+  put(Code, Indexed,
+      {0x50,                                           // push rax
+       0x48, 0xC7, 0x04, 0xFC, 0x05, 0x00, 0x00, 0x00, // mov [rsp+rdi*8], 5
+       0x58, 0xC3});                                   // pop rax; ret
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Get, "get"},
+                                           {Helper, "helper"},
+                                           {Filled, "filled"},
+                                           {Loaded, "loaded"},
+                                           {Stepped, "stepped"},
+                                           {Indexed, "indexed"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {Get, Helper, Filled, Loaded, Stepped});
+  EXPECT_NE(Source.find("void stepped("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+  compileAndRun(Source + R"C(
+int main(void) { return filled() != 42 || loaded() != 42; }
+)C");
+  const std::string Element = liftEntries(Img, {Indexed});
+  EXPECT_NE(Element.find(" indexed("), std::string::npos) << Element;
+  EXPECT_EQ(Element.find("void indexed("), std::string::npos) << Element;
+}
+
 TEST(SysVCallContract, MachOConstantFormatMustFitTheReadOnlyDataSection) {
   // Linked Mach-O sections inherit __TEXT's execute permission. Only the
   // format and one integer reach printf, even if later registers are live.
