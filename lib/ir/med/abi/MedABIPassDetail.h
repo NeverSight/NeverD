@@ -167,6 +167,8 @@ struct AbiCallContext {
   llvm::function_ref<std::optional<int64_t>(const MedVar &)> CallStackOffset;
   /// Func's blocks by id, when the caller keeps them; null builds them.
   const MedBlockIdIndex *Blocks = nullptr;
+  /// A known frame store can kill a slot without supplying an argument.
+  llvm::function_ref<bool(const MedVar &)> IsFrameLocal = nullptr;
 };
 
 /// The common call SP where one path stores a doubleword and others
@@ -225,18 +227,22 @@ std::map<int64_t, MedVar> callSetupStackStores(
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep = true);
 
-/// Whether \p Func, on System V x86-64, only passes the integer arguments it
-/// is entered with on to a routine it loads through one of them, returning
+/// Whether \p Func, on x86-64 System V or Windows, only passes the integer
+/// arguments it is entered with on to a routine one of them names, returning
 /// what that routine returns: it writes no argument register, and its one
-/// call is an indirect tail call whose target comes from an argument
-/// register through loads, constant offsets and copies.  sqlite's
-/// `sqlite3OsRead` is `mov rax,[rdi]; jmp [rax+0x10]`, and `sqlite3OsDelete`
-/// jumps only where the pointer it loads is set.  Its call passes every
-/// argument it takes, which its read summary gives it: what its callers set
-/// (forwarderEntryReads, over the same shape in LowIR,
-/// LocalRegisterEffect::ForwardsArguments).  A target read from a fixed
-/// address, as an import's stub reads its slot, makes no forwarder, nor does
-/// Go code.
+/// call is an indirect one it returns from at once, whose target comes from
+/// an argument register or a stack parameter through loads, constant offsets
+/// and copies.  sqlite's `sqlite3OsRead` is `mov rax,[rdi]; jmp [rax+0x10]`,
+/// and `sqlite3OsDelete` jumps only where the pointer it loads is set; a
+/// Windows kernel thunk is `sub rsp,0x38; mov rax,[rsp+0x60]; call rax;
+/// add rsp,0x38; ret`, the call through the Control Flow Guard dispatcher.
+/// The call-register solve decides which functions these are
+/// (argumentForwarders, MedFunc::ForwardsArguments), so that a function
+/// passes its parameters on only where its callers pass what they set
+/// (forwarderEntryReads); this finds the call in such a function and checks
+/// the shape over its SSA form.  Its call passes every argument it takes,
+/// which its read summary gives it.  A target read from a fixed address, as
+/// an import's stub reads its slot, makes no forwarder, nor does Go code.
 bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img);
 
 /// The steps of call-ABI recovery that belong to one calling convention,

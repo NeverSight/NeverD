@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -131,11 +132,29 @@ public:
   embeddedVoidDefinitions(const BinaryImage &Image,
                           std::span<const va_t> Entries);
 
+  /// Matching definitions returning an integer of the specified byte width.
+  static std::vector<va_t>
+  embeddedIntegerDefinitions(const BinaryImage &Image,
+                             std::span<const va_t> Entries, uint16_t Bytes);
+
   /// As above, but require an explicit C (void) parameter list. This
   /// does not classify a hidden result pointer or any other ABI carrier.
   static std::vector<va_t>
   embeddedParameterlessDefinitions(const BinaryImage &Image,
                                    std::span<const va_t> Entries);
+
+  /// Widths of fixed C parameters whose entry locations prove the
+  /// i386 regparm(3) prefix and consecutive CFA-relative stack suffix.
+  /// As above, require sorted linked entries and no hidden result.
+  static std::map<va_t, std::vector<uint16_t>>
+  embeddedI386RegparmParameters(const BinaryImage &Image,
+                                std::span<const va_t> Entries);
+
+  /// Pointer positions in fixed C signatures with one integer carrier per
+  /// parameter and no hidden result. Entries must be sorted as above.
+  static std::map<va_t, std::vector<bool>>
+  embeddedWordPointerParameters(const BinaryImage &Image,
+                                std::span<const va_t> Entries);
 
   /// \p RequiredArch picks the slice of a universal file, a .dSYM's among
   /// them, and refuses an object of another architecture.

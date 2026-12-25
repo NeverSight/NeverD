@@ -1465,7 +1465,11 @@ return slot below every byte above it; a probed allocation only lowers that
 bound, also in a loop (`entryStackOffsetUpperBoundsWithAllocations`). A source
 `__except` handler's SP, which a protected `_alloca` makes vary, takes the
 range of every SP its scope can fault with, including those below a probed
-allocation (`sourceHandlerCallStackRanges`). The proof's work budget
+allocation (`sourceHandlerCallStackRanges`). Where that SP has one reader, the
+step before the handler's first call, its seed is that operation's input, in
+the handler's block or the one it alone falls into, and the range moves by the
+step. A probed allocation that starts from a handler's SP takes its range from
+that handler's and bounds the handlers of the scopes behind it. The proof's work budget
 (`sourceCallReturnReadWork`) adds a share for each MedIR operation and PHI to
 the shared part, as its linear passes visit each one: a function of a hundred
 thousand vector operations otherwise spends the shared part before any proof.
@@ -7890,7 +7894,38 @@ of its page pointer read that pointer as a local nothing assigns, and
 for its own use counts as set: every call of `sqlite3OsSleep`, which takes
 two, loads RDX for a conditional move into ESI, so it takes three. A
 forwarder no call of the run reaches, as one decompiled alone without the
-image's summaries, keeps what it reads. An unknown jump that
+image's summaries, keeps what it reads. A function that calls its routine
+and returns at once forwards as one that jumps does: only the stack pointer
+is restored before the return, so the routine's result is the function's.
+The routine may come from a stack argument as well as from a register, which
+the walk tells by the entry's stack pointer: the function must leave that
+word as its caller stored it, and each of its stores must go through the
+stack pointer or a copy of it at a known distance (`mov rax, rsp`), since a
+store through anything else may reach the word. On x64 Windows the call may
+be of a Control Flow Guard dispatcher (`LocalRegisterEffect::ForwardsThrough`,
+which `forwarderEntryReads` checks against the dispatchers the solve knows).
+The kernel's verifier thunks are `sub rsp,38h; mov rax,[rsp+60h]; call
+_guard_dispatch_icall; add rsp,38h; ret`. A dispatcher's call counts the
+registers the function set before it, and such a thunk sets none: its call
+passed nothing, or, where it copied stack arguments, the wrong registers
+beside them. Call recovery hands on the registers the thunk's own read
+summary names and takes the stack arguments from what the thunk stores,
+since a call it returns from has a frame of its own. Where the routine's own
+register lies below others handed on, it stays an argument so those keep
+their places. On Windows each argument has a position
+(`CallArgumentConvention::PositionalArgumentSlots`), so a stack argument lies
+behind all four registers: a thunk that reads one takes them all, and a
+caller that reads one of its own holds the registers it was entered with as
+parameters and passes on those it leaves alone, as the kernel's
+`IovBuildAsynchronousFsdRequest` leaves RCX to R9 for the thunk it hands two
+more words. Only a read
+at one known offset from the entry's stack pointer shows such an argument
+(`LocalRegisterEffect::ExactStackArgs`); a read somewhere in a range of
+addresses does not. The solve's decision is the only one: `argumentForwarders`
+names the functions, `PipelineResult::CallArgumentForwarders` carries them
+to `MedFunc::ForwardsArguments`, and call recovery passes a function's
+parameters through its call only there, so a thunk hands on what its callers
+were told to pass and no more. An unknown jump that
 follows a load of the stack pointer from memory in its block resumes state
 saved elsewhere, on that state's stack (`RegisterStep::ResumesContext`,
 `loadsStackPointerBefore`): it reads no register as the routine was entered
@@ -17036,8 +17071,31 @@ exceptional entry, the function's entry and each other root begin with
 nothing known, and a block waits until one of its predecessors is scanned.
 Bodies whose block view keeps only the presence of other roots, not where
 they begin, keep block-local format analysis, including when read from the
-callee cache. Without a format, an AArch64 call took a register only some
-way set as a variadic argument, whose unset way traps.
+callee cache. A function of the run knows where its roots begin on every
+architecture: C++ code ends a block at each call that may throw, so a format
+set just before such a call is one block away from it, and x86-64 functions
+with landing pads read block by block passed a parser's trace calls the
+registers a format never named. Without a format, an AArch64 call took a
+register only some way set as a variadic argument, whose unset way traps.
+On x86-64 the same placement gives each argument past its register bank one
+stack word above the return address, a `double` as that word's bits
+(`FormattedCallArgument::EntryStackOffset`): the call's inputs load those
+words at the call, and take the value the block stored in a word where it
+stored the same bytes last (`forwardBoundCallStackArguments`). Without this
+a call through the ordinary scan could pass the register arguments alone and
+leave out every word the format named.
+A format a message catalog translates names what its message names. The
+result of a lookup (`gettext`, `dcgettext`, `ngettext` and their domain
+forms, `libintlFormatArguments`) whose message registers hold constants is a
+translation of one of those messages, whatever its address is: the scan keeps
+the messages under a key of the result register beside the constants a
+register may hold, a whole copy of the register carries them, any other
+write ends them, and they join across blocks as constants do. A formatted
+call whose format register holds such a translation binds as it would with
+the messages themselves, each of which must name the same arguments. A
+lookup of a message the function is handed, or of two messages that differ,
+says nothing of the call. Before this a translated format with a `double`
+past the vector registers passed vectors for its arguments.
 On AArch64 ELF, the same format contract places promoted scalar arguments in
 the independent integer and floating banks through `placeSourceParameters`.
 Writable or unsupported formats supply no contract. Darwin and Windows retain
@@ -19786,6 +19844,26 @@ store only through the very stack pointer value its load reads. A word
 pushed before that value keeps its load: the kernel call binders match
 that load after ABI recovery and bind the stored word.
 
+Keep stack location and argument eligibility separate. A known local
+write kills only the slots it overlaps; it does not supply a variadic
+argument. The return PC below the argument area leaves all prior pushes
+intact. The LLVM C writer can rebase a merged format when the only other
+use is a dead frame store or the same cdecl argument store. For a live
+copy, require the exact descending prefix in the same block, not just a
+matching constant elsewhere in the frame. A co-selected i386 logger may
+use a word for its format parameter. In that case require a linked
+variadic definition and the exact format index, with or without a
+pointer-to-word round trip. This does not license changing a numeric
+argument or an address passed to `%p`.
+
+The i386 verifier can pass the first anonymous word's address directly
+to a register-based list consumer. In contrast, `logfc` can initialize
+`{fmt, &ap}` before assigning `ap`. Require distinct local slots, the
+named format, a pointer to the actual list home, and the pair forwarded
+to a recognized logger. Start the native list at the original assignment
+and end it on each normal return. The local synthetic frame is not the
+caller's argument list.
+
 A bit scan's zero-source path can retain its old destination. LowIR
 removes this read before computing call summaries only if every incoming
 edge establishes a nonzero source. A loop can test the original count
@@ -19915,6 +19993,12 @@ transfer is a tail jump. Explicit prototypes retain priority.
 A void exit does not observe a dead EAX merge. Calls that feed the merge
 still execute.
 
+For a linked i386 kernel, a matching C definition of an eight-byte integer
+result can supply the caller demand missing from an isolated selection.
+It cannot supply the value of EDX. The same all-exit proof as for a
+register-pair helper must still succeed, including on shared returns.
+An eight-byte aggregate or float does not establish an integer pair.
+
 On i386, a byte write can preserve bits that a later word shift and OR
 carry only as scratch. Check byte demand before counting regparm inputs,
 both in selected bodies and in signature-only callee conversions. A wide
@@ -20039,6 +20123,72 @@ alignment results as pairs only with evidence of wide physical addresses;
 a pointer or an `unsigned long` is still one word. The i386 time namespace
 conversion takes a clock ID in EAX, a duration in EDX and ECX, and the
 offsets pointer on the stack. Its result is a new EDX:EAX pair.
+
+At a shared i386 exit, the two words need not both have PHIs. For a
+declared double word, several guards can retain one full literal write
+to EDX. Require the same reaching definition on every normal predecessor;
+a call, partial overwrite or exceptional predecessor is not a proof.
+Conversely, when only EDX has a PHI, pair it with the full low word
+carried by the SSA return operand before using a scalar fallback.
+
+For fixed x86 Linux calls, a matched embedded C definition can distinguish
+a static data pointer from an integer with the same bits. Bind the
+occurrence in both the direct operands and the recovered argument list,
+not every occurrence of the address. Require exact arity, one integer
+carrier per formal and no hidden return, mixed bank or variadic tail.
+For a concrete copy of an inlined definition, require the same unit and
+a one-to-one, in-order origin for every formal. A matching count alone
+does not establish the positions. Outside read-only storage require an
+exact stated object, not just a value in a writable range.
+An exact symbol in a zero-based per-CPU template is still an offset.
+A pointer formal alone does not authorize rebasing it: the callee can
+add the CPU base, as in `this_cpu_ptr`.
+Explicit provenance and user declarations take precedence. This lookup
+uses the CU address index for the selection, not a full debug import.
+
+An unused formal is still passed. Without lockdep the initializers of a
+mutex, rwsem or wait queue still take the name and class key. On i386
+`__devres_alloc_node` receives the release callback, size and GFP flags
+in EAX, EDX and ECX before the stacked node and name. The size, flags
+and node stay numeric even if they equal the callback or name address.
+A return-PC store after the argument reload does not change which push
+supplied that value. Keep both stack effects.
+
+For an i386 Linux call, a shorter live register prefix does not move the
+first pushed word into an unused register. An embedded C definition can
+supply the physical count only when every formal has an entry location:
+EAX, EDX, ECX in order, then consecutive words starting at offset zero
+from a CFA frame base. Check the location at the entry PC, not a later
+spill. Reject gaps, wider arguments and ambiguous locations. For a
+selected definition, bind those carriers before SSA. For both selected
+and omitted targets, keep the proved count through both setup scans and
+signature bounding. Bind register-only calls before SSA so an incoming
+argument used without a setup move survives. The count does not supply
+values: recover the stack operands from actual stores. Query the matching
+definition for a void return even for an omitted direct target. A literal
+written to EAX for a segment load need not be a result. When HighC
+compacts unused parameters, match the kernel register prefix before
+dropping any positions. The stack-only cdecl order would move an ECX
+argument into EAX.
+
+For a joint source projection, preventing inlining
+alone does not preserve these calls: LLVM can replace unused arguments by
+poison or remove a call to a locally empty body. Treat referenced external
+definitions as interposable during source optimization and restore their
+linkage before publishing the module.
+
+On linked x86 Linux, the return PC of an entry call to `__fentry__`
+identifies the traced function. Index direct calls to the stated probe
+in the linked mcount table. Both C writers retain the function boundary
+with `noinline` at such an entry, including after ENDBR. A NOP or an
+unlisted call does not qualify. When the initial probe is selected too,
+preserve a proved plain return or jump to the return thunk as a native
+frame. An empty C body would let recompilation erase the probe.
+
+When LLVM combines adjacent x86 kernel frame stores into a nonvolatile
+constant-length fill, LLVMC uses an inline fill for the proved subrange
+of the local allocation. An external call to `memset`, a dynamic count
+and a destination outside the frame do not qualify.
 
 For a declared byte predicate, narrow the return read before subregister
 repair. In `setne cl; mov eax, ecx; ret`, AL comes from the new EAX.
@@ -20718,8 +20868,20 @@ In `__inet_hash_connect`, both the port offset and the following callback
 are stacked. In `iommu_dma_alloc_iova`, domain and size occupy EAX and
 EDX. Both halves of the u64 DMA limit and the trailing device pointer
 are stacked; the configured width of `dma_addr_t` governs only the result.
+The return width is independent of the register prefix. For example,
+`passthru_features_check` ignores its two pointer inputs and returns the
+stacked pair. Even when selected alone, the two inputs still occupy EAX
+and EDX. When projecting the stack words as C scalars, keep ECX unused.
 Check the recompiled caller against the original ABI without a
 register-to-stack adapter.
+
+The i386 BPF event wrappers receive five u64 inputs. Only the first
+fits in EDX:EAX. The call to `bpf_event_output` instead takes a map
+and the two flag words in EAX, EDX and ECX, followed by seven stack
+words. Bind the copy callback to its own final stack slot, tracing
+the load back through the actual push sequence. Equal bits in a size
+field are not a relocation. Both the forwarded result and the local
+negative errors must retain the entire EDX:EAX pair.
 
 A bit scan in an x86 loop can reload a previously tested word from
 a private stack slot. Remove the old destination from the zero-source
@@ -20898,7 +21060,10 @@ every path. The mask proves a bound, not a constant target.
 
 For a Linux logger that permits a missing format, an explicit null
 consumes no variadic arguments and remains null in C. A per-CPU template
-can occupy address zero without supplying a format string.
+can occupy address zero without supplying a format string. In a combined
+unit, collecting an object at a nonzero offset within that zero-based
+template does not turn an unowned integer on a return edge into the
+address of the object. An explicit address still names the object.
 When the definition is selected too, object-name wrappers still access
 their first argument as a context. A variadic wrapper can dispatch a
 fixed-prototype callback through a named parameter, as when forwarding
@@ -22541,6 +22706,10 @@ The optional-header ImageBase field keeps an absolute data-pointer identity in D
 
 `BinaryImage::PEHeaderBytes` records a linked PE image's SizeOfHeaders, up to the first section that maps over it, whether or not `<PE headers>` is mapped. An image without a nonzero 64 KiB-aligned base records none: there a small number cannot be told from a header address. `imageBaseOffset` places an address in those headers. `isPotentiallyRelocatableAddress` and absolute pointer relocations treat it as the headers' own relocatable data, so MedIR folds RIP-relative and ADRP/ADD header addresses as it folds a mapped target, with Address provenance, and an x86 base relocation names its header target. Code reaches the headers through the linker's `__ImageBase` (`kPEImageBaseSymbol`). HighC declares `extern unsigned char __ImageBase[];` when the unit reaches them and prints `&__ImageBase[offset]`, or `(uintptr_t)&__ImageBase[offset]` for a value. LLVM declares `@__ImageBase = external global [0 x i8]` at the owned-global resolution point, and LLVM C declares it the same way. Patching resolves the symbol to the image base. `imageBaseOffset` is the one rule every decompiling consumer of header bytes asks: MedIR immutable table scans, LowIR scalar-branch proofs and jump-table finite-state evaluation keep a header read a read; HighC and LLVM C fold, copy or quote no header byte; and no module mirrors the ImageBase slot. The headers a rebuilt image runs with describe that image, not this file.
 
+MSVC also keeps the image's base in a register to reach what lies at a distance from it: `[base + distance]`, `[base + index * scale + distance]`, or `index * scale + distance` formed first and the base added last. The base and the distance are an address, which a rebuilt image places anew, and the distance by itself is a number of the original image: both C routes printed `__ImageBase + index * 8 + 0xCFDCC0`, on 749 lines of one kernel image's HighC, and a rebuilt program read wherever that distance led. `LowToMedConverter::propagate` forms the address as one constant with address provenance. The base and a stable number fold by the canonical address adjustment that already folds the base written out. Three terms fold where the distance leaves the headers and lands in a section that holds no code, and the instruction or the other term says which term the distance is. In a section of code the place may be code, or a table no object names, and neither C view has an object to form there: such a read keeps its numbers, as do the reads of the tables one of the function's own dispatches goes through (`JumpTable::StorageRanges`), which the switch stands for. A term scaled by its element size, or one that stays below the size of the headers, counts elements and names no place. The index of an operand whose base register holds the image's base, with the distance as that operand's displacement, is addressed by the instruction at that distance. Two terms a separate instruction adds, neither of them scaled or small, keep the numbers the code holds: either may be the distance. A switch names its selector as an operand of the addition that holds it (`JumpTableSelectorUseRef`), so the fold leaves the index the operand it is, of an operation that stays: a temporary sum of two terms that one instruction reads takes the address for its other term and is the whole. A sum that has other readers, or that a register holds for code the operations do not show, is left as it is, and the instruction adds the index to the address itself.
+
+The register holds the base through copies and joins: a function sets it again where a call ended its value, and a loop joins the two settings, each join carrying the other. `forEachInvariantConstant` asks the solver of `propagateInvariantConstants` which values hold the base, once in each round of the folds, because a fold makes the constant an instruction forms only after that solver has run. One solver decides what copies and PHIs carry. Propagation replaces nothing in a function that exceptions cross. The query still names what its copies carry, and its complete PHIs outside the blocks an exception enters: a value has one definition wherever control goes, and such a PHI has every value that reaches it among its arguments. The folds ask only in a function that has the base in hand, and about no other constant. A distance the image's own data holds, which a function reads and adds to the base, stays the number it is: no fold knows which words of data are such distances.
+
 Raw recovery's explicit `X64TerminalImports` domain describes stable named PE
 bindings whose callees neither return nor reenter the residual graph, including
 through unwind or callbacks. `PEFixedImageView::importIdentity` authenticates raw
@@ -23027,7 +23196,7 @@ functions and converters without an explicit inner-thread allowance retain
 serial rewriting. Solver budgets, effect barriers and rewrite proofs are
 identical in both paths.
 
-MedIR owns bounded invariant-constant propagation across same-width SSA copies and complete PHIs, including loops. Every incoming value must converge to the same bits, width, provenance and address owner. Unknown definitions, unseeded cycles, incomplete edges and conflicting constants prevent substitution; budget exhaustion leaves the function unchanged. The analysis substitutes operands without removing calls, loads, stores or their effects. Both HighIR and LLVM consume the same result.
+MedIR owns bounded invariant-constant propagation across same-width SSA copies and complete PHIs, including loops. Every incoming value must converge to the same bits, width, provenance and address owner. Unknown definitions, unseeded cycles, incomplete edges and conflicting constants prevent substitution; budget exhaustion leaves the function unchanged. `forEachInvariantConstant` reports the same solution without substituting, for a fold that reads a value before the next substitution. The analysis substitutes operands without removing calls, loads, stores or their effects. Both HighIR and LLVM consume the same result.
 
 The constant worklist indexes complete nonconstant SSA identities. Node
 addresses become stable only after all definitions have been collected;
@@ -28340,10 +28509,22 @@ A row guards what the runtime applies it to. With the program counter in an x64 
 
 Each whole-function frame query validates its immutable CFG once and indexes protected blocks by handler. Budgets charge visited work. SEH finally callbacks retain a separate invocation stack, so an overlapping finally entry cannot establish an except body's parent SP. An SEH scope guards the instructions that start inside its range. clang-cl ends a range one byte past its last call's return address, so the instruction there is checked; an epilogue later in that block, which no scope guards, is not checked. The CFG builder ends a block after an instruction that holds such a bound, and the native SEH lowering of printed C takes a block every instruction of which starts inside a range (`emitNativeSEH`); native output, which rebuilds the table, still needs each bound at a block's edge.
 
-A source projection lets a frame-register function move SP inside a guard, as
-an `_alloca` in `__try` does, when the handler never explicitly reads the SP it
+Printed C lets a frame-register function move SP inside a guard, as an
+`_alloca` in `__try` does, or the room clang makes around each call of a
+function that has one, when the handler never explicitly reads the SP it
 resumes with before restoring it: faults before and after the move resume with
-different SPs (`LowSEHEstablisherFrame::HasVaryingEntrySP`). A conditional
+different SPs (`LowSEHEstablisherFrame::HasVaryingEntrySP`). Both C routes
+address such a frame through its frame register, so the one that requires the
+frame of the invocation admits it too, but for a catch continuation
+(`lowSEHFrameUseAdmitsUnreadEntrySP`). The handler may step that SP by
+constants, as clang does around a handler's own calls, and keep what it
+computes from it in a register or a temporary: no load, store, branch, return
+or callee takes such a value. A step down by a size an authenticated page
+probe has walked (`x64_stack_probe::probedAllocationSites`) allocates a block
+below wherever SP stood, and a full copy of SP right at that step is the
+block's address, which the code may keep and hand on: an `_alloca` behind one
+`__try` and before the next starts from the SP the first handler resumed
+with. A conditional
 branch that constants of the handler's own path decide reaches only its
 selected successor (`LowPathConstants`), so a handler that clears a pointer and
 joins the ordinary path's test of it skips the outgoing argument stores that
@@ -31790,6 +31971,8 @@ even when no local memory access or sized symbol supplies their extent. An
 interior address shares its owner's bytes and offset; a neighboring data symbol
 still ends the storage. A local scalar access width does not bound a caller's
 later accesses through the escaped address.
+
+The address constants of a walk are addresses of the one object walked, and the unit spells them so (`HighCWriter::WalkAddresses`): those the cursor starts at and the one a comparison holds it against, each as that object's address and an offset. The cursor is then as far from the address it is compared with as it was in the image, so the comparison holds exactly where it did. Spelled one by one they need not be: the address where a table ends is also where the next object begins, and an address of text is also a string of its own. bzip2's walk over its suffix table, which ends where `.dynamic` begins, was held against `.dynamic`'s address, which no pointer into the table equals once the unit lays its objects out, and ran off the table. The proof is the cursor's. Every value the compared operand may hold starts at an address constant, and only constants move it, through the registers and temporaries that copy it; a parameter, a loaded word, a varying step or a variable kept in memory proves nothing. Exactly one object, as the unit bounds it, then holds every such start and the compared constant among its bytes or one past their end: a walk up to a table's end and a walk down from it are both that table's. An address where one object ends and the next begins that another operation takes too keeps the reading of what begins there, and so does every address of a comparison that proves nothing. Where the unit can name no one object for a proven walk, the function is left out. An end address a function only passes on is not proven this way.
 
 Image storage classifies operand uses separately from shared expression nodes. A local memory use cannot hide a later escaping use, in either traversal order; the same classification controls bounded table extents.
 

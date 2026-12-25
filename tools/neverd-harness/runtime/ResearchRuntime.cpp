@@ -686,7 +686,6 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                  !options.OutputSchema && !options.Budget;
   SideConversation = options.SideConversation;
   UserPrompt = options.UserPrompt.isNull() ? prompt : options.UserPrompt;
-  PreviousUpdate.clear();
   Goal = options.Goal;
   GoalReport = {};
   AdvisorUsed = false;
@@ -746,18 +745,6 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Root->Delivery = *delivery;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
-  // Warm a single connection while the first real request is in flight.
-  // Do not contact a provider on settings changes or while the chat is idle.
-  if (Goal.isEmpty() && !Root->OutputSchema && !Root->CompactOnly &&
-      !Budget->TokenLimit && Profile.steerRepliesEnabled() &&
-      Profile.endpoint().scheme() == "https")
-    connect(
-        &Root->modelClient(), &ModelClient::posted, this,
-        [this] {
-          if (canSteer() && ReplyClients.isEmpty())
-            steerReplyClient()->preconnect(Profile.endpoint());
-        },
-        Qt::SingleShotConnection);
   Root->CompactSelection = std::move(options.CompactSelection);
   Root->Prepared = std::move(ready);
   if (join) {
@@ -790,8 +777,6 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     return arm_function_modes::deliveryRequest(ModeRefusals);
   };
   connect(Root, &HarnessLoop::textDelta, this, [this](const QString &text) {
-    if (!ReplyClients.isEmpty() && !text.trimmed().isEmpty())
-      stopSteerReplies();
     auto &first = Budget->Turn.Phases.FirstTextMs;
     if (PlainTurn && first < 0 && !text.trimmed().isEmpty())
       first = Clock.elapsed();
@@ -804,12 +789,6 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
                                                bool cancelled) {
     if (Preview)
       discardCompaction();
-    stopSteerReplies();
-    for (auto *client : ReplyClients)
-      client->deleteLater();
-    ReplyClients.clear();
-    if (auto *pool = std::exchange(ReplyPool, nullptr))
-      pool->deleteLater();
     const auto &totals = Budget->Turn;
     TurnUsage = {{"hasExecution", TraceRevision > 0},
                  {"elapsedMs", Clock.elapsed()},
@@ -857,8 +836,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
       if (!TurnBackground.isEmpty())
         phases["background"] = TurnBackground;
       TurnUsage["phases"] = phases;
-    } else if (totals.Phases.Commentary.Requests)
-      TurnUsage["phases"] = totals.Phases.toJson();
+    }
     if (cancelled || !error.isEmpty() || resultStatus() != "succeeded")
       CompactIntent = false;
     Running = false;
@@ -1387,6 +1365,14 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
           consultAdvisor(call, argument(this, call, "question"));
         },
         plugin::ActionEffect::Read, false, [this] { return !AdvisorUsed; });
+  if (depth == 0)
+    add(
+        "end_turn",
+        "End this turn only when the latest user message cancels it. "
+        "Call alone, without findings. Not for a progress check or revision.",
+        {}, [](Call call) { reply(call, {{"ended", true}}); },
+        plugin::ActionEffect::Read, false,
+        [loop] { return loop->canEndTurn(); });
   // Keep the first plain reply in the public text stream. A tool turn
   // consumes this eligibility before the next registry resolution, so
   // research can still submit its checked result on the next request.
@@ -2235,7 +2221,6 @@ void ResearchRuntime::withEngine(const AnalysisObject &object, Call call,
 }
 void ResearchRuntime::cancel() {
   Cancelling = true;
-  stopSteerReplies();
   if (GoalReviewer) {
     GoalReviewer->cancel();
     return;
@@ -2263,8 +2248,6 @@ bool ResearchRuntime::steer(const QString &inputId, const QString &text,
       accepted = true;
     }
   if (accepted) {
-    replyToSteer(inputId, userText);
-    PreviousUpdate = userText.right(model_limits::kChatExcerptCharacters);
     UserPrompt += "\n\n" + (userText.isNull() ? text : userText);
   } else
     error = tr(
@@ -2272,136 +2255,16 @@ bool ResearchRuntime::steer(const QString &inputId, const QString &text,
   return accepted;
 }
 
-void ResearchRuntime::stopSteerReplies() {
-  for (auto *client : ReplyClients)
-    if (client->running())
-      client->cancel();
-}
-
-ModelClient *ResearchRuntime::steerReplyClient() {
-  // One decoder and cancellation handle per update. Multiplex a burst over
-  // the warm HTTP/2 connection without sharing the main answer's transport.
-  for (auto *idle : ReplyClients)
-    if (!idle->running())
-      return idle;
-  if (ReplyClients.size() >= model_limits::kSteerReplyClients)
-    return nullptr;
-  if (!ReplyPool)
-    ReplyPool = new QNetworkAccessManager(this);
-  auto *client = new ModelClient(this, ReplyPool);
-  ReplyClients.append(client);
-  SessionTotals.track(*client, RunId, "commentary");
-  return client;
-}
-
-void ResearchRuntime::replyToSteer(const QString &inputId,
-                                   const QString &userText) {
-  if (!Goal.isEmpty() || Root->OutputSchema || Budget->TokenLimit ||
-      !Profile.steerRepliesEnabled() || userText.isEmpty() ||
-      userText.size() > model_limits::kSteerReplyCharacters || !canSteer() ||
-      chatCooldownMs(Profile) > 0 ||
-      (!Key.isEmpty() && !Profile.carriesKeysSafely()))
-    return;
-  auto *client = steerReplyClient();
-  if (!client)
-    return;
-
-  // No transcript, attachments, model draft, instructions from tools or
-  // write authority. Only the main loop owns the answer and its history.
-  auto profile = Profile;
-  profile.useAutomaticEffort(ModelProfile::EffortTask::Quick);
-  profile.OutputTokens = std::min(profile.chatOutputLimit(),
-                                  model_limits::kSteerReplyOutputTokens);
-  profile.TimeoutSeconds =
-      std::min(profile.TimeoutSeconds, model_limits::kSteerReplyTimeoutSeconds);
-  QString system = QStringLiteral(
-      "Give a short live reply in the user's language. Confirm the latest "
-      "change with exact values or answer from the status. No preamble or "
-      "completion claims.");
-  // A soft target for an automatic acknowledgement, never a hard cut-off
-  // or a change to the reasoning level of either request.
-  if (Profile.ReasoningEffort.isEmpty() && profile.ReasoningEffort == "low")
-    system += QStringLiteral(" Keep reasoning brief (about %1 tokens).")
-                  .arg(model_limits::kSteerReplyReasoningTarget);
-  QString state = Budget->Turn.Phases.FirstTextMs >= 0
-                      ? QStringLiteral("Status: revising a draft")
-                      : QStringLiteral("Status: working on the request");
-  if (FinishedTools || !ActiveTools.isEmpty())
-    state += QStringLiteral(". Tool calls: %1 succeeded, %2 failed, %3 active")
-                 .arg(FinishedTools - FailedTools)
-                 .arg(FailedTools)
-                 .arg(ActiveTools.size());
-  if (!PreviousUpdate.isEmpty())
-    state += "\nPrevious update: " + PreviousUpdate;
-  const QJsonArray input{
-      ProviderCodec::message("user", state + "\nLatest update: " + userText)};
-  auto body = ProviderCodec::request(profile, system, input, {});
-  // A one-shot reply is never replayed. Do not request a copy of encrypted
-  // reasoning for a later round; the model still reasons and reports usage.
-  body.remove("include");
-  const auto estimate = ContextUsage::estimate(body);
-  if (estimate > profile.ContextTokens - profile.OutputTokens)
-    return;
-  QString error;
-  if (!audit({{"kind", "steer_reply_request"},
-              {"inputId", inputId},
-              {"effort", profile.ReasoningEffort}},
-             error))
-    return;
-  const auto reservation = Budget->reserve(profile, estimate);
-  Root->prioritizeSteerReply(inputId);
-  const auto stream =
-      connect(client, &ModelClient::textDelta, this,
-              [this, inputId](const QString &text) {
-                SteerReplies[inputId] =
-                    SteerReplies.value(inputId).toString() + text;
-                emit changed();
-              });
-  connect(
-      client, &ModelClient::finished, this,
-      [this, stream, inputId, estimate, reservation](const ModelTurn &turn) {
-        disconnect(stream);
-        ContextUsage measured;
-        measured.observe(Profile.Protocol, turn.Usage, {});
-        auto &totals = Budget->Turn;
-        const auto beforeInput = totals.Input;
-        const auto beforeOutput = totals.Output;
-        Budget->settle(turn, measured, estimate, reservation,
-                       PlainTurn ? std::optional(Profile.Protocol)
-                                 : std::nullopt);
-        totals.Phases.Commentary.record(turn, measured,
-                                        totals.Input - beforeInput,
-                                        totals.Output - beforeOutput);
-        if (turn.Cancelled || !turn.Error.isEmpty() || turn.OutputLimited ||
-            !turn.Calls.isEmpty() || turn.Text.trimmed().isEmpty()) {
-          SteerReplies.remove(inputId);
-          Root->steerReplyFailed(inputId);
-        } else
-          SteerReplies[inputId] = turn.Text.trimmed();
-        emit changed();
-      },
-      Qt::SingleShotConnection);
-  client->startRequest(profile, Key, body);
-}
-
 void ResearchRuntime::finishInputs(QJsonObject &conversation) {
-  // Keep completed commentary with the matching update in the transcript,
-  // never as an assistant turn or as input to the next model request.
   auto messages = conversation["messages"].toArray();
   for (qsizetype i = 0; i < messages.size(); ++i) {
     auto message = messages[i].toObject();
-    if (message["status"] == "pending")
-      message["status"] = "interrupted";
-    else if (message["inputKind"] == "steer" &&
-             SteerReplies.contains(message["id"].toString()))
-      message["steerReply"] =
-          SteerReplies.value(message["id"].toString()).toString();
-    else
+    if (message["status"] != "pending")
       continue;
+    message["status"] = "interrupted";
     messages[i] = message;
   }
   conversation["messages"] = messages;
-  SteerReplies.clear();
 
   if (!Root || Root->RejectedPrompt.isEmpty())
     return;
@@ -2484,8 +2347,6 @@ QVariantMap ResearchRuntime::contextUsage() const {
   if (Running) {
     const auto &client = Root->modelClient();
     run["canSteer"] = canSteer();
-    if (!SteerReplies.isEmpty())
-      run["steerReplies"] = SteerReplies;
     run["objectId"] = SelectedId;
     run["receiving"] = client.running() && client.lastProgressAtMs() > 0;
     run["lastActivityAtMs"] = activity;

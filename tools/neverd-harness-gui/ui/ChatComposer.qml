@@ -114,7 +114,7 @@ TextArea {
                                           : occupied ? qsTr("Swap drafts") : qsTr("Restore draft")
     readonly property string draftHint: draftAction + (Qt.platform.os === "osx" ? " · ⌘S" : " · Ctrl+S")
     function swapDraft() {
-        if (!transcript?.owner || inputMethodComposing || !(occupied || stashed)) return
+        if (sending || !transcript?.owner || inputMethodComposing || !(occupied || stashed)) return
         // The CLI commits both halves before publishing the new editor.
         // Apply its reply before the next keystroke, not on a later timer.
         const cursor = transcript.owner.stashedCursor
@@ -125,7 +125,50 @@ TextArea {
     }
     property bool insertingPrompt: false
     readonly property bool localCommand: commandMenu.local
-    readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible && !replyPicker.visible
+    // Stage input only until the local CLI acknowledges its own ticket.
+    // Never hold the editor open for the provider or send the visual clear
+    // as a second draft edit.
+    property var posting: null
+    readonly property bool sending: posting !== null
+    readOnly: sending
+    function postInput() {
+        if (!canSubmit) return
+        const owner = transcript.owner
+        // An empty queue starts a new turn even after Stop. Only an
+        // actual backlog (or a busy turn) routes text to the queue.
+        if (!canSteer && (chatRunning || owner.pendingInputs.length)) {
+            queueRequested()
+            return
+        }
+        const run = canSteer ? runId : ""
+        const ticket = transcript.backend.postInput(targetObjectId, run, transcript.sideContext)
+        if (!ticket) return
+        posting = {ticket, text, cursor: cursorPosition,
+                   anchor: cursorPosition === selectionStart ? selectionEnd : selectionStart}
+        transcript.stage(ticket, posting.text.trim(), run)
+        text = ""
+    }
+    function finishPosting(accepted = true) {
+        if (!sending) return
+        const attempt = posting
+        transcript.outgoing = null
+        posting = null
+        // The CLI publishes the transcript and editor before the receipt.
+        // On rejection the draft is intact; on a chat switch it belongs to
+        // the new chat, never to the old request.
+        restoreDraft(transcript.owner?.draft ?? "")
+        if (!accepted && text === attempt.text) {
+            cursorPosition = attempt.cursor
+            if (attempt.anchor !== attempt.cursor) select(attempt.anchor, attempt.cursor)
+        }
+    }
+    Connections {
+        target: composer.sending ? composer.transcript.backend : null
+        function onInputSettled(ticket, accepted) {
+            if (ticket === composer.posting?.ticket) composer.finishPosting(accepted)
+        }
+    }
+    readonly property bool canSubmit: enabled && !sending && !inputMethodComposing && !history.visible && !replyPicker.visible
                                       && !localCommand && text.trim().length > 0
     property string targetObjectId: ""
     readonly property bool canSteer: chatRunning && !!contextUsage.run?.canSteer
@@ -194,7 +237,7 @@ TextArea {
     signal compactRequested()
     signal branchBeforeRequested()
     signal compactionAction(string run, string action)
-    onConversationKeyChanged: { compactSelection.reset(null); commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
+    onConversationKeyChanged: { finishPosting(); compactSelection.reset(null); commandMenu.searching = false; history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
     onVisibleChanged: {
         if (!visible) { history.close(); replyPicker.close(); compactDialog.close(); advisor.close(); escapePair.stop() }
         else if (intent === "confirm") showCompaction()
@@ -334,7 +377,7 @@ TextArea {
     }
     function restoreDraft(value) {
         // Progress can repeat the current draft. Keep its selection intact.
-        if (value === text) return
+        if (sending || value === text) return
         // Like a recalled prompt, a saved draft may end with a literal @.
         insertingPrompt = true
         text = value

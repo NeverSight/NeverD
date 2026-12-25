@@ -8891,6 +8891,67 @@ TEST_F(SessionCAPIKernelInputs, KernelExportsTakeTheirPrototypesWithoutThePDB) {
 // program linked again; and the declaration of a routine that takes a
 // record its header names by a typedef alone (`glob_t`) spelled a tag,
 // which beside <glob.h> names another type.
+TEST_F(SessionCAPITest, ATranslatedFormatPassesWhatItsMessageNames) {
+#if defined(__linux__) && defined(__x86_64__)
+  // The formats are what a message catalog returns for constant messages:
+  // nine doubles, of which the last goes in a stack word, and a plural pair.
+  // The program built again from its unit prints what the original does.
+  const std::string Program = buildProgram(
+      "catalog",
+      "#include <libintl.h>\n"
+      "#include <stdio.h>\n"
+      "#include <string.h>\n"
+      "__attribute__((noinline)) static int show(char *buf, unsigned long n,\n"
+      "    double a, double b, double c, double d, double e, double f,\n"
+      "    double g, double h, long k) {\n"
+      "  return snprintf(buf, n, gettext(\"%.1f %.1f %.1f %.1f %.1f %.1f \"\n"
+      "      \"%.1f %.1f %.1f %ld %ld\"), a, b, c, d, e, f, g, h, a, k,\n"
+      "      k + 1);\n"
+      "}\n"
+      "__attribute__((noinline)) static int count(char *buf,\n"
+      "    unsigned long n, long files) {\n"
+      "  return snprintf(buf, n, ngettext(\"%ld file of %s\",\n"
+      "      \"%ld files of %s\", files), files, \"seven\");\n"
+      "}\n"
+      "int main(int argc, char **argv) {\n"
+      "  char text[128], more[64];\n"
+      "  show(text, sizeof text, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5,\n"
+      "       40 + argc);\n"
+      "  count(more, sizeof more, argc + 1);\n"
+      "  return (int)strlen(text) + (int)strlen(more) +\n"
+      "         (strcmp(text, \"1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 1.5 41 42\")\n"
+      "              ? 64 : 0);\n"
+      "}\n");
+  ASSERT_FALSE(Program.empty());
+  std::string Message;
+  ASSERT_EQ(llvm::sys::ExecuteAndWait(Program, {Program}, std::nullopt, {}, 60,
+                                      0, &Message),
+            57)
+      << Message;
+  ASSERT_EQ(neverd_session_load(Session, Program.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  const std::string Unit =
+      takeString(neverd_decompile_all(Session, Program.c_str(), 0, 0, 0));
+  ASSERT_FALSE(Unit.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_EQ(Unit.find("neverd.not-decompiled"), std::string::npos) << Unit;
+  const std::string Source = write("catalog-again.c", Unit);
+  const std::string Again = (Directory / "catalog-again").string();
+  ASSERT_EQ(llvm::sys::ExecuteAndWait(NEVERD_RUNTIME_FIXTURE_COMPILER,
+                                      {NEVERD_RUNTIME_FIXTURE_COMPILER, "-O1",
+                                       "-fno-strict-aliasing", "-w", Source,
+                                       "-o", Again},
+                                      std::nullopt, {}, 60, 0, &Message),
+            0)
+      << Message << Unit;
+  EXPECT_EQ(llvm::sys::ExecuteAndWait(Again, {Again}, std::nullopt, {}, 60, 0,
+                                      &Message),
+            57)
+      << Message << Unit;
+#else
+  GTEST_SKIP() << "builds and runs an x86-64 Linux program";
+#endif
+}
+
 TEST_F(SessionCAPITest, ADynamicELFProgramBuildsAgainFromItsWholeProgramC) {
 #if defined(__linux__) && defined(__x86_64__)
   const std::string Program = buildProgram(

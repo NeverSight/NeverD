@@ -14,6 +14,8 @@
 
 #include "neverd/ir/NdOps.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <optional>
 #include <set>
 
@@ -47,6 +49,17 @@ constexpr bool canPropagateConstantToOperand(NdOp Opcode, unsigned Index) {
 /// reject uninitialized cycles. Returns whether any operand changed; exhausted
 /// analysis budgets leave the function unchanged.
 bool propagateInvariantConstants(MedFunc &Func);
+
+/// Names each value the solver finds constant in \p Func as it stands, with
+/// its constant, and changes nothing. A reader that cannot wait for the
+/// operands to be replaced asks here, so one solver decides what copies and
+/// PHIs carry. Exhausted analysis budgets name no value. Propagation replaces
+/// nothing in a function that exceptions cross; this still names what its
+/// copies carry and its complete PHIs outside the blocks an exception enters.
+void forEachInvariantConstant(
+    const MedFunc &Func,
+    llvm::function_ref<void(const MedVar &Value, const MedVar &Constant)>
+        Report);
 
 /// Evaluate bounded, side-effect-free scans of immutable linked-image tables.
 /// A scan is replaced only after every iteration and its exit values have

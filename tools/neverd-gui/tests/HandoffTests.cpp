@@ -17,11 +17,13 @@
 #include "platform/HarnessAppearance.h"
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
 #include <QLocalSocket>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -34,6 +36,7 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#include <QWindow>
 
 using namespace neverd::gui;
 using neverd::harness::WorkspaceClient;
@@ -442,12 +445,22 @@ private slots:
     const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
     if (!captures.isEmpty())
       QVERIFY(panel.grabWindow().save(captures + "/evidence.png"));
+    // Focus mode covers the original workbench. An external request
+    // arrives with the keyboard in Harness, not in the destination pane.
+    auto *mode = window.actions().action(ActionId::ViewFocusMode);
+    QVERIFY(mode && mode->isEnabled());
+    mode->trigger();
+    auto *reader = window.disassembly()->window();
+    QVERIFY(reader != &window);
+    panel.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&panel));
     QVERIFY(query->setProperty("text", "not the saved address"));
     QVERIFY(click(panel, "openEvidenceInGui"));
     QTRY_VERIFY_WITH_TIMEOUT(dialogForReferences() || !error.isEmpty(), 10000);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     auto *xref = dialogForReferences();
     QVERIFY(xref);
+    QCOMPARE(xref->windowHandle()->transientParent(), reader->windowHandle());
     QVERIFY(xref->windowTitle().contains(
         references["address"].toString().sliced(2), Qt::CaseInsensitive));
     // The fixture's call can be inlined. Whether or not there is a
@@ -477,6 +490,8 @@ private slots:
     QVERIFY2(linked, qPrintable(error));
     xref->reject();
     QTRY_VERIFY(!dialogForReferences());
+    mode->trigger();
+    QTRY_COMPARE(window.disassembly()->window(), &window);
     panel.requestActivate();
     QVERIFY(query->setProperty("text", "ValidatePacket"));
     QVERIFY(click(panel, "inspect_disasm"));
@@ -536,13 +551,36 @@ private slots:
     };
     transfer->click();
     QTRY_VERIFY(preview());
+    QCOMPARE(preview()->windowHandle()->transientParent(),
+             window.windowHandle());
     QVERIFY(preview()->text().contains(question));
     QVERIFY(preview()->text().contains(id));
     QVERIFY(preview()->text().contains(selected));
     preview()->button(QMessageBox::Cancel)->click();
+    QTRY_VERIFY(!preview());
     QVERIFY(workspace->draftContext().isEmpty());
-    transfer->click();
+    // Move just the workbench chat away. The host still owns consent,
+    // but the preview must not open behind the window that requested it.
+    auto *launcher =
+        window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *chat = window.findChild<QWidget *>("NeverDHarnessChat");
+    auto *more = window.findChild<QToolButton *>("NeverDHarnessMore");
+    auto *actions = window.findChild<QMenu *>("NeverDHarnessMoreMenu");
+    QVERIFY(launcher && chat && more && actions);
+    launcher->click();
+    QTRY_VERIFY(chat->isVisible());
+    more->click();
+    QTRY_VERIFY(actions->isVisible());
+    auto *toggle = actions->findChild<QAction *>("NeverDHarnessFloat");
+    QVERIFY(toggle);
+    actions->hide();
+    toggle->trigger();
+    QTRY_VERIFY(chat->isWindow() && chat->isVisible());
+    QVERIFY(transfer->isVisible() && transfer->isEnabled());
+    QTest::mouseClick(transfer, Qt::LeftButton);
     QTRY_VERIFY(preview());
+    QCOMPARE(preview()->windowHandle()->transientParent(),
+             chat->windowHandle());
     preview()->button(QMessageBox::Yes)->click();
     QTRY_COMPARE_WITH_TIMEOUT(workspace->draftContext().size(), 1, 10000);
     QCOMPARE(workspace->draft(), question);
@@ -553,6 +591,7 @@ private slots:
     QTRY_VERIFY(preview());
     QVERIFY(workspace->createProject("Unrelated", root.filePath("elsewhere")));
     QTRY_VERIFY(!preview());
+    chat->close();
     QVERIFY(workspace->draftContext().isEmpty());
     QVERIFY(workspace->selectProject(projectId));
     QCOMPARE(workspace->draftContext().size(), 1);
@@ -587,16 +626,28 @@ private slots:
     QVERIFY(!change().contains("writeAttempted"));
     QVERIFY(!session.canUndo());
     error.clear();
-    const auto approval = [&] { return dialog(window, "InvestigationRename"); };
+    const auto approval = [&] {
+      auto *box = dialog(window, "InvestigationRename");
+      return box ? box
+                 : dialog(*window.disassembly()->window(),
+                          "InvestigationRename");
+    };
+    mode->trigger();
+    reader = window.disassembly()->window();
+    QVERIFY(reader != &window);
     QVERIFY(showPanel("ReviewView.qml"));
     QTRY_VERIFY(control(panel.rootObject(), "reviewInGui"));
     QVERIFY(click(panel, "reviewInGui"));
     QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    QCOMPARE(approval()->windowHandle()->transientParent(),
+             reader->windowHandle());
     QVERIFY(approval()->text().contains("ValidatePacket"));
     QVERIFY(approval()->text().contains("CheckPacketLength"));
     QVERIFY(approval()->text().contains(id));
     approval()->button(QMessageBox::Cancel)->click();
     QTRY_VERIFY(!workspace->reviewBusy());
+    mode->trigger();
+    QTRY_COMPARE(window.disassembly()->window(), &window);
     QCOMPARE(change()["status"].toString(), "pending");
     QVERIFY(!session.canUndo());
 

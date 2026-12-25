@@ -47,9 +47,9 @@ In **Avvio rapido**, l’icona indica il formato del file. Tranne che per i prog
 
 Fare clic con il pulsante destro su un file recente e scegliere **Cancella cronologia**. Dopo la conferma vengono rimossi solo i percorsi e le date di apertura, non i file.
 
-**Applica automaticamente le firme incluse quando apri un file** è disattivato per impostazione predefinita in **Opzioni → Generale**. Se attivo, usa solo `signature/` accanto all’eseguibile. Un errore di caricamento non impedisce di aprire il file. Il caricamento manuale rimane disponibile.
+**Applica automaticamente le firme incluse quando apri un file** è disattivato per impostazione predefinita in **Opzioni → Generale**. Se attivo, usa l’albero risolto: prima `signature/` accanto all’eseguibile, poi `NEVERD_SIGNATURE_DIR` e la directory dati utente. Un errore di caricamento non impedisce di aprire il file. Il caricamento manuale rimane disponibile.
 
-**File → Carica file → Applica le firme incluse** applica subito la stessa cartella `signature/` al file aperto, senza scegliere una directory. Anche il menu contestuale della finestra delle funzioni lo offre, su una riga o sotto le righe.
+**File → Carica file → Applica le firme incluse** applica subito lo stesso albero al file aperto, senza scegliere una directory. Anche il menu contestuale della finestra delle funzioni lo offre, su una riga o sotto le righe. Se manca un albero locale, l’interfaccia propone di scaricarlo nella directory utente.
 
 Un’acquisizione PE senza i dati TLS o di certificato finali viene caricata segnalando i metadati non disponibili; metadati di ingresso o di importazione inutilizzabili sono segnalati in **Output**, e un punto di ingresso sconosciuto si apre su una regione di codice mappata per la navigazione, senza ricostruire l’OEP del programma. I percorsi locali usano UTF-8 su ogni piattaforma, quindi nomi in cinese, spazi e altri caratteri Unicode funzionano senza cambiare la tabella codici di Windows. Menu ed elenchi usano le famiglie Noto incluse alla dimensione predefinita della piattaforma, le viste di codice usano JetBrains Mono NL incluso, Ctrl più la rotellina (Command su macOS) cambia il carattere del codice e **Ripristina dimensione carattere** ripristina il valore predefinito della piattaforma.
 

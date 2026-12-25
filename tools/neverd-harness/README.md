@@ -1189,22 +1189,30 @@ shortcut also brings the keyboard back to an open conversation. The
 conversation stays open until closed with its × button, **Esc**, the button or
 the shortcut, and closing returns the keyboard to the view that had it.
 
-Drag the conversation by its title, as VS Code moves its quick input, and
-resize it from any edge. Pull the title past a workbench edge or choose
+The conversation first opens at 560 × 640 logical pixels, smaller if the
+available workspace requires it. Drag it by its title and resize it from
+any edge. Pull the title past a workbench edge or choose
 **⋯ → Open chat in a separate window** to move it anywhere on the desktop.
 **⋯ → Return chat to the workbench** brings it back. Both keep the same
 conversation, running response and unsent text. Each mode remembers its
 position. Double-click the title or choose **⋯ → Reset chat position** to
-reset both and put the chat back beside the button. The arrow **inside
+restore the original size and position inside the workbench. The arrow **inside
 the composer** is a different action: preview a selection for a linked
 investigation. Moving the chat never transfers a selection.
+
+In a separate window, the chat owns its confirmations, export dialog
+and transfer preview. Cancel returns to the conversation. Hiding the
+chat with a question open dismisses the question without accepting it.
+Returning the chat to the workbench also returns its dialogs there.
 
 Drag the button to move it; let go at the side
 and it docks there as its mark alone. Its context menu docks, undocks, resets
 the position or hides the button. **Plugins → NeverD Harness → Show Ask Harness
 button** brings a hidden button back, and the shortcut keeps working while it
-is hidden. A new conversation offers first questions about the current
-function. Use **Stop** to cancel an answer.
+is hidden. With an analysis open, a new conversation offers first
+questions about the current function. Otherwise it leaves a hint to open
+a file in place of the attachment, and waits to enable Send. Use **Stop**
+to cancel an answer.
 
 With the chat focused, **+** or **Ctrl+N** (**⌘N**) starts a conversation
 for the open analysis. **Chat history** lets you switch, pin and rename;
@@ -1217,7 +1225,16 @@ appears next to the context; start a different draft and it becomes
 **Swap drafts**. Neither action sends a message. The temporary slot is
 local to this chat and lasts only while the plugin is open.
 
-Right-click a history item to archive or delete it without switching to it.
+For a copy that survives a restart, choose **⋯ → Drafts → Save draft
+locally…** and confirm. This saves only the text and cursor in this
+workbench chat, not the current function, selection or effort. On an empty
+input, **Load local draft** restores the copy with the attachment off.
+Otherwise **Append local draft** adds it at the end as one undoable edit.
+Loading keeps the copy; deleting the copy leaves the editor alone. Nothing
+is saved to disk just by typing, swapping drafts or opening the menu.
+
+Right-click a history item to rename, pin, edit its system prompt, archive
+or delete it without switching to it.
 **Archived chats** lets you restore a chat. **Clear chat history…** removes
 the visible chats for this file, including pinned chats and drafts, not
 the archive. Delete and clear ask for confirmation. Removing the last
@@ -1244,8 +1261,9 @@ on macOS unless noted otherwise.
 Copy an individual code block with its header button. **⋯ → Export chat…**
 offers Markdown for the clipboard or a file; it excludes the execution log.
 Use **⋯ → Navigate chat** to revisit questions, the reply outline,
-execution entries and evidence. Evidence still needs a matching workbench
-session before navigation.
+execution entries and evidence. **Back to reading** (`/back`) returns
+to the original passage, even after another jump or a change of text size.
+Evidence still needs a matching workbench session before navigation.
 
 **Edit message** changes the saved text in place without making a request,
 replaying tools or rewriting later replies. Saving or cancelling restores
@@ -1265,19 +1283,25 @@ restarts. **Follow global** clears just that choice; **Auto** asks Harness to
 decide the effort. **Global model settings…** opens the standalone connection
 form. The plugin does not store a second key.
 
-**⋯ → System prompt** edits this file or just this chat. Instructions
+**⋯ → System prompt** edits this file or just this chat. The history
+context menu can also open the prompt for another chat in this file. Instructions
 normally follow the global settings, then the file settings. Override or
 reset only the selected layer and save. The plugin cannot edit global
 instructions or browse another project's prompts. These preferences are
 private to the Harness home, not files beside the open input.
 
-While a reply is running, press **Ctrl+Enter** to queue another question
-or **Alt+Enter** to add guidance to the current task. Plain Enter does
-neither. The queue shows its count and pause state; open it to reorder,
-edit or remove a pending question. Finish editing and resume explicitly.
+While a reply is running, press **Ctrl+Shift+Enter** (or **Ctrl+Enter**)
+to queue another question, or **Alt+Enter** to guide the current task.
+Plain Enter does neither. A live update appears immediately, then the
+same model interprets it in context. The receipt isn't a model reply.
+Use **Stop** or `/stop` to cancel directly and pause the queue.
+Open the queue to reorder, edit or remove a pending question.
+**Add to the current task** moves that question into this response
+instead of sending it again later. Finish editing and resume explicitly.
 The context ring appears when a measurement or estimate is available.
 Click it or choose **⋯ → Chat usage** to see the current chat's saved
-request and token totals without starting a request.
+request and token totals without starting a request. Click the elapsed
+time beside a reply for that turn's usage and timing breakdown.
 
 Opening the panel starts `neverd-harness serve --stdio` to read saved
 messages. A new chat can display a model name and available levels without a
@@ -1289,8 +1313,9 @@ evidence link navigates in the current workbench.
 
 While a response is running, its bubble shows the latest tool action. Expand
 **Execution** to see the recorded tool names, analysis objects, addresses,
-completion states and elapsed times. Activate a tool row with evidence to
-navigate to its address.
+completion states and elapsed times. Filter to **Failed** to inspect the
+selected error and copy a single summary or the failed calls together.
+Activate a tool row with evidence to navigate to its address.
 
 Hiding the panel keeps the conversation and active request. Switching projects
 or disabling the plugin closes that project's connection and cancels its run.
@@ -4629,32 +4654,16 @@ and **Change review**, in addition to files, object progress, memory and side ch
   each call paired with a result. Corrections survive context compression.
   A different object scope, a text-only recovery or a task that cannot accept
   corrections uses the queue instead (clock icon).
-- **Brief replies to updates:** the same model can answer an update in a
-  short sentence before it resumes the main answer. New instructions are
-  accepted immediately. The main answer restarts after one second without
-  another update, even if a short reply is slow. A fast reply appears
-  immediately without triggering a full rewrite between updates. Running
-  tools do not wait.
-  In advanced model settings, **Automatic** enables this only for
-  `morph-dsv41flash-1214` at Morph's `/v1/responses`. **On** enables it
-  for other routes too. Choose **Off** to avoid the extra billable request
-  per update. Its usage appears separately under **Brief replies**.
-  The model gets the new text, a short excerpt of the previous update and
-  actual progress, without attachments, tool results or tools. A completed
-  reply stays under its own message, not in the main answer or future
-  model input. A failed short reply releases the main answer immediately.
-  Unfinished short replies stop when the main answer starts or you press Stop.
-  The main request keeps the original task and all updates in order, uses
-  the regular reasoning policy and does not turn reasoning off for edits.
-  A brief reply uses the normal quick setting in Auto, or your manual
-  effort. Auto at low effort asks the model to reason briefly without
-  reducing the 384-token output limit, which includes reasoning.
-  Short replies in one run can share a warm HTTP/2 connection. Each has
-  its own stream and can finish out of order. The receipt is not a reply:
-  text appears when the model sends public output. The one-second window
-  does not guarantee a particular response time.
-  At most three short replies can run at once. Updates over 2,048 characters,
-  provider cooldowns, budgeted goals and structured tasks skip them.
+- **Stop:** click the square button or use `/stop` to cancel the run and
+  pause queued messages. Words sent in an ordinary update are not commands.
+  The model decides what they mean in context. For example, a request to
+  stop looking and summarize existing notes can still need an answer.
+  Automatic reasoning still recognizes requests to think deeply in your
+  language, including in follow-ups. A manual effort setting takes precedence.
+- **Sending and delivery:** the editor shows your message immediately.
+  If the local runtime rejects it, the draft returns. An update goes to the
+  running turn, not to a second model request for a quick acknowledgement.
+  Earlier conversations keep any brief replies and their recorded usage.
 - **Send later:** use **Ctrl+Shift+Enter** (⌘+Shift+Enter on macOS) in the
   composer or choose **Queue for the next round**. To redirect the current
   task with a queued message, click **Steer** (the arrow in a narrow pane)

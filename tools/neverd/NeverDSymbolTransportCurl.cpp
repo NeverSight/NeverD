@@ -48,6 +48,8 @@ struct Curl {
   int (*GetInfo)(CurlHandle *, int, ...) = nullptr;
   void (*Cleanup)(CurlHandle *) = nullptr;
   const char *(*Describe)(int) = nullptr;
+  void *(*SListAppend)(void *, const char *) = nullptr;
+  void (*SListFree)(void *) = nullptr;
 
   explicit operator bool() const {
     return Init && SetOption && Perform && GetInfo && Cleanup && Describe;
@@ -74,6 +76,8 @@ const Curl &curl() {
     Resolve(Functions.GetInfo, "curl_easy_getinfo");
     Resolve(Functions.Cleanup, "curl_easy_cleanup");
     Resolve(Functions.Describe, "curl_easy_strerror");
+    Resolve(Functions.SListAppend, "curl_slist_append");
+    Resolve(Functions.SListFree, "curl_slist_free_all");
     if (Functions.GlobalInit)
       Functions.GlobalInit(GlobalDefault);
     return Functions;
@@ -111,7 +115,13 @@ int progress(void *User, CurlOffset Total, CurlOffset Received, CurlOffset,
 
 TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
-                        const TransferProgress &Progress) {
+                        const TransferProgress &Progress, long long ByteLimit,
+                        long TimeoutSeconds, const std::string &UserAgent,
+                        const std::vector<std::string> &Headers) {
+  if (ByteLimit <= 0)
+    ByteLimit = MaxBytes;
+  if (TimeoutSeconds <= 0)
+    TimeoutSeconds = TransferSeconds;
   const Curl &Functions = curl();
   if (!Functions)
     return {0, "libcurl is not installed"};
@@ -124,10 +134,23 @@ TransferResult fetchURL(const std::string &URL,
     return {0, "libcurl could not start a transfer"};
   Target.Handle = Handle;
   char Error[ErrorBufferSize] = {};
+  void *HeaderList = nullptr;
+  if (!Headers.empty()) {
+    if (!Functions.SListAppend || !Functions.SListFree) {
+      Functions.Cleanup(Handle);
+      return {0, "libcurl cannot set request headers"};
+    }
+    for (const std::string &Header : Headers)
+      HeaderList = Functions.SListAppend(HeaderList, Header.c_str());
+  }
   // Each option takes the exact type its number's range names.
   Functions.SetOption(Handle, OptURL, URL.c_str());
   Functions.SetOption(Handle, OptErrorBuffer, Error);
-  Functions.SetOption(Handle, OptUserAgent, "NeverD-Symbols/1.0");
+  Functions.SetOption(Handle, OptUserAgent,
+                      UserAgent.empty() ? "NeverD-Symbols/1.0"
+                                        : UserAgent.c_str());
+  if (HeaderList)
+    Functions.SetOption(Handle, OptHTTPHeader, HeaderList);
   Functions.SetOption(Handle, OptFollowLocation, 1L);
   Functions.SetOption(Handle, OptMaxRedirects, static_cast<long>(MaxRedirects));
   Functions.SetOption(Handle, OptProtocols, "http,https");
@@ -136,9 +159,9 @@ TransferResult fetchURL(const std::string &URL,
                       static_cast<long>(ConnectSeconds));
   Functions.SetOption(Handle, OptLowSpeedLimit, 1L);
   Functions.SetOption(Handle, OptLowSpeedTime, static_cast<long>(IdleSeconds));
-  Functions.SetOption(Handle, OptTimeout, static_cast<long>(TransferSeconds));
+  Functions.SetOption(Handle, OptTimeout, TimeoutSeconds);
   Functions.SetOption(Handle, OptMaxFileSize,
-                      static_cast<CurlOffset>(MaxBytes));
+                      static_cast<CurlOffset>(ByteLimit));
   Functions.SetOption(Handle, OptWriteFunction, &write);
   Functions.SetOption(Handle, OptWriteData, &Target);
   Functions.SetOption(Handle, OptNoProgress, 0L);
@@ -148,6 +171,8 @@ TransferResult fetchURL(const std::string &URL,
   long Status = 0;
   Functions.GetInfo(Handle, InfoResponseCode, &Status);
   Functions.Cleanup(Handle);
+  if (HeaderList)
+    Functions.SListFree(HeaderList);
   Target.Out.close();
   // A transfer that broke after the status arrived kept no whole file.
   if (Code != 0)

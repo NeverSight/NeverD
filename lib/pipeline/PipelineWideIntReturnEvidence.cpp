@@ -472,6 +472,10 @@ public:
                                      Join && Incoming ? &Return : nullptr);
         }
       }
+      // An early return can join several guards after the same EDX
+      // literal. SSA does not need a PHI for an unchanged word.
+      if (DeclaredPair && TRI.TheArch == Arch::X86 && Block->Preds.size() > 1)
+        return commonI386HighLiteral(Func, *Block, Blocks) != nullptr;
       if (Block->Preds.size() != 1 || !Block->ExceptionalPreds.empty())
         return false;
       const auto Pred = Blocks.find(Block->Preds.front());

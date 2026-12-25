@@ -53,7 +53,13 @@ std::string lastError(const char *What) {
 
 TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
-                        const TransferProgress &Progress) {
+                        const TransferProgress &Progress, long long ByteLimit,
+                        long TimeoutSeconds, const std::string &UserAgent,
+                        const std::vector<std::string> &Headers) {
+  if (ByteLimit <= 0)
+    ByteLimit = MaxBytes;
+  if (TimeoutSeconds <= 0)
+    TimeoutSeconds = static_cast<long>(TransferSeconds);
   std::wstring Address = wide(URL);
   URL_COMPONENTS Parts = {};
   Parts.dwStructSize = sizeof(Parts);
@@ -69,17 +75,18 @@ TransferResult fetchURL(const std::string &URL,
       std::wstring(Parts.lpszExtraInfo ? Parts.lpszExtraInfo : L"",
                    Parts.lpszExtraInfo ? Parts.dwExtraInfoLength : 0);
 
+  const std::wstring Agent =
+      wide(UserAgent.empty() ? std::string("NeverD-Symbols/1.0") : UserAgent);
   Handle Session;
 #ifdef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
   // The system's proxy settings, as Windows 8.1 and later resolve them.
-  Session.reset(WinHttpOpen(L"NeverD-Symbols/1.0",
-                            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+  Session.reset(WinHttpOpen(Agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
 #endif
   if (!Session)
-    Session.reset(
-        WinHttpOpen(L"NeverD-Symbols/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    Session.reset(WinHttpOpen(Agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
+                              0));
   if (!Session)
     return {0, lastError("WinHttpOpen")};
   const int Connect = static_cast<int>(ConnectSeconds * 1000);
@@ -98,7 +105,15 @@ TransferResult fetchURL(const std::string &URL,
       Parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
   if (!Request)
     return {0, lastError("WinHttpOpenRequest")};
-  if (!WinHttpSendRequest(Request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+  std::wstring ExtraHeaders;
+  for (const std::string &Header : Headers) {
+    ExtraHeaders += wide(Header);
+    ExtraHeaders += L"\r\n";
+  }
+  if (!WinHttpSendRequest(Request.get(),
+                          ExtraHeaders.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS
+                                               : ExtraHeaders.c_str(),
+                          ExtraHeaders.empty() ? 0 : static_cast<DWORD>(-1),
                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
       !WinHttpReceiveResponse(Request.get(), nullptr))
     return {0, lastError("The request")};
@@ -139,10 +154,10 @@ TransferResult fetchURL(const std::string &URL,
     if (!WinHttpReadData(Request.get(), Buffer.data(), Available, &Read))
       return {0, lastError("Reading the response")};
     Received += Read;
-    if (Received > static_cast<uint64_t>(MaxBytes))
+    if (Received > static_cast<uint64_t>(ByteLimit))
       return {0, "the file exceeds the download limit"};
     if (GetTickCount64() - Started >
-        static_cast<uint64_t>(TransferSeconds) * 1000)
+        static_cast<uint64_t>(TimeoutSeconds) * 1000)
       return {0, "the download timed out"};
     Out.write(Buffer.data(), Read);
     if (!Out)

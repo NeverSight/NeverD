@@ -31,6 +31,11 @@ struct Placement {
 /// follow it. Clear the property to return to the original placement.
 inline constexpr char ViewPositionProperty[] = "neverdViewPosition";
 
+/// True only while the view moves itself directly under the pointer. The
+/// host resumes placement when the view publishes its final position and
+/// clears this property.
+inline constexpr char ViewMovingProperty[] = "neverdViewMoving";
+
 /// Workbench-thread API, valid for one component activation. Qt and C++ ABI
 /// must match the GUI distribution. This is separate from the engine C ABI.
 class Context {
@@ -47,7 +52,7 @@ public:
   /// mode's workspace, and back, keeping each shown or hidden; a view then
   /// receives QEvent::ParentChange, and one that keeps a place relative to
   /// its parent places itself again. A mounted child that subsequently
-  /// becomes a tool window keeps its owner and screen geometry across that
+  /// becomes a top-level window keeps its owner and screen geometry across that
   /// move; the host only places it while it is embedded.
   virtual QWidget *mountView(const QString &id, const Placement &placement,
                              Factory factory, QString &error) = 0;

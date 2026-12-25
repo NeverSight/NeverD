@@ -8,7 +8,7 @@
 
 `neverd sigs INPUT --auto --sig-base signatures` は、キャッシュエントリを開く、解析する、マップするより前に、パターンファイルを選びます。SDK と GUI も同じ `SignatureDB` の選択を使います。`--sig-file` と `--sig-dir` を明示した読み込みは、呼び出し側が選んだ内容のままです。ディレクトリの選択は、通常の `.pat` と NeverD の `.npat` パターンを対象とし、両者はライブラリ名の語幹と番号付きパートを共有します。`.npat` には明示的なコンテキスト制約が含まれており、古いリーダーはこのファイルを無視して通常のパックだけを使います。
 
-GUI で自動適用を有効にすると、実行ファイルの隣の `signature/` だけを使用します。CLI の `--auto` もこのディレクトリを優先し、従来の `signatures/` にも対応します。`--sig-base` の指定が最優先です。認識された Linux カーネルには `linux-kernel` を使います。圧縮された x86 ブートイメージは先に展開してください。
+ワークベンチは、有効にしない限りファイルを開いても付属シグネチャを適用しません。有効時は実行ファイル横の `signature/` を優先し、そこにある壊れたシンボリックリンクは欠落とみなします。見つからない場合は `NEVERD_SIGNATURE_DIR`、続いてユーザーデータディレクトリ（macOS では `~/Library/Application Support/NeverD/signature`、存在すれば `/Library/Application Support/NeverD/signature`）を試します。CLI の `--auto` も `neverd` 横の `signature/` と従来の `signatures/` の後で同じフォールバックを使い、`--sig-base` が検索を上書きします。フォールバック先には `pe`、`elf`、`macho`、`features` が必要です。macOS の配布物はシグネチャツリーを同梱しません。`neverd sigs --fetch` は NeverSight/NeverD の GitHub Releases を照会し、日次 nightly のプレリリースを含む最新の `*-signatures.tar.xz` を取得します。そのリリースが公開していれば `SHA256SUMS` を照合し、ユーザーデータディレクトリへ入れます。ワークベンチもローカルツリーが無いときに同じダウンロードを提案します。`NEVERD_SIGNATURE_URL` と `NEVERD_SIGNATURE_TAG` は特定のアーカイブを固定します。`NEVERD_SIGNATURE_SUMS_URL`、`NEVERD_SIGNATURE_SHA256`、`NEVERD_SIGNATURE_RELEASES_API_URL` はテスト向けにチェックサム一覧とリリース照会を上書きします。リリース一覧を読めないときは `v<version>` リリースの `neverd-<version>-signatures.tar.xz` に戻ります。オフラインでは同じディレクトリへ自分で展開できます。認識された Linux カーネルには `linux-kernel` を使います。圧縮された x86 ブートイメージは先に展開してください。
 
 ## 選択の手順
 

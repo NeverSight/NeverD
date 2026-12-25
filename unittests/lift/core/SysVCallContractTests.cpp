@@ -1560,6 +1560,139 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, AFormatNamesTheStackWordsAFormattedCallPasses) {
+  // fmt_five(buf, n, a, b, c, d) = snprintf(buf, n, "%ld %ld %ld %ld %ld",
+  // a, b, c, d, a): the format names five arguments, of which d and a go
+  // in stack words. The call passes all five, where it passed the three in
+  // registers alone.
+  constexpr va_t FmtFive = Text, Stub = Text + 0x30, Format = 0x402000;
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  std::vector<uint8_t> FmtFiveCode = {0x48, 0x83, 0xEC, 0x08, // sub rsp, 8
+                                      0x52,                   // push rdx
+                                      0x41, 0x51,             // push r9
+                                      0x4D, 0x89, 0xC1,       // mov r9, r8
+                                      0x49, 0x89, 0xC8,       // mov r8, rcx
+                                      0x48, 0x89, 0xD1,       // mov rcx, rdx
+                                      0x48, 0x8D, 0x15};      // lea rdx, [fmt]
+  for (uint8_t B : rel32(FmtFive + 23, Format))
+    FmtFiveCode.push_back(B);
+  for (uint8_t B : {0x31, 0xC0, // xor eax, eax
+                    0xE8})      // call snprintf
+    FmtFiveCode.push_back(B);
+  for (uint8_t B : rel32(FmtFive + 30, Stub))
+    FmtFiveCode.push_back(B);
+  for (uint8_t B : {0x48, 0x83, 0xC4, 0x18, // add rsp, 0x18
+                    0xC3})                  // ret
+    FmtFiveCode.push_back(B);
+  put(Code, FmtFive, FmtFiveCode);
+  BinaryImage Img =
+      makeImportImage(Code, {{FmtFive, "fmt_five"}, {Stub, "snprintf_stub"}},
+                      {{Stub, "snprintf"}});
+  addReadOnlyData(Img, Format, "%ld %ld %ld %ld %ld");
+  const std::string Source = liftEntries(Img, {FmtFive});
+  const std::string Body = body(Source, "fmt_five");
+  ASSERT_FALSE(Body.empty()) << Source;
+  // The pushed registers themselves, not the words they were pushed to.
+  EXPECT_EQ(Body.find("var_"), std::string::npos) << Body;
+  const size_t Call = Body.find("\"%ld %ld %ld %ld %ld\", ");
+  ASSERT_NE(Call, std::string::npos) << Body;
+  const llvm::StringRef Passed = llvm::StringRef(Body).substr(Call).take_until(
+      [](char C) { return C == ';'; });
+  EXPECT_EQ(Passed.count(','), 5u) << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+  EXPECT_EQ(Body.find("unknown"), std::string::npos) << Body;
+  compileAndRun(Source + R"(
+#include <string.h>
+int main(void) {
+  char Text[32];
+  fmt_five((int64_t)(uintptr_t)Text, sizeof Text, 1, 2, 3, 4);
+  return strcmp(Text, "1 2 3 4 1") == 0 ? 0 : 1;
+}
+)");
+}
+
+TEST(SysVCallContract, AFormatReachesItsCallInAFunctionAnotherRootEnters) {
+  // fmt_show(buf, n, a, x) = snprintf(buf, n, "%d %.2f", a, x), the format
+  // set one block before the call, as C++ code that may throw at the call
+  // has it, in a function a second root enters: a block of its own whose
+  // address the function takes. The format still reaches the call; read
+  // block by block, the call took its arguments from the ordinary scan.
+  constexpr va_t FmtShow = Text, Stub = Text + 0x40, Format = 0x402000;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  std::vector<uint8_t> FmtShowCode = {0x48, 0x8D, 0x05}; // lea rax, [other]
+  for (uint8_t B : rel32(FmtShow + 7, FmtShow + 0x24))
+    FmtShowCode.push_back(B);
+  for (uint8_t B : {0x48, 0x89, 0x07,  // mov [rdi], rax
+                    0x89, 0xD1,        // mov ecx, edx
+                    0x48, 0x8D, 0x15}) // lea rdx, [fmt]
+    FmtShowCode.push_back(B);
+  for (uint8_t B : rel32(FmtShow + 19, Format))
+    FmtShowCode.push_back(B);
+  for (uint8_t B : {0xEB, 0x00, // jmp +0: the call begins a block
+                    0xB0, 0x01, // mov al, 1
+                    0xE9})      // jmp snprintf
+    FmtShowCode.push_back(B);
+  for (uint8_t B : rel32(FmtShow + 28, Stub))
+    FmtShowCode.push_back(B);
+  put(Code, FmtShow, FmtShowCode);
+  put(Code, FmtShow + 0x24, {0x31, 0xC0, 0xC3}); // xor eax, eax; ret
+  BinaryImage Img =
+      makeImportImage(Code, {{FmtShow, "fmt_show"}, {Stub, "snprintf_stub"}},
+                      {{Stub, "snprintf"}});
+  addReadOnlyData(Img, Format, "%d %.2f");
+  const std::string Source = liftEntries(Img, {FmtShow});
+  const std::string Body = body(Source, "fmt_show");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("\"%d %.2f\", arg2, arg3)"), std::string::npos) << Body;
+}
+
+TEST(SysVCallContract, ADoubleAFormatNamesInAStackWordIsItsBits) {
+  // fmt_nine(buf, n, x0 .. x7) = snprintf(buf, n, "%.1f ... %.1f", x0 ..
+  // x7, x0): the ninth double finds the vector registers full and goes in a
+  // stack word.
+  constexpr va_t FmtNine = Text, Stub = Text + 0x30, Format = 0x402000;
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  std::vector<uint8_t> FmtNineCode = {0x48, 0x83, 0xEC, 0x18, // sub rsp, 0x18
+                                      0xF2, 0x0F, 0x11, 0x04,
+                                      0x24,              // movsd [rsp], xmm0
+                                      0x48, 0x8D, 0x15}; // lea rdx, [fmt]
+  for (uint8_t B : rel32(FmtNine + 16, Format))
+    FmtNineCode.push_back(B);
+  for (uint8_t B : {0xB0, 0x08, // mov al, 8
+                    0xE8})      // call snprintf
+    FmtNineCode.push_back(B);
+  for (uint8_t B : rel32(FmtNine + 23, Stub))
+    FmtNineCode.push_back(B);
+  for (uint8_t B : {0x48, 0x83, 0xC4, 0x18, // add rsp, 0x18
+                    0xC3})                  // ret
+    FmtNineCode.push_back(B);
+  put(Code, FmtNine, FmtNineCode);
+  BinaryImage Img =
+      makeImportImage(Code, {{FmtNine, "fmt_nine"}, {Stub, "snprintf_stub"}},
+                      {{Stub, "snprintf"}});
+  addReadOnlyData(Img, Format, "%.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f");
+  const std::string Source = liftEntries(Img, {FmtNine});
+  const std::string Body = body(Source, "fmt_nine");
+  ASSERT_FALSE(Body.empty()) << Source;
+  const size_t Call = Body.find("%.1f\", ");
+  ASSERT_NE(Call, std::string::npos) << Body;
+  const llvm::StringRef Passed = llvm::StringRef(Body).substr(Call).take_until(
+      [](char C) { return C == ';'; });
+  EXPECT_EQ(Passed.count(','), 9u) << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
+  // The stored double itself, not the word it was stored to.
+  EXPECT_EQ(Body.find("var_"), std::string::npos) << Body;
+  compileAndRun(Source + R"(
+#include <string.h>
+int main(void) {
+  char Text[64];
+  fmt_nine((int64_t)(uintptr_t)Text, sizeof Text, 1.5, 2.5, 3.5, 4.5, 5.5,
+           6.5, 7.5, 8.5);
+  return strcmp(Text, "1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 1.5") == 0 ? 0 : 1;
+}
+)");
+}
+
 TEST(SysVCallContract, ASharedCallTakesTheFormatAnotherBodyGivesIt) {
   // b(x) = printf("%d", x) loads the format and calls; a jumps straight to
   // that call with its own registers, a(f, x) = printf(f, x).  A run that
@@ -1769,6 +1902,112 @@ TEST(SysVCallContract, ACallTwoPathsShareTakesTheArgumentsBothFormatsName) {
   ASSERT_FALSE(Different.empty());
   EXPECT_NE(Different.find("__fprintf_chk("), std::string::npos) << Different;
   EXPECT_FALSE(FiveArguments.match(Different)) << Different;
+}
+
+TEST(SysVCallContract, AFormatACatalogTranslatesNamesItsMessagesArguments) {
+  // say(n, who) = printf(gettext("%d of %s\n"), n, who), with RCX left
+  // holding n as well. What the catalog returns has the conversions of the
+  // message it was passed, so the call passes the two the message names and
+  // not the register after them. A lookup of a message the function is
+  // handed says nothing, and neither do two messages that name different
+  // arguments or of which one is handed in, nor a translation the format
+  // register held before another value replaced it.
+  constexpr va_t Say = Text, Lookup = Text + 0x40, Print = Text + 0x48,
+                 Message = 0x402000, Other = 0x402010;
+  enum class Passed {
+    Constant,
+    Given,
+    TwoAlike,
+    TwoDifferent,
+    OneOfTwoGiven,
+    Replaced
+  };
+  const auto Lift = [&](Passed Kind) {
+    const bool Plural = Kind == Passed::TwoAlike ||
+                        Kind == Passed::TwoDifferent ||
+                        Kind == Passed::OneOfTwoGiven;
+    std::vector<uint8_t> Code(0x50, 0xCC);
+    std::vector<uint8_t> SayCode = {0x53,                   // push rbx
+                                    0x41, 0x54,             // push r12
+                                    0x48, 0x83, 0xEC, 0x08, // sub rsp, 8
+                                    0x89, 0xFB,             // mov ebx, edi
+                                    0x49, 0x89, 0xF4};      // mov r12, rsi
+    if (Kind == Passed::Given) {
+      // mov rdi, rsi, and four bytes of nop
+      for (uint8_t B : {0x48, 0x89, 0xF7, 0x0F, 0x1F, 0x40, 0x00})
+        SayCode.push_back(B);
+    } else {
+      for (uint8_t B : {0x48, 0x8D, 0x3D}) // lea rdi, [message]
+        SayCode.push_back(B);
+      for (uint8_t B : rel32(Say + 19, Message))
+        SayCode.push_back(B);
+    }
+    if (Kind == Passed::OneOfTwoGiven) {
+      // mov rsi, r12, and four bytes of nop
+      for (uint8_t B : {0x4C, 0x89, 0xE6, 0x0F, 0x1F, 0x40, 0x00})
+        SayCode.push_back(B);
+    } else if (Plural) {
+      for (uint8_t B : {0x48, 0x8D, 0x35}) // lea rsi, [other]
+        SayCode.push_back(B);
+      for (uint8_t B : rel32(Say + 26, Other))
+        SayCode.push_back(B);
+    }
+    if (Plural)
+      for (uint8_t B : {0x48, 0x63, 0xD3}) // movsxd rdx, ebx
+        SayCode.push_back(B);
+    va_t AfterLookup = Say + (Plural ? 34 : 24);
+    SayCode.push_back(0xE8); // call the lookup
+    for (uint8_t B : rel32(AfterLookup, Lookup))
+      SayCode.push_back(B);
+    for (uint8_t B : {0x48, 0x89, 0xC7}) // mov rdi, rax
+      SayCode.push_back(B);
+    if (Kind == Passed::Replaced) {
+      for (uint8_t B : {0x4C, 0x89, 0xE7}) // mov rdi, r12
+        SayCode.push_back(B);
+      AfterLookup += 3;
+    }
+    for (uint8_t B : {0x89, 0xDE,       // mov esi, ebx
+                      0x4C, 0x89, 0xE2, // mov rdx, r12
+                      0x89, 0xD9,       // mov ecx, ebx
+                      0x31, 0xC0,       // xor eax, eax
+                      0xE8})            // call printf
+      SayCode.push_back(B);
+    for (uint8_t B : rel32(AfterLookup + 17, Print))
+      SayCode.push_back(B);
+    for (uint8_t B : {0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                      0x41, 0x5C,             // pop r12
+                      0x5B,                   // pop rbx
+                      0xC3})                  // ret
+      SayCode.push_back(B);
+    put(Code, Say, SayCode);
+    BinaryImage Img = makeImportImage(
+        Code, {{Say, "say"}},
+        {{Lookup, Plural ? "ngettext" : "gettext"}, {Print, "printf"}});
+    addReadOnlyData(Img, Message, "%d of %s\n");
+    addReadOnlyData(Img, Other,
+                    Kind == Passed::TwoDifferent ? "%s of them\n"
+                                                 : "%d of %s!\n");
+    return liftEntries(Img, {Say});
+  };
+  const llvm::Regex TwoArguments("printf\\([^,;]+, [^,;]+, [^,;]+\\);");
+  for (const Passed Kind : {Passed::Constant, Passed::TwoAlike}) {
+    SCOPED_TRACE(int(Kind));
+    const std::string Source = Lift(Kind);
+    const std::string Body = body(Source, "say");
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_TRUE(TwoArguments.match(Body)) << Body;
+    compileAndRun(Source + R"C(
+int main(void) { return say(3, (int64_t)(uintptr_t)"seven") < 11; }
+)C");
+  }
+  for (const Passed Kind : {Passed::Given, Passed::TwoDifferent,
+                            Passed::OneOfTwoGiven, Passed::Replaced}) {
+    SCOPED_TRACE(int(Kind));
+    const std::string Body = body(Lift(Kind), "say");
+    ASSERT_FALSE(Body.empty());
+    EXPECT_NE(Body.find("printf("), std::string::npos) << Body;
+    EXPECT_FALSE(TwoArguments.match(Body)) << Body;
+  }
 }
 
 TEST(SysVCallContract, MachOConstantFormatMustFitTheReadOnlyDataSection) {
@@ -7091,7 +7330,11 @@ TEST(SysVCallContract, AForwarderThroughItsArgumentTakesWhatItsCallersPass) {
   // counts only the RDI it reads, as forward's own reads were unknown to
   // the summary's solve, but each takes four.  eight passes forward3 the
   // ESI it reads itself, its parameter, between RDI and RDX, which it sets:
-  // forward3 takes three.
+  // forward3 takes three.  stacked jumps through a word its caller pushed;
+  // on System V a record passed by value lies on the stack beside any
+  // number of registers, so that word shows none of them: nine, which sets
+  // two for it, takes none itself.  called calls the routine it loads and
+  // returns at once, where forward jumps, and takes the three ten sets.
   constexpr va_t Forward = Text, One = Text + 0x20, Two = Text + 0x60;
   constexpr va_t Three = Text + 0xA0, Wrapper = Text + 0xE0;
   constexpr va_t OtherStub = Text + 0x100, SetsOne = Text + 0x110;
@@ -7099,8 +7342,10 @@ TEST(SysVCallContract, AForwarderThroughItsArgumentTakesWhatItsCallersPass) {
   constexpr va_t Five = Text + 0x160, Six = Text + 0x190, Maybe = Text + 0x1C0;
   constexpr va_t Seven = Text + 0x1D0, Middle = Text + 0x200;
   constexpr va_t Outer = Text + 0x220, Forward3 = Text + 0x240;
-  constexpr va_t Eight = Text + 0x250;
-  std::vector<uint8_t> Code(0x270, 0xCC);
+  constexpr va_t Eight = Text + 0x250, Stacked = Text + 0x270;
+  constexpr va_t Nine = Text + 0x280, Called = Text + 0x2A0;
+  constexpr va_t Ten = Text + 0x2B0;
+  std::vector<uint8_t> Code(0x2E0, 0xCC);
   const auto Call = [&](std::vector<uint8_t> &Body, va_t Start, uint8_t Op,
                         va_t To) {
     Body.push_back(Op);
@@ -7232,27 +7477,48 @@ TEST(SysVCallContract, AForwarderThroughItsArgumentTakesWhatItsCallersPass) {
                                      0x5B,       // pop rbx
                                      0xC3});     // ret
   put(Code, Eight, EightBody);
-  const BinaryImage Img = makeImportImage(std::move(Code),
-                                          {{Forward, "forward"},
-                                           {One, "one"},
-                                           {Two, "two"},
-                                           {Three, "three"},
-                                           {Wrapper, "wrapper"},
-                                           {SetsOne, "sets_one"},
-                                           {Four, "four"},
-                                           {Forward2, "forward2"},
-                                           {Five, "five"},
-                                           {Six, "six"},
-                                           {Maybe, "maybe"},
-                                           {Seven, "seven"},
-                                           {Middle, "middle"},
-                                           {Outer, "outer"},
-                                           {Forward3, "forward3"},
-                                           {Eight, "eight"}},
-                                          {{OtherStub, "neverd_other_import"}});
+  put(Code, Stacked,
+      {0x48, 0x8B, 0x44, 0x24, 0x08,                  // mov rax, [rsp+8]
+       0xFF, 0xE0});                                  // jmp rax
+  std::vector<uint8_t> NineBody = {0x48, 0x8D, 0x05}; // lea rax, [rip+other]
+  for (uint8_t B : rel32(Nine + 7, OtherStub))
+    NineBody.push_back(B);
+  NineBody.insert(NineBody.end(), {0x50,                           // push rax
+                                   0xBF, 0x01, 0x00, 0x00, 0x00,   // mov edi, 1
+                                   0xBE, 0x02, 0x00, 0x00, 0x00}); // mov esi, 2
+  Call(NineBody, Nine, 0xE8, Stacked);                     // call stacked
+  NineBody.insert(NineBody.end(), {0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+                                   0xC3});                 // ret
+  put(Code, Nine, NineBody);
+  put(Code, Called,
+      {0x48, 0x83, 0xEC, 0x08,                            // sub rsp, 8
+       0xFF, 0x57, 0x08,                                  // call [rdi+8]
+       0x48, 0x83, 0xC4, 0x08,                            // add rsp, 8
+       0xC3});                                            // ret
+  std::vector<uint8_t> TenBody = {0x48, 0x83, 0xEC, 0x08, // sub rsp, 8
+                                  0x48, 0x8B, 0x7F, 0x30, // mov rdi, [rdi+0x30]
+                                  0xBE, 0x07, 0x00, 0x00, 0x00,  // mov esi, 7
+                                  0xBA, 0x08, 0x00, 0x00, 0x00}; // mov edx, 8
+  Call(TenBody, Ten, 0xE8, Called);                              // call called
+  TenBody.insert(TenBody.end(), {0x48, 0x83, 0xC4, 0x08,         // add rsp, 8
+                                 0xC3});                         // ret
+  put(Code, Ten, TenBody);
+  const BinaryImage Img = makeImportImage(
+      std::move(Code), {{Forward, "forward"},   {One, "one"},
+                        {Two, "two"},           {Three, "three"},
+                        {Wrapper, "wrapper"},   {SetsOne, "sets_one"},
+                        {Four, "four"},         {Forward2, "forward2"},
+                        {Five, "five"},         {Six, "six"},
+                        {Maybe, "maybe"},       {Seven, "seven"},
+                        {Middle, "middle"},     {Outer, "outer"},
+                        {Forward3, "forward3"}, {Eight, "eight"},
+                        {Stacked, "stacked"},   {Nine, "nine"},
+                        {Called, "called"},     {Ten, "ten"}},
+      {{OtherStub, "neverd_other_import"}});
   const std::string Source = liftEntries(
-      Img, {Forward, One, Two, Three, Wrapper, OtherStub, SetsOne, Four,
-            Forward2, Five, Six, Maybe, Seven, Middle, Outer, Forward3, Eight});
+      Img, {Forward, One,      Two,   Three,   Wrapper, OtherStub, SetsOne,
+            Four,    Forward2, Five,  Six,     Maybe,   Seven,     Middle,
+            Outer,   Forward3, Eight, Stacked, Nine,    Called,    Ten});
   EXPECT_EQ(declaredParameters(Source, "forward"), 4u) << Source;
   // Its call passes them all on.
   EXPECT_NE(body(Source, "forward").find("arg0, arg1, arg2, arg3);"),
@@ -7285,6 +7551,14 @@ TEST(SysVCallContract, AForwarderThroughItsArgumentTakesWhatItsCallersPass) {
       << Source;
   EXPECT_EQ(declaredParameters(Source, "forward3"), 3u) << Source;
   EXPECT_EQ(callArguments(body(Source, "eight"), "forward3"), 3) << Source;
+  EXPECT_EQ(declaredParameters(Source, "called"), 3u) << Source;
+  EXPECT_NE(body(Source, "called").find("arg0, arg1, arg2);"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(callArguments(body(Source, "ten"), "called"), 3) << Source;
+  EXPECT_EQ(declaredParameters(Source, "nine"), 0u) << Source;
+  EXPECT_NE(body(Source, "nine").find("stacked(1, 2,"), std::string::npos)
+      << Source;
 }
 
 TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {

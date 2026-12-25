@@ -81,6 +81,7 @@ WorkbenchConversation::open(const QString &dataDirectory,
       !recoverWorkbenchInputs(conversation, error))
     return std::nullopt;
   chat.Title = conversationTitle(conversation);
+  chat.SavedDraft = conversation.value("stashedDraft").toObject();
   chat.Messages = conversation.value("messages").toArray();
   for (qsizetype i = 0; i < chat.Messages.size(); ++i) {
     auto message = chat.Messages.at(i).toObject();
@@ -227,6 +228,29 @@ bool HarnessController::openWorkbenchChats(
     return false;
   }
   return activateWorkbenchChat(error);
+}
+
+QJsonObject
+HarnessController::workbenchDraft(const WorkbenchConversation *preview) const {
+  return ActiveId.isEmpty()
+             ? preview->SavedDraft
+             : activeConversation().value("stashedDraft").toObject();
+}
+
+bool HarnessController::storeWorkbenchDraft(const QString &text, int cursor) {
+  // The workbench never autosaves the editor or its current selection. Use
+  // the same saved slot as standalone, but stage a text-only copy without
+  // touching any unsent input, recovery flags or session attachments.
+  auto conversation = activeConversation();
+  if (text.isEmpty()) {
+    conversation.remove("stashedDraft");
+  } else {
+    QJsonObject editor{{"draft", text}};
+    if (!exchangeDraft(editor, cursor))
+      return false;
+    conversation["stashedDraft"] = editor.value("stashedDraft");
+  }
+  return commitConversation(activeSession(), conversation);
 }
 
 bool HarnessController::activateWorkbenchChat(QString &error) {

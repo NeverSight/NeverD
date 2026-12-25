@@ -43,6 +43,25 @@ class CheckHarnessQmlTextTest(unittest.TestCase):
             "    Text { textFormat: Text.PlainText; text: \"x\" }\n}\n")
         self.assertEqual(found, ["Probe.qml:1: Label needs textFormat: Text.PlainText"])
 
+    def test_code_copies_plain_spans_and_preserves_source_positions(self) -> None:
+        prefix = "名称 / 2 "
+        comment = "/* first\nsecond */"
+        literal = '"a//b"'
+        suffix = " // tail\nend"
+        source = prefix + comment + " " + literal + suffix
+        masked_comment = " " * 8 + "\n" + " " * 9
+        masked_suffix = " " * 8 + "\nend"
+        self.assertEqual(text.code(source),
+                         prefix + masked_comment + " " + literal + masked_suffix)
+        self.assertEqual(text.code(source, blank_literals=True),
+                         prefix + masked_comment + " " + " " * len(literal) + masked_suffix)
+
+    def test_code_handles_adjacent_and_unterminated_tokens(self) -> None:
+        self.assertEqual(text.code("left/**/right/"), "left    right/")
+        self.assertEqual(text.code("x/* end"), "x" + " " * 6)
+        self.assertEqual(text.code('x"end'), 'x"end')
+        self.assertEqual(text.code('x"end', blank_literals=True), "x" + " " * 4)
+
     def test_braces_in_strings_and_comments_do_not_end_an_element(self) -> None:
         self.assertEqual(self.problems(
             "Label {\n    text: \"}\" // }\n    /* } */\n"

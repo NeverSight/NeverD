@@ -15,6 +15,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -166,7 +167,19 @@ bool hasCompleteOrdinaryPhiInputs(const MedBlock &Block, const PhiNode &Phi,
          hasCompleteOrdinaryPhiArguments(Phi, Incoming);
 }
 
-bool propagateInvariantConstants(MedFunc &Func) {
+namespace {
+/// Solves the constants that copies, width views and complete PHIs carry
+/// through \p Func. With \p Report it names each value that holds one and
+/// changes nothing; otherwise it replaces the operands of \p Rewrite, which
+/// is \p Func, that read one, and returns whether any changed.
+///
+/// Replacement leaves a function that exceptions cross as it is. A report
+/// still names what its copies carry, and its PHIs outside the blocks an
+/// exception enters: a value has one definition wherever control goes, and
+/// such a PHI has every value that reaches it among its arguments.
+bool solveInvariantConstants(
+    const MedFunc &Func, MedFunc *Rewrite,
+    llvm::function_ref<void(const MedVar &, const MedVar &)> Report) {
   if (Func.Blocks.size() >
       ::neverd::limits::ir::kMedConstantPropagationMaxDefinitions)
     return false;
@@ -181,7 +194,8 @@ bool propagateInvariantConstants(MedFunc &Func) {
     if (Definitions >
             ::neverd::limits::ir::kMedConstantPropagationMaxDefinitions ||
         Block.Id < 0 || !Blocks.emplace(Block.Id, &Block).second ||
-        !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+        (!Report &&
+         (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())))
       return false;
     for (const PhiNode &Phi : Block.Phis) {
       if (Phi.Args.size() > Budget)
@@ -243,6 +257,7 @@ bool propagateInvariantConstants(MedFunc &Func) {
       // Every PHI in this block shares the same control-flow predecessors.
       // Prove that invariant once, then check each PHI's own arguments.
       const bool Complete =
+          Block.ExceptionalPreds.empty() &&
           hasCompleteOrdinaryPredecessors(Block, Predecessors);
       for (const auto &Phi : Block.Phis) {
         // The dispatcher's entry brings a value no predecessor supplies.
@@ -364,6 +379,12 @@ bool propagateInvariantConstants(MedFunc &Func) {
   }
   if (!Drain())
     return false;
+  if (Report) {
+    for (const auto *Node : Ordered)
+      if (Node->State == Knowledge::Constant)
+        Report(Node->Output, Node->Value);
+    return false;
+  }
 
   // Which constants pass through a width view.  Such a constant reaches the
   // arithmetic that reads it, but not:
@@ -412,7 +433,7 @@ bool propagateInvariantConstants(MedFunc &Func) {
       Input.Provenance = ConstantAddressProvenance::Scalar;
     Changed = true;
   };
-  for (auto &Block : Func.Blocks) {
+  for (auto &Block : Rewrite->Blocks) {
     for (auto &Phi : Block.Phis)
       for (auto &[Predecessor, Value] : Phi.Args)
         Replace(Value, false, false);
@@ -430,5 +451,16 @@ bool propagateInvariantConstants(MedFunc &Func) {
     }
   }
   return Changed;
+}
+} // namespace
+
+bool propagateInvariantConstants(MedFunc &Func) {
+  return solveInvariantConstants(Func, &Func, nullptr);
+}
+
+void forEachInvariantConstant(
+    const MedFunc &Func,
+    llvm::function_ref<void(const MedVar &, const MedVar &)> Report) {
+  solveInvariantConstants(Func, nullptr, Report);
 }
 } // namespace neverd

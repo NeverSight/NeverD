@@ -142,6 +142,14 @@
         <source>Start of reply</source>
         <translation>Начало ответа</translation>
     </message>
+    <message>
+        <source>Update</source>
+        <translation>Уточнение</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms</source>
+        <translation>%1 · %2 мс</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -282,36 +290,8 @@
         <translation>Глубина рассуждений</translation>
     </message>
     <message>
-        <source>Off</source>
-        <translation>Выкл.</translation>
-    </message>
-    <message>
-        <source>Low</source>
-        <translation>Низкая</translation>
-    </message>
-    <message>
-        <source>Medium</source>
-        <translation>Средняя</translation>
-    </message>
-    <message>
-        <source>High</source>
-        <translation>Высокая</translation>
-    </message>
-    <message>
-        <source>Extra high</source>
-        <translation>Очень высокий</translation>
-    </message>
-    <message>
-        <source>Maximum</source>
-        <translation>Максимальная</translation>
-    </message>
-    <message>
         <source>Effort: %1</source>
         <translation>Усилие: %1</translation>
-    </message>
-    <message>
-        <source>Auto</source>
-        <translation>Авто</translation>
     </message>
     <message>
         <source>Model settings… · %1</source>
@@ -553,6 +533,58 @@
         <source>View queued messages</source>
         <translation>Показать сообщения в очереди</translation>
     </message>
+    <message>
+        <source>Append local draft</source>
+        <translation>Добавить локальный черновик в конец</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Удалить</translation>
+    </message>
+    <message>
+        <source>Delete local draft?</source>
+        <translation>Удалить локальный черновик?</translation>
+    </message>
+    <message>
+        <source>Delete local draft…</source>
+        <translation>Удалить локальный черновик…</translation>
+    </message>
+    <message>
+        <source>Drafts</source>
+        <translation>Черновики</translation>
+    </message>
+    <message>
+        <source>Load local draft</source>
+        <translation>Загрузить локальный черновик</translation>
+    </message>
+    <message>
+        <source>Only the saved copy for this chat will be deleted. Your input will stay here.</source>
+        <translation>Будет удалена только сохранённая копия для этого чата. Текст в поле ввода останется.</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Заменить</translation>
+    </message>
+    <message>
+        <source>Replace local draft?</source>
+        <translation>Заменить локальный черновик?</translation>
+    </message>
+    <message>
+        <source>Replace local draft…</source>
+        <translation>Заменить локальный черновик…</translation>
+    </message>
+    <message>
+        <source>Save draft locally?</source>
+        <translation>Сохранить черновик локально?</translation>
+    </message>
+    <message>
+        <source>Save draft locally…</source>
+        <translation>Сохранить черновик локально…</translation>
+    </message>
+    <message>
+        <source>Save only the text and cursor for this chat on this device. Nothing will be sent.</source>
+        <translation>На этом устройстве будут сохранены только текст и положение курсора для этого чата. Ничего не будет отправлено.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -673,6 +705,30 @@
         <source>Rewind</source>
         <translation>Вернуться</translation>
     </message>
+    <message>
+        <source>Sending…</source>
+        <translation>Отправка…</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Скрыть расход токенов</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>Модель отвечает на уточнение…</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Показать расход токенов</translation>
+    </message>
+    <message>
+        <source>Update received</source>
+        <translation>Уточнение получено</translation>
+    </message>
+    <message>
+        <source>Back to reading</source>
+        <translation>Продолжить чтение</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>
@@ -699,6 +755,10 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>Расход неизвестен: %1</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Токены рассуждения: %1</translation>
     </message>
 </context>
 <context>
@@ -889,6 +949,194 @@
     <message>
         <source>Image</source>
         <translation>Изображение</translation>
+    </message>
+</context>
+<context>
+    <name>ExecutionView</name>
+    <message>
+        <source>Steps: %1</source>
+        <translation>Шагов: %1</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>Сбросить фильтр</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>Копировать сбои</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>Копировать вызов инструмента</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>Только неудачные вызовы</translation>
+    </message>
+</context>
+<context>
+    <name>ModelSettings</name>
+    <message>
+        <source>Extra high</source>
+        <translation>Очень высокий</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Высокая</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Низкая</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>Максимальная</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Средняя</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Выкл.</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Auto</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Усилие: %1</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>Ввод %1 · вывод %2 · время %3</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Ответ</translation>
+    </message>
+    <message>
+        <source>Brief replies</source>
+        <translation>Краткие ответы</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>Из кэша %1 (%2 %)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>Из кэша %1 (частично)</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Оценка сложности</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Оценка модели: сложная задача</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Оценка модели: механическая задача</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Оценка модели: обычное рассуждение</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>По умолчанию у поставщика</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повтор</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Сводка</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— нет данных · ≈ оценка · ≥ частично</translation>
+    </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>Анализ или структурированная задача</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>Сложный или составной вопрос</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>Диалог или длинный запрос</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>Требуется исправление</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>Простое преобразование текста</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>Явный запрос на чтение файла проекта</translation>
+    </message>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Явный запрос на углублённое рассуждение</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>Первый запрос: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>Уточнение по сложной задаче или сводке контекста</translation>
+    </message>
+    <message>
+        <source>Historical task feedback</source>
+        <translation>Оценки прошлых задач</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>Ручной выбор</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>Несколько результатов инструментов</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Нет допустимой оценки; применены локальные правила</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>Один результат инструмента</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>Восстановление ответа</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>Доработка черновика</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>Короткое первое сообщение</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>Ошибка инструмента</translation>
     </message>
 </context>
 </TS>

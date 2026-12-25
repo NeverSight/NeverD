@@ -4025,6 +4025,8 @@ private slots:
     QTest::newRow("missing second input") << QString("blocked");
     QTest::newRow("prior plan is historical") << QString("history");
     QTest::newRow("progress question keeps the plan") << QString("add");
+    QTest::newRow("user ends active research") << QString("stop");
+    QTest::newRow("cannot mix an end and a plan edit") << QString("mixed");
     QTest::newRow("explicit cancellation revises the plan")
         << QString("replace");
   }
@@ -4102,6 +4104,28 @@ private slots:
     QVERIFY(server.waitForRequest(next));
     QVERIFY(
         runtime.execution().last().toMap()["result"].toMap()["saved"].toBool());
+    if (mode == "stop" || mode == "mixed") {
+      QVERIFY(!advertises(server.Requests.last(), "end_turn"));
+      QVERIFY(runtime.steer("followup", "不用继续了", error));
+      ++next;
+      QVERIFY(server.waitForRequest(next));
+      QVERIFY(advertises(server.Requests.last(), "end_turn"));
+      QJsonArray calls;
+      if (mode == "mixed")
+        calls.append(update("completed"));
+      calls.append(toolCall("end_turn", "finish"));
+      send(calls);
+      QTRY_VERIFY(!finished.isEmpty() || server.Requests.size() > next);
+      QCOMPARE(finished.size(), 1);
+      QCOMPARE(runtime.resultStatus(),
+               mode == "mixed" ? "failed" : "cancelled");
+      QCOMPARE(server.Requests.size(), next);
+      QJsonObject saved;
+      QVERIFY(ResearchPlan::read(*project, "", saved, error));
+      QCOMPARE(saved["steps"].toArray().last().toObject()["status"],
+               "in_progress");
+      return;
+    }
     if (mode == "add" || mode == "replace") {
       const bool replace = mode == "replace";
       const auto followup =
@@ -11915,14 +11939,7 @@ private slots:
     profile.BaseUrl = "https://api.morphllm.com/v1";
     profile.Model = "morph-dsv41flash-1214";
     QCOMPARE(effort(Task::Quick), "low");
-    QVERIFY(profile.steerRepliesEnabled());
     QVERIFY(!profile.toJson().contains("steerReplies"));
-    profile.SteerReplies = false;
-    QString issue;
-    auto saved = ModelProfile::fromJson(profile.toJson(), issue);
-    QVERIFY2(saved, qPrintable(issue));
-    QVERIFY(!saved->steerRepliesEnabled());
-    profile.SteerReplies.reset();
     QCOMPARE(effort(Task::Conversation), "medium");
     QCOMPARE(effort(Task::Analysis), "high");
     profile.Capabilities = {
@@ -11934,13 +11951,14 @@ private slots:
     profile.Model = "morph-dsv41flash-1214";
     profile.BaseUrl = "https://api.morphllm.com/proxy";
     QVERIFY(effort(Task::Quick).isEmpty());
-    QVERIFY(!profile.steerRepliesEnabled());
+    QString issue;
     settings = profile.toJson();
     settings["steerReplies"] = "true";
     QVERIFY(!ModelProfile::fromJson(settings, issue));
     settings["steerReplies"] = true;
-    saved = ModelProfile::fromJson(settings, issue);
-    QVERIFY(saved && saved->steerRepliesEnabled());
+    auto saved = ModelProfile::fromJson(settings, issue);
+    QVERIFY2(saved, qPrintable(issue));
+    QVERIFY(!saved->toJson().contains("steerReplies"));
     profile.BaseUrl = "https://api.openai.com/v1";
     profile.Model = "unknown";
     QVERIFY(effort(Task::Analysis).isEmpty());

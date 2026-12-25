@@ -125,6 +125,7 @@ Popup {
                 rightPadding: !mirrored && list.count > list.visibleRows ? Theme.spaceMedium : Theme.spaceSmall
                 text: modelData[picker.titleRole]
                 highlighted: ListView.isCurrentItem
+                readonly property bool showIcons: list.showRowIcons(row)
                 readonly property string overflow: titleLabel.truncated
                     ? (detail.truncated ? row.text + "\n" + detail.text : row.text)
                     : detail.truncated ? detail.text : ""
@@ -136,13 +137,12 @@ Popup {
                     Loader {
                         active: !!picker.glyphFor
                         visible: active
+                        opacity: row.showIcons ? 1 : 0
                         Layout.preferredWidth: Theme.iconSize
                         Layout.preferredHeight: Theme.iconSize
                         sourceComponent: Icon {
                             name: picker.glyphFor(row.modelData)
                             color: Theme.highContrast ? titleLabel.color : picker.inkFor(name)
-                            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
-                                           && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
                         }
                     }
                     Text {
@@ -170,9 +170,7 @@ Popup {
                         visible: picker.checkedIndex >= 0
                         Layout.preferredWidth: Theme.iconSize
                         Layout.preferredHeight: Theme.iconSize
-                        opacity: row.index === picker.checkedIndex ? 1 : 0
-                        layer.enabled: visible && opacity > 0 && GraphicsInfo.api === GraphicsInfo.Software
-                                       && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
+                        opacity: row.showIcons && row.index === picker.checkedIndex ? 1 : 0
                         color: titleLabel.color
                     }
                 }

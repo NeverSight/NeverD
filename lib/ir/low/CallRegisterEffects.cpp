@@ -935,7 +935,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   };
   bool Unknown = false;
   bool ReturnsIncomingAddress = false;
-  int StackArgs = 0;
+  int StackArgs = 0, ExactStackArgs = 0;
   std::optional<CallStackOffsets> ScalarOffsets;
   auto ReadRange = [&](const StackValue &A, unsigned Bytes) {
     if (A.K == StackValue::Unknown) {
@@ -966,10 +966,13 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       const int64_t Count = static_cast<int64_t>(Layout.Registers.size()) +
                             (Last - Layout.EntryStackBase) / Layout.SlotBytes +
                             1;
-      if (Count > std::numeric_limits<int>::max())
+      if (Count > std::numeric_limits<int>::max()) {
         Unknown = true;
-      else
+      } else {
         StackArgs = std::max(StackArgs, static_cast<int>(Count));
+        if (A.Lo == A.Hi)
+          ExactStackArgs = std::max(ExactStackArgs, static_cast<int>(Count));
+      }
     }
   };
   auto Run = [&](const LowBlock &Block, StackState &S) {
@@ -1478,6 +1481,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   Effect.VariadicFrom = VariadicFrom;
   Effect.UnknownStackReads |= Unknown;
   Effect.StackArgs = StackArgs;
+  Effect.ExactStackArgs = ExactStackArgs;
 }
 // A constant SELECT consumes just one arm. Track scalar facts within a block
 // using the shared LowIR evaluator, so call-graph summaries and MedIR agree
@@ -2315,26 +2319,124 @@ localRegisterEffect(const BinaryImage &Img, CallRegisterBodyView F,
 }
 
 namespace {
-/// Whether the target of the indirect jump at op \p Jump of block
-/// \p BlockIndex comes from one of the registers \p Arguments names through
+/// Whether \p Value, as op \p At of block \p BlockIndex reads it, comes from
+/// one of the registers \p Arguments names, or from a stack argument, through
 /// loads, constant offsets and copies, in that block or the blocks that alone
 /// lead to it.  The function writes none of those registers, so a read of
-/// one is of the value the function was entered with.
-bool jumpTargetFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
-                            const std::map<int, size_t> &IndexOfId,
-                            size_t BlockIndex, size_t Jump,
-                            GPRFamilyMask Arguments) {
-  NdVar Value = F.Blocks[BlockIndex].Ops[Jump].Inputs[0];
-  size_t Index = BlockIndex, End = Jump;
-  std::set<size_t> Seen{Index};
+/// one is of the value the function was entered with.  A stack argument is a
+/// word at or above \p Layout's first one from the stack pointer the function
+/// was entered with, which the function moves by constants only and into
+/// which it stores nothing on the way.
+bool comesFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
+                       const std::map<int, size_t> &IndexOfId,
+                       size_t BlockIndex, size_t At, NdVar Value,
+                       GPRFamilyMask Arguments,
+                       const IntegerArgumentLayout &Layout) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  size_t Index = BlockIndex, End = At;
+  // The blocks walked, the last first.
+  llvm::SmallVector<size_t, 4> Walked{Index};
+  // What the walk has added to the stack pointer since the load it follows
+  // the address of.
+  std::optional<int64_t> FromStackPointer;
   const auto Overlaps = [](const NdVar &Out, const NdVar &V) {
     return Out.Space == V.Space && Out.Size != 0 &&
            Out.Offset < V.Offset + V.Size && V.Offset < Out.Offset + Out.Size;
   };
+  const auto IsStackPointer = [&](const NdVar &V) {
+    return V.isReg() && V.Offset == TRI.StackPointer &&
+           V.Size == TRI.PointerSize;
+  };
+  const auto Constant = [](const LowOp &Op,
+                           unsigned Input) -> std::optional<int64_t> {
+    if (Op.NumInputs != 2 || !Op.Inputs[Input].isConst())
+      return std::nullopt;
+    return static_cast<int64_t>(Op.Inputs[Input].Offset);
+  };
+  // Whether the walked blocks, from the entry to the read, keep the word at
+  // \p Slot from the entry's stack pointer as the caller left it.
+  const auto KeptFromEntry = [&](int64_t Slot) {
+    int64_t Moved = 0;
+    // The temporaries and whole registers that hold an address at a constant
+    // from the entry's stack pointer (`mov rax, rsp`), each by its offset.
+    std::map<uint64_t, int64_t> Temporaries, Registers;
+    const auto Held = [&](const NdVar &V) -> std::optional<int64_t> {
+      if (IsStackPointer(V))
+        return Moved;
+      const std::map<uint64_t, int64_t> *Known =
+          V.isTemp()                               ? &Temporaries
+          : V.isReg() && V.Size == TRI.PointerSize ? &Registers
+                                                   : nullptr;
+      if (Known)
+        if (const auto At = Known->find(V.Offset); At != Known->end())
+          return At->second;
+      return std::nullopt;
+    };
+    for (size_t W = Walked.size(); W-- > 0;) {
+      const LowBlock &Block = F.Blocks[Walked[W]];
+      const size_t Stop = W == 0 ? At : Block.Ops.size();
+      for (size_t I = 0; I < Stop && I < Block.Ops.size(); ++I) {
+        const LowOp &Op = Block.Ops[I];
+        if (Op.Opcode == NdOp::STORE) {
+          // A store through anything else may reach the word.
+          const std::optional<int64_t> To =
+              Op.NumInputs >= 1 ? Held(Op.Inputs[0]) : std::nullopt;
+          const int64_t Bytes = Op.NumInputs >= 2 ? Op.Inputs[1].Size : 0;
+          if (!To || Bytes <= 0 ||
+              (*To < Slot + static_cast<int64_t>(TRI.PointerSize) &&
+               Slot < *To + Bytes))
+            return false;
+          continue;
+        }
+        // The stack pointer or such a holder, copied or moved by a constant.
+        std::optional<int64_t> Address;
+        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
+          Address = Held(Op.Inputs[0]);
+        else if (Op.Opcode == NdOp::INT_ADD && Constant(Op, 1)) {
+          if ((Address = Held(Op.Inputs[0])))
+            *Address += *Constant(Op, 1);
+        } else if (Op.Opcode == NdOp::INT_ADD && Constant(Op, 0)) {
+          if ((Address = Held(Op.Inputs[1])))
+            *Address += *Constant(Op, 0);
+        }
+        if (Op.Output.isTemp()) {
+          Temporaries.erase(Op.Output.Offset);
+          if (Address)
+            Temporaries[Op.Output.Offset] = *Address;
+          continue;
+        }
+        if (Overlaps(Op.Output,
+                     NdVar::reg(TRI.StackPointer, TRI.PointerSize))) {
+          if (!IsStackPointer(Op.Output) || Op.NumInputs != 2 ||
+              !IsStackPointer(Op.Inputs[0]) || !Constant(Op, 1))
+            return false;
+          if (Op.Opcode == NdOp::INT_ADD)
+            Moved += *Constant(Op, 1);
+          else if (Op.Opcode == NdOp::INT_SUB)
+            Moved -= *Constant(Op, 1);
+          else
+            return false;
+          continue;
+        }
+        // Another write ends what the registers under it held, and an
+        // operation that names more outputs than one what any held.
+        if (Op.Opcode == NdOp::INTRINSIC)
+          Registers.clear();
+        if (!Op.Output.isReg() || Op.Output.Size == 0)
+          continue;
+        std::erase_if(Registers, [&](const auto &Holder) {
+          return Overlaps(Op.Output, NdVar::reg(Holder.first, TRI.PointerSize));
+        });
+        if (Address && Op.Output.Size == TRI.PointerSize)
+          Registers[Op.Output.Offset] = *Address;
+      }
+    }
+    return true;
+  };
   while (true) {
     if (Value.isConst() || Value.Size == 0)
       return false;
-    if (Value.isReg())
+    if (Value.isReg() && !IsStackPointer(Value))
       if (const std::optional<unsigned> Family =
               gprFamilyOf(Img.Arch, Value.Offset);
           Family && ((Arguments >> *Family) & 1))
@@ -2347,12 +2449,18 @@ bool jumpTargetFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
         break;
       }
     if (!Def) {
+      // The stack pointer the function is entered with: the return address
+      // lies at it, and the stack arguments from the layout's base on.
+      if (Index == 0 && Block.Preds.empty() && IsStackPointer(Value))
+        return FromStackPointer && *FromStackPointer >= Layout.EntryStackBase &&
+               KeptFromEntry(*FromStackPointer);
       if (Block.Preds.size() != 1 || !Block.ExceptionalPreds.empty())
         return false;
       const auto Pred = IndexOfId.find(Block.Preds.front());
-      if (Pred == IndexOfId.end() || !Seen.insert(Pred->second).second)
+      if (Pred == IndexOfId.end() || llvm::is_contained(Walked, Pred->second))
         return false;
       Index = Pred->second;
+      Walked.push_back(Index);
       End = F.Blocks[Index].Ops.size();
       continue;
     }
@@ -2361,18 +2469,62 @@ bool jumpTargetFromArgument(const BinaryImage &Img, CallRegisterBodyView F,
     if (Op.Output.Offset != Value.Offset || Op.Output.Size < Value.Size)
       return false;
     End = *Def;
-    if ((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::COPY) &&
-        Op.NumInputs >= 1)
+    const auto Step = [&](const NdVar &Next, int64_t Added) {
+      if (FromStackPointer)
+        *FromStackPointer += Added;
+      Value = Next;
+    };
+    if (Op.Opcode == NdOp::LOAD && Op.NumInputs >= 1) {
+      // The address of a load starts a sum of its own.
+      FromStackPointer = 0;
       Value = Op.Inputs[0];
-    else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
-             Op.Inputs[1].isConst())
+    } else if (Op.Opcode == NdOp::COPY && Op.NumInputs >= 1) {
       Value = Op.Inputs[0];
-    else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
-             Op.Inputs[0].isConst())
-      Value = Op.Inputs[1];
-    else
+    } else if (Op.Opcode == NdOp::INT_ADD && Constant(Op, 1)) {
+      Step(Op.Inputs[0], *Constant(Op, 1));
+    } else if (Op.Opcode == NdOp::INT_ADD && Constant(Op, 0)) {
+      Step(Op.Inputs[1], *Constant(Op, 0));
+    } else if (Op.Opcode == NdOp::INT_SUB && Constant(Op, 1) &&
+               IsStackPointer(Op.Inputs[0]) && IsStackPointer(Op.Output)) {
+      // The frame the function makes.
+      Step(Op.Inputs[0], -*Constant(Op, 1));
+    } else {
+      return false;
+    }
+  }
+}
+
+/// Whether the function returns from the call at op \p Call of \p Block at
+/// once: only the stack pointer is restored before the return, so the
+/// routine's result is the function's and nothing follows that reads what
+/// the routine left.
+bool returnsAtOnce(const BinaryImage &Img, const LowBlock &Block, size_t Call) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  for (size_t I = Call + 1; I < Block.Ops.size(); ++I) {
+    const LowOp &Op = Block.Ops[I];
+    if (Op.Opcode == NdOp::RETURN)
+      return true;
+    switch (Op.Opcode) {
+    case NdOp::LOAD:
+    case NdOp::STORE:
+    case NdOp::CALL:
+    case NdOp::INDIR_CALL:
+    case NdOp::BRANCH:
+    case NdOp::COND_BR:
+    case NdOp::INDIR_BR:
+    case NdOp::INTRINSIC:
+      return false;
+    default:
+      break;
+    }
+    // A register it writes is the stack pointer, or a flag of that sum.
+    if (Op.Output.isReg() &&
+        !(Op.Output.Offset == TRI.StackPointer &&
+          Op.Output.Size == TRI.PointerSize) &&
+        !TRI.isFlag(Op.Output.Offset, Op.Output.Size))
       return false;
   }
+  return false;
 }
 
 LocalRegisterEffect
@@ -2441,8 +2593,8 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
   // state, and whether it leaves so any other way.
   bool Resumes = false, LeavesOtherwise = false;
   // The indirect tail jumps that leave for code whose reads are unknown, by
-  // block and op.
-  std::vector<std::pair<size_t, size_t>> UnknownTailJumps;
+  // block and op, and the calls the function returns from at once.
+  std::vector<std::pair<size_t, size_t>> UnknownTailJumps, LastCalls;
   for (size_t BI = 0; BI < F.Blocks.size(); ++BI) {
     const LowBlock &Block = F.Blocks[BI];
     Effect.BodyUnknown |=
@@ -2731,44 +2883,74 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
       Effect.UnknownEntryReads |= UnknownEntryReads;
       if (UnknownEntryReads)
         UnknownTailJumps.emplace_back(BI, I);
+      // A call the function returns from at once hands its registers on as
+      // such a jump does: one of an unknown routine, or of a routine of this
+      // image that may itself only dispatch (LocalRegisterEffect::
+      // ForwardsThrough).
+      if (!TailCall && !NoReturnCall && Step.ImportCallee == InvalidVA &&
+          Step.ArgumentsFrom == InvalidVA &&
+          ((Op.Opcode == NdOp::INDIR_CALL && Step.UnknownCall) ||
+           (Op.Opcode == NdOp::CALL && Step.Callee != InvalidVA &&
+            !Step.TailCallee)) &&
+          returnsAtOnce(Img, Block, I))
+        LastCalls.emplace_back(BI, I);
       Resumes |= Step.ResumesContext;
       LeavesOtherwise |=
           Step.UnknownCall || (Step.UnknownTailCall && !Step.ResumesContext);
     }
   }
   Effect.OnlyResumesContext = Resumes && !LeavesOtherwise;
-  // A function whose one call is such a jump, through a pointer it loads from
-  // an argument register, and that writes no argument register, passes every
-  // argument it is entered with on to the routine it loads.
-  if (UnknownTailJumps.size() == 1 && Effect.Callees.empty() &&
+  // A function whose one call is such a jump, or a call it returns from at
+  // once, through a pointer it takes from an argument, and that writes no
+  // argument register, passes every argument it is entered with on to the
+  // routine it calls.
+  if (UnknownTailJumps.size() + LastCalls.size() == 1 &&
       Effect.NoReturnCallees.empty() && !Effect.CallsFixedContract &&
       !Effect.UnknownObservers) {
+    const auto [SiteBlock, SiteOp] =
+        UnknownTailJumps.empty() ? LastCalls.front() : UnknownTailJumps.front();
+    const LowOp &Site = F.Blocks[SiteBlock].Ops[SiteOp];
+    // A direct call may be of a dispatcher, which jumps to the routine the
+    // result register names.
+    const bool Direct = Site.Opcode == NdOp::CALL;
+    const va_t Through = Direct ? Site.Inputs[0].Offset : InvalidVA;
+    const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
     GPRFamilyMask Arguments = 0;
-    for (const uint64_t Register : getTargetRegInfo(Img.Arch)
-                                       .integerArgumentLayout(Img.abiFormat())
-                                       .Registers)
+    for (const uint64_t Register :
+         TRI.integerArgumentLayout(Img.abiFormat()).Registers)
       if (const std::optional<unsigned> Family =
               gprFamilyOf(Img.Arch, Register))
         Arguments |= GPRFamilyMask(1) << *Family;
+    const RegisterStep *Hands = &Effect.Blocks[SiteBlock].Steps[SiteOp];
     const bool Passes =
-        Arguments && llvm::all_of(Effect.Blocks, [&](const RegisterBlock &B) {
+        Arguments &&
+        (Direct ? Effect.Callees == std::set<va_t>{Through}
+                : Effect.Callees.empty()) &&
+        llvm::all_of(Effect.Blocks, [&](const RegisterBlock &B) {
           return llvm::all_of(B.Steps, [&](const RegisterStep &Step) {
             if (Step.Kills & Arguments)
               return false;
             for (unsigned Family = 0; Family < kX64VectorFamilyBase; ++Family)
               if (((Arguments >> Family) & 1) && Step.LowWrites[Family])
                 return false;
-            // No call but the one jump: no other routine, import or
-            // resumed state reads what the function was entered with.
-            return Step.Callee == InvalidVA && !Step.UnknownCall &&
-                   Step.ImportCallee == InvalidVA &&
-                   Step.ArgumentsFrom == InvalidVA && !Step.ResumesContext;
+            // No call but the one: no other routine, import or resumed
+            // state reads what the function was entered with.
+            return &Step == Hands ||
+                   (Step.Callee == InvalidVA && !Step.UnknownCall &&
+                    Step.ImportCallee == InvalidVA &&
+                    Step.ArgumentsFrom == InvalidVA && !Step.ResumesContext);
           });
         });
-    Effect.ForwardsArguments =
-        Passes && jumpTargetFromArgument(
-                      Img, F, IndexOfId, UnknownTailJumps.front().first,
-                      UnknownTailJumps.front().second, Arguments);
+    const bool FromArgument =
+        Passes && comesFromArgument(
+                      Img, F, IndexOfId, SiteBlock, SiteOp,
+                      Direct ? NdVar::reg(TRI.IntReturnReg, TRI.PointerSize)
+                             : Site.Inputs[0],
+                      Arguments, TRI.integerArgumentLayout(Img.abiFormat()));
+    if (Direct)
+      Effect.ForwardsThrough = FromArgument ? Through : InvalidVA;
+    else
+      Effect.ForwardsArguments = FromArgument;
   }
   summarizeIncomingStackReads(Img, F, IndexOfId, BlockStarts, ArgumentSources,
                               StackProbes, Effect);
@@ -2980,15 +3162,23 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
 }
 } // namespace
 
-std::map<va_t, GPRReadWidths>
-forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
-                    llvm::ArrayRef<uint64_t> ArgumentRegisters,
-                    GPRFamilyMask VolatileFamilies) {
-  std::map<va_t, GPRReadWidths> Reads;
+std::set<va_t> argumentForwarders(const LocalRegisterEffectRefs &Funcs,
+                                  const std::set<va_t> &DispatchThunks) {
   std::set<va_t> Forwarders;
   for (const auto &[Entry, Effect] : Funcs)
-    if (Effect->ForwardsArguments && !Effect->Incomplete)
-      Forwarders.insert(Entry);
+    if ((Effect->ForwardsArguments ||
+         DispatchThunks.count(Effect->ForwardsThrough)) &&
+        !Effect->Incomplete)
+      Forwarders.insert(Forwarders.end(), Entry);
+  return Forwarders;
+}
+
+std::map<va_t, GPRReadWidths> forwarderEntryReads(
+    const LocalRegisterEffectRefs &Funcs, Arch TheArch,
+    llvm::ArrayRef<uint64_t> ArgumentRegisters, GPRFamilyMask VolatileFamilies,
+    const std::set<va_t> &DispatchThunks, bool PositionalSlots) {
+  std::map<va_t, GPRReadWidths> Reads;
+  const std::set<va_t> Forwarders = argumentForwarders(Funcs, DispatchThunks);
   if (Forwarders.empty())
     return Reads;
   // The families of the argument registers, in order.
@@ -3090,6 +3280,10 @@ forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
                 if (Step.Reads[Order[Slot]] && (S[Slot] & EntryValue))
                   Parameter[Slot] = true;
             });
+    // Where each argument has a position, a stack argument the function
+    // reads lies behind its registers: those are its parameters too.
+    if (PositionalSlots && Effect->ExactStackArgs > 0)
+      Parameter.assign(Slots, true);
     for (size_t B = 0; B < Blocks.size(); ++B)
       if (In[B])
         Run(Blocks[B].Steps, *In[B],
@@ -3131,6 +3325,10 @@ forwarderEntryReads(const LocalRegisterEffectRefs &Funcs, Arch TheArch,
             Widths[Order[Slot]] = std::max(Widths[Order[Slot]], Width);
             Arity = std::max(Arity, static_cast<int>(Slot) + 1);
           }
+    // A stack argument the forwarder reads lies behind every register where
+    // each argument has a position, so it takes them all.
+    if (PositionalSlots && Effect.ExactStackArgs > 0)
+      Arity = static_cast<int>(Slots);
     for (int Slot = 0; Slot < Arity; ++Slot)
       Widths[Order[Slot]] = std::max<uint8_t>(Widths[Order[Slot]], 8);
     Reads.emplace(Callee, Widths);

@@ -93,13 +93,20 @@ def install_once(temporary, published):
         pass
 
 
+def read_json_object(path):
+    value = json.loads(path.read_bytes())
+    if not isinstance(value, dict):
+        raise ValueError(f"{path.name}: expected a JSON object")
+    return value
+
+
 def reviewed_run(directory, review_name, run_name, conclusions):
     review_path = directory / review_name
     run_path = directory / run_name
     if not review_path.is_file() or not run_path.is_file():
         return False
-    review = json.loads(review_path.read_text())
-    run = json.loads(run_path.read_text())
+    review = read_json_object(review_path)
+    run = read_json_object(run_path)
     return (
         review.get("complete") is True
         and review.get("run") == run
@@ -118,7 +125,7 @@ def archive_reports(directory, category):
         finished = reviewed_run(directory, "profile-review.json", "profile-run.json", {"success"})
     else:
         has_decision = decision.is_file()
-        data = json.loads(decision.read_text()) if has_decision else {}
+        data = read_json_object(decision) if has_decision else {}
         finished = data.get("complete") is True
         if category == "native" and "complete" not in data:
             # Early rounds recorded native completion separately from publication.
@@ -165,7 +172,7 @@ def archive_reports(directory, category):
         temp_index = work / index.name
         temp_index.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         install_once(temp_index, index)
-        stored = json.loads(index.read_text())
+        stored = read_json_object(index)
         if any(stored.get(k) != receipt[k] for k in ("archive", "archive_sha256", "members")):
             raise ValueError(f"existing recovery index differs from {archive}")
     if source.is_dir():
@@ -184,7 +191,7 @@ def share_identical_reviews(directory):
     """Keep separate writable files but share storage for equal completed JSON reviews."""
     directory = directory.resolve()
     decision = directory / "decision.json"
-    if decision.is_symlink() or not decision.is_file() or json.loads(decision.read_bytes()).get("complete") is not True:
+    if decision.is_symlink() or not decision.is_file() or read_json_object(decision).get("complete") is not True:
         raise ValueError(f"missing completed review in {directory}")
     if sys.platform == "darwin":
         # clonefile fails on filesystems without clone support.
@@ -210,7 +217,7 @@ def share_identical_reviews(directory):
     if storage.is_symlink() or index.is_symlink():
         raise ValueError(f"unexpected symlink in the review index path {index}")
     identity = [sha, reference.st_dev, reference.st_ino, reference.st_size, reference.st_mtime_ns]
-    receipt = json.loads(index.read_bytes()) if index.is_file() else {}
+    receipt = read_json_object(index) if index.is_file() else {}
     shared = receipt.get("files", {}) if receipt.get("source") == identity else {}
     results = {}
     with tempfile.TemporaryDirectory(dir=directory) as work:

@@ -11,6 +11,7 @@
 #define NEVERD_IR_LOW_SEHFRAMEPROOF_H
 
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/X64ProbedAllocations.h"
 
 #include <map>
 #include <set>
@@ -31,10 +32,21 @@ enum class LowSEHFrameUse {
   /// requires the frame identity of the original invocation.
   AnalysisIdentity,
   /// C text requires that identity as well where it names the frame, and may
-  /// follow any dispatch: where the targets are not proved it traps.
+  /// follow any dispatch: where the targets are not proved it traps. A
+  /// handler that never reads the SP it resumes with names the frame through
+  /// the frame register alone (lowSEHFrameUseAdmitsUnreadEntrySP).
   SourceIdentity,
   SourceProjection
 };
+
+/// Whether \p Use may leave the SP a handler resumes with unnamed where the
+/// handler never reads it before the frame register restores it
+/// (LowSEHEstablisherFrame::HasVaryingEntrySP). Printed C addresses the frame
+/// through the frame register then, whichever of its two uses asks. Machine
+/// code needs that SP itself, and a catch continuation resumes on the frame
+/// of the invocation.
+bool lowSEHFrameUseAdmitsUnreadEntrySP(LowSEHFrameUse Use,
+                                       bool CxxContinuation);
 
 /// Fresh structural proof for one Windows handler/continuation and the exact
 /// LowFunc supplied to the query. Index vectors refer to that snapshot only.
@@ -46,7 +58,10 @@ struct LowSEHEstablisherFrame {
   bool HasIndependentEntries = false;
   bool HasRelevantLocalUnwind = false;
   /// Source-only frame: ordinary and protected entries can have different SPs,
-  /// but the handler never explicitly reads that SP before restoring it.
+  /// but the handler never explicitly reads that SP before restoring it. It
+  /// may step it by constants, as around a call, and allocate below it: what
+  /// it computes from it reaches no load, store, branch or callee, but for
+  /// the address of a block a probed allocation has just made.
   bool HasVaryingEntrySP = false;
   std::vector<bool> RelevantBlocks;
   /// The blocks that hold the prologue: the entry block and, where a
@@ -80,12 +95,16 @@ struct LowSEHLocalUnwindExitSource {
 /// seed. Invocation identity rejects independent entries. Source projection
 /// instead retains unknown entry values and requires its caller to prohibit
 /// native lowering. Missing provenance and exhausted work always refuse.
+/// \p ProbedAllocations names the function's stack allocations a page probe
+/// checked (x64_stack_probe::probedAllocationSites): only such a one is a new
+/// block on a path that does not know where SP stands.
 llvm::Expected<LowSEHEstablisherFrame> proveLowSEHEstablisherFrame(
     const LowFunc &Function, va_t Handler, const TargetRegInfo &TRI,
     bool OrdinaryEntry, size_t &WorkRemaining,
     llvm::StringRef LocalUnwindDigest = {}, bool CxxContinuation = false,
     LowSEHFrameUse Use = LowSEHFrameUse::InvocationIdentity,
-    llvm::ArrayRef<LowSEHLocalUnwindExitSource> Exits = {});
+    llvm::ArrayRef<LowSEHLocalUnwindExitSource> Exits = {},
+    const std::set<LowOpSite> *ProbedAllocations = nullptr);
 
 /// Windows x64 calls a termination handler (an out-of-line `__finally`
 /// callback) and a filter callback with its parent's EstablisherFrame as the

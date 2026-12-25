@@ -139,19 +139,21 @@ Open:
 - LLVM C leaves 14 functions without their `__try`, each with its note: 10
   clang-cl ARM64 `/O2` ones and 4 clang-cl x86 ones.
 - A user-mode function with `_alloca` and a scope table comes back in both
-  views where MSVC built it: four functions (a filter that reads a local, one
-  given an address, a `__finally` that reads and writes, an allocation between
-  two scopes) from MSVC 14.29 and 14.51 at every level print the original's
-  text when rebuilt at O0, O1 and O2. The page probe must be the one MSVC
-  links, the static `chkstk.obj`: a test bench that links `__chkstk` as an
-  import makes it a thunk no byte authentication reaches, and reports a
-  refusal ("observes a physical CALL return slot") that real programs do not
-  have. An imported probe is still not authenticated.
-- One built by clang is left out whole in both views. Clang steps RSP by the
-  home area around every call (`sub rsp, 0x20` ... `add rsp, 0x20`), inside
-  the `__try` and in the handler too, so a handler is entered with more than
-  one RSP and the frame proof refuses ("SP is not stable from prologue through
-  protected scope"). Three of the four functions fail so.
+  views, built by MSVC or by clang: four functions (a filter that reads a
+  local, one given an address, a `__finally` that reads and writes, an
+  allocation between two scopes) print the original's text when rebuilt at O0,
+  O1 and O2, from MSVC 14.29 and 14.51 and from clang at every level
+  (`SEHSourceRuns.AnAllocationOfAComputedSizeKeepsItsScopes` runs clang's).
+  Clang steps RSP by the home area around every call of such a function, in
+  the `__try` and in the handler too, so a handler resumes with more than one
+  RSP: both views address the frame through the frame register and never name
+  that RSP (`lowSEHFrameUseAdmitsUnreadEntrySP`).
+- The page probe must be code of the image, as the static `chkstk.obj` MSVC
+  links: a program that imports `__chkstk` calls a thunk no byte
+  authentication reaches, and a name alone bounds no allocation. Such a
+  function is refused ("observes a physical CALL return slot", or the frame
+  proof where the allocation follows a handler). A test bench that links the
+  probe as an import reports refusals real programs do not have.
 - 32-bit x86 programs do not come back as the original in either view. HighC names
   filters it does not print and loses an `__except` arm's assignments, both views
   shift the arguments of a cdecl `printf`, a frame with a constant filter is not
@@ -166,8 +168,48 @@ Open:
   save of any register but the frame pointer and the link register
   (`stripPrologueEpilogue`), so HighC prints no store there. Where the callee
   is unknown the two views still differ.
-- HighC prints an image-relative index (`[r14 + rsi*4 + RVA]`, r14 the image base)
-  with the original's RVA.
+- A table at its distance from the image base (`[r14 + rsi*4 + RVA]`, r14
+  the base) is that table's address in both views
+  (`LowToMedConverter::propagate`,
+  `SEHSourceRuns.TablesAtADistanceFromTheImageBaseMoveWithTheImage`). Before,
+  749 lines of the kernel's HighC kept the original's RVA, and a rebuilt
+  HighC program printed other numbers without a word while the LLVM C one
+  faulted. The base is found through copies and joins by the solver of
+  `propagateInvariantConstants`, asked as a query
+  (`forEachInvariantConstant`): that solver replaces nothing in a function
+  with exceptional edges, which is where most kernel functions kept the base
+  in a variable. A table in a section of code keeps its distance: HighC
+  prints a raw address for a place in such a section that no symbol names,
+  and LLVM C copies the whole section. So do the tables of the function's
+  own switch, which names its selector as an operand of the addition that
+  holds it (`JumpTableSelectorUseRef`): rewriting that addition loses the
+  switch ("indirect targets not proved"). Left: an RVA a function reads from
+  the image's data and adds to the base, and the reads that lead into code
+  sections. With the tables named, LLVM C refuses five kernel functions it
+  printed with the stale distance before: three call through a table entry
+  ("pointer-table load used as an indirect-call target ... has no complete
+  code-slot role") and two address a table of pointers it cannot tell apart
+  ("ambiguous pointer-table address"). HighC prints all five. Three others
+  LLVM C refused before now come out.
+- A thunk that only hands its arguments on to a routine one of them names
+  (`sub rsp,38h; mov rax,[rsp+60h]; call _guard_dispatch_icall; add rsp,38h;
+  ret`, the kernel's `Xdv*` verifier thunks) passes its registers through:
+  `forwardsIndirectly` and `forwarderEntryReads` take the call form, a stack
+  argument as the routine, and a dispatcher's call
+  (`Win64CallContract.AThunkHandsOnWhatItsCallersPass`). Before, both views
+  called the routine with no register argument, or with the copied stack
+  arguments in the registers' places. A stack argument stands behind all
+  four registers on Windows, so a thunk that reads one takes them all and a
+  caller that reads one of its own passes on the registers it leaves alone
+  (`LocalRegisterEffect::ExactStackArgs`; the kernel's
+  `IovBuildAsynchronousFsdRequest`). The
+  call-register solve alone says which functions forward
+  (`argumentForwarders`, `MedFunc::ForwardsArguments`); call recovery only
+  follows it. A function that calls its routine and then does more
+  (`return routine(a, b, c, d) + 1`) still passes what it sets itself.
+- LLVM C refuses a function that passes "the address of a read-only table's
+  element, or null" as an argument (`ambiguous reachable read-only table-base
+  address`); HighC prints it. Seen in a test program's `main`.
 - Where a handler's unwind resumes the parent, HighC reads the result register as
   the ordinary way left it, not as zero. Both views do the same to a callee-saved
   register with several definitions: the machine finds the value it had at the

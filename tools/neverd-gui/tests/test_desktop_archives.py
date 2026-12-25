@@ -143,7 +143,7 @@ include("@MODULE@")
         # Replace the development link, without modifying its target.
         (macos / "signature").symlink_to("../../../signature")
         subprocess.run(["cmake", f"-Dsignature_source={self.root / 'signatures'}",
-                        f"-Dsignature_bundle={app}", "-P",
+                        f"-Dsignature_bundle={app}", "-Dsignature_bundle_macos=ON", "-P",
                         MODULE.with_name("NeverDStageSignatures.cmake")],
                        check=True, stdout=subprocess.PIPE)
         folder = macos / "signature"
@@ -151,6 +151,21 @@ include("@MODULE@")
         self.assertEqual((folder / "linux-kernel/arm/64/rbtree.pat").read_text(),
                          "linux-kernel/arm/64/rbtree.pat")
         self.assertFalse((self.root / "signature").exists())
+        subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires codesign")
+    def test_macos_release_bundle_omits_signatures(self):
+        app = self.root / "NeverD.app"
+        macos = app / "Contents/MacOS"
+        macos.mkdir(parents=True)
+        shutil.copy("/usr/bin/true", macos / "NeverD")
+        subprocess.run(["cmake", f"-Dsignature_source={self.root / 'signatures'}",
+                        f"-Dsignature_bundle={app}", "-P",
+                        MODULE.with_name("NeverDStageSignatures.cmake")],
+                       check=True, stdout=subprocess.PIPE)
+        self.assertFalse((macos / "signature").exists())
+        self.assertFalse((app / "Contents/Resources/signature").exists())
         subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
 

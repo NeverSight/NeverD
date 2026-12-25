@@ -26,6 +26,7 @@
 #include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
+#include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -204,21 +205,26 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
   unsigned Vectors = 0;
   for (const SourceParameterTypeHint &Parameter : Signature.Parameters) {
     const SourceABIValueLocation &Location = Parameter.Location;
-    const bool Floating =
-        Location.Kind == SourceABICarrierKind::FloatingRegister;
-    // The amd64 kernel uses integer words only. Once the register bank
-    // fills, the same placement supplies the exact stack offsets. Other
-    // stack conventions still use the ordinary argument scan.
+    const bool Vector = Location.Kind == SourceABICarrierKind::FloatingRegister;
+    // Once a register bank of the amd64 convention fills, each further
+    // argument of its class is one stack word, a double too, and the same
+    // placement supplies the exact stack offsets. The kernel uses integer
+    // words only. Other stack conventions still use the ordinary argument
+    // scan.
     const bool Stack =
-        KernelLog && Location.Kind == SourceABICarrierKind::Stack;
-    if (!Stack && !Floating &&
+        Img.Arch == Arch::X64 && Location.Kind == SourceABICarrierKind::Stack;
+    if (!Stack && !Vector &&
         Location.Kind != SourceABICarrierKind::IntegerRegister)
+      return std::nullopt;
+    const bool Floating = Vector || (Stack && Parameter.Type &&
+                                     Parameter.Type->Kind == NdTypeKind::Float);
+    if (Stack && Location.EntryStackOffset <= 0)
       return std::nullopt;
     Result.Arguments.push_back(
         {Location.RegisterOffset, Location.ValueBytes, Floating,
          Parameter.Type && Parameter.Type->Kind == NdTypeKind::Ptr,
          Stack ? static_cast<uint32_t>(Location.EntryStackOffset) : 0u});
-    Vectors += Floating;
+    Vectors += Vector;
   }
   // The caller counts the vector arguments in AL; a format that disagrees
   // with it is not the one the call passes.
@@ -244,8 +250,21 @@ bool sameCarriers(const FormattedCall &A, const FormattedCall &B) {
 
 /// The constants each integer register family may hold: one where a block
 /// sets it, a few where paths that set it differently join.  A family it
-/// lacks may hold anything.
+/// lacks may hold anything.  Past kTranslationKeys, the key of a family
+/// that holds what a message catalog's lookup returned gives the messages
+/// the lookup was passed: the translation of a format has that format's
+/// conversions (libc::libintlFormatArguments), whatever its address is.
 using FamilyConstants = std::map<unsigned, std::set<uint64_t>>;
+constexpr unsigned kTranslationKeys = 64;
+// Every family is a bit of a family mask, or one of AArch64's X registers.
+static_assert(kTranslationKeys >= 8 * sizeof(GPRFamilyMask),
+              "a translation's key is no register family");
+constexpr unsigned translationKey(unsigned Family) {
+  return kTranslationKeys + Family;
+}
+constexpr unsigned familyOfKey(unsigned Key) {
+  return Key >= kTranslationKeys ? Key - kTranslationKeys : Key;
+}
 
 /// Whether a call preserves integer register family \p Family under the
 /// convention of \p Img: a format a loop keeps in a callee-saved register
@@ -256,6 +275,41 @@ bool familySurvivesCalls(const BinaryImage &Img, unsigned Family) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   return TRI.isCallPreserved(uint64_t(Family) * 8, TRI.PointerSize,
                              Img.abiFormat());
+}
+
+/// The messages the call to \p Target is passed, where it is a lookup in a
+/// message catalog (libc::libintlFormatArguments) and each of its message
+/// registers holds constants in \p Constants: its result is a translation
+/// of one of them.
+std::optional<std::set<uint64_t>>
+translatedMessages(const BinaryImage &Img, va_t Target,
+                   const FamilyConstants &Constants) {
+  const std::string Name = importCalleeName(Img, Target);
+  const uint8_t Messages =
+      Name.empty() ? 0
+                   : libc::libintlFormatArguments(
+                         cNameOfSymbol(Name, Img.Format, Img.Arch).str());
+  if (!Messages)
+    return std::nullopt;
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  std::set<uint64_t> Passed;
+  for (unsigned Parameter = 0; Parameter < 8; ++Parameter) {
+    if (!((Messages >> Parameter) & 1))
+      continue;
+    if (Parameter >= TRI.IntParamRegs.size())
+      return std::nullopt;
+    const std::optional<unsigned> Family =
+        formatRegister(Img.Arch, TRI.IntParamRegs[Parameter]);
+    const auto Held = Family ? Constants.find(*Family) : Constants.end();
+    if (Held == Constants.end() || Held->second.empty())
+      return std::nullopt;
+    Passed.insert(Held->second.begin(), Held->second.end());
+  }
+  if (Passed.empty() || Passed.size() >
+                            ::neverd::limits::pipeline::
+                                kPipelineFormattedCallsMaxJoinedFormatConstants)
+    return std::nullopt;
+  return Passed;
 }
 
 /// Gets each call to a printf-family routine: the call, the routine, the
@@ -308,11 +362,19 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
       if (OnCall && Op.NumInputs > 0 && Op.Inputs[0].isConst())
         if (const auto Callee = printfCallee(Img, Op.Inputs[0].Offset)) {
-          const auto Format = Constants.find(Callee->FormatFamily);
+          // The format itself, or the messages it is a translation of.
+          auto Format = Constants.find(Callee->FormatFamily);
+          if (Format == Constants.end() && !Callee->KernelLog)
+            Format = Constants.find(translationKey(Callee->FormatFamily));
           OnCall(Op, *Callee,
                  Format == Constants.end() ? nullptr : &Format->second,
                  VectorCount);
         }
+      // What a catalog's lookup of constant messages returns is a
+      // translation of one of them.
+      std::optional<std::set<uint64_t>> Translated;
+      if (Op.NumInputs > 0 && Op.Inputs[0].isConst())
+        Translated = translatedMessages(Img, Op.Inputs[0].Offset, Constants);
       // The call leaves only what its contract preserves, as MedIR's call
       // does: the convention's callee-saved registers where it is the
       // platform's (callRegisterContractOf), none of Go's.
@@ -325,8 +387,12 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
         Constants.clear();
       else
         std::erase_if(Constants, [&](const auto &Entry) {
-          return !familySurvivesCalls(Img, Entry.first);
+          return !familySurvivesCalls(Img, familyOfKey(Entry.first));
         });
+      if (Translated)
+        if (const auto Result = formatRegister(
+                Img.Arch, getTargetRegInfo(Img.Arch).IntReturnReg))
+          Constants[translationKey(*Result)] = std::move(*Translated);
       Temporaries.clear();
       VectorCount.reset();
       continue;
@@ -362,6 +428,23 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
     if (!Family)
       continue;
     const bool LowByte = Op.Output.Offset % 8 == 0;
+    {
+      // A whole copy of a register carries the translation it holds; any
+      // other write of the family ends the one it held.
+      std::optional<std::set<uint64_t>> Carried;
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && LowByte &&
+          Op.Output.Size == 8 && Op.Inputs[0].isReg() &&
+          Op.Inputs[0].Size == 8 && Op.Inputs[0].Offset % 8 == 0)
+        if (const auto Source = formatRegister(Img.Arch, Op.Inputs[0].Offset))
+          if (const auto It = Constants.find(translationKey(*Source));
+              It != Constants.end())
+            Carried = It->second;
+      if (Carried)
+        Constants.insert_or_assign(translationKey(*Family),
+                                   std::move(*Carried));
+      else
+        Constants.erase(translationKey(*Family));
+    }
     if (Family == VectorCountFamily)
       VectorCount = Value && LowByte ? std::optional<uint8_t>(*Value & 0xFF)
                                      : std::nullopt;
@@ -415,13 +498,20 @@ void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
     for (const va_t Root : *Each)
       if (Root != F.Entry)
         Roots.insert(Root);
-  const bool AtBlocks = llvm::all_of(Roots, [&](va_t Root) {
-    return llvm::any_of(F.Blocks, [&](const LowBlock &Block) {
-      return Block.StartAddr == Root;
+  // Every function of a run comes here: one without other roots, as most
+  // are, needs no index of where its blocks begin.
+  bool AtBlocks = true;
+  if (!Roots.empty()) {
+    std::vector<va_t> Starts;
+    Starts.reserve(F.Blocks.size());
+    for (const LowBlock &Block : F.Blocks)
+      Starts.push_back(Block.StartAddr);
+    llvm::sort(Starts);
+    AtBlocks = llvm::all_of(Roots, [&](va_t Root) {
+      return std::binary_search(Starts.begin(), Starts.end(), Root);
     });
-  });
-  collectFormattedCalls(Img, F.Blocks, Calls,
-                        CallRegisterBodyView(F).HasIndependentRoots,
+  }
+  collectFormattedCalls(Img, F.Blocks, Calls, !Roots.empty(),
                         AtBlocks ? &Roots : nullptr);
 }
 
@@ -534,7 +624,7 @@ void collectFormattedCalls(const BinaryImage &Img,
       return std::nullopt;
     if (Pad)
       std::erase_if(Joined, [&](const auto &Entry) {
-        return !familySurvivesCalls(Img, Entry.first);
+        return !familySurvivesCalls(Img, familyOfKey(Entry.first));
       });
     return Joined;
   };

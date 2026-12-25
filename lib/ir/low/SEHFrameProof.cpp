@@ -32,6 +32,13 @@
 #include <tuple>
 
 namespace neverd {
+
+bool lowSEHFrameUseAdmitsUnreadEntrySP(LowSEHFrameUse Use,
+                                       bool CxxContinuation) {
+  return Use == LowSEHFrameUse::SourceProjection ||
+         (Use == LowSEHFrameUse::SourceIdentity && !CxxContinuation);
+}
+
 namespace {
 
 using seh_frame::Key;

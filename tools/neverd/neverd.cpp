@@ -16,6 +16,7 @@
 #include "../../lib/sdk/capi/FastSessionLoad.h"
 #include "../../lib/sdk/capi/StaticLibraryChoice.h"
 #include "NeverDCLI.h"
+#include "NeverDSignatureFetch.h"
 #include "NeverDSymbolDownload.h"
 
 #include "neverd/Common.h"
@@ -139,6 +140,16 @@ static int realMain(int Argc, char *Argv[]) {
     return runCPUCapabilities();
   if (X87CapabilitiesCmd)
     return runX87Capabilities();
+  if (SigsCmd && SigFetch)
+    return runSigFetch();
+  if (SigsCmd) {
+    if (SigsInput.empty()) {
+      WithColor::error() << "sigs requires a binary, or --fetch to download "
+                            "the signature library\n";
+      return 1;
+    }
+    InputFile.setValue(SigsInput);
+  }
   if (IsaCmd)
     return runIsa();
   if (IrCmd)

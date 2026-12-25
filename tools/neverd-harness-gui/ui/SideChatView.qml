@@ -215,6 +215,7 @@ ColumnLayout {
                     placeholderTextColor: Theme.quiet; color: Theme.text
                     selectByMouse: true; wrapMode: TextEdit.Wrap; background: null
                     onTextChanged: {
+                        if (sending) return
                         if (view.chat) view.chat.setDraft(text)
                         if (activeFocus && text.endsWith("@") && !insertingPrompt && !editingCommandArgument()) { text = text.slice(0, -1); view.contextRequested() }
                     }
@@ -225,10 +226,7 @@ ColumnLayout {
                     onCompactionAction: (run, action) => view.backend.manageCompaction(true, run, action)
                     onBranchBeforeRequested: messageList.previewBranch("")
                     onCompactRequested: view.backend.compactSession(true)
-                    onSubmitRequested: {
-                        if (canSteer) view.backend.steerDraft("", contextUsage.run.id, true)
-                        else queueRequested()
-                    }
+                    onSubmitRequested: postInput()
                     onQueueRequested: view.backend.sendSideRequest()
                 }
             }

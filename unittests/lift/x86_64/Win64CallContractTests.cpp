@@ -1763,6 +1763,508 @@ TEST(Win64CallContract, OmittedWrapperTransfersSurviveSummaryReuse) {
   }
 }
 
+TEST(Win64CallContract, AThunkHandsOnWhatItsCallersPass) {
+  // The kernel's verifier thunks take a routine after its arguments and call
+  // it: `sub rsp,38h; mov rax,[rsp+60h]; call rax; add rsp,38h; ret`, the
+  // call through the Control Flow Guard dispatcher. The registers pass
+  // through untouched, so the call takes what the thunk's callers set.
+  // forward takes its routine as a fifth argument, guarded calls it through
+  // the dispatcher, and third takes it in R8 after two arguments. first
+  // takes it in RCX and reads no other register, so only its caller shows
+  // the two that follow, and guardedfirst does the same through the
+  // dispatcher. copies moves two stack arguments down for its routine before
+  // it calls. Others do more than hand on, and take and pass what they did
+  // before: changed and changedfirst add one to what the routine returns,
+  // sets writes RCX itself, local calls through a word of its own frame,
+  // overwrites stores RDX over the stack argument it then calls through,
+  // twice and twicefirst call a second time, and plain calls a function of
+  // the image, which reads four registers.
+  //
+  // A stack argument lies behind all four registers, so a thunk that takes
+  // one takes them, and a caller that reads one of its own holds them as
+  // parameters. passes hands quiet its fifth argument and leaves the
+  // registers as it was entered with them, as the kernel's verifier entries
+  // do; keeps does the same with a routine it names itself, reading
+  // nothing; hands loads the routine it gives solo from its fifth argument
+  // and leaves the three registers after it. leaves reads no argument of
+  // its own, so the registers it leaves for bare are not known to be its
+  // caller's, and ranged reads a word of its frame or its fifth argument's
+  // slot, which shows no fifth argument for certain: odd takes the routine
+  // and the register ranged tests. frames moves its fifth argument down
+  // through a copy of the stack pointer it was entered with, as the kernel's
+  // wider thunks do (`mov rax, rsp`); stores writes the routine's own word
+  // through that copy before it calls through it, loses writes through RAX
+  // after its second argument replaced the copy there, and narrow through
+  // the low half of the stack pointer, which is no copy of it.
+  constexpr va_t Forward = Text, Guarded = Text + 0x20, Third = Text + 0x40;
+  constexpr va_t Changed = Text + 0x60, Dispatch = Text + 0x80;
+  constexpr va_t Routine = Text + 0x90, First = Text + 0xA0;
+  constexpr va_t Sets = Text + 0xC0, Local = Text + 0xE0, Twice = Text + 0x100;
+  constexpr va_t GuardedFirst = Text + 0x120;
+  constexpr va_t ChangedFirst = Text + 0x160, TwiceFirst = Text + 0x180;
+  constexpr va_t Plain = Text + 0x1A0, Copies = Text + 0x1C0;
+  constexpr va_t Overwrites = Text + 0x1F0, Caller = Text + 0x220;
+  constexpr va_t Quiet = Text + 0x400, Passes = Text + 0x420;
+  constexpr va_t Lone = Text + 0x440, Keeps = Text + 0x460;
+  constexpr va_t Solo = Text + 0x480, Hands = Text + 0x4A0;
+  constexpr va_t Bare = Text + 0x4C0, Leaves = Text + 0x4E0;
+  constexpr va_t Odd = Text + 0x500, Ranged = Text + 0x520;
+  constexpr va_t Frames = Text + 0x560, Stores = Text + 0x580;
+  constexpr va_t Sends = Text + 0x5A0, Loses = Text + 0x5E0;
+  constexpr va_t Narrow = Text + 0x600;
+  std::vector<uint8_t> Code(0x620, 0xCC);
+  const std::vector<uint8_t> Enter = {0x48, 0x83, 0xEC, 0x38, // sub rsp, 38h
+                                      0x48, 0x8B, 0x44, 0x24,
+                                      0x60}; // mov rax, [rsp+60h]
+  const std::vector<uint8_t> Leave = {0x48, 0x83, 0xC4, 0x38, // add rsp, 38h
+                                      0xC3};                  // ret
+  const auto Join = [](std::vector<std::vector<uint8_t>> Parts) {
+    std::vector<uint8_t> Bytes;
+    for (const auto &Part : Parts)
+      Bytes.insert(Bytes.end(), Part.begin(), Part.end());
+    return Bytes;
+  };
+  put(Code, Forward, Join({Enter, {0xFF, 0xD0}, Leave})); // call rax
+  put(Code, Quiet, Join({Enter, {0xFF, 0xD0}, Leave}));
+  put(Code, Lone, Join({Enter, {0xFF, 0xD0}, Leave}));
+  put(Code, Passes,
+      Join({Enter,
+            {0x48, 0x89, 0x44, 0x24, 0x20, 0xE8}, // mov [rsp+20h], rax; call
+            rel32(Passes + 19, Quiet),
+            Leave}));
+  put(Code, Keeps,
+      Join({{0x48, 0x83, 0xEC, 0x38, // sub rsp, 38h
+             0x48, 0x8D, 0x05},      // lea rax, [rip+routine]
+            rel32(Keeps + 11, Routine),
+            {0x48, 0x89, 0x44, 0x24, 0x20, 0xE8}, // mov [rsp+20h], rax; call
+            rel32(Keeps + 21, Lone),
+            Leave}));
+  put(Code, Guarded,
+      Join({Enter, {0xE8}, rel32(Guarded + 14, Dispatch), Leave}));
+  put(Code, Third,
+      {0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+       0x4C, 0x89, 0xC0,       // mov rax, r8
+       0xFF, 0xD0,             // call rax
+       0x48, 0x83, 0xC4, 0x28, // add rsp, 28h
+       0xC3});                 // ret
+  put(Code, Changed,
+      Join({Enter,
+            {0xFF, 0xD0,              // call rax
+             0x48, 0x83, 0xC0, 0x01}, // add rax, 1
+            Leave}));
+  put(Code, First,
+      {0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+       0x48, 0x89, 0xC8,       // mov rax, rcx
+       0xFF, 0xD0,             // call rax
+       0x48, 0x83, 0xC4, 0x28, // add rsp, 28h
+       0xC3});                 // ret
+  put(Code, Sets,
+      Join({Enter,
+            {0xB9, 5, 0, 0, 0, // mov ecx, 5
+             0xFF, 0xD0},      // call rax
+            Leave}));
+  put(Code, Local,
+      {0x48, 0x83, 0xEC, 0x58,       // sub rsp, 58h
+       0x48, 0x8B, 0x44, 0x24, 0x30, // mov rax, [rsp+30h]
+       0xFF, 0xD0,                   // call rax
+       0x48, 0x83, 0xC4, 0x58,       // add rsp, 58h
+       0xC3});                       // ret
+  put(Code, Copies,
+      {0x48, 0x83, 0xEC, 0x48,                         // sub rsp, 48h
+       0x4C, 0x8B, 0x54, 0x24, 0x78,                   // mov r10, [rsp+78h]
+       0x48, 0x8B, 0x84, 0x24, 0x80, 0x00, 0x00, 0x00, // mov rax, [rsp+80h]
+       0x4C, 0x89, 0x54, 0x24, 0x28,                   // mov [rsp+28h], r10
+       0x4C, 0x8B, 0x54, 0x24, 0x70,                   // mov r10, [rsp+70h]
+       0x4C, 0x89, 0x54, 0x24, 0x20,                   // mov [rsp+20h], r10
+       0xFF, 0xD0,                                     // call rax
+       0x48, 0x83, 0xC4, 0x48,                         // add rsp, 48h
+       0xC3});                                         // ret
+  put(Code, Overwrites,
+      Join({{0x48, 0x83, 0xEC, 0x38,        // sub rsp, 38h
+             0x48, 0x89, 0x54, 0x24, 0x60}, // mov [rsp+60h], rdx
+            {0x48, 0x8B, 0x44, 0x24, 0x60,  // mov rax, [rsp+60h]
+             0xFF, 0xD0},                   // call rax
+            Leave}));
+  put(Code, Twice,
+      Join({Enter,
+            {0xFF, 0xD0,                   // call rax
+             0x48, 0x8B, 0x44, 0x24, 0x60, // mov rax, [rsp+60h]
+             0xFF, 0xD0},                  // call rax
+            Leave}));
+  const std::vector<uint8_t> EnterFirst = {0x48, 0x83, 0xEC,
+                                           0x28,              // sub rsp, 28h
+                                           0x48, 0x89, 0xC8}; // mov rax, rcx
+  const std::vector<uint8_t> LeaveFirst = {0x48, 0x83, 0xC4,
+                                           0x28,  // add rsp, 28h
+                                           0xC3}; // ret
+  for (const va_t Thunk : {Solo, Bare, Odd})
+    put(Code, Thunk, Join({EnterFirst, {0xFF, 0xD0}, LeaveFirst})); // call rax
+  put(Code, Hands,
+      Join({{0x48, 0x83, 0xEC, 0x28,              // sub rsp, 28h
+             0x48, 0x8B, 0x4C, 0x24, 0x50, 0xE8}, // mov rcx, [rsp+50h]; call
+            rel32(Hands + 14, Solo),
+            LeaveFirst}));
+  put(Code, Leaves,
+      Join({{0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+             0x48, 0x8D, 0x0D},      // lea rcx, [rip+routine]
+            rel32(Leaves + 11, Routine),
+            {0xE8},
+            rel32(Leaves + 16, Bare),
+            LeaveFirst}));
+  put(Code, Ranged,
+      Join({{0x48, 0x83, 0xEC, 0x28,       // sub rsp, 28h
+             0x48, 0x8D, 0x44, 0x24, 0x10, // lea rax, [rsp+10h]
+             0x4C, 0x8D, 0x54, 0x24, 0x50, // lea r10, [rsp+50h]
+             0x85, 0xD2,                   // test edx, edx
+             0x49, 0x0F, 0x45, 0xC2,       // cmovne rax, r10
+             0x48, 0x8B, 0x00,             // mov rax, [rax]
+             0x48, 0x8D, 0x0D},            // lea rcx, [rip+routine]
+            rel32(Ranged + 30, Routine),
+            {0xE8},
+            rel32(Ranged + 35, Odd),
+            LeaveFirst}));
+  // The fifth argument's word, or the routine's, written through RAX.
+  const auto Through = [&](uint8_t Displacement, bool Replaced,
+                           bool Whole = true) {
+    std::vector<uint8_t> Bytes;
+    if (Whole)
+      Bytes = {0x48, 0x8B, 0xC4}; // mov rax, rsp
+    else
+      Bytes = {0x8B, 0xC4}; // mov eax, esp
+    Bytes.insert(Bytes.end(),
+                 {0x48, 0x83, 0xEC, 0x48,         // sub rsp, 48h
+                  0x4C, 0x8B, 0x54, 0x24, 0x70}); // mov r10, [rsp+70h]
+    if (Replaced)
+      Bytes.insert(Bytes.end(), {0x48, 0x8B, 0xC2}); // mov rax, rdx
+    Bytes.insert(Bytes.end(),
+                 {0x4C, 0x89, 0x50, Displacement, // mov [rax+disp], r10
+                  0x48, 0x8B, 0x44, 0x24, 0x78,   // mov rax, [rsp+78h]
+                  0xFF, 0xD0,                     // call rax
+                  0x48, 0x83, 0xC4, 0x48,         // add rsp, 48h
+                  0xC3});                         // ret
+    return Bytes;
+  };
+  put(Code, Frames, Through(0xD8, false)); // [rax-28h]
+  put(Code, Stores, Through(0x30, false)); // [rax+30h]
+  put(Code, Loses, Through(0xD8, true));
+  put(Code, Narrow, Through(0xD8, false, /*Whole=*/false));
+  put(Code, Sends,
+      Join({{0x48, 0x83, 0xEC, 0x38, // sub rsp, 38h
+             0x48, 0x8D, 0x05},      // lea rax, [rip+routine]
+            rel32(Sends + 11, Routine),
+            {0x48, 0x89, 0x44, 0x24, 0x28,             // mov [rsp+28h], rax
+             0x48, 0xC7, 0x44, 0x24, 0x20, 5, 0, 0, 0, // mov qword [rsp+20h], 5
+             0x41, 0xB9, 4,    0,    0,    0,          // mov r9d, 4
+             0x41, 0xB8, 3,    0,    0,    0,          // mov r8d, 3
+             0xBA, 2,    0,    0,    0,                // mov edx, 2
+             0xB9, 1,    0,    0,    0,                // mov ecx, 1
+             0xE8},
+            rel32(Sends + 52, Frames),
+            Leave}));
+  put(Code, GuardedFirst,
+      Join({EnterFirst,
+            {0xE8},
+            rel32(GuardedFirst + 12, Dispatch),
+            LeaveFirst}));
+  put(Code, ChangedFirst,
+      Join({EnterFirst,
+            {0xFF, 0xD0,              // call rax
+             0x48, 0x83, 0xC0, 0x01}, // add rax, 1
+            LeaveFirst}));
+  put(Code, TwiceFirst,
+      Join({EnterFirst,
+            {0xFF, 0xD0,       // call rax
+             0x4C, 0x89, 0xC0, // mov rax, r8
+             0xFF, 0xD0},      // call rax
+            LeaveFirst}));
+  put(Code, Plain,
+      Join({EnterFirst, {0xE8}, rel32(Plain + 12, Routine), LeaveFirst}));
+  put(Code, Dispatch, {0x48, 0xFF, 0xE0}); // jmp rax
+  put(Code, Routine,
+      {0x48, 0x8D, 0x04, 0x11, // lea rax, [rcx+rdx]
+       0x4C, 0x01, 0xC0,       // add rax, r8
+       0x4C, 0x01, 0xC8,       // add rax, r9
+       0xC3});                 // ret
+  // Each thunk in turn, with four arguments and the routine, or two and it.
+  std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x38}; // sub rsp, 38h
+  const auto Call = [&](va_t Thunk, bool Fifth) {
+    const va_t At = Caller + Body.size();
+    if (Fifth) {
+      Body.insert(Body.end(), {0x48, 0x8D, 0x05}); // lea rax, [rip+routine]
+      for (uint8_t B : rel32(At + 7, Routine))
+        Body.push_back(B);
+      Body.insert(Body.end(),
+                  {0x48, 0x89, 0x44, 0x24, 0x20,         // mov [rsp+20h], rax
+                   0x41, 0xB9, 4, 0, 0, 0});             // mov r9d, 4
+      Body.insert(Body.end(), {0x41, 0xB8, 3, 0, 0, 0}); // mov r8d, 3
+    } else {
+      Body.insert(Body.end(), {0x4C, 0x8D, 0x05}); // lea r8, [rip+routine]
+      for (uint8_t B : rel32(At + 7, Routine))
+        Body.push_back(B);
+    }
+    Body.insert(Body.end(), {0xBA, 2, 0, 0, 0,   // mov edx, 2
+                             0xB9, 1, 0, 0, 0}); // mov ecx, 1
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(Caller + Body.size() + 4, Thunk))
+      Body.push_back(B);
+  };
+  Call(Forward, true);
+  Call(Guarded, true);
+  Call(Third, false);
+  Call(Changed, true);
+  Call(Sets, true);
+  Call(Local, true);
+  Call(Twice, true);
+  Call(Overwrites, true);
+  {
+    // Four registers, two stack arguments and the routine after them.
+    const va_t At = Caller + Body.size();
+    Body.insert(Body.end(), {0x48, 0x8D, 0x05}); // lea rax, [rip+routine]
+    for (uint8_t B : rel32(At + 7, Routine))
+      Body.push_back(B);
+    Body.insert(Body.end(), {0x48, 0x89, 0x44, 0x24, 0x30, // mov [rsp+30h], rax
+                             0x48, 0xC7, 0x44, 0x24, 0x28, 6,
+                             0,    0,    0, // mov qword [rsp+28h], 6
+                             0x48, 0xC7, 0x44, 0x24, 0x20, 5,
+                             0,    0,    0, // mov qword [rsp+20h], 5
+                             0x41, 0xB9, 4,    0,    0,    0, // mov r9d, 4
+                             0x41, 0xB8, 3,    0,    0,    0, // mov r8d, 3
+                             0xBA, 2,    0,    0,    0,       // mov edx, 2
+                             0xB9, 1,    0,    0,    0});     // mov ecx, 1
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(Caller + Body.size() + 4, Copies))
+      Body.push_back(B);
+  }
+  // The routine first, then two or three registers.
+  const auto CallFirst = [&](va_t Thunk, bool Fourth) {
+    const va_t At = Caller + Body.size();
+    Body.insert(Body.end(), {0x48, 0x8D, 0x0D}); // lea rcx, [rip+routine]
+    for (uint8_t B : rel32(At + 7, Routine))
+      Body.push_back(B);
+    Body.insert(Body.end(), {0xBA, 2, 0, 0, 0,         // mov edx, 2
+                             0x41, 0xB8, 3, 0, 0, 0}); // mov r8d, 3
+    if (Fourth)
+      Body.insert(Body.end(), {0x41, 0xB9, 4, 0, 0, 0}); // mov r9d, 4
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(Caller + Body.size() + 4, Thunk))
+      Body.push_back(B);
+  };
+  CallFirst(GuardedFirst, false);
+  CallFirst(ChangedFirst, false);
+  CallFirst(TwiceFirst, true);
+  {
+    // Two registers alone.
+    Body.insert(Body.end(), {0xBA, 2, 0, 0, 0,   // mov edx, 2
+                             0xB9, 1, 0, 0, 0}); // mov ecx, 1
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(Caller + Body.size() + 4, Plain))
+      Body.push_back(B);
+  }
+  {
+    const va_t At = Caller + Body.size();
+    Body.insert(Body.end(), {0x48, 0x8D, 0x0D}); // lea rcx, [rip+routine]
+    for (uint8_t B : rel32(At + 7, Routine))
+      Body.push_back(B);
+    Body.insert(Body.end(), {0xBA, 2, 0, 0, 0,         // mov edx, 2
+                             0x41, 0xB8, 3, 0, 0, 0}); // mov r8d, 3
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(Caller + Body.size() + 4, First))
+      Body.push_back(B);
+  }
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x38, 0xC3});
+  ASSERT_LE(Caller + Body.size(), Quiet);
+  put(Code, Caller, Body);
+  const auto Img = makeImage(Code,
+                             {{Forward, "forward"},
+                              {Guarded, "guarded"},
+                              {Third, "third"},
+                              {Changed, "changed"},
+                              {First, "first"},
+                              {Sets, "sets"},
+                              {Local, "local"},
+                              {Twice, "twice"},
+                              {GuardedFirst, "guardedfirst"},
+                              {ChangedFirst, "changedfirst"},
+                              {TwiceFirst, "twicefirst"},
+                              {Plain, "plain"},
+                              {Copies, "copies"},
+                              {Overwrites, "overwrites"},
+                              {Quiet, "quiet"},
+                              {Passes, "passes"},
+                              {Lone, "lone"},
+                              {Keeps, "keeps"},
+                              {Solo, "solo"},
+                              {Hands, "hands"},
+                              {Bare, "bare"},
+                              {Leaves, "leaves"},
+                              {Odd, "odd"},
+                              {Ranged, "ranged"},
+                              {Frames, "frames"},
+                              {Stores, "stores"},
+                              {Loses, "loses"},
+                              {Narrow, "narrow"},
+                              {Sends, "sends"},
+                              {Dispatch, "_guard_dispatch_icall"},
+                              {Routine, "routine"},
+                              {Caller, "caller"}},
+                             {});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.SourceProjection = true;
+    Opts.LiftMode = LLVM;
+    auto Result = Pipeline().run(Img, Context, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions C;
+    C.TheArch = Img.Arch;
+    C.Format = Img.Format;
+    C.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (LLVM) {
+      ASSERT_NE(Result.LlvmModule, nullptr);
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(*Result.LlvmModule, Out, C, nullptr, &Img));
+    } else {
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+    }
+    // The body of a definition.
+    const auto Body = [&](llvm::StringRef Name) -> std::string {
+      const std::string Key = " " + Name.str() + "(";
+      for (size_t At = Source.find(Key); At != std::string::npos;
+           At = Source.find(Key, At + 1)) {
+        const size_t Open = Source.find('\n', At);
+        if (Open == std::string::npos || Source[Open - 1] != '{')
+          continue;
+        return Source.substr(Open, Source.find("\n}", Open) - Open);
+      }
+      return {};
+    };
+    for (const char *Thunk : {"forward", "guarded"}) {
+      SCOPED_TRACE(Thunk);
+      const std::string Text = Body(Thunk);
+      ASSERT_FALSE(Text.empty()) << Source;
+      EXPECT_NE(Text.find("(arg0, arg1, arg2, arg3)"), std::string::npos)
+          << Source;
+    }
+    const std::string ThirdText = Body("third");
+    ASSERT_FALSE(ThirdText.empty()) << Source;
+    EXPECT_NE(ThirdText.find("(arg0, arg1"), std::string::npos) << Source;
+    // The routine itself, as the register still holds it, then the two.
+    const std::string FirstText = Body("first");
+    ASSERT_FALSE(FirstText.empty()) << Source;
+    EXPECT_NE(FirstText.find("arg0, arg1, arg2)"), std::string::npos) << Source;
+    const std::string GuardedFirstText = Body("guardedfirst");
+    ASSERT_FALSE(GuardedFirstText.empty()) << Source;
+    EXPECT_NE(GuardedFirstText.find("arg0, arg1, arg2)"), std::string::npos)
+        << Source;
+    // The line that opens a definition.
+    const auto Signature = [&](llvm::StringRef Name) -> std::string {
+      const std::string Key = " " + Name.str() + "(";
+      for (size_t At = Source.find(Key); At != std::string::npos;
+           At = Source.find(Key, At + 1)) {
+        const size_t Begin = Source.rfind('\n', At) + 1;
+        const std::string Line =
+            Source.substr(Begin, Source.find('\n', At) - Begin);
+        if (llvm::StringRef(Line).ends_with("{"))
+          return Line;
+      }
+      return {};
+    };
+    // The callers pass a thunk what they set for its routine.
+    const std::string CallerText = Body("caller");
+    ASSERT_FALSE(CallerText.empty()) << Source;
+    for (const char *Thunk : {"forward(1, 2, 3, 4,", "guarded(1, 2, 3, 4,",
+                              "copies(1, 2, 3, 4, 5, 6,"})
+      EXPECT_NE(CallerText.find(Thunk), std::string::npos) << Thunk << Source;
+    // The stack argument overwrites calls through is no longer its caller's.
+    EXPECT_EQ(CallerText.find("overwrites(1, 2, 3, 4,"), std::string::npos)
+        << Source;
+    const std::string CopiesText = Body("copies");
+    ASSERT_FALSE(CopiesText.empty()) << Source;
+    EXPECT_NE(CopiesText.find("(arg0, arg1, arg2, arg3, arg4, arg5)"),
+              std::string::npos)
+        << Source;
+    // A stack argument stands behind four registers.
+    for (const char *Thunk : {"quiet", "lone", "solo"}) {
+      SCOPED_TRACE(Thunk);
+      const std::string Text = Body(Thunk);
+      ASSERT_FALSE(Text.empty()) << Source;
+      EXPECT_NE(Text.find("arg1, arg2, arg3)"), std::string::npos) << Source;
+    }
+    for (const char *Call :
+         {"quiet(arg0, arg1, arg2, arg3,", "lone(arg0, arg1, arg2, arg3,"})
+      EXPECT_NE(Source.find(Call), std::string::npos) << Call << Source;
+    const std::string HandsText = Body("hands");
+    ASSERT_FALSE(HandsText.empty()) << Source;
+    EXPECT_NE(HandsText.find("solo("), std::string::npos) << Source;
+    EXPECT_NE(HandsText.find(", arg1, arg2, arg3)"), std::string::npos)
+        << Source;
+    EXPECT_NE(Signature("keeps").find("arg3"), std::string::npos) << Source;
+    // Without one for certain, only what a caller sets or reads itself.
+    EXPECT_EQ(Signature("leaves").find("arg0"), std::string::npos) << Source;
+    EXPECT_EQ(Signature("bare").find("arg1"), std::string::npos) << Source;
+    EXPECT_NE(Signature("odd").find("arg1"), std::string::npos) << Source;
+    EXPECT_EQ(Signature("odd").find("arg2"), std::string::npos) << Source;
+    // No caller's registers make parameters of these.
+    EXPECT_EQ(Signature("local").find("arg0"), std::string::npos) << Source;
+    EXPECT_EQ(Signature("changedfirst").find("arg1"), std::string::npos)
+        << Source;
+    EXPECT_EQ(Signature("twicefirst").find("arg3"), std::string::npos)
+        << Source;
+    // plain takes the four its callee reads, though its caller set two.
+    EXPECT_NE(Signature("plain").find("arg3"), std::string::npos) << Source;
+    for (const char *Other : {"changed", "sets", "local", "twice"}) {
+      SCOPED_TRACE(Other);
+      const std::string Text = Body(Other);
+      ASSERT_FALSE(Text.empty()) << Source;
+      // sets still passes the register after the one it writes.
+      EXPECT_EQ(Text.find("arg2"), std::string::npos) << Source;
+    }
+    // A copy of the entry's stack pointer says where its stores go.
+    const std::string FramesText = Body("frames");
+    ASSERT_FALSE(FramesText.empty()) << Source;
+    EXPECT_NE(FramesText.find("(arg0, arg1, arg2, arg3, arg4)"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find("frames(1, 2, 3, 4, 5,"), std::string::npos)
+        << Source;
+    // loses stores through its second argument, which may reach the
+    // routine's word: its call passes what it reads itself and no more.
+    const std::string LosesText = Body("loses");
+    ASSERT_FALSE(LosesText.empty()) << Source;
+    EXPECT_EQ(LosesText.find("arg2"), std::string::npos) << Source;
+    // The solve names the functions that hand on, and no other does.
+    for (const va_t Thunk : {Forward, Guarded, Third, First, GuardedFirst,
+                             Copies, Quiet, Lone, Solo, Bare, Odd, Frames})
+      EXPECT_TRUE(Result.CallArgumentForwarders.count(Thunk)) << Thunk;
+    EXPECT_EQ(Result.CallArgumentForwarders.size(), 12u);
+  }
+  // A run of forward alone takes the decision with the image's summaries.
+  llvm::LLVMContext Context;
+  PipelineAnalysisCache Cache;
+  PipelineOptions One;
+  One.EmitDumpOutput = false;
+  One.SourceProjection = true;
+  One.OnlyFunctionEntries = {Forward};
+  One.AnalysisCache = &Cache;
+  ASSERT_TRUE(Pipeline().prepareCallSummaries(Img, One, nullptr));
+  auto Prepared = Pipeline().run(Img, Context, One);
+  ASSERT_TRUE(Prepared.Success) << Prepared.Error;
+  EXPECT_TRUE(Prepared.CallArgumentForwarders.count(Forward));
+  CEmitterOptions C;
+  C.TheArch = Img.Arch;
+  C.Format = Img.Format;
+  C.Image = &Img;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(HighCEmitter().emit(Prepared.HighFuncs, Out, C));
+  EXPECT_NE(Source.find("(arg0, arg1, arg2, arg3)"), std::string::npos)
+      << Source;
+}
+
 TEST(Win64CallContract, SelectedWordCalleesKeepTheirPointerDeclarations) {
   constexpr va_t Target = Text + 0x80;
   for (Arch Architecture : {Arch::X64, Arch::AArch64})

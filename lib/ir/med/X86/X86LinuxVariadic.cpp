@@ -616,7 +616,8 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
       continue;
     const auto Name = Image.statedFunctionNameAt(C.TargetAddr);
     if (Name != "seq_buf_vprintf" && Name != "seq_vprintf" &&
-        Name != "trace_seq_vprintf" && Name != "trace_check_vprintf")
+        Name != "trace_seq_vprintf" && Name != "trace_check_vprintf" &&
+        Name != "bpf_verifier_vlog")
       continue;
     if (C.Args[1] != Format) {
       // trace_event_format(iter, fmt) can replace the format string.
@@ -694,6 +695,75 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
   return true;
 }
 
+// A va_format can be built before va_start and then shared by several
+// logging paths. Prove both fields and the actual list home, not just a
+// pointer into the incoming frame. Keep the pair in memory for %pV.
+static bool recoverMessageList(MedFunc &F, const BinaryImage &Image,
+                               EntryStackOffsetProof &Offsets, int64_t First,
+                               const MedVar &Format) {
+  MedDefSiteIndex Defs(F);
+  std::optional<int64_t> Pair, Home;
+  for (auto &Op : F.Blocks.front().Ops) {
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode != NdOp::STORE) {
+      if (Pair && (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+                   Op.Opcode == NdOp::INTRINSIC))
+        return false;
+      continue;
+    }
+    if (Op.NumInputs != 2)
+      return false;
+    const auto &Value = Op.Inputs[1];
+    if (!Pair && Value != Format)
+      continue;
+    auto Dest = Op.Inputs[0];
+    if (Dest.Size == 8) {
+      const auto D = Defs.find(Dest);
+      if (D.Ambiguous || !D.Op || D.Op->Opcode != NdOp::INT_ZEXT ||
+          D.Op->NumInputs != 1)
+        return false;
+      Dest = D.Op->Inputs[0];
+    }
+    const auto At = Offsets.offset(Dest);
+    if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Dest.Size != 4 || Value.Size != 4 || !At || *At > -4 || *At % 4)
+      return false;
+    if (!Pair) {
+      if (*At > -8)
+        return false;
+      Pair = At;
+      continue;
+    }
+    if (!Home) {
+      Home = Offsets.offset(Value);
+      if (*At != *Pair + 4 || !Home || *Home > -4 || *Home % 4 ||
+          *Home == *Pair || *Home == *At)
+        return false;
+      continue;
+    }
+    if (*At != *Home || Offsets.offset(Value) != First)
+      return false;
+    // The pair, not the cursor, must escape to a known variadic sink.
+    if (!llvm::any_of(F.CallInfos, [&](const MedCallInfo &C) {
+          if (C.IsIndirect || C.SourceCallHint || C.Args.empty())
+            return false;
+          const auto *Sink = x86LinuxLogger(&Image, C.TargetAddr);
+          return Sink && !Sink->Scan && C.Args.size() > Sink->FixedCount &&
+                 Offsets.offset(C.Args.back()) == Pair;
+        }))
+      return false;
+    Op = linuxVaLifetime(Intrinsic::X86LinuxVaStart, Op, Dest);
+    for (auto &B : F.Blocks)
+      if (!B.Ops.empty() && B.Ops.back().Opcode == NdOp::RETURN)
+        B.Ops.insert(B.Ops.end() - 1, linuxVaLifetime(Intrinsic::X86LinuxVaEnd,
+                                                      B.Ops.back(), Dest));
+    return true;
+  }
+  return false;
+}
+
 // i386 passes every variadic argument on the stack, including in a regparm
 // kernel. The address just past the named words is the *value* of a
 // va_list. In a recompiled frame the corresponding local address is not a
@@ -718,6 +788,8 @@ void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       recoverPushedList(F, Image, Offsets, First, Format))
     return;
   if ((!Log->Scan && recoverRegisterList(F, Image, Offsets, First, Format)) ||
+      (Log->Form == X86LinuxPatchSites::Logger::Prefix::LogLevel &&
+       recoverMessageList(F, Image, Offsets, First, Format)) ||
       recoverStoredList(F, F.Blocks.front(), Image, Offsets, First, Format)) {
     F.IsVariadic = true;
     F.NativeIntegerVaList = true;

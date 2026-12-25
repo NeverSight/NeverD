@@ -45398,19 +45398,19 @@ struct CapturedImageStore {
   std::string Value;
 };
 
-// Image scalars share byte-array storage with overlapping accesses. Follow the
-// captured value through all four volatile bytes instead of expecting a second
-// scalar global at the sink address. Backreferences keep the capture and byte
-// index tied to the actual store without depending on their generated names.
+// Image scalars share byte-array storage with overlapping accesses, so a store
+// goes through the bytes at its offset, not to a second scalar global at that
+// address. A volatile word is one store of its whole width: a store per byte
+// would be four accesses. The backreference ties the stored value to the
+// capture without depending on its generated name.
 std::optional<CapturedImageStore>
 capturedVolatileImageStore(const std::string &Source, const std::string &Base,
                            unsigned Offset) {
   const std::regex Store(
       R"(\{ uint32_t (\w+) = ([\w.]+);\s*)"
-      R"(for \(unsigned (\w+) = 0; \3 < 4; \+\+\3\)\s*)"
-      R"(\(\(volatile uint8_t\*\)\()" +
-      Base + " \\+ " + std::to_string(Offset) +
-      R"(\)\)\[\3\] = \(\(const uint8_t\*\)&\1\)\[\3\];\s*\})");
+      R"(\(\(volatile struct __attribute__\(\(packed, may_alias\)\) )"
+      R"(\{ uint32_t value; \} \*\)\()" +
+      Base + " \\+ " + std::to_string(Offset) + R"(\)\)->value = \1;\s*\})");
   std::smatch Match;
   if (!std::regex_search(Source, Match, Store))
     return std::nullopt;

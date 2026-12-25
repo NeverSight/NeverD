@@ -371,6 +371,8 @@ def main() -> None:
     parser.add_argument("--kddw-source", type=Path)
     parser.add_argument("--json-license", type=Path)
     parser.add_argument("--release-id", default=os.environ.get("NEVERD_RELEASE_ID", ""))
+    parser.add_argument("--bundle-signatures", action="store_true",
+                        help="Copy the signature tree into the signed bundle")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("This packaging script requires macOS")
@@ -473,8 +475,9 @@ def main() -> None:
     copy_notices(bundle, source, origins, version, args.qt_licenses or source / "licenses" / ("Qt-" + version),
                  kddw_source, json_license, args.engine.parent / "licenses")
     (resources / "dependency-audit.json").write_text(json.dumps(report, indent=2) + "\n")
-    run("cmake", f"-Dsignature_bundle={bundle}", "-P",
-        source.parents[1] / "cmake/NeverDStageSignatures.cmake")
+    if args.bundle_signatures:
+        run("cmake", f"-Dsignature_bundle={bundle}", "-Dsignature_bundle_macos=ON", "-P",
+            source.parents[1] / "cmake/NeverDStageSignatures.cmake")
     # Dependency repair invalidates Mach-O signatures. Preserve entitlements
     # when the final recursive bundle signing revisits the engine hosts.
     sign_bundle(bundle, source.parents[1] / "resources/macos/neverd-hypervisor.entitlements")

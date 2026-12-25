@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 696aecb06d5be98b8dcd2d4226655fe9e7f3009f150e8c40a5d4d96f73f4cb5f -->
+<!-- i18n-source: da759a237e4aa0cec0349cb982dc19da358d0df4d7f59a3ffadfb9ae2f17739b -->
 
 <div align="center">
 
@@ -274,7 +274,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 导出结果 |
 | `plugins` | 列出或运行插件 |
 
-大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择](signature-selection.md)）。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
+大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择](signature-selection.md)）。`sigs --fetch` 在 macOS 软件包未附带该库时，将其下载到用户数据目录。`sigs --fetch` 在 macOS 软件包未附带该库时，将其下载到用户数据目录。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
 
 <!-- i18n-section: sdk-and-plugins -->
 

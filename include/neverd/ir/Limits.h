@@ -1036,6 +1036,11 @@ inline constexpr int
 // lib/ir/med/pass/MedPropagation.cpp
 inline constexpr int kMaxMedCopyPropagationRounds = 10;
 inline constexpr int kMaxMedFoldPropagationRounds = 5;
+// The fold that forms a table at its distance from the image's base: the
+// definitions it reads to bound an index, and the copies and width views it
+// follows to the product that scales one.
+inline constexpr unsigned kMaxMedTableIndexBoundWork = 64;
+inline constexpr unsigned kMaxMedTableIndexScaleDepth = 8;
 
 // lib/ir/med/pass/MedCarryChains.cpp: the copies followed back to a value's
 // source, and how deep two values' operations are compared as one value.

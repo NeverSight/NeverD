@@ -2576,6 +2576,9 @@ private slots:
     QTRY_VERIFY(floating->isVisible());
     QVERIFY(floating->width() <= screen.width());
     QVERIFY(floating->height() <= screen.height());
+    if (oversized)
+      QVERIFY(bench.window->screen()->availableGeometry().contains(
+          floating->geometry()));
     QVERIFY(!floating->grab().isNull());
     dock->setFloating(false);
     QTRY_VERIFY(!dock->isFloating());
@@ -3197,7 +3200,12 @@ private slots:
           std::pair{"immediate", ActionId::SearchImmediate},
           std::pair{"link", ActionId::JumpLink},
           std::pair{"calculator", ActionId::ViewCalculator},
+          std::pair{"artifact", ActionId::FileObjectInspector},
+          std::pair{"artifact-folder", ActionId::FileObjectInspectorDirectory},
           std::pair{"general", ActionId::OptionsGeneral},
+          std::pair{"plugins", ActionId::OptionsPlugins},
+          std::pair{"model-scan", ActionId::OptionsModelScan},
+          std::pair{"font", ActionId::OptionsFont},
           std::pair{"colors", ActionId::OptionsColors},
           std::pair{"strings", ActionId::OptionsStrings},
           std::pair{"shortcuts", ActionId::OptionsShortcuts},
@@ -7116,15 +7124,25 @@ private slots:
     bench.session.open(input);
     QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, OpenTimeoutMs);
     const auto data = bench.session.metadata();
-    const auto directory =
-        QCoreApplication::applicationDirPath() + "/signature";
+    const auto directory = Session::bundledSignatureTree();
     if (QFileInfo(directory).isDir())
       QVERIFY(data.contains("signature_matches"));
     else {
+      QTimer dismiss;
+      connect(&dismiss, &QTimer::timeout, this, [] {
+        if (auto *box =
+                qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            box &&
+            box->objectName() == QLatin1String("signatureDownloadPrompt"))
+          box->done(QMessageBox::No);
+      });
+      dismiss.start(5);
+      QTest::qWait(50);
       const auto warnings = data.value("warnings").toArray();
       QVERIFY(std::any_of(warnings.begin(), warnings.end(), [&](const auto &w) {
         return w.toString().contains(directory);
       }));
+      dismiss.stop();
     }
     QCOMPARE(choose(false, true), std::make_pair(true, true));
     QVERIFY(!QSettings().value(settings::AutoSignatures).toBool());
@@ -15966,20 +15984,33 @@ private slots:
                     ->findChild<QPlainTextEdit *>();
     QVERIFY(log);
     const auto tree = Session::bundledSignatureTree();
-    QCOMPARE(tree, QCoreApplication::applicationDirPath() +
-                       QStringLiteral("/signature"));
+    const auto relative =
+        QCoreApplication::applicationDirPath() + QStringLiteral("/signature");
+    if (QFileInfo(relative).isDir())
+      QCOMPARE(tree, relative);
     const auto shown = QDir::toNativeSeparators(tree);
     const auto applying =
         QStringLiteral("Applying bundled signatures from %1").arg(shown);
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, this, [] {
+      if (auto *box =
+              qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+          box && box->objectName() == QLatin1String("signatureDownloadPrompt"))
+        box->done(QMessageBox::No);
+    });
+    dismiss.start(5);
     apply->trigger();
+    dismiss.stop();
     if (QFileInfo(tree).isDir()) {
       QVERIFY(log->toPlainText().contains(applying));
       QTRY_VERIFY_WITH_TIMEOUT(log->toPlainText().contains(QStringLiteral(
                                    "Signature pack applied: 0 byte matches")),
                                OpenTimeoutMs);
     } else {
-      QVERIFY(log->toPlainText().contains(
-          QStringLiteral("No bundled signature folder at %1").arg(shown)));
+      QTRY_VERIFY_WITH_TIMEOUT(
+          log->toPlainText().contains(
+              QStringLiteral("No bundled signature folder at %1").arg(shown)),
+          OpenTimeoutMs);
       QVERIFY(!log->toPlainText().contains(applying));
     }
   }
@@ -16281,6 +16312,7 @@ private slots:
           qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
       QVERIFY(box);
       QVERIFY(QTest::qWaitForWindowExposed(box));
+      QCOMPARE(box->windowHandle()->transientParent(), start.windowHandle());
       QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
       // This is a child question, not another resizable Quick Start window.
       auto *close = box->findChild<QAbstractButton *>("closeButton");

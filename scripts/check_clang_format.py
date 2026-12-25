@@ -104,13 +104,20 @@ def create_git_command(arguments: argparse.Namespace) -> list[str]:
 def discover_paths(
     arguments: argparse.Namespace, context: ExecutionContext
 ) -> list[str] | None:
-    discovered = context.run_command(
-        create_git_command(arguments),
-        cwd=context.root,
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    try:
+        discovered = context.run_command(
+            create_git_command(arguments),
+            cwd=context.root,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as error:
+        print(
+            f"clang-format check: Git path discovery failed: {error}",
+            file=context.stderr,
+        )
+        return None
     if discovered.returncode == 0:
         return parse_paths(discovered.stdout)
 
@@ -133,6 +140,7 @@ def run_formatter(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="backslashreplace",
         )
     except OSError as error:
         print(f"clang-format check: {operation} failed: {error}", file=context.stderr)

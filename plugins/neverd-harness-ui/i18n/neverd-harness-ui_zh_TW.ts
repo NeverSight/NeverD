@@ -142,6 +142,14 @@
         <source>Start of reply</source>
         <translation>回覆開頭</translation>
     </message>
+    <message>
+        <source>Update</source>
+        <translation>補充</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms</source>
+        <translation>%1 · %2 毫秒</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -282,36 +290,8 @@
         <translation>推理強度</translation>
     </message>
     <message>
-        <source>Off</source>
-        <translation>關閉</translation>
-    </message>
-    <message>
-        <source>Low</source>
-        <translation>低</translation>
-    </message>
-    <message>
-        <source>Medium</source>
-        <translation>中</translation>
-    </message>
-    <message>
-        <source>High</source>
-        <translation>高</translation>
-    </message>
-    <message>
-        <source>Extra high</source>
-        <translation>極高</translation>
-    </message>
-    <message>
-        <source>Maximum</source>
-        <translation>最高</translation>
-    </message>
-    <message>
         <source>Effort: %1</source>
         <translation>推理：%1</translation>
-    </message>
-    <message>
-        <source>Auto</source>
-        <translation>自動</translation>
     </message>
     <message>
         <source>Model settings… · %1</source>
@@ -553,6 +533,58 @@
         <source>View queued messages</source>
         <translation>檢視待傳送訊息</translation>
     </message>
+    <message>
+        <source>Append local draft</source>
+        <translation>附加本機草稿</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>刪除</translation>
+    </message>
+    <message>
+        <source>Delete local draft?</source>
+        <translation>刪除本機草稿？</translation>
+    </message>
+    <message>
+        <source>Delete local draft…</source>
+        <translation>刪除本機草稿…</translation>
+    </message>
+    <message>
+        <source>Drafts</source>
+        <translation>草稿</translation>
+    </message>
+    <message>
+        <source>Load local draft</source>
+        <translation>載入本機草稿</translation>
+    </message>
+    <message>
+        <source>Only the saved copy for this chat will be deleted. Your input will stay here.</source>
+        <translation>只刪除此對話儲存在本機的副本，保留輸入框中的內容。</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>取代</translation>
+    </message>
+    <message>
+        <source>Replace local draft?</source>
+        <translation>覆寫本機草稿？</translation>
+    </message>
+    <message>
+        <source>Replace local draft…</source>
+        <translation>覆寫本機草稿…</translation>
+    </message>
+    <message>
+        <source>Save draft locally?</source>
+        <translation>將草稿儲存到本機？</translation>
+    </message>
+    <message>
+        <source>Save draft locally…</source>
+        <translation>儲存到本機…</translation>
+    </message>
+    <message>
+        <source>Save only the text and cursor for this chat on this device. Nothing will be sent.</source>
+        <translation>只在本機儲存此對話的草稿文字與游標位置，不會傳送給模型。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -673,6 +705,30 @@
         <source>Rewind</source>
         <translation>回溯</translation>
     </message>
+    <message>
+        <source>Sending…</source>
+        <translation>正在傳送…</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>收合 token 用量</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>模型正在處理補充…</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>顯示 token 用量</translation>
+    </message>
+    <message>
+        <source>Update received</source>
+        <translation>已收到補充</translation>
+    </message>
+    <message>
+        <source>Back to reading</source>
+        <translation>返回原處</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>
@@ -699,6 +755,10 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>用量未知：%1 次</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>推理 token：%1</translation>
     </message>
 </context>
 <context>
@@ -889,6 +949,194 @@
     <message>
         <source>Image</source>
         <translation>圖片</translation>
+    </message>
+</context>
+<context>
+    <name>ExecutionView</name>
+    <message>
+        <source>Steps: %1</source>
+        <translation>步驟：%1</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>清除篩選</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>複製失敗記錄</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>複製本次呼叫</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>僅顯示失敗</translation>
+    </message>
+</context>
+<context>
+    <name>ModelSettings</name>
+    <message>
+        <source>Extra high</source>
+        <translation>極高</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>低</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>最高</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>關閉</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推理：%1</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>輸入 %1 · 輸出 %2 · 耗時 %3</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Brief replies</source>
+        <translation>插隊簡短回覆</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>快取命中 %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>快取命中 %1（部分）</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>難度評估</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>模型評估：複雜工作</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>模型評估：機械式操作</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>模型評估：一般推理</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>服務端預設</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重試</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>摘要</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未提供 · ≈ 估算 · ≥ 部分計量</translation>
+    </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>分析或結構化工作</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>複雜或包含多個部分的問題</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>一般對話或較長的要求</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>需要修正</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>直接轉換文字</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>已明確要求讀取專案檔案</translation>
+    </message>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>使用者明確要求深度推理</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>首次要求：%1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>追問涉及複雜工作或已壓縮的上下文</translation>
+    </message>
+    <message>
+        <source>Historical task feedback</source>
+        <translation>歷史任務回饋</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>手動選擇</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>多項工具結果</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>未取得有效評估，已改用本機規則</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>單項工具結果</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>復原回覆</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>正在調整草稿</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>簡短的開場訊息</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>工具呼叫失敗</translation>
     </message>
 </context>
 </TS>

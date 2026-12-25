@@ -17,6 +17,7 @@
 #include "PipelineReturnModelingDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/debug/DWARFLoader.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -41,10 +42,12 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/HostMemory.h"
 #include "neverd/support/Parallel.h"
@@ -1084,6 +1087,7 @@ private:
       // A variadic callee takes its parameters, and its calls of others pass
       // their arguments, as the whole module's recovery reads them.
       Converter.setCallVariadicFrom(&Result.CallVariadicFrom.get());
+      Converter.setCallArgumentForwarders(&Result.CallArgumentForwarders.get());
       Converter.setCallSummaryKeysRead(&Keys);
       Converter.setRuntimeRoutineCalls(&runtimeRoutineCalls());
       Converter.setCodePointerTargets(&codePointerTargets());
@@ -2824,6 +2828,132 @@ const OmittedCalleeBodies &omittedCalleeBodies(const BinaryImage &Img,
   return *Result.OmittedCallees;
 }
 
+// A linked kernel can encode a pointer to static data as a plain
+// immediate. Relocate that occurrence only: the same number in an integer
+// argument is not a pointer. Query the CU index once for the whole selection.
+void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
+                                const CalleeSummaryMaps *Maps) {
+  if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) || !Img.X86LinuxSites ||
+      !Img.LoadsAtLinkAddress || Img.IsRelocatable ||
+      !Img.hasSection(".debug_aranges"))
+    return;
+  struct Site {
+    va_t Target;
+    size_t Arity, Index;
+    MedVar *Arg, *Operand;
+  };
+  llvm::SmallVector<Site, 8> Sites;
+  llvm::SmallVector<va_t, 8> Entries;
+  const auto Word = Img.getPointerSize();
+  auto Collect = [&](MedOp &Op, MedCallInfo *CI) {
+    if (Op.Opcode != NdOp::CALL || Op.Dead || Op.SourceCallHint ||
+        !Op.NumInputs || !Op.Inputs[0].isConst())
+      return;
+    const auto Target = Op.Inputs[0].ConstVal;
+    auto Inputs = llvm::MutableArrayRef<MedVar>(Op.Inputs)
+                      .take_front(Op.NumInputs)
+                      .drop_front();
+    auto Args = CI ? llvm::MutableArrayRef<MedVar>(CI->Args) : Inputs;
+    if ((CI && CI->TargetAddr != Target) ||
+        (!Inputs.empty() && Inputs.size() != Args.size()))
+      return;
+    for (size_t I = 0; I < Args.size(); ++I) {
+      auto &Arg = Args[I];
+      if (!Arg.isConst() || Arg.Size != Word || !Arg.ConstVal ||
+          Arg.Provenance != ConstantAddressProvenance::Unknown ||
+          Arg.AddressOwnerVA != InvalidVA ||
+          (!Inputs.empty() && Inputs[I] != Arg) ||
+          !Img.isDataAddress(Arg.ConstVal) ||
+          Result.CallUserPrototypes.count(Target))
+        continue;
+      // A pointer formal can be __percpu. Its zero-based template symbol
+      // denotes an offset for this_cpu_ptr, not a flat image address.
+      // Lock-class keys in ordinary writable storage, on the other hand,
+      // are addresses. Require an exact object rather than a field guess.
+      if (!isX86LinuxLogData(Img, Arg.ConstVal, 1)) {
+        if (isLinkedPerCpuOffset(Img, Arg.ConstVal))
+          continue;
+        const auto *S = Img.findSymbolAt(Arg.ConstVal);
+        if (!S || S->IsFunc || S->IsSection || S->IsBoundaryGuess ||
+            S->Origin != NameOrigin::Stated)
+          continue;
+      }
+      Sites.push_back({Target, Args.size(), I, &Arg,
+                       CI && !Inputs.empty() ? &Inputs[I] : nullptr});
+      Entries.push_back(Target);
+    }
+  };
+  const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
+  for (auto &F : Result.MedFuncs) {
+    if (!Maps) {
+      // The direct HighC path already has the final SysV arguments and
+      // doesn't construct CallInfos. Don't trigger a second ABI recovery.
+      for (auto &B : F.Blocks)
+        for (auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs > 1 &&
+              !Op.ExactArguments && !Op.ScalarCallSignature &&
+              Op.CalleeVectorArgs <= 0 && !Op.X87ArgumentInput &&
+              Op.CalleeVariadicFrom < 0 && Op.CalleeVariadicRegisterFrom < 0)
+            Collect(Op, nullptr);
+      continue;
+    }
+    for (auto &CI : F.CallInfos) {
+      if (CI.IsIndirect || CI.SourceCallHint || CI.VarArgFixedCount >= 0 ||
+          CI.FloatingRegisterArgCount > 0 ||
+          !llvm::any_of(CI.Args, [&](const MedVar &Arg) {
+            return Arg.isConst() && Arg.Size == Word && Arg.ConstVal &&
+                   Arg.Provenance == ConstantAddressProvenance::Unknown;
+          }))
+        continue;
+      // Local i386 calls use the alternate (regparm) bank even when
+      // the callee wasn't selected. Don't assume a custom order.
+      if (CI.ArgumentsInCalleeRegisterOrder) {
+        if (Img.Arch != Arch::X86 || !Convention)
+          continue;
+        const auto &Bank = Convention->AlternateRegisterOrder;
+        if (size_t(CI.IntegerRegisterArgCount) !=
+            std::min(Bank.size(), CI.Args.size()))
+          continue;
+        if (auto R = Maps->IntRegs.find(CI.TargetAddr);
+            R != Maps->IntRegs.end() && !R->second.empty() &&
+            !llvm::equal(R->second, Bank))
+          continue;
+      }
+      auto B = size_t(CI.BlockId) < F.Blocks.size() &&
+                       F.Blocks[CI.BlockId].Id == CI.BlockId
+                   ? F.Blocks.begin() + CI.BlockId
+                   : llvm::find_if(
+                         F.Blocks,
+                         [&](const MedBlock &Block) {
+                           return Block.Id == CI.BlockId;
+                         });
+      if (B != F.Blocks.end() && size_t(CI.OpIdx) < B->Ops.size())
+        Collect(B->Ops[CI.OpIdx], &CI);
+    }
+  }
+  if (Sites.empty())
+    return;
+  llvm::sort(Entries);
+  Entries.erase(std::unique(Entries.begin(), Entries.end()), Entries.end());
+  const auto Positions =
+      DWARFDebugContext::embeddedWordPointerParameters(Img, Entries);
+  for (auto [Target, Arity, Index, Arg, Operand] : Sites) {
+    const auto It = Positions.find(Target);
+    if (It == Positions.end() || It->second.size() != Arity)
+      continue;
+    if (It->second[Index]) {
+      Arg->Provenance = ConstantAddressProvenance::DataAddress;
+      Arg->AddressOwnerVA = Arg->ConstVal;
+    } else {
+      // Do not let value-based image heuristics turn an integer with
+      // the same bits into a second pointer in the LLVM projection.
+      Arg->Provenance = ConstantAddressProvenance::Scalar;
+    }
+    if (Operand)
+      *Operand = *Arg;
+  }
+}
+
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations, bool SourceParameterReads) {
@@ -3072,6 +3202,22 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       CalleeFPRegs, CalleeFPScalarBytes, CalleeHasSret, CalleeIsVariadic,
       CalleeConsumesVaList, CalleeIntRegs, VectorArgumentCallees,
       PointerCallees, Result.CallPrototypeArguments, RelocationSymbols);
+
+  // Unused incoming registers still precede the stack suffix. The
+  // locations proved at entry outrank a partial body in both passes.
+  const bool KernelRegparm = Img.Arch == Arch::X86 &&
+                             !Result.CallEntryArgumentCounts.empty() &&
+                             isLinuxKernelTypeImage(Img);
+  const auto ApplyRegparm = [&](auto &Registers, auto &Words) {
+    if (!KernelRegparm)
+      return;
+    for (auto [Entry, Count] : Result.CallEntryArgumentCounts) {
+      Registers[Entry] =
+          std::min<int>(Count, Convention->AlternateRegisterOrder.size());
+      Words[Entry] = Count;
+    }
+  };
+  ApplyRegparm(CalleeRegArity, CalleeTotalArity);
 
   const auto FrameLocalLeafCallees =
       Convention && Convention->TargetSpillsSurviveLeafCalls
@@ -3373,6 +3519,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
           CalleeIntRegs2[Entry] = Callee.Kept->IntegerArgumentRegisters;
       }
     }
+    ApplyRegparm(CRA2, CTA2);
     auto recoverAgain = [&](MedFunc &MF, std::vector<va_t> *Keys) {
       recoverCallAbi(MF, Img.Arch, AllFuncNames, &Img, &CRA2, &CTA2,
                      &CalleeFPArity, &CalleeFPReturnSize, &CalleeFPRegs,
@@ -3522,6 +3669,11 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // forwarder promotion, so incidental live registers do not become extra
   // arguments merely because output was restricted to its caller.
   std::map<va_t, RecoveredArgumentBound> SignatureBounds;
+  // The body probe can only see a shorter live prefix. Bound the setup
+  // scan by the complete proven layout, not that prefix or local spills.
+  if (KernelRegparm)
+    for (auto [Entry, Count] : Result.CallEntryArgumentCounts)
+      SignatureBounds.emplace(Entry, RecoveredArgumentBound{size_t(Count), {}});
   std::map<va_t, ArgumentSlots> UnreadStack;
   std::map<va_t, TypeRef> SourceCalleeTypes;
   std::set<va_t> DirectTargets, DeclaredTargets;
@@ -3569,6 +3721,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         Omitted[I].Bounds && Omitted[I].PreservesDeclaration &&
         Omitted[I].Parameters == F.Params.size() &&
         DirectTargets.count(F.Entry) && !DeclaredTargets.count(F.Entry) &&
+        !(KernelRegparm && Result.CallEntryArgumentCounts.contains(F.Entry)) &&
         !Result.CallPrototypeArguments.count(F.Entry) &&
         !Result.CallUserPrototypes.count(F.Entry);
     const auto Words = Stable ? platformStackWords(F, Img) : ArgumentSlots{};
@@ -3683,6 +3836,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // Keep their bounds here, before a consumer sizes overflow or observes
   // the outgoing stack, not just in the two module pipelines.
   med_calling_conv_detail::boundSourcePrintCalls(Img, Result.MedFuncs);
+  bindKernelPointerArguments(Img, Result, &Maps);
 }
 
 void matchCallsToCalleeSignatures(const BinaryImage &Img,

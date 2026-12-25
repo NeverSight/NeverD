@@ -23,16 +23,42 @@ Each client restores its own chat. The runtime resolves [per-chat model and effo
 The [workbench chat](../tools/neverd-harness/README.md#chat-in-neverd-gui)
 and standalone chat share a Qt text document for Markdown, not a QML
 workspace or a session. Detaching reuses the panel and its process. The
-runtime owns the queue, chat history and counters. The workbench picker
+workbench owns the mount throughout. The current chat window presents
+its dialogs, including the host's selection preview. An external approval
+belongs to the workbench workspace, not to the chat plugin.
+The runtime owns the queue, chat history and counters. The workbench picker
 works on the displayed messages; queue and branch actions use temporary
 row keys, not caller-supplied message offsets. Branches start with public
 text, not execution records or previous attachments. Archived rows are
-outside the visible clear-history set.
+outside the visible clear-history set. Moving a queued question into a
+running turn requires the published queue key and the same live run.
+A late click cannot steer the next answer. The client displays a temporary
+user row, then reconciles it with the runtime transcript or restores the
+draft. Neither client commits this preview to history. A live update
+preempts an in-flight answer request, not its run. The same model receives
+the new input as a user message. Neither client classifies free text as a
+stop command, and the runtime starts no separate acknowledgement request.
+Automatic effort still recognizes multilingual reasoning cues in each
+message. Those cues select an effort level, never a cancellation.
+
+An ordinary final answer ends a chat turn. Where ongoing
+research requires a checked result, the first response to a live update can
+instead use `end_turn` alone to cancel without certifying findings or
+completing plan steps. Stop and `/stop` cancel directly, without asking
+the model. The client sees public updates, elapsed time and selected usage
+fields, not request bodies or private traces.
+
+The plugin swaps unsent drafts in memory. With `localDraftControls`, a
+confirmed save stores only text and cursor in the selected workbench
+conversation. Opening history reports whether a copy exists, not the text.
+Only an explicit load requests it. Saving and deleting use the same writer
+lock as other chat changes and reject a stale preview or a different chat.
 
 File and chat instructions for a workbench binding live under
 `workbench-prompts/` in the private Harness home. The client receives only
-the selected file and chat layers, not global instructions. The writer
-checks the active chat and the layers as read before saving. Opening an
+the selected file and chat layers, not global instructions. A context
+menu may target an inactive chat of the same file without activating it.
+The writer checks the active chat, target and layers as read before saving. Opening an
 editor does not start analysis, change the standalone selection or grant
 access to investigation data.
 

@@ -19,6 +19,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/SEHFrameProof.h"
+#include "neverd/ir/low/X64ProbedAllocations.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
@@ -2343,6 +2344,169 @@ TEST(MedSEHEstablisherFrame, AHandlerBranchItDecidesSkipsTheOrdinarySPReads) {
   }
 }
 
+TEST(MedSEHEstablisherFrame, OnlyPrintedCLeavesAHandlerSPUnnamed) {
+  // C addresses the frame through the frame register in both of its uses. A
+  // catch continuation resumes on the frame of the invocation, which the
+  // route that requires that identity keeps.
+  EXPECT_TRUE(lowSEHFrameUseAdmitsUnreadEntrySP(
+      LowSEHFrameUse::SourceProjection, false));
+  EXPECT_TRUE(lowSEHFrameUseAdmitsUnreadEntrySP(
+      LowSEHFrameUse::SourceProjection, true));
+  EXPECT_TRUE(
+      lowSEHFrameUseAdmitsUnreadEntrySP(LowSEHFrameUse::SourceIdentity, false));
+  EXPECT_FALSE(
+      lowSEHFrameUseAdmitsUnreadEntrySP(LowSEHFrameUse::SourceIdentity, true));
+  for (bool Continuation : {false, true}) {
+    EXPECT_FALSE(lowSEHFrameUseAdmitsUnreadEntrySP(
+        LowSEHFrameUse::AnalysisIdentity, Continuation));
+    EXPECT_FALSE(lowSEHFrameUseAdmitsUnreadEntrySP(
+        LowSEHFrameUse::InvocationIdentity, Continuation));
+  }
+}
+
+TEST(MedSEHEstablisherFrame, AHandlerMovesAnSPItDoesNotKnowByConstantsOnly) {
+  // An alloca inside the guard gives faults before and after it different
+  // SPs. Clang makes room for a callee around each call, in a handler too:
+  // such a step moves an SP the handler never reads, and the join restores it
+  // from the frame register.
+  struct Case {
+    const char *Name;
+    std::vector<uint8_t> Handler;
+    bool Proved;
+  };
+  const Case Cases[] = {
+      {"steps around a call",
+       {0x48, 0x83, 0xec, 0x20, // sub rsp,32
+        0xe8, 0xd7, 0x0f, 0, 0, // call helper
+        0x48, 0x83, 0xc4, 0x20, // add rsp,32
+        0xeb, 1},               // jmp join
+       true},
+      {"stores below the step",
+       {0x48, 0x83, 0xec, 0x20, // sub rsp,32
+        0x89, 0x44, 0x24, 0x20, // mov [rsp+32],eax
+        0x48, 0x83, 0xc4, 0x20, // add rsp,32
+        0xeb, 2},               // jmp join
+       false},
+      {"hands a callee an address it formed from SP",
+       {0x48, 0x8d, 0x4c, 0x24, 8, // lea rcx,[rsp+8]
+        0xe8, 0xd6, 0x0f, 0, 0,    // call helper
+        0xeb, 4},                  // jmp join
+       false},
+      {"keeps such an address in the frame",
+       {0x48, 0x8d, 0x44, 0x24, 8, // lea rax,[rsp+8]
+        0x48, 0x89, 0x45, 0xf0,    // mov [rbp-16],rax
+        0xeb, 5},                  // jmp join
+       false},
+      {"keeps a copy of SP in the frame",
+       {0x48, 0x89, 0xe0,       // mov rax,rsp
+        0x48, 0x89, 0x45, 0xf0, // mov [rbp-16],rax
+        0xeb, 7},               // jmp join
+       false},
+      {"overwrites such an address before its call",
+       {0x48, 0x8d, 0x4c, 0x24, 8, // lea rcx,[rsp+8]
+        0x48, 0x8b, 0x4d, 0xf0,    // mov rcx,[rbp-16]
+        0xe8, 0xd2, 0x0f, 0, 0,    // call helper
+        0xeb, 0},                  // jmp join
+       true},
+      {"realigns", {0x48, 0x83, 0xe4, 0xf0, 0xeb, 10}, false},
+      {"returns", {0xc3}, false},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    auto Image = makeDynamicFramePointerSEHImage();
+    auto &Bytes = Image.Segments.front().Data;
+    std::fill(Bytes.begin() + 0x20, Bytes.begin() + 0x30, 0xcc);
+    std::copy(C.Handler.begin(), C.Handler.end(), Bytes.begin() + 0x20);
+    Image.ExceptionMetadata.Functions.front().SEH->Scopes.front().GuardedRange =
+        {Image.Entry + 0x0a, Image.Entry + 0x1a};
+    Image.ExceptionMetadata.rebuildIndex();
+    const auto Low = decodeFixedSEHFrame(Image);
+    // C names the frame through the frame register in both of its uses, and
+    // a machine use needs the SP itself.
+    for (LowSEHFrameUse Use :
+         {LowSEHFrameUse::SourceProjection, LowSEHFrameUse::SourceIdentity,
+          LowSEHFrameUse::InvocationIdentity}) {
+      SCOPED_TRACE(static_cast<int>(Use));
+      size_t Work = limits::kMaxSEHEstablisherFrameWork;
+      auto Proof = proveLowSEHEstablisherFrame(Low, Image.Entry + 0x20,
+                                               getTargetRegInfo(Arch::X64),
+                                               false, Work, {}, false, Use);
+      const bool Expected =
+          C.Proved && Use != LowSEHFrameUse::InvocationIdentity;
+      ASSERT_EQ(bool(Proof), Expected)
+          << (Proof ? std::string() : llvm::toString(Proof.takeError()));
+      if (!Proof) {
+        llvm::consumeError(Proof.takeError());
+        continue;
+      }
+      EXPECT_TRUE(Proof->HasVaryingEntrySP);
+      EXPECT_TRUE(Proof->DynamicSP);
+    }
+    // A catch continuation resumes on the frame of the invocation.
+    size_t Work = limits::kMaxSEHEstablisherFrameWork;
+    auto Continuation = proveLowSEHEstablisherFrame(
+        Low, Image.Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work, {},
+        /*CxxContinuation=*/true, LowSEHFrameUse::SourceIdentity);
+    EXPECT_FALSE(bool(Continuation));
+    llvm::consumeError(Continuation.takeError());
+  }
+}
+
+TEST(MedSEHEstablisherFrame, AHandlerCallBehindAStepStaysBelowTheFrame) {
+  // The guard holds a second allocation, so its handler resumes with one of
+  // two SPs. The handler steps its SP before the call, as clang does: the
+  // step is the only reader of the SP the handler resumes with, and the
+  // bound of that SP moves with it. A join that reads a local keeps its
+  // value; one that reads where the call wrote its return address does not.
+  // The local, the slot of the handler's call, and the slot that call would
+  // have without its step.
+  enum class Reads { Local, ReturnSlot, BesideTheSlot };
+  for (bool FallsThrough : {false, true})
+    for (Reads Read : {Reads::Local, Reads::ReturnSlot, Reads::BesideTheSlot}) {
+      const bool ObservesReturnSlot = Read == Reads::ReturnSlot;
+      SCOPED_TRACE(FallsThrough);
+      SCOPED_TRACE(static_cast<int>(Read));
+      auto Image = makeDynamicFramePointerSEHImage();
+      auto &Bytes = Image.Segments.front().Data;
+      const uint8_t Allocate[] = {0x48, 0x83, 0xec, 0x20, 0x90};
+      std::copy(std::begin(Allocate), std::end(Allocate), Bytes.begin() + 0x0a);
+      // sub rsp,32; call helper; add rsp,32; jmp join.
+      std::vector<uint8_t> Handler = {0x48, 0x83, 0xec, 0x20, 0xe8,
+                                      0xd7, 0x0f, 0,    0,    0x48,
+                                      0x83, 0xc4, 0x20, 0xeb, 1};
+      if (FallsThrough)
+        // nop; jmp +0 first: the step stands in the block the handler's own
+        // falls into.
+        Handler = {0x90, 0xeb, 0, 0x48, 0x83, 0xec, 0x20, 0xe8,
+                   0xd4, 0x0f, 0, 0,    0x48, 0x83, 0xc4, 0x20};
+      std::fill(Bytes.begin() + 0x20, Bytes.begin() + 0x30, 0xcc);
+      std::copy(Handler.begin(), Handler.end(), Bytes.begin() + 0x20);
+      Image.ExceptionMetadata.Functions.front()
+          .SEH->Scopes.front()
+          .GuardedRange = {Image.Entry + 0x0a, Image.Entry + 0x1a};
+      if (Read != Reads::Local)
+        Bytes[0x32] = ObservesReturnSlot ? 0x98 : 0xb8;
+      Image.ExceptionMetadata.rebuildIndex();
+      const auto Low = decodeFixedSEHFrame(Image);
+      LowToMedConverter Source;
+      Source.setBinaryImage(&Image);
+      Source.setSEHSourceProjectionEnabled(true);
+      MedFunc Med;
+      ASSERT_NO_THROW(Med = Source.convert(Low, Arch::X64, BinaryFormat::COFF));
+      ASSERT_TRUE(verifyMedFunc(Med, "stepped-handler-call"));
+      EXPECT_TRUE(Med.HasUnresolvedSEHFrame);
+      markSourceStackAccesses(Med, Arch::X64, BinaryFormat::COFF);
+      std::string Error;
+      EXPECT_EQ(
+          validateSourceCallReturnReads(
+              Med, Image, Error, limits::ir::kSourceCallReturnReadWork, &Low),
+          !ObservesReturnSlot)
+          << Error;
+      if (ObservesReturnSlot)
+        EXPECT_NE(Error.find("physical CALL return slot"), std::string::npos);
+    }
+}
+
 TEST(MedSEHEstablisherFrame, AProbedAllocationInTheGuardBoundsTheHandlerSP) {
   // A probed `_alloca` inside `__try`: faults before and after it resume the
   // handler with different SPs, and the join's CALL runs with either. The
@@ -2412,6 +2576,123 @@ TEST(MedSEHEstablisherFrame, AProbedAllocationInTheGuardBoundsTheHandlerSP) {
     if (!Probed)
       EXPECT_NE(Error.find("physical CALL return slot"), std::string::npos)
           << Error;
+  }
+}
+
+TEST(MedSEHEstablisherFrame, AnAllocationBehindAHandlerBoundsTheNextHandler) {
+  // Two scopes with an `_alloca` between them, as clang lays them out: each
+  // call makes room for its callee, so each handler resumes with one of two
+  // SPs. The allocation starts from the SP the first handler resumed with or
+  // from the ordinary one. A probe makes it a block below either, whose
+  // address the code may keep, and bounds the second scope's SPs through the
+  // first handler's bound. Without the probe nothing says which way SP moved.
+  // A copy of SP is the block's address only right at the allocation: after
+  // the next call's step it is the room that call made.
+  enum class Shape { Probed, Unprobed, CopiesAfterAStep };
+  for (Shape S : {Shape::Probed, Shape::Unprobed, Shape::CopiesAfterAStep}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    const bool Probed = S != Shape::Unprobed;
+    const bool Fresh = S == Shape::Probed;
+    auto Image = makeFramePointerSEHFrameImage();
+    const va_t Entry = Image.Entry;
+    std::vector<uint8_t> Code = {
+        0x55,                         // push rbp
+        0x48, 0x83, 0xec, 0x40,       // sub rsp,64
+        0x48, 0x8d, 0x6c, 0x24, 0x40, // lea rbp,[rsp+64]
+        0x48, 0x83, 0xec, 0x20,       // 0a: sub rsp,32
+        0xe8, 0x4d, 0,    0,    0,    // 0e: call helper
+        0x48, 0x83, 0xc4, 0x20,       // 13: add rsp,32
+        0xeb, 0x0b};                  // 17: jmp allocate
+    Code.resize(0x20, 0xcc);
+    Code.insert(Code.end(), {0xeb, 2}); // 20: first handler: jmp allocate
+    Code.resize(0x24, 0xcc);
+    Code.insert(Code.end(), {0x48, 0x63, 0xc1,          // 24: movsxd rax,ecx
+                             0xe8, 0x54, 0,    0,    0, // 27: call probe
+                             0x48, 0x29, 0xc4,          // 2c: sub rsp,rax
+                             0x48, 0x89, 0xe1,          // 2f: mov rcx,rsp
+                             0x48, 0x89, 0x4d, 0xf0,    // 32: mov [rbp-16],rcx
+                             0x48, 0x83, 0xec, 0x20,    // 36: sub rsp,32
+                             0xe8, 0x21, 0,    0,    0, // 3a: call helper
+                             0x48, 0x83, 0xc4, 0x20,    // 3f: add rsp,32
+                             0xeb, 0x10});              // 43: jmp join
+    if (!Probed)
+      std::fill(Code.begin() + 0x27, Code.begin() + 0x2c, 0x90);
+    if (S == Shape::CopiesAfterAStep) {
+      // sub rsp,32; mov rcx,rsp; mov [rbp-16],rcx.
+      const uint8_t Late[] = {0x48, 0x83, 0xec, 0x20, 0x48, 0x89,
+                              0xe1, 0x48, 0x89, 0x4d, 0xf0};
+      std::copy(std::begin(Late), std::end(Late), Code.begin() + 0x2f);
+    }
+    Code.resize(0x48, 0xcc);
+    Code.insert(Code.end(),
+                {0x48, 0x83, 0xec, 0x20, // 48: second handler: sub rsp,32
+                 0xe8, 0x0f, 0, 0, 0,    // 4c: call helper
+                 0x48, 0x83, 0xc4, 0x20, // 51: add rsp,32
+                 // 55: join: eax=[rbp-4]; rsp=rbp; pop rbp; ret.
+                 0x8b, 0x45, 0xfc, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3});
+    const size_t FunctionSize = Code.size();
+    Code.resize(0x60, 0xcc);
+    Code.insert(Code.end(), {0xb8, 7, 0, 0, 0, 0xc3});
+    Code.resize(0x80, 0xcc);
+    // A MinGW page probe.
+    Code.insert(Code.end(),
+                {0x51, 0x50, 0x48, 0x3d, 0,    0x10, 0,    0,    0x48, 0x8d,
+                 0x4c, 0x24, 0x18, 0x72, 0x19, 0x48, 0x81, 0xe9, 0,    0x10,
+                 0,    0,    0x48, 0x83, 9,    0,    0x48, 0x2d, 0,    0x10,
+                 0,    0,    0x48, 0x3d, 0,    0x10, 0,    0,    0x77, 0xe7,
+                 0x48, 0x29, 0xc1, 0x48, 0x83, 9,    0,    0x58, 0x59, 0xc3});
+    Segment &Text = Image.Segments.front();
+    Text.Data = Code;
+    Text.Size = Text.FileSz = Code.size();
+    Image.Sections.front().Size = Image.Sections.front().FileSz = Code.size();
+    Image.Symbols.front() = Symbol::makeFunc(Entry, FunctionSize);
+    auto Probe = Symbol::makeFunc(Entry + 0x80, 50);
+    Probe.Name = "___chkstk_ms";
+    Image.Symbols.push_back(Probe);
+    auto Helper = Symbol::makeFunc(Entry + 0x60, 6);
+    Helper.Name = "guarded_frame_helper";
+    Image.Symbols.push_back(Helper);
+    ExceptionFunction &Function = Image.ExceptionMetadata.Functions.front();
+    Function.CodeRange = {Entry, Entry + FunctionSize};
+    SEHScopeRecord First = Function.SEH->Scopes.front();
+    First.GuardedRange = {Entry + 0x0a, Entry + 0x17};
+    First.HandlerVA = Entry + 0x20;
+    SEHScopeRecord Second = First;
+    Second.GuardedRange = {Entry + 0x36, Entry + 0x43};
+    Second.HandlerVA = Entry + 0x48;
+    Function.SEH->Scopes = {First, Second};
+    Image.ExceptionMetadata.rebuildIndex();
+    const auto Low = decodeFixedSEHFrame(Image);
+    size_t Work = limits::kMaxSEHEstablisherFrameWork;
+    const auto Sites = x64_stack_probe::probedAllocationSites(Low, Image, Work);
+    EXPECT_EQ(Sites.size(), Probed ? 1u : 0u);
+    for (const std::set<LowOpSite> *Known :
+         {&Sites, static_cast<const std::set<LowOpSite> *>(nullptr)}) {
+      // The first handler's path runs into the allocation.
+      auto Proof = proveLowSEHEstablisherFrame(
+          Low, Entry + 0x20, getTargetRegInfo(Arch::X64), false, Work, {},
+          false, LowSEHFrameUse::SourceProjection, {}, Known);
+      EXPECT_EQ(bool(Proof), Fresh && Known);
+      if (!Proof)
+        llvm::consumeError(Proof.takeError());
+    }
+    LowToMedConverter Source;
+    Source.setBinaryImage(&Image);
+    Source.setSEHSourceProjectionEnabled(true);
+    if (!Fresh) {
+      EXPECT_THROW(Source.convert(Low, Arch::X64, BinaryFormat::COFF),
+                   LowToMedConversionError);
+      continue;
+    }
+    MedFunc Med;
+    ASSERT_NO_THROW(Med = Source.convert(Low, Arch::X64, BinaryFormat::COFF));
+    ASSERT_TRUE(verifyMedFunc(Med, "allocation-behind-a-handler"));
+    EXPECT_TRUE(Med.HasUnresolvedSEHFrame);
+    markSourceStackAccesses(Med, Arch::X64, BinaryFormat::COFF);
+    std::string Error;
+    EXPECT_TRUE(validateSourceCallReturnReads(
+        Med, Image, Error, limits::ir::kSourceCallReturnReadWork, &Low))
+        << Error;
   }
 }
 

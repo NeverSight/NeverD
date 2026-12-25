@@ -3454,17 +3454,31 @@ void recoverCallAbi(
       // A variable this image's routine starts at passes that routine's.  The
       // call of a function that only forwards the arguments it is entered
       // with passes the function's own, which its read summary gives it
-      // (forwarderEntryReads).
-      const va_t VariableEntry = VariableCallee ? VariableCallee->LocalEntry
-                                 : ForwardsIndirectly && CI.IsIndirect
-                                     ? Func.Entry
-                                     : InvalidVA;
+      // (forwarderEntryReads).  A jump hands on the stack the function was
+      // entered with too.  A call it returns from has a frame of its own
+      // below that: it hands on the registers, and on the stack what the
+      // function stores there.
+      const bool Forwards = ForwardsIndirectly && CI.IsIndirect;
+      const bool ForwardsByJump = Forwards && OI + 1 < Blk.Ops.size() &&
+                                  Blk.Ops[OI + 1].Opcode == NdOp::RETURN &&
+                                  Blk.Ops[OI + 1].Addr == Op.Addr;
+      const va_t VariableEntry = VariableCallee   ? VariableCallee->LocalEntry
+                                 : ForwardsByJump ? Func.Entry
+                                                  : InvalidVA;
       if (VariableEntry != InvalidVA)
         noteRead(VariableEntry);
       if (VariableEntry != InvalidVA && CalleeRegArity)
         if (auto AIt = CalleeRegArity->find(VariableEntry);
             AIt != CalleeRegArity->end())
           CalleeRegArgs = AIt->second;
+      // The registers a forwarding call hands on: the function's own.
+      int HandedOnRegisters = 0;
+      if (Forwards && !ForwardsByJump && !VariableCallee && CalleeRegArity) {
+        noteRead(Func.Entry);
+        if (auto AIt = CalleeRegArity->find(Func.Entry);
+            AIt != CalleeRegArity->end())
+          HandedOnRegisters = AIt->second;
+      }
       // A direct callee with its own register order takes its register
       // arguments in that order.  One that takes Go's takes the rest as Go
       // passes them (goRegisterArgumentLayout).
@@ -3754,9 +3768,11 @@ void recoverCallAbi(
       // reaching operands survive propagation and call clobbers; scanning the
       // physical registers again cannot replace them by incoming parameters
       // or discard an unknown value that the callee still reads.
+      // A dispatcher's call counts the registers the function set before it
+      // (LowToMed), which a forwarder's callers did.
       const bool SummarizedIntegerOperands =
           Convention && Convention->RegisterArgumentsFromCalleeSummary &&
-          IntegerSummary &&
+          IntegerSummary && HandedOnRegisters == 0 &&
           Op.CalleeRegisterArgs <= static_cast<int>(IntParamRegs.size()) &&
           Op.NumInputs >= 1u + Op.CalleeRegisterArgs;
       if (SummarizedIntegerOperands)
@@ -4038,11 +4054,10 @@ void recoverCallAbi(
       // not give it the frame local stored beside the last push.
       const bool OpenKernelTail = KernelRegparm && !CI.IsIndirect &&
                                   (HeaderVariadic || OpenVariadicArity);
-      auto CallRelativeStackOffset =
-          [&](const MedVar &Address) -> std::optional<int64_t> {
-        if (OpenKernelTail &&
-            addressedBelowItsStackPointer(Func, TRI, Address, &DefSites))
-          return std::nullopt;
+      auto IsFrameLocal = [&](const MedVar &Address) {
+        return addressedBelowItsStackPointer(Func, TRI, Address, &DefSites);
+      };
+      auto CallRelativeStackOffset = [&](const MedVar &Address) {
         if (HaveCallSpDelta)
           if (auto Delta = StackDeltas.query(Address))
             return safety::detail::checkedStackOffset(*Delta, CallSpDelta,
@@ -4121,6 +4136,8 @@ void recoverCallAbi(
                          MaxArgs,
                          CallRelativeStackOffset,
                          &BlockIds};
+      if (OpenKernelTail)
+        Ctx.IsFrameLocal = IsFrameLocal;
 
       // A variadic routine of the image keeps its arity open for the
       // overflow its callers pass (callRecoveryTotalArity), which says
@@ -4171,6 +4188,7 @@ void recoverCallAbi(
           if (auto Rel = CallRelativeStackOffset(Prev.Inputs[0]);
               Rel && *Rel >= 0) {
             if (*Rel < CallLayout.CallStackBase ||
+                (OpenKernelTail && IsFrameLocal(Prev.Inputs[0])) ||
                 UndefinedScratchSlot(Prev.Inputs[1]))
               continue;
             HasStackArg = true;
@@ -4565,6 +4583,9 @@ void recoverCallAbi(
                 Found[K] == Op.Inputs[0]) &&
               !(TargetLoadBase && Found[K] == *TargetLoadBase))
             IndirectPrefix = K;
+      // A forwarder sets none of them: its callers did.
+      if (UnboundIndirect)
+        IndirectPrefix = std::max(IndirectPrefix, HandedOnRegisters - 1);
       if (IntRegArgsApply)
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K) {
           if (UnboundIndirect && K > IndirectPrefix)
@@ -4815,8 +4836,11 @@ void recoverCallAbi(
         }
       }
 
+      // The register that holds the target is no argument, unless a
+      // forwarder hands on registers above it: those keep their places.
       if (IndirectTargetArgIdx && *IndirectTargetArgIdx >= 0 &&
-          *IndirectTargetArgIdx < MaxArgs && FoundMask[*IndirectTargetArgIdx]) {
+          *IndirectTargetArgIdx < MaxArgs && FoundMask[*IndirectTargetArgIdx] &&
+          *IndirectTargetArgIdx >= HandedOnRegisters - 1) {
         std::optional<int> ValueArgIdx = resolveIndirectTargetArgIdx(
             Blk, static_cast<int>(OI), TRI, Found[*IndirectTargetArgIdx],
             IntegerLayout);
@@ -5024,7 +5048,8 @@ void recoverCallAbi(
 
         const auto &AddrVar = Prev.Inputs[0];
         const auto RelativeOffset = CallRelativeStackOffset(AddrVar);
-        if (!RelativeOffset || *RelativeOffset < 0)
+        if (!RelativeOffset || *RelativeOffset < 0 ||
+            (OpenKernelTail && IsFrameLocal(AddrVar)))
           continue;
         const int64_t StackOff = *RelativeOffset;
 

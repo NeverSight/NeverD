@@ -8,17 +8,34 @@ ListView {
     // Storage keeps each original question/reply pair together for editing
     // and replay. In the view, the live reply belongs below its corrections.
     property var sourceMessages: []
+    property var outgoing: null
+    function stage(ticket, text, run) {
+        outgoing = {id: "sending:" + ticket, role: "user", text: text, status: "sending",
+                    inputKind: run ? "steer" : "", target: run, base: sourceMessages.length}
+    }
     property var messages: {
         const entries = sourceMessages
         const first = entries.findIndex(entry => entry.inputKind === "steer")
-        if (first < 0) return entries
-        const ordered = entries.slice(0, first)
-        for (let i = first; i < entries.length; ++i) {
+        // State can arrive before the receipt. Once storage advances it
+        // owns the tail; never display the same user message twice.
+        const staged = outgoing?.base === entries.length ? outgoing : null
+        if (first < 0 && !staged) return entries
+        const start = first < 0 ? entries.length : first
+        const ordered = entries.slice(0, start)
+        for (let i = start; i < entries.length; ++i) {
             const entry = entries[i]
             if (entry.inputKind === "steer" && ordered[ordered.length - 1]?.role === "assistant") {
                 const reply = ordered.pop()
                 ordered.push(entry, reply)
             } else ordered.push(entry)
+        }
+        if (staged) {
+            const last = ordered[ordered.length - 1]
+            if (!staged.target) ordered.push(staged)
+            else if (last?.status === "running" && last.runId === staged.target) {
+                ordered.pop()
+                ordered.push(staged, Object.assign({}, last, {text: ""}))
+            }
         }
         return ordered
     }
@@ -59,14 +76,14 @@ ListView {
         if (!liveRun || liveRun.activeTools || quiet || messages[messages.length - 1].text) return ""
         const input = messages[messages.length - 2]
         if (input?.inputKind !== "steer") return ""
+        if (input.status === "sending") return qsTr("Sending…")
         const usage = owner.contextUsage
         if (usage.preflighting || usage.compacting || usage.judgingEffort) return ""
         if (input.status !== "pending" && input.status !== "saved") return ""
-        if (liveRun.steerReplies?.[input.id]) return qsTr("Continuing task…")
         // Keep the same line across the local receipt and the applied
         // event. While pending, progress can still be from the old stream.
         return input.status === "saved" && liveRun.receiving
-            ? qsTr("Model responding to update…") : qsTr("Update received · Continuing task")
+            ? qsTr("Model responding to update…") : qsTr("Update received")
     }
     Timer {
         id: clock
@@ -264,7 +281,8 @@ ListView {
     }
     function isPrompt(entry) {
         return entry.role === "user" && !entry.inherited && !entry.goalId
-               && entry.status !== "pending" && entry.status !== "save_pending" && entry.text.trim().length > 0
+               && entry.status !== "sending" && entry.status !== "pending"
+               && entry.status !== "save_pending" && entry.text.trim().length > 0
     }
     function latestPrompt() {
         const items = messages
@@ -466,6 +484,20 @@ ListView {
                     if (excerpt) interruptedDraft = {reply: previous.id, before: items[tail].id, text: excerpt}
                 }
                 messageModel.insert(tail, items.slice(tail, end).map(entry => ({entry: entry})))
+            }
+        }
+        // Rebind the temporary row in place, including the excerpt of
+        // the interrupted stream. A rejected send retracts only that row.
+        const staged = tail >= 0 && messageModel.get(tail).entry.status === "sending" ? tail : tail - 1
+        if (staged >= 0 && messageModel.get(staged).entry.status === "sending") {
+            const id = messageModel.get(staged).entry.id
+            const next = items[staged]
+            if (next?.id !== id) {
+                const accepted = next?.role === "user"
+                if (interruptedDraft?.before === id)
+                    interruptedDraft = accepted ? Object.assign({}, interruptedDraft, {before: next.id}) : null
+                if (accepted) messageModel.setProperty(staged, "entry", next)
+                else messageModel.remove(staged)
             }
         }
         let reset = messageModel.count > items.length
@@ -829,7 +861,7 @@ ListView {
             ? entry.turnUsage?.delivery || "" : ""
         readonly property string deliveryText: delivery === "verified" ? qsTr("Output constraints verified")
             : delivery === "unverified" ? qsTr("Generated · not verified") : ""
-        readonly property string statusText: ({succeeded: deliveryText, running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, save_pending: qsTr("Save pending. Reopen the project to recover this reply without resending."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
+        readonly property string statusText: ({sending: qsTr("Sending…"), succeeded: deliveryText, running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, save_pending: qsTr("Save pending. Reopen the project to recover this reply without resending."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
         width: messageList.width
         // Rich text can finish measuring before the nested layouts do.
         // Don't let the view pack several long replies into one screen and
@@ -1288,7 +1320,7 @@ ListView {
                         visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
                                  && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
                                  && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
-                                 && messageRow.entry.status !== "save_pending"
+                                 && messageRow.entry.status !== "sending" && messageRow.entry.status !== "save_pending"
                                  && messageList.canEdit && !messageList.editingId
                         glyph: "edit"
                         hint: qsTr("Edit message")
@@ -1353,12 +1385,11 @@ ListView {
                     Item { Layout.fillWidth: true; visible: !footer.alignTools }
                 }
             }
-            // Interleaved updates can finish out of order. Keep each short
-            // reply with its own question, outside the editable answer.
+            // Keep legacy brief replies readable without treating them as answers.
             Loader {
                 id: brief
                 readonly property string reply: messageRow.entry.inputKind === "steer"
-                    ? messageRow.entry.steerReply || messageList.liveRun?.steerReplies?.[messageRow.entry.id] || "" : ""
+                    ? messageRow.entry.steerReply || "" : ""
                 active: !messageRow.editing && reply.length > 0
                 visible: active
                 Layout.fillWidth: true

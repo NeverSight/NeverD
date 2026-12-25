@@ -280,13 +280,6 @@ private:
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
   QPointer<ModelClient> GoalReviewer;
-  QNetworkAccessManager *ReplyPool = nullptr;
-  QList<ModelClient *> ReplyClients;
-  QString PreviousUpdate;
-  QVariantMap SteerReplies;
-  ModelClient *steerReplyClient();
-  void replyToSteer(const QString &inputId, const QString &userText);
-  void stopSteerReplies();
   void reviewGoal(const QString &answer, std::function<void()> finish);
   QJsonArray SharedMemory;
   QJsonArray MemoryEvidence;

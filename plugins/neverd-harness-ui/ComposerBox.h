@@ -13,6 +13,7 @@
 #include "ChatStyle.h"
 
 #include <QFrame>
+#include <QInputMethodEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -34,9 +35,12 @@ public:
     const bool focused = Field && Field->hasFocus();
     if (Color.highContrast())
       return Color("ChatInput");
-    if (Color("Text").lightnessF() > 0.5)
-      return Color(focused ? "ChatInput" : "Input");
-    return mix(Color("ChatInput"), Color("Text"), focused ? 0.085f : 0.055f);
+    if (!focused)
+      return Color.layer(Color.dark() ? 0.056f : 0.088f);
+    // On light themes ChatInput and the page are both white. Keep the
+    // writing area distinct without a colored focus rectangle.
+    return Color.dark() ? mix(Color("ChatInput"), Color.paper(), 0.40f)
+                        : Color.layer(0.044f);
   }
 
 protected:
@@ -60,7 +64,8 @@ protected:
     const bool focused = Field && Field->hasFocus();
     painter.setPen(Color.highContrast()
                        ? QPen(Color(focused ? "Focus" : "InputBorder"))
-                       : QPen(Qt::NoPen));
+                   : focused && !Color.dark() ? QPen(Color.layer(0.128f))
+                                              : QPen(Qt::NoPen));
     painter.setBrush(surface());
     painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
                             CardRadius, CardRadius);
@@ -84,7 +89,24 @@ public:
     parent->setField(this);
   }
 
+  void setHint(const QString &hint) {
+    Hint = hint;
+    if (!Composing)
+      setPlaceholderText(Hint);
+  }
+  bool composing() const { return Composing; }
+
 protected:
+  // A preedit is visible ink but not yet document text. QPlainTextEdit
+  // can draw the placeholder under the first syllable of an empty field.
+  void inputMethodEvent(QInputMethodEvent *event) override {
+    setComposing(!event->preeditString().isEmpty());
+    QPlainTextEdit::inputMethodEvent(event);
+  }
+  void focusOutEvent(QFocusEvent *event) override {
+    QPlainTextEdit::focusOutEvent(event);
+    setComposing(false);
+  }
   bool event(QEvent *event) override {
     if (event->type() == QEvent::Paint)
       QPainter(this).fillRect(rect(), Composer.surface());
@@ -92,7 +114,16 @@ protected:
   }
 
 private:
+  void setComposing(bool active) {
+    if (Composing == active)
+      return;
+    Composing = active;
+    setPlaceholderText(Composing ? QString{} : Hint);
+  }
+
   const ComposerBox &Composer;
+  QString Hint;
+  bool Composing = false;
 };
 } // namespace neverd::gui::pluginui
 #endif // NEVERD_PLUGINS_HARNESS_UI_COMPOSERBOX_H

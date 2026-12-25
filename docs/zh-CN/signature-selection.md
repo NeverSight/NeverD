@@ -8,7 +8,7 @@
 
 `neverd sigs INPUT --auto --sig-base signatures` 会在打开、解析或映射缓存条目之前选出模式文件。SDK 和 GUI 使用同一套 `SignatureDB` 选择逻辑。显式的 `--sig-file` 和 `--sig-dir` 加载保持调用方所选的内容。目录选择涵盖普通的 `.pat` 和 NeverD 的 `.npat` 模式，二者共用库名主干和编号分卷。`.npat` 文件带有显式的上下文约束，旧版读取器会忽略这些文件，只保留普通签名包。
 
-工作台默认不在打开文件时自动应用签名。启用该选项后，只从程序旁的 `signature/` 目录加载。CLI 的 `--auto` 也优先使用该目录，兼容旧版 `signatures/` 目录；显式指定的 `--sig-base` 优先级更高。已识别的 Linux 内核使用独立的 `linux-kernel` 签名树；压缩的 x86 启动镜像需要先解包。
+工作台默认不在打开文件时自动应用签名。启用该选项后，优先使用程序旁的 `signature/` 目录；该处的悬空符号链接视为缺失。若未找到，则依次尝试 `NEVERD_SIGNATURE_DIR` 和用户数据目录（macOS 为 `~/Library/Application Support/NeverD/signature`，若存在也会使用 `/Library/Application Support/NeverD/signature`）。CLI 的 `--auto` 在 `neverd` 旁的 `signature/` 与旧版 `signatures/` 之后使用同一回退；`--sig-base` 覆盖搜索。回退目录须包含 `pe`、`elf`、`macho` 和 `features`。macOS 发行包不再内置签名树。`neverd sigs --fetch` 查询 NeverSight/NeverD 的 GitHub Releases，下载最新的 `*-signatures.tar.xz`（含每日 nightly 预发布），在该发行提供时核对 `SHA256SUMS`，并安装到用户数据目录。工作台在找不到本地树时提供同样的下载。`NEVERD_SIGNATURE_URL` 和 `NEVERD_SIGNATURE_TAG` 可固定某一归档。`NEVERD_SIGNATURE_SUMS_URL`、`NEVERD_SIGNATURE_SHA256` 和 `NEVERD_SIGNATURE_RELEASES_API_URL` 可覆盖测试用的校验列表与发行查询。若无法读取发行列表，则回退到 `v<version>` 发行上的 `neverd-<version>-signatures.tar.xz`。离线用户也可自行解压到该目录。已识别的 Linux 内核使用独立的 `linux-kernel` 签名树；压缩的 x86 启动镜像需要先解包。
 
 ## 选择步骤
 

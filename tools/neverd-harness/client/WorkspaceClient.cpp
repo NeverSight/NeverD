@@ -59,7 +59,9 @@ void SideChatClient::discardQueuedInput(const QString &id) {
 }
 
 bool SideChatClient::update(const QJsonObject &message) {
-  const auto fields = message.value("values").toObject();
+  auto fields = message.value("values").toObject();
+  if (PendingDraftId)
+    fields.remove("draft");
   merge(State, fields);
 #define HARNESS_SIDE_PROPERTY(Type, Name, Signal)                              \
   if (fields.contains(#Name))                                                  \
@@ -240,6 +242,30 @@ bool WorkspaceClient::waitFor(const bool &completed) {
   return completed && TransportError.isEmpty();
 }
 
+qint64 WorkspaceClient::postInput(const QString &objectId, const QString &runId,
+                                  bool side) {
+  if (!Ready || (side && !Side))
+    return 0;
+  const auto ticket = ++RequestId;
+  // Use the same ordered stream as draft changes. In particular, don't
+  // defer the read of the draft to the next event loop or the next chat.
+  const auto message =
+      !runId.isEmpty() ? wire::invoke(ticket, "steerDraft",
+                                      wire::arguments(objectId, runId, side))
+      : side ? wire::invoke(ticket, "sendSideRequest", {})
+             : wire::invoke(ticket, "sendRequest", wire::arguments(objectId));
+  if (!Process.send(message)) {
+    fail(tr("Could not send a request to NeverD Harness CLI."));
+    return 0;
+  }
+  Posted.insert(ticket);
+  QTimer::singleShot(kRequestTimeoutMs, this, [this, ticket] {
+    if (Posted.contains(ticket))
+      fail(tr("NeverD Harness CLI did not answer the request."));
+  });
+  return ticket;
+}
+
 QJsonValue WorkspaceClient::request(const QString &name, const QJsonArray &args,
                                     const QString &sideId) {
   if (!Ready || (name == "setDraft" && args.at(0) == State.value("draft")))
@@ -253,11 +279,18 @@ QJsonValue WorkspaceClient::request(const QString &name, const QJsonArray &args,
       (name == "createPublicDraft" && args.at(0).toBool()) ||
       (name == "prepareReplyRecovery" && args.at(2).toBool()))
     ShowChat = true;
-  // Main drafts are optimistic; side chats use an ordered round trip.
-  if (name == "setDraft" && sideId.isEmpty()) {
-    State["draft"] = args.at(0);
-    PendingDraftId = ++RequestId;
-    if (!Process.send(wire::invoke(PendingDraftId, name, args)))
+  // Neither editor should wait for a CLI round trip on each keystroke.
+  if (name == "setDraft" || name == "side.setDraft") {
+    const bool side = name == "side.setDraft";
+    if (side && (!Side || Side->id() != sideId))
+      return {};
+    auto &state = side ? Side->State : State;
+    state["draft"] = args.at(0);
+    (side ? Side->PendingDraftId : PendingDraftId) = ++RequestId;
+    auto message = wire::invoke(RequestId, name, args);
+    if (side)
+      message["sideChat"] = sideId;
+    if (!Process.send(message))
       fail(tr("Could not send a request to NeverD Harness CLI."));
     return {};
   }
@@ -279,6 +312,9 @@ void WorkspaceClient::fail(const QString &error) {
     return;
   Ready = false;
   TransportError = error;
+  for (const auto ticket : std::as_const(Posted))
+    Events.append({{"type", "input_settled"}, {"id", ticket}});
+  Posted.clear();
   if (Initialized) {
     Events.append({{"type", "operation_error"}, {"text", error}});
     NotifyTimer.start();
@@ -302,10 +338,20 @@ void WorkspaceClient::receive(const QJsonObject &message) {
     const auto id = message.value("id").toInteger();
     if (id == PendingDraftId)
       PendingDraftId = 0;
-    if (id != RequestId || ReplyReceived)
-      return;
-    Reply = message.value("result");
-    ReplyReceived = true;
+    if (Side && id == Side->PendingDraftId) {
+      Side->PendingDraftId = 0;
+      Side->Changed.insert("draftChanged");
+    }
+    if (Posted.remove(id)) {
+      Events.append({{"type", "input_settled"},
+                     {"id", id},
+                     {"accepted", message.value("result").toBool()}});
+    } else {
+      if (id != RequestId || ReplyReceived)
+        return;
+      Reply = message.value("result");
+      ReplyReceived = true;
+    }
     if (message.contains("error"))
       Events.append(
           {{"type", "operation_error"}, {"text", message.value("error")}});
@@ -350,7 +396,10 @@ void WorkspaceClient::notify() {
   for (const auto &event : events) {
     const auto type = event.value("type").toString();
     const auto text = event.value("text").toString();
-    if (type == "operation_error")
+    if (type == "input_settled")
+      emit inputSettled(event.value("id").toInteger(),
+                        event.value("accepted").toBool());
+    else if (type == "operation_error")
       emit operationError(text);
     else if (type == "notice")
       emit notice(text);

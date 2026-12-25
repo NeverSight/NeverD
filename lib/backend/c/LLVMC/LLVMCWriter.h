@@ -880,6 +880,7 @@ public:
   /// resolveImportCalleeName before UserImportIdentifiers renames it.
   std::string importCalleeCName(const llvm::Value *Callee) const;
   bool isImportCalleeOnlyLoad(const llvm::LoadInst *LI) const;
+  bool isInlineFrameFill(const llvm::CallBase &Call) const;
   bool writeIntrinsicCall(llvm::CallBase &Call, int Indent);
   bool writeInlineAsmCall(llvm::CallInst &Call, const std::string &Name,
                           int Indent);

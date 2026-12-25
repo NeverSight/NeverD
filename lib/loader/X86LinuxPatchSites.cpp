@@ -11,6 +11,8 @@
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ProloguePatterns.h"
+#include "neverd/support/SortedSearch.h"
 #include "neverd/support/X86LinuxJumpLabel.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -426,6 +428,51 @@ static void localGroups(const llvm::object::ELFObjectFileBase &File,
   }
 }
 
+// Dynamic ftrace identifies a callee by the return PC of its entry
+// probe. The table can also contain NOPs, which are not calls to retain.
+struct FtraceTable {
+  va_t Start = 0, End = 0, Probe = 0;
+  bool Invalid = false;
+
+  void observe(const Symbol &S) {
+    if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
+      return;
+    va_t *Field = llvm::StringSwitch<va_t *>(S.Name)
+                      .Case("__start_mcount_loc", &Start)
+                      .Case("__stop_mcount_loc", &End)
+                      .Case("__fentry__", &Probe)
+                      .Default(nullptr);
+    if (Field) {
+      Invalid |= (*Field && *Field != S.Addr) || !S.Addr ||
+                 S.IsFunc != (Field == &Probe);
+      *Field = S.Addr;
+    }
+  }
+
+  void collect(const BinaryImage &Image, std::vector<va_t> &Sites) const {
+    const unsigned Word = Image.getPointerSize();
+    if (Invalid || !Start || Start >= End || Start % Word || End % Word ||
+        !Probe || !Image.isCodeAddress(Probe))
+      return;
+    const auto *Table = tableBytes(Image, Start, End - Start);
+    if (!Table)
+      return;
+    const auto Len = getDirectBranchLength(Image.Arch);
+    for (uint64_t Off = 0; Off < End - Start; Off += Word) {
+      const va_t Site = readPtr(Table + Off, Word == 8);
+      const auto *Bytes = Image.readVA(Site, Len);
+      if (!Bytes || !Image.isCodeRange(Site, Len))
+        continue;
+      const auto Call = decodeDirectBranch(Image.Arch, Image.Mode, Bytes, Len,
+                                           Site, {.Calls = true});
+      if (Call && Call->target() == Probe)
+        Sites.push_back(Site);
+    }
+    if (!std::is_sorted(Sites.begin(), Sites.end()))
+      llvm::sort(Sites);
+  }
+};
+
 struct LogDataBounds {
   va_t Start = 0, Mutable = 0, MutableEnd = 0, End = 0;
   bool Invalid = false;
@@ -463,12 +510,14 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
   llvm::SmallVector<std::pair<const Symbol *, llvm::StringRef>, 16> Parts;
   llvm::SmallVector<va_t, 1> VerifierLogs;
   LogDataBounds Bounds;
+  FtraceTable Ftrace;
   auto Stated = [](const Symbol &S) {
     return S.IsFunc && !S.IsSection && !S.IsBoundaryGuess && S.Size &&
            S.Origin == NameOrigin::Stated;
   };
   for (const auto &S : Image.Symbols) {
     Bounds.observe(S);
+    Ftrace.observe(S);
     if (!Stated(S))
       continue;
     llvm::StringRef Name = S.Name;
@@ -582,6 +631,11 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     Parents.try_emplace(Name);
     Parts.emplace_back(&S, Name);
   }
+  Ftrace.collect(Image, Sites.FtraceSites);
+  if (!Sites.FtraceSites.empty()) {
+    Sites.FtraceTableStart = Ftrace.Start;
+    Sites.FtraceTableSize = Ftrace.End - Ftrace.Start;
+  }
   Sites.LogData = Bounds.prefix();
   for (const auto &S : Image.Symbols) {
     if (!Stated(S))
@@ -640,6 +694,30 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
 }
 
 } // namespace
+
+bool X86LinuxPatchSites::hasFtraceSites(const BinaryImage &Image) const {
+  return !FtraceSites.empty() &&
+         !Image.hasBytePatchIn(FtraceTableStart, FtraceTableSize);
+}
+
+bool isX86LinuxTracedEntry(const BinaryImage &Image, va_t Entry) {
+  if (!Image.X86LinuxSites || !Image.X86LinuxSites->hasFtraceSites(Image))
+    return false;
+  const auto &Sites = Image.X86LinuxSites->FtraceSites;
+  const auto I = sorted::lowerBound64(Sites.data(), Sites.size(), Entry);
+  if (I == Sites.size())
+    return false;
+  const auto Prefix = Sites[I] - Entry;
+  if (Prefix) {
+    if (Prefix != x86::kEndbrLen)
+      return false;
+    const auto *Bytes = Image.readVA(Entry, Prefix);
+    if (!Bytes || x86BranchTargetMarkerLength(Bytes, Prefix) != Prefix)
+      return false;
+  }
+  return !Image.hasBytePatchIn(Entry,
+                               Prefix + getDirectBranchLength(Image.Arch));
+}
 
 const X86LinuxPatchSites::ColdPart *x86LinuxColdPart(const BinaryImage &Image,
                                                      va_t Entry) {
@@ -735,7 +813,8 @@ void readX86LinuxPatchSites(BinaryImage &Image,
   linkedFunctions(Image, *Sites, File);
   if (!Sites->Warnings.empty() || !Sites->FatalBugs.empty() ||
       !Sites->Jumps.empty() || !Sites->RegisterFixups.empty() ||
-      !Sites->ColdParts.empty() || !Sites->Loggers.empty())
+      !Sites->ColdParts.empty() || !Sites->Loggers.empty() ||
+      !Sites->FtraceSites.empty())
     Image.X86LinuxSites = std::move(Sites);
 }
 

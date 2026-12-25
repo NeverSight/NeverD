@@ -244,6 +244,14 @@ bool ChatPicker::complete() {
   return true;
 }
 
+void ChatPicker::refreshIcons() {
+  for (int row = 0; row < Rows->count(); ++row) {
+    auto *item = Rows->item(row);
+    const auto &entry = Entries.at(item->data(Source).toInt());
+    item->setIcon(chatIcon(entry.Icon, Color(entry.Ink)));
+  }
+}
+
 void ChatPicker::filter(const QString &text) {
   Rows->clear();
   const auto parts =

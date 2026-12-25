@@ -80,6 +80,10 @@ component requires the workbench.
   fits the view within the parent's free area. An anchored view leaves its
   anchor while the property is set, and views anchored to a moved view follow
   it. Clear the property to return the view to its original place.
+  If a view follows the pointer directly, set `ViewMovingProperty` to
+  true for the drag. This suspends host placement of that view only.
+  Publish the final position and clear the flag on release. Clear it
+  also on cancellation or before detaching the view.
 - `captureContext` returns the active workbench selection and project identity.
   `watchContext` scopes its observer to the activation and the receiving
   `QObject`. Use `attachSession` for a private read-only MCP connection and

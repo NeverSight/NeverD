@@ -438,8 +438,8 @@ public:
   void undo();
   void redo();
   void loadSignatures(const QString &path, bool tree);
-  /// The signature tree beside the workbench executable, which builds and
-  /// packages stage and Options > General can apply on every open.
+  /// The signature tree the workbench applies: first beside the executable,
+  /// then NEVERD_SIGNATURE_DIR and the user data directory.
   static QString bundledSignatureTree();
   /// Applies bundledSignatureTree() now. Without it, says where it looked and
   /// sends nothing.

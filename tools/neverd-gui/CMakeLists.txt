@@ -81,7 +81,10 @@ include(app/DesktopIpc.cmake)
 list(REMOVE_ITEM NEVERD_GUI_APP_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/app/InstanceServer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/app/DeepLink.cpp")
-add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES} web/PackageReviewDialog.cpp)
+add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES} web/PackageReviewDialog.cpp
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/sigs/SignatureInstall.cpp")
+target_compile_definitions(neverd_gui_app PUBLIC
+  NEVERD_VERSION_STRING="${PROJECT_VERSION}")
 target_include_directories(neverd_gui_app PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/app"
   # Listing roles and address classes are shared with the worker, and
@@ -381,6 +384,17 @@ if(BUILD_TESTING)
   add_test(NAME NeverDGuiUpdate COMMAND neverd-gui-update-tests)
   set_tests_properties(NeverDGuiUpdate PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+  qt_add_executable(neverd-gui-signature-download-tests
+    tests/SignatureDownloadTests.cpp)
+  target_link_libraries(neverd-gui-signature-download-tests PRIVATE
+    neverd_gui_app Qt6::Test Qt6::Network)
+  set_target_properties(neverd-gui-signature-download-tests PROPERTIES
+    WIN32_EXECUTABLE FALSE)
+  add_test(NAME NeverDGuiSignatureDownload
+    COMMAND neverd-gui-signature-download-tests)
+  set_tests_properties(NeverDGuiSignatureDownload PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30 LABELS "GUI;Signatures")
 
   qt_add_executable(neverd-gui-unit-tests tests/WorkbenchUnitTests.cpp)
   qt_add_executable(neverd-gui-wheel-tests tests/WheelInputTests.cpp)

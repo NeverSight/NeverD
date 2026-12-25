@@ -95,6 +95,7 @@
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -10174,6 +10175,32 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
   case ExprKind::Const: {
     if (InSegmentOffset)
       return constStr(E.ConstVal, E.Type);
+    // The address of an object's bytes, as the integer or the pointer the
+    // expression is.  An integer the machine computes with stays an
+    // integer: `~` or a multiplication takes no pointer.
+    const auto BackingAddress = [&](const std::string &Backing) {
+      if (E.Type && E.Type->Kind == NdTypeKind::Int && !E.Type->IsEnum)
+        return E.Type->Size == sizeof(uint64_t) && !E.Type->IsSigned &&
+                       getTargetRegInfo(Opts.TheArch).PointerSize ==
+                           sizeof(uint64_t)
+                   ? typedText(E, "(uintptr_t)" + Backing, E.Type->Size,
+                               /*IsSigned=*/false)
+                   : "(" + typeToC(E.Type) + ")(uintptr_t)" + Backing;
+      return IntegerViewOperands.count(&E)
+                 ? PointerInteger("(uintptr_t)" + Backing)
+                 : Backing;
+    };
+    // The addresses a walk's cursor starts at and the one it is compared
+    // with are addresses of the object walked, one past its end among them,
+    // whatever else names their bytes (WalkAddresses): a string, a named
+    // object, the next section.
+    if (const auto Walk = WalkAddresses.find(&E); Walk != WalkAddresses.end()) {
+      if (const auto Address =
+              imageBackingAddressWith(E.ConstVal, Walk->second))
+        return BackingAddress(*Address);
+      throw std::runtime_error(
+          "HighC cannot name the object a walk and its bound are in");
+    }
     if (E.ConstProvenance == ConstantAddressProvenance::DataAddress &&
         E.AddressOwnerVA == E.ConstVal)
       if (auto Label = TextLabels.find(E.ConstVal); Label != TextLabels.end())
@@ -10221,13 +10248,13 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (E.ConstProvenance == ConstantAddressProvenance::Scalar ||
         E.ConstProvenance == ConstantAddressProvenance::AddressFragment)
       return constStr(E.ConstVal, E.Type);
-    // An indexed section can start at zero (e.g. Linux per-CPU data).
-    // Another function collecting that backing must not turn a null
-    // argument or arithmetic zero into its address. An explicit address
-    // or relocation owner still follows the normal object rules below.
-    if (!E.ConstVal &&
-        E.ConstProvenance == ConstantAddressProvenance::Unknown &&
-        E.AddressOwnerVA == InvalidVA)
+    // Another function can materialize a shared backing at zero. Neither
+    // null nor a number that coincides with a per-CPU offset names that
+    // backing. Keep explicit addresses and relocation owners distinct.
+    if (E.ConstProvenance == ConstantAddressProvenance::Unknown &&
+        E.AddressOwnerVA == InvalidVA &&
+        (!E.ConstVal ||
+         (Opts.Image && isLinkedPerCpuOffset(*Opts.Image, E.ConstVal))))
       return constStr(E.ConstVal, E.Type);
     // A narrow integer occurrence is not a complete machine pointer. Its
     // bits may coincide with an image string, including after a register
@@ -10300,20 +10327,8 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (ImageObjects.count(E.ConstVal) ||
         E.ConstProvenance == ConstantAddressProvenance::Address ||
         E.ConstProvenance == ConstantAddressProvenance::DataAddress)
-      if (auto Backing = ownedImageBackingAddress(E)) {
-        // An integer the machine computes with stays an integer: `~` or a
-        // multiplication takes no pointer.
-        if (E.Type && E.Type->Kind == NdTypeKind::Int && !E.Type->IsEnum)
-          return E.Type->Size == sizeof(uint64_t) && !E.Type->IsSigned &&
-                         getTargetRegInfo(Opts.TheArch).PointerSize ==
-                             sizeof(uint64_t)
-                     ? typedText(E, "(uintptr_t)" + *Backing, E.Type->Size,
-                                 /*IsSigned=*/false)
-                     : "(" + typeToC(E.Type) + ")(uintptr_t)" + *Backing;
-        return IntegerViewOperands.count(&E)
-                   ? PointerInteger("(uintptr_t)" + *Backing)
-                   : *Backing;
-      }
+      if (auto Backing = ownedImageBackingAddress(E))
+        return BackingAddress(*Backing);
     if (auto Name = imageObjectName(E.ConstVal)) {
       // An array is its own address in C, which a string parameter takes.
       const auto Object = ImageObjects.find(E.ConstVal);
@@ -11776,18 +11791,30 @@ HighCWriter::ownedImageBackingAddress(const HighExpr &Const) const {
       if (!Sec.isReadable() || Sec.VA != Owner || Sec.Size == 0 ||
           Sec.Size > InvalidVA - Sec.VA || Const.ConstVal != Sec.VA + Sec.Size)
         continue;
-      const va_t Last = Const.ConstVal - 1;
-      for (const ImageBacking &Backing : ImageBackings) {
-        if (Last < Backing.Base)
-          break;
-        if (Last < Backing.End)
-          return "&" + Backing.Name + "[" +
-                 std::to_string(Backing.Pad + (Const.ConstVal - Backing.Base)) +
-                 "]";
-      }
+      if (auto End =
+              imageBackingAddressWith(Const.ConstVal, Const.ConstVal - 1))
+        return End;
       break;
     }
   return imageBackingAddress(Const.ConstVal);
+}
+
+std::optional<std::string>
+HighCWriter::imageBackingAddressWith(va_t Address, va_t From) const {
+  if (From > Address)
+    return std::nullopt;
+  for (const ImageBacking &Backing : ImageBackings) {
+    if (From < Backing.Base)
+      break;
+    if (From < Backing.End)
+      return Address > Backing.End
+                 ? std::nullopt
+                 : std::optional<std::string>(
+                       "&" + Backing.Name + "[" +
+                       std::to_string(Backing.Pad + (Address - Backing.Base)) +
+                       "]");
+  }
+  return std::nullopt;
 }
 
 std::optional<va_t> HighCWriter::anchoredOwner(const HighExpr &Const) const {

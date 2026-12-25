@@ -1516,6 +1516,9 @@ bool LowToMedConverter::bindFormattedCall(MedBlock &MB, MedOp &MOp,
     if (Argument.Pointer)
       MOp.ExactPointerInputs |= uint64_t(1) << (MOp.NumInputs - 1);
     if (Argument.EntryStackOffset) {
+      // A double in a stack word is that word's bits.
+      if (Argument.Floating)
+        MOp.ExactFloatInputs |= uint64_t(1) << (MOp.NumInputs - 1);
       MOp.addInput(loadCallStackArgument(MB, LOp, Argument.EntryStackOffset,
                                          Argument.Bytes, MOp.IsTailCall));
       continue;
@@ -2709,6 +2712,8 @@ MedFunc LowToMedConverter::convertFunction(
     Func.RegistrationSEH4PhysicalFrame = std::move(SEHPhysical->Frame);
   Func.CalleePopBytes = Low.CalleePopBytes;
   Func.ConsumesX87Argument = Low.ConsumesX87Argument;
+  Func.ForwardsArguments =
+      CallArgumentForwarders && CallArgumentForwarders->count(Low.Entry);
   bool HasReturn = false, AllX87Returns = true;
   for (const LowBlock &Block : Low.Blocks)
     for (const LowOp &Op : Block.Ops)

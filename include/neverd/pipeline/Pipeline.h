@@ -490,10 +490,10 @@ struct PipelineResult {
   /// The bytes each import of CallEntryStackSlots pops as it returns, by the
   /// stub or slot a call names it by: a stdcall routine's arguments.
   std::map<va_t, int> CallEntryStackPops;
-  /// The integer arguments each prototyped import takes, by the stub or slot
-  /// a call names it by, where the setup of each call gives it its arguments
-  /// (Windows on ARM64): a call to one passes that many and no other
-  /// register.
+  /// Proven counts where the caller's setup supplies the actual operands.
+  /// Windows on ARM64 counts integer registers by import stub or slot.
+  /// On linked i386 Linux, entry locations can prove the total word count
+  /// (regparm prefix and stack suffix) even for an omitted direct callee.
   std::map<va_t, int> CallEntryArgumentCounts;
   /// Complete fixed scalar FP import signatures, with no integer or stack
   /// parameters. Their register uses must reach SSA before call setup scans.
@@ -532,6 +532,10 @@ struct PipelineResult {
   /// Entries of indirect-call dispatchers (`_guard_dispatch_icall`): a call to
   /// one passes the argument registers its caller set.
   SharedValue<std::set<va_t>> CallDispatchThunks;
+  /// Entries of the functions that only hand the arguments they are entered
+  /// with on to a routine one of them names (argumentForwarders): call
+  /// recovery passes such a function's parameters through its call.
+  SharedValue<std::set<va_t>> CallArgumentForwarders;
   /// Register position of the first variadic argument of each lifted Win64
   /// variadic callee, keyed by callee entry: a call to one passes the fixed
   /// arguments and the variadic argument registers its caller set.

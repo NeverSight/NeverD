@@ -257,8 +257,14 @@ define i32 @also_pass_pointer() {
     Out.flush();
     EXPECT_NE(Source.find("IcmpCloseHandle("), std::string::npos) << Source;
     const bool ReadAsValue = Fn.getName() == "also_pass_pointer";
-    EXPECT_EQ(Source.find("volatile uint8_t") != std::string::npos, ReadAsValue)
+    // Calling through the import does not itself need a data read.
+    // Passing the slot as a value needs one volatile i64, not eight bytes.
+    EXPECT_EQ(llvm::StringRef(Source).count(
+                  "const volatile struct __attribute__((packed, may_alias)) "
+                  "{ uint64_t value; }"),
+              ReadAsValue ? 1u : 0u)
         << Source;
+    EXPECT_EQ(Source.find("volatile uint8_t"), std::string::npos) << Source;
     EXPECT_EQ(Source.find("unk_180000000") != std::string::npos, ReadAsValue)
         << Source;
   }

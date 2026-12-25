@@ -60,12 +60,14 @@
 #include "ReportTable.h"
 #include "Resolve.h"
 #include "SafetyScanDialog.h"
+#include "ScreenRoom.h"
 #include "ScriptRecoveryDialog.h"
 #include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "SetTypeDialog.h"
 #include "SettingsKeys.h"
 #include "ShortcutHint.h"
+#include "SignatureLibrary.h"
 #include "SingleLineText.h"
 #include "SoftwareUpdateDialog.h"
 #include "SymbolTablePromptDialog.h"
@@ -211,7 +213,7 @@ bool restorePanes(QWidget &window, const QByteArray &data,
 
   // A docked or closed tab keeps its last floating rect. Older restores
   // repeatedly scaled these rectangles until detaching could allocate an
-  // enormous backing store. Drop only the unusable hint, not the tab's slot.
+  // enormous backing store. Replace only the unusable hint, not the tab's slot.
   const auto *screen = window.screen();
   const auto desktop = screen->virtualGeometry().size();
   const auto oversized = [desktop](const QJsonObject &rect) {
@@ -223,7 +225,12 @@ bool restorePanes(QWidget &window, const QByteArray &data,
     auto dock = item.toObject();
     auto position = dock.value("lastPosition").toObject();
     if (oversized(position.value("lastFloatingGeometry").toObject())) {
-      position.remove("lastFloatingGeometry");
+      // With no hint, detaching inherits the dock group's size, which
+      // itself can exceed a smaller display. Leave room for the title bar.
+      const auto room = screen->availableGeometry();
+      QRect fallback({}, fitToScreen(window.size(), room.size()));
+      fallback.moveCenter(room.center());
+      position.insert("lastFloatingGeometry", layoutRect(fallback));
       dock.insert("lastPosition", position);
       item = dock;
     }
@@ -883,6 +890,7 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   buildStatusBar();
   connectSession();
   microsoftSymbols_ = new MicrosoftSymbols(session_, this);
+  signatureLibrary_ = new SignatureLibrary(session_, this);
   connect(&session_, &Session::stateChanged, this, [this] {
     if (debugPromptPending_ && session_.connected()) {
       auto [path, options] = *std::exchange(debugPromptPending_, std::nullopt);
@@ -936,24 +944,18 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
                                  handleHandoff(peer, request);
                                });
   if (!bundledHarnessManifest.isEmpty()) {
-    pluginUi_->previewObservation = [this](const QString &question) {
-      previewObservation(question);
+    pluginUi_->previewObservation = [this](QWidget *owner,
+                                           const QString &question) {
+      previewObservation(owner, question);
     };
   }
-  const auto comeToFront = [this] {
-    if (isMinimized())
-      setWindowState(windowState() & ~Qt::WindowMinimized);
-    raise();
-    activateWindow();
-  };
-  instances_.setRaiseHandler([comeToFront](const QString &token) {
+  instances_.setRaiseHandler([this](const QString &token) {
     useActivationToken(token);
-    comeToFront();
+    raiseWorkspace();
   });
   instances_.setLinkHandler(
-      [this, comeToFront](const DeepLink &link,
-                          std::function<void(const QString &)> done) {
-        comeToFront();
+      [this](const DeepLink &link, std::function<void(const QString &)> done) {
+        raiseWorkspace();
         openLink(link, std::move(done));
       });
   if (!instances_.start() &&
@@ -2052,6 +2054,9 @@ void MainWindow::connectSession() {
     updateActions();
     disassembly_->focusContent();
     openPendingLink();
+    if (QSettings().value(settings::AutoSignatures).toBool() &&
+        !QFileInfo(Session::bundledSignatureTree()).isDir())
+      signatureLibrary_->offerDownload(true);
     // Scripted command lines run once the opening state has settled.
     if (!pendingCommands_.isEmpty())
       QTimer::singleShot(
@@ -2872,14 +2877,14 @@ void MainWindow::connectActions() {
     openDock(dock);
   };
   on(ActionId::FileObjectInspector, [this, openObjectInspector] {
-    const auto Path =
-        QFileDialog::getOpenFileName(this, tr("Inspect an artifact"));
+    const auto Path = QFileDialog::getOpenFileName(commandWindow(),
+                                                   tr("Inspect an artifact"));
     if (!Path.isEmpty())
       openObjectInspector(Path);
   });
   on(ActionId::FileObjectInspectorDirectory, [this, openObjectInspector] {
     const auto Path = QFileDialog::getExistingDirectory(
-        this, tr("Inspect an artifact folder"));
+        commandWindow(), tr("Inspect an artifact folder"));
     if (!Path.isEmpty())
       openObjectInspector(Path);
   });
@@ -2951,8 +2956,12 @@ void MainWindow::connectActions() {
     if (!path.isEmpty())
       session_.loadSignatures(path, true);
   });
-  on(ActionId::FileLoadBundledSignatures,
-     [this] { session_.loadBundledSignatures(); });
+  on(ActionId::FileLoadBundledSignatures, [this] {
+    if (!QFileInfo(Session::bundledSignatureTree()).isDir())
+      signatureLibrary_->offerDownload(true);
+    else
+      session_.loadBundledSignatures();
+  });
   on(ActionId::FileExportListing, [this] { exportCurrent(false); });
   on(ActionId::FileExportPseudocode, [this] { exportCurrent(true); });
   on(ActionId::FileSave, [this] { session_.save(); });
@@ -3311,15 +3320,15 @@ void MainWindow::connectActions() {
       }
   });
   on(ActionId::OptionsPlugins, [this] {
-    showModelessDialog(new PluginManagerDialog(session_.pluginServices(), this),
-                       this);
+    auto *dialog =
+        new PluginManagerDialog(session_.pluginServices(), commandView());
+    showModelessDialog(dialog, dialog->parentWidget());
   });
   on(ActionId::OptionsModelScan, [this] {
-    auto *dialog = new ModelScanDialog(session_.workerPath(), this);
+    auto *dialog = new ModelScanDialog(session_.workerPath(), commandView());
     connect(dialog, &ModelScanDialog::nativeComponentRequested, this,
             &MainWindow::openFile);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->show();
+    showModelessDialog(dialog, dialog->parentWidget());
   });
   on(ActionId::OptionsMemorySafetyScan, [this] {
     auto *dialog = new SafetyScanDialog(session_.queries(), commandView());
@@ -3427,7 +3436,7 @@ void MainWindow::connectActions() {
 
 void MainWindow::addAnalysisSection() {
   const auto epoch = session_.epoch();
-  auto *dialog = new QDialog(this);
+  auto *dialog = new QDialog(commandWindow());
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowModality(Qt::WindowModal);
   dialog->setWindowTitle(tr("Add analysis section"));
@@ -4728,12 +4737,12 @@ void MainWindow::showLocalReferences(CodeView *origin,
 }
 
 void MainWindow::showReferencesDialog(std::optional<Address> address, bool to,
-                                      CodeView *origin) {
+                                      QWidget *origin) {
   if (!address || !session_.loaded())
     return;
-  const QPointer<CodeView> view = origin;
+  const QPointer<CodeView> view = qobject_cast<CodeView *>(origin);
   const QPointer<DisassemblyView> assembly = disassembly_;
-  auto *source = origin ? static_cast<QWidget *>(origin) : browserView();
+  auto *source = origin ? origin : browserView();
   const auto epoch = session_.epoch();
   const auto function = view ? view->text()->function() : std::nullopt;
   const auto representation = view ? view->representation() : QString();
@@ -5581,6 +5590,17 @@ QWidget *MainWindow::browserView() const {
     if (dock->group() == anchor->group() && dock->widget()->isVisible())
       return dock->widget();
   return view;
+}
+
+QWidget *MainWindow::raiseWorkspace() {
+  // External requests have no focused command widget. In focus mode the
+  // workbench surface is the workspace that covers the original window.
+  auto *owner = focusSidebar_ ? focusSidebar_->window() : this;
+  if (owner->isMinimized())
+    owner->setWindowState(owner->windowState() & ~Qt::WindowMinimized);
+  owner->raise();
+  owner->activateWindow();
+  return owner;
 }
 
 QWidget *MainWindow::commandWindow() const {

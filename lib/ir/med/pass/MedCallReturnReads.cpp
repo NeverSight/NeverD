@@ -1144,12 +1144,15 @@ static bool checkSourceCallReturnReads(
   if (FreshSource &&
       llvm::any_of(CallEnds, [](const auto &Entry) { return !Entry.second; })) {
     const auto Allocations = ProbedAllocations();
+    const auto Lowering =
+        Remaining ? x64_stack_probe::probedStackAllocationDefinitions(
+                        Func, *FreshSource, Image, Remaining)
+                  : std::vector<ProvenStackAllocation>{};
     const auto HandlerBounds =
-        Remaining
-            ? x86_seh::sourceHandlerCallStackRanges(Func, *FreshSource, Image,
-                                                    StackPointers, BlockEntries,
-                                                    Allocations, Remaining)
-            : std::map<const MedOp *, EntryStackOffsetRange>{};
+        Remaining ? x86_seh::sourceHandlerCallStackRanges(
+                        Func, *FreshSource, Image, StackPointers, BlockEntries,
+                        Allocations, Lowering, Remaining)
+                  : std::map<const MedOp *, EntryStackOffsetRange>{};
     if (!Remaining)
       return Exhausted();
     for (auto &[Call, End] : CallEnds)

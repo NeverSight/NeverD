@@ -3422,185 +3422,104 @@ private slots:
     QCOMPARE(server.Requests.size(), 2);
     QCOMPARE(budget->Reserved, 0);
   }
-  void steerRepliesAreIndependent() {
+  void steerUsesTheSameTurn_data() {
+    QTest::addColumn<bool>("side");
+    QTest::addColumn<QString>("update");
+    QTest::addColumn<QString>("answer");
+    QTest::newRow("stop") << false << "别查了" << "好的。";
+    QTest::newRow("typo") << true << "别差" << "好的。";
+    QTest::newRow("revise") << false << "Stop searching and summarize."
+                            << "Saturday at ten.";
+    QTest::newRow("quoted") << true << "Traduis « stop » en allemand."
+                            << "Stopp";
+  }
+
+  void steerUsesTheSameTurn() {
+    QFETCH(bool, side);
+    QFETCH(QString, update);
+    QFETCH(QString, answer);
     ModelServer server;
     QTemporaryDir directory;
     WorkspaceClient workspace(directory.filePath("home"));
     QString error;
     QVERIFY2(workspace.initialize({}, error), qPrintable(error));
     QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
-    auto config = server.profile().toJson().toVariantMap();
-    config["steerReplies"] = true;
-    config["reasoningEffort"] = "medium";
-    QVERIFY(workspace.updateModelSettings(config, "", false, ""));
-    workspace.setDraft("Write an invitation.");
-    QVERIFY(workspace.sendRequest(""));
-    QTRY_COMPARE(server.Requests.size(), 1);
-    const auto run = workspace.messages().last().toMap()["runId"].toString();
-    const auto replies = [&] {
-      return workspace.contextUsage()["run"].toMap()["steerReplies"].toMap();
+    auto profile = server.profile().toJson().toVariantMap();
+    // Even a previously opted-in profile must not fork a second responder.
+    profile["steerReplies"] = true;
+    QVERIFY(workspace.updateModelSettings(profile, "", false, ""));
+    if (side)
+      QVERIFY(workspace.createSideChat());
+    auto *chat = side ? workspace.sideChat() : nullptr;
+    QCOMPARE(bool(chat), side);
+    const auto draft = [&](const QString &text) {
+      if (chat)
+        chat->setDraft(text);
+      else
+        workspace.setDraft(text);
     };
-    workspace.setDraft("Start at 10:45.");
-    QVERIFY(workspace.steerDraft("", run, false));
-    const auto one = workspace.messages().last().toMap()["id"].toString();
-    QTRY_COMPARE(server.Requests.size(), 2);
-    const int first = 1;
-    QCOMPARE(server.Requests[first]["max_output_tokens"].toInt(),
-             model_limits::kSteerReplyOutputTokens);
-    workspace.setDraft("Sign as Lee.");
-    QVERIFY(workspace.steerDraft("", run, false));
-    const auto two = workspace.messages().last().toMap()["id"].toString();
-    QTRY_COMPARE(server.Requests.size(), 3);
-    const int second = 2;
-    QCOMPARE(server.Requests[second]["max_output_tokens"].toInt(),
-             model_limits::kSteerReplyOutputTokens);
-    server.respond(second, ModelProtocol::Responses, "I'll sign as Lee.");
-    QTRY_COMPARE(replies()[two], "I'll sign as Lee.");
-    QVERIFY(!replies().contains(one));
-    // Even a reply that finishes between two keystrokes must not start
-    // a long rewrite which the third message would immediately cancel.
-    workspace.setDraft("Mention the garden.");
-    QVERIFY(workspace.steerDraft("", run, false));
-    const auto three = workspace.messages().last().toMap()["id"].toString();
-    QTRY_COMPARE(server.Requests.size(), 4);
-    const int third = 3;
-    QCOMPARE(server.Requests[third]["max_output_tokens"].toInt(),
-             model_limits::kSteerReplyOutputTokens);
-    server.respond(third, ModelProtocol::Responses, "In the garden.");
-    QTRY_COMPARE(replies()[three], "In the garden.");
-    QTRY_COMPARE(server.Requests.size(), 5);
-    const int main = 4;
-    for (const auto i : {first, second, third, main})
-      QCOMPARE(server.Requests[i]["reasoning"].toObject()["effort"], "medium");
-    // Only the continuing answer needs an opaque replay of the reasoning.
-    for (const auto i : {first, second, third}) {
-      QVERIFY(!server.Requests[i].contains("include"));
-      QVERIFY(!server.Requests[i]["store"].toBool());
-      QVERIFY(!server.Requests[i]["instructions"].toString().contains(
-          "reasoning brief"));
-    }
-    QVERIFY(server.Requests[main]["include"].toArray().contains(
-        "reasoning.encrypted_content"));
-    QVERIFY(server.Requests[second]["tools"].toArray().isEmpty());
-    const auto input = server.Requests[main]["input"].toArray();
-    QCOMPARE(input.size(), 4);
-    QCOMPARE(input.first().toObject()["content"], "Write an invitation.");
-    QCOMPARE(input.at(1).toObject()["content"], "Start at 10:45.");
-    QCOMPARE(input.at(2).toObject()["content"], "Sign as Lee.");
-    QCOMPARE(input.last().toObject()["content"], "Mention the garden.");
-    QVERIFY(server.Requests[main]["instructions"].toString().contains(
-        "Progress is handled separately"));
-    server.respond(first, ModelProtocol::Responses, "It starts at 10:45.");
-    QTRY_COMPARE(replies()[one], "It starts at 10:45.");
-    QVERIFY(workspace.running());
-    QCOMPARE(workspace.messages().size(), 5);
-    QVERIFY(workspace.messages().at(1).toMap()["text"].toString().isEmpty());
-    server.respond(main, ModelProtocol::Responses, "Garden at 10:45. Lee");
-    QTRY_VERIFY(!workspace.running());
-    const auto answer = workspace.messages().at(1).toMap();
-    QCOMPARE(answer["runId"], run);
-    QCOMPARE(answer["text"], "Garden at 10:45. Lee");
-    QCOMPARE(workspace.messages().at(2).toMap()["steerReply"],
-             "It starts at 10:45.");
-    QCOMPARE(workspace.messages().at(3).toMap()["steerReply"],
-             "I'll sign as Lee.");
-    QCOMPARE(workspace.messages().at(4).toMap()["steerReply"],
-             "In the garden.");
-    QVERIFY(replies().isEmpty());
-    const auto phases = answer["turnUsage"].toMap()["phases"].toMap();
-    QCOMPARE(phases["commentary"].toMap()["requests"].toInt(), 3);
-  }
-  void optionalReplyRespectsScopeAndStop_data() {
-    QTest::addColumn<bool>("fail");
-    QTest::newRow("stop-while-waiting") << false;
-    QTest::newRow("provider-rejection") << true;
-  }
-  void optionalReplyRespectsScopeAndStop() {
-    QFETCH(bool, fail);
-    ModelServer server;
-    QTemporaryDir directory;
-    WorkspaceClient workspace(directory.filePath("home"));
-    QString error;
-    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
-    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
-    auto profile = server.profile();
-    profile.SteerReplies = true;
-    profile.Capabilities = {
-        {"effort", QJsonObject{{"supported_levels", QJsonArray{"low"}}}}};
-    QVERIFY(workspace.updateModelSettings(profile.toJson().toVariantMap(), "",
-                                          false, ""));
-    workspace.attachSelection("First excerpt", "Notes", false);
-    workspace.setDraft("Summarize this.");
-    QVERIFY(workspace.sendRequest(""));
-    QTRY_COMPARE(server.Requests.size(), 1);
-    const auto run = workspace.messages().last().toMap()["runId"].toString();
-    workspace.attachSelection("Second excerpt", "Notes", false);
-    workspace.setDraft("Limit it to two lines.");
-    QVERIFY(workspace.steerDraft("", run, false));
-    QTRY_COMPARE(server.Requests.size(), 2);
-    const auto brief = QJsonDocument(server.Requests[1]).toJson();
-    QVERIFY(brief.contains("Limit it to two lines."));
-    QCOMPARE(server.Requests[1]["reasoning"].toObject()["effort"], "low");
-    QVERIFY(brief.contains("reasoning brief"));
-    QVERIFY(!brief.contains("First excerpt") &&
-            !brief.contains("Second excerpt"));
-    QVERIFY(!server.Requests[1].contains("tools"));
-    if (fail) {
-      server.sendJson(1, {}, 400);
-      QTRY_COMPARE(server.Requests.size(), 3);
-      const auto full = QJsonDocument(server.Requests[2]).toJson();
-      QVERIFY(!full.contains("reasoning brief"));
-      QVERIFY(full.contains("First excerpt") &&
-              full.contains("Second excerpt"));
-    }
-    workspace.cancelRun();
-    QTRY_VERIFY(!workspace.running());
-    QCOMPARE(server.Requests.size(), fail ? 3 : 2);
-    QVERIFY(!workspace.messages().last().toMap().contains("steerReply"));
-  }
-  void stalledSteerReplyCannotBlockAnswer() {
-    ModelServer server;
-    QTemporaryDir directory;
-    WorkspaceClient workspace(directory.filePath("home"));
-    QString error;
-    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
-    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
-    auto config = server.profile().toJson().toVariantMap();
-    config["steerReplies"] = true;
-    config["reasoningEffort"] = "high";
-    QVERIFY(workspace.updateModelSettings(config, "", false, ""));
-    QVERIFY(workspace.createSideChat());
-    auto *chat = workspace.sideChat();
-    chat->setDraft("Write an invitation.");
-    QVERIFY(workspace.sendSideRequest());
-    QTRY_COMPARE(server.Requests.size(), 1);
-    const auto run = chat->messages().last().toMap()["runId"].toString();
-    chat->setDraft("Sign as Lee.");
-    QVERIFY(workspace.steerDraft("", run, true));
-    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 3, 3000);
-    const int brief = 1;
-    QVERIFY(server.Requests[2]["instructions"].toString().contains(
-        "Progress is handled separately"));
-    QCOMPARE(server.Requests[brief]["reasoning"].toObject()["effort"], "high");
-    auto *stream = server.Sockets[brief].data();
-    stream->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
-                  "Connection: close\r\n\r\n"
-                  "data: {\"type\":\"response.output_text.delta\","
-                  "\"delta\":\"I will sign\"}\n\n");
-    stream->flush();
-    const auto replies = [&] {
-      return chat->contextUsage()["run"].toMap()["steerReplies"].toMap();
+    const auto messages = [&] {
+      return chat ? chat->messages() : workspace.messages();
     };
-    QTRY_COMPARE(replies().size(), 1);
-    QCOMPARE(replies().first(), "I will sign");
-    server.respond(3 - brief, ModelProtocol::Responses, "Join us. Lee");
-    QTRY_VERIFY_WITH_TIMEOUT(!chat->running(), 2000);
-    QVERIFY(replies().isEmpty());
-    const auto answer = chat->messages().at(1).toMap();
-    QCOMPARE(answer["text"], "Join us. Lee");
-    const auto phases = answer["turnUsage"].toMap()["phases"].toMap();
-    QCOMPARE(phases["commentary"].toMap()["requests"].toInt(), 1);
-    QVERIFY(phases["commentary"].toMap()["incomplete"].toBool());
+    const auto running = [&] {
+      return chat ? chat->running() : workspace.running();
+    };
+    workspace.attachSelection("A tea party", "Notes", side);
+    QSignalSpy receipts(&workspace, &WorkspaceClient::inputSettled);
+    draft("Write");
+    draft("Write an invitation for Saturday at ten.");
+    const auto initial = workspace.postInput("", "", side);
+    QVERIFY(initial);
+    QVERIFY(receipts.isEmpty());
+    QTRY_COMPARE(receipts.size(), 1);
+    QCOMPARE(receipts.first().first().toLongLong(), initial);
+    QVERIFY(receipts.first().last().toBool());
+    QTRY_COMPARE(server.Requests.size(), 1);
+    const auto run = messages().last().toMap()["runId"].toString();
+    QVERIFY(!run.isEmpty());
+
+    // No client-side language classifier. Even a one-word update goes to
+    // the main model, with the original task, and stays in the transcript.
+    workspace.attachSelection("Second excerpt", "Notes", side);
+    draft(update);
+    const auto followUp = workspace.postInput("", run, side);
+    QVERIFY(followUp > initial);
+    QCOMPARE(receipts.size(), 1);
+    // Further typing must not swallow this acknowledgement or be
+    // overwritten by the previous draft's echo.
+    draft("Next note");
+    QTRY_COMPARE(receipts.size(), 2);
+    QCOMPARE(receipts.last().first().toLongLong(), followUp);
+    QVERIFY(receipts.last().last().toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(server.Requests.size(), 2, 2000);
+    QCOMPARE(chat ? chat->draft() : workspace.draft(), "Next note");
+    QVERIFY(running());
+    const auto request = server.Requests.last();
+    const auto input = QJsonDocument(request["input"].toArray()).toJson();
+    QCOMPARE(input.count("Write an invitation"), 1);
+    QVERIFY(input.contains("A tea party") && input.contains("Second excerpt"));
+    QCOMPARE(input.count(update.toUtf8()), 1);
+    QVERIFY(request["instructions"].toString().contains("latest user"));
+    QCOMPARE(messages().last().toMap()["text"], update);
+    QCOMPARE(messages().last().toMap()["inputKind"], "steer");
+    QCOMPARE(messages().at(1).toMap()["text"], "");
+    server.respond(1, ModelProtocol::Responses, answer);
+    QTRY_VERIFY(!running());
+    QCOMPARE(server.Requests.size(), 2);
+    QCOMPARE(messages().size(), 3);
+    QCOMPARE(messages().at(1).toMap()["runId"], run);
+    QCOMPARE(messages().at(1).toMap()["text"], answer);
+    QVERIFY(!messages().last().toMap().contains("steerReply"));
+    const auto phases = messages()[1].toMap()["turnUsage"].toMap()["phases"];
+    QVERIFY(!phases.toMap().contains("commentary"));
+    QCOMPARE(chat ? chat->draft() : workspace.draft(), "Next note");
+    draft("");
+    const auto rejected = workspace.postInput("", "", side);
+    QVERIFY(rejected > followUp);
+    QTRY_COMPARE(receipts.size(), 3);
+    QCOMPARE(receipts.last().first().toLongLong(), rejected);
+    QVERIFY(!receipts.last().last().toBool());
+    QCOMPARE(server.Requests.size(), 2);
   }
   void steerVisibleChatDraft_data() {
     QTest::addColumn<QString>("setting");
@@ -3608,8 +3527,21 @@ private slots:
     QTest::addColumn<QString>("expected");
     QTest::newRow("auto") << "" << "Use a warmer greeting." << "medium";
     QTest::newRow("complex") << "" << "Analyze the trade-offs." << "high";
+    // Automatic effort still recognizes directives at the beginning of a
+    // later message, independently of the original question's language.
     QTest::newRow("explicit") << "" << "Think deeply about the greeting."
                               << "high";
+    QTest::newRow("ar") << "" << "فكر بعمق في التحية." << "high";
+    QTest::newRow("de") << "" << "Denk gründlich nach." << "high";
+    QTest::newRow("es") << "" << "Piensa detenidamente." << "high";
+    QTest::newRow("fr") << "" << "Réfléchis bien." << "high";
+    QTest::newRow("it") << "" << "Pensa attentamente." << "high";
+    QTest::newRow("ja") << "" << "よく考えてください。" << "high";
+    QTest::newRow("ko") << "" << "깊이 생각해 주세요." << "high";
+    QTest::newRow("ru") << "" << "Подумай внимательно." << "high";
+    QTest::newRow("zh-CN") << "" << "请仔细思考。" << "high";
+    QTest::newRow("zh-TW") << "" << "請仔細思考。" << "high";
+    QTest::newRow("manual-override") << "low" << "请深入思考。" << "low";
     QTest::newRow("manual") << "medium" << "Use a warmer greeting."
                             << "medium";
   }

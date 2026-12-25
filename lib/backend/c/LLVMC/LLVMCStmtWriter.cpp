@@ -2018,8 +2018,11 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     if (Size)
       if (auto Pointer =
               imageByteArrayPointer(Load->getPointerOperand(), Size)) {
+        // A volatile word remains one access even without a discarded-read
+        // observation. The packed alias preserves an unaligned byte offset.
         if (Load->isVolatile() &&
-            Load->getMetadata(llvm_value_provenance::ObservedLoadAttachment)) {
+            (Size <= 8 || Load->getMetadata(
+                              llvm_value_provenance::ObservedLoadAttachment))) {
           EmitObservedRead(*Load, *Pointer);
           return;
         }
@@ -2055,7 +2058,15 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         OS << "{ " << typeToCLLVM(Store->getValueOperand()->getType()) << " "
            << Bits << " = "
            << integerPointerOperandStr(Store->getValueOperand()) << ";\n";
-        if (Store->isVolatile()) {
+        if (Store->isVolatile() && Size <= 8) {
+          // Splitting a word into volatile bytes changes the sequence of
+          // externally visible stores. Keep the exact-width scalar lvalue.
+          emitIndent(Indent + 1);
+          OS << c_memory::packedObject(
+                    typeToCLLVM(Store->getValueOperand()->getType()),
+                    "volatile", *Pointer)
+             << " = " << Bits << ";\n";
+        } else if (Store->isVolatile()) {
           const std::string Index = freshVar("image_byte");
           emitIndent(Indent + 1);
           OS << "for (unsigned " << Index << " = 0; " << Index << " < " << Size
@@ -4553,6 +4564,31 @@ static const char *overflowArithmeticBuiltin(llvm::Intrinsic::ID Kind) {
   }
 }
 
+// LLVM can merge adjacent frame stores into llvm.memset. Recompiling
+// "memset" in a freestanding kernel would introduce an out-of-line call,
+// even at -O0. Only use the inline builtin for a fixed, in-bounds part of
+// an automatic object. A call to the kernel's actual memset isn't an
+// intrinsic and doesn't come through here.
+bool LLVMCWriter::isInlineFrameFill(const llvm::CallBase &Call) const {
+  const auto *Fill = llvm::dyn_cast<llvm::MemSetInst>(&Call);
+  if (!Opts.Image || !Opts.Image->X86LinuxSites || !Fill || Fill->isVolatile())
+    return false;
+  const auto *Count = llvm::dyn_cast<llvm::ConstantInt>(Fill->getLength());
+  if (!Count || Count->getBitWidth() > 64)
+    return false;
+  const auto &Layout = Call.getModule()->getDataLayout();
+  int64_t Offset = 0;
+  const auto *Slot =
+      llvm::dyn_cast<llvm::AllocaInst>(llvm::GetPointerBaseWithConstantOffset(
+          Fill->getRawDest(), Offset, Layout));
+  if (!Slot || !Slot->isStaticAlloca() || Offset < 0)
+    return false;
+  const auto Size = Slot->getAllocationSize(Layout);
+  return Size && !Size->isScalable() &&
+         uint64_t(Offset) <= Size->getFixedValue() &&
+         Count->getZExtValue() <= Size->getFixedValue() - uint64_t(Offset);
+}
+
 bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if (const auto UD0 = renderX86UD0Call(Opts.TheArch, Call)) {
     emitIndent(Indent);
@@ -5272,7 +5308,8 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   }
   if (IID == llvm::Intrinsic::memset) {
     emitIndent(Indent);
-    OS << "memset(" << valueStr(Call.getArgOperand(0)) << ", "
+    OS << (isInlineFrameFill(Call) ? "__builtin_memset_inline(" : "memset(")
+       << valueStr(Call.getArgOperand(0)) << ", "
        << valueStr(Call.getArgOperand(1)) << ", "
        << valueStr(Call.getArgOperand(2)) << ");\n";
     return true;
@@ -9124,34 +9161,106 @@ kernelLogLiteral(const BinaryImage &Img, va_t Address,
   return Literal;
 }
 
+// The actual cdecl push may survive next to LLVM's explicit format
+// operand when other locals escape. Require the same block and an exact
+// descending sequence for every preceding argument. A different spill
+// must not turn an independently observed integer into an address.
+using FrameOffset =
+    llvm::function_ref<std::optional<uint64_t>(const llvm::Value *)>;
+
+bool storesFormatArgument(const llvm::StoreInst &Push,
+                          const llvm::CallBase &Call, unsigned Index,
+                          FrameOffset Offset) {
+  if (Push.getParent() != Call.getParent() || !Push.isSimple() ||
+      !Push.getValueOperand()->getType()->isIntegerTy(32))
+    return false;
+  auto Format = Offset(Push.getPointerOperand());
+  if (!Format || *Format < 4ULL * Index)
+    return false;
+  const auto Base = *Format - 4ULL * Index;
+  for (auto *I = Push.getNextNode(); I; I = I->getNextNode()) {
+    if (I == &Call)
+      return Index == 0;
+    if (!I->mayReadOrWriteMemory())
+      continue;
+    const auto *Store = llvm::dyn_cast<llvm::StoreInst>(I);
+    if (!Store || !Store->isSimple() ||
+        !Store->getValueOperand()->getType()->isIntegerTy(32))
+      return false;
+    auto Slot = Offset(Store->getPointerOperand());
+    if (!Slot || *Slot % 4)
+      return false;
+    if (*Slot < Base || *Slot > *Format)
+      continue;
+    if (!Index || *Slot != Base + 4ULL * (Index - 1))
+      return false;
+    const auto *Argument = Call.getArgOperand(--Index);
+    if (const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Argument))
+      Argument = Cast->getOperand(0);
+    if (Store->getValueOperand() != Argument)
+      return false;
+  }
+  return false;
+}
+
 // A scalar PHI or select has no inherent pointer identity. Only a full-width
 // conversion feeding a verified format or %s slot can replace a linked
 // address on its incoming edge. %p observes the address; a scanner
 // writes through its conversion operands.
 std::optional<std::string> mergedStringLiteral(
     const BinaryImage &Img, const llvm::Instruction &Merge,
-    const llvm::ConstantInt &Incoming,
-    const RelocationProvenanceIndex *Relocations,
+    const llvm::ConstantInt &Incoming, const LLVMCAnalysisState &Analysis,
+    FrameOffset Offset, const RelocationProvenanceIndex *Relocations,
     llvm::function_ref<std::optional<va_t>(const llvm::Value *)> AddressOf) {
   // A loop-carried PHI can feed itself on the edge that skips the
-  // logger. Require a single external use of the merged value.
-  const llvm::IntToPtrInst *Cast = nullptr;
-  for (const auto *User : Merge.users()) {
+  // logger. Require a single observable consumer of the merged value.
+  const llvm::Use *Use = nullptr;
+  const llvm::StoreInst *Push = nullptr;
+  for (const auto &U : Merge.uses()) {
+    const auto *User = U.getUser();
     if (User == &Merge)
       continue;
-    if (Cast || !llvm::isa<llvm::IntToPtrInst>(User))
+    // LLVM can sink two pushes into one store of the selected format.
+    if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(User);
+        Store && Store->getValueOperand() == &Merge) {
+      if (Analysis.DeadFrameStores.count(Store))
+        continue;
+      if (Push || Img.Arch != Arch::X86)
+        return std::nullopt;
+      Push = Store;
+      continue;
+    }
+    if (Use)
       return std::nullopt;
-    Cast = llvm::cast<llvm::IntToPtrInst>(User);
+    Use = &U;
   }
-  if (!Cast || !Cast->hasOneUse() || Cast->getAddressSpace() != 0)
+  if (!Use)
     return std::nullopt;
-  const auto &Use = *Cast->use_begin();
-  const auto *Call = llvm::dyn_cast<llvm::CallBase>(Use.getUser());
-  if (!Call || !Call->isArgOperand(&Use))
+  if (const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Use->getUser())) {
+    if (!Cast->hasOneUse() || Cast->getAddressSpace() != 0)
+      return std::nullopt;
+    Use = &*Cast->use_begin();
+    // A co-selected i386 definition can preserve the original word ABI.
+    // O0 spells the round-trip explicitly; optimization removes both casts.
+    if (const auto *Word = llvm::dyn_cast<llvm::PtrToIntInst>(Use->getUser())) {
+      if (!Word->hasOneUse() || Word->getType() != Merge.getType())
+        return std::nullopt;
+      Use = &*Word->use_begin();
+    }
+  }
+  const auto *Call = llvm::dyn_cast<llvm::CallBase>(Use->getUser());
+  if (!Call || !Call->isArgOperand(Use))
     return std::nullopt;
   const auto *Log = linkedLogger(Img, *Call);
-  const unsigned Index = Call->getArgOperandNo(&Use);
   if (!Log)
+    return std::nullopt;
+  const unsigned Index = Call->getArgOperandNo(Use);
+  if (Use->get()->getType()->isIntegerTy() &&
+      (Img.Arch != Arch::X86 || Index != Log->formatIndex() ||
+       Call->getCalledFunction()->isDeclaration()))
+    return std::nullopt;
+  if (Push && (Index != Log->formatIndex() ||
+               !storesFormatArgument(*Push, *Call, Index, Offset)))
     return std::nullopt;
   if (Index == Log->formatIndex())
     return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
@@ -9242,8 +9351,14 @@ std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
   if (Img && Img->X86LinuxSites && Number &&
       Number->getBitWidth() == Img->getPointerSize() * 8) {
     if (auto Literal = mergedStringLiteral(
-            *Img, Merge, *Number, Relocations,
-            [&](const llvm::Value *V) { return imageDataVA(V); }))
+            *Img, Merge, *Number, Analysis,
+            [&](const llvm::Value *V) -> std::optional<uint64_t> {
+              if (auto Slot = peelPointerOffset(V);
+                  Slot && Slot->first == SyntheticFrame)
+                return Slot->second;
+              return std::nullopt;
+            },
+            Relocations, [&](const llvm::Value *V) { return imageDataVA(V); }))
       return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
              ")";
     if (!Img->IsRelocatable && storedDispatchTable(Merge)) {

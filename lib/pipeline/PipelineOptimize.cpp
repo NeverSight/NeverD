@@ -318,14 +318,26 @@ runOptimizationPipeline(llvm::Module &Mod,
       // those that share the callee's LLVM shard, so the C would change
       // with how the module was split and lose the calls it observed.
       llvm::SmallVector<llvm::WeakVH, 0> Pinned;
+      // NoInline alone doesn't keep the operands: IPO may replace an
+      // argument by poison when the selected definition never reads it.
+      // During source optimization give referenced image definitions the
+      // same interposition boundary as a callee in a different shard.
+      llvm::SmallVector<llvm::WeakVH, 0> Interposable;
       if (Options.KeepFunctionBoundaries)
-        for (llvm::Function &F : Mod)
-          if (!F.isDeclaration() &&
-              !F.hasFnAttribute(llvm::Attribute::NoInline) &&
+        for (llvm::Function &F : Mod) {
+          if (F.isDeclaration())
+            continue;
+          if (!F.use_empty() && F.hasExternalLinkage() &&
+              !F.hasFnAttribute(llvm::Attribute::AlwaysInline)) {
+            F.setLinkage(llvm::GlobalValue::WeakAnyLinkage);
+            Interposable.push_back(&F);
+          }
+          if (!F.hasFnAttribute(llvm::Attribute::NoInline) &&
               !F.hasFnAttribute(llvm::Attribute::AlwaysInline)) {
             F.addFnAttr(llvm::Attribute::NoInline);
             Pinned.push_back(&F);
           }
+        }
       // A view's module holds some of the image's functions, so it does not
       // see every store to a writable table of code pointers: what a load
       // finds is not its initializer.  GlobalOpt would otherwise take a
@@ -347,6 +359,9 @@ runOptimizationPipeline(llvm::Module &Mod,
               : PB.buildPerModuleDefaultPipeline(Options.LLVMLevel);
       llvm::PreservedAnalyses DefaultPA = DefaultPipeline.run(Mod, MAM);
       Result->Changed |= !DefaultPA.areAllPreserved();
+      for (llvm::WeakVH &Handle : Interposable)
+        if (auto *F = llvm::dyn_cast_or_null<llvm::Function>(Handle))
+          F->setLinkage(llvm::GlobalValue::ExternalLinkage);
       for (llvm::WeakVH &Handle : Pinned)
         if (auto *F = llvm::dyn_cast_or_null<llvm::Function>(Handle))
           F->removeFnAttr(llvm::Attribute::NoInline);

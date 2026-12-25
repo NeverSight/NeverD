@@ -17,6 +17,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
+#include "neverd/debug/DWARFLoader.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -847,20 +848,28 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                F.MultiReturn.empty() && !F.SkippedSSA &&
                (!F.ReturnType || F.ReturnType->Kind == NdTypeKind::Int);
       };
-      // A linked i386 register-pair helper may be selected alone. Require
-      // the same checked contract as its direct callers and still verify
-      // the actual high word at every exit below.
-      const auto DeclaredPair = [&](const MedFunc &F) {
-        return LinuxCalls && LinuxCalls->Pairs.contains(F.Entry) &&
-               LinuxCalls->Direct.contains(F.Entry) &&
-               StackProjection == MedStackProjection::Source &&
-               !Result.CallUserPrototypes.count(F.Entry) &&
-               F.CompleteLiftCoverage && canInferPair(F);
-      };
-      if (LinuxCalls)
-        for (const auto &F : Result.MedFuncs)
-          if (DeclaredPair(F))
-            WideRetCallees.insert(F.Entry);
+      // A selected i386 definition may have no caller to observe EDX.
+      // A checked helper ABI or an exact C definition supplies the demand,
+      // not the high word: every exit must still prove that word below.
+      std::set<va_t> DeclaredPairs;
+      if (LinuxCalls && StackProjection == MedStackProjection::Source) {
+        const bool Embedded = Img.hasSection(".debug_aranges");
+        std::vector<va_t> Candidates;
+        for (const auto &[Entry, F] : ByEntry) {
+          if (!F->CompleteLiftCoverage || !canInferPair(*F) ||
+              Result.CallUserPrototypes.count(Entry))
+            continue;
+          if (LinuxCalls->Pairs.contains(Entry) &&
+              LinuxCalls->Direct.contains(Entry))
+            DeclaredPairs.insert(Entry);
+          else if (Embedded)
+            Candidates.push_back(Entry);
+        }
+        for (va_t Entry : DWARFDebugContext::embeddedIntegerDefinitions(
+                 Img, Candidates, 2 * TRI.integerReturnWordBytes()))
+          DeclaredPairs.insert(Entry);
+        WideRetCallees.insert(DeclaredPairs.begin(), DeclaredPairs.end());
+      }
       // Linux bpf_func_proto.func is a u64-returning callback. An isolated
       // definition can have no ordinary caller to observe EDX. Require the
       // matching linked descriptor and its actual first field, then leave
@@ -1008,7 +1017,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           };
           if (!returnsRegisterPairI64(Callee, TRI, TailReturnsPair,
                                       Shifts.count(Entry), ForwardsPair,
-                                      DeclaredPair(Callee)))
+                                      DeclaredPairs.contains(Entry)))
             continue;
           // A rejected exit also invalidates demand on its siblings. Publish
           // the independently authenticated targets only with the whole parent.
@@ -1189,6 +1198,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         Reconv.setCallEntryFloatingArguments(
             &Result.CallEntryFloatingArguments.get());
         Reconv.setCallDispatchThunks(&Result.CallDispatchThunks.get());
+        Reconv.setCallArgumentForwarders(&Result.CallArgumentForwarders.get());
         Reconv.setCallVariadicFrom(&Result.CallVariadicFrom.get());
         Reconv.setCallEntryVariadicArguments(
             &Result.CallEntryVariadicArguments.get());

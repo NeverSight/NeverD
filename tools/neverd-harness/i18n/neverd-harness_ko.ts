@@ -1019,12 +1019,12 @@
         <translation>현재 작업에 추가됨</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>작업을 계속하는 중…</translation>
+        <source>Sending…</source>
+        <translation>보내는 중…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>추가 요청 접수 · 작업 계속 진행 중</translation>
+        <source>Update received</source>
+        <translation>추가 요청 접수</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>추가 메시지에 짧게 답하기</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>켜기</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>메시지를 추가할 때마다 모델 요청 한 건이 더 청구될 수 있습니다. 자동 모드에서는 Morph DeepSeek 1214에서만 사용합니다.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>자동</translation>
     </message>
@@ -4075,6 +4063,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>중단된 조사 업데이트가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>모델이 중지와 추가 작업을 동시에 요청했습니다. 해당 작업은 모두 실행되지 않았습니다.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

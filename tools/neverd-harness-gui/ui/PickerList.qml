@@ -12,6 +12,15 @@ ScrollList {
     highlightMoveDuration: 0
     boundsBehavior: Flickable.StopAtBounds
 
+    // Software Shapes can paint through an empty clip. Keep both icon
+    // slots, but cull glyphs outside the list. A layer on a retiring row
+    // can outlive the popup when we filter and immediately close it.
+    function showRowIcons(row) {
+        if (GraphicsInfo.api !== GraphicsInfo.Software) return true
+        const center = row.y + row.height / 2 - rows.contentY
+        return center > -Theme.iconSize / 2 && center < rows.height + Theme.iconSize / 2
+    }
+
     // Only fixed-height choosers opt in. Move the paper, never the
     // delegate, so a fast Return always belongs to the new row.
     property color selectionFill: "transparent"
