@@ -486,22 +486,21 @@ TEST(ARMSEHLocalUnwind, AParentItsHandlerResumesFindsANullResult) {
     ASSERT_FALSE(P.empty()) << Source;
     EXPECT_EQ(P.find("neverd.seh: not lowered"), std::string::npos) << P;
     EXPECT_EQ(P.find("__builtin_trap()"), std::string::npos) << P;
-    std::smatch Returned;
-    ASSERT_TRUE(
-        std::regex_search(P, Returned, std::regex("return (\\w+);\n\\}")))
+    EXPECT_NE(P.find("__neverd_seh_restore(", P.find("} __finally {")),
+              std::string::npos)
         << P;
-    const std::string Result = Returned[1];
-    const size_t Finally = P.find("} __finally {");
-    const size_t Null = P.find(Result + " = 0;");
-    const size_t Resumes = P.find("__neverd_seh_restore(", Finally);
-    const size_t Normal = P.find(Result + " = 5;");
-    ASSERT_NE(Finally, std::string::npos) << P;
-    ASSERT_NE(Null, std::string::npos) << P;
-    ASSERT_NE(Resumes, std::string::npos) << P;
-    ASSERT_NE(Normal, std::string::npos) << P;
-    EXPECT_LT(Finally, Null) << P;
-    EXPECT_LT(Null, Resumes) << P;
-    EXPECT_LT(Resumes, Normal) << P;
+    // The runtime's way back in leads to a block of its own.
+    std::smatch Back;
+    ASSERT_TRUE(std::regex_search(
+        P, Back,
+        std::regex("if \\(__neverd_seh_resume[^)]*\\) goto (L_\\w+);")))
+        << P;
+    const size_t At = P.find("\n" + Back[1].str() + ":\n");
+    ASSERT_NE(At, std::string::npos) << P;
+    const std::string Block = P.substr(At, P.find("goto ", At) - At);
+    EXPECT_NE(Block.find(" = 0;\n"), std::string::npos) << P;
+    EXPECT_EQ(Block.find(" = 5;\n"), std::string::npos) << P;
+    EXPECT_NE(P.find(" = 5;\n"), std::string::npos) << P;
   }
 }
 

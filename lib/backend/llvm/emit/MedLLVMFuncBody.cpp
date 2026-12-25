@@ -825,6 +825,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     llvm::BasicBlock *BB = Prepared->second;
     BBMap[Blk.Id] = BB;
     ConceptualExits[Blk.Id].push_back(BB);
+    if (Blk.Role == MedBlockRole::HandlerResume)
+      continue;
     const va_t Address = Blk.StartAddr != 0 || Blk.Ops.empty()
                              ? Blk.StartAddr
                              : Blk.Ops.front().Addr;

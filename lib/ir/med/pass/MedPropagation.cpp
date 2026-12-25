@@ -88,7 +88,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
 
   for (auto &Blk : Func.Blocks) {
     for (auto &Op : Blk.Ops) {
-      if (Op.Output.Id >= 0 && Op.Output.Size > 0)
+      if (Op.Output.Id >= 0 && Op.Output.Size > 0 &&
+          !isRuntimeConstant(Blk, Op))
         Defs[keyOf(Op.Output)] = &Op;
     }
   }

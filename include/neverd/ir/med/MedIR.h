@@ -425,6 +425,11 @@ enum class MedBlockRole : uint8_t {
   EntryPreheader,
   /// A guest branch to the entry address re-enters this machine block.
   EntryLoopHeader,
+  /// Where the exception runtime resumes the function for a termination
+  /// handler's own local unwind (splitSEHHandlerResumes): nothing else enters
+  /// it, it holds no instruction, and its one successor is the block the
+  /// unwind names.  What it defines is what the runtime leaves.
+  HandlerResume,
 };
 
 struct MedBlock {
@@ -445,6 +450,11 @@ struct MedBlock {
   bool isFunctionEntry(va_t Address) const {
     return Role == MedBlockRole::EntryPreheader ||
            (Role == MedBlockRole::Machine && StartAddr == Address);
+  }
+  /// Whether the exception runtime enters the block, so that registers no
+  /// instruction set hold what it leaves in them.
+  bool isRuntimeEntry() const {
+    return Role == MedBlockRole::HandlerResume || !ExceptionalPreds.empty();
   }
 };
 
@@ -1002,9 +1012,23 @@ struct MedFunc {
   /// The addresses in this function its termination handlers local-unwind to:
   /// a `goto` in the `__finally` that holds such a handler lands on one.
   std::set<va_t> SEHHandlerUnwindTargets;
+  /// Of those, by address: the handlers whose local unwind names it.
+  std::map<va_t, std::set<va_t>> SEHUnwindingHandlers;
+  /// What the return register holds where such an unwind resumes this
+  /// function, when the runtime fixes it.
+  std::optional<uint64_t> SEHResumeReturnValue;
   /// Of those, by termination handler entry: the one target a handler that
   /// leaves by its local unwind on every way out resumes this function at.
   std::map<va_t, va_t> SEHHandlerResumes;
+  /// Whether code of the function reaches \p Block, and not only the runtime
+  /// that resumes the function there (MedBlockRole::HandlerResume).
+  bool hasOwnPredecessor(const MedBlock &Block) const {
+    for (int Id : Block.Preds)
+      if (Id < 0 || static_cast<size_t>(Id) >= Blocks.size() ||
+          Blocks[Id].Role != MedBlockRole::HandlerResume)
+        return true;
+    return false;
+  }
   /// The certified same-frame local unwinds this function makes, each
   /// already replaced by its handler calls and jump, by call address.
   std::vector<MedSEHLocalUnwindExit> SEHLocalUnwindExits;

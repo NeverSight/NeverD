@@ -1813,10 +1813,20 @@ way (`sehHandlerResumes`, `neverd.source.seh-handler-resumes`), and the
 goes on with the scopes around the one that ended, toward the new target, so the
 clauses between the two run for that jump as well. A jump that would leave one
 `__finally` scope and stay in another has no such form and leaves the function
-out. The unwind passes a null result on, so what the code at the target reads of
-the result register is set to zero on that way (`slotsReadFrom`), and the clause
-prints what its way assigns in front of the jump. HighC does not model this yet:
-such a read sees the value of the ordinary way there.
+out.
+What the code at the target finds in the registers comes by a way of its own.
+Low-to-Med puts a block in front of each target for the runtime's entry
+(`splitSEHHandlerResumes`, `MedBlockRole::HandlerResume`). It holds no
+instruction; SSA construction defines there what the runtime leaves: in the
+result register the null the unwind passes on, in a callee-saved register what
+the scopes the handlers end had in it, where one value lives through them all,
+and in any other nothing known. At the target that merges with what the
+function's own flow brings, as at any join. In LLVM IR the block is an ordinary
+one: the pad printed C resumes through goes to it, and LLVM C prints what it
+assigns in front of the clause's `goto`; no edge of native IR enters it, and it
+goes. HighIR lays out what it assigns behind the function's body, under an
+address no instruction has (`sehResumeEntry`), and `attachSEHFinallyBodies` puts
+a copy in front of each jump of a clause to the target.
 Clang makes a function of a `__finally`, and a `goto` in it to a label of its
 parent gives it IR it cannot compile. A clause that leaves for the parent's code
 therefore returns to a call right before its `__try` with the number of the

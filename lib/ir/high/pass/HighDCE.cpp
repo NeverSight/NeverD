@@ -906,10 +906,18 @@ void MedToHighConverter::eliminateDeadStmts(
   // entry keeps its code, its label, and its address range for the EH
   // structurer.
   if (CurMed) {
+    // What the runtime brings where it resumes the function is entered so too.
+    for (va_t Target : CurMed->SEHHandlerUnwindTargets)
+      if (llvm::any_of(Func.Body, [&](const HighStmt &S) {
+            return S.Addr == sehResumeEntry(Target);
+          })) {
+        HasAlternateEntry = true;
+        Entries.insert(sehResumeEntry(Target));
+      }
     std::optional<std::unordered_set<va_t>> AnchoredEntries;
     for (size_t B = 1; B < CurMed->Blocks.size(); ++B) {
       const MedBlock &Block = CurMed->Blocks[B];
-      if (!Block.Preds.empty() || Block.StartAddr == 0 ||
+      if (CurMed->hasOwnPredecessor(Block) || Block.StartAddr == 0 ||
           Block.StartAddr == InvalidVA || Block.EndAddr <= Block.StartAddr)
         continue;
       HasAlternateEntry = true;

@@ -19,6 +19,7 @@
 #include "../X86/RegistrationPrologue.h"
 #include "../X86/RegistrationRoots.h"
 #include "../X86/RegistrationSEH4PhysicalFrame.h"
+#include "../pass/MedHandlerResumes.h"
 #include "AArch64ShadowCallStack.h"
 #include "ComputedBranchScalars.h"
 #include "GoCurrentGoroutine.h"
@@ -4645,6 +4646,8 @@ MedFunc LowToMedConverter::convertFunction(
 
     splitEntryLoopHeader(Func);
     debugVerifyMedFunc(Func, "splitEntryLoopHeader");
+    splitSEHHandlerResumes(Func);
+    debugVerifyMedFunc(Func, "splitSEHHandlerResumes");
     const bool PPC32PIC =
         Image && (TheArch == Arch::PPC32 || TheArch == Arch::PPC32LE) &&
         (!Image->PPC32PLTGOTDisplacements.empty() ||

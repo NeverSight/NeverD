@@ -1955,6 +1955,11 @@ findReachingStackPtr(const MedFunc &Func, const TargetRegInfo &TRI, int BlockId,
       continue;
     }
 
+    // The runtime resumes the function on the frame it left, which its own
+    // code reaches the resumed block with as well.
+    if (Block.Role == MedBlockRole::HandlerResume)
+      continue;
+
     if (Block.Preds.empty()) {
       CommonBasis.reset();
       BasisExact = false;
@@ -2098,7 +2103,7 @@ sourceCallStackPointers(const MedFunc &Func, Arch Architecture,
         // inherits the source block's final SP unless an SP PHI owns it.
         for (const auto &Edge : Block.ExceptionalPreds)
           Predecessor(Edge.BlockId);
-      } else {
+      } else if (Block.Role != MedBlockRole::HandlerResume) {
         Entries[I].State = Basis::Unknown;
       }
     }

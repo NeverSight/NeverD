@@ -25,6 +25,7 @@
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedNoReturn.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -33,6 +34,8 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <regex>
 #include <string>
 #include <vector>
@@ -1779,39 +1782,192 @@ TEST(SEHLocalUnwind, AHandlerThatUnwindsGoesOnInItsParent) {
   }
 }
 
+/// `Kept = 5; __try { Result = foo(); } __finally { if (abnormal) goto Place; }
+/// Kept = 9; Place: return Result * 100 + Kept;` with Kept in RBX. \p Twice
+/// repeats the `__try` with 6 in Kept, under the same handler.
+BinaryImage makeKeptRegisterImage(bool Twice) {
+  // push rbp; sub rsp,0x20; mov rbp,rdx; mov rcx,rdx; lea rdx,[Place];
+  // call _local_unwind; nop; add rsp,0x20; pop rbp; ret
+  BinaryImage Img = makeFrameArrayImage(
+      {0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd5, 0x48, 0x89,
+       0xd1, 0x48, 0x8d, 0x15, 0x83, 0xff, 0xff, 0xff, 0xe8, 0xe9,
+       0,    0,    0,    0x90, 0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3});
+  auto &D = Img.Segments.front().Data;
+  std::fill(D.begin(), D.begin() + 0x41, 0xcc);
+  // push rbx; sub rsp,0x40; mov ebx,5; call foo; nop
+  place(D, 0x00,
+        {0x53, 0x48, 0x83, 0xec, 0x40, 0xbb, 5, 0, 0, 0, 0xe8, 0x51, 0, 0, 0,
+         0x90});
+  size_t At = 0x10;
+  if (Twice) {
+    // mov ebx,6; call foo; nop
+    place(D, At, {0xbb, 6, 0, 0, 0, 0xe8, 0x46, 0, 0, 0, 0x90});
+    At += 11;
+    D[0x8e] = 0x8e;
+  }
+  // mov ebx,9 | Place: imul eax,eax,100; add eax,ebx; add rsp,0x40; pop rbx;
+  // ret
+  place(D, At,
+        {0xbb, 9, 0, 0, 0, 0x6b, 0xc0, 0x64, 0x01, 0xd8, 0x48, 0x83, 0xc4, 0x40,
+         0x5b, 0xc3});
+  At += 16;
+  Img.Symbols.front().Size = At;
+  // foo: mov eax,2; ret
+  place(D, 0x60, {0xb8, 2, 0, 0, 0, 0xc3});
+  Img.Symbols[1].Size = 6;
+  ExceptionFunction &EH = Img.ExceptionMetadata.Functions.front();
+  EH.CodeRange.End = Entry + At;
+  EH.PrologueSize = EH.UnwindOperations[0].CodeOffset = 5;
+  EH.UnwindOperations[1].CodeOffset = 1;
+  EH.SEH->Scopes.front().GuardedRange = {Entry + 0x0a, Entry + 0x10};
+  if (Twice) {
+    EH.SEH->Scopes.push_back(EH.SEH->Scopes.front());
+    EH.SEH->Scopes.back().GuardedRange = {Entry + 0x15, Entry + 0x1b};
+  }
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+/// What the copies of \p F take \p V from.
+MedVar sourceIn(const MedFunc &F, MedVar V) {
+  for (unsigned Step = 0; Step != 16 && V.Id >= 0; ++Step) {
+    const MedOp *Copy = nullptr;
+    for (const MedBlock &Block : F.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::COPY && Op.Output.Id == V.Id &&
+            Op.Output.SSAVer == V.SSAVer)
+          Copy = &Op;
+    if (!Copy)
+      break;
+    V = Copy->Inputs[0];
+  }
+  return V;
+}
+
+/// The number \p V holds over the copies of \p F.
+std::optional<uint64_t> numberIn(const MedFunc &F, const MedVar &V) {
+  const MedVar Source = sourceIn(F, V);
+  return Source.isConst() ? std::optional(Source.ConstVal) : std::nullopt;
+}
+
+// The runtime's way into the code a handler's local unwind resumes is one of
+// its own beside the function's. It brings the null result the routine passes
+// on and, in a register that calls preserve, what the scope the handler ended
+// had in it. Where the scopes that lead there differ, no number is known.
+TEST(SEHLocalUnwind, TheRuntimeBringsRegistersOfItsOwnWhereItResumes) {
+  for (const bool Twice : {false, true}) {
+    SCOPED_TRACE(Twice);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    auto Result = Pipeline().run(makeKeptRegisterImage(Twice), Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Parent = llvm::find_if(
+        Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Entry; });
+    ASSERT_NE(Parent, Result.MedFuncs.end());
+    const auto Place = llvm::find_if(Parent->Blocks, [&](const MedBlock &B) {
+      return B.StartAddr == Entry + (Twice ? 0x20 : 0x15);
+    });
+    ASSERT_NE(Place, Parent->Blocks.end());
+    ASSERT_EQ(Place->Preds.size(), 2u);
+    std::map<uint64_t, MedVar> Own, Brought;
+    for (const PhiNode &Phi : Place->Phis)
+      for (const auto &[Pred, Arg] : Phi.Args)
+        (Parent->Blocks.at(Pred).Role == MedBlockRole::HandlerResume
+             ? Brought
+             : Own)[Phi.Output.RegOff] = Arg;
+    ASSERT_TRUE(Brought.count(x86reg::RAX));
+    ASSERT_TRUE(Brought.count(x86reg::RBX));
+    EXPECT_EQ(numberIn(*Parent, Brought[x86reg::RAX]), 0u);
+    EXPECT_EQ(numberIn(*Parent, Own[x86reg::RBX]), 9u);
+    if (Twice)
+      EXPECT_EQ(sourceIn(*Parent, Brought[x86reg::RBX]).Kind,
+                MedVar::Unspecified);
+    else
+      EXPECT_EQ(numberIn(*Parent, Brought[x86reg::RBX]), 5u);
+  }
+}
+
+/// What each jump of LLVM C's \p Text by which the runtime resumes a function
+/// leads to: the statements there, up to the first that leaves them.
+std::vector<std::string> resumedBlocks(const std::string &Text) {
+  std::vector<std::string> Blocks;
+  const std::regex Back("if \\(__neverd_seh_resume[^)]*\\) goto (L_\\w+);");
+  for (std::sregex_iterator It(Text.begin(), Text.end(), Back), End; It != End;
+       ++It) {
+    const size_t At = Text.find("\n" + (*It)[1].str() + ":\n");
+    const size_t Leaves = std::min(Text.find("goto ", At), Text.size());
+    Blocks.push_back(At == std::string::npos ? std::string()
+                                             : Text.substr(At, Leaves - At));
+  }
+  return Blocks;
+}
+
+/// What HighC's \p Text runs in a `__finally` clause before it has the
+/// runtime resume the function.
+std::string resumingClause(const std::string &Text) {
+  const size_t Resume = Text.find("__neverd_seh_resume = 1;");
+  const size_t Clause = Text.rfind("} __finally {", Resume);
+  return Resume == std::string::npos || Clause == std::string::npos
+             ? std::string()
+             : Text.substr(Clause, Resume - Clause);
+}
+
 // The runtime goes on where a local unwind ends with a null result, whichever
 // way printed C says that a handler resumes its parent: what the result
 // register held is gone.
 TEST(SEHLocalUnwind, AParentItsHandlerResumesFindsANullResult) {
   for (const bool Always : {false, true}) {
     SCOPED_TRACE(Always);
-    const std::string P =
-        definitionOf(decompileLLVMC(makeResumedImage(Always)), Entry);
-    EXPECT_EQ(P.find("neverd.seh: not lowered"), std::string::npos) << P;
-    EXPECT_EQ(P.find("__builtin_trap()"), std::string::npos) << P;
-    std::smatch Returned;
-    ASSERT_TRUE(
-        std::regex_search(P, Returned, std::regex("return (\\w+);\n\\}")))
-        << P;
-    const std::string Result = Returned[1];
-    // Each `__finally` that resumes the parent, and the parent's own unwind,
-    // whose handler resumes it elsewhere than that unwind goes.
-    const std::string Null = Result + " = 0;\n";
-    size_t Resumes = 0;
-    for (size_t At = P.find("__neverd_seh_restore(__neverd_seh_state");
-         At != std::string::npos;
-         At = P.find("__neverd_seh_restore(__neverd_seh_state", At + 1)) {
-      ++Resumes;
-      const size_t Clause = P.rfind("} __finally {", At);
-      const size_t Set = P.rfind(Null, At);
-      ASSERT_NE(Set, std::string::npos) << P;
-      EXPECT_LT(Clause, Set) << P;
+    const BinaryImage Img = makeResumedImage(Always);
+    const std::string L = definitionOf(decompileLLVMC(Img), Entry);
+    EXPECT_EQ(L.find("neverd.seh: not lowered"), std::string::npos) << L;
+    EXPECT_EQ(L.find("__builtin_trap()"), std::string::npos) << L;
+    const std::vector<std::string> Blocks = resumedBlocks(L);
+    EXPECT_FALSE(Blocks.empty()) << L;
+    for (const std::string &Block : Blocks) {
+      EXPECT_NE(Block.find(" = 0;\n"), std::string::npos) << L;
+      EXPECT_EQ(Block.find(" = 5;\n"), std::string::npos) << L;
     }
-    EXPECT_GE(Resumes, 1u) << P;
-    EXPECT_EQ(occurrences(P, Null), Resumes + 1) << P;
-    EXPECT_EQ(P.find("resumes here */") != std::string::npos, Always) << P;
-    EXPECT_NE(P.find(Result + " = 5;"), std::string::npos) << P;
-    EXPECT_NE(P.find(Result + " = 7;"), std::string::npos) << P;
+    EXPECT_EQ(L.find("resumes here */") != std::string::npos, Always) << L;
+    EXPECT_NE(L.find(" = 5;\n"), std::string::npos) << L;
+    EXPECT_NE(L.find(" = 7;\n"), std::string::npos) << L;
+
+    const std::string H = definitionOf(decompileHighC(Img), Entry);
+    EXPECT_EQ(H.find("__builtin_trap()"), std::string::npos) << H;
+    std::smatch Set;
+    const std::string Clause = resumingClause(H);
+    ASSERT_TRUE(std::regex_search(Clause, Set, std::regex("(\\w+) = 0;\n")))
+        << H;
+    const size_t Normal = H.find(Set[1].str() + " = 5;\n");
+    ASSERT_NE(Normal, std::string::npos) << H;
+    EXPECT_LT(H.find(Clause), Normal) << H;
+    EXPECT_NE(H.find("return " + Set[1].str() + ";\n", Normal),
+              std::string::npos)
+        << H;
+  }
+}
+
+// So does a register calls preserve, with what the scope the handler ended had
+// in it.  Two scopes that leave different numbers there leave none a reader
+// may take.
+TEST(SEHLocalUnwind, AParentItsHandlerResumesFindsItsRegisters) {
+  for (const bool Twice : {false, true}) {
+    SCOPED_TRACE(Twice);
+    const BinaryImage Img = makeKeptRegisterImage(Twice);
+    const std::string L = definitionOf(decompileLLVMC(Img), Entry);
+    const std::string H = definitionOf(decompileHighC(Img), Entry);
+    const std::vector<std::string> Blocks = resumedBlocks(L);
+    EXPECT_FALSE(Blocks.empty()) << L;
+    // The result is 0 * 100 + 5 there.
+    for (const std::string &Block : Blocks)
+      EXPECT_EQ(Block.find(" = 5;\n") != std::string::npos, !Twice) << L;
+    const std::string Clause = resumingClause(H);
+    EXPECT_NE(Clause.find(" = 0;\n"), std::string::npos) << H;
+    EXPECT_EQ(Clause.find(" = 5;\n") != std::string::npos, !Twice) << H;
+    for (const std::string *Text : {&L, &H})
+      EXPECT_EQ(Text->find("__builtin_trap()") != std::string::npos, Twice)
+          << *Text;
   }
 }
 

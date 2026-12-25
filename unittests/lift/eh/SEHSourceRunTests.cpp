@@ -211,6 +211,17 @@ TEST(SEHSourceRuns, AnUnwindRoutineOfTheImageItselfRunsTheSameHandlers) {
        "2 3 3: 2001 000e9c07"});
 }
 
+/// What a function finds in its registers where such a jump resumes it: in the
+/// one a call returns its result in what the runtime leaves there, and in one
+/// that calls preserve what the code the exception ended had there. Code that
+/// only the jump reaches reads them, code the function's own flow reaches as
+/// well, and an `__except` body.
+TEST(SEHSourceRuns, AResumedFunctionFindsWhatTheRuntimeLeavesInRegisters) {
+  expectExportsRunAsOriginal(
+      {{"seh_resume_registers.c", "seh_resume_registers.s"},
+       "handled 9 1: 41"});
+}
+
 /// Scopes in the part of a function laid out apart from its entry, a filter
 /// that ends the program, and a guarded `__fastfail`.
 TEST(SEHSourceRuns, APartLaidOutApartKeepsItsScopes) {

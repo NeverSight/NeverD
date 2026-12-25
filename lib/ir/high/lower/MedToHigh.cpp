@@ -1727,9 +1727,9 @@ std::set<va_t> MedToHighConverter::dispatcherEntries() const {
         Block.StartAddr != InvalidVA)
       Entries.insert(Block.StartAddr);
   // A termination handler's own local unwind lands here too, as the `goto` its
-  // `__finally` clause makes of it.
-  Entries.insert(CurMed->SEHHandlerUnwindTargets.begin(),
-                 CurMed->SEHHandlerUnwindTargets.end());
+  // `__finally` clause makes of it, once that has run what the runtime brings.
+  for (va_t Target : CurMed->SEHHandlerUnwindTargets)
+    Entries.insert({Target, sehResumeEntry(Target)});
   for (const MedSEHLocalUnwindExit &Exit : CurMed->SEHLocalUnwindExits)
     Entries.insert(Exit.Target);
   // So does the runtime, at a continuation, once a catch returns.
@@ -1869,7 +1869,8 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
           Anchor.Addr = Target;
           for (size_t I = 0; I < Stmts.size(); ++I) {
             HighStmt &S = Stmts[I];
-            if (S.Addr > Target && S.Addr != InvalidVA) {
+            if (S.Addr > Target && S.Addr != InvalidVA &&
+                !Func.SEHHandlerUnwindTargets.count(sehResumeEntry(S.Addr))) {
               Stmts.insert(Stmts.begin() + static_cast<ptrdiff_t>(I),
                            std::move(Anchor));
               return true;

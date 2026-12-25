@@ -292,7 +292,7 @@ MedVar registerWrittenAt(const MedBlock &Block, size_t Index,
 /// The register at \p RegOff as it enters \p Block, which
 /// reachingRegisterAtBlockEntry describes.  Under the convention \p *Calls,
 /// a call that may change the \p Size-byte view ends a path as a write does,
-/// and so does an exception handler's entry; the first value such an end
+/// and so does an entry of the exception runtime; the first value such an end
 /// leaves is kept in \p Left.  \p ReachedEntry says whether a path reached
 /// the function's entry, where the register holds its incoming value.
 bool registerEntering(const MedFunc &Func, const MedBlock &Block,
@@ -338,7 +338,7 @@ bool registerEntering(const MedFunc &Func, const MedBlock &Block,
       R = Phi->Output;
       return true;
     }
-    if (Calls && !Blk.ExceptionalPreds.empty() && !Left)
+    if (Calls && Blk.isRuntimeEntry() && !Left)
       Left = MedVar::makeUnspecified(Size, TRI.TheArch);
     // A landing pad has no ordinary predecessor: the unwinder enters it with
     // the stack pointer of the call it protects.
@@ -346,7 +346,7 @@ bool registerEntering(const MedFunc &Func, const MedBlock &Block,
         !Blk.ExceptionalPreds.empty())
       return stackPointerEnteringLandingPad(Blk, R);
     if (Blk.Preds.empty()) {
-      ReachedEntry |= Blk.ExceptionalPreds.empty();
+      ReachedEntry |= !Blk.isRuntimeEntry();
       // Function entry: the identity COPY is the live-in. Do not invent every
       // unused incoming parameter; a later 1-arg call still has rdx live.
       for (const auto &Op : Blk.Ops) {
@@ -362,7 +362,7 @@ bool registerEntering(const MedFunc &Func, const MedBlock &Block,
       }
       // A parameter the body only passes on has no such COPY, nothing in it
       // reading the register: it enters as the parameter it is.
-      if (ParameterAtEntry && Blk.ExceptionalPreds.empty())
+      if (ParameterAtEntry && !Blk.isRuntimeEntry())
         for (size_t I = 0; I < Func.Params.size(); ++I)
           if (Func.Params[I].RegOff == RegOff) {
             R = Func.Params[I];
