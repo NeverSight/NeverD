@@ -142,6 +142,54 @@ class ArchiveReportsTest(unittest.TestCase):
         self.assertEqual((self.source / "output").read_bytes(), b"revised")
         self.assertTrue((self.source / "host/time.json").exists())
 
+    def test_non_object_metadata_fails_before_removing_reports(self):
+        for contents in ("[]", "null", '"complete"', "true"):
+            with self.subTest(contents=contents):
+                (self.root / "decision.json").write_text(contents)
+                with self.assertRaisesRegex(ValueError, "JSON object"):
+                    archive_reports(self.root, "native")
+                self.assertTrue((self.source / "output").is_file())
+                self.assertFalse((self.root / "archive").exists())
+
+    def test_non_object_review_and_run_are_rejected(self):
+        (self.root / "decision.json").unlink()
+        record = self.root / "native-run.json"
+        review = self.root / "native-review.json"
+        run = {"id": 9, "status": "completed", "conclusion": "success"}
+        for bad in (record, review):
+            with self.subTest(bad=bad.name):
+                record.write_text(json.dumps(run))
+                review.write_text(json.dumps({"complete": True, "run": run}))
+                bad.write_text("[]")
+                with self.assertRaisesRegex(ValueError, "JSON object"):
+                    archive_reports(self.root, "native")
+                self.assertTrue((self.source / "output").is_file())
+
+    def test_invalid_index_preserves_remaining_originals(self):
+        archive_reports(self.root, "native")
+        self.source.mkdir()
+        (self.source / "output").write_bytes(self.expected["native/output"])
+        (self.root / "archive/native-index.json").write_text("null")
+        with self.assertRaisesRegex(ValueError, "JSON object"):
+            archive_reports(self.root, "native")
+        self.assertEqual((self.source / "output").read_bytes(), self.expected["native/output"])
+
+    def test_shared_review_rejects_non_object_decision_before_cloning(self):
+        (self.root / "decision.json").write_text("[]")
+        with self.assertRaisesRegex(ValueError, "JSON object"):
+            share_identical_reviews(self.root)
+        self.assertFalse((self.root / "archive").exists())
+
+    def test_invalid_decision_has_a_clean_cli_error(self):
+        (self.root / "decision.json").write_text("[]")
+        script = Path(__file__).resolve().parents[1] / "archive_capstone_benchmark_reports.py"
+        completed = subprocess.run([sys.executable, str(script), str(self.root), "native"],
+                                   capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("decision.json: expected a JSON object", completed.stderr)
+        self.assertNotIn("Traceback", completed.stderr)
+        self.assertTrue((self.source / "output").is_file())
+
     def test_rejects_unfinished_round_and_unexpected_report_name(self):
         (self.root / "decision.json").write_text('{"complete":false}\n')
         with self.assertRaisesRegex(ValueError, "has not finished"):
