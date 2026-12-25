@@ -868,6 +868,14 @@
         <translation>Open the NeverD documentation</translation>
     </message>
     <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>&amp;Check for Updates…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>Check whether a newer NeverD release is available</translation>
+    </message>
+    <message>
         <source>&amp;About NeverD</source>
         <translation>&amp;About NeverD</translation>
     </message>
@@ -7122,6 +7130,38 @@ After:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>Undo reviewed rename?</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>Check for Updates…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Update available</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Updates</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Check for updates on startup</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Check only; NeverD never downloads an update in the background.</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Stable</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Nightly</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>Update channel:</translation>
     </message>
 </context>
 <context>
@@ -16183,6 +16223,129 @@ Your previous graph is still available.</translation>
     <message>
         <source>Copy</source>
         <translation>Copy</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>Software Update</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>unknown size</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Skip this version</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Later</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Checking for updates…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Current version: %1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>This build has no valid release identity.</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>unknown</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>Commit %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>A newer NeverD is available.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>You are up to date.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>The download failed: %1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>The download was cancelled.</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>The downloaded file does not match SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>The package signature could not be verified: %1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>The update is ready to install.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 of %2 · %3/s</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>Open Release Page</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>Install &amp;&amp; Restart</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>macOS signed package</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>macOS portable archive</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Windows portable archive</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Linux portable archive</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Debian package</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Arch package</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Unknown</translation>
     </message>
 </context>
 </TS>

@@ -1,0 +1,481 @@
+//===- SoftwareUpdateDialog.cpp - Check, download and apply updates -------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "SoftwareUpdateDialog.h"
+
+#include "../Config.h"
+#include "DialogReturnKey.h"
+#include "SettingsKeys.h"
+#include "Theme.h"
+#include "UpdateSettings.h"
+#include "WorkbenchStyle.h"
+
+#include "neverd/ReleaseIdentity.h"
+
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLocale>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QProcess>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTextBrowser>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <algorithm>
+
+namespace neverd::gui {
+namespace {
+
+namespace config = ::neverd::limits::gui_config;
+
+QString formatBytes(qint64 bytes) {
+  if (bytes < 0)
+    return SoftwareUpdateDialog::tr("unknown size");
+  return QLocale().formattedDataSize(bytes);
+}
+
+} // namespace
+
+SoftwareUpdateDialog::SoftwareUpdateDialog(QWidget *parent,
+                                           QNetworkAccessManager *network)
+    : QDialog(parent),
+      network_(network ? network : new QNetworkAccessManager(this)),
+      mode_(update::detectInstallMode()) {
+  setObjectName(QStringLiteral("softwareUpdateDialog"));
+  setWindowTitle(tr("Software Update"));
+  setFixedWidth(config::kPdbPromptDialogDialogWidth + 80);
+
+  auto *layout = new QVBoxLayout(this);
+  layout->setContentsMargins(
+      config::kPdbPromptDialogMargin, config::kPdbPromptDialogMargin,
+      config::kPdbPromptDialogMargin, config::kPdbPromptDialogMargin);
+  layout->setSpacing(config::kPdbPromptDialogLineSpacing);
+
+  versions_ = new QLabel(this);
+  versions_->setObjectName(QStringLiteral("updateVersions"));
+  versions_->setTextFormat(Qt::PlainText);
+  versions_->setWordWrap(true);
+  layout->addWidget(versions_);
+
+  detail_ = new QLabel(this);
+  detail_->setObjectName(QStringLiteral("updateDetail"));
+  detail_->setProperty("statusLine", true);
+  detail_->setTextFormat(Qt::PlainText);
+  detail_->setWordWrap(true);
+  layout->addWidget(detail_);
+  layout->addSpacing(config::kPdbPromptDialogGroupSpacing);
+
+  notes_ = new QTextBrowser(this);
+  notes_->setObjectName(QStringLiteral("updateNotes"));
+  notes_->setOpenExternalLinks(true);
+  notes_->setMinimumHeight(140);
+  layout->addWidget(notes_, 1);
+
+  progress_ = new QProgressBar(this);
+  progress_->setObjectName(QStringLiteral("updateProgress"));
+  progress_->setTextVisible(false);
+  progress_->setFixedHeight(config::kPdbPromptDialogProgressHeight);
+  layout->addWidget(progress_);
+
+  progressText_ = new QLabel(this);
+  progressText_->setObjectName(QStringLiteral("updateProgressText"));
+  progressText_->setProperty("statusLine", true);
+  progressText_->setTextFormat(Qt::PlainText);
+  layout->addWidget(progressText_);
+
+  status_ = new QLabel(this);
+  status_->setObjectName(QStringLiteral("updateStatus"));
+  status_->setWordWrap(true);
+  status_->setTextFormat(Qt::PlainText);
+  layout->addWidget(status_);
+  layout->addSpacing(config::kPdbPromptDialogGroupSpacing);
+
+  auto *buttons = new QHBoxLayout;
+  skip_ = new QPushButton(tr("Skip this version"), this);
+  skip_->setObjectName(QStringLiteral("updateSkip"));
+  later_ = new QPushButton(tr("Later"), this);
+  later_->setObjectName(QStringLiteral("updateLater"));
+  retry_ = new QPushButton(tr("Retry"), this);
+  retry_->setObjectName(QStringLiteral("updateRetry"));
+  cancel_ = new QPushButton(tr("Cancel"), this);
+  cancel_->setObjectName(QStringLiteral("updateCancel"));
+  primary_ = new QPushButton(tr("Download"), this);
+  primary_->setObjectName(QStringLiteral("updatePrimary"));
+  buttons->addWidget(skip_);
+  buttons->addStretch();
+  buttons->addWidget(later_);
+  buttons->addWidget(retry_);
+  buttons->addWidget(cancel_);
+  buttons->addWidget(primary_);
+  layout->addLayout(buttons);
+
+  showAsMainAction(*primary_);
+  connect(later_, &QPushButton::clicked, this, &QDialog::reject);
+  connect(skip_, &QPushButton::clicked, this,
+          &SoftwareUpdateDialog::skipVersion);
+  connect(retry_, &QPushButton::clicked, this, [this] { startCheck(true); });
+  connect(cancel_, &QPushButton::clicked, this,
+          &SoftwareUpdateDialog::cancelDownload);
+  connect(primary_, &QPushButton::clicked, this, [this] {
+    if (state_ == State::Downloaded)
+      applyOrOpen();
+    else if (state_ == State::Ready)
+      download();
+    else if (primary_->text() == tr("Open Release Page"))
+      applyOrOpen();
+  });
+
+  setState(State::Idle);
+}
+
+void SoftwareUpdateDialog::startCheck(bool manual) {
+  manual_ = manual;
+  available_.reset();
+  packagePath_.clear();
+  status_->setText(tr("Checking for updates…"));
+  versions_->setText(tr("Current version: %1").arg(QLatin1String(ReleaseId)));
+  detail_->clear();
+  notes_->clear();
+  setState(State::Checking);
+  fetchManifest();
+}
+
+void SoftwareUpdateDialog::fetchManifest() {
+  const auto url =
+      QUrl(QString::fromStdString(update::manifestUrl(updateChannel())));
+  QNetworkRequest request(url);
+  request.setHeader(QNetworkRequest::UserAgentHeader,
+                    QStringLiteral("NeverD-Update"));
+  reply_ = network_->get(request);
+  connect(reply_, &QNetworkReply::finished, this, [this] {
+    auto *reply = reply_;
+    reply_ = nullptr;
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) {
+      fetchReleases();
+      return;
+    }
+    handlePayload(reply->readAll(), true);
+  });
+}
+
+void SoftwareUpdateDialog::fetchReleases() {
+  const auto url = QUrl(QString::fromStdString(update::releasesApiUrl()));
+  QNetworkRequest request(url);
+  request.setHeader(QNetworkRequest::UserAgentHeader,
+                    QStringLiteral("NeverD-Update"));
+  request.setRawHeader("Accept", "application/vnd.github+json");
+  reply_ = network_->get(request);
+  connect(reply_, &QNetworkReply::finished, this, [this] {
+    auto *reply = reply_;
+    reply_ = nullptr;
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) {
+      fail(reply->errorString());
+      return;
+    }
+    handlePayload(reply->readAll(), false);
+  });
+}
+
+void SoftwareUpdateDialog::handlePayload(const QByteArray &body,
+                                         bool fromManifest) {
+  std::string error;
+  std::optional<update::UpdateRelease> parsed;
+  if (fromManifest)
+    parsed = update::parseManifest(body.toStdString(), &error);
+  else
+    parsed = update::parseGitHubReleases(body.toStdString(), updateChannel(),
+                                         &error);
+  if (!parsed) {
+    if (fromManifest) {
+      fetchReleases();
+      return;
+    }
+    fail(QString::fromStdString(error));
+    return;
+  }
+
+  auto installed = update::parseReleaseId(ReleaseId);
+  if (!installed) {
+    fail(tr("This build has no valid release identity."));
+    return;
+  }
+  installed->GitCommit = GitCommit;
+  parsed->Version.GitCommit = parsed->Commit;
+  if (!update::isNewerRelease(*installed, parsed->Version)) {
+    showUpToDate();
+    return;
+  }
+  available_ = std::move(parsed);
+  if (!manual_ && skipped(QString::fromStdString(available_->Tag))) {
+    emit updateAvailable(QString());
+    showUpToDate();
+    return;
+  }
+  showRelease();
+  emit updateAvailable(QString::fromStdString(available_->Version.ReleaseId));
+}
+
+void SoftwareUpdateDialog::showRelease() {
+  const auto current = QString::fromLatin1(ReleaseId);
+  const auto next = QString::fromStdString(available_->Version.ReleaseId);
+  versions_->setText(tr("%1 → %2").arg(current, next));
+  const auto commit = QString::fromStdString(available_->Commit).left(12);
+  const auto *asset = update::assetForMode(*available_, mode_);
+  const auto size = asset ? formatBytes(static_cast<qint64>(asset->Size))
+                          : tr("unknown size");
+  detail_->setText(tr("Commit %1 · %2 · %3")
+                       .arg(commit.isEmpty() ? tr("unknown") : commit, size,
+                            installModeLabel()));
+  notes_->setPlainText(QString::fromStdString(available_->Notes));
+  status_->setText(tr("A newer NeverD is available."));
+  setState(State::Ready);
+}
+
+void SoftwareUpdateDialog::showUpToDate() {
+  versions_->setText(tr("Current version: %1").arg(QLatin1String(ReleaseId)));
+  detail_->clear();
+  notes_->clear();
+  status_->setText(tr("You are up to date."));
+  setState(State::Idle);
+  emit upToDate();
+}
+
+void SoftwareUpdateDialog::fail(const QString &message) {
+  status_->setText(message);
+  setState(State::Failed);
+}
+
+void SoftwareUpdateDialog::download() {
+  if (!available_)
+    return;
+  const auto *asset = update::assetForMode(*available_, mode_);
+  if (!asset) {
+    applyOrOpen();
+    return;
+  }
+  QDir().mkpath(downloadDirectory());
+  packagePath_ = downloadDirectory() + QLatin1Char('/') +
+                 QString::fromStdString(asset->Name);
+  QFile::remove(packagePath_);
+  QNetworkRequest request(QUrl(QString::fromStdString(asset->Url)));
+  request.setHeader(QNetworkRequest::UserAgentHeader,
+                    QStringLiteral("NeverD-Update"));
+  reply_ = network_->get(request);
+  speedClock_.start();
+  lastReceived_ = 0;
+  setState(State::Downloading);
+  connect(reply_, &QNetworkReply::downloadProgress, this,
+          &SoftwareUpdateDialog::updateProgress);
+  connect(reply_, &QNetworkReply::finished, this, [this] {
+    auto *reply = reply_;
+    reply_ = nullptr;
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) {
+      QFile::remove(packagePath_);
+      fail(tr("The download failed: %1").arg(reply->errorString()));
+      return;
+    }
+    QFile file(packagePath_);
+    if (!file.open(QIODevice::WriteOnly) || file.write(reply->readAll()) < 0) {
+      QFile::remove(packagePath_);
+      fail(tr("The download failed: %1").arg(file.errorString()));
+      return;
+    }
+    file.close();
+    verifyDownload();
+  });
+}
+
+void SoftwareUpdateDialog::cancelDownload() {
+  if (reply_) {
+    reply_->abort();
+    reply_ = nullptr;
+  }
+  if (!packagePath_.isEmpty())
+    QFile::remove(packagePath_);
+  fail(tr("The download was cancelled."));
+}
+
+void SoftwareUpdateDialog::verifyDownload() {
+  const auto *asset =
+      available_ ? update::assetForMode(*available_, mode_) : nullptr;
+  QString expected = asset ? QString::fromStdString(asset->Sha256) : QString();
+  auto finish = [this, expected](const QString &digest) {
+    const auto actual = QString::fromStdString(
+        update::sha256File(packagePath_.toStdString()).value_or(std::string()));
+    if (digest.isEmpty() || actual.isEmpty() ||
+        actual.compare(digest, Qt::CaseInsensitive) != 0) {
+      QFile::remove(packagePath_);
+      fail(tr("The downloaded file does not match SHA256SUMS."));
+      return;
+    }
+#ifdef Q_OS_MACOS
+    if (mode_ == update::InstallMode::MacOSSignedPkg) {
+      QProcess signature;
+      signature.start(QStringLiteral("pkgutil"),
+                      {QStringLiteral("--check-signature"), packagePath_});
+      signature.waitForFinished(30000);
+      const auto output = QString::fromUtf8(signature.readAllStandardOutput() +
+                                            signature.readAllStandardError());
+      if (!update::macPackageSignatureAccepted(output.toStdString())) {
+        QFile::remove(packagePath_);
+        fail(tr("The package signature could not be verified: %1")
+                 .arg(output.trimmed()));
+        return;
+      }
+      QProcess stapler;
+      stapler.start(QStringLiteral("xcrun"),
+                    {QStringLiteral("stapler"), QStringLiteral("validate"),
+                     packagePath_});
+      stapler.waitForFinished(30000);
+      if (stapler.exitCode() != 0) {
+        QFile::remove(packagePath_);
+        fail(tr("The package signature could not be verified: %1")
+                 .arg(QString::fromUtf8(stapler.readAllStandardError() +
+                                        stapler.readAllStandardOutput())
+                          .trimmed()));
+        return;
+      }
+    }
+#endif
+    status_->setText(tr("The update is ready to install."));
+    setState(State::Downloaded);
+  };
+
+  if (!expected.isEmpty()) {
+    finish(expected);
+    return;
+  }
+
+  QString sums;
+  for (const auto &item : available_->Assets)
+    if (item.Name == "SHA256SUMS")
+      sums = QString::fromStdString(item.Url);
+  if (sums.isEmpty()) {
+    QFile::remove(packagePath_);
+    fail(tr("The downloaded file does not match SHA256SUMS."));
+    return;
+  }
+  QNetworkRequest request{QUrl(sums)};
+  reply_ = network_->get(request);
+  connect(reply_, &QNetworkReply::finished, this, [this, finish, asset] {
+    auto *reply = reply_;
+    reply_ = nullptr;
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) {
+      QFile::remove(packagePath_);
+      fail(reply->errorString());
+      return;
+    }
+    const auto digest = update::sha256FromSums(
+        reply->readAll().toStdString(), asset ? asset->Name : std::string());
+    finish(digest ? QString::fromStdString(*digest) : QString());
+  });
+}
+
+void SoftwareUpdateDialog::applyOrOpen() {
+  if (state_ == State::Downloaded && update::installModeCanApply(mode_)) {
+    emit installRequested(packagePath_);
+    return;
+  }
+  const auto url =
+      available_ && !available_->HtmlUrl.empty()
+          ? QString::fromStdString(available_->HtmlUrl)
+          : QStringLiteral("https://github.com/NeverSight/NeverD/releases");
+  QDesktopServices::openUrl(QUrl(url));
+}
+
+void SoftwareUpdateDialog::skipVersion() {
+  if (available_)
+    QSettings().setValue(QLatin1String(settings::SkippedUpdateTag),
+                         QString::fromStdString(available_->Tag));
+  reject();
+}
+
+void SoftwareUpdateDialog::updateProgress(qint64 received, qint64 total) {
+  progress_->setMaximum(total > 0 ? 1000 : 0);
+  if (total > 0)
+    progress_->setValue(static_cast<int>(received * 1000 / total));
+  const auto elapsed = std::max<qint64>(1, speedClock_.elapsed());
+  const auto speed = received * 1000 / elapsed;
+  progressText_->setText(
+      tr("%1 of %2 · %3/s")
+          .arg(formatBytes(received), formatBytes(total), formatBytes(speed)));
+}
+
+void SoftwareUpdateDialog::setState(State state) {
+  state_ = state;
+  const bool checking = state == State::Checking;
+  const bool downloading = state == State::Downloading;
+  progress_->setVisible(downloading);
+  progressText_->setVisible(downloading);
+  cancel_->setVisible(downloading);
+  retry_->setVisible(state == State::Failed);
+  skip_->setVisible(state == State::Ready || state == State::Downloaded);
+  later_->setVisible(!downloading);
+  primary_->setVisible(!checking && !downloading && state != State::Failed);
+  if (state == State::Ready) {
+    if (update::installModeCanApply(mode_) &&
+        update::assetForMode(*available_, mode_))
+      primary_->setText(tr("Download"));
+    else
+      primary_->setText(tr("Open Release Page"));
+  } else if (state == State::Downloaded) {
+    primary_->setText(update::installModeCanApply(mode_)
+                          ? tr("Install && Restart")
+                          : tr("Open Release Page"));
+  } else if (state == State::Idle) {
+    primary_->setVisible(false);
+    skip_->setVisible(false);
+  }
+}
+
+QString SoftwareUpdateDialog::installModeLabel() const {
+  switch (mode_) {
+  case update::InstallMode::MacOSSignedPkg:
+    return tr("macOS signed package");
+  case update::InstallMode::MacOSPortableTar:
+    return tr("macOS portable archive");
+  case update::InstallMode::WindowsPortableZip:
+    return tr("Windows portable archive");
+  case update::InstallMode::LinuxPortableTar:
+    return tr("Linux portable archive");
+  case update::InstallMode::LinuxDeb:
+    return tr("Debian package");
+  case update::InstallMode::LinuxArch:
+    return tr("Arch package");
+  case update::InstallMode::Unknown:
+    break;
+  }
+  return tr("Unknown");
+}
+
+QString SoftwareUpdateDialog::downloadDirectory() const {
+#ifdef Q_OS_MACOS
+  return QDir::homePath() +
+         QStringLiteral("/Library/Application Support/NeverD/updates");
+#else
+  const auto root =
+      QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  return root + QStringLiteral("/updates");
+#endif
+}
+
+bool SoftwareUpdateDialog::skipped(const QString &tag) const {
+  return skippedUpdateTag() == tag;
+}
+
+} // namespace neverd::gui

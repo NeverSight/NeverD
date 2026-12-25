@@ -370,6 +370,7 @@ def main() -> None:
     parser.add_argument("--qt-licenses", type=Path)
     parser.add_argument("--kddw-source", type=Path)
     parser.add_argument("--json-license", type=Path)
+    parser.add_argument("--release-id", default=os.environ.get("NEVERD_RELEASE_ID", ""))
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("This packaging script requires macOS")
@@ -404,9 +405,19 @@ def main() -> None:
             relative = Path(framework_relative(dependency))
             copy_dependency(Path(dependency), relative, frameworks, origins)
             run("install_name_tool", "-change", dependency, "@rpath/" + str(relative), frameworks / "libneverd.dylib")
+    release_id = args.release_id
+    if not release_id:
+        cache = args.build_dir / "CMakeCache.txt"
+        if cache.is_file():
+            for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("NEVERD_RELEASE_ID:"):
+                    release_id = line.split("=", 1)[-1]
+                    break
+    if not release_id:
+        release_id = "3389.0.1"
     plist = {"CFBundleName": "NeverD", "CFBundleDisplayName": "NeverD", "CFBundleExecutable": "NeverD",
              "CFBundleIdentifier": "dev.neversight.neverd", "CFBundlePackageType": "APPL",
-             "CFBundleShortVersionString": "3389.0.1", "CFBundleVersion": "3389.0.1", "NSHighResolutionCapable": True,
+             "CFBundleShortVersionString": release_id, "CFBundleVersion": release_id, "NSHighResolutionCapable": True,
              # neverd:// links clicked anywhere open in the workbench, which LaunchServices hands them.
              "CFBundleURLTypes": [{"CFBundleURLName": "dev.neversight.neverd.link",
                                    "CFBundleURLSchemes": ["neverd"]}]}

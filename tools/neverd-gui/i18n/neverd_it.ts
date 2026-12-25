@@ -868,6 +868,14 @@
         <translation>Apri la documentazione di NeverD</translation>
     </message>
     <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>&amp;Controlla aggiornamenti…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>Controlla se è disponibile una versione più recente di NeverD</translation>
+    </message>
+    <message>
         <source>&amp;About NeverD</source>
         <translation>&amp;Informazioni su NeverD</translation>
     </message>
@@ -7122,6 +7130,38 @@ Dopo:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>Annullare la rinomina esaminata?</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>Controlla aggiornamenti…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Aggiornamento disponibile</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Aggiornamenti</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Controlla aggiornamenti all'avvio</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Solo controllo; NeverD non scarica mai un aggiornamento in background.</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Stabile</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Nightly</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>Canale di aggiornamento:</translation>
     </message>
 </context>
 <context>
@@ -16183,6 +16223,129 @@ Il grafo precedente è ancora disponibile.</translation>
     <message>
         <source>Copy</source>
         <translation>Copia</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>Aggiornamento software</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>dimensione sconosciuta</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Salta questa versione</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Più tardi</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Riprova</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Scarica</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Controllo aggiornamenti…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Versione attuale: %1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>Questa build non ha un'identità di rilascio valida.</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>sconosciuto</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>Commit %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>È disponibile una versione più recente di NeverD.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>Sei aggiornato.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Download non riuscito: %1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>Download annullato.</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>Il file scaricato non corrisponde a SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>Impossibile verificare la firma del pacchetto: %1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>L'aggiornamento è pronto per l'installazione.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 di %2 · %3/s</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>Apri la pagina della release</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>Installa e riavvia</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>Pacchetto macOS firmato</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>Archivio portatile macOS</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Archivio portatile Windows</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Archivio portatile Linux</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Pacchetto Debian</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Pacchetto Arch</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Sconosciuto</translation>
     </message>
 </context>
 </TS>

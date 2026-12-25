@@ -870,6 +870,11 @@ NEVERD_ACTION(HelpIRReference, QT_TRANSLATE_NOOP("Actions", "IR &reference…"),
               QT_TRANSLATE_NOOP("Actions",
                                 "Browse what every LowIR and MedIR operation "
                                 "does, with examples"))
+NEVERD_ACTION(HelpCheckUpdates,
+              QT_TRANSLATE_NOOP("Actions", "&Check for Updates…"), "", "sync",
+              QT_TRANSLATE_NOOP("Actions",
+                                "Check whether a newer NeverD release is "
+                                "available"))
 NEVERD_ACTION(HelpAbout, QT_TRANSLATE_NOOP("Actions", "&About NeverD"), "",
               "about",
               QT_TRANSLATE_NOOP("Actions", "Version and license information"))

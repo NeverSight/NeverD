@@ -868,6 +868,14 @@
         <translation>開啟 NeverD 說明文件</translation>
     </message>
     <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>檢查更新(&amp;C)…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>檢查是否有更新的 NeverD 版本</translation>
+    </message>
+    <message>
         <source>&amp;About NeverD</source>
         <translation>關於 NeverD(&amp;A)</translation>
     </message>
@@ -7116,6 +7124,38 @@ After:
     <message>
         <source>Undo reviewed rename?</source>
         <translation>復原已審閱的重新命名？</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>檢查更新…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>有可用更新</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>更新</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>啟動時檢查更新</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>僅檢查；NeverD 不會在背景下載更新。</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>穩定版</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>每夜版</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>更新通道：</translation>
     </message>
 </context>
 <context>
@@ -16146,6 +16186,129 @@ Your previous graph is still available.</source>
     <message>
         <source>Copy</source>
         <translation>複製</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>軟體更新</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>未知大小</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>略過此版本</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>稍後</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重試</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>下載</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>正在檢查更新…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>目前版本：%1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>此建置沒有有效的版本識別。</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>未知</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>提交 %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>有更新的 NeverD 可用。</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>已是最新版本。</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>下載失敗：%1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>下載已取消。</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>下載的檔案與 SHA256SUMS 不符。</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>無法驗證軟體套件簽章：%1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>更新已準備好安裝。</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 / %2 · %3/秒</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>開啟發行頁面</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>安裝並重新啟動</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>macOS 簽署套件</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>macOS 可攜封存</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Windows 可攜封存</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Linux 可攜封存</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Debian 套件</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Arch 套件</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>未知</translation>
     </message>
 </context>
 </TS>

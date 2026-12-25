@@ -22,6 +22,8 @@
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
 
+#include "neverd/ReleaseIdentity.h"
+
 #include <QApplication>
 #include <QByteArray>
 #include <QCommandLineParser>
@@ -183,7 +185,7 @@ int main(int argc, char **argv) {
   QApplication::setOrganizationName(QStringLiteral("NeverSight"));
   QApplication::setOrganizationDomain(QStringLiteral("neversight.dev"));
   QApplication::setApplicationName(QStringLiteral("NeverD"));
-  QApplication::setApplicationVersion(QStringLiteral("3389.0.1"));
+  QApplication::setApplicationVersion(QString::fromLatin1(neverd::ReleaseId));
   // QApplication consumes --plugin as a Qt generic-plugin argument. Normalize
   // our compatibility spelling before Qt sees argv, retaining the bytes for
   // the application lifetime. Arguments after -- are positional file names.

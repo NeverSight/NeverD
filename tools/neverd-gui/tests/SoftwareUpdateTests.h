@@ -1,0 +1,14 @@
+#pragma once
+
+#include <QObject>
+
+class SoftwareUpdateTests : public QObject {
+  Q_OBJECT
+private slots:
+  void init();
+  void developmentBuildsDoNotAutoCheckByDefault();
+  void channelDefaultsToStableOnDevelopmentBuilds();
+  void dialogShowsNewerReleaseFromLocalManifest();
+  void dialogFallsBackToReleasesApi();
+  void skipPersistsTheOfferedTag();
+};

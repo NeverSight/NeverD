@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(NeverDDesktop VERSION 3389.0.1 LANGUAGES C CXX)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDReleaseIdentity.cmake")
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   if(MSVC)
@@ -13,6 +14,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-mcp" "${CMAKE_BINARY_DIR}/mcp")
 endif()
 
+if(NOT TARGET NeverDUpdate)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../lib/update"
+    "${CMAKE_CURRENT_BINARY_DIR}/update")
+endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDProjectDatabase.cmake)
 neverd_add_project_database()
 if(NOT TARGET neverd_plugin_host)
@@ -87,7 +92,7 @@ target_include_directories(neverd_gui_app PUBLIC
 target_include_directories(neverd_gui_app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui")
 target_link_libraries(neverd_gui_app PUBLIC neverd_desktop_ipc neverd_gui_core neverd_gui_web Qt6::Widgets Qt6::Svg
-  Qt6::Sql Qt6::Concurrent KDAB::kddockwidgets NeverDProjectDatabase)
+  Qt6::Sql Qt6::Concurrent KDAB::kddockwidgets NeverDProjectDatabase NeverDUpdate)
 # A window that draws its own frame tells the Wayland compositor where its
 # shadow ends through Qt's private native window interface.
 target_link_libraries(neverd_gui_app PRIVATE Qt6::GuiPrivate)
@@ -367,6 +372,14 @@ if(BUILD_TESTING)
   target_link_libraries(neverd-gui-library-view-tests PRIVATE neverd_gui_core Qt6::Test)
   add_test(NAME NeverDGuiLibraryView COMMAND neverd-gui-library-view-tests)
   set_tests_properties(NeverDGuiLibraryView PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+
+  qt_add_executable(neverd-gui-update-tests tests/SoftwareUpdateTests.cpp
+    tests/SoftwareUpdateTests.h)
+  target_link_libraries(neverd-gui-update-tests PRIVATE neverd_gui_app Qt6::Test Qt6::Network)
+  set_target_properties(neverd-gui-update-tests PROPERTIES WIN32_EXECUTABLE FALSE)
+  add_test(NAME NeverDGuiUpdate COMMAND neverd-gui-update-tests)
+  set_tests_properties(NeverDGuiUpdate PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
   qt_add_executable(neverd-gui-unit-tests tests/WorkbenchUnitTests.cpp)

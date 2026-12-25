@@ -868,6 +868,14 @@
         <translation>Ouvrir la documentation de NeverD</translation>
     </message>
     <message>
+        <source>&amp;Check for Updates…</source>
+        <translation>&amp;Mises à jour…</translation>
+    </message>
+    <message>
+        <source>Check whether a newer NeverD release is available</source>
+        <translation>Vérifier si une version plus récente de NeverD est disponible</translation>
+    </message>
+    <message>
         <source>&amp;About NeverD</source>
         <translation>À &amp;propos de NeverD</translation>
     </message>
@@ -7122,6 +7130,38 @@ Après :
     <message>
         <source>Undo reviewed rename?</source>
         <translation>Annuler le renommage vérifié ?</translation>
+    </message>
+    <message>
+        <source>Check for Updates…</source>
+        <translation>Rechercher les mises à jour…</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Mise à jour disponible</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Mises à jour</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Rechercher les mises à jour au démarrage</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Vérification uniquement ; NeverD ne télécharge jamais une mise à jour en arrière-plan.</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Stable</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Nightly</translation>
+    </message>
+    <message>
+        <source>Update channel:</source>
+        <translation>Canal de mise à jour :</translation>
     </message>
 </context>
 <context>
@@ -16183,6 +16223,129 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>Copy</source>
         <translation>Copier</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::SoftwareUpdateDialog</name>
+    <message>
+        <source>Software Update</source>
+        <translation>Mise à jour logicielle</translation>
+    </message>
+    <message>
+        <source>unknown size</source>
+        <translation>taille inconnue</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Ignorer cette version</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Plus tard</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Réessayer</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Télécharger</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Recherche de mises à jour…</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Version actuelle : %1</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>Cette compilation n’a pas d’identité de version valide.</translation>
+    </message>
+    <message>
+        <source>%1 → %2</source>
+        <translation>%1 → %2</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>inconnu</translation>
+    </message>
+    <message>
+        <source>Commit %1 · %2 · %3</source>
+        <translation>Commit %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>Une version plus récente de NeverD est disponible.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>Vous êtes à jour.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Le téléchargement a échoué : %1</translation>
+    </message>
+    <message>
+        <source>The download was cancelled.</source>
+        <translation>Le téléchargement a été annulé.</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>Le fichier téléchargé ne correspond pas à SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified: %1</source>
+        <translation>La signature du paquet n’a pas pu être vérifiée : %1</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>La mise à jour est prête à être installée.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 · %3/s</source>
+        <translation>%1 sur %2 · %3/s</translation>
+    </message>
+    <message>
+        <source>Open Release Page</source>
+        <translation>Ouvrir la page de publication</translation>
+    </message>
+    <message>
+        <source>Install &amp;&amp; Restart</source>
+        <translation>Installer et redémarrer</translation>
+    </message>
+    <message>
+        <source>macOS signed package</source>
+        <translation>Paquet macOS signé</translation>
+    </message>
+    <message>
+        <source>macOS portable archive</source>
+        <translation>Archive portable macOS</translation>
+    </message>
+    <message>
+        <source>Windows portable archive</source>
+        <translation>Archive portable Windows</translation>
+    </message>
+    <message>
+        <source>Linux portable archive</source>
+        <translation>Archive portable Linux</translation>
+    </message>
+    <message>
+        <source>Debian package</source>
+        <translation>Paquet Debian</translation>
+    </message>
+    <message>
+        <source>Arch package</source>
+        <translation>Paquet Arch</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Inconnu</translation>
     </message>
 </context>
 </TS>
