@@ -1,5 +1,6 @@
 import io
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -224,6 +225,32 @@ class ClangFormatCheckTests(unittest.TestCase):
         self.assertIn(
             "Git path discovery failed: git executable not found", stderr.getvalue()
         )
+
+    def test_non_utf8_formatter_diagnostics_do_not_abort_the_check(self) -> None:
+        def run_command(command: list[str], **kwargs: object):
+            if command[0] == "git":
+                return subprocess.CompletedProcess(command, 0, b"lib/example.cpp\0", b"")
+            if command[1:] == ["--version"]:
+                return subprocess.CompletedProcess(
+                    command, 0, "clang-format version 22.1.2\n", ""
+                )
+            kwargs.setdefault("encoding", "utf-8")
+            return subprocess.run(
+                [sys.executable, "-c",
+                 "import sys; sys.stderr.buffer.write(b'bad byte: \\xff\\n'); sys.exit(1)"],
+                **kwargs,
+            )
+
+        stderr = io.StringIO()
+        result = check_clang_format.main(
+            ["--all", "--clang-format", "test-clang-format"],
+            repo_root=Path.cwd(),
+            run_command=run_command,
+            stderr=stderr,
+        )
+        self.assertEqual(result, 1)
+        self.assertIn(r"bad byte: \xff", stderr.getvalue())
+        self.assertIn("lib/example.cpp", stderr.getvalue())
 
     def test_formatter_execution_error_is_an_infrastructure_failure(self) -> None:
         def run_command(command: list[str], **kwargs: object):
