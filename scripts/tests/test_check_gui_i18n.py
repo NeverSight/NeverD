@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -69,6 +71,33 @@ class TranslationCatalogTests(unittest.TestCase):
                 ("Context", "Text", "B", "no"),
                 ("Context", "%n", "", "yes"),
             ])
+
+    def test_placeholder_order_is_irrelevant_but_multiplicity_and_type_must_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalogs = root / "i18n"
+            catalogs.mkdir()
+            source = "%1 %1 %L2"
+            locales = ("en", *(locale.replace("-", "_") for locale in gui.LOCALES))
+            for locale in locales:
+                value = {"ar": "%L2 %1 %1", "de": "%L2 %1",
+                         "fr": "%2 %1 %1"}.get(locale, source)
+                (catalogs / f"neverd_{locale}.ts").write_text(
+                    f'<TS language="{locale}"><context><name>Context</name><message>'
+                    f"<source>{source}</source><translation>{value}</translation>"
+                    "</message></context></TS>", encoding="utf-8")
+
+            errors = []
+            self.assertEqual(harness.check("Test", catalogs, "neverd", lambda: [], None, errors), 1)
+            self.assertEqual(len(errors), 2, errors)
+            self.assertTrue(any("neverd_de.ts: placeholder mismatch" in e for e in errors))
+            self.assertTrue(any("neverd_fr.ts: placeholder mismatch" in e for e in errors))
+
+            stderr = io.StringIO()
+            with patch.object(gui, "GUI", root), patch.object(gui, "menu_entries", return_value={}), \
+                 patch.object(sys, "argv", ["check_gui_i18n.py"]), contextlib.redirect_stderr(stderr):
+                self.assertEqual(gui.main(), 1)
+            self.assertEqual(stderr.getvalue().splitlines(), errors)
 
 
 if __name__ == "__main__":
