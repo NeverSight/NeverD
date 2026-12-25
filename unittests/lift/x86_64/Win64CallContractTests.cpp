@@ -9389,6 +9389,98 @@ int main(void) {
   }
 }
 
+TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
+  // kept() has its counter in the first stack slot, and calls add() on either
+  // way out with RCX and EDX alone, long after an import changed R8 and R9:
+  //   kept(n):  sub rsp, 38h; mov [rsp+20h], ecx; call [rand]
+  //             mov edx, [rsp+20h]; inc edx; mov [rsp+20h], edx
+  //             cmp edx, 4; je at; mov ecx, 1; call add; jmp out
+  //        at:  mov ecx, 1; call add; add eax, 100
+  //       out:  add rsp, 38h; ret
+  // The slot follows R8's and R9's positions, so it is no argument of those
+  // calls.  all() passes one there, behind the four registers.  add() homes
+  // the registers of its `...` and sums the count's many words behind them.
+  constexpr va_t All = Text + 0x40, Add = Text + 0x80, Sum = Text + 0xB0;
+  std::vector<uint8_t> Code(0xD0, 0xCC);
+  const auto Calls = [&](va_t At, std::vector<uint8_t> F, va_t To,
+                         std::vector<uint8_t> Rest) {
+    F.push_back(0xE8);
+    for (uint8_t B : rel32(At + F.size() + 4, To))
+      F.push_back(B);
+    F.insert(F.end(), Rest.begin(), Rest.end());
+    put(Code, At, F);
+  };
+  std::vector<uint8_t> Kept = {0x48, 0x83, 0xEC, 0x38,  // sub rsp, 38h
+                               0x89, 0x4C, 0x24, 0x20}; // mov [rsp+20h], ecx
+  const auto Rand = throughSlot(Text + Kept.size(), slot(0)); // call [rand]
+  Kept.insert(Kept.end(), Rand.begin(), Rand.end());
+  Kept.insert(Kept.end(), {0x8B, 0x54, 0x24, 0x20,      // mov edx, [rsp+20h]
+                           0xFF, 0xC2,                  // inc edx
+                           0x89, 0x54, 0x24, 0x20,      // mov [rsp+20h], edx
+                           0x83, 0xFA, 0x04,            // cmp edx, 4
+                           0x74, 0x0C,                  // je at
+                           0xB9, 1,    0,    0,    0}); // mov ecx, 1
+  Calls(Text, Kept, Add, {0xEB, 0x0D});                 // jmp out
+  Calls(Text + 0x29, {0xB9, 1, 0, 0, 0}, Add,
+        {0x83, 0xC0, 0x64,                     // add eax, 100
+         0x48, 0x83, 0xC4, 0x38, 0xC3});       // add rsp, 38h; ret
+  Calls(All, {0x48, 0x83, 0xEC, 0x38,          // sub rsp, 38h
+              0x48, 0x8D, 0x04, 0x09,          // lea rax, [rcx+rcx]
+              0x48, 0x89, 0x44, 0x24, 0x20,    // mov [rsp+20h], rax
+              0x49, 0x89, 0xC9,                // mov r9, rcx
+              0x41, 0xB8, 7,    0,    0,    0, // mov r8d, 7
+              0xBA, 5,    0,    0,    0,       // mov edx, 5
+              0xB9, 4,    0,    0,    0},      // mov ecx, 4
+        Add, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+  Calls(Add, {0x48, 0x89, 0x54, 0x24, 0x10,  // mov [rsp+10h], rdx
+              0x4C, 0x89, 0x44, 0x24, 0x18,  // mov [rsp+18h], r8
+              0x4C, 0x89, 0x4C, 0x24, 0x20,  // mov [rsp+20h], r9
+              0x48, 0x83, 0xEC, 0x28,        // sub rsp, 28h
+              0x48, 0x8D, 0x54, 0x24, 0x38}, // lea rdx, [rsp+38h]
+        Sum, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  // xor eax, eax; add rax, [rdx]; add rdx, 8; dec ecx; jnz to the add; ret
+  put(Code, Sum,
+      {0x31, 0xC0, 0x48, 0x03, 0x02, 0x48, 0x83, 0xC2, 0x08, 0xFF, 0xC9, 0x75,
+       0xF5, 0xC3});
+  const BinaryImage Img = makeImage(
+      std::move(Code),
+      {{Text, "kept"}, {All, "all"}, {Add, "add"}, {Sum, "sum"}}, {"rand"});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    OS.flush();
+    const std::string Caller = body(Source, "kept");
+    size_t Sites = 0;
+    for (size_t At = Caller.find("add(1, "); At != std::string::npos;
+         At = Caller.find("add(1, ", At + 1), ++Sites)
+      EXPECT_TRUE(llvm::StringRef(Caller).substr(At).split('\n').first.contains(
+          ", 0, 0, 0)"))
+          << Source;
+    EXPECT_GT(Sites, 0u) << Source;
+    source_call_execution_test::compileAndRun(Source + R"C(
+int main(void) {
+  return (uint32_t)kept(7) != 8 || (uint32_t)kept(3) != 104 || all(100) != 312;
+}
+)C",
+                                              {"-O2", "-fno-strict-aliasing"});
+  }
+}
+
 TEST(Win64CallContract, ARegisterPairAnImageRoutineReturnsIsItsCallsResult) {
   // pair() returns what an import gives in RAX and that plus 2 in RDX on
   // every path, as rustc's internal ABI returns a scalar pair on Windows

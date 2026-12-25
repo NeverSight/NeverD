@@ -2499,8 +2499,9 @@ TEST(WindowsEHModesCorpus, Win32OnexitInitializationSkipsResumedInputs) {
   }
 }
 
-// Neither literal asks vfprintf for an argument. R9 reaches the first
-// print only through a caller whose other parameters remain observable.
+// Every print of a count sets RCX and EDX alone. The local in the first stack
+// slot, which follows R9's, is no argument of theirs whatever the format reads,
+// and test43's is not even stored on the way that its handler resumes.
 TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2026/x86_64/fh3/gs/o2/"
@@ -2508,8 +2509,6 @@ TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
   auto File = MemoryBuffer::getFile(Input.string());
   ASSERT_TRUE(File);
   auto Patched = (*File)->getBuffer().str();
-  // The two branches of test43 print a fixed string or the reloaded count.
-  // A format that reaches the first stack slot invalidates that proof.
   constexpr size_t Format = 0x5870;
   ASSERT_EQ(StringRef(Patched).substr(Format, 19), "failed, count = %d\n");
   Patched.replace(Format, 15, "%d %d %d %d %d\n\0", 15);
@@ -2536,9 +2535,8 @@ TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
               .second.split('\n')
               .first;
       ASSERT_FALSE(Print.empty());
-      EXPECT_EQ(Print.contains(", 0, 0);"), !Extra) << Print.str();
-      if (LLVM)
-        EXPECT_EQ(Print.contains("no recovered"), Extra) << Print.str();
+      EXPECT_TRUE(Print.contains(", 0, 0);")) << Print.str();
+      EXPECT_FALSE(Print.contains("no recovered")) << Print.str();
     }
   }
 }
