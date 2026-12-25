@@ -75,11 +75,17 @@ def build_manifest(*, channel: str, tag: str, commit: str, notes: str,
 
 
 def parse_asset(value: str, base_url: str) -> dict:
-    parts = value.split(":")
-    path = Path(parts[0])
+    path = Path(value)
+    mode_text = ""
     if not path.is_file():
-        raise FileNotFoundError(path)
-    modes = parts[1].split(",") if len(parts) > 1 and parts[1] else infer_modes(path.name)
+        # A drive letter or a POSIX filename can contain a colon. Treat only
+        # the final colon as the optional mode separator.
+        asset_path, separator, suffix = value.rpartition(":")
+        if not separator or not Path(asset_path).is_file():
+            raise FileNotFoundError(path)
+        path = Path(asset_path)
+        mode_text = suffix
+    modes = mode_text.split(",") if mode_text else infer_modes(path.name)
     for mode in modes:
         if mode not in INSTALL_MODES:
             raise ValueError(f"unknown install mode {mode}")
