@@ -6,6 +6,7 @@ if(NOT TARGET LLVMSwiftDemangle)
 endif()
 
 include(${CMAKE_SOURCE_DIR}/cmake/NeverDZlib.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/NeverDJson.cmake)
 add_library(NeverDMobile STATIC
   mobile/MobileCommon.cpp
   mobile/MobileArchive.cpp
@@ -131,6 +132,7 @@ add_neverd_tool(neverd
   neverd_source_reading
   NeverDChecksum
   NeverDUpdate
+  nlohmann_json::nlohmann_json
 )
 neverd_stage_json_notice(neverd)
 
