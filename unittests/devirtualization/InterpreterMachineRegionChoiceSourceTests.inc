@@ -22,27 +22,34 @@ TEST_F(InterpreterMachineRegionSourceTest,
   Med.SourceTypeHint = Wrapped->Source.SourceABI;
   inferMedTypes(Med, Arch::X64);
   ASSERT_TRUE(verifyMedFunc(Med, "large-choice-source-test"));
-  for (bool LLVM : {false, true}) {
-    SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
-    std::string Source;
-    llvm::raw_string_ostream OS(Source);
-    CEmitterOptions Options;
-    Options.TheArch = Arch::X64;
-    Options.Format = BinaryFormat::ELF;
-    Options.UseUnalignedPointers = false;
-    if (LLVM) {
-      llvm::LLVMContext Context;
-      auto Module = MedLLVMEmitter().emit({Med}, Context);
-      ASSERT_NE(Module, nullptr);
-      ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
-      ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
-    } else {
-      auto High = MedToHighConverter().convert(Med, Arch::X64);
-      ASSERT_TRUE(HighCEmitter().emit({High}, OS, Options));
+  // HighC nests one test per choice, and its writer recurses once per level.
+  // The decompiler writes a unit of one function on its main stack; the
+  // thread gtest runs a test on has 8 MiB on Linux and macOS, which this
+  // depth outgrows.
+  auto Export = [&] {
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      CEmitterOptions Options;
+      Options.TheArch = Arch::X64;
+      Options.Format = BinaryFormat::ELF;
+      Options.UseUnalignedPointers = false;
+      if (LLVM) {
+        llvm::LLVMContext Context;
+        auto Module = MedLLVMEmitter().emit({Med}, Context);
+        ASSERT_NE(Module, nullptr);
+        ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+        ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+      } else {
+        auto High = MedToHighConverter().convert(Med, Arch::X64);
+        ASSERT_TRUE(HighCEmitter().emit({High}, OS, Options));
+      }
+      OS.flush();
+      EXPECT_NE(Source.find("generic_machine_region"), std::string::npos);
     }
-    OS.flush();
-    EXPECT_NE(Source.find("generic_machine_region"), std::string::npos);
-  }
+  };
+  runWithMainStack(Export);
 }
 
 TEST_F(InterpreterMachineRegionSourceTest,
