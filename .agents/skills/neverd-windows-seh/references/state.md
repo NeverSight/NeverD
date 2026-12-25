@@ -168,10 +168,32 @@ Open:
   save of any register but the frame pointer and the link register
   (`stripPrologueEpilogue`), so HighC prints no store there. Where the callee
   is unknown the two views still differ.
-- Both views print an image-relative index (`[r14 + rsi*4 + RVA]`, r14 the
-  image base) with the original's RVA: `__ImageBase + index*8 + 0xCFDCC0`, on
-  749 lines of the kernel's HighC export. A rebuilt image has the table
-  elsewhere.
+- A table at its distance from the image base (`[r14 + rsi*4 + RVA]`, r14
+  the base) is that table's address in both views
+  (`LowToMedConverter::propagate`,
+  `SEHSourceRuns.TablesAtADistanceFromTheImageBaseMoveWithTheImage`). Before,
+  749 lines of the kernel's HighC kept the original's RVA, and a rebuilt
+  HighC program printed other numbers without a word while the LLVM C one
+  faulted. The base is found through copies and joins by the solver of
+  `propagateInvariantConstants`, asked as a query
+  (`forEachInvariantConstant`): that solver replaces nothing in a function
+  with exceptional edges, which is where most kernel functions kept the base
+  in a variable. A table in a section of code keeps its distance: HighC
+  prints a raw address for a place in such a section that no symbol names,
+  and LLVM C copies the whole section. So do the tables of the function's
+  own switch, which names its selector as an operand of the addition that
+  holds it (`JumpTableSelectorUseRef`): rewriting that addition loses the
+  switch ("indirect targets not proved"). Left: an RVA a function reads from
+  the image's data and adds to the base, and the reads that lead into code
+  sections. With the tables named, LLVM C refuses five kernel functions it
+  printed with the stale distance before: three call through a table entry
+  ("pointer-table load used as an indirect-call target ... has no complete
+  code-slot role") and two address a table of pointers it cannot tell apart
+  ("ambiguous pointer-table address"). HighC prints all five. Three others
+  LLVM C refused before now come out.
+- LLVM C refuses a function that passes "the address of a read-only table's
+  element, or null" as an argument (`ambiguous reachable read-only table-base
+  address`); HighC prints it. Seen in a test program's `main`.
 - Where a handler's unwind resumes the parent, HighC reads the result register as
   the ordinary way left it, not as zero. Both views do the same to a callee-saved
   register with several definitions: the machine finds the value it had at the

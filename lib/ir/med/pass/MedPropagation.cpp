@@ -26,8 +26,11 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
+#include <functional>
 #include <optional>
 #include <tuple>
 
@@ -49,7 +52,7 @@ void LowToMedConverter::propagate(MedFunc &Func) {
   // index for both propagation loops; its pointers observe each rewrite's
   // current opcode and inputs, including folds earlier in the same round.
   // Duplicate definitions keep the last operation in traversal order.
-  llvm::DenseMap<DefKey, const MedOp *> Defs;
+  llvm::DenseMap<DefKey, MedOp *> Defs;
 
   const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
   const bool MIPSWordAddresses =
@@ -304,6 +307,225 @@ void LowToMedConverter::propagate(MedFunc &Func) {
     return false;
   };
 
+  // The most \p V can be as an unsigned number, where its definitions say:
+  // a constant, a mask, a value widened from fewer bytes, and sums, products
+  // and shifts of such. \p Work is the definitions it may still read.
+  std::function<std::optional<uint64_t>(const MedVar &, unsigned &)>
+      upperBound =
+          [&](const MedVar &V, unsigned &Work) -> std::optional<uint64_t> {
+    if (V.isConst())
+      return isAddressProvenance(V.Provenance)
+                 ? std::nullopt
+                 : std::optional<uint64_t>(V.ConstVal);
+    const std::optional<uint64_t> Width =
+        V.Size && V.Size < sizeof(uint64_t)
+            ? std::optional<uint64_t>((uint64_t{1} << (V.Size * 8)) - 1)
+            : std::nullopt;
+    const auto Def = Defs.find(keyOf(V));
+    if (Def == Defs.end() || !Work)
+      return Width;
+    --Work;
+    const MedOp &Op = *Def->second;
+    const auto Narrower = [&](std::optional<uint64_t> Bound) {
+      return Bound && (!Width || *Bound < *Width) ? Bound : Width;
+    };
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ZEXT:
+      return Op.NumInputs == 1 ? Narrower(upperBound(Op.Inputs[0], Work))
+                               : Width;
+    case NdOp::INT_SEXT: {
+      // A value whose sign bit is clear widens to itself.
+      if (Op.NumInputs != 1 || !Op.Inputs[0].Size ||
+          Op.Inputs[0].Size >= sizeof(uint64_t))
+        return Width;
+      const auto From = upperBound(Op.Inputs[0], Work);
+      return From && *From < (uint64_t{1} << (Op.Inputs[0].Size * 8 - 1))
+                 ? Narrower(From)
+                 : Width;
+    }
+    case NdOp::SUBBYTES:
+      // The low bytes of a value are no more than the value.
+      return Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+                     Op.Inputs[1].ConstVal == 0
+                 ? Narrower(upperBound(Op.Inputs[0], Work))
+                 : Width;
+    case NdOp::INT_AND: {
+      if (Op.NumInputs != 2)
+        return Width;
+      const auto Left = upperBound(Op.Inputs[0], Work);
+      const auto Right = upperBound(Op.Inputs[1], Work);
+      if (Left && Right)
+        return Narrower(std::min(*Left, *Right));
+      return Narrower(Left ? Left : Right);
+    }
+    case NdOp::INT_ADD:
+    case NdOp::INT_MULT: {
+      if (Op.NumInputs != 2)
+        return Width;
+      const auto Left = upperBound(Op.Inputs[0], Work);
+      const auto Right = upperBound(Op.Inputs[1], Work);
+      if (!Left || !Right)
+        return Width;
+      bool Overflowed = false;
+      const uint64_t Most =
+          Op.Opcode == NdOp::INT_ADD
+              ? llvm::SaturatingAdd(*Left, *Right, &Overflowed)
+              : llvm::SaturatingMultiply(*Left, *Right, &Overflowed);
+      if (Overflowed)
+        return Width;
+      return Narrower(Most);
+    }
+    case NdOp::INT_RIGHT: {
+      if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
+          isAddressProvenance(Op.Inputs[1].Provenance) ||
+          Op.Inputs[1].ConstVal >= 64)
+        return Width;
+      const auto From = upperBound(Op.Inputs[0], Work);
+      return Narrower(
+          From ? std::optional<uint64_t>(*From >> Op.Inputs[1].ConstVal)
+               : std::nullopt);
+    }
+    default:
+      return Width;
+    }
+  };
+  // Whether a constant is the base of the image, as its loader places it.
+  const auto IsImageBase = [&](const MedVar &C) {
+    return C.isConst() && isExactAddressProvenance(C.Provenance) &&
+           (C.Size == 0 || PointerSize == 0 || C.Size >= PointerSize) &&
+           C.ConstVal == Image->Base;
+  };
+  // Whether the function has that base in hand at all. The folds below ask
+  // the solver about no other constant, and about none where it is absent.
+  bool ImageBaseInHand = false;
+  if (Image && Image->PEHeaderBytes)
+    for (const auto &Blk : Func.Blocks) {
+      for (const PhiNode &Phi : Blk.Phis)
+        for (const auto &Arm : Phi.Args)
+          ImageBaseInHand |= IsImageBase(Arm.second);
+      for (const auto &Op : Blk.Ops)
+        for (uint8_t I = 0; I < Op.NumInputs; ++I)
+          ImageBaseInHand |= IsImageBase(Op.Inputs[I]);
+    }
+  // The values that hold it on every path, each with the constant it holds:
+  // the invariant constants of the function as one round of the folds below
+  // finds it. A fold makes the constant an instruction forms, so the solver
+  // that ran before them has not seen it, and a join that carries it around
+  // a loop is no copy of it.
+  llvm::DenseMap<DefKey, MedVar> ImageBaseHolders;
+  int ImageBaseRound = -1;
+  const auto imageBaseHeldBy = [&](const MedVar &V) -> const MedVar * {
+    if (!ImageBaseInHand || V.isConst() || V.Size != PointerSize)
+      return nullptr;
+    if (ImageBaseRound != Iters) {
+      ImageBaseRound = Iters;
+      ImageBaseHolders.clear();
+      forEachInvariantConstant(
+          Func, [&](const MedVar &Value, const MedVar &Constant) {
+            if (Value.Size == PointerSize && IsImageBase(Constant))
+              ImageBaseHolders.try_emplace(keyOf(Value), Constant);
+          });
+    }
+    const auto Held = ImageBaseHolders.find(keyOf(V));
+    return Held == ImageBaseHolders.end() ? nullptr : &Held->second;
+  };
+  // Whether \p Address lies in a table one of the function's own dispatches
+  // reads. The switch stands for those reads, and names them as they are.
+  const auto inDispatchTable = [&](uint64_t Address) {
+    return llvm::any_of(Func.JumpTables, [&](const JumpTable &Table) {
+      return llvm::any_of(
+          Table.StorageRanges, [&](const JumpTableStorageRange &Range) {
+            const uint64_t Stride =
+                Range.EntryStride ? Range.EntryStride : Range.EntrySize;
+            bool Overflowed = false;
+            const uint64_t Bytes = llvm::SaturatingMultiply(
+                Stride, Range.PhysicalSlotCount, &Overflowed);
+            return Address >= Range.BaseAddr &&
+                   (Overflowed || Address - Range.BaseAddr < Bytes);
+          });
+    });
+  };
+  // Whether an operation other than \p Reader observes \p V. A temporary
+  // that copies it and that nothing reads observes nothing. A register that
+  // copies it may be read by code the operations do not show, a call's
+  // argument or a value the function leaves behind.
+  const auto readBeside = [&](const MedVar &V, const MedOp &Reader) {
+    const auto Read = [&](const MedVar &Of, const MedOp *Except, auto &&Then) {
+      for (const auto &Blk : Func.Blocks) {
+        for (const PhiNode &Phi : Blk.Phis) {
+          if (Phi.ExceptionalEntry && keyOf(*Phi.ExceptionalEntry) == keyOf(Of))
+            return true;
+          for (const auto &Arm : Phi.Args)
+            if (keyOf(Arm.second) == keyOf(Of))
+              return true;
+        }
+        for (const auto &Op : Blk.Ops)
+          if (&Op != Except)
+            for (uint8_t I = 0; I < Op.NumInputs; ++I)
+              if (keyOf(Op.Inputs[I]) == keyOf(Of) && Then(Op))
+                return true;
+      }
+      return false;
+    };
+    return Read(V, &Reader, [&](const MedOp &Other) {
+      return Other.Opcode != NdOp::COPY || Other.NumInputs != 1 ||
+             Other.Output.Kind != MedVar::Temp ||
+             Read(Other.Output, nullptr, [](const MedOp &) { return true; });
+    });
+  };
+  // Whether \p V counts elements of a table rather than names a place in
+  // the image: a product with a constant of two or more or a shift left by a
+  // constant, also widened or copied, or a value that stays below \p Limit.
+  const auto countsElements = [&](MedVar V, uint64_t Limit) {
+    unsigned Work = ::neverd::limits::ir::kMaxMedTableIndexBoundWork;
+    if (const auto Most = upperBound(V, Work); Most && *Most < Limit)
+      return true;
+    const auto Constant = [&](const MedVar &C) -> std::optional<uint64_t> {
+      if (C.isConst() && !isAddressProvenance(C.Provenance))
+        return C.ConstVal;
+      return std::nullopt;
+    };
+    for (unsigned Depth = 0;
+         Depth < ::neverd::limits::ir::kMaxMedTableIndexScaleDepth; ++Depth) {
+      const auto Def = Defs.find(keyOf(V));
+      if (Def == Defs.end())
+        return false;
+      const MedOp &Op = *Def->second;
+      switch (Op.Opcode) {
+      case NdOp::COPY:
+      case NdOp::INT_ZEXT:
+      case NdOp::INT_SEXT:
+        if (Op.NumInputs != 1 || Op.Inputs[0].isConst())
+          return false;
+        V = Op.Inputs[0];
+        continue;
+      case NdOp::SUBBYTES:
+        if (Op.NumInputs != 2 || Op.Inputs[0].isConst() ||
+            !Op.Inputs[1].isConst() || Op.Inputs[1].ConstVal != 0)
+          return false;
+        V = Op.Inputs[0];
+        continue;
+      case NdOp::INT_MULT:
+        if (Op.NumInputs != 2)
+          return false;
+        for (unsigned I = 0; I < 2; ++I)
+          if (const auto Factor = Constant(Op.Inputs[I]))
+            return *Factor >= 2;
+        return false;
+      case NdOp::INT_LEFT:
+        if (Op.NumInputs != 2)
+          return false;
+        if (const auto Shift = Constant(Op.Inputs[1]))
+          return *Shift >= 1 && *Shift < 64;
+        return false;
+      default:
+        return false;
+      }
+    }
+    return false;
+  };
+
   // Constant folding: fold binary ops of two constants
   Changed = true;
   Iters = 0;
@@ -387,31 +609,31 @@ void LowToMedConverter::propagate(MedFunc &Func) {
               ConstantAddressProvenance::Unknown;
           uint64_t AddressOwnerVA = InvalidVA;
         };
+        auto Describe = [&](const MedVar &C) {
+          const bool FullWidth =
+              (C.Size == 0 || PointerSize == 0 || C.Size >= PointerSize);
+          const bool ExactOrigin =
+              isExactAddressProvenance(C.Provenance) && FullWidth;
+          const bool Fragment =
+              C.Provenance == ConstantAddressProvenance::AddressFragment &&
+              FullWidth;
+          // A narrow address marker cannot be materialized, but its bit
+          // pattern is still relocation-dependent.  Keep it out of ordinary
+          // constant folding so a later widen cannot resurrect a frozen VA.
+          bool MayRelocate = isAddressProvenance(C.Provenance);
+          if (C.Provenance == ConstantAddressProvenance::Unknown)
+            MayRelocate = HasExactLoaderProvenance(C.ConstVal) ||
+                          MayConstantRelocate(C.ConstVal, C.Size);
+          const bool StableScalar =
+              C.Provenance == ConstantAddressProvenance::Scalar ||
+              (C.Provenance == ConstantAddressProvenance::Unknown &&
+               !MayRelocate);
+          return ConstantInfo{C.ConstVal,      MayRelocate,  ExactOrigin,
+                              Fragment,        StableScalar, C.Provenance,
+                              C.AddressOwnerVA};
+        };
         auto ResolveConst =
             [&](const MedVar &V) -> std::optional<ConstantInfo> {
-          auto Describe = [&](const MedVar &C) {
-            const bool FullWidth =
-                (C.Size == 0 || PointerSize == 0 || C.Size >= PointerSize);
-            const bool ExactOrigin =
-                isExactAddressProvenance(C.Provenance) && FullWidth;
-            const bool Fragment =
-                C.Provenance == ConstantAddressProvenance::AddressFragment &&
-                FullWidth;
-            // A narrow address marker cannot be materialized, but its bit
-            // pattern is still relocation-dependent.  Keep it out of ordinary
-            // constant folding so a later widen cannot resurrect a frozen VA.
-            bool MayRelocate = isAddressProvenance(C.Provenance);
-            if (C.Provenance == ConstantAddressProvenance::Unknown)
-              MayRelocate = HasExactLoaderProvenance(C.ConstVal) ||
-                            MayConstantRelocate(C.ConstVal, C.Size);
-            const bool StableScalar =
-                C.Provenance == ConstantAddressProvenance::Scalar ||
-                (C.Provenance == ConstantAddressProvenance::Unknown &&
-                 !MayRelocate);
-            return ConstantInfo{C.ConstVal,      MayRelocate,  ExactOrigin,
-                                Fragment,        StableScalar, C.Provenance,
-                                C.AddressOwnerVA};
-          };
           if (V.isConst())
             return Describe(V);
           auto It = Defs.find(keyOf(V));
@@ -448,6 +670,14 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           continue;
         }
         auto B = ResolveConst(Op.Inputs[1]);
+        // A register that holds the base of the image through copies and
+        // joins adds to a number as the base written out does: the address
+        // at that distance, by the canonical adjustment below.
+        if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+            A.has_value() != B.has_value() && (A ? A : B)->IsStableScalar)
+          if (const MedVar *Held = imageBaseHeldBy(Op.Inputs[A ? 1 : 0]);
+              Held && !inDispatchTable(Held->ConstVal + (A ? A : B)->Value))
+            (A ? B : A) = Describe(*Held);
         // An absorbing scalar mask observes none of the other operand's bits.
         // Keep that operand's producer and memory effects for ordinary DCE;
         // only this pure value operation becomes a constant. An address
@@ -472,6 +702,121 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             Op.Inputs[0] = MedVar::makeConst(*Absorbed, Op.Output.Size,
                                              ConstantAddressProvenance::Scalar);
             Op.NumInputs = 1;
+            Changed = true;
+            continue;
+          }
+        }
+        // An image-relative table. MSVC keeps the base of the image in a
+        // register and reaches a table at its distance from it, as
+        // `[base + index * scale + distance]`, or forms `index * scale +
+        // distance` first and adds the base. The base and the distance
+        // together are the table's address, which a rebuilt image places
+        // anew; the distance alone is a number of the original image. Of the
+        // two other terms only one can be that distance: a term scaled by
+        // its element size, or one too small to leave the headers, counts
+        // elements. So does the index of an operand whose base register
+        // holds the image's base and whose displacement leaves the headers:
+        // the instruction itself addresses the image at that distance. Form
+        // the address as one constant the loader relocates and add the index
+        // to it.
+        if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 && Image &&
+            Image->PEHeaderBytes && PointerSize &&
+            Op.Output.Size == PointerSize && !Op.Dead &&
+            Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
+            !Op.SourceCallHint && Op.IntrinsicOutputs.empty()) {
+          bool Formed = false;
+          // Either operand may be the sum of the other two terms.
+          for (unsigned Inside = 0; Inside < 2 && !Formed; ++Inside) {
+            const auto Inner = Defs.find(keyOf(Op.Inputs[Inside]));
+            if (Op.Inputs[Inside].isConst() || Inner == Defs.end() ||
+                Inner->second->Opcode != NdOp::INT_ADD ||
+                Inner->second->NumInputs != 2 ||
+                Inner->second->Output.Size != PointerSize)
+              continue;
+            const MedOp &Sum = *Inner->second;
+            // The term outside the sum, then the two inside it.
+            const MedVar Terms[3] = {Op.Inputs[1 - Inside], Sum.Inputs[0],
+                                     Sum.Inputs[1]};
+            // One term is the distance, a number of the image as it was
+            // linked. No other is a number, but the base may be written out.
+            int Base = -1, Distance = -1;
+            uint64_t Table = 0;
+            bool Plain = true;
+            for (int T = 0; T < 3 && Plain; ++T) {
+              const auto Number = ResolveConst(Terms[T]);
+              if (!Number)
+                continue;
+              if (Number->HasAddressOrigin && Number->Value == Image->Base &&
+                  Base < 0) {
+                Base = T;
+              } else if (Number->IsStableScalar && Distance < 0) {
+                Distance = T;
+                Table = Image->Base + Number->Value;
+              } else {
+                Plain = false;
+              }
+            }
+            const Segment *Holder = Plain && Distance >= 0 &&
+                                            Table >= Image->Base &&
+                                            !Image->imageBaseOffset(Table)
+                                        ? Image->getSegmentFor(Table)
+                                        : nullptr;
+            // In a section of code the place may be code, or a table no
+            // object names, and neither C view has an object to form there.
+            if (!Holder || Holder->isExecutable() || inDispatchTable(Table))
+              continue;
+            // Whether the instruction or the other term says the distance is
+            // the one this term is added to, if it holds the base. An operand
+            // has its base register inside the sum and its displacement
+            // outside.
+            const auto Addresses = [&](int Held) {
+              return (Held != 0 && Distance == 0 && Sum.Addr == Op.Addr &&
+                      Op.Addr != InvalidVA) ||
+                     countsElements(Terms[3 - Held - Distance],
+                                    Image->PEHeaderBytes);
+            };
+            if (Base >= 0) {
+              if (!Addresses(Base))
+                continue;
+            } else {
+              // A register may hold the base through copies and joins.
+              for (int T = 0; T < 3; ++T) {
+                if (T == Distance || !Addresses(T) ||
+                    !imageBaseHeldBy(Terms[T]))
+                  continue;
+                Base = Base < 0 ? T : 3;
+              }
+              if (Base < 0 || Base > 2)
+                continue;
+            }
+            const int Index = 3 - Base - Distance;
+            // The base and the distance by themselves are the sum: the fold
+            // of two terms forms that address where it is added.
+            if (Index == 0)
+              continue;
+            const MedVar Address = MedVar::makeConst(
+                Table, PointerSize, ConstantAddressProvenance::DataAddress);
+            // A switch names its selector as the operand of the addition
+            // that holds it, so the index stays the operand it is, of an
+            // operation that stays. A sum a register holds is a value of its
+            // own, whatever reads it.
+            if (Sum.Output.Kind == MedVar::Temp &&
+                !readBeside(Sum.Output, Op)) {
+              // The sum takes the address for its other term, and is the
+              // whole.
+              Inner->second->Inputs[2 - Index] = Address;
+              const MedVar Whole = Op.Inputs[Inside];
+              Op.Opcode = NdOp::COPY;
+              Op.Inputs[0] = Whole;
+              Op.NumInputs = 1;
+            } else {
+              // Another reader has the sum as it is.
+              Op.Inputs[Inside] = Terms[Index];
+              Op.Inputs[1 - Inside] = Address;
+            }
+            Formed = true;
+          }
+          if (Formed) {
             Changed = true;
             continue;
           }
@@ -626,6 +971,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         Op.Inputs[0] = MedVar::makeConst(Result, ConstantSize, ResultProvenance,
                                          ResultOwnerVA);
         Op.NumInputs = 1;
+        if (Image && Image->PEHeaderBytes && IsImageBase(Op.Inputs[0]))
+          ImageBaseInHand = true;
         Changed = true;
       }
     }

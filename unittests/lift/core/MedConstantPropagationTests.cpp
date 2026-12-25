@@ -16,6 +16,12 @@
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/BinaryImage.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <initializer_list>
@@ -398,6 +404,751 @@ TEST(MedConstantPropagation, CallValueRoleSurvivesLowConversionAndCopyFolding) {
           }
       EXPECT_EQ(Calls, 1U);
     }
+}
+
+/// The operation that forms \p Address, past the copies of it.
+const MedOp *sumOf(const MedFunc &Func, MedVar Address) {
+  for (unsigned Copies = 0; Copies < 4; ++Copies) {
+    const MedOp *Found = nullptr;
+    for (const auto &Block : Func.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (!Address.isConst() && Op.Output == Address)
+          Found = &Op;
+    if (!Found || Found->Opcode != NdOp::COPY || Found->Inputs[0].isConst())
+      return Found;
+    Address = Found->Inputs[0];
+  }
+  return nullptr;
+}
+
+TEST(MedConstantPropagation, ATableAtADistanceFromTheImageBaseIsItsAddress) {
+  // MSVC keeps the image's base in a register and reads a table as
+  // `[base + index * 4 + distance]`, or forms `index * 4 + distance` first.
+  // The base and the distance are the table's address, which a rebuilt image
+  // places anew, wherever the index is added.
+  constexpr va_t Base = 0x140000000, Table = Base + 0x3000;
+  enum class Index {
+    Product,
+    Shift,
+    Masked,
+    Byte,
+    Plain,
+    SignedByte,
+    TimesOne,
+    ShiftedByNone,
+    WideMask
+  };
+  struct Case {
+    const char *Name;
+    Index Kind = Index::Product;
+    uint64_t Distance = 0x3000;
+    /// The constant the register holds.
+    NdVar Held = NdVar::address(Base, 8);
+    bool DistanceFirst = false;
+    uint32_t HeaderBytes = 0x1000;
+    bool Formed = true;
+    /// One instruction adds the last two terms, as an operand's base and
+    /// displacement are added.
+    bool OneOperand = false;
+    /// The distance is a constant the loader relocates.
+    bool RelocatedDistance = false;
+    /// The sum of two terms is the second operand of the last addition.
+    bool SumSecond = false;
+    /// The loader maps the headers, as it does for most images.
+    bool HeadersMapped = false;
+    /// A second instruction reads the sum of two terms, at a distance of
+    /// its own.
+    bool SumReadTwice = false;
+    /// A temporary nothing reads copies the sum of two terms, as one whose
+    /// readers took the sum itself does.
+    bool SumCopied = false;
+    /// The table is one a dispatch of the function reads.
+    bool DispatchTable = false;
+    /// A register holds the sum of two terms, and a call follows that may
+    /// take it for an argument.
+    bool SumInRegister = false;
+    /// A register copies that sum for the call instead.
+    bool SumCopiedForCall = false;
+    /// The section at the distance holds code.
+    bool InCode = false;
+  };
+  const Case Cases[] = {
+      {"an index times its element size"},
+      {"the distance added to the index first", Index::Product, 0x3000,
+       NdVar::address(Base, 8), true},
+      {"the sum of two terms added second", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, true, false, false, true},
+      {"the base added to the other two first", Index::Product, 0x3000,
+       NdVar::address(Base, 8), true, 0x1000, true, false, false, true},
+      {"a sum two instructions read", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, true, false, false, false, false,
+       true},
+      {"a sum a register holds for a call", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, true, false, false, false, false,
+       false, false, false, true},
+      {"a sum a register copies for a call", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, true, false, false, false, false,
+       false, false, false, false, true},
+      {"a sum a temporary nothing reads copies", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, true, false, false, false, false,
+       false, true},
+      // The place may be code there, or a table no object names.
+      {"a distance into a section of code", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, false, true, false, false, false,
+       false, false, false, false, false, true},
+      // A switch stands for the reads of its tables, and names them.
+      {"a table of the function's own dispatch", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, false, true, false, false, false,
+       false, false, true},
+      {"an index shifted", Index::Shift},
+      {"an index under a mask", Index::Masked},
+      {"an index widened from a byte", Index::Byte},
+      // Either term may be the distance then, unless the instruction says
+      // which: the base register of an operand and its displacement.
+      {"a term of any size", Index::Plain, 0x3000, NdVar::address(Base, 8),
+       false, 0x1000, false},
+      {"the index of an operand on the base", Index::Plain, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, true, true},
+      {"an operand that has the base for its index", Index::Plain, 0x3000,
+       NdVar::address(Base, 8), true, 0x1000, false, true},
+      {"a product with one", Index::TimesOne, 0x3000, NdVar::address(Base, 8),
+       false, 0x1000, false},
+      {"a shift by nothing", Index::ShiftedByNone, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, false},
+      {"a mask as wide as a distance", Index::WideMask, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, false},
+      {"a byte that may be negative", Index::SignedByte, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, false},
+      // The headers are the object the base names.
+      {"a distance inside the headers", Index::Product, 0x200,
+       NdVar::address(Base, 8), false, 0x1000, false},
+      {"a distance past the image", Index::Product, 0x900000,
+       NdVar::address(Base, 8), false, 0x1000, false},
+      {"a distance inside headers the loader maps", Index::Product, 0x200,
+       NdVar::address(Base, 8), false, 0x1000, false, false, false, false,
+       true},
+      {"another address", Index::Product, 0x2000,
+       NdVar::address(Base + 0x1000, 8), false, 0x1000, false},
+      {"a distance the loader moves itself", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0x1000, false, false, true},
+      {"a number that equals the base", Index::Product, 0x3000,
+       NdVar::scalar(Base, 8), false, 0x1000, false},
+      {"an image without headers of its own", Index::Product, 0x3000,
+       NdVar::address(Base, 8), false, 0, false},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Base = Base;
+    Image.PEHeaderBytes = C.HeaderBytes;
+    Segment Data;
+    Data.Name = ".data";
+    Data.VA = Base + 0x2000;
+    Data.Size = 0x2000;
+    Data.Flags = C.InCode ? SegmentFlags::Readable | SegmentFlags::Executable
+                          : SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.assign(Data.Size, 0);
+    Image.Segments.push_back(std::move(Data));
+    if (C.HeadersMapped) {
+      Segment Headers;
+      Headers.Name = "<PE headers>";
+      Headers.VA = Base;
+      Headers.Size = C.HeaderBytes;
+      Headers.Flags = SegmentFlags::Readable;
+      Headers.Data.assign(Headers.Size, 0);
+      Image.Segments.push_back(std::move(Headers));
+    }
+    const auto &TRI = getTargetRegInfo(Arch::X64);
+    const NdVar Register = NdVar::reg(x86reg::R14, 8);
+    const NdVar Count = NdVar::reg(x86reg::RCX, 8);
+    const NdVar Result = NdVar::reg(TRI.IntReturnReg, 4);
+    LowFunc Low;
+    Low.Entry = 0x140001000;
+    Low.Name = "reads_a_table";
+    Low.Blocks.resize(1);
+    Low.Blocks[0].Id = 0;
+    Low.Blocks[0].StartAddr = Low.Entry;
+    Low.Blocks[0].EndAddr = Low.Entry + 0x20;
+    // Each operation is an instruction of its own, but for the two an
+    // operand adds.
+    va_t At = Low.Entry;
+    const auto Add = [&](NdOp Opcode, NdVar Output,
+                         std::initializer_list<NdVar> Inputs) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = At;
+      Op.Seq = static_cast<int>(Low.Blocks[0].Ops.size());
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      Low.Blocks[0].Ops.push_back(Op);
+    };
+    Add(NdOp::COPY, Register, {C.Held});
+    At += 4;
+    const NdVar Term = NdVar::tmp(0x100, 8);
+    switch (C.Kind) {
+    case Index::Product:
+      Add(NdOp::INT_MULT, Term, {Count, NdVar::scalar(4, 8)});
+      break;
+    case Index::Shift:
+      Add(NdOp::INT_LEFT, Term, {Count, NdVar::scalar(2, 8)});
+      break;
+    case Index::Masked:
+      Add(NdOp::INT_AND, Term, {Count, NdVar::scalar(0x3F, 8)});
+      break;
+    case Index::Byte:
+      Add(NdOp::INT_ZEXT, Term, {NdVar::reg(x86reg::RCX, 1)});
+      break;
+    case Index::SignedByte:
+      Add(NdOp::INT_SEXT, Term, {NdVar::reg(x86reg::RCX, 1)});
+      break;
+    case Index::Plain:
+      Add(NdOp::COPY, Term, {Count});
+      break;
+    case Index::TimesOne:
+      Add(NdOp::INT_MULT, Term, {Count, NdVar::scalar(1, 8)});
+      break;
+    case Index::ShiftedByNone:
+      Add(NdOp::INT_LEFT, Term, {Count, NdVar::scalar(0, 8)});
+      break;
+    case Index::WideMask:
+      Add(NdOp::INT_AND, Term, {Count, NdVar::scalar(0xFFFFF, 8)});
+      break;
+    }
+    const NdVar Inner = C.SumInRegister ? NdVar::reg(x86reg::R8, 8)
+                                        : NdVar::tmp(0x108, 8),
+                Address = NdVar::tmp(0x110, 8);
+    const NdVar Distance = C.RelocatedDistance ? NdVar::address(C.Distance, 8)
+                                               : NdVar::scalar(C.Distance, 8);
+    At += 4;
+    // The operation that adds the index, and as which operand.
+    const int IndexSeq = static_cast<int>(Low.Blocks[0].Ops.size());
+    const va_t IndexAt = At;
+    const unsigned IndexInput = C.DistanceFirst ? 0 : 1;
+    Add(NdOp::INT_ADD, Inner,
+        {C.DistanceFirst ? Term : Register, C.DistanceFirst ? Distance : Term});
+    if (C.SumCopied)
+      Add(NdOp::COPY, NdVar::tmp(0x128, 8), {Inner});
+    if (!C.OneOperand)
+      At += 4;
+    const NdVar Outer = C.DistanceFirst ? Register : Distance;
+    Add(NdOp::INT_ADD, Address,
+        {C.SumSecond ? Outer : Inner, C.SumSecond ? Inner : Outer});
+    Add(NdOp::LOAD, Result, {Address});
+    if (C.SumCopiedForCall) {
+      At += 4;
+      Add(NdOp::COPY, NdVar::reg(x86reg::R8, 8), {Inner});
+    }
+    if (C.SumInRegister || C.SumCopiedForCall) {
+      At += 4;
+      Add(NdOp::CALL, {}, {NdVar::cst(Low.Entry + 0x800, 8)});
+    }
+    constexpr uint64_t Further = 0x400;
+    if (C.SumReadTwice) {
+      const NdVar Second = NdVar::tmp(0x118, 8), Read = NdVar::tmp(0x120, 4);
+      At += 4;
+      Add(NdOp::INT_ADD, Second,
+          {Inner, NdVar::scalar(C.Distance + Further, 8)});
+      Add(NdOp::LOAD, Read, {Second});
+      Add(NdOp::INT_ADD, Result, {Result, Read});
+    }
+    Add(NdOp::RETURN, {}, {Result});
+    if (C.DispatchTable) {
+      JumpTable Dispatch;
+      Dispatch.AnalysisOnly = true;
+      Dispatch.InsnAddr = At;
+      Dispatch.BaseAddr = Base + C.Distance;
+      Dispatch.HasBaseAddr = true;
+      Dispatch.EntrySize = Dispatch.EntryStride = 4;
+      Dispatch.StorageRanges.push_back({Base + C.Distance, 4, 4, 16});
+      Low.JumpTables.push_back(std::move(Dispatch));
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Arch::X64, BinaryFormat::COFF);
+    ASSERT_TRUE(verifyMedFunc(Med, "image-relative-table"));
+    // The address each load reads through, and the constants added into it.
+    std::vector<const MedOp *> Loads;
+    for (const auto &Block : Med.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::LOAD)
+          Loads.push_back(&Op);
+    ASSERT_EQ(Loads.size(), C.SumReadTwice ? 2U : 1U);
+    const auto FormedAt = [&](const MedOp &Load, uint64_t Distance) {
+      const MedOp *Sum = sumOf(Med, Load.Inputs[0]);
+      return Sum && Sum->Opcode == NdOp::INT_ADD && Sum->NumInputs == 2 &&
+             llvm::any_of(llvm::ArrayRef(Sum->Inputs).take_front(2),
+                          [&](const MedVar &Input) {
+                            return Input.isConst() &&
+                                   Input.ConstVal == Base + Distance &&
+                                   Input.Provenance ==
+                                       ConstantAddressProvenance::DataAddress;
+                          });
+    };
+    const bool Formed = FormedAt(*Loads.front(), C.Distance);
+    EXPECT_EQ(Formed, C.Formed);
+    if (C.SumReadTwice)
+      EXPECT_TRUE(FormedAt(*Loads.back(), C.Distance + Further));
+    if (C.Formed) {
+      // A switch names its selector as an operand of the addition that
+      // holds it: that operation stays, with the index where it was.
+      const MedOp *Holder = nullptr;
+      for (const auto &Block : Med.Blocks)
+        for (const auto &Op : Block.Ops)
+          if (Op.Addr == IndexAt && Op.OriginSeq == IndexSeq)
+            Holder = &Op;
+      ASSERT_NE(Holder, nullptr);
+      EXPECT_EQ(Holder->Opcode, NdOp::INT_ADD);
+      ASSERT_EQ(Holder->NumInputs, 2U);
+      EXPECT_FALSE(Holder->Inputs[IndexInput].isConst());
+      // Its other term is the address, of the last instruction to read it.
+      // A register keeps the sum it was given.
+      EXPECT_EQ(Holder->Inputs[1 - IndexInput].ConstVal,
+                C.SumInRegister || C.SumCopiedForCall
+                    ? Base
+                    : Base + C.Distance + (C.SumReadTwice ? Further : 0));
+    }
+    if (C.Formed)
+      EXPECT_EQ(Base + C.Distance, Table);
+    else
+      // The distance stays the number the code holds.
+      EXPECT_TRUE(llvm::none_of(Med.Blocks, [&](const MedBlock &Block) {
+        return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+          return llvm::any_of(
+              llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs),
+              [&](const MedVar &Input) {
+                return Input.isConst() && Input.ConstVal == Base + C.Distance &&
+                       C.Distance && isAddressProvenance(Input.Provenance) &&
+                       Base + C.Distance != C.Held.Offset;
+              });
+        });
+      }));
+  }
+}
+
+TEST(MedConstantPropagation, ASumAJoinCarriesKeepsItsTerms) {
+  // The sum of the base and the index is also a value of its own, which one
+  // path carries to a join. The table read forms its address beside it.
+  constexpr va_t Base = 0x140000000, Distance = 0x3000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.PEHeaderBytes = 0x1000;
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Base + 0x2000;
+  Data.Size = 0x4000;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.assign(Data.Size, 0);
+  Image.Segments.push_back(std::move(Data));
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const NdVar Register = NdVar::reg(x86reg::R14, 8);
+  const NdVar Count = NdVar::reg(x86reg::RCX, 8);
+  const NdVar Other = NdVar::reg(x86reg::RDX, 8);
+  const NdVar Carried = NdVar::reg(x86reg::RSI, 8);
+  const NdVar Result = NdVar::reg(TRI.IntReturnReg, 4);
+  LowFunc Low;
+  Low.Entry = 0x140001000;
+  Low.Name = "reads_a_table_and_keeps_the_sum";
+  Low.Blocks.resize(3);
+  for (int I = 0; I < 3; ++I) {
+    Low.Blocks[I].Id = I;
+    Low.Blocks[I].StartAddr = Low.Entry + 0x40 * I;
+    Low.Blocks[I].EndAddr = Low.Blocks[I].StartAddr + 0x40;
+  }
+  Low.Blocks[0].Succs = {2, 1};
+  Low.Blocks[1].Preds = {0};
+  Low.Blocks[1].Succs = {2};
+  Low.Blocks[2].Preds = {0, 1};
+  const auto Add = [&](int Block, NdOp Opcode, NdVar Output,
+                       std::initializer_list<NdVar> Inputs) {
+    LowOp Op;
+    Op.Opcode = Opcode;
+    Op.Output = Output;
+    Op.Addr = Low.Blocks[Block].StartAddr + 4 * Low.Blocks[Block].Ops.size();
+    Op.Seq = static_cast<int>(Low.Blocks[Block].Ops.size());
+    for (const auto &Input : Inputs)
+      Op.addInput(Input);
+    Low.Blocks[Block].Ops.push_back(Op);
+  };
+  const NdVar Term = NdVar::tmp(0x100, 8), Inner = NdVar::tmp(0x108, 8),
+              Address = NdVar::tmp(0x110, 8), Skip = NdVar::tmp(0x118, 1);
+  Add(0, NdOp::COPY, Register, {NdVar::address(Base, 8)});
+  Add(0, NdOp::INT_MULT, Term, {Count, NdVar::scalar(4, 8)});
+  Add(0, NdOp::INT_ADD, Inner, {Register, Term});
+  Add(0, NdOp::INT_ADD, Address, {Inner, NdVar::scalar(Distance, 8)});
+  Add(0, NdOp::LOAD, Result, {Address});
+  Add(0, NdOp::COPY, Carried, {Inner});
+  Add(0, NdOp::INT_EQUAL, Skip, {Other, NdVar::scalar(0, 8)});
+  Add(0, NdOp::COND_BR, {}, {NdVar::cst(Low.Blocks[2].StartAddr, 8), Skip});
+  Add(1, NdOp::COPY, Carried, {Other});
+  Add(2, NdOp::STORE, {}, {NdVar::address(Base + 0x5000, 8), Carried});
+  Add(2, NdOp::RETURN, {}, {Result});
+  LowToMedConverter Converter;
+  Converter.setBinaryImage(&Image);
+  const auto Med = Converter.convert(Low, Arch::X64, BinaryFormat::COFF);
+  ASSERT_TRUE(verifyMedFunc(Med, "image-relative-table-and-its-sum"));
+  const MedOp *Load = nullptr, *Store = nullptr;
+  const PhiNode *Join = nullptr;
+  for (const auto &Block : Med.Blocks) {
+    for (const auto &Phi : Block.Phis)
+      Join = &Phi;
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode == NdOp::LOAD)
+        Load = &Op;
+      if (Op.Opcode == NdOp::STORE)
+        Store = &Op;
+    }
+  }
+  ASSERT_NE(Load, nullptr);
+  ASSERT_NE(Store, nullptr);
+  ASSERT_NE(Join, nullptr);
+  const auto HasAddress = [&](const MedOp *Sum) {
+    return Sum &&
+           llvm::any_of(llvm::ArrayRef(Sum->Inputs).take_front(Sum->NumInputs),
+                        [&](const MedVar &Input) {
+                          return Input.isConst() &&
+                                 Input.ConstVal == Base + Distance;
+                        });
+  };
+  EXPECT_TRUE(HasAddress(sumOf(Med, Load->Inputs[0])));
+  // What the join takes from the first path is still the base and the index.
+  bool Carries = false;
+  for (const auto &[Block, Value] : Join->Args)
+    if (const MedOp *Sum = sumOf(Med, Value);
+        Sum && Sum->Opcode == NdOp::INT_ADD) {
+      Carries = true;
+      EXPECT_FALSE(HasAddress(Sum));
+      EXPECT_TRUE(
+          llvm::any_of(llvm::ArrayRef(Sum->Inputs).take_front(Sum->NumInputs),
+                       [&](const MedVar &Input) {
+                         return Input.isConst() && Input.ConstVal == Base;
+                       }));
+    }
+  EXPECT_TRUE(Carries);
+}
+
+TEST(MedConstantPropagation, ADistanceAddedToTheBaseFirstKeepsTheIndex) {
+  // The base and the distance are added in a block that lies behind the one
+  // that adds the index, so the fold meets the index first. That sum is an
+  // address by itself, which the index is then added to.
+  constexpr va_t Base = 0x140000000, Distance = 0x3000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.PEHeaderBytes = 0x1000;
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Base + 0x2000;
+  Data.Size = 0x4000;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.assign(Data.Size, 0);
+  Image.Segments.push_back(std::move(Data));
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const NdVar Register = NdVar::reg(x86reg::R14, 8);
+  const NdVar Count = NdVar::reg(x86reg::RCX, 8);
+  const NdVar Result = NdVar::reg(TRI.IntReturnReg, 4);
+  // The entry, the reader, and the block the entry jumps to first.
+  enum { Entry, Reader, Former, Blocks };
+  LowFunc Low;
+  Low.Entry = 0x140001000;
+  Low.Name = "adds_the_index_last";
+  Low.Blocks.resize(Blocks);
+  for (int I = 0; I < Blocks; ++I) {
+    Low.Blocks[I].Id = I;
+    Low.Blocks[I].StartAddr = Low.Entry + 0x40 * I;
+    Low.Blocks[I].EndAddr = Low.Blocks[I].StartAddr + 0x40;
+  }
+  Low.Blocks[Entry].Succs = {Former};
+  Low.Blocks[Former].Preds = {Entry};
+  Low.Blocks[Former].Succs = {Reader};
+  Low.Blocks[Reader].Preds = {Former};
+  const auto Add = [&](int Block, NdOp Opcode, NdVar Output,
+                       std::initializer_list<NdVar> Inputs) {
+    LowOp Op;
+    Op.Opcode = Opcode;
+    Op.Output = Output;
+    Op.Addr = Low.Blocks[Block].StartAddr + 4 * Low.Blocks[Block].Ops.size();
+    Op.Seq = static_cast<int>(Low.Blocks[Block].Ops.size());
+    for (const auto &Input : Inputs)
+      Op.addInput(Input);
+    Low.Blocks[Block].Ops.push_back(Op);
+  };
+  const NdVar Term = NdVar::tmp(0x100, 8), Formed = NdVar::tmp(0x108, 8),
+              Address = NdVar::tmp(0x110, 8);
+  Add(Entry, NdOp::COPY, Register, {NdVar::address(Base, 8)});
+  Add(Entry, NdOp::BRANCH, {}, {NdVar::cst(Low.Blocks[Former].StartAddr, 8)});
+  Add(Reader, NdOp::INT_MULT, Term, {Count, NdVar::scalar(4, 8)});
+  Add(Reader, NdOp::INT_ADD, Address, {Formed, Term});
+  Add(Reader, NdOp::LOAD, Result, {Address});
+  Add(Reader, NdOp::RETURN, {}, {Result});
+  Add(Former, NdOp::INT_ADD, Formed, {Register, NdVar::scalar(Distance, 8)});
+  Add(Former, NdOp::BRANCH, {}, {NdVar::cst(Low.Blocks[Reader].StartAddr, 8)});
+  LowToMedConverter Converter;
+  Converter.setBinaryImage(&Image);
+  const auto Med = Converter.convert(Low, Arch::X64, BinaryFormat::COFF);
+  ASSERT_TRUE(verifyMedFunc(Med, "image-relative-table-index-last"));
+  const MedOp *Load = nullptr;
+  for (const auto &Block : Med.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::LOAD)
+        Load = &Op;
+  ASSERT_NE(Load, nullptr);
+  const MedOp *Sum = sumOf(Med, Load->Inputs[0]);
+  ASSERT_NE(Sum, nullptr);
+  ASSERT_EQ(Sum->Opcode, NdOp::INT_ADD);
+  ASSERT_EQ(Sum->NumInputs, 2U);
+  // The address, written out or in the register that formed it, and the
+  // index.
+  unsigned Addresses = 0, Indexes = 0;
+  for (const MedVar &Input : llvm::ArrayRef(Sum->Inputs).take_front(2)) {
+    MedVar Value = Input;
+    for (const auto &Block : Med.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (!Input.isConst() && Op.Output == Input && Op.Opcode == NdOp::COPY &&
+            Op.Inputs[0].isConst())
+          Value = Op.Inputs[0];
+    if (Value.isConst() && Value.ConstVal == Base + Distance &&
+        isAddressProvenance(Value.Provenance))
+      ++Addresses;
+    else if (!Value.isConst())
+      ++Indexes;
+  }
+  EXPECT_EQ(Addresses, 1U);
+  EXPECT_EQ(Indexes, 1U);
+}
+
+TEST(MedConstantPropagation, ABaseHeldThroughJoinsAddressesItsTable) {
+  // A function sets the register again where a call ends its value, and a
+  // loop joins the two settings twice: each join carries the other. An
+  // instruction forms the base only as propagation folds it, after the
+  // solver has replaced what it could, and the second lies behind the reader.
+  constexpr va_t Base = 0x140000000;
+  struct Case {
+    const char *Name;
+    NdVar First = NdVar::address(Base, 8);
+    NdVar Second = NdVar::address(Base, 8);
+    uint64_t Distance = 0x3000;
+    bool Formed = true;
+    /// The register and the distance alone, with no index.
+    bool TwoTerms = false;
+    /// Another register holds the base, which the function stores.
+    bool BaseBeside = false;
+    /// The distance leads into a table a dispatch of the function reads.
+    bool DispatchTable = false;
+  };
+  const Case Cases[] = {
+      {"the base on both paths"},
+      {"the base and a distance alone", NdVar::address(Base, 8),
+       NdVar::address(Base, 8), 0x3000, true, true},
+      {"a distance into a table of the function's own dispatch",
+       NdVar::address(Base, 8), NdVar::address(Base, 8), 0x3000, false, true,
+       false, true},
+      {"another address on one path", NdVar::address(Base, 8),
+       NdVar::address(Base + 0x2000, 8), 0x3000, false},
+      {"a number that equals the base on one path", NdVar::address(Base, 8),
+       NdVar::scalar(Base, 8), 0x3000, false},
+      {"another address on both paths", NdVar::address(Base + 0x2000, 8),
+       NdVar::address(Base + 0x2000, 8), 0x2000, false},
+      {"another address on both paths of a function that has the base",
+       NdVar::address(Base + 0x2000, 8), NdVar::address(Base + 0x2000, 8),
+       0x2000, false, false, true},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Base = Base;
+    Image.PEHeaderBytes = 0x1000;
+    Segment Data;
+    Data.Name = ".data";
+    Data.VA = Base + 0x2000;
+    Data.Size = 0x4000;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.assign(Data.Size, 0);
+    Image.Segments.push_back(std::move(Data));
+    const auto &TRI = getTargetRegInfo(Arch::X64);
+    const NdVar Register = NdVar::reg(x86reg::R14, 8);
+    const NdVar Count = NdVar::reg(x86reg::RCX, 8);
+    const NdVar Left = NdVar::reg(x86reg::RDX, 8);
+    const NdVar Result = NdVar::reg(TRI.IntReturnReg, 4);
+    // The entry, the head of the loop, the reader, the exit, and the block
+    // that sets the register again on the way to the reader.
+    enum { Entry, Head, Reader, Exit, Again, Blocks };
+    LowFunc Low;
+    Low.Entry = 0x140001000;
+    Low.Name = "reads_a_table_in_a_loop";
+    Low.Blocks.resize(Blocks);
+    for (int I = 0; I < Blocks; ++I) {
+      Low.Blocks[I].Id = I;
+      Low.Blocks[I].StartAddr = Low.Entry + 0x40 * I;
+      Low.Blocks[I].EndAddr = Low.Blocks[I].StartAddr + 0x40;
+    }
+    Low.Blocks[Entry].Succs = {Head};
+    Low.Blocks[Head].Preds = {Entry, Reader};
+    Low.Blocks[Head].Succs = {Again, Reader};
+    Low.Blocks[Reader].Preds = {Head, Again};
+    Low.Blocks[Reader].Succs = {Head, Exit};
+    Low.Blocks[Exit].Preds = {Reader};
+    Low.Blocks[Again].Preds = {Head};
+    Low.Blocks[Again].Succs = {Reader};
+    const auto Add = [&](int Block, NdOp Opcode, NdVar Output,
+                         std::initializer_list<NdVar> Inputs) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = Low.Blocks[Block].StartAddr + 4 * Low.Blocks[Block].Ops.size();
+      Op.Seq = static_cast<int>(Low.Blocks[Block].Ops.size());
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      Low.Blocks[Block].Ops.push_back(Op);
+    };
+    const auto Target = [&](int Block) {
+      return NdVar::cst(Low.Blocks[Block].StartAddr, 8);
+    };
+    // The address of the next instruction and what the operand adds to it.
+    const auto Set = [&](int Block, NdVar Held, int Temp) {
+      const NdVar Formed = NdVar::tmp(Temp, 8);
+      if (isAddressProvenance(Held.Provenance))
+        Add(Block, NdOp::INT_ADD, Formed,
+            {NdVar::address(Held.Offset + 0x1010, 8),
+             NdVar::scalar(uint64_t{0} - 0x1010, 8)});
+      else
+        Add(Block, NdOp::COPY, Formed, {Held});
+      Add(Block, NdOp::COPY, Register, {Formed});
+    };
+    Set(Entry, C.First, 0x100);
+    if (C.BaseBeside) {
+      const NdVar Beside = NdVar::reg(x86reg::R15, 8);
+      Add(Entry, NdOp::COPY, Beside, {NdVar::address(Base, 8)});
+      Add(Entry, NdOp::STORE, {}, {NdVar::address(Base + 0x5000, 8), Beside});
+    }
+    Add(Entry, NdOp::BRANCH, {}, {Target(Head)});
+    const NdVar Stale = NdVar::tmp(0x108, 1), More = NdVar::tmp(0x110, 1);
+    Add(Head, NdOp::INT_EQUAL, Stale, {Left, NdVar::scalar(7, 8)});
+    Add(Head, NdOp::COND_BR, {}, {Target(Again), Stale});
+    const NdVar Term = NdVar::tmp(0x120, 8), Inner = NdVar::tmp(0x128, 8),
+                Address = NdVar::tmp(0x130, 8);
+    const NdVar Distance = NdVar::scalar(C.Distance, 8);
+    if (C.TwoTerms) {
+      Add(Reader, NdOp::INT_ADD, Address, {Register, Distance});
+    } else {
+      Add(Reader, NdOp::INT_MULT, Term, {Count, NdVar::scalar(4, 8)});
+      Add(Reader, NdOp::INT_ADD, Inner, {Register, Term});
+      Add(Reader, NdOp::INT_ADD, Address, {Inner, Distance});
+    }
+    Add(Reader, NdOp::LOAD, Result, {Address});
+    Add(Reader, NdOp::INT_SUB, Left, {Left, NdVar::scalar(1, 8)});
+    Add(Reader, NdOp::INT_NOTEQUAL, More, {Left, NdVar::scalar(0, 8)});
+    Add(Reader, NdOp::COND_BR, {}, {Target(Head), More});
+    Add(Exit, NdOp::RETURN, {}, {Result});
+    Set(Again, C.Second, 0x118);
+    Add(Again, NdOp::BRANCH, {}, {Target(Reader)});
+    if (C.DispatchTable) {
+      JumpTable Dispatch;
+      Dispatch.AnalysisOnly = true;
+      Dispatch.InsnAddr = Low.Blocks[Reader].StartAddr;
+      Dispatch.BaseAddr = Base + C.Distance - 8;
+      Dispatch.HasBaseAddr = true;
+      Dispatch.EntrySize = Dispatch.EntryStride = 4;
+      Dispatch.StorageRanges.push_back({Base + C.Distance - 8, 4, 4, 16});
+      Low.JumpTables.push_back(std::move(Dispatch));
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Arch::X64, BinaryFormat::COFF);
+    ASSERT_TRUE(verifyMedFunc(Med, "image-relative-table-in-a-loop"));
+    const MedOp *Load = nullptr;
+    for (const auto &Block : Med.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::LOAD)
+          Load = &Op;
+    ASSERT_NE(Load, nullptr);
+    // The address the load reads through: the constant, or a sum with it.
+    llvm::SmallVector<MedVar, 3> Read{Load->Inputs[0]};
+    if (const MedOp *Sum = sumOf(Med, Load->Inputs[0]))
+      Read.append(Sum->Inputs.begin(), Sum->Inputs.begin() + Sum->NumInputs);
+    EXPECT_EQ(llvm::any_of(Read,
+                           [&](const MedVar &Input) {
+                             return Input.isConst() &&
+                                    Input.ConstVal == Base + C.Distance &&
+                                    isAddressProvenance(Input.Provenance);
+                           }),
+              C.Formed);
+  }
+}
+
+TEST(MedConstantPropagation, AReaderLearnsWhatTheSolverWouldReplace) {
+  // A fold that cannot wait for the operands to be replaced asks the solver,
+  // which answers as it would rewrite and leaves the function alone.
+  const auto Seed = MedVar::makeConst(
+      0x123000, 8, ConstantAddressProvenance::DataAddress, 0x120000);
+  const auto Named = [](const MedFunc &Func) {
+    std::vector<std::pair<MedVar, MedVar>> Found;
+    forEachInvariantConstant(Func,
+                             [&](const MedVar &Value, const MedVar &Constant) {
+                               Found.emplace_back(Value, Constant);
+                             });
+    return Found;
+  };
+  auto Func = loop(Seed);
+  const auto Before = result(Func);
+  const auto Found = Named(Func);
+  EXPECT_EQ(result(Func), Before);
+  EXPECT_FALSE(Before.isConst());
+  EXPECT_TRUE(llvm::any_of(Found, [&](const auto &Fact) {
+    return Fact.first == Before && Fact.second == Seed;
+  }));
+  EXPECT_TRUE(llvm::all_of(
+      Found, [&](const auto &Fact) { return Fact.second == Seed; }));
+  ASSERT_TRUE(propagateInvariantConstants(Func));
+  EXPECT_EQ(result(Func), Seed);
+
+  // Where it would replace nothing, it names nothing.
+  auto Other = Seed;
+  Other.ConstVal += 8;
+  auto Varying = loop(Seed);
+  block(Varying, 2).Ops.front().Inputs[0] = Other;
+  EXPECT_TRUE(llvm::none_of(Named(Varying), [&](const auto &Fact) {
+    return Fact.first == result(Varying);
+  }));
+  auto Unbounded = loop(Seed);
+  block(Unbounded, 0).Succs.push_back(99);
+  EXPECT_TRUE(Named(Unbounded).empty());
+
+  // Propagation leaves a function that exceptions cross alone. A value there
+  // still has one definition, and a join outside the blocks an exception
+  // enters has every value that reaches it among its arguments.
+  for (bool EntersTheJoin : {false, true}) {
+    SCOPED_TRACE(EntersTheJoin);
+    auto Guarded = loop(Seed);
+    ExceptionalEdge Edge;
+    Edge.BlockId = EntersTheJoin ? 1 : 3;
+    block(Guarded, 2).ExceptionalSuccs.push_back(Edge);
+    Edge.BlockId = 2;
+    block(Guarded, EntersTheJoin ? 1 : 3).ExceptionalPreds.push_back(Edge);
+    const auto Join = result(Guarded);
+    EXPECT_EQ(llvm::any_of(Named(Guarded),
+                           [&](const auto &Fact) {
+                             return Fact.first == Join && Fact.second == Seed;
+                           }),
+              !EntersTheJoin);
+    // The copy of the literal is named either way.
+    EXPECT_TRUE(llvm::any_of(Named(Guarded), [&](const auto &Fact) {
+      return Fact.first == variable(1) && Fact.second == Seed;
+    }));
+    EXPECT_FALSE(propagateInvariantConstants(Guarded));
+    EXPECT_EQ(result(Guarded), Join);
+  }
 }
 
 TEST(MedConstantPropagation, BudgetExhaustionLeavesAllOperandsUnchanged) {

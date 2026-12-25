@@ -283,6 +283,17 @@ TEST(SEHSourceRuns, AnAllocationOfAComputedSizeKeepsItsScopes) {
   }
 }
 
+/// Tables a function reaches at their distance from the base of the image,
+/// as MSVC's code does: with the index in the same operand, with the distance
+/// added to the index first, a table of bytes, a word at its distance alone,
+/// a register that holds the base through the joins of a loop and in a
+/// function with a handler, and a switch through a table of bytes and one of
+/// addresses. A rebuilt image holds each table elsewhere.
+TEST(SEHSourceRuns, TablesAtADistanceFromTheImageBaseMoveWithTheImage) {
+  expectExportsRunAsOriginal(
+      {{"image_tables.c", "image_tables.s"}, "total 2000239527"});
+}
+
 /// x87 code in a function, in its handler and at a jump out of its `__try`:
 /// the state it hands over at each call leaves the frame facts alone.
 TEST(SEHSourceRuns, X87CodeKeepsTheFrameItsHandlersRead) {
