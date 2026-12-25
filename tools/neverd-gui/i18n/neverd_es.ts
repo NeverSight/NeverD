@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="es" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,7 +135,7 @@
         <translation>Crear archivo &amp;LST...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
+        <source>Write the current function's listing to a text file</source>
         <translation>Escribir el listado de la función actual en un archivo de texto</translation>
     </message>
     <message>
@@ -144,7 +143,7 @@
         <translation>Crear archivo &amp;C...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
+        <source>Write the current function's pseudocode to a C file</source>
         <translation>Escribir el pseudocódigo de la función actual en un archivo C</translation>
     </message>
     <message>
@@ -520,7 +519,7 @@
         <translation>Generar &amp;LowIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
+        <source>Show the current function's LowIR</source>
         <translation>Mostrar el LowIR de la función actual</translation>
     </message>
     <message>
@@ -528,7 +527,7 @@
         <translation>Generar &amp;MedIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
+        <source>Show the current function's MedIR</source>
         <translation>Mostrar el MedIR de la función actual</translation>
     </message>
     <message>
@@ -536,7 +535,7 @@
         <translation>Generar &amp;HighIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
+        <source>Show the current function's HighIR</source>
         <translation>Mostrar el HighIR de la función actual</translation>
     </message>
     <message>
@@ -544,7 +543,7 @@
         <translation>Generar LLVM &amp;IR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
+        <source>Show the current function's LLVM IR</source>
         <translation>Mostrar el LLVM IR de la función actual</translation>
     </message>
     <message>
@@ -944,7 +943,7 @@
         <translation>&amp;Número</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
+        <source>Show the operand's number as the listing chooses</source>
         <translation>Mostrar el número del operando en el formato que elija el listado</translation>
     </message>
     <message>
@@ -952,7 +951,7 @@
         <translation>&amp;Hexadecimal</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
+        <source>Show the operand's number in hexadecimal</source>
         <translation>Mostrar el número del operando en hexadecimal</translation>
     </message>
     <message>
@@ -960,7 +959,7 @@
         <translation>&amp;Decimal</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
+        <source>Show the operand's number in decimal</source>
         <translation>Mostrar el número del operando en decimal</translation>
     </message>
     <message>
@@ -968,7 +967,7 @@
         <translation>&amp;Binario</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
+        <source>Show the operand's number in binary</source>
         <translation>Mostrar el número del operando en binario</translation>
     </message>
     <message>
@@ -976,7 +975,7 @@
         <translation>&amp;Carácter</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
+        <source>Show the operand's number as characters</source>
         <translation>Mostrar el número del operando como caracteres</translation>
     </message>
     <message>
@@ -984,7 +983,7 @@
         <translation>Despla&amp;zamiento</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
+        <source>Show the operand's number as the address it names</source>
         <translation>Mostrar el número del operando como la dirección a la que hace referencia</translation>
     </message>
     <message>
@@ -992,7 +991,7 @@
         <translation>Cambiar el &amp;signo</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
+        <source>Show the operand's number with its sign changed</source>
         <translation>Mostrar el número del operando con el signo cambiado</translation>
     </message>
     <message>
@@ -1000,7 +999,7 @@
         <translation>Ne&amp;gación bit a bit</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
+        <source>Show the operand's number with its bits inverted</source>
         <translation>Mostrar el número del operando con sus bits invertidos</translation>
     </message>
     <message>
@@ -1072,7 +1071,7 @@
         <translation>Desplazamiento de es&amp;tructura...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
         <translation>Muestra el operando como miembro de un tipo local, con los tipos ordenados según cómo encajan en ellos los accesos del código</translation>
     </message>
     <message>
@@ -1096,7 +1095,7 @@
         <translation>&amp;Bibliotecas de tipos</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
         <translation>Mostrar las bibliotecas de tipos que se unen a los tipos del programa, y añadir o quitar una</translation>
     </message>
     <message>
@@ -5652,8 +5651,8 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Transporte</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>Argumentos en JSON, por ejemplo [&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>Argumentos en JSON, por ejemplo ["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5766,7 +5765,7 @@ Haga doble clic para ir a la declaración.</translation>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
+        <source>Unexpected character '%1'</source>
         <translation>Carácter inesperado «%1»</translation>
     </message>
     <message>
@@ -5778,11 +5777,11 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Texto inesperado después de la expresión</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
+        <source>Unknown name '%1'</source>
         <translation>Nombre desconocido «%1»</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
+        <source>Missing ')'</source>
         <translation>Falta «)»</translation>
     </message>
     <message>
@@ -5984,7 +5983,7 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Base de datos modificada</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
         <translation>%1 cambió después de que esta área de trabajo lo abriera, quizá en otro NeverD. ¿Reemplazar su contenido actual por el proyecto de esta área de trabajo?</translation>
     </message>
     <message>
@@ -6186,8 +6185,8 @@ Con signo: %4</translation>
         <translation>Entorno interactivo de desensamblado y descompilación.</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>Distribuido bajo la GNU Affero General Public License v3. La mayoría de los iconos son &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; de Microsoft, usados bajo &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; los formatos de operando son contornos de JetBrains Mono NL; el cromo de los controles, los glifos de inicio rápido y el logotipo son de NeverD.</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Distribuido bajo la GNU Affero General Public License v3. La mayoría de los iconos son &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; de Microsoft, usados bajo &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; los formatos de operando son contornos de JetBrains Mono NL; el cromo de los controles, los glifos de inicio rápido y el logotipo son de NeverD.</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6446,7 +6445,7 @@ Con signo: %4</translation>
         <translation>Usar PDB sin verificar para el análisis</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
         <translation>Este PE no tiene una identidad (GUID/age) con la que verificar el PDB. La arquitectura y la disposición de secciones del PDB seleccionado coinciden, pero no se puede verificar su compilación.
@@ -7648,8 +7647,8 @@ Destino %1</translation>
         <translation>  d [expr]          descompilar la función actual o la indicada</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    buscar en el binario</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    buscar en el binario</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7782,7 +7781,7 @@ Destino %1</translation>
         <translation>Es posible que este archivo ya esté abierto en otro NeverD (%1)</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
         <translation>%1 se dejó como estaba; no contiene los cambios de esta área de trabajo.</translation>
     </message>
     <message>
@@ -7866,15 +7865,15 @@ Destino %1</translation>
         <translation>Base de datos guardada: %1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
         <translation>Los archivos del proyecto describen otra compilación de %1 (SHA-256 %2…); sus direcciones pueden no coincidir con esta. La próxima edición registra esta compilación.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
         <translation>Los archivos del proyecto cambiaron en el disco y se cargaron; deshacer empieza aquí.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
         <translation>Los archivos del proyecto cambiaron en el disco y se cargaron; deshacer empieza aquí. Comentarios sin guardar conservados encima: %1</translation>
     </message>
     <message>
@@ -8044,7 +8043,7 @@ Destino %1</translation>
         <translation>&amp;Tipo de procesador</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
+        <source>The file's header states the processor</source>
         <translation>La cabecera del archivo indica el procesador</translation>
     </message>
     <message>
@@ -8084,11 +8083,11 @@ Destino %1</translation>
         <translation>NeverD no puede cargar este archivo: %1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
         <translation>Aparece solo por el nombre del archivo; su contenido no muestra indicios de este formato</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
         <translation>Solo el nombre del archivo sugiere un formato; elija una fila para cargarlo así</translation>
     </message>
     <message>
@@ -8104,7 +8103,7 @@ Destino %1</translation>
         <translation>Dirección base en la que se carga el archivo</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
+        <source>Choose the processor the file's code runs on</source>
         <translation>Elija el procesador en el que se ejecuta el código del archivo</translation>
     </message>
     <message>
@@ -8347,7 +8346,7 @@ Destino %1</translation>
         <translation>¿Desea buscar el archivo PDB en el disco?</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
         <translation>No hay ninguna copia coincidente en este equipo. Para buscarla solo se envían el nombre y la identidad de compilación del PDB.</translation>
     </message>
     <message>
@@ -8375,7 +8374,7 @@ Destino %1</translation>
         <translation>El archivo descargado no es el PDB de esta compilación.</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
+        <source>Could not find PDB file '%1'.</source>
         <translation>No se encontró el archivo PDB «%1».</translation>
     </message>
     <message>
@@ -9445,7 +9444,7 @@ Destino %1</translation>
         <translation>MAP de %1, %2 nombres. No registra nada que se pueda comprobar con el archivo de entrada.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
         <translation>MAP de %1, %2 nombres. Registra la marca de compilación %3, pero la del archivo de entrada es %4: pertenece a otra compilación.</translation>
     </message>
     <message>
@@ -9453,7 +9452,7 @@ Destino %1</translation>
         <translation>MAP de %1, %2 nombres. Sitúa %3 en %4, con %5 bytes, pero el archivo de entrada lo tiene en %6, con %7 bytes: pertenece a otra compilación.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
         <translation>MAP de %1, %2 nombres. %3 de sus %4 funciones quedan fuera del código del archivo de entrada: pertenece a otra compilación.</translation>
     </message>
     <message>
@@ -9543,7 +9542,7 @@ Destino %1</translation>
         <translation>Desplazamiento</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
+        <source>Reading what the code does through the operand's pointer…</source>
         <translation>Leyendo lo que hace el código a través del puntero del operando…</translation>
     </message>
     <message>
@@ -9567,7 +9566,7 @@ Destino %1</translation>
         <translation>El programa no tiene estructuras ni uniones. Declárelas en Tipos locales (%1).</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
         <translation>El registro apunta %1 bytes dentro de %2, en %3: los accesos anteriores leen los miembros previos de la estructura, como deshace CONTAINING_RECORD.</translation>
     </message>
     <message>
@@ -9575,7 +9574,7 @@ Destino %1</translation>
         <translation>Tipo</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
             <numerusform>Tipos ordenados según cómo cae en sus miembros el %n acceso de la función a través de %1.</numerusform>
             <numerusform>Tipos ordenados según cómo caen en sus miembros los %n accesos de la función a través de %1.</numerusform>
@@ -9633,11 +9632,11 @@ Destino %1</translation>
         <translation>Leyendo lo que hace el código a través del parámetro…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
+        <source>The parameter's name, which the declaration keeps</source>
         <translation>El nombre del parámetro, que conserva la declaración</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
             <numerusform>Tipos ordenados según cómo cae en sus miembros el %n acceso de la función a través de %1, donde llega %2.</numerusform>
             <numerusform>Tipos ordenados según cómo caen en sus miembros los %n accesos de la función a través de %1, donde llega %2.</numerusform>
@@ -9678,7 +9677,7 @@ Destino %1</translation>
         <translation>En la columna %1: %2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
         <translation>Devuelve la declaración de la función a su información de depuración y al análisis</translation>
     </message>
     <message>
@@ -9709,7 +9708,7 @@ Destino %1</translation>
         <translation>La declaración que dio a %1, leída frente a los tipos locales mientras escribe.</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
         <translation>La declaración de la función no se puede leer, así que sus parámetros no se pueden tipar uno a uno. Defina en su lugar el tipo de la función.</translation>
     </message>
     <message>
@@ -9717,7 +9716,7 @@ Destino %1</translation>
         <translation>Tipo</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
+        <source>Use the &amp;analysis' type</source>
         <translation>Usar el tipo del &amp;análisis</translation>
     </message>
     <message>
@@ -9804,18 +9803,18 @@ Destino %1</translation>
         <translation>Excluidos porque el programa da otro tamaño a un tipo que contienen: %1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
+        <source>1 type library joins the program's types.</source>
         <translation>1 biblioteca de tipos se une a los tipos del programa.</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
             <numerusform>%n biblioteca de tipos se une a los tipos del programa.</numerusform>
             <numerusform>%n bibliotecas de tipos se unen a los tipos del programa.</numerusform>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
+        <source>No type library joins the program's types.</source>
         <translation>Ninguna biblioteca de tipos se une a los tipos del programa.</translation>
     </message>
     <message>
@@ -9831,7 +9830,7 @@ Destino %1</translation>
         <translation>Añadir una biblioteca de tipos</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
+        <source>Libraries whose records lay out as the program's:</source>
         <translation>Bibliotecas cuyos registros se disponen como los del programa:</translation>
     </message>
     <message>
@@ -9839,7 +9838,7 @@ Destino %1</translation>
         <translation>Añadir</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
+        <source>Reading the program's types again...</source>
         <translation>Volviendo a leer los tipos del programa...</translation>
     </message>
     <message>
@@ -10551,7 +10550,7 @@ Límites: principal %12; secundaria %13. Identidades de las referencias: %14.</t
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
 Elimina la pareja existente del candidato %1 ↔ %2 · %3.</translation>
     </message>
@@ -16151,7 +16150,7 @@ Su grafo anterior sigue disponible.</translation>
         <translation>Ninguna operación MedIR está asociada a esta instrucción; la optimización puede haberla eliminado.</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
         <translation>El MedIR de esta función tiene %1 líneas, más de las que se leen aquí. Ábralo con «Generar MedIR».</translation>
     </message>
     <message>
@@ -16347,7 +16346,9 @@ Su grafo anterior sigue disponible.</translation>
         <source>Unknown</source>
         <translation>Desconocido</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>Copiar comando de instalación</translation></message><message><source>Copied</source><translation>Copiado</translation></message><message><source>Open Package</source><translation>Abrir paquete</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>Paquete descargado: %1
+Instalar con: %2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

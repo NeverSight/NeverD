@@ -299,6 +299,15 @@ package. When a newer release is found, the status bar shows **Update
 available**; click it to open **Software Update**. Development builds leave
 the startup check off.
 
+**Software Update** downloads the archive that matches this install into the
+user NeverD data directory and checks it against `SHA256SUMS`. A signed
+macOS `/Applications/NeverD.app` install then opens the verified `.pkg` in
+Installer. A portable Windows, Linux or macOS tree waits for the workbench
+to exit, swaps the install directory, and relaunches. A Debian or Arch
+install shows the downloaded package path and the `sudo apt install` or
+`sudo pacman -U` command; **Open Package** opens the file and **Copy
+Install Command** copies that command.
+
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
 restarting returns to the normal or maximized state from before F11, with the

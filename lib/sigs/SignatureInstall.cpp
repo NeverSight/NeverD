@@ -6,6 +6,7 @@
 
 #include "neverd/sigs/SignatureInstall.h"
 
+#include "neverd/support/Checksum.h"
 #include "neverd/support/FilePath.h"
 
 #include <cstdlib>
@@ -31,48 +32,11 @@ std::filesystem::path envPath(const char *Name) {
   const char *Value = std::getenv(Name);
   if (!Value || !*Value)
     return {};
-  return std::filesystem::u8path(Value);
-}
-
-std::filesystem::path homeDirectory() {
-#ifdef _WIN32
-  if (auto Home = envPath("USERPROFILE"); !Home.empty())
-    return Home;
-#endif
-  return envPath("HOME");
+  return neverd::pathFromUTF8(Value);
 }
 
 bool usableFallback(const std::filesystem::path &Path) {
   return signatureDirectoryPresent(Path) && signatureTreeLooksValid(Path);
-}
-
-std::string strip(std::string_view Text) {
-  while (!Text.empty() && (Text.front() == ' ' || Text.front() == '\t'))
-    Text.remove_prefix(1);
-  while (!Text.empty() &&
-         (Text.back() == ' ' || Text.back() == '\t' || Text.back() == '\r'))
-    Text.remove_suffix(1);
-  return std::string(Text);
-}
-
-bool hexDigest(std::string_view Text) {
-  if (Text.size() != 64)
-    return false;
-  for (char C : Text) {
-    const bool Digit = C >= '0' && C <= '9';
-    const bool Lower = C >= 'a' && C <= 'f';
-    const bool Upper = C >= 'A' && C <= 'F';
-    if (!Digit && !Lower && !Upper)
-      return false;
-  }
-  return true;
-}
-
-std::string lowerHex(std::string Text) {
-  for (char &C : Text)
-    if (C >= 'A' && C <= 'F')
-      C = static_cast<char>(C - 'A' + 'a');
-  return Text;
 }
 
 std::filesystem::path findExtractedTree(const std::filesystem::path &Root) {
@@ -489,26 +453,10 @@ bool signatureTreeLooksValid(const std::filesystem::path &Path) {
 }
 
 std::filesystem::path userSignatureDirectory() {
-#ifdef __APPLE__
-  const auto Home = homeDirectory();
-  if (Home.empty())
+  const auto Root = neverd::support::userNeverDDataDirectory();
+  if (Root.empty())
     return {};
-  return Home / "Library" / "Application Support" / "NeverD" / "signature";
-#elif defined(_WIN32)
-  if (auto Local = envPath("LOCALAPPDATA"); !Local.empty())
-    return Local / "NeverD" / "signature";
-  const auto Home = homeDirectory();
-  if (Home.empty())
-    return {};
-  return Home / "AppData" / "Local" / "NeverD" / "signature";
-#else
-  if (auto Xdg = envPath("XDG_DATA_HOME"); !Xdg.empty())
-    return Xdg / "NeverD" / "signature";
-  const auto Home = homeDirectory();
-  if (Home.empty())
-    return {};
-  return Home / ".local" / "share" / "NeverD" / "signature";
-#endif
+  return Root / "signature";
 }
 
 std::filesystem::path systemSignatureDirectory() {
@@ -587,7 +535,7 @@ std::string signatureReleasesAPIURL() {
   if (const char *URL = std::getenv("NEVERD_SIGNATURE_RELEASES_API_URL");
       URL && *URL)
     return URL;
-  return "https://api.github.com/repos/NeverSight/NeverD/releases?per_page=20";
+  return neverd::support::defaultGitHubReleasesAPIURL();
 }
 
 std::string signatureGitHubUserAgent(std::string_view Version) {
@@ -654,35 +602,16 @@ resolveSignatureDownload(std::string_view Version,
 }
 
 std::string sha256FromSums(std::string_view Sums, std::string_view FileName) {
-  while (!Sums.empty()) {
-    const auto LineEnd = Sums.find('\n');
-    const auto Line = strip(Sums.substr(0, LineEnd));
-    if (LineEnd == std::string_view::npos)
-      Sums = {};
-    else
-      Sums.remove_prefix(LineEnd + 1);
-    if (Line.size() < 66)
-      continue;
-    const auto Digest = Line.substr(0, 64);
-    if (!hexDigest(Digest))
-      continue;
-    auto Rest = std::string_view(Line).substr(64);
-    while (!Rest.empty() && (Rest.front() == ' ' || Rest.front() == '\t'))
-      Rest.remove_prefix(1);
-    if (!Rest.empty() && Rest.front() == '*')
-      Rest.remove_prefix(1);
-    if (Rest == FileName)
-      return lowerHex(Digest);
-  }
-  return {};
+  return neverd::support::sha256FromSums(Sums, FileName)
+      .value_or(std::string());
 }
 
 std::string expectedSignatureDigest(std::string_view Sums,
                                     std::string_view ArchiveName) {
   if (const char *Digest = std::getenv("NEVERD_SIGNATURE_SHA256");
       Digest && *Digest) {
-    if (hexDigest(Digest))
-      return lowerHex(Digest);
+    if (neverd::support::isSha256Hex(Digest))
+      return neverd::support::lowerSha256Hex(Digest);
   }
   return sha256FromSums(Sums, ArchiveName);
 }

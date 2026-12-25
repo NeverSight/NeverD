@@ -4,21 +4,15 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
-#include <cstdlib>
 #include <nlohmann/json.hpp>
 
 namespace neverd::update {
 namespace {
 
 using Json = nlohmann::json;
-
-std::string envOr(const char *Name, std::string Fallback) {
-  if (const char *Value = std::getenv(Name); Value && *Value)
-    return Value;
-  return Fallback;
-}
 
 void setError(std::string *Error, std::string Message) {
   if (Error)
@@ -60,15 +54,17 @@ std::string defaultManifestUrl(Channel Value) {
 }
 
 std::string defaultReleasesApiUrl() {
-  return "https://api.github.com/repos/NeverSight/NeverD/releases?per_page=20";
+  return support::defaultGitHubReleasesAPIURL();
 }
 
 std::string manifestUrl(Channel Value) {
-  return envOr("NEVERD_UPDATE_MANIFEST_URL", defaultManifestUrl(Value));
+  return support::envOr("NEVERD_UPDATE_MANIFEST_URL",
+                        defaultManifestUrl(Value));
 }
 
 std::string releasesApiUrl() {
-  return envOr("NEVERD_UPDATE_RELEASES_API_URL", defaultReleasesApiUrl());
+  return support::envOr("NEVERD_UPDATE_RELEASES_API_URL",
+                        defaultReleasesApiUrl());
 }
 
 std::optional<UpdateRelease> parseManifest(std::string_view JsonText,
@@ -152,10 +148,52 @@ std::optional<UpdateRelease> parseGitHubReleases(std::string_view JsonText,
   return Best;
 }
 
+namespace {
+
+bool endsWith(std::string_view Text, std::string_view Suffix) {
+  return Text.size() >= Suffix.size() &&
+         Text.compare(Text.size() - Suffix.size(), Suffix.size(), Suffix) == 0;
+}
+
+std::string lowerCopy(std::string_view Text) {
+  std::string Out(Text);
+  for (char &Char : Out) {
+    if (Char >= 'A' && Char <= 'Z')
+      Char = static_cast<char>(Char - 'A' + 'a');
+  }
+  return Out;
+}
+
+bool assetNameMatchesMode(std::string_view Name, InstallMode Mode) {
+  const auto Lower = lowerCopy(Name);
+  switch (Mode) {
+  case InstallMode::MacOSSignedPkg:
+    return endsWith(Lower, ".pkg");
+  case InstallMode::MacOSPortableTar:
+    return endsWith(Lower, ".tar.xz") &&
+           (Lower.find("macos") != std::string::npos ||
+            Lower.find("darwin") != std::string::npos);
+  case InstallMode::WindowsPortableZip:
+    return endsWith(Lower, ".zip");
+  case InstallMode::LinuxPortableTar:
+    return endsWith(Lower, ".tar.xz") &&
+           Lower.find("macos") == std::string::npos &&
+           Lower.find("darwin") == std::string::npos;
+  case InstallMode::LinuxDeb:
+    return endsWith(Lower, ".deb");
+  case InstallMode::LinuxArch:
+    return endsWith(Lower, ".pkg.tar.zst");
+  case InstallMode::Unknown:
+    break;
+  }
+  return false;
+}
+
+} // namespace
+
 const UpdateAsset *assetForMode(const UpdateRelease &Release,
                                 InstallMode Mode) {
   const auto Wanted = installModeName(Mode);
-  const UpdateAsset *Fallback = nullptr;
   for (const auto &Asset : Release.Assets) {
     if (Asset.Name == "SHA256SUMS" || Asset.Name == "update-manifest.json")
       continue;
@@ -165,13 +203,10 @@ const UpdateAsset *assetForMode(const UpdateRelease &Release,
           return &Asset;
       continue;
     }
-    if (!Fallback)
-      Fallback = &Asset;
-    if (Mode == InstallMode::MacOSSignedPkg && Asset.Name.size() >= 4 &&
-        Asset.Name.compare(Asset.Name.size() - 4, 4, ".pkg") == 0)
+    if (assetNameMatchesMode(Asset.Name, Mode))
       return &Asset;
   }
-  return Fallback;
+  return nullptr;
 }
 
 } // namespace neverd::update

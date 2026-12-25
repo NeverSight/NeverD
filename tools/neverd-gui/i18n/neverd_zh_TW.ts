@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="zh_TW" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,7 +135,7 @@
         <translation>建立 LST 檔案(&amp;L)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
+        <source>Write the current function's listing to a text file</source>
         <translation>將目前函式的反組譯清單寫入文字檔</translation>
     </message>
     <message>
@@ -144,7 +143,7 @@
         <translation>建立 C 檔案(&amp;C)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
+        <source>Write the current function's pseudocode to a C file</source>
         <translation>將目前函式的虛擬碼寫入 C 檔案</translation>
     </message>
     <message>
@@ -520,7 +519,7 @@
         <translation>產生 LowIR(&amp;L)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
+        <source>Show the current function's LowIR</source>
         <translation>顯示目前函式的 LowIR</translation>
     </message>
     <message>
@@ -528,7 +527,7 @@
         <translation>產生 MedIR(&amp;M)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
+        <source>Show the current function's MedIR</source>
         <translation>顯示目前函式的 MedIR</translation>
     </message>
     <message>
@@ -536,7 +535,7 @@
         <translation>產生 HighIR(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
+        <source>Show the current function's HighIR</source>
         <translation>顯示目前函式的 HighIR</translation>
     </message>
     <message>
@@ -544,7 +543,7 @@
         <translation>產生 LLVM IR(&amp;I)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
+        <source>Show the current function's LLVM IR</source>
         <translation>顯示目前函式的 LLVM IR</translation>
     </message>
     <message>
@@ -944,7 +943,7 @@
         <translation>數字(&amp;N)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
+        <source>Show the operand's number as the listing chooses</source>
         <translation>依反組譯清單的預設方式顯示運算元的數字</translation>
     </message>
     <message>
@@ -952,7 +951,7 @@
         <translation>十六進位(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
+        <source>Show the operand's number in hexadecimal</source>
         <translation>以十六進位顯示運算元的數字</translation>
     </message>
     <message>
@@ -960,7 +959,7 @@
         <translation>十進位(&amp;D)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
+        <source>Show the operand's number in decimal</source>
         <translation>以十進位顯示運算元的數字</translation>
     </message>
     <message>
@@ -968,7 +967,7 @@
         <translation>二進位(&amp;B)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
+        <source>Show the operand's number in binary</source>
         <translation>以二進位顯示運算元的數字</translation>
     </message>
     <message>
@@ -976,7 +975,7 @@
         <translation>字元(&amp;C)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
+        <source>Show the operand's number as characters</source>
         <translation>以字元顯示運算元的數字</translation>
     </message>
     <message>
@@ -984,7 +983,7 @@
         <translation>位移(&amp;O)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
+        <source>Show the operand's number as the address it names</source>
         <translation>將運算元的數字顯示為其所代表的位址</translation>
     </message>
     <message>
@@ -992,7 +991,7 @@
         <translation>變更正負號(&amp;S)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
+        <source>Show the operand's number with its sign changed</source>
         <translation>以相反的正負號顯示運算元的數字</translation>
     </message>
     <message>
@@ -1000,7 +999,7 @@
         <translation>位元反相(&amp;G)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
+        <source>Show the operand's number with its bits inverted</source>
         <translation>以位元反相的形式顯示運算元的數字</translation>
     </message>
     <message>
@@ -1072,7 +1071,7 @@
         <translation>結構位移(&amp;T)...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
         <translation>將運算元顯示為本機型別的成員，型別依程式碼的存取與其相符的程度排序</translation>
     </message>
     <message>
@@ -1096,7 +1095,7 @@
         <translation>型別庫(&amp;A)</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
         <translation>顯示併入程式型別的型別庫，並新增或移除型別庫</translation>
     </message>
     <message>
@@ -5647,8 +5646,8 @@ Double-click to go to the declaration.</source>
         <translation>傳輸方式</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>JSON 格式的引數，例如 [&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>JSON 格式的引數，例如 ["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5761,7 +5760,7 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
+        <source>Unexpected character '%1'</source>
         <translation>非預期的字元「%1」</translation>
     </message>
     <message>
@@ -5773,11 +5772,11 @@ Double-click to go to the declaration.</source>
         <translation>運算式後有多餘的文字</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
+        <source>Unknown name '%1'</source>
         <translation>未知的名稱「%1」</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
+        <source>Missing ')'</source>
         <translation>缺少「)」</translation>
     </message>
     <message>
@@ -5978,7 +5977,7 @@ Double-click to go to the declaration.</source>
         <translation>資料庫已變更</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
         <translation>%1 在此工作區開啟後已被變更，可能來自另一個 NeverD。要以此工作區的專案取代其目前內容嗎？</translation>
     </message>
     <message>
@@ -6180,8 +6179,8 @@ Signed: %4</source>
         <translation>互動式反組譯與反編譯工作台。</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>採用 GNU Affero General Public License v3 授權。大部分圖示為 Microsoft 的 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;，依據 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; 使用；運算元格式為 JetBrains Mono NL 字形描邊；控制項外觀、快速開始圖示和徽標由 NeverD 設計。</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>採用 GNU Affero General Public License v3 授權。大部分圖示為 Microsoft 的 &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt;，依據 &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt; 使用；運算元格式為 JetBrains Mono NL 字形描邊；控制項外觀、快速開始圖示和徽標由 NeverD 設計。</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6440,7 +6439,7 @@ Signed: %4</source>
         <translation>使用未驗證的 PDB 進行分析</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
         <translation>此 PE 缺少 PDB 比對識別碼（GUID/age）。所選 PDB 的架構與區段配置相符，但無法確認它屬於同一次建置。
@@ -7642,8 +7641,8 @@ Target %1</source>
         <translation>  d [expr]          反編譯目前函式或指定的函式</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    搜尋二進位檔案</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    搜尋二進位檔案</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7776,7 +7775,7 @@ Target %1</source>
         <translation>此檔案可能已在另一個 NeverD 中開啟（%1）</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
         <translation>%1 維持原樣；此工作區的變更未寫入其中。</translation>
     </message>
     <message>
@@ -7860,15 +7859,15 @@ Target %1</source>
         <translation>資料庫已儲存：%1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
         <translation>專案檔案描述的是 %1 的另一個建置（SHA-256 %2…），其中的位址可能與目前建置不一致。下一次編輯會記錄目前建置。</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
         <translation>專案檔案在磁碟上發生了變更，已重新載入；復原從此處開始。</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
         <translation>專案檔案在磁碟上發生了變更，已重新載入；復原從此處開始。保留在其上的未儲存註解：%1</translation>
     </message>
     <message>
@@ -8037,7 +8036,7 @@ Target %1</source>
         <translation>處理器類型(&amp;Y)</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
+        <source>The file's header states the processor</source>
         <translation>處理器由檔案標頭決定</translation>
     </message>
     <message>
@@ -8077,11 +8076,11 @@ Target %1</source>
         <translation>NeverD 無法載入此檔案：%1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
         <translation>僅因檔名而列出；檔案內容並不符合此格式</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
         <translation>只有檔名提示了格式；如需以該方式載入，請選擇對應的列</translation>
     </message>
     <message>
@@ -8097,7 +8096,7 @@ Target %1</source>
         <translation>載入檔案所用的基底位址</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
+        <source>Choose the processor the file's code runs on</source>
         <translation>選擇檔案程式碼執行的處理器</translation>
     </message>
     <message>
@@ -8340,7 +8339,7 @@ Target %1</source>
         <translation>是否在磁碟上瀏覽 PDB 檔案？</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
         <translation>本機沒有相符的副本。搜尋時只會傳送 PDB 的名稱和版本識別碼。</translation>
     </message>
     <message>
@@ -8368,7 +8367,7 @@ Target %1</source>
         <translation>下載的檔案不是此版本的 PDB。</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
+        <source>Could not find PDB file '%1'.</source>
         <translation>找不到 PDB 檔案「%1」。</translation>
     </message>
     <message>
@@ -9426,7 +9425,7 @@ Target %1</source>
         <translation>%1 MAP，%2 個名稱。其中沒有可與輸入檔案核對的資訊。</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
         <translation>%1 MAP，%2 個名稱。其記錄的建置時間戳記為 %3，而輸入檔案的為 %4：它屬於其他版本。</translation>
     </message>
     <message>
@@ -9434,7 +9433,7 @@ Target %1</source>
         <translation>%1 MAP，%2 個名稱。它將 %3 置於 %4，%5 位元組，而輸入檔案中它位於 %6，%7 位元組：它屬於其他版本。</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
         <translation>%1 MAP，%2 個名稱。其 %4 個函式中有 %3 個位於輸入檔案的程式碼之外：它屬於其他版本。</translation>
     </message>
     <message>
@@ -9519,7 +9518,7 @@ Target %1</source>
         <translation>位移</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
+        <source>Reading what the code does through the operand's pointer…</source>
         <translation>正在讀取程式碼透過運算元指標進行的存取…</translation>
     </message>
     <message>
@@ -9543,7 +9542,7 @@ Target %1</source>
         <translation>程式沒有結構或聯集，可在本機型別（%1）中宣告。</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
         <translation>暫存器指向 %2 內 %1 位元組處，即 %3：在它之前的存取讀取的是記錄中較前面的成員，正如 CONTAINING_RECORD 所還原的那樣。</translation>
     </message>
     <message>
@@ -9551,7 +9550,7 @@ Target %1</source>
         <translation>型別</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
             <numerusform>依函式中經由 %1 的 %n 次存取落在成員上的情形排序型別。</numerusform>
         </translation>
@@ -9607,11 +9606,11 @@ Target %1</source>
         <translation>正在讀取程式碼經由該參數所做的存取…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
+        <source>The parameter's name, which the declaration keeps</source>
         <translation>參數名稱，宣告中會保留</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
             <numerusform>依函式經由 %1（%2 由此傳入）的 %n 次存取落在各型別成員上的情形排序。</numerusform>
         </translation>
@@ -9650,7 +9649,7 @@ Target %1</source>
         <translation>第 %1 欄：%2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
         <translation>將函式宣告交還給偵錯資訊與分析</translation>
     </message>
     <message>
@@ -9680,7 +9679,7 @@ Target %1</source>
         <translation>你為 %1 指定的宣告，輸入時依本機型別讀取。</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
         <translation>函式的宣告無法讀取，因此不能逐一設定參數型別。請改為設定函式的型別。</translation>
     </message>
     <message>
@@ -9688,7 +9687,7 @@ Target %1</source>
         <translation>型別</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
+        <source>Use the &amp;analysis' type</source>
         <translation>使用分析得出的型別(&amp;A)</translation>
     </message>
     <message>
@@ -9775,17 +9774,17 @@ Target %1</source>
         <translation>因其包含的型別在程式中大小不同而未併入：%1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
+        <source>1 type library joins the program's types.</source>
         <translation>1 個型別庫併入了程式的型別。</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
             <numerusform>%n 個型別庫併入了程式的型別。</numerusform>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
+        <source>No type library joins the program's types.</source>
         <translation>沒有型別庫併入程式的型別。</translation>
     </message>
     <message>
@@ -9801,7 +9800,7 @@ Target %1</source>
         <translation>新增型別庫</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
+        <source>Libraries whose records lay out as the program's:</source>
         <translation>結構配置與程式相同的型別庫：</translation>
     </message>
     <message>
@@ -9809,7 +9808,7 @@ Target %1</source>
         <translation>新增</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
+        <source>Reading the program's types again...</source>
         <translation>正在重新讀取程式的型別...</translation>
     </message>
     <message>
@@ -10514,7 +10513,7 @@ Boundaries: primary %12; secondary %13. Reference identities: %14.</source>
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
 移除候選函式現有的配對 %1 ↔ %2 · %3。</translation>
     </message>
@@ -16114,7 +16113,7 @@ Your previous graph is still available.</source>
         <translation>沒有 MedIR 操作對應此指令；它可能已被最佳化移除。</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
         <translation>此函式的 MedIR 有 %1 行，超出此處讀取的上限。請使用「產生 MedIR」開啟。</translation>
     </message>
     <message>
@@ -16310,7 +16309,9 @@ Your previous graph is still available.</source>
         <source>Unknown</source>
         <translation>未知</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>複製安裝命令</translation></message><message><source>Copied</source><translation>已複製</translation></message><message><source>Open Package</source><translation>開啟軟體包</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>已下載的軟體包：%1
+安裝命令：%2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

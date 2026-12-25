@@ -16,14 +16,22 @@
 #include "neverd/update/Update.h"
 
 #include <QApplication>
+#include <QClipboard>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
 #include <QHash>
 #include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QObject>
 #include <QPushButton>
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
 
 using neverd::gui::autoCheckUpdates;
@@ -163,6 +171,109 @@ void SoftwareUpdateTests::skipPersistsTheOfferedTag() {
                .value(QLatin1String(neverd::gui::settings::SkippedUpdateTag))
                .toString(),
            QStringLiteral("v3389.0.4"));
+}
+
+void SoftwareUpdateTests::downloadDirectoryUsesTheUserUpdateCache() {
+  QTemporaryDir cache;
+  QVERIFY(cache.isValid());
+  qputenv("NEVERD_UPDATE_CACHE_DIR", cache.path().toUtf8());
+  QCOMPARE(
+      QString::fromStdString(neverd::update::defaultUpdateCacheDirectory()),
+      cache.path());
+}
+
+void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
+  LocalHttp http;
+  QVERIFY(http.listen());
+  const auto origin = QStringLiteral("http://127.0.0.1:%1").arg(http.port());
+  const QByteArray package = "deb-bytes";
+  const auto digest =
+      QCryptographicHash::hash(package, QCryptographicHash::Sha256).toHex();
+  http.route("/update-manifest.json",
+             QJsonDocument(
+                 QJsonObject{{"tag", "v3389.0.5"},
+                             {"release_id", "3389.0.5"},
+                             {"commit", "d"},
+                             {"notes", "deb"},
+                             {"html_url", "https://example.test"},
+                             {"assets",
+                              QJsonArray{QJsonObject{
+                                  {"name", "neverd_3389.0.5-1_amd64.deb"},
+                                  {"url", origin + "/neverd.deb"},
+                                  {"size", 9},
+                                  {"sha256", QString::fromLatin1(digest)},
+                                  {"install_modes", QJsonArray{"LinuxDeb"}}}}}})
+                 .toJson());
+  http.route("/neverd.deb", package);
+  qputenv("NEVERD_UPDATE_MANIFEST_URL",
+          (origin + QStringLiteral("/update-manifest.json")).toUtf8());
+  QTemporaryDir cache;
+  QVERIFY(cache.isValid());
+  qputenv("NEVERD_UPDATE_CACHE_DIR", cache.path().toUtf8());
+
+  SoftwareUpdateDialog dialog(nullptr, nullptr,
+                              neverd::update::InstallMode::LinuxDeb);
+  dialog.startCheck(true);
+  dialog.show();
+  QTRY_VERIFY(dialog.findChild<QPushButton *>("updatePrimary")->isVisible());
+  QCOMPARE(dialog.findChild<QPushButton *>("updatePrimary")->text(),
+           dialog.tr("Download"));
+  dialog.findChild<QPushButton *>("updatePrimary")->click();
+  QTRY_COMPARE(dialog.findChild<QPushButton *>("updatePrimary")->text(),
+               dialog.tr("Open Package"));
+  auto *copy = dialog.findChild<QPushButton *>("updateCopyCommand");
+  QVERIFY(copy->isVisible());
+  copy->click();
+  QCOMPARE(copy->text(), dialog.tr("Copied"));
+  QVERIFY(QApplication::clipboard()->text().contains(
+      QStringLiteral("sudo apt install")));
+  QVERIFY(dialog.findChild<QLabel *>("updateStatus")
+              ->text()
+              .contains(QStringLiteral("neverd_3389.0.5-1_amd64.deb")));
+}
+
+void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {
+  LocalHttp http;
+  QVERIFY(http.listen());
+  const auto origin = QStringLiteral("http://127.0.0.1:%1").arg(http.port());
+  const QByteArray package = "portable-bytes";
+  const auto digest =
+      QCryptographicHash::hash(package, QCryptographicHash::Sha256).toHex();
+  http.route("/update-manifest.json",
+             QJsonDocument(
+                 QJsonObject{
+                     {"tag", "v3389.0.6"},
+                     {"release_id", "3389.0.6"},
+                     {"commit", "e"},
+                     {"notes", "portable"},
+                     {"html_url", "https://example.test"},
+                     {"assets",
+                      QJsonArray{QJsonObject{
+                          {"name", "neverd-linux-x86_64.tar.xz"},
+                          {"url", origin + "/portable.tar.xz"},
+                          {"size", 14},
+                          {"sha256", QString::fromLatin1(digest)},
+                          {"install_modes", QJsonArray{"LinuxPortableTar"}}}}}})
+                 .toJson());
+  http.route("/portable.tar.xz", package);
+  qputenv("NEVERD_UPDATE_MANIFEST_URL",
+          (origin + QStringLiteral("/update-manifest.json")).toUtf8());
+  QTemporaryDir cache;
+  QVERIFY(cache.isValid());
+  qputenv("NEVERD_UPDATE_CACHE_DIR", cache.path().toUtf8());
+
+  SoftwareUpdateDialog dialog(nullptr, nullptr,
+                              neverd::update::InstallMode::LinuxPortableTar);
+  dialog.startCheck(true);
+  dialog.show();
+  QTRY_VERIFY(dialog.findChild<QPushButton *>("updatePrimary")->isVisible());
+  QCOMPARE(dialog.findChild<QPushButton *>("updatePrimary")->text(),
+           dialog.tr("Download"));
+  dialog.findChild<QPushButton *>("updatePrimary")->click();
+  QTRY_COMPARE(dialog.findChild<QPushButton *>("updatePrimary")->text(),
+               dialog.tr("Install && Restart"));
+  QVERIFY(QFile::exists(cache.path() +
+                        QStringLiteral("/neverd-linux-x86_64.tar.xz")));
 }
 
 QTEST_MAIN(SoftwareUpdateTests)

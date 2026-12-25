@@ -7818,7 +7818,12 @@ server, including discovery of the newest nightly `*-signatures.tar.xz`
 asset from a releases listing. `NeverDGuiSignatureDownload` repeats that
 discovery through the workbench downloader. `NeverDSignatureTests` covers
 the shared releases JSON parser: drafts are skipped, prereleases are kept,
-and a release without a signatures asset is ignored.
+and a release without a signatures asset is ignored. `NeverDUpdateTests`
+covers version order, SHA256SUMS lookup, including Debian `~nightly` and
+`.nightly` names, portable path checks, helper script generation, and a
+local tar swap with rollback. `NeverDGuiUpdate` covers the Software Update
+dialog against local HTTP fixtures, including Debian Open Package / Copy
+Install Command and a portable archive download.
 
 `generationCreatesIndependentWindows` checks the shared desktop controller's
 F5/Tab and IR commands: independent functions, repeated generation of the same

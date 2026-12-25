@@ -70,6 +70,26 @@ struct InstallProbe {
   std::function<std::string(const std::vector<std::string> &Command)> Run;
 };
 
+/// Paths and process IDs for a portable directory swap. The helper lives
+/// outside the install root and never runs unverified archive contents.
+struct PortableApplyRequest {
+  InstallMode Mode = InstallMode::Unknown;
+  std::string ArchivePath;
+  std::string ArchiveSha256;
+  std::string InstallRoot;
+  std::string RelaunchPath;
+  std::string HelperDirectory;
+  std::int64_t GuiPid = 0;
+  std::int64_t WorkerPid = 0;
+};
+
+struct PortableApplyPlan {
+  std::string HelperPath;
+  std::string StagingDirectory;
+  std::string BackupDirectory;
+  std::vector<std::string> LaunchCommand;
+};
+
 /// Parse `3389.0.1` or `3389.0.1-nightly.YYYYMMDD`, with an optional leading v.
 std::optional<ReleaseVersion> parseReleaseId(std::string_view Text);
 
@@ -100,6 +120,7 @@ std::optional<UpdateRelease> parseGitHubReleases(std::string_view Json,
                                                  std::string *Error = nullptr);
 
 /// SHA-256 hex digest recorded for \p FileName in a SHA256SUMS listing.
+/// Debian `.deb` names also match the `~nightly` / `.nightly` spelling.
 std::optional<std::string> sha256FromSums(std::string_view Sums,
                                           std::string_view FileName);
 
@@ -110,6 +131,9 @@ InstallMode detectInstallMode(const InstallProbe &Probe);
 InstallMode detectInstallMode();
 std::string_view installModeName(InstallMode Mode);
 bool installModeCanApply(InstallMode Mode);
+bool installModeCanDownload(InstallMode Mode);
+bool installModeIsSystemPackage(InstallMode Mode);
+bool installModeIsPortable(InstallMode Mode);
 
 const UpdateAsset *assetForMode(const UpdateRelease &Release, InstallMode Mode);
 
@@ -118,6 +142,50 @@ const UpdateAsset *assetForMode(const UpdateRelease &Release, InstallMode Mode);
 bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput);
 
 inline constexpr const char *MacDeveloperTeamId = "S2Y55Z888N";
+
+/// User cache for verified downloads. Honors `NEVERD_UPDATE_CACHE_DIR`.
+std::string defaultUpdateCacheDirectory();
+
+/// Portable tree that owns \p ExecutablePath / \p BundlePath.
+std::string portableInstallRoot(std::string_view ExecutablePath,
+                                std::string_view BundlePath = {});
+
+std::string systemPackageInstallCommand(InstallMode Mode,
+                                        std::string_view PackagePath);
+
+/// Reject empty, relative, escaped, or system-managed destinations.
+bool updatePathIsSafe(std::string_view Path, std::string *Error = nullptr);
+bool portableApplyRequestIsSafe(const PortableApplyRequest &Request,
+                                std::string *Error = nullptr);
+
+std::optional<PortableApplyPlan>
+planPortableApply(const PortableApplyRequest &Request,
+                  std::string *Error = nullptr);
+
+/// Write the helper script for \p Request. Does not launch it.
+std::optional<std::string>
+writePortableApplyHelper(const PortableApplyRequest &Request,
+                         std::string *Error = nullptr);
+
+/// Extract \p ArchivePath into \p Destination using a host archive tool.
+bool extractUpdateArchive(std::string_view ArchivePath,
+                          std::string_view Destination,
+                          std::string *Error = nullptr);
+
+/// Find the payload root inside an extracted archive.
+std::string portablePayloadRoot(std::string_view ExtractedDirectory);
+
+/// Rename \p InstallRoot aside, move \p PayloadRoot into place, restore the
+/// backup when the second rename fails.
+bool swapPortableDirectories(std::string_view InstallRoot,
+                             std::string_view PayloadRoot,
+                             std::string_view BackupDirectory,
+                             std::string *Error = nullptr);
+
+/// Verify, extract, and swap without waiting for a running process. Used by
+/// tests and by the helper after the GUI exits.
+bool applyPortableArchive(const PortableApplyRequest &Request,
+                          std::string *Error = nullptr);
 
 } // namespace neverd::update
 

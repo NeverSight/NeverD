@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="en" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,16 +135,16 @@
         <translation>Create &amp;LST file...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
-        <translation>Write the current function&apos;s listing to a text file</translation>
+        <source>Write the current function's listing to a text file</source>
+        <translation>Write the current function's listing to a text file</translation>
     </message>
     <message>
         <source>Create &amp;C file...</source>
         <translation>Create &amp;C file...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
-        <translation>Write the current function&apos;s pseudocode to a C file</translation>
+        <source>Write the current function's pseudocode to a C file</source>
+        <translation>Write the current function's pseudocode to a C file</translation>
     </message>
     <message>
         <source>&amp;Save</source>
@@ -520,32 +519,32 @@
         <translation>Generate &amp;LowIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
-        <translation>Show the current function&apos;s LowIR</translation>
+        <source>Show the current function's LowIR</source>
+        <translation>Show the current function's LowIR</translation>
     </message>
     <message>
         <source>Generate &amp;MedIR</source>
         <translation>Generate &amp;MedIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
-        <translation>Show the current function&apos;s MedIR</translation>
+        <source>Show the current function's MedIR</source>
+        <translation>Show the current function's MedIR</translation>
     </message>
     <message>
         <source>Generate &amp;HighIR</source>
         <translation>Generate &amp;HighIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
-        <translation>Show the current function&apos;s HighIR</translation>
+        <source>Show the current function's HighIR</source>
+        <translation>Show the current function's HighIR</translation>
     </message>
     <message>
         <source>Generate LLVM &amp;IR</source>
         <translation>Generate LLVM &amp;IR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
-        <translation>Show the current function&apos;s LLVM IR</translation>
+        <source>Show the current function's LLVM IR</source>
+        <translation>Show the current function's LLVM IR</translation>
     </message>
     <message>
         <source>Generate &amp;LLVM C</source>
@@ -944,64 +943,64 @@
         <translation>&amp;Number</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
-        <translation>Show the operand&apos;s number as the listing chooses</translation>
+        <source>Show the operand's number as the listing chooses</source>
+        <translation>Show the operand's number as the listing chooses</translation>
     </message>
     <message>
         <source>&amp;Hexadecimal</source>
         <translation>&amp;Hexadecimal</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
-        <translation>Show the operand&apos;s number in hexadecimal</translation>
+        <source>Show the operand's number in hexadecimal</source>
+        <translation>Show the operand's number in hexadecimal</translation>
     </message>
     <message>
         <source>&amp;Decimal</source>
         <translation>&amp;Decimal</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
-        <translation>Show the operand&apos;s number in decimal</translation>
+        <source>Show the operand's number in decimal</source>
+        <translation>Show the operand's number in decimal</translation>
     </message>
     <message>
         <source>&amp;Binary</source>
         <translation>&amp;Binary</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
-        <translation>Show the operand&apos;s number in binary</translation>
+        <source>Show the operand's number in binary</source>
+        <translation>Show the operand's number in binary</translation>
     </message>
     <message>
         <source>&amp;Character</source>
         <translation>&amp;Character</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
-        <translation>Show the operand&apos;s number as characters</translation>
+        <source>Show the operand's number as characters</source>
+        <translation>Show the operand's number as characters</translation>
     </message>
     <message>
         <source>&amp;Offset</source>
         <translation>&amp;Offset</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
-        <translation>Show the operand&apos;s number as the address it names</translation>
+        <source>Show the operand's number as the address it names</source>
+        <translation>Show the operand's number as the address it names</translation>
     </message>
     <message>
         <source>Change &amp;sign</source>
         <translation>Change &amp;sign</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
-        <translation>Show the operand&apos;s number with its sign changed</translation>
+        <source>Show the operand's number with its sign changed</source>
+        <translation>Show the operand's number with its sign changed</translation>
     </message>
     <message>
         <source>Bitwise ne&amp;gate</source>
         <translation>Bitwise ne&amp;gate</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
-        <translation>Show the operand&apos;s number with its bits inverted</translation>
+        <source>Show the operand's number with its bits inverted</source>
+        <translation>Show the operand's number with its bits inverted</translation>
     </message>
     <message>
         <source>C&amp;ode</source>
@@ -1072,8 +1071,8 @@
         <translation>S&amp;tructure offset...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
-        <translation>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</translation>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
+        <translation>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</translation>
     </message>
     <message>
         <source>Con&amp;vert to struct *...</source>
@@ -1096,8 +1095,8 @@
         <translation>Type libr&amp;aries</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
-        <translation>Show the type libraries the program&apos;s types join, and add or remove one</translation>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
+        <translation>Show the type libraries the program's types join, and add or remove one</translation>
     </message>
     <message>
         <source>Split variable</source>
@@ -5652,8 +5651,8 @@ Double-click to go to the declaration.</translation>
         <translation>Transport</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>Arguments as JSON, for example [&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>Arguments as JSON, for example ["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5766,8 +5765,8 @@ Double-click to go to the declaration.</translation>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
-        <translation>Unexpected character &apos;%1&apos;</translation>
+        <source>Unexpected character '%1'</source>
+        <translation>Unexpected character '%1'</translation>
     </message>
     <message>
         <source>Empty expression</source>
@@ -5778,12 +5777,12 @@ Double-click to go to the declaration.</translation>
         <translation>Unexpected text after the expression</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
-        <translation>Unknown name &apos;%1&apos;</translation>
+        <source>Unknown name '%1'</source>
+        <translation>Unknown name '%1'</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
-        <translation>Missing &apos;)&apos;</translation>
+        <source>Missing ')'</source>
+        <translation>Missing ')'</translation>
     </message>
     <message>
         <source>Expected a value</source>
@@ -5984,8 +5983,8 @@ Double-click to go to the declaration.</translation>
         <translation>Database changed</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
-        <translation>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</translation>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
+        <translation>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</translation>
     </message>
     <message>
         <source>Automatically apply bundled signatures when opening a file</source>
@@ -6186,8 +6185,8 @@ Signed: %4</translation>
         <translation>Interactive disassembler and decompiler workbench.</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6446,10 +6445,10 @@ Signed: %4</translation>
         <translation>Use unverified PDB for analysis</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
-        <translation>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <translation>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</translation>
     </message>
@@ -7648,8 +7647,8 @@ Target %1</translation>
         <translation>  d [expr]          decompile the current or given function</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    search the binary</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    search the binary</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7782,8 +7781,8 @@ Target %1</translation>
         <translation>This file may already be open in another NeverD (%1)</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
-        <translation>%1 was left as it is; this workbench&apos;s changes are not in it.</translation>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
+        <translation>%1 was left as it is; this workbench's changes are not in it.</translation>
     </message>
     <message>
         <source>Starting analysis worker…</source>
@@ -7866,16 +7865,16 @@ Target %1</translation>
         <translation>Database saved: %1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
-        <translation>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</translation>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <translation>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
-        <translation>The project&apos;s files changed on disk and were loaded; undo starts here.</translation>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
+        <translation>The project's files changed on disk and were loaded; undo starts here.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
-        <translation>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</translation>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <translation>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</translation>
     </message>
     <message>
         <source>The input file changed on disk; reload it to continue editing.</source>
@@ -8044,8 +8043,8 @@ Target %1</translation>
         <translation>Processor t&amp;ype</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
-        <translation>The file&apos;s header states the processor</translation>
+        <source>The file's header states the processor</source>
+        <translation>The file's header states the processor</translation>
     </message>
     <message>
         <source>Analysis</source>
@@ -8084,12 +8083,12 @@ Target %1</translation>
         <translation>NeverD cannot load this file: %1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
-        <translation>Listed for the file&apos;s name alone; its contents do not show this format</translation>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
+        <translation>Listed for the file's name alone; its contents do not show this format</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
-        <translation>Only the file&apos;s name suggests a format; choose a row to load the file that way</translation>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
+        <translation>Only the file's name suggests a format; choose a row to load the file that way</translation>
     </message>
     <message>
         <source>Processor: %1</source>
@@ -8104,8 +8103,8 @@ Target %1</translation>
         <translation>Base address for loading the file</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
-        <translation>Choose the processor the file&apos;s code runs on</translation>
+        <source>Choose the processor the file's code runs on</source>
+        <translation>Choose the processor the file's code runs on</translation>
     </message>
     <message>
         <source>E&amp;ntry point</source>
@@ -8347,8 +8346,8 @@ Target %1</translation>
         <translation>Do you want to browse for the PDB file on disk?</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
-        <translation>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</translation>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
+        <translation>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</translation>
     </message>
     <message>
         <source>Do you want to look for this file on the Microsoft Symbol Server?</source>
@@ -8375,8 +8374,8 @@ Target %1</translation>
         <translation>The downloaded file is not the PDB of this build.</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
-        <translation>Could not find PDB file &apos;%1&apos;.</translation>
+        <source>Could not find PDB file '%1'.</source>
+        <translation>Could not find PDB file '%1'.</translation>
     </message>
     <message>
         <source>Do you want to try again, or to browse for the PDB file on disk?</source>
@@ -9445,16 +9444,16 @@ Target %1</translation>
         <translation>%1 MAP, %2 names. It records nothing to check against the input file.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
-        <translation>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</translation>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
+        <translation>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</translation>
     </message>
     <message>
         <source>%1 MAP, %2 names. It places %3 at %4, %5 bytes, but the input file has it at %6, %7 bytes: it belongs to another build.</source>
         <translation>%1 MAP, %2 names. It places %3 at %4, %5 bytes, but the input file has it at %6, %7 bytes: it belongs to another build.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
-        <translation>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</translation>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
+        <translation>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</translation>
     </message>
     <message>
         <source>MAP file found</source>
@@ -9543,8 +9542,8 @@ Target %1</translation>
         <translation>Offset</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
-        <translation>Reading what the code does through the operand&apos;s pointer…</translation>
+        <source>Reading what the code does through the operand's pointer…</source>
+        <translation>Reading what the code does through the operand's pointer…</translation>
     </message>
     <message>
         <source>Search types: a name, a typedef, Type.member or .member</source>
@@ -9567,18 +9566,18 @@ Target %1</translation>
         <translation>The program has no structures or unions. Declare them in Local types (%1).</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
-        <translation>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</translation>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
+        <translation>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</translation>
     </message>
     <message>
         <source>Type</source>
         <translation>Type</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
-            <numerusform>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</numerusform>
-            <numerusform>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</numerusform>
+            <numerusform>Types ranked by how the function's %n accesses through %1 land on their members.</numerusform>
+            <numerusform>Types ranked by how the function's %n accesses through %1 land on their members.</numerusform>
         </translation>
     </message>
     <message>
@@ -9633,14 +9632,14 @@ Target %1</translation>
         <translation>Reading what the code does through the parameter…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
-        <translation>The parameter&apos;s name, which the declaration keeps</translation>
+        <source>The parameter's name, which the declaration keeps</source>
+        <translation>The parameter's name, which the declaration keeps</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
-            <numerusform>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</numerusform>
-            <numerusform>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</numerusform>
+            <numerusform>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</numerusform>
+            <numerusform>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</numerusform>
         </translation>
     </message>
     <message>
@@ -9678,8 +9677,8 @@ Target %1</translation>
         <translation>At column %1: %2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
-        <translation>Hand the function&apos;s declaration back to its debug information and analysis</translation>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
+        <translation>Hand the function's declaration back to its debug information and analysis</translation>
     </message>
     <message>
         <source>Name</source>
@@ -9709,16 +9708,16 @@ Target %1</translation>
         <translation>The declaration you gave %1, read against the local types as you type.</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
-        <translation>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</translation>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
+        <translation>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</translation>
     </message>
     <message>
         <source>Type</source>
         <translation>Type</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
-        <translation>Use the &amp;analysis&apos; type</translation>
+        <source>Use the &amp;analysis' type</source>
+        <translation>Use the &amp;analysis' type</translation>
     </message>
     <message>
         <source>%1 is a %2-byte source variable. Enter a scalar or pointer type from the local types.</source>
@@ -9804,19 +9803,19 @@ Target %1</translation>
         <translation>Left out, as the program sizes a type they hold otherwise: %1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
-        <translation>1 type library joins the program&apos;s types.</translation>
+        <source>1 type library joins the program's types.</source>
+        <translation>1 type library joins the program's types.</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
-            <numerusform>%n type libraries join the program&apos;s types.</numerusform>
-            <numerusform>%n type libraries join the program&apos;s types.</numerusform>
+            <numerusform>%n type libraries join the program's types.</numerusform>
+            <numerusform>%n type libraries join the program's types.</numerusform>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
-        <translation>No type library joins the program&apos;s types.</translation>
+        <source>No type library joins the program's types.</source>
+        <translation>No type library joins the program's types.</translation>
     </message>
     <message>
         <source>Left out: %1.</source>
@@ -9831,16 +9830,16 @@ Target %1</translation>
         <translation>Add a Type Library</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
-        <translation>Libraries whose records lay out as the program&apos;s:</translation>
+        <source>Libraries whose records lay out as the program's:</source>
+        <translation>Libraries whose records lay out as the program's:</translation>
     </message>
     <message>
         <source>Add</source>
         <translation>Add</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
-        <translation>Reading the program&apos;s types again...</translation>
+        <source>Reading the program's types again...</source>
+        <translation>Reading the program's types again...</translation>
     </message>
     <message>
         <source>The type libraries could not be changed: %1</source>
@@ -10551,9 +10550,9 @@ Boundaries: primary %12; secondary %13. Reference identities: %14.</translation>
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</translation>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</translation>
     </message>
     <message>
         <source>
@@ -16151,8 +16150,8 @@ Your previous graph is still available.</translation>
         <translation>No MedIR operation is linked to this instruction; optimization may have removed it.</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
-        <translation>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</translation>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -16347,7 +16346,9 @@ Your previous graph is still available.</translation>
         <source>Unknown</source>
         <translation>Unknown</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>Copy Install Command</translation></message><message><source>Copied</source><translation>Copied</translation></message><message><source>Open Package</source><translation>Open Package</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>Downloaded package: %1
+Install with: %2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

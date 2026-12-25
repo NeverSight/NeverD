@@ -530,6 +530,8 @@ private:
   StatusLabel *updateLabel_ = nullptr;
   SoftwareUpdateDialog *updateDialog_ = nullptr;
   void applyAvailableUpdate(const QString &packagePath);
+  void finishAvailableUpdate();
+  QString pendingUpdatePackage_;
   void maybeCheckUpdatesAtStartup();
   QMenu *recentMenu_ = nullptr;
   QMenu *windowsMenu_ = nullptr;

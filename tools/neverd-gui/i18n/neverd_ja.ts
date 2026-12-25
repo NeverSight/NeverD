@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="ja" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,7 +135,7 @@
         <translation>LST ファイルを作成(&amp;L)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
+        <source>Write the current function's listing to a text file</source>
         <translation>現在の関数のリスティングをテキストファイルに書き出します</translation>
     </message>
     <message>
@@ -144,7 +143,7 @@
         <translation>C ファイルを作成(&amp;C)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
+        <source>Write the current function's pseudocode to a C file</source>
         <translation>現在の関数の疑似コードを C ファイルに書き出します</translation>
     </message>
     <message>
@@ -520,7 +519,7 @@
         <translation>LowIR を生成(&amp;L)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
+        <source>Show the current function's LowIR</source>
         <translation>現在の関数の LowIR を表示します</translation>
     </message>
     <message>
@@ -528,7 +527,7 @@
         <translation>MedIR を生成(&amp;M)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
+        <source>Show the current function's MedIR</source>
         <translation>現在の関数の MedIR を表示します</translation>
     </message>
     <message>
@@ -536,7 +535,7 @@
         <translation>HighIR を生成(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
+        <source>Show the current function's HighIR</source>
         <translation>現在の関数の HighIR を表示します</translation>
     </message>
     <message>
@@ -544,7 +543,7 @@
         <translation>LLVM IR を生成(&amp;I)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
+        <source>Show the current function's LLVM IR</source>
         <translation>現在の関数の LLVM IR を表示します</translation>
     </message>
     <message>
@@ -944,7 +943,7 @@
         <translation>数値(&amp;N)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
+        <source>Show the operand's number as the listing chooses</source>
         <translation>オペランドの数値をリスティングの既定の形式で表示します</translation>
     </message>
     <message>
@@ -952,7 +951,7 @@
         <translation>16 進数(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
+        <source>Show the operand's number in hexadecimal</source>
         <translation>オペランドの数値を 16 進数で表示します</translation>
     </message>
     <message>
@@ -960,7 +959,7 @@
         <translation>10 進数(&amp;D)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
+        <source>Show the operand's number in decimal</source>
         <translation>オペランドの数値を 10 進数で表示します</translation>
     </message>
     <message>
@@ -968,7 +967,7 @@
         <translation>2 進数(&amp;B)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
+        <source>Show the operand's number in binary</source>
         <translation>オペランドの数値を 2 進数で表示します</translation>
     </message>
     <message>
@@ -976,7 +975,7 @@
         <translation>文字(&amp;C)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
+        <source>Show the operand's number as characters</source>
         <translation>オペランドの数値を文字で表示します</translation>
     </message>
     <message>
@@ -984,7 +983,7 @@
         <translation>オフセット(&amp;O)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
+        <source>Show the operand's number as the address it names</source>
         <translation>オペランドの数値を、それが指すアドレスとして表示します</translation>
     </message>
     <message>
@@ -992,7 +991,7 @@
         <translation>符号を反転(&amp;S)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
+        <source>Show the operand's number with its sign changed</source>
         <translation>オペランドの数値の符号を反転して表示します</translation>
     </message>
     <message>
@@ -1000,7 +999,7 @@
         <translation>ビット反転(&amp;G)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
+        <source>Show the operand's number with its bits inverted</source>
         <translation>オペランドの数値をビット反転して表示します</translation>
     </message>
     <message>
@@ -1072,7 +1071,7 @@
         <translation>構造体オフセット(&amp;T)...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
         <translation>オペランドをローカル型のメンバーとして表示します。型はコードのアクセスとの一致度で並べ替えられます</translation>
     </message>
     <message>
@@ -1096,7 +1095,7 @@
         <translation>型ライブラリ(&amp;A)</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
         <translation>プログラムの型に結合される型ライブラリを表示し、追加または除外します</translation>
     </message>
     <message>
@@ -5647,8 +5646,8 @@ Double-click to go to the declaration.</source>
         <translation>トランスポート</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>JSON 形式の引数。例：[&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>JSON 形式の引数。例：["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5761,8 +5760,8 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
-        <translation>予期しない文字 &apos;%1&apos;</translation>
+        <source>Unexpected character '%1'</source>
+        <translation>予期しない文字 '%1'</translation>
     </message>
     <message>
         <source>Empty expression</source>
@@ -5773,12 +5772,12 @@ Double-click to go to the declaration.</source>
         <translation>式の後に予期しないテキストがあります</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
-        <translation>不明な名前 &apos;%1&apos;</translation>
+        <source>Unknown name '%1'</source>
+        <translation>不明な名前 '%1'</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
-        <translation>&apos;)&apos; がありません</translation>
+        <source>Missing ')'</source>
+        <translation>')' がありません</translation>
     </message>
     <message>
         <source>Expected a value</source>
@@ -5978,7 +5977,7 @@ Double-click to go to the declaration.</source>
         <translation>データベースが変更されました</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
         <translation>%1 はこのワークベンチで開いた後に、別の NeverD などで変更されました。現在の内容をこのワークベンチのプロジェクトで置き換えますか？</translation>
     </message>
     <message>
@@ -6180,8 +6179,8 @@ Signed: %4</source>
         <translation>対話型の逆アセンブル・逆コンパイル用ワークベンチです。</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>GNU Affero General Public License v3 の下でライセンスされています。アイコンの大半は Microsoft の &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; で、&lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; のもとで使用しています。オペランド形式は JetBrains Mono NL の字形アウトライン、コントロールのクロム、クイックスタートの字形、ロゴは NeverD のものです。</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>GNU Affero General Public License v3 の下でライセンスされています。アイコンの大半は Microsoft の &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; で、&lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt; のもとで使用しています。オペランド形式は JetBrains Mono NL の字形アウトライン、コントロールのクロム、クイックスタートの字形、ロゴは NeverD のものです。</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6440,7 +6439,7 @@ Signed: %4</source>
         <translation>未検証の PDB を解析に使用</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
         <translation>この PE には PDB を照合するための識別情報（GUID/age）がありません。選択した PDB のアーキテクチャとセクション配置は一致しますが、同じビルドのものか確認できません。
@@ -7642,8 +7641,8 @@ Target %1</source>
         <translation>  d [expr]          現在の関数または指定した関数を逆コンパイル</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    バイナリを検索</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    バイナリを検索</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7776,7 +7775,7 @@ Target %1</source>
         <translation>このファイルは別の NeverD で既に開かれている可能性があります（%1）</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
         <translation>%1 は変更しませんでした。このワークベンチの変更は含まれていません。</translation>
     </message>
     <message>
@@ -7860,15 +7859,15 @@ Target %1</source>
         <translation>データベースを保存しました：%1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
         <translation>プロジェクトのファイルは %1 の別のビルド（SHA-256 %2…）を記述しています。アドレスがこのビルドと一致しない可能性があります。次の編集でこのビルドが記録されます。</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
         <translation>プロジェクトのファイルがディスク上で変更されたため読み込みました。元に戻す操作はここから始まります。</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
         <translation>プロジェクトのファイルがディスク上で変更されたため読み込みました。元に戻す操作はここから始まります。その上に保持した未保存のコメント：%1</translation>
     </message>
     <message>
@@ -8037,7 +8036,7 @@ Target %1</source>
         <translation>プロセッサの種類(&amp;Y)</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
+        <source>The file's header states the processor</source>
         <translation>プロセッサはファイルのヘッダーで決まります</translation>
     </message>
     <message>
@@ -8077,11 +8076,11 @@ Target %1</source>
         <translation>NeverD はこのファイルを読み込めません：%1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
         <translation>ファイル名のみに基づいて表示されています。内容はこの形式を示していません</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
         <translation>形式を示しているのはファイル名だけです。その形式で読み込むには、行を選択してください</translation>
     </message>
     <message>
@@ -8097,7 +8096,7 @@ Target %1</source>
         <translation>ファイルを読み込むベースアドレス</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
+        <source>Choose the processor the file's code runs on</source>
         <translation>ファイルのコードが動作するプロセッサを選択します</translation>
     </message>
     <message>
@@ -8340,7 +8339,7 @@ Target %1</source>
         <translation>ディスク上の PDB ファイルを参照しますか？</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
         <translation>このコンピューターに一致するコピーがありません。検索には PDB の名前とビルド ID だけが送信されます。</translation>
     </message>
     <message>
@@ -8368,7 +8367,7 @@ Target %1</source>
         <translation>ダウンロードしたファイルはこのビルドの PDB ではありません。</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
+        <source>Could not find PDB file '%1'.</source>
         <translation>PDB ファイル「%1」が見つかりませんでした。</translation>
     </message>
     <message>
@@ -9426,7 +9425,7 @@ Target %1</source>
         <translation>%1 の MAP、名前 %2 個。入力ファイルと照合できる情報は記録されていません。</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
         <translation>%1 の MAP、名前 %2 個。記録されたビルドのタイムスタンプは %3 ですが、入力ファイルは %4 です：別のビルドのものです。</translation>
     </message>
     <message>
@@ -9434,7 +9433,7 @@ Target %1</source>
         <translation>%1 の MAP、名前 %2 個。%3 を %4（%5 バイト）に配置していますが、入力ファイルでは %6（%7 バイト）にあります：別のビルドのものです。</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
         <translation>%1 の MAP、名前 %2 個。関数 %4 個のうち %3 個が入力ファイルのコードの外にあります：別のビルドのものです。</translation>
     </message>
     <message>
@@ -9519,7 +9518,7 @@ Target %1</source>
         <translation>オフセット</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
+        <source>Reading what the code does through the operand's pointer…</source>
         <translation>オペランドのポインター経由でコードが行うアクセスを読み取っています…</translation>
     </message>
     <message>
@@ -9543,7 +9542,7 @@ Target %1</source>
         <translation>プログラムには構造体も共用体もありません。ローカル型（%1）で宣言してください。</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
         <translation>レジスタは %2 の先頭から %1 バイトの位置（%3）を指しています。それより前へのアクセスは、CONTAINING_RECORD が戻すように、レコードの前方のメンバーを読み取ります。</translation>
     </message>
     <message>
@@ -9551,7 +9550,7 @@ Target %1</source>
         <translation>型</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
             <numerusform>関数内で %1 を経由する %n 回のアクセスがメンバーにどう一致するかで型を並べています。</numerusform>
         </translation>
@@ -9607,11 +9606,11 @@ Target %1</source>
         <translation>コードがパラメーター経由で行う処理を読み込んでいます…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
+        <source>The parameter's name, which the declaration keeps</source>
         <translation>宣言に残るパラメーター名</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
             <numerusform>%2 が渡される %1 経由の関数のアクセス %n 件が、メンバーにどう当たるかで型を並べ替えています。</numerusform>
         </translation>
@@ -9650,7 +9649,7 @@ Target %1</source>
         <translation>%1 列目: %2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
         <translation>関数の宣言をデバッグ情報と解析の結果に戻します</translation>
     </message>
     <message>
@@ -9680,7 +9679,7 @@ Target %1</source>
         <translation>%1 に指定した宣言です。入力中にローカル型に照らして読み込まれます。</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
         <translation>関数の宣言を読み込めないため、パラメーターを個別に型付けできません。代わりに関数の型を設定してください。</translation>
     </message>
     <message>
@@ -9688,7 +9687,7 @@ Target %1</source>
         <translation>型</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
+        <source>Use the &amp;analysis' type</source>
         <translation>解析の型を使用(&amp;A)</translation>
     </message>
     <message>
@@ -9775,17 +9774,17 @@ Target %1</source>
         <translation>プログラムでのサイズが異なる型を含むため除外: %1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
+        <source>1 type library joins the program's types.</source>
         <translation>1 個の型ライブラリがプログラムの型に結合されています。</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
             <numerusform>%n 個の型ライブラリがプログラムの型に結合されています。</numerusform>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
+        <source>No type library joins the program's types.</source>
         <translation>プログラムの型に結合されている型ライブラリはありません。</translation>
     </message>
     <message>
@@ -9801,7 +9800,7 @@ Target %1</source>
         <translation>型ライブラリの追加</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
+        <source>Libraries whose records lay out as the program's:</source>
         <translation>レコードのレイアウトがプログラムと同じライブラリ:</translation>
     </message>
     <message>
@@ -9809,7 +9808,7 @@ Target %1</source>
         <translation>追加</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
+        <source>Reading the program's types again...</source>
         <translation>プログラムの型を再読み込みしています...</translation>
     </message>
     <message>
@@ -10514,7 +10513,7 @@ Boundaries: primary %12; secondary %13. Reference identities: %14.</source>
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
 候補の既存のペア %1 ↔ %2 · %3 を解除します。</translation>
     </message>
@@ -16114,7 +16113,7 @@ Your previous graph is still available.</source>
         <translation>この命令に対応する MedIR 操作はありません。最適化で除去された可能性があります。</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
         <translation>この関数の MedIR は %1 行あり、ここで読み込める上限を超えています。「MedIR を生成」で開いてください。</translation>
     </message>
     <message>
@@ -16310,7 +16309,9 @@ Your previous graph is still available.</source>
         <source>Unknown</source>
         <translation>不明</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>インストールコマンドをコピー</translation></message><message><source>Copied</source><translation>コピーしました</translation></message><message><source>Open Package</source><translation>パッケージを開く</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>ダウンロードしたパッケージ: %1
+インストールコマンド: %2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

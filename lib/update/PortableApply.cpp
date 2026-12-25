@@ -1,0 +1,535 @@
+//===- PortableApply.cpp - Portable archive apply and helper scripts ------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "neverd/support/Checksum.h"
+#include "neverd/support/FilePath.h"
+#include "neverd/update/Update.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+namespace neverd::update {
+namespace {
+
+namespace fs = std::filesystem;
+
+void setError(std::string *Error, std::string Message) {
+  if (Error)
+    *Error = std::move(Message);
+}
+
+std::string shellQuote(std::string_view Text) {
+  std::string Out = "'";
+  for (char Char : Text) {
+    if (Char == '\'')
+      Out += "'\\''";
+    else
+      Out.push_back(Char);
+  }
+  Out.push_back('\'');
+  return Out;
+}
+
+std::string powershellQuote(std::string_view Text) {
+  std::string Out = "'";
+  for (char Char : Text) {
+    if (Char == '\'')
+      Out += "''";
+    else
+      Out.push_back(Char);
+  }
+  Out.push_back('\'');
+  return Out;
+}
+
+bool hasDotDot(const fs::path &Path) {
+  for (const auto &Part : Path) {
+    if (Part == "..")
+      return true;
+  }
+  return false;
+}
+
+bool isForbiddenRoot(const fs::path &Path) {
+  const auto Text = pathToUTF8(Path);
+  if (Text.empty() || Text == "/" || Text == "\\")
+    return true;
+#ifdef _WIN32
+  if (Text.size() == 2 && Text[1] == ':')
+    return true;
+  if (Text.size() == 3 && Text[1] == ':' && (Text[2] == '\\' || Text[2] == '/'))
+    return true;
+#endif
+  static constexpr const char *Forbidden[] = {
+      "/usr",  "/usr/bin", "/opt", "/opt/neverd", "/Applications", "/bin",
+      "/sbin", "/etc",     "/var", "/System",     "/Library"};
+  for (const char *Item : Forbidden) {
+    if (Text == Item)
+      return true;
+  }
+  if (const char *Home = std::getenv("HOME"); Home && Text == Home)
+    return true;
+#ifdef _WIN32
+  if (const char *Home = std::getenv("USERPROFILE"); Home && Text == Home)
+    return true;
+#endif
+  return false;
+}
+
+bool pathInside(const fs::path &Inner, const fs::path &Outer) {
+  std::error_code Error;
+  const auto CanonicalInner = fs::weakly_canonical(Inner, Error);
+  if (Error)
+    return false;
+  const auto CanonicalOuter = fs::weakly_canonical(Outer, Error);
+  if (Error)
+    return false;
+  const auto InnerText = pathToUTF8(CanonicalInner);
+  const auto OuterText = pathToUTF8(CanonicalOuter);
+  if (InnerText == OuterText)
+    return true;
+  const auto Prefix =
+      OuterText.back() == '/' || OuterText.back() == '\\'
+          ? OuterText
+          : OuterText + static_cast<char>(fs::path::preferred_separator);
+  return InnerText.rfind(Prefix, 0) == 0;
+}
+
+int runCommand(const std::vector<std::string> &Command) {
+  if (Command.empty())
+    return 1;
+#ifdef _WIN32
+  std::string Line;
+  for (const auto &Part : Command) {
+    if (!Line.empty())
+      Line.push_back(' ');
+    Line += '"';
+    for (char Char : Part) {
+      if (Char == '"')
+        Line += "\\\"";
+      else
+        Line.push_back(Char);
+    }
+    Line += '"';
+  }
+  return std::system(Line.c_str());
+#else
+  std::string Line;
+  for (const auto &Part : Command) {
+    if (!Line.empty())
+      Line.push_back(' ');
+    Line += shellQuote(Part);
+  }
+  const int Status = std::system(Line.c_str());
+  if (Status == -1)
+    return 1;
+  if (WIFEXITED(Status))
+    return WEXITSTATUS(Status);
+  return 1;
+#endif
+}
+
+std::string unixHelperScript(const PortableApplyRequest &Request,
+                             const PortableApplyPlan &Plan) {
+  std::ostringstream Out;
+  Out << "#!/bin/sh\n"
+      << "set -eu\n"
+      << "GUI_PID=" << Request.GuiPid << "\n"
+      << "WORKER_PID=" << Request.WorkerPid << "\n"
+      << "ARCHIVE=" << shellQuote(Request.ArchivePath) << "\n"
+      << "INSTALL_ROOT=" << shellQuote(Request.InstallRoot) << "\n"
+      << "STAGING=" << shellQuote(Plan.StagingDirectory) << "\n"
+      << "BACKUP=" << shellQuote(Plan.BackupDirectory) << "\n"
+      << "RELAUNCH=" << shellQuote(Request.RelaunchPath) << "\n"
+      << "EXPECTED=" << shellQuote(Request.ArchiveSha256) << "\n"
+      << "HELPER_DIR=" << shellQuote(Request.HelperDirectory) << "\n"
+      << "case \"$INSTALL_ROOT\" in\n"
+      << "  ''|/|/usr|/usr/*|/opt|/opt/neverd|/Applications|/bin|/sbin|/etc) "
+         "echo 'unsafe install root' >&2; exit 1 ;;\n"
+      << "esac\n"
+      << "case \"$ARCHIVE\" in *..*) echo 'unsafe archive path' >&2; exit 1 ;; "
+         "esac\n"
+      << "case \"$HELPER_DIR\" in \"$INSTALL_ROOT\"|\"$INSTALL_ROOT\"/*) "
+         "echo 'helper must stay outside the install root' >&2; exit 1 ;; "
+         "esac\n"
+      << "wait_pid() {\n"
+      << "  pid=\"$1\"\n"
+      << "  [ -z \"$pid\" ] || [ \"$pid\" = 0 ] && return 0\n"
+      << "  while kill -0 \"$pid\" 2>/dev/null; do sleep 0.2; done\n"
+      << "}\n"
+      << "wait_pid \"$GUI_PID\"\n"
+      << "wait_pid \"$WORKER_PID\"\n"
+      << "if command -v shasum >/dev/null 2>&1; then\n"
+      << "  ACTUAL=$(shasum -a 256 \"$ARCHIVE\" | awk '{print $1}')\n"
+      << "elif command -v sha256sum >/dev/null 2>&1; then\n"
+      << "  ACTUAL=$(sha256sum \"$ARCHIVE\" | awk '{print $1}')\n"
+      << "else\n"
+      << "  echo 'no SHA-256 tool' >&2; exit 1\n"
+      << "fi\n"
+      << "if [ \"$ACTUAL\" != \"$EXPECTED\" ]; then\n"
+      << "  echo 'archive digest mismatch' >&2; exit 1\n"
+      << "fi\n"
+      << "rm -rf \"$STAGING\"\n"
+      << "mkdir -p \"$STAGING\"\n"
+      << "case \"$ARCHIVE\" in\n"
+      << "  *.zip) unzip -q \"$ARCHIVE\" -d \"$STAGING\" ;;\n"
+      << "  *.tar.xz|*.txz) tar -xJf \"$ARCHIVE\" -C \"$STAGING\" ;;\n"
+      << "  *) echo 'unsupported archive' >&2; exit 1 ;;\n"
+      << "esac\n"
+      << "PAYLOAD=\"$STAGING\"\n"
+      << "if [ ! -e \"$STAGING/bin\" ] && [ ! -d \"$STAGING/NeverD.app\" ]; "
+         "then\n"
+      << "  set -- \"$STAGING\"/*\n"
+      << "  if [ \"$#\" -eq 1 ] && [ -d \"$1\" ]; then PAYLOAD=\"$1\"; fi\n"
+      << "fi\n"
+      << "rm -rf \"$BACKUP\"\n"
+      << "mv \"$INSTALL_ROOT\" \"$BACKUP\"\n"
+      << "if ! mv \"$PAYLOAD\" \"$INSTALL_ROOT\"; then\n"
+      << "  mv \"$BACKUP\" \"$INSTALL_ROOT\"\n"
+      << "  echo 'portable swap failed; restored the previous install' >&2\n"
+      << "  exit 1\n"
+      << "fi\n"
+      << "if [ -d \"$RELAUNCH\" ]; then\n"
+      << "  open \"$RELAUNCH\"\n"
+      << "else\n"
+      << "  \"$RELAUNCH\" >/dev/null 2>&1 &\n"
+      << "fi\n"
+      << "rm -rf \"$BACKUP\" \"$STAGING\"\n"
+      << "rm -f \"$0\"\n";
+  return Out.str();
+}
+
+#ifdef _WIN32
+std::string windowsHelperScript(const PortableApplyRequest &Request,
+                                const PortableApplyPlan &Plan) {
+  std::ostringstream Out;
+  Out << "$ErrorActionPreference = 'Stop'\n"
+      << "$GuiPid = " << Request.GuiPid << "\n"
+      << "$WorkerPid = " << Request.WorkerPid << "\n"
+      << "$Archive = " << powershellQuote(Request.ArchivePath) << "\n"
+      << "$InstallRoot = " << powershellQuote(Request.InstallRoot) << "\n"
+      << "$Staging = " << powershellQuote(Plan.StagingDirectory) << "\n"
+      << "$Backup = " << powershellQuote(Plan.BackupDirectory) << "\n"
+      << "$Relaunch = " << powershellQuote(Request.RelaunchPath) << "\n"
+      << "$Expected = " << powershellQuote(Request.ArchiveSha256) << "\n"
+      << "$HelperDir = " << powershellQuote(Request.HelperDirectory) << "\n"
+      << "if ([string]::IsNullOrWhiteSpace($InstallRoot) -or $InstallRoot "
+         "-match "
+         "'\\.\\.') { throw 'unsafe install root' }\n"
+      << "if ($HelperDir.StartsWith($InstallRoot, "
+         "[System.StringComparison]::OrdinalIgnoreCase)) { throw 'helper must "
+         "stay outside the install root' }\n"
+      << "if ($GuiPid -gt 0) { Wait-Process -Id $GuiPid "
+         "-ErrorAction SilentlyContinue }\n"
+      << "if ($WorkerPid -gt 0) { Wait-Process -Id $WorkerPid "
+         "-ErrorAction SilentlyContinue }\n"
+      << "Get-Process -Name 'neverd-worker' -ErrorAction SilentlyContinue | "
+         "Wait-Process -ErrorAction SilentlyContinue\n"
+      << "$Actual = (Get-FileHash -Algorithm SHA256 -Path $Archive).Hash."
+         "ToLowerInvariant()\n"
+      << "if ($Actual -ne $Expected.ToLowerInvariant()) { throw 'archive "
+         "digest "
+         "mismatch' }\n"
+      << "if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }\n"
+      << "New-Item -ItemType Directory -Path $Staging | Out-Null\n"
+      << "Expand-Archive -LiteralPath $Archive -DestinationPath $Staging "
+         "-Force\n"
+      << "$Payload = $Staging\n"
+      << "if (-not (Test-Path (Join-Path $Staging 'bin'))) {\n"
+      << "  $Children = @(Get-ChildItem -LiteralPath $Staging)\n"
+      << "  if ($Children.Count -eq 1 -and $Children[0].PSIsContainer) { "
+         "$Payload = $Children[0].FullName }\n"
+      << "}\n"
+      << "if (Test-Path $Backup) { Remove-Item -Recurse -Force $Backup }\n"
+      << "Rename-Item -LiteralPath $InstallRoot -NewName (Split-Path $Backup "
+         "-Leaf)\n"
+      << "try {\n"
+      << "  Rename-Item -LiteralPath $Payload -NewName (Split-Path "
+         "$InstallRoot "
+         "-Leaf)\n"
+      << "  if ((Split-Path $Payload -Parent) -ne (Split-Path $InstallRoot "
+         "-Parent)) {\n"
+      << "    Move-Item -LiteralPath $Payload -Destination $InstallRoot\n"
+      << "  }\n"
+      << "} catch {\n"
+      << "  if (Test-Path $InstallRoot) { Remove-Item -Recurse -Force "
+         "$InstallRoot }\n"
+      << "  Rename-Item -LiteralPath $Backup -NewName (Split-Path $InstallRoot "
+         "-Leaf)\n"
+      << "  throw\n"
+      << "}\n"
+      << "Start-Process -FilePath $Relaunch\n"
+      << "if (Test-Path $Backup) { Remove-Item -Recurse -Force $Backup }\n"
+      << "if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }\n";
+  return Out.str();
+}
+#endif
+
+} // namespace
+
+std::string defaultUpdateCacheDirectory() {
+  if (const auto Override = support::envOr("NEVERD_UPDATE_CACHE_DIR", {});
+      !Override.empty())
+    return Override;
+  const auto Root = support::userNeverDDataDirectory();
+  if (Root.empty())
+    return {};
+  return pathToUTF8(Root / "updates");
+}
+
+std::string portableInstallRoot(std::string_view ExecutablePath,
+                                std::string_view BundlePath) {
+  fs::path Exe = neverd::pathFromUTF8(ExecutablePath);
+#ifdef __APPLE__
+  fs::path Bundle = pathFromUTF8(BundlePath);
+  if (Bundle.empty()) {
+    const auto Marker = std::string("/NeverD.app/");
+    const auto Text = std::string(ExecutablePath);
+    const auto At = Text.find(Marker);
+    if (At != std::string::npos)
+      Bundle = pathFromUTF8(Text.substr(0, At + Marker.size() - 1));
+  }
+  if (!Bundle.empty()) {
+    const auto Parent = Bundle.parent_path();
+    std::error_code Error;
+    if (fs::exists(Parent / "bin", Error) ||
+        fs::exists(Parent / "NeverD Harness.app", Error))
+      return pathToUTF8(Parent);
+    return pathToUTF8(Bundle);
+  }
+#endif
+  if (Exe.filename() == "neverd-gui" || Exe.filename() == "neverd-gui.exe" ||
+      Exe.filename() == "NeverD") {
+    if (Exe.parent_path().filename() == "bin")
+      return pathToUTF8(Exe.parent_path().parent_path());
+    if (Exe.parent_path().filename() == "MacOS")
+      return pathToUTF8(Exe.parent_path().parent_path().parent_path());
+  }
+  if (!Exe.empty())
+    return pathToUTF8(Exe.parent_path());
+  return {};
+}
+
+std::string systemPackageInstallCommand(InstallMode Mode,
+                                        std::string_view PackagePath) {
+  const auto Quoted = shellQuote(PackagePath);
+  if (Mode == InstallMode::LinuxDeb)
+    return "sudo apt install " + Quoted;
+  if (Mode == InstallMode::LinuxArch)
+    return "sudo pacman -U " + Quoted;
+  return {};
+}
+
+bool updatePathIsSafe(std::string_view Path, std::string *Error) {
+  if (Path.empty()) {
+    setError(Error, "path is empty");
+    return false;
+  }
+  const fs::path Parsed = pathFromUTF8(Path);
+  if (!Parsed.is_absolute()) {
+    setError(Error, "path must be absolute");
+    return false;
+  }
+  if (hasDotDot(Parsed)) {
+    setError(Error, "path must not contain '..'");
+    return false;
+  }
+  return true;
+}
+
+bool portableApplyRequestIsSafe(const PortableApplyRequest &Request,
+                                std::string *Error) {
+  if (!installModeIsPortable(Request.Mode)) {
+    setError(Error, "install mode is not a portable archive");
+    return false;
+  }
+  if (!updatePathIsSafe(Request.ArchivePath, Error) ||
+      !updatePathIsSafe(Request.InstallRoot, Error) ||
+      !updatePathIsSafe(Request.HelperDirectory, Error) ||
+      !updatePathIsSafe(Request.RelaunchPath, Error))
+    return false;
+  const fs::path Root = pathFromUTF8(Request.InstallRoot);
+  if (isForbiddenRoot(Root)) {
+    setError(Error, "install root is a system or home directory");
+    return false;
+  }
+  std::error_code ExistsError;
+  if (fs::exists(Root / "CMakeCache.txt", ExistsError)) {
+    setError(Error, "refusing to replace a build directory");
+    return false;
+  }
+  if (pathInside(pathFromUTF8(Request.HelperDirectory), Root)) {
+    setError(Error, "helper directory must stay outside the install root");
+    return false;
+  }
+  if (pathInside(pathFromUTF8(Request.ArchivePath), Root)) {
+    setError(Error, "archive must stay outside the install root");
+    return false;
+  }
+  if (!support::isSha256Hex(Request.ArchiveSha256)) {
+    setError(Error, "archive digest is missing");
+    return false;
+  }
+  return true;
+}
+
+std::optional<PortableApplyPlan>
+planPortableApply(const PortableApplyRequest &Request, std::string *Error) {
+  if (!portableApplyRequestIsSafe(Request, Error))
+    return std::nullopt;
+  PortableApplyPlan Plan;
+  Plan.StagingDirectory = Request.InstallRoot + ".neverd-update-staging";
+  Plan.BackupDirectory = Request.InstallRoot + ".neverd-update-backup";
+#ifdef _WIN32
+  Plan.HelperPath = pathToUTF8(pathFromUTF8(Request.HelperDirectory) /
+                               "apply-portable-update.ps1");
+  Plan.LaunchCommand = {"powershell.exe", "-NoProfile", "-ExecutionPolicy",
+                        "Bypass",         "-File",      Plan.HelperPath};
+#else
+  Plan.HelperPath = pathToUTF8(pathFromUTF8(Request.HelperDirectory) /
+                               "apply-portable-update.sh");
+  Plan.LaunchCommand = {"/bin/sh", Plan.HelperPath};
+#endif
+  return Plan;
+}
+
+std::optional<std::string>
+writePortableApplyHelper(const PortableApplyRequest &Request,
+                         std::string *Error) {
+  auto Plan = planPortableApply(Request, Error);
+  if (!Plan)
+    return std::nullopt;
+  std::error_code DirError;
+  fs::create_directories(pathFromUTF8(Request.HelperDirectory), DirError);
+  if (DirError) {
+    setError(Error, "cannot create helper directory");
+    return std::nullopt;
+  }
+#ifdef _WIN32
+  const auto Script = windowsHelperScript(Request, *Plan);
+#else
+  const auto Script = unixHelperScript(Request, *Plan);
+#endif
+  std::ofstream Out(pathFromUTF8(Plan->HelperPath), std::ios::binary);
+  if (!Out) {
+    setError(Error, "cannot write helper script");
+    return std::nullopt;
+  }
+  Out << Script;
+  Out.close();
+#ifndef _WIN32
+  ::chmod(Plan->HelperPath.c_str(), 0755);
+#endif
+  return Plan->HelperPath;
+}
+
+bool extractUpdateArchive(std::string_view ArchivePath,
+                          std::string_view Destination, std::string *Error) {
+  std::error_code DirError;
+  fs::create_directories(pathFromUTF8(Destination), DirError);
+  if (DirError) {
+    setError(Error, "cannot create extract directory");
+    return false;
+  }
+  const std::string Archive(ArchivePath);
+  const std::string Dest(Destination);
+  int Status = 1;
+  if (Archive.size() >= 4 &&
+      Archive.compare(Archive.size() - 4, 4, ".zip") == 0) {
+#ifdef _WIN32
+    Status = runCommand({"powershell.exe", "-NoProfile", "-Command",
+                         "Expand-Archive -LiteralPath " +
+                             powershellQuote(Archive) + " -DestinationPath " +
+                             powershellQuote(Dest) + " -Force"});
+#else
+    Status = runCommand({"unzip", "-q", Archive, "-d", Dest});
+#endif
+  } else {
+    Status = runCommand({"tar", "-xJf", Archive, "-C", Dest});
+  }
+  if (Status != 0) {
+    setError(Error, "archive extract failed");
+    return false;
+  }
+  return true;
+}
+
+std::string portablePayloadRoot(std::string_view ExtractedDirectory) {
+  const fs::path Root = pathFromUTF8(ExtractedDirectory);
+  std::error_code Error;
+  if (fs::exists(Root / "bin", Error) || fs::exists(Root / "NeverD.app", Error))
+    return pathToUTF8(Root);
+  std::vector<fs::path> Children;
+  for (const auto &Entry : fs::directory_iterator(Root, Error))
+    Children.push_back(Entry.path());
+  if (Children.size() == 1 && fs::is_directory(Children[0], Error))
+    return pathToUTF8(Children[0]);
+  return pathToUTF8(Root);
+}
+
+bool swapPortableDirectories(std::string_view InstallRoot,
+                             std::string_view PayloadRoot,
+                             std::string_view BackupDirectory,
+                             std::string *Error) {
+  const fs::path Root = pathFromUTF8(InstallRoot);
+  const fs::path Payload = pathFromUTF8(PayloadRoot);
+  const fs::path Backup = pathFromUTF8(BackupDirectory);
+  std::error_code OpError;
+  fs::remove_all(Backup, OpError);
+  fs::rename(Root, Backup, OpError);
+  if (OpError) {
+    setError(Error, "cannot move the current install aside");
+    return false;
+  }
+  fs::rename(Payload, Root, OpError);
+  if (OpError) {
+    std::error_code RestoreError;
+    fs::rename(Backup, Root, RestoreError);
+    setError(Error, RestoreError
+                        ? "portable swap failed and rollback failed"
+                        : "portable swap failed; restored the previous "
+                          "install");
+    return false;
+  }
+  fs::remove_all(Backup, OpError);
+  return true;
+}
+
+bool applyPortableArchive(const PortableApplyRequest &Request,
+                          std::string *Error) {
+  auto Plan = planPortableApply(Request, Error);
+  if (!Plan)
+    return false;
+  const auto Actual = support::sha256FileHex(pathFromUTF8(Request.ArchivePath));
+  if (Actual.empty() || support::lowerSha256Hex(Actual) !=
+                            support::lowerSha256Hex(Request.ArchiveSha256)) {
+    setError(Error, "archive digest mismatch");
+    return false;
+  }
+  std::error_code OpError;
+  fs::remove_all(pathFromUTF8(Plan->StagingDirectory), OpError);
+  if (!extractUpdateArchive(Request.ArchivePath, Plan->StagingDirectory, Error))
+    return false;
+  const auto Payload = portablePayloadRoot(Plan->StagingDirectory);
+  if (!swapPortableDirectories(Request.InstallRoot, Payload,
+                               Plan->BackupDirectory, Error))
+    return false;
+  fs::remove_all(pathFromUTF8(Plan->StagingDirectory), OpError);
+  return true;
+}
+
+} // namespace neverd::update

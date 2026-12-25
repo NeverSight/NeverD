@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "neverd/support/FilePath.h"
 #include "neverd/update/Update.h"
 
 #include <array>
@@ -26,7 +27,7 @@ namespace fs = std::filesystem;
 
 bool defaultExists(std::string_view Path) {
   std::error_code Error;
-  return fs::exists(fs::path(std::string(Path)), Error);
+  return fs::exists(pathFromUTF8(Path), Error);
 }
 
 std::string defaultRun(const std::vector<std::string> &Command) {
@@ -120,7 +121,21 @@ std::string_view installModeName(InstallMode Mode) {
 }
 
 bool installModeCanApply(InstallMode Mode) {
-  return Mode == InstallMode::MacOSSignedPkg;
+  return Mode == InstallMode::MacOSSignedPkg || installModeIsPortable(Mode);
+}
+
+bool installModeCanDownload(InstallMode Mode) {
+  return Mode != InstallMode::Unknown;
+}
+
+bool installModeIsSystemPackage(InstallMode Mode) {
+  return Mode == InstallMode::LinuxDeb || Mode == InstallMode::LinuxArch;
+}
+
+bool installModeIsPortable(InstallMode Mode) {
+  return Mode == InstallMode::MacOSPortableTar ||
+         Mode == InstallMode::WindowsPortableZip ||
+         Mode == InstallMode::LinuxPortableTar;
 }
 
 bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput) {
