@@ -1019,12 +1019,12 @@
         <translation>Added to the current task</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>Continuing task…</translation>
+        <source>Sending…</source>
+        <translation>Sending…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>Update received · Continuing task</translation>
+        <source>Update received</source>
+        <translation>Update received</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>Brief replies to updates</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>On</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>Automatic</translation>
     </message>
@@ -4075,6 +4063,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>Invalid interrupted research update.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>The model requested both a stop and more actions. None of those actions ran.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

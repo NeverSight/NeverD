@@ -2055,9 +2055,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   }
   if (BoundEntry && (BoundLinuxEntry ||
                      (SourceCallHintsEnabled && TargetArch == Arch::AArch64) ||
-                     (KernelRegparm && BoundEntry->Parameters.empty()))) {
+                     KernelRegparm)) {
     llvm::ArrayRef Parameters(BoundEntry->Parameters);
-    if (BoundLinuxEntry && !Parameters.empty() &&
+    if ((BoundLinuxEntry || KernelRegparm) && !Parameters.empty() &&
         Parameters.back().Kind == SourceABICarrierKind::Stack) {
       // The Linux contract is expressed in physical words. Only a
       // contiguous stack suffix can use the ordinary slot numbering.

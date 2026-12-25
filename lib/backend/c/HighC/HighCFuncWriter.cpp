@@ -66,6 +66,8 @@
 #include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
+#include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/ScopeExit.h"
@@ -6683,8 +6685,15 @@ HighCWriter::emittedParamIndices(const HighFunc &Func) const {
     // whose carriers match all the way to that word. On positional ABIs
     // either bank can supply the register for a given slot.
     const auto &TRI = getTargetRegInfo(Opts.TheArch);
-    const auto Regs = TRI.sourceIntegerArgumentLayout(Opts.Format).Registers;
+    auto Regs = TRI.sourceIntegerArgumentLayout(Opts.Format).Registers;
     const auto *Convention = callArgumentConvention(Opts.TheArch, Opts.Format);
+    // The public i386 layout is cdecl. A linked Linux callback can read
+    // only ECX, with two unused registers and a trailing stack suffix.
+    // Match the physical prefix before compacting, just as for SysV.
+    if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
+        Convention && Opts.Image && Func.Params.front().RegOff != kNoParamReg &&
+        isLinuxKernelTypeImage(*Opts.Image))
+      Regs = Convention->AlternateRegisterOrder;
     for (size_t I = 0; I < N; ++I) {
       const auto &P = Func.Params[I];
       const bool FloatSlot = Convention &&
@@ -8005,7 +8014,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
                                                Opts.TheArch == Arch::X64);
     const bool NativeEntry =
         Func.UsesNativeVariadicStack && Opts.TheArch == Arch::AArch64;
-    if (NativeEntry || EntryStack)
+    if (NativeEntry || EntryStack ||
+        (Opts.Image && isX86LinuxTracedEntry(*Opts.Image, Func.Entry)))
       OS << c_stack::kRetainStackFrame;
     if (Func.DoesNotReturn && !isProgramMain(Func))
       OS << "_Noreturn ";

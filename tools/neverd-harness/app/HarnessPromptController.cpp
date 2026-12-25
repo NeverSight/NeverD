@@ -100,29 +100,35 @@ bool HarnessController::writeWorkbenchPrompts(const Project &project,
   return true;
 }
 
-QJsonObject
-HarnessController::workbenchPromptSettings(const WorkbenchConversation *preview,
-                                           const QString &id,
-                                           QString &error) const {
-  if (ActiveId.isEmpty() && preview && id == preview->Index.Active) {
+QJsonObject HarnessController::workbenchPromptSettings(
+    const WorkbenchConversation *preview, const QString &active,
+    const QString &id, QString &error) const {
+  if (ActiveId.isEmpty() && preview && active == preview->Index.Active &&
+      preview->Index.visible(id)) {
     QJsonObject entry;
     if (preview->Snapshot &&
         !readWorkbenchPrompts(*preview->Snapshot, entry, error))
       return {};
     return localLayers(entry, id);
   }
-  if (WorkbenchClient && !ActiveId.isEmpty() && id == activeSession().Id)
+  if (WorkbenchClient && !ActiveId.isEmpty() && active == activeSession().Id &&
+      SessionIndexes.value(ActiveId).visible(id))
     return localLayers(WorkbenchPrompts, id);
   error = tr("This conversation is no longer available.");
   return {};
 }
 
-bool HarnessController::updateWorkbenchPromptSettings(const QJsonObject &before,
+bool HarnessController::updateWorkbenchPromptSettings(const QString &target,
+                                                      const QJsonObject &before,
                                                       const QJsonObject &layers,
                                                       QString &error) {
   const auto *project = findProject(ActiveId);
+  // A history-row editor may change just that visible chat. Recheck the
+  // target after acquiring the editor lock; never switch the active session.
   if (!WorkbenchClient || !project ||
-      localLayers(WorkbenchPrompts, activeSession().Id) != before) {
+      !SessionIndexes.value(ActiveId).visible(target) ||
+      localLayers(WorkbenchPrompts, target) != before ||
+      (target != activeSession().Id && before["file"] != layers["file"])) {
     error = tr(
         "The project or conversation changed. Reopen settings and try again.");
     return false;
@@ -136,7 +142,7 @@ bool HarnessController::updateWorkbenchPromptSettings(const QJsonObject &before,
   auto entry = WorkbenchPrompts;
   setLayer(entry, "project", readLayer(layers["file"]));
   auto sessions = entry["sessions"].toObject();
-  setLayer(sessions, activeSession().Id, readLayer(layers["chat"]));
+  setLayer(sessions, target, readLayer(layers["chat"]));
   entry["sessions"] = sessions;
   return writeWorkbenchPrompts(*project, entry, error);
 }

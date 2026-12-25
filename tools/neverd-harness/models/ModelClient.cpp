@@ -14,7 +14,6 @@
 #include <QHash>
 #include <QJsonDocument>
 #include <QNetworkRequest>
-#include <QSslConfiguration>
 #include <QTimer>
 #include <algorithm>
 #include <limits>
@@ -187,15 +186,6 @@ void ModelClient::timeout() {
   }
   Reply->abort();
 }
-void ModelClient::preconnect(const QUrl &endpoint) {
-  if (endpoint.scheme() != "https")
-    return;
-  auto tls = QSslConfiguration::defaultConfiguration();
-  tls.setAllowedNextProtocols({QSslConfiguration::ALPNProtocolHTTP2,
-                               QSslConfiguration::NextProtocolHttp1_1});
-  Network->connectToHostEncrypted(endpoint.host(), endpoint.port(443), tls);
-}
-
 void ModelClient::start(const ModelProfile &profile, const QString &key,
                         const QString &system, const QJsonArray &history,
                         const QJsonArray &tools) {

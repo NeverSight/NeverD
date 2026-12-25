@@ -7,19 +7,21 @@
 
 #include "ChatTranscript.h"
 
+#include "ChatExecution.h"
 #include "ChatPicker.h"
+#include "ChatUsage.h"
 #include "MessageText.h"
 
+#include <QDateTime>
 #include <QEvent>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
-#include <QLocale>
 #include <QMenu>
 #include <QScrollBar>
 #include <QSet>
+#include <QStyle>
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextCursor>
@@ -28,7 +30,6 @@
 #include <QTextFragment>
 #include <QTimer>
 #include <QToolButton>
-#include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtMath>
 #include <algorithm>
@@ -38,207 +39,6 @@ namespace neverd::gui::pluginui {
 namespace {
 constexpr int BubblePadding = 14;
 constexpr int UserWidthPercent = 82;
-constexpr int VisibleExecutionRows = 5;
-
-class ExecutionLog final : public QWidget {
-public:
-  ExecutionLog(QString runId, const ChatTranscript::OpenLink &openLink,
-               const ChatTranscript::RequestExecution &request,
-               const AppearanceContext *appearance, QWidget *parent)
-      : QWidget(parent), RunId(std::move(runId)), Color(appearance) {
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 2, 0, 0);
-    layout->setSpacing(4);
-    Toggle = new QToolButton(this);
-    Toggle->setObjectName("NeverDHarnessExecutionToggle");
-    // A disclosure, not a toggled tool: its chevron shows whether it is open,
-    // so the workbench does not fill it with the checked-tool color. Keyboard
-    // focus frames it; a click leaves no frame behind.
-    Toggle->setFocusPolicy(Qt::TabFocus);
-    Toggle->setIconSize({13, 13});
-    Toggle->setCursor(Qt::PointingHandCursor);
-    updateChevron();
-    Toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    layout->addWidget(Toggle, 0, Qt::AlignLeft);
-    Latest = new QLabel(this);
-    Latest->setObjectName("NeverDHarnessExecutionLatest");
-    Latest->setTextFormat(Qt::PlainText);
-    Latest->setWordWrap(true);
-    layout->addWidget(Latest);
-
-    Tree = new QTreeWidget(this);
-    Tree->setObjectName("NeverDHarnessExecutionRows");
-    Tree->setAccessibleName(ChatTranscript::tr("Tool execution records"));
-    Tree->setColumnCount(2);
-    Tree->setHeaderHidden(true);
-    Tree->setRootIsDecorated(false);
-    Tree->setUniformRowHeights(true);
-    Tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    Tree->header()->setStretchLastSection(false);
-    Tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    Tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    layout->addWidget(Tree);
-
-    connect(Toggle, &QToolButton::clicked, this, [this, request] {
-      Expanded = !Expanded;
-      updateChevron();
-      if (Expanded && !Received)
-        request(RunId);
-      refresh();
-    });
-    connect(Tree, &QTreeWidget::itemActivated, this,
-            [openLink](const QTreeWidgetItem *item, int) {
-              const auto id = item->data(0, Qt::UserRole).toString();
-              if (!id.isEmpty())
-                openLink(QUrl(QStringLiteral("nd-evidence://") + id));
-            });
-    refresh();
-  }
-
-  bool hasRecords() const { return !Records.isEmpty(); }
-  void reveal() {
-    if (!Expanded)
-      Toggle->click();
-  }
-
-  void retranslate() {
-    Tree->setAccessibleName(ChatTranscript::tr("Tool execution records"));
-    for (qsizetype i = 0; i < Records.size(); ++i)
-      describe(int(i));
-    refresh();
-  }
-
-  void setRunning(bool running) {
-    if (Running == running)
-      return;
-    Running = running;
-    for (qsizetype i = 0; i < Records.size(); ++i)
-      if (Records[i].value("state") == "running")
-        Tree->topLevelItem(int(i))->setText(1, statusText(Records[i]));
-    refresh();
-  }
-
-  void applyRows(qsizetype first, const QJsonArray &entries) {
-    if (first < 0 || first > Records.size())
-      return;
-    Received = true;
-    for (qsizetype i = 0; i < entries.size(); ++i) {
-      const auto index = first + i;
-      const auto record = entries.at(i).toObject();
-      if (index == Records.size()) {
-        Records.append(record);
-        new QTreeWidgetItem(Tree);
-      } else {
-        Records[index] = record;
-      }
-      describe(int(index));
-    }
-    refresh();
-  }
-
-protected:
-  void changeEvent(QEvent *event) override {
-    QWidget::changeEvent(event);
-    if (event->type() == QEvent::LanguageChange)
-      retranslate();
-    else if (event->type() == QEvent::LayoutDirectionChange ||
-             event->type() == QEvent::ApplicationPaletteChange)
-      updateChevron();
-  }
-
-private:
-  void updateChevron() {
-    const auto icon = Expanded          ? "chevron_down-dark"
-                      : isRightToLeft() ? "chevron_left-dark"
-                                        : "chevron_right-dark";
-    Toggle->setIcon(chatIcon(icon, Color("SecondaryText")));
-  }
-
-  void describe(int index) {
-    const auto &record = Records[index];
-    auto *item = Tree->topLevelItem(index);
-    const auto title = description(record);
-    const auto evidence = record.value("evidenceId").toString();
-    const auto error = record.value("error").toString();
-    item->setText(0, title);
-    item->setText(1, statusText(record));
-    item->setTextAlignment(1, Qt::AlignTrailing | Qt::AlignVCenter);
-    item->setData(0, Qt::UserRole, evidence);
-    auto details = title.toHtmlEscaped();
-    if (!error.isEmpty())
-      details += QStringLiteral("<br>") + error.toHtmlEscaped();
-    if (!evidence.isEmpty())
-      details += QStringLiteral("<br>") +
-                 ChatTranscript::tr("Activate this row to open its evidence.")
-                     .toHtmlEscaped();
-    item->setToolTip(0, QStringLiteral("<qt>%1</qt>").arg(details));
-  }
-
-  static QString description(const QJsonObject &record) {
-    QStringList parts;
-    for (const auto *field : {"label", "name", "address"})
-      if (const auto value = record.value(field).toString(); !value.isEmpty())
-        parts.append(value);
-    return parts.join(QStringLiteral(" · "));
-  }
-
-  QString statusText(const QJsonObject &record) const {
-    const auto state = record.value("state").toString();
-    QString text;
-    if (state == "running")
-      return Running ? ChatTranscript::tr("Running")
-                     : ChatTranscript::tr("Interrupted");
-    if (state == "succeeded")
-      text = ChatTranscript::tr("Done");
-    else if (state == "failed")
-      text = ChatTranscript::tr("Failed");
-    else if (state == "cancelled")
-      text = ChatTranscript::tr("Stopped");
-    else if (state == "skipped")
-      text = ChatTranscript::tr("Skipped");
-    const auto elapsed = record.value("elapsedMs").toInteger();
-    if (elapsed > 0)
-      text = ChatTranscript::tr("%1 · %2 s")
-                 .arg(text, QLocale().toString(double(elapsed) / 1000, 'f', 1));
-    return text;
-  }
-
-  void refresh() {
-    Toggle->setText(
-        Records.isEmpty()
-            ? ChatTranscript::tr("Execution")
-            : ChatTranscript::tr("Execution · %1").arg(Records.size()));
-    const bool expanded = Expanded;
-    QString latest;
-    if (expanded && Records.isEmpty())
-      latest = Running ? ChatTranscript::tr("Waiting for tool calls…")
-                       : ChatTranscript::tr("No tool calls.");
-    else if (!expanded && Running && !Records.isEmpty())
-      latest = description(Records.last()) + QStringLiteral(" · ") +
-               statusText(Records.last());
-    Latest->setText(latest);
-    Latest->setVisible(!latest.isEmpty());
-    Tree->setVisible(expanded && !Records.isEmpty());
-    if (expanded && !Records.isEmpty()) {
-      const int rows =
-          std::min(Tree->topLevelItemCount(), VisibleExecutionRows);
-      const int rowHeight = Tree->sizeHintForRow(0);
-      Tree->setFixedHeight(
-          rows * std::max(rowHeight, Tree->fontMetrics().height()) +
-          (Tree->height() - Tree->viewport()->height()));
-    }
-  }
-
-  QString RunId;
-  Colors Color;
-  QToolButton *Toggle = nullptr;
-  QLabel *Latest = nullptr;
-  QTreeWidget *Tree = nullptr;
-  QList<QJsonObject> Records;
-  bool Received = false;
-  bool Running = false;
-  bool Expanded = false;
-};
 } // namespace
 
 class ChatTranscript::Bubble final : public QFrame {
@@ -260,7 +60,32 @@ public:
     Header->setSpacing(2);
     Speaker->setMinimumWidth(0);
     Speaker->setTextFormat(Qt::PlainText);
-    Header->addWidget(Speaker, 1);
+    Header->addWidget(Speaker);
+    if (!User) {
+      Timing = new QToolButton(this);
+      Timing->setObjectName("NeverDHarnessTurnDetails");
+      Timing->setAttribute(Qt::WA_MacShowFocusRect, false);
+      Timing->setFocusPolicy(Qt::TabFocus);
+      Timing->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+      Timing->setIconSize({12, 12});
+      Timing->hide();
+      Header->addWidget(Timing);
+      connect(Timing, &QToolButton::clicked, this, [this] {
+        if (!Stats) {
+          Stats = new QLabel(this);
+          Stats->setObjectName("NeverDHarnessTurnStats");
+          Stats->setTextFormat(Qt::PlainText);
+          Stats->setTextInteractionFlags(Qt::TextSelectableByMouse);
+          Stats->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+          Stats->setWordWrap(true);
+          Stats->hide();
+          static_cast<QVBoxLayout *>(this->layout())->insertWidget(1, Stats);
+        }
+        Stats->setVisible(Stats->isHidden());
+        updateTiming();
+      });
+    }
+    Header->addStretch();
     const auto add = [this, &owner](Tool action) {
       auto *button = owner.Button(action, this);
       connect(button, &QToolButton::clicked, this, [this, &owner, action] {
@@ -308,31 +133,123 @@ public:
                   const RequestExecution &request) {
     Running = entry.value("status") == "running";
     Source = entry.value("text").toString();
+    Sending = entry.value("status") == "sending";
+    Applied = entry.value("status") == "saved";
+    Update = entry.value("inputKind") == "steer";
+    // Older transcripts may carry a separate model's reply. Keep that
+    // text readable, but don't allocate an empty label for new updates.
+    const auto brief = entry.value("steerReply").toString();
+    if (Update && !brief.isEmpty()) {
+      if (!Brief) {
+        Brief = new QLabel(this);
+        Brief->setObjectName("NeverDHarnessBrief");
+        Brief->setTextFormat(Qt::PlainText);
+        Brief->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        Brief->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+        Brief->setWordWrap(true);
+        static_cast<QVBoxLayout *>(layout())->addWidget(Brief);
+      }
+      Brief->setText(brief);
+      Brief->setAccessibleName(ChatTranscript::tr("Harness"));
+    }
+    if (Brief)
+      Brief->setVisible(Update && !brief.isEmpty());
     EditKey = entry.value("editKey").toString();
     Branchable = !EditKey.isEmpty() && !Source.trimmed().isEmpty() &&
                  entry.value("status") == (User ? "saved" : "succeeded");
     Edited = entry.value("edited").toBool();
     Copy->setEnabled(!Source.isEmpty());
     Edit->setVisible(!EditKey.isEmpty());
-    updateLabels();
     const auto id = entry.value("runId").toString();
-    if (RunId != id) {
-      delete Log;
-      Log = nullptr;
+    const auto usage = entry.value("turnUsage").toObject();
+    if (RunId != id || Usage != usage) {
+      if (Stats)
+        Stats->hide();
+      Usage = usage;
+      if (RunId != id || usage.value("hasExecution") == false) {
+        delete Log;
+        Log = nullptr;
+      }
       RunId = id;
-      if (!User && !RunId.isEmpty()) {
+      if (!Log && !User && !RunId.isEmpty() &&
+          usage.value("hasExecution") != false) {
         Log =
-            new ExecutionLog(RunId, openLink, request, Owner.Appearance, this);
+            new ChatExecution(RunId, openLink, request, Owner.Appearance, this);
         static_cast<QVBoxLayout *>(layout())->addWidget(Log);
       }
     }
+    if (Running) {
+      const auto date = QDateTime::fromString(
+          entry.value("createdAt").toString(), Qt::ISODateWithMs);
+      Started = date.isValid() ? date.toMSecsSinceEpoch() : 0;
+    } else {
+      Started = 0;
+      Phase.clear();
+    }
     if (Log)
-      Log->setRunning(Running);
+      Log->setState(Running, Usage);
+    updateLabels();
     refreshBody();
   }
 
   const QString &runId() const { return RunId; }
-  ExecutionLog *execution() const { return Log; }
+  bool live() const { return Running; }
+  bool isUpdate() const { return Update; }
+  bool applied() const { return Applied; }
+  bool hasBrief() const { return Brief && !Brief->isHidden(); }
+  void setPhase(const QString &text) {
+    if (Phase != text) {
+      Phase = text;
+      refreshBody();
+    }
+  }
+
+  QString tick() {
+    if (!Timing || !Running || !Started)
+      return {};
+    const auto elapsed = QDateTime::currentMSecsSinceEpoch() - Started;
+    const auto label =
+        elapsed < 1000 ? QStringLiteral("<1s") : chatDuration(elapsed);
+    if (Timing->text() != label)
+      Timing->setText(label);
+    return label;
+  }
+
+  void updateTiming() {
+    if (!Timing)
+      return;
+    const auto elapsed = Usage.value("elapsedMs").toInteger(-1);
+    if (Running) {
+      Timing->setEnabled(false);
+      Timing->setIcon({});
+      Timing->setToolTip({});
+      Timing->setAccessibleName({});
+      Timing->setVisible(Started > 0);
+      tick();
+      return;
+    }
+    Timing->setVisible(elapsed >= 0);
+    if (elapsed < 0)
+      return;
+    Timing->setEnabled(true);
+    Timing->setCursor(Qt::PointingHandCursor);
+    const bool shown = Stats && !Stats->isHidden();
+    if (shown)
+      Stats->setText(turnUsageText(Usage));
+    const auto chevron = shown             ? "chevron_down-dark"
+                         : isRightToLeft() ? "chevron_left-dark"
+                                           : "chevron_right-dark";
+    Timing->setIcon(
+        chatIcon(chevron, Colors(Owner.Appearance)("SecondaryText")));
+    Timing->setText(chatDuration(elapsed));
+    const auto title =
+        shown
+            ? QCoreApplication::translate("ChatTranscript", "Hide token usage")
+            : QCoreApplication::translate("ChatTranscript", "Show token usage");
+    Timing->setAccessibleName(title + " · " + Timing->text());
+    Timing->setToolTip(title);
+  }
+  ChatExecution *execution() const { return Log; }
 
   void setCommandsEnabled(bool enabled) {
     Edit->setEnabled(enabled);
@@ -349,14 +266,22 @@ public:
     refreshBody();
   }
   QString markdown() const {
-    return QStringLiteral("## ") + Speaker->text() + "\n\n" + Source;
+    auto message = QStringLiteral("## ") + Speaker->text() + "\n\n" + Source;
+    if (hasBrief())
+      message += "\n\n" + ChatTranscript::tr("Harness") + ": " + Brief->text();
+    return message;
   }
   void updateLabels() {
     auto name =
         User ? ChatTranscript::tr("You") : ChatTranscript::tr("Harness");
     if (Edited)
       name += " · " + ChatTranscript::tr("Edited");
+    if (Sending)
+      name += " · " + QCoreApplication::translate("ChatTranscript", "Sending…");
+    else if (Update)
+      name += " · " + ChatTranscript::tr("Update");
     Speaker->setText(name);
+    updateTiming();
     const auto label = [](QToolButton *button, const QString &text) {
       button->setToolTip(text);
       button->setAccessibleName(text);
@@ -368,6 +293,8 @@ public:
   }
   void retranslate() {
     updateLabels();
+    if (Log)
+      Log->retranslate();
     Displayed.clear();
     refreshBody();
   }
@@ -380,9 +307,12 @@ public:
   }
 
   void refreshBody() {
-    const auto text = Source.isEmpty() && Running && !(Log && Log->hasRecords())
-                          ? ChatTranscript::tr("Working…")
-                          : Source;
+    if (Log)
+      Log->setInputPhase(Running && Source.isEmpty() ? Phase : QString{});
+    const auto text =
+        Source.isEmpty() && Running && !(Log && Log->hasRecords())
+            ? (Phase.isEmpty() ? ChatTranscript::tr("Working…") : Phase)
+            : Source;
     Body->setVisible(!text.isEmpty());
     if (Displayed == text)
       return;
@@ -399,7 +329,8 @@ public:
       QTextDocument probe;
       probe.setDocumentMargin(0);
       probe.setDefaultFont(Body->document()->defaultFont());
-      probe.setPlainText(Body->toPlainText());
+      probe.setPlainText(Body->toPlainText() +
+                         (hasBrief() ? "\n" + Brief->text() : QString{}));
       const int natural =
           std::max(Header->sizeHint().width(), qCeil(probe.idealWidth()) + 1);
       bubbleWidth = std::min(natural + 2 * (BubblePadding + BubbleBorderWidth),
@@ -410,6 +341,15 @@ public:
 
 private:
   QLabel *Speaker = nullptr;
+  QLabel *Brief = nullptr;
+  QLabel *Stats = nullptr;
+  QToolButton *Timing = nullptr;
+  bool Update = false;
+  bool Sending = false;
+  bool Applied = false;
+  qint64 Started = 0;
+  QJsonObject Usage;
+  QString Phase;
   QHBoxLayout *Header = nullptr;
   QToolButton *Copy = nullptr;
   QToolButton *Edit = nullptr;
@@ -418,7 +358,7 @@ private:
   bool Edited = false;
   bool Branchable = false;
   MessageText *Body = nullptr;
-  ExecutionLog *Log = nullptr;
+  ChatExecution *Log = nullptr;
   ChatTranscript &Owner;
   QString Source, Displayed, RunId;
   bool Running = false;
@@ -438,29 +378,35 @@ ChatTranscript::ChatTranscript(OpenLink openLink, RequestExecution request,
   setWidgetResizable(true);
   setFocusPolicy(Qt::StrongFocus);
   setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  verticalScrollBar()->setObjectName("NeverDHarnessChatScrollBar");
 
   auto *content = new QWidget;
   content->setObjectName("NeverDHarnessMessages");
   Messages = new QVBoxLayout(content);
-  Messages->setContentsMargins(0, 3, 3, 3);
+  Messages->setContentsMargins(0, 3, 0, 3);
   Messages->setSpacing(12);
   Messages->setSizeConstraint(QLayout::SetMinAndMaxSize);
   Messages->addStretch();
   setWidget(content);
   content->setAutoFillBackground(false);
 
+  Clock = new QTimer(this);
+  Clock->setInterval(1000);
+  connect(Clock, &QTimer::timeout, this, &ChatTranscript::updateTime);
+  Back = new QToolButton(viewport());
+  Back->setObjectName("NeverDHarnessBackToReading");
   Latest = new QToolButton(viewport());
   Latest->setObjectName("NeverDHarnessLatest");
-  Latest->setFocusPolicy(Qt::TabFocus);
-  Latest->setAutoRaise(true);
-  Latest->setCursor(Qt::PointingHandCursor);
-  Latest->setFixedSize(30, 30);
-  Latest->setIcon(chatIcon("down", Colors(Appearance)("Text")));
-  Latest->setAccessibleName(tr("Jump to latest"));
-  Latest->setToolTip(Latest->accessibleName());
-  Latest->hide();
-  connect(Latest, &QToolButton::clicked, this, &ChatTranscript::scrollToTail);
+  for (auto *button : {Back, Latest}) {
+    button->setFocusPolicy(Qt::TabFocus);
+    button->setAttribute(Qt::WA_MacShowFocusRect, false);
+    button->setAutoRaise(true);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setIconSize({16, 16});
+    button->hide();
+  }
+  labelNavigation();
+  connect(Back, &QToolButton::clicked, this, &ChatTranscript::returnToReading);
+  connect(Latest, &QToolButton::clicked, this, [this] { scrollToTail(true); });
   auto *scroll = verticalScrollBar();
   connect(scroll, &QScrollBar::valueChanged, this, [this, scroll](int value) {
     FollowingTail = value == scroll->maximum();
@@ -475,12 +421,117 @@ ChatTranscript::ChatTranscript(OpenLink openLink, RequestExecution request,
           });
 }
 
+void ChatTranscript::setProgress(const QJsonObject &state) {
+  Progress = state.value("running").toBool() ? state : QJsonObject{};
+  updateProgress();
+}
+
+void ChatTranscript::updateProgress() {
+  if (!Clock)
+    return;
+  auto *last = Bubbles.isEmpty() ? nullptr : Bubbles.last();
+  const bool live = last && last->live() && !last->runId().isEmpty() &&
+                    last->runId() == Progress.value("runId");
+  if (live) {
+    const auto *prior =
+        Bubbles.size() > 1 ? Bubbles.at(Bubbles.size() - 2) : nullptr;
+    QString phase;
+    if (!Progress.value("busyTools").toBool() && prior && prior->isUpdate()) {
+      if (prior->applied() && Progress.value("receiving").toBool())
+        phase = QCoreApplication::translate("ChatTranscript",
+                                            "Model responding to update…");
+      else
+        phase =
+            QCoreApplication::translate("ChatTranscript", "Update received");
+    }
+    last->setPhase(phase);
+  }
+  if (live && isVisible()) {
+    if (!Clock->isActive())
+      Clock->start();
+  } else
+    Clock->stop();
+  updateTime();
+}
+
+void ChatTranscript::updateTime() {
+  if (!Latest)
+    return;
+  QString label;
+  if (Clock->isActive() && !Bubbles.isEmpty()) {
+    label = Bubbles.last()->tick();
+    if (const auto steps = Progress.value("steps").toInteger(); steps > 0) {
+      const auto progress =
+          QCoreApplication::translate("ExecutionView", "Steps: %1").arg(steps);
+      label = label.isEmpty() ? progress : label + " · " + progress;
+    }
+  }
+  if (Latest->text() != label) {
+    Latest->setText(label);
+    Latest->setToolTip(label.isEmpty() ? tr("Jump to latest")
+                                       : tr("Jump to latest") + " · " + label);
+    layoutNavigation();
+  }
+}
+
+void ChatTranscript::labelNavigation() {
+  const auto ink = Colors(Appearance)("Text");
+  Back->setIcon(chatIcon(isRightToLeft() ? "forward" : "back", ink));
+  Back->setText(
+      QCoreApplication::translate("ChatTranscript", "Back to reading"));
+  Back->setAccessibleName(Back->text());
+  Back->setToolTip(Back->text());
+  Latest->setIcon(chatIcon("down", ink));
+  Latest->setAccessibleName(tr("Jump to latest"));
+  Latest->setToolTip(Latest->text().isEmpty()
+                         ? tr("Jump to latest")
+                         : tr("Jump to latest") + " · " + Latest->text());
+  layoutNavigation();
+}
+
+void ChatTranscript::layoutNavigation() {
+  // One centered pair. Keep both targets available before making room for
+  // their captions; a narrow window can show just the two arrows.
+  constexpr int side = 30, spacing = 5;
+  const int width = viewport()->width();
+  int room = width - 12;
+  const int gap = !Back->isHidden() && !Latest->isHidden() ? spacing : 0;
+  room -= gap;
+  const auto measure = [](QToolButton *button) {
+    return button->fontMetrics().horizontalAdvance(button->text()) + 40;
+  };
+  int back = Back->isHidden() ? 0 : side;
+  int latest = Latest->isHidden() ? 0 : side;
+  if (latest && !Latest->text().isEmpty() && measure(Latest) + back <= room)
+    latest = measure(Latest);
+  if (back && width >= 400 && measure(Back) + latest <= room)
+    back = measure(Back);
+  int x = (width - latest - gap - back) / 2;
+  for (auto *button : {Back, Latest}) {
+    const int size = button == Back ? back : latest;
+    if (!size)
+      continue;
+    button->setToolButtonStyle(size == side ? Qt::ToolButtonIconOnly
+                                            : Qt::ToolButtonTextBesideIcon);
+    const QRect logical(x, viewport()->height() - side - 5, size, side);
+    button->setGeometry(
+        QStyle::visualRect(layoutDirection(), viewport()->rect(), logical));
+    button->raise();
+    x += size + gap;
+  }
+}
+
 void ChatTranscript::updateLatest() {
   const auto *scroll = verticalScrollBar();
-  Latest->setVisible(LastQuery.isEmpty() &&
-                     scroll->maximum() - scroll->value() >
-                         viewport()->height() / 3);
-  Latest->raise();
+  const bool latest =
+      LastQuery.isEmpty() &&
+      scroll->maximum() - scroll->value() > viewport()->height() / 3;
+  const bool back = LastQuery.isEmpty() && canReturn();
+  if (Latest->isHidden() == latest || Back->isHidden() == back) {
+    Latest->setVisible(latest);
+    Back->setVisible(back);
+    layoutNavigation();
+  }
 }
 
 int ChatTranscript::messageWidth() const {
@@ -490,14 +541,18 @@ int ChatTranscript::messageWidth() const {
 
 void ChatTranscript::changeEvent(QEvent *event) {
   QScrollArea::changeEvent(event);
-  if (event->type() != QEvent::LanguageChange &&
-      event->type() != QEvent::ApplicationPaletteChange)
-    return;
+  if (event->type() == QEvent::LanguageChange ||
+      event->type() == QEvent::LayoutDirectionChange)
+    refreshAppearance();
+}
+
+void ChatTranscript::refreshAppearance() {
   setAccessibleName(tr("Conversation"));
-  if (Latest) {
-    Latest->setIcon(chatIcon("down", Colors(Appearance)("Text")));
-    Latest->setAccessibleName(tr("Jump to latest"));
-    Latest->setToolTip(Latest->accessibleName());
+  if (Latest)
+    labelNavigation();
+  if (Outgoing) {
+    Outgoing->retranslate();
+    Outgoing->fitWidth(messageWidth());
   }
   for (auto *bubble : Bubbles) {
     bubble->retranslate();
@@ -507,17 +562,47 @@ void ChatTranscript::changeEvent(QEvent *event) {
 
 bool ChatTranscript::viewportEvent(QEvent *event) {
   const bool handled = QScrollArea::viewportEvent(event);
+  if (event->type() == QEvent::Show || event->type() == QEvent::Hide)
+    updateProgress();
   if (event->type() == QEvent::Resize && Messages) {
+    updateTime();
+    if (Outgoing)
+      Outgoing->fitWidth(messageWidth());
     for (auto *bubble : Bubbles)
       bubble->fitWidth(messageWidth());
-    if (Latest)
-      Latest->move((viewport()->width() - Latest->width()) / 2,
-                   viewport()->height() - Latest->height() - 5);
+    if (Latest) {
+      updateLatest();
+      layoutNavigation();
+    }
   }
   return handled;
 }
 
-void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries) {
+void ChatTranscript::stageInput(const QString &text, bool steering) {
+  Q_ASSERT(!Outgoing);
+  Outgoing = new Bubble(true, *this);
+  const bool beforeReply =
+      steering && !Bubbles.isEmpty() && Bubbles.last()->live();
+  Messages->insertWidget(int(Bubbles.size()) - int(beforeReply), Outgoing, 0,
+                         Qt::AlignRight);
+  Outgoing->setMessage({{"status", "sending"},
+                        {"text", text},
+                        {"inputKind", steering ? "steer" : ""}},
+                       Navigate, RequestLog);
+  Outgoing->setCommandsEnabled(false);
+  Outgoing->fitWidth(messageWidth());
+  Outgoing->show();
+}
+
+bool ChatTranscript::retractInput() {
+  if (!Outgoing)
+    return false;
+  delete std::exchange(Outgoing, nullptr);
+  return true;
+}
+
+void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries,
+                                 bool posted) {
   if (first < 0 || first > Bubbles.size())
     return;
   const auto end = first + entries.size();
@@ -527,23 +612,46 @@ void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries) {
     const auto entry = entries.at(index - first).toObject();
     const bool user = entry.value("role") == "user";
     auto *bubble = Bubbles.value(index);
+    // Insert updates above the active reply. Keeping its actual widget
+    // preserves a running trace, an expanded disclosure and scroll position.
+    if (bubble && !bubble->User && entry["inputKind"] == "steer" &&
+        end > Bubbles.size() &&
+        bubble->runId() == entries.last().toObject()["runId"]) {
+      Bubbles.insert(index, nullptr);
+      bubble = nullptr;
+    }
     if (bubble && bubble->User != user) {
       delete bubble;
       bubble = nullptr;
     }
     if (!bubble) {
-      bubble = new Bubble(user, *this);
+      // The first replay can contain an identical old question. Only
+      // adopt the preview after its request has actually been posted.
+      const bool adopt =
+          posted && user && Outgoing && index == Messages->indexOf(Outgoing) &&
+          Outgoing->isUpdate() == (entry["inputKind"] == "steer") &&
+          Outgoing->source() == entry["text"].toString();
+      bubble =
+          adopt ? std::exchange(Outgoing, nullptr) : new Bubble(user, *this);
       if (index == Bubbles.size())
         Bubbles.append(bubble);
       else
         Bubbles[index] = bubble;
-      Messages->insertWidget(int(index), bubble, 0,
-                             user ? Qt::AlignRight : Qt::AlignLeft);
+      if (!adopt)
+        Messages->insertWidget(int(index), bubble, 0,
+                               user ? Qt::AlignRight : Qt::AlignLeft);
     }
+    if (Departure.Body == bubble->body() &&
+        (bubble->runId() != entry.value("runId").toString() ||
+         (!bubble->live() &&
+          bubble->source() != entry.value("text").toString())))
+      Departure = {};
     bubble->setMessage(entry, Navigate, RequestLog);
     bubble->setCommandsEnabled(CommandsEnabled);
     bubble->fitWidth(messageWidth());
   }
+  updateProgress();
+  updateLatest();
 }
 
 void ChatTranscript::setCommandsEnabled(bool enabled) {
@@ -621,13 +729,10 @@ void ChatTranscript::goTo(const Passage &passage) {
   if (!bubble)
     return;
   auto *body = bubble->body();
-  QTextCursor cursor(body->document());
   if (passage.Position >= body->document()->characterCount())
     return;
-  cursor.setPosition(passage.Position);
-  const auto y =
-      body->viewport()->mapTo(widget(), body->cursorRect(cursor).topLeft()).y();
-  verticalScrollBar()->setValue(y - 10);
+  rememberReading();
+  positionLine({body, passage.Position, 10});
 }
 
 bool ChatTranscript::readPage(int key, bool pressed) {
@@ -678,6 +783,7 @@ void ChatTranscript::showRun(const QString &id) {
     auto *log = (*i)->execution();
     if (!log || (!id.isEmpty() && (*i)->runId() != id))
       continue;
+    rememberReading();
     log->reveal();
     // Wait for the disclosure to receive its geometry. The log owns the
     // callback so a replaced tail cannot scroll a different conversation.
@@ -843,9 +949,56 @@ void ChatTranscript::zoom(int delta) {
   }
 }
 
-void ChatTranscript::scrollToTail() {
+ChatTranscript::ReadingPoint ChatTranscript::visibleLine() const {
+  const int y = verticalScrollBar()->value() + fontMetrics().lineSpacing();
+  for (auto *bubble : Bubbles) {
+    if (bubble->geometry().bottom() < y)
+      continue;
+    auto *body = bubble->body();
+    auto *page = body->viewport();
+    const int at = page->mapFrom(widget(), QPoint(0, y)).y();
+    const auto cursor = body->cursorForPosition(QPoint(page->width() / 2, at));
+    return {body, cursor.position(),
+            page->mapTo(viewport(), body->cursorRect(cursor).topLeft()).y()};
+  }
+  return {};
+}
+
+bool ChatTranscript::canReturn() const { return !Departure.Body.isNull(); }
+
+void ChatTranscript::rememberReading() {
+  // A series of jumps still returns to the original line, even if the
+  // answer grew, the window changed width or the user zoomed in between.
+  if (canReturn() || !verticalScrollBar()->maximum())
+    return;
+  Departure = visibleLine();
+  updateLatest();
+}
+
+void ChatTranscript::positionLine(const ReadingPoint &point) {
+  auto *body = point.Body.data();
+  if (!body || point.Position >= body->document()->characterCount())
+    return;
+  QTextCursor cursor(body->document());
+  cursor.setPosition(point.Position);
+  const auto top =
+      body->viewport()->mapTo(widget(), body->cursorRect(cursor).topLeft()).y();
+  verticalScrollBar()->setValue(top - point.Top);
+}
+
+void ChatTranscript::returnToReading() {
+  positionLine(std::exchange(Departure, {}));
+  updateLatest();
+}
+
+void ChatTranscript::scrollToTail(bool visitLive) {
+  if (visitLive && Clock->isActive())
+    rememberReading();
+  else
+    Departure = {};
   FollowingTail = true;
   verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+  updateLatest();
 }
 
 QString ChatTranscript::selectedLine() const {
@@ -939,7 +1092,7 @@ void ChatTranscript::updateExecution(const QString &runId, qsizetype first,
   if (runId.isEmpty())
     return;
   for (auto *bubble : Bubbles)
-    if (bubble->runId() == runId) {
+    if (bubble->execution() && bubble->runId() == runId) {
       bubble->updateExecution(first, records);
       return;
     }

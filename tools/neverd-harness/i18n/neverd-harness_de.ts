@@ -1019,12 +1019,12 @@
         <translation>Zur aktuellen Aufgabe hinzugefügt</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>Aufgabe wird fortgesetzt…</translation>
+        <source>Sending…</source>
+        <translation>Senden…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>Ergänzung erhalten · Aufgabe läuft weiter</translation>
+        <source>Update received</source>
+        <translation>Ergänzung erhalten</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Analyserevision %3 · %4</translation>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>Kurzantworten auf Ergänzungen</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>Ein</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>Pro Ergänzung kann eine zusätzliche Modellanfrage berechnet werden. Automatisch nur für Morph DeepSeek 1214 aktiviert.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>Automatisch</translation>
     </message>
@@ -4075,6 +4063,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>Die unterbrochene Aktualisierung der Recherche ist ungültig.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>Das Modell hat gleichzeitig einen Stopp und weitere Aktionen angefordert. Keine dieser Aktionen wurde ausgeführt.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

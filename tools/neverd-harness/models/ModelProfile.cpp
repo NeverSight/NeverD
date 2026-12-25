@@ -214,12 +214,6 @@ void ModelProfile::useAdvisorModel(const QString &model) {
   AdvisorModel.clear();
 }
 
-bool ModelProfile::steerRepliesEnabled() const {
-  if (SteerReplies)
-    return *SteerReplies;
-  return Model == "morph-dsv41flash-1214" && morphDeepSeekResponses(*this);
-}
-
 bool ModelProfile::useTightTextEffort() {
   return ReasoningEffort.isEmpty() &&
          chatOutputLimit() <= model_limits::kTightTextOutputTokens &&
@@ -450,8 +444,6 @@ QJsonObject ModelProfile::toJson() const {
                      {"anthropicVersion", AnthropicVersion},
                      {"completionTokenField", CompletionTokenField},
                      {"reasoningEffort", ReasoningEffort}};
-  if (SteerReplies)
-    result["steerReplies"] = *SteerReplies;
   if (!AdvisorModel.isEmpty()) {
     result["advisorModel"] = AdvisorModel;
     result["automaticAdvisor"] = AutomaticAdvisor;
@@ -484,6 +476,7 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
                   .arg(QLatin1String(key));
       return std::nullopt;
     }
+  // Older profiles may contain steerReplies. Validate but never enable it.
   for (const char *key : {"followModelContext", "useModelDefaults",
                           "effortAdvisor", "steerReplies"})
     if (value.contains(key) && !value[key].isBool()) {
@@ -492,8 +485,6 @@ std::optional<ModelProfile> ModelProfile::fromJson(const QJsonObject &value,
       return std::nullopt;
     }
   result.FollowModelContext = value["followModelContext"].toBool();
-  if (value.contains("steerReplies"))
-    result.SteerReplies = value["steerReplies"].toBool();
   result.AdvisorModel = value.value("advisorModel").toString().trimmed();
   result.AutomaticAdvisor = !result.AdvisorModel.isEmpty() &&
                             value.value("automaticAdvisor").toBool();

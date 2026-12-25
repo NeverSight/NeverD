@@ -11,12 +11,22 @@
 
 #include "GuiPluginUi.h"
 
+#include <QAccessibilityHints>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QPalette>
+#include <QStyleHints>
 #include <cmath>
 
 namespace neverd::gui::pluginui {
+// A single, opaque surface: text underneath a floating launcher must not
+// show through. Both endpoints come from the active workbench theme.
+inline QColor mix(QColor base, QColor ink, float fraction) {
+  return QColor::fromRgbF(std::lerp(base.redF(), ink.redF(), fraction),
+                          std::lerp(base.greenF(), ink.greenF(), fraction),
+                          std::lerp(base.blueF(), ink.blueF(), fraction));
+}
+
 // The workbench's color roles: the host's theme when it offers one, else the
 // application palette's nearest roles, which the workbench also sets.
 class Colors {
@@ -35,8 +45,10 @@ public:
     };
     if (is("IconNavigation") || is("Link"))
       return palette.color(QPalette::Link);
-    if (is("Menu"))
+    if (is("Menu") || is("Window"))
       return palette.color(QPalette::Window);
+    if (is("AlternateBase"))
+      return palette.color(QPalette::AlternateBase);
     if (is("Button"))
       return palette.color(QPalette::Button);
     if (is("ButtonHover") || is("ToolBarHover"))
@@ -67,17 +79,37 @@ public:
 
   bool highContrast() const { return (*this)("ButtonHoverBorder").alpha() > 0; }
 
+  bool animate() const {
+    return !highContrast() &&
+           QGuiApplication::styleHints()->accessibility()->motionPreference() !=
+               Qt::MotionPreference::ReducedMotion;
+  }
+
+  // This card belongs to the workbench. On graphite use the same surface
+  // as its panels, not the darker standalone chat canvas.
+  bool dark() const {
+    return (*this)("Text").lightness() > (*this)("Base").lightness();
+  }
+  QColor paper() const {
+    return (*this)(dark() && !highContrast() ? "Window" : "Base");
+  }
+  QColor layer(float amount) const {
+    return mix(paper(), (*this)("TabActiveText"), amount);
+  }
+  QColor foreground() const {
+    const auto text = (*this)("Text");
+    return dark() && !highContrast()
+               ? mix(text, (*this)("TabActiveText"), 0.28f)
+               : text;
+  }
+  QColor secondary() const {
+    return highContrast() ? (*this)("SecondaryText")
+                          : layer(dark() ? 0.64f : 0.76f);
+  }
+
 private:
   const AppearanceContext *Appearance;
 };
-
-// A single, opaque surface: text underneath a floating launcher must not
-// show through. Both endpoints come from the active workbench theme.
-inline QColor mix(QColor base, QColor ink, float fraction) {
-  return QColor::fromRgbF(std::lerp(base.redF(), ink.redF(), fraction),
-                          std::lerp(base.greenF(), ink.greenF(), fraction),
-                          std::lerp(base.blueF(), ink.blueF(), fraction));
-}
 
 /// Keep the mark's ink when a row becomes active or selected.
 QIcon chatIcon(const QString &name, const QColor &ink);

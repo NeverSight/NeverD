@@ -47,8 +47,6 @@ public:
   // requests in the same run, with the same provider and credentials.
   explicit ModelClient(QObject *parent = nullptr,
                        QNetworkAccessManager *pool = nullptr);
-  // TLS handshake only, with no credentials, prompt or model request.
-  void preconnect(const QUrl &endpoint);
   void start(const ModelProfile &profile, const QString &key,
              const QString &system, const QJsonArray &history,
              const QJsonArray &tools);

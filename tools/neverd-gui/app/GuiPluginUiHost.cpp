@@ -14,6 +14,7 @@
 #include "mcp/GuiSessionBroker.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
@@ -228,8 +229,20 @@ public:
   }
 
   void previewObservation(const QString &question) override {
-    if (Active && !Retiring && Host.previewObservation)
-      Host.previewObservation(question);
+    if (!Active || Retiring || !Host.previewObservation)
+      return;
+    // Keyboard focus can still be in the workbench just after detaching.
+    // Use this component's visible window, or its current host surface
+    // (including focus mode) when the component is embedded.
+    auto *owner = Host.Surface->window();
+    for (const auto &view : Views)
+      if (auto *panel = view.Widget.data();
+          panel && panel->isWindow() && panel->isVisible()) {
+        owner = panel;
+        if (panel == QApplication::activeWindow())
+          break;
+      }
+    Host.previewObservation(owner, question);
   }
 
   QJsonObject captureContext() const override {
@@ -443,7 +456,7 @@ void GuiPluginUiHost::moveViews(QWidget &surface,
           // A new parent hides a widget; a view keeps whether it showed.
           const bool hidden = widget->isHidden();
           if (widget->isWindow()) {
-            // A detached tool still belongs to this activation. Reparenting
+            // A detached view still belongs to this activation. Reparenting
             // must not dock it or turn its screen position into local pixels.
             const auto geometry = widget->geometry();
             widget->setParent(Surface, widget->windowFlags());
@@ -466,11 +479,14 @@ bool GuiPluginUiHost::eventFilter(QObject *, QEvent *event) {
   case QEvent::StyleChange:
     scheduleLayout();
     break;
-  case QEvent::DynamicPropertyChange:
-    if (static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() ==
-        pluginui::ViewPositionProperty)
+  case QEvent::DynamicPropertyChange: {
+    const auto name =
+        static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName();
+    if (name == pluginui::ViewPositionProperty ||
+        name == pluginui::ViewMovingProperty)
       scheduleLayout();
     break;
+  }
   default:
     break;
   }
@@ -498,7 +514,8 @@ void GuiPluginUiHost::layoutViews() {
       continue;
     for (const auto &view : binding->Views) {
       auto *widget = view.Widget.data();
-      if (!widget || widget->isHidden() || widget->isWindow())
+      if (!widget || widget->isHidden() || widget->isWindow() ||
+          widget->property(pluginui::ViewMovingProperty).toBool())
         continue;
       const bool right = view.Place.Corner == Qt::BottomRightCorner ||
                          view.Place.Corner == Qt::TopRightCorner;

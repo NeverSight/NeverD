@@ -142,6 +142,14 @@
         <source>Start of reply</source>
         <translation>Inizio della risposta</translation>
     </message>
+    <message>
+        <source>Update</source>
+        <translation>Integrazione</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms</source>
+        <translation>%1 · %2 ms</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -282,36 +290,8 @@
         <translation>Sforzo di ragionamento</translation>
     </message>
     <message>
-        <source>Off</source>
-        <translation>Disattivato</translation>
-    </message>
-    <message>
-        <source>Low</source>
-        <translation>Basso</translation>
-    </message>
-    <message>
-        <source>Medium</source>
-        <translation>Medio</translation>
-    </message>
-    <message>
-        <source>High</source>
-        <translation>Alto</translation>
-    </message>
-    <message>
-        <source>Extra high</source>
-        <translation>Molto alto</translation>
-    </message>
-    <message>
-        <source>Maximum</source>
-        <translation>Massimo</translation>
-    </message>
-    <message>
         <source>Effort: %1</source>
         <translation>Sforzo: %1</translation>
-    </message>
-    <message>
-        <source>Auto</source>
-        <translation>Auto</translation>
     </message>
     <message>
         <source>Model settings… · %1</source>
@@ -553,6 +533,58 @@
         <source>View queued messages</source>
         <translation>Mostra messaggi in coda</translation>
     </message>
+    <message>
+        <source>Append local draft</source>
+        <translation>Aggiungi bozza locale in coda</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Elimina</translation>
+    </message>
+    <message>
+        <source>Delete local draft?</source>
+        <translation>Eliminare la bozza locale?</translation>
+    </message>
+    <message>
+        <source>Delete local draft…</source>
+        <translation>Elimina bozza locale…</translation>
+    </message>
+    <message>
+        <source>Drafts</source>
+        <translation>Bozze</translation>
+    </message>
+    <message>
+        <source>Load local draft</source>
+        <translation>Carica bozza locale</translation>
+    </message>
+    <message>
+        <source>Only the saved copy for this chat will be deleted. Your input will stay here.</source>
+        <translation>Verrà eliminata solo la copia salvata per questa chat. Il testo inserito resterà qui.</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Sostituisci</translation>
+    </message>
+    <message>
+        <source>Replace local draft?</source>
+        <translation>Sostituire la bozza locale?</translation>
+    </message>
+    <message>
+        <source>Replace local draft…</source>
+        <translation>Sostituisci bozza locale…</translation>
+    </message>
+    <message>
+        <source>Save draft locally?</source>
+        <translation>Salvare la bozza in locale?</translation>
+    </message>
+    <message>
+        <source>Save draft locally…</source>
+        <translation>Salva bozza in locale…</translation>
+    </message>
+    <message>
+        <source>Save only the text and cursor for this chat on this device. Nothing will be sent.</source>
+        <translation>Salva su questo dispositivo solo il testo e la posizione del cursore per questa chat. Non verrà inviato nulla.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -673,6 +705,30 @@
         <source>Rewind</source>
         <translation>Torna indietro</translation>
     </message>
+    <message>
+        <source>Sending…</source>
+        <translation>Invio in corso…</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>Nascondi utilizzo dei token</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>Il modello risponde all’aggiornamento…</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>Mostra utilizzo dei token</translation>
+    </message>
+    <message>
+        <source>Update received</source>
+        <translation>Aggiornamento ricevuto</translation>
+    </message>
+    <message>
+        <source>Back to reading</source>
+        <translation>Torna alla lettura</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>
@@ -699,6 +755,10 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>Utilizzo sconosciuto: %1</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>Token di ragionamento: %1</translation>
     </message>
 </context>
 <context>
@@ -889,6 +949,194 @@
     <message>
         <source>Image</source>
         <translation>Immagine</translation>
+    </message>
+</context>
+<context>
+    <name>ExecutionView</name>
+    <message>
+        <source>Steps: %1</source>
+        <translation>Passaggi: %1</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>Cancella filtro</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>Copia chiamate fallite</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>Copia chiamata strumento</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>Mostra solo chiamate fallite</translation>
+    </message>
+</context>
+<context>
+    <name>ModelSettings</name>
+    <message>
+        <source>Extra high</source>
+        <translation>Molto alto</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Alto</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Basso</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>Massimo</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Medio</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Disattivato</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Sforzo: %1</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>Ingresso %1 · uscita %2 · durata %3</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Risposta</translation>
+    </message>
+    <message>
+        <source>Brief replies</source>
+        <translation>Risposte brevi</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>Token in cache %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>Token in cache %1 (parziale)</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>Valutazione della difficoltà</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>Valutazione del modello: compito complesso</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>Valutazione del modello: compito meccanico</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>Valutazione del modello: ragionamento ordinario</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>Predefinito del fornitore</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Nuovo tentativo</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Riepilogo</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— non disponibile · ≈ stimato · ≥ parziale</translation>
+    </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>Analisi o attività strutturata</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>Domanda complessa o in più parti</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>Conversazione o richiesta più lunga</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>Correzione necessaria</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>Trasformazione diretta del testo</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>Lettura esplicita di un file di progetto</translation>
+    </message>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>Richiesta esplicita di ragionamento approfondito</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>Prima richiesta: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>Seguito di un contesto complesso o riassunto</translation>
+    </message>
+    <message>
+        <source>Historical task feedback</source>
+        <translation>Riscontri sulle attività precedenti</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>Selezione manuale</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>Più risultati degli strumenti</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>Nessuna valutazione valida; si applicano le regole locali</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>Un risultato dello strumento</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>Recupero della risposta</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>Revisione della bozza</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>Breve messaggio iniziale</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>Errore dello strumento</translation>
     </message>
 </context>
 </TS>

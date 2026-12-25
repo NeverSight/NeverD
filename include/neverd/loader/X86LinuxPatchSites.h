@@ -24,6 +24,10 @@ struct BinaryImage;
 /// An ordinary RET or a direct transfer to a bare RET, never RET imm.
 bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target);
 
+/// A linked __mcount_loc record and a direct call to __fentry__ at
+/// the entry (optionally after the branch-target marker).
+bool isX86LinuxTracedEntry(const BinaryImage &Image, va_t Entry);
+
 /// Immutable evidence from the linked ELF. File == InvalidVA denotes a
 /// compact bug_entry. Only BUGFLAG_WARNING permits resumption.
 struct X86LinuxBugEntry {
@@ -57,6 +61,11 @@ struct X86LinuxRegisterFixup {
 };
 
 struct X86LinuxPatchSites {
+  // A user patch can invalidate the table after the loader indexed it.
+  va_t FtraceTableStart = 0;
+  uint64_t FtraceTableSize = 0;
+  std::vector<va_t> FtraceSites;
+  bool hasFtraceSites(const BinaryImage &Image) const;
   std::vector<X86LinuxWarning> Warnings;
   std::vector<X86LinuxBugEntry> FatalBugs;
   std::vector<X86LinuxJumpLabel> Jumps;

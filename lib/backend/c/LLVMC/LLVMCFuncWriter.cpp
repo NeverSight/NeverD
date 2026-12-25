@@ -83,6 +83,7 @@
 #include "neverd/loader/ExceptionEncoding.h"
 #include "neverd/loader/ExceptionPersonality.h"
 #include "neverd/loader/ExceptionWindowsEH.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
@@ -12310,14 +12311,15 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     if (Fn.getName().starts_with(kAArch64IndirectResultBodyPrefix))
       SignatureOS << "__attribute__((used)) ";
     // An inlined entry-SP read would see the caller's own argument area.
-    if (Fn.hasFnAttribute(llvm::Attribute::NoInline) &&
-        llvm::any_of(llvm::instructions(Fn), [](const auto &I) {
-          const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&I);
-          return Call &&
-                 (Call->getIntrinsicID() == llvm::Intrinsic::sponentry ||
-                  Call->getIntrinsicID() ==
-                      llvm::Intrinsic::addressofreturnaddress);
-        }))
+    if ((Img && FunctionEntry && isX86LinuxTracedEntry(*Img, *FunctionEntry)) ||
+        (Fn.hasFnAttribute(llvm::Attribute::NoInline) &&
+         llvm::any_of(llvm::instructions(Fn), [](const auto &I) {
+           const auto *Call = llvm::dyn_cast<llvm::IntrinsicInst>(&I);
+           return Call &&
+                  (Call->getIntrinsicID() == llvm::Intrinsic::sponentry ||
+                   Call->getIntrinsicID() ==
+                       llvm::Intrinsic::addressofreturnaddress);
+         })))
       SignatureOS << kRetainStackFrame;
     if (isMIPS(Opts.TheArch)) {
       if (Fn.hasFnAttribute(mips::BarrierSourceMarker))

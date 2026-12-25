@@ -40,6 +40,7 @@ public:
              QWidget *anchor, QWidget *parent);
   void bind(ChatShortcuts &keys, Provider commands);
   void openCommands();
+  void refreshIcons();
   bool complete();
   void browse(Options options, const QString &hint, const QString &query = {});
   static bool isCommand(const QString &text);

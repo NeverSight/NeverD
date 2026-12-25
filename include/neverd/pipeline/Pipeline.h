@@ -490,10 +490,10 @@ struct PipelineResult {
   /// The bytes each import of CallEntryStackSlots pops as it returns, by the
   /// stub or slot a call names it by: a stdcall routine's arguments.
   std::map<va_t, int> CallEntryStackPops;
-  /// The integer arguments each prototyped import takes, by the stub or slot
-  /// a call names it by, where the setup of each call gives it its arguments
-  /// (Windows on ARM64): a call to one passes that many and no other
-  /// register.
+  /// Proven counts where the caller's setup supplies the actual operands.
+  /// Windows on ARM64 counts integer registers by import stub or slot.
+  /// On linked i386 Linux, entry locations can prove the total word count
+  /// (regparm prefix and stack suffix) even for an omitted direct callee.
   std::map<va_t, int> CallEntryArgumentCounts;
   /// Complete fixed scalar FP import signatures, with no integer or stack
   /// parameters. Their register uses must reach SSA before call setup scans.

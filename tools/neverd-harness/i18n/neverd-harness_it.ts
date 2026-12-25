@@ -1019,12 +1019,12 @@
         <translation>Aggiunto all’attività in corso</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>Proseguo con l’attività…</translation>
+        <source>Sending…</source>
+        <translation>Invio in corso…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>Aggiornamento ricevuto · Attività in corso</translation>
+        <source>Update received</source>
+        <translation>Aggiornamento ricevuto</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Revisione dell’analisi %3 · %4</translation>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>Risposte brevi alle integrazioni</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>Attivo</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>Ogni integrazione può comportare il costo di una richiesta in più al modello. In automatico vale solo per Morph DeepSeek 1214.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>Automatico</translation>
     </message>
@@ -4075,6 +4063,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>L’aggiornamento della ricerca interrotto non è valido.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>Il modello ha richiesto sia di fermarsi sia di eseguire altre azioni. Nessuna di queste azioni è stata eseguita.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

@@ -111,6 +111,7 @@ std::optional<qsizetype> ExecutionTrace::observe(const QJsonObject &event) {
   if (kind == "user_input_applied") {
     Rows.append(
         QJsonObject{{"id", event["inputId"]},
+                    {"kind", kind},
                     {"name", Text::tr("Follow-up instruction received")},
                     {"label", event["node"].toObject()["label"]},
                     {"state", "succeeded"},

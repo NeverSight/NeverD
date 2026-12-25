@@ -73,9 +73,8 @@ public:
              QString toolHome = {}, QJsonObject initialContext = {});
   void cancel();
   bool canSteer() const;
+  bool canEndTurn() const;
   bool steer(const QString &inputId, const QString &text);
-  void prioritizeSteerReply(const QString &inputId);
-  void steerReplyFailed(const QString &inputId);
   NphTools &tools() { return Tools; }
   ModelClient &modelClient() { return Client; }
   const ModelClient &modelClient() const { return Client; }
@@ -434,8 +433,6 @@ private:
   QMap<qsizetype, QString> ReadyReads;
   bool SerialCallActive = false;
   QList<QPair<QString, QString>> PendingSteers;
-  QString PrioritySteer;
-  bool WaitingForSteerReply = false, SeparateProgress = false;
   bool Steered = false;
   ContextUsage Usage;
   // A smaller destination must accept the question before it can replace

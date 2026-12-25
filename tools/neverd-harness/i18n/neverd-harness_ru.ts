@@ -1019,12 +1019,12 @@
         <translation>Добавлено в текущую задачу</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>Продолжаю работу…</translation>
+        <source>Sending…</source>
+        <translation>Отправка…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>Уточнение получено · Работа продолжается</translation>
+        <source>Update received</source>
+        <translation>Уточнение получено</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>Краткие ответы на уточнения</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>Вкл.</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>За каждое уточнение может взиматься плата за один дополнительный запрос. В автоматическом режиме функция включена только для Morph DeepSeek 1214.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>Автоматически</translation>
     </message>
@@ -4075,6 +4063,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>Недопустимое прерванное обновление исследования.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>Модель одновременно запросила остановку и дополнительные действия. Ни одно из этих действий не выполнено.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

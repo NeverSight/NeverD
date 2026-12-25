@@ -346,7 +346,7 @@ private:
   void showCrossReferences(std::optional<Address> address, bool to);
   void showLocalReferences(CodeView *origin, const QJsonObject &target);
   void showReferencesDialog(std::optional<Address> address, bool to,
-                            CodeView *origin);
+                            QWidget *origin);
   enum class CodeOpen { Reuse, Generate, Switch };
   void showPseudocode(const QString &representation,
                       CodeOpen mode = CodeOpen::Reuse);
@@ -371,6 +371,7 @@ private:
   /// Choose a jump target without changing the corresponding dock's state.
   void chooseLocation(ChooserKind kind, ActionId command);
   QWidget *commandFocusWidget() const;
+  QWidget *raiseWorkspace();
   QWidget *commandWindow() const;
   QWidget *commandView() const;
   QWidget *browserView() const;
@@ -474,7 +475,7 @@ private:
   PathfinderView *pathfinder_ = nullptr;
   ObjectInspectorView *objectInspector_ = nullptr;
   void handleHandoff(QLocalSocket *peer, const QJsonObject &request);
-  void previewObservation(const QString &question);
+  void previewObservation(QWidget *owner, const QString &question);
   QPointer<QLocalSocket> investigation_;
   QJsonObject destination_;
   QString instanceGeneration_;

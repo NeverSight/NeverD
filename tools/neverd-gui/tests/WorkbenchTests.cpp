@@ -2574,6 +2574,9 @@ private slots:
     QTRY_VERIFY(floating->isVisible());
     QVERIFY(floating->width() <= screen.width());
     QVERIFY(floating->height() <= screen.height());
+    if (oversized)
+      QVERIFY(bench.window->screen()->availableGeometry().contains(
+          floating->geometry()));
     QVERIFY(!floating->grab().isNull());
     dock->setFloating(false);
     QTRY_VERIFY(!dock->isFloating());
@@ -3195,7 +3198,12 @@ private slots:
           std::pair{"immediate", ActionId::SearchImmediate},
           std::pair{"link", ActionId::JumpLink},
           std::pair{"calculator", ActionId::ViewCalculator},
+          std::pair{"artifact", ActionId::FileObjectInspector},
+          std::pair{"artifact-folder", ActionId::FileObjectInspectorDirectory},
           std::pair{"general", ActionId::OptionsGeneral},
+          std::pair{"plugins", ActionId::OptionsPlugins},
+          std::pair{"model-scan", ActionId::OptionsModelScan},
+          std::pair{"font", ActionId::OptionsFont},
           std::pair{"colors", ActionId::OptionsColors},
           std::pair{"strings", ActionId::OptionsStrings},
           std::pair{"shortcuts", ActionId::OptionsShortcuts},
@@ -16302,6 +16310,7 @@ private slots:
           qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
       QVERIFY(box);
       QVERIFY(QTest::qWaitForWindowExposed(box));
+      QCOMPARE(box->windowHandle()->transientParent(), start.windowHandle());
       QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
       // This is a child question, not another resizable Quick Start window.
       auto *close = box->findChild<QAbstractButton *>("closeButton");

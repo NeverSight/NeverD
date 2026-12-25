@@ -864,6 +864,15 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       finishModelFailure(turn.Text, turn.Error, turn.OutputLimited);
       return;
     }
+    // A turn boundary and more work cannot be committed together. Reject
+    // the entire batch before adding it to history or dispatching a write.
+    if (turn.Calls.size() > 1 && canEndTurn() && PendingSteers.isEmpty() &&
+        std::any_of(turn.Calls.cbegin(), turn.Calls.cend(),
+                    [](const auto &call) { return call.Name == "end_turn"; })) {
+      complete({}, tr("The model requested both a stop and more actions. "
+                      "None of those actions ran."));
+      return;
+    }
     RequestedShorterReply = false;
     // A turn without text or calls answers nothing. Models end turns this way
     // after tool results; kept in the history, the assistant message without
@@ -1340,29 +1349,20 @@ QString HarnessLoop::requestInstructions() const {
   QString instructions = conversation ? ConversationSystem : System;
   if (Steered) {
     instructions +=
-        "\nThis is one ongoing task. Finish the original request and all "
-        "compatible additions. A later instruction changes only what it "
-        "conflicts with; drop earlier work only when the user explicitly "
-        "cancels or replaces it. An interrupted draft is not a completed "
-        "answer.";
-    instructions +=
-        SeparateProgress
-            ? " Progress is handled separately. Treat progress questions "
-              "as answered. Start directly with the requested result, "
-              "without a progress report or recap of superseded values."
-            : " If asked for progress, start with one brief factual "
-              "update, then continue the work in this turn.";
+        "\nThe latest user message updates this turn. Follow it first. Keep "
+        "compatible parts of the original request, but do not continue work "
+        "the user has cancelled or explicitly replaced. An interrupted "
+        "draft is not a completed answer.";
+    if (canEndTurn())
+      instructions += " If the user cancels the task, call end_turn alone.";
+    instructions += " If asked for progress, start with one brief factual "
+                    "update, then continue the work in this turn.";
     if (AllowTextContinuation)
-      instructions +=
-          " The reply is still in progress. Apply every update in order. "
-          "In the full revised result itself, preserve the requested "
-          "structure, names, exact values and ending as amended. "
-          "No commentary after the result.";
+      instructions += " For revisions, preserve the amended format and exact "
+                      "values. No commentary after the result.";
     else
-      instructions +=
-          " Reuse completed results without repeating side effects. "
-          "Reconsider skipped calls and update any active plan to reflect "
-          "changed requirements before finishing.";
+      instructions += " Reuse completed results without repeating side "
+                      "effects. Revise the plan if needed.";
   }
   if (ReviewTokens)
     instructions +=
@@ -2703,13 +2703,6 @@ void HarnessLoop::next() {
   }
   if (!applySteering())
     return;
-  // The interrupted attempt has settled. Apply every input immediately,
-  // but let the latest short reply go first instead of launching one long
-  // request per keystroke burst. No tool or accounting is held open here.
-  if (!PrioritySteer.isEmpty() && !SeparateProgress) {
-    WaitingForSteerReply = true;
-    return;
-  }
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
   // One answer, including transport retries and further length stops,
   // owns the projection. A new step or overflow checkpoint replans it.
@@ -3692,7 +3685,8 @@ std::optional<QByteArray> HarnessLoop::streamingChatBase() const {
 }
 void HarnessLoop::recordOperation(const ModelToolCall &call) {
   // Updating the checklist or retrying delivery is not a new observation.
-  if (call.Name == "submit_result" || call.Name == "read_research_plan" ||
+  if (call.Name == "submit_result" || call.Name == "end_turn" ||
+      call.Name == "read_research_plan" ||
       call.Name == "update_research_plan" ||
       call.Name == "update_evidence_notes" ||
       call.Name == "report_goal_progress" || call.Name == "tool_search")
@@ -3757,6 +3751,9 @@ void HarnessLoop::invokeNext() {
     }
   }
   if (FinishedCalls.size() == Calls.size()) {
+    const bool end = Calls.size() == 1 && Calls.first().Name == "end_turn" &&
+                     Results.first()["ended"].toBool() &&
+                     PendingSteers.isEmpty() && canEndTurn();
     auto batch = ToolBatch::None;
     for (qsizetype i = 0; i < Results.size(); ++i) {
       const auto &result = Results.at(i);
@@ -3864,6 +3861,11 @@ void HarnessLoop::invokeNext() {
     Results.clear();
     FinishedCalls.clear();
     DelegationSeed = {};
+    if (end) {
+      Cancelling = true;
+      complete({}, tr("Analysis cancelled."));
+      return;
+    }
     if (checkpoint && PendingSteers.isEmpty() &&
         !audit({{"kind", "result_checkpoint"}, {"result", Candidate.Receipt}}))
       return;
@@ -4084,6 +4086,17 @@ void HarnessLoop::invokeNext() {
       return;
   }
 }
+bool HarnessLoop::canEndTurn() const {
+  // A plain final reply already ends chat. When research cannot finish
+  // without a plan or evidence receipt, allow the first response to a live
+  // update to stop without certifying findings or marking work complete.
+  // Applying an update resets LastBatch; any completed action consumes it.
+  return Steered && LastBatch == ToolBatch::None && !OutputSchema &&
+         !CanReportGoal && SubagentIdentity.isEmpty() && ReadResultEvidence &&
+         canSubmitResult() &&
+         (!PendingWork.isEmpty() || !BlockedWork.isEmpty() ||
+          !ObservedEvidence.isEmpty());
+}
 bool HarnessLoop::canSteer() const {
   return !Delivery.active() && !CompactOnly && !Cancelling && !Completing &&
          (Running || Status.isEmpty());
@@ -4091,12 +4104,6 @@ bool HarnessLoop::canSteer() const {
 bool HarnessLoop::steer(const QString &inputId, const QString &text) {
   if (!canSteer())
     return false;
-  SeparateProgress = false;
-  PrioritySteer.clear();
-  if (WaitingForSteerReply) {
-    WaitingForSteerReply = false;
-    QTimer::singleShot(0, this, &HarnessLoop::next);
-  }
   PendingSteers.append({inputId, text});
   // Abort can synchronously emit finished(). Leave the runtime's broadcast
   // first and coalesce corrections delivered together. Never stop a tool,
@@ -4113,30 +4120,6 @@ bool HarnessLoop::steer(const QString &inputId, const QString &text) {
   emit changed();
   return true;
 }
-void HarnessLoop::prioritizeSteerReply(const QString &inputId) {
-  PrioritySteer = inputId;
-  // A fast reply is not the end of a burst. Keep showing each one as it
-  // arrives, but don't start a full rewrite between adjacent corrections.
-  // The latest input owns the wake-up even if its reply is still in flight.
-  QTimer::singleShot(model_limits::kSteerBurstMs, Qt::PreciseTimer, this,
-                     [this, inputId] {
-                       if (PrioritySteer != inputId)
-                         return;
-                       SeparateProgress = true;
-                       if (std::exchange(WaitingForSteerReply, false))
-                         next();
-                     });
-}
-
-void HarnessLoop::steerReplyFailed(const QString &inputId) {
-  if (inputId != PrioritySteer)
-    return;
-  PrioritySteer.clear();
-  SeparateProgress = false;
-  if (std::exchange(WaitingForSteerReply, false))
-    QTimer::singleShot(0, this, &HarnessLoop::next);
-}
-
 bool HarnessLoop::applySteering() {
   while (!PendingSteers.isEmpty()) {
     SerialReadTrial = false;

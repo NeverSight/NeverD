@@ -20,6 +20,178 @@
 #include <algorithm>
 
 namespace neverd::gui::pluginui {
+QString chatDuration(qint64 ms) {
+  if (ms < 0)
+    return QStringLiteral("—");
+  if (ms < 1000)
+    return QLocale().toString(ms) + " ms";
+  const auto seconds = ms / 1000;
+  QString text;
+  if (seconds >= 3600)
+    text += QString::number(seconds / 3600) + "h ";
+  if (seconds >= 60)
+    text += QString::number(seconds / 60 % 60) + "m ";
+  return text + QString::number(seconds % 60) + "s";
+}
+
+QString effortLabel(const QString &level) {
+  if (level == "default")
+    return QCoreApplication::translate("TurnUsageLabel", "Provider default");
+  if (level == "off" || level == "none")
+    return QCoreApplication::translate("ModelSettings", "Off");
+  if (level == "low")
+    return QCoreApplication::translate("ModelSettings", "Low");
+  if (level == "medium")
+    return QCoreApplication::translate("ModelSettings", "Medium");
+  if (level == "high")
+    return QCoreApplication::translate("ModelSettings", "High");
+  if (level == "xhigh")
+    return QCoreApplication::translate("ModelSettings", "Extra high");
+  if (level == "max")
+    return QCoreApplication::translate("ModelSettings", "Maximum");
+  return QCoreApplication::translate("ReasoningChoice", "Auto");
+}
+
+namespace {
+QString effortReason(const QString &reason, const QString &level) {
+  if (reason == "judge")
+    return level == "low"
+               ? QCoreApplication::translate(
+                     "TurnUsageLabel", "Model assessment: mechanical task")
+           : level == "high"
+               ? QCoreApplication::translate("TurnUsageLabel",
+                                             "Model assessment: complex task")
+               : QCoreApplication::translate(
+                     "TurnUsageLabel", "Model assessment: routine reasoning");
+  static constexpr struct {
+    const char *Reason;
+    const char *Label;
+  } reasons[] = {
+      {"manual", QT_TRANSLATE_NOOP("TurnUsageLabel", "Manual selection")},
+      {"steer", QT_TRANSLATE_NOOP("TurnUsageLabel", "Revising current draft")},
+      {"recovery", QT_TRANSLATE_NOOP("TurnUsageLabel", "Reply recovery")},
+      {"short", QT_TRANSLATE_NOOP("TurnUsageLabel", "Short opening message")},
+      {"direct",
+       QT_TRANSLATE_NOOP("TurnUsageLabel", "Direct text transformation")},
+      {"deep", QT_TRANSLATE_NOOP("TurnUsageLabel",
+                                 "Explicit request for deep reasoning")},
+      {"fallback",
+       QT_TRANSLATE_NOOP("TurnUsageLabel",
+                         "No valid assessment; using local fallback")},
+      {"history",
+       QT_TRANSLATE_NOOP("TurnUsageLabel", "Historical task feedback")},
+      {"chat",
+       QT_TRANSLATE_NOOP("TurnUsageLabel", "Conversation or longer request")},
+      {"complex",
+       QT_TRANSLATE_NOOP("TurnUsageLabel", "Complex or multi-part question")},
+      {"context",
+       QT_TRANSLATE_NOOP("TurnUsageLabel",
+                         "Follow-up to complex or summarized context")},
+      {"analysis",
+       QT_TRANSLATE_NOOP("TurnUsageLabel", "Analysis or structured task")},
+      {"correction", QT_TRANSLATE_NOOP("TurnUsageLabel", "Correction needed")},
+      {"read",
+       QT_TRANSLATE_NOOP("TurnUsageLabel", "Explicit project file read")},
+      {"tool", QT_TRANSLATE_NOOP("TurnUsageLabel", "One tool result")},
+      {"tools", QT_TRANSLATE_NOOP("TurnUsageLabel", "Multiple tool results")},
+      {"failure", QT_TRANSLATE_NOOP("TurnUsageLabel", "Tool failure")},
+  };
+  for (const auto &item : reasons)
+    if (reason == QLatin1String(item.Reason))
+      return QCoreApplication::translate("TurnUsageLabel", item.Label);
+  return {};
+}
+
+QString decisionText(const QJsonObject &effort) {
+  const auto level = effort.value("level").toString();
+  const auto reason = effort.value("reason").toString();
+  const auto explanation = effortReason(reason, level);
+  if (level.isEmpty() || explanation.isEmpty())
+    return {};
+  auto label = effortLabel(level);
+  if (reason != "manual" && reason != "recovery")
+    label = effortLabel({}) + " → " + label;
+  return QCoreApplication::translate("ReasoningChoice", "Effort: %1")
+             .arg(label) +
+         " · " + explanation;
+}
+
+QString counts(const QJsonObject &entry, const char *time) {
+  const auto number = [&](const char *key) {
+    const auto value = entry.value(key).toInteger(-1);
+    if (value < 0)
+      return QStringLiteral("—");
+    QString result;
+    if (entry.value("incomplete").toBool())
+      result += "≥";
+    if (entry.value("estimated").toBool())
+      result += "≈";
+    return result + QLocale().toString(value);
+  };
+  const auto ms = entry.value(time).toInteger(-1);
+  const auto duration = chatDuration(ms);
+  return QCoreApplication::translate("TurnUsageLabel",
+                                     "%1 in / %2 out · %3 elapsed")
+      .arg(number("input"), number("output"), duration);
+}
+} // namespace
+
+QString turnUsageText(const QJsonObject &usage) {
+  QStringList lines{counts(usage, "elapsedMs")};
+  const auto effort = usage.value("effort").toObject();
+  const auto first = decisionText(effort.value("first").toObject());
+  if (!first.isEmpty())
+    lines.append(
+        QCoreApplication::translate("TurnUsageLabel", "First request: %1")
+            .arg(first));
+  if (const auto current = decisionText(effort); !current.isEmpty())
+    lines.append(current);
+  const auto cached = usage.value("cached").toInteger(-1);
+  const auto input = usage.value("input").toInteger();
+  if (cached >= 0 && cached <= input && input > 0) {
+    const auto count = QLocale().toString(cached);
+    if (usage.value("cacheIncomplete").toBool() ||
+        usage.value("incomplete").toBool())
+      lines.append(QCoreApplication::translate("TurnUsageLabel",
+                                               "Cache hits %1 (partial)")
+                       .arg(count));
+    else {
+      const auto percent = 100.0 * double(cached) / double(input);
+      lines.append(
+          QCoreApplication::translate("TurnUsageLabel", "Cache hits %1 (%2%)")
+              .arg(count, QLocale().toString(percent, 'f',
+                                             percent == int(percent) ? 0 : 1)));
+    }
+  }
+  if (const auto reasoning = usage.value("reasoningTokens").toInteger();
+      reasoning > 0)
+    lines.append(
+        QCoreApplication::translate("ContextMeter", "Reasoning tokens: %1")
+            .arg(QLocale().toString(reasoning)));
+  const auto phases = usage.value("phases").toObject();
+  bool partial =
+      usage.value("estimated").toBool() || usage.value("incomplete").toBool();
+  const auto phase = [&](const char *name, const QString &title) {
+    const auto item = phases.value(name).toObject();
+    const auto requests = item.value("requests").toInteger();
+    partial |=
+        item.value("estimated").toBool() || item.value("incomplete").toBool();
+    if (requests > 0)
+      lines.append(title + " ×" + QLocale().toString(requests) + " · " +
+                   counts(item, "ms"));
+  };
+  phase("judge", QCoreApplication::translate("TurnUsageLabel", "Effort check"));
+  phase("answer", QCoreApplication::translate("TurnUsageLabel", "Answer"));
+  phase("commentary",
+        QCoreApplication::translate("TurnUsageLabel", "Brief replies"));
+  phase("summary", QCoreApplication::translate("TurnUsageLabel", "Summary"));
+  phase("retry", QCoreApplication::translate("TurnUsageLabel", "Retry"));
+  if (partial)
+    lines.append(QCoreApplication::translate(
+        "TurnUsageLabel", "— unavailable · ≈ estimated · ≥ partial"));
+  return lines.join('\n');
+}
+
 ChatUsage::ChatUsage(const AppearanceContext *appearance, QWidget *parent)
     : QToolButton(parent), Color(appearance), Menu(new QMenu(this)) {
   setObjectName("NeverDHarnessContextMeter");

@@ -25,6 +25,8 @@ public:
   explicit ChatQueue(const AppearanceContext *appearance, QWidget *parent);
   void replace(const QJsonArray &entries, bool paused);
   void display(bool running, bool canCompose, bool enabled);
+  void setTurn(const QString &run, bool legacy);
+  QString turn() const { return Run; }
   void retranslate();
   bool empty() const { return Entries.isEmpty(); }
   bool paused() const { return Paused; }
@@ -33,6 +35,7 @@ public:
 
 signals:
   void followUp(const QString &mode);
+  void promote(const QString &key, const QString &run);
   void change(const QString &key, const QString &operation);
 
 private:
@@ -47,6 +50,8 @@ private:
   QMenu *Menu;
   QJsonArray Entries;
   bool Paused = false;
+  bool Legacy = false;
+  QString Run, Pressed;
 };
 } // namespace neverd::gui::pluginui
 

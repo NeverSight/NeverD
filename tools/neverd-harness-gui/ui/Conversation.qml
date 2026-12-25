@@ -466,6 +466,7 @@ Surface {
                         font.pointSize: Theme.bodyPointSize
                         background: null
                         onTextChanged: {
+                            if (sending) return
                             conversation.backend.setDraft(text)
                             if (activeFocus && text.endsWith("@") && !insertingPrompt && !editingCommandArgument()) {
                                 text = text.slice(0, -1)
@@ -481,10 +482,7 @@ Surface {
                         onBranchBeforeRequested: messageList.previewBranch("")
                         onCompactRequested: conversation.backend.compactSession(false)
                         targetObjectId: scope.currentIndex > 0 ? scope.currentValue : ""
-                        onSubmitRequested: {
-                            if (canSteer) conversation.backend.steerDraft(targetObjectId, contextUsage.run.id, false)
-                            else queueRequested()
-                        }
+                        onSubmitRequested: postInput()
                         onQueueRequested: conversation.backend.sendRequest(targetObjectId)
                     }
                 }

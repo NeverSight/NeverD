@@ -1019,12 +1019,12 @@
         <translation>Añadido a la tarea actual</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>Continuando la tarea…</translation>
+        <source>Sending…</source>
+        <translation>Enviando…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>Cambio recibido · La tarea continúa</translation>
+        <source>Update received</source>
+        <translation>Cambio recibido</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>Respuestas breves a los cambios</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>Activado</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>Cada cambio puede añadir el coste de una solicitud al modelo. El modo automático solo lo activa para Morph DeepSeek 1214.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>Automático</translation>
     </message>
@@ -4075,6 +4063,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>La actualización de la investigación interrumpida no es válida.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>El modelo pidió detenerse y realizar más acciones a la vez. No se ejecutó ninguna de esas acciones.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

@@ -12,6 +12,7 @@
 // Real-engine workbench: the add-section dialog, normal views and project save.
 #include "CodeView.h"
 #include "DisassemblyView.h"
+#include "Docking.h"
 #include "GraphView.h"
 #include "MainWindow.h"
 #include "ProjectDatabase.h"
@@ -20,6 +21,7 @@
 #include "mcp/McpConnectionManager.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
@@ -34,6 +36,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
+#include <QWindow>
 #include <QtEndian>
 
 using namespace neverd::gui;
@@ -78,6 +81,7 @@ private slots:
     QCoreApplication::setOrganizationName(QStringLiteral("NeverDTests"));
     QCoreApplication::setApplicationName(QStringLiteral("AnalysisSections"));
     QSettings().clear();
+    configureDocking();
   }
 
   void dialogAndNativeViews() {
@@ -100,6 +104,24 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 10000);
     auto *add = window.actions().action(ActionId::EditAddAnalysisSection);
     QTRY_VERIFY(add->isEnabled());
+    // Focus mode puts the disassembly in front of the original workbench.
+    auto *mode = window.actions().action(ActionId::ViewFocusMode);
+    QTRY_VERIFY(mode->isEnabled());
+    mode->trigger();
+    auto *workspace = window.disassembly()->window();
+    QVERIFY(workspace != &window);
+    workspace->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(workspace));
+    window.disassembly()->focusContent();
+    add->trigger();
+    auto *question = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+    QVERIFY(question);
+    QCOMPARE(question->windowHandle()->transientParent(),
+             workspace->windowHandle());
+    question->reject();
+    mode->trigger();
+    QTRY_COMPARE(window.disassembly()->window(), &window);
+
     add->trigger();
     auto *dialog =
         window.findChild<QDialog *>(QStringLiteral("addAnalysisSection"));

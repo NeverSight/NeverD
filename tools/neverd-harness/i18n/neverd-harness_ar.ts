@@ -1019,12 +1019,12 @@
         <translation>أُضيفت إلى المهمة الحالية</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>جارٍ متابعة المهمة…</translation>
+        <source>Sending…</source>
+        <translation>جارٍ الإرسال…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>تم استلام الإضافة · العمل مستمر</translation>
+        <source>Update received</source>
+        <translation>تم استلام الإضافة</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>ردود موجزة على الإضافات</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>تشغيل</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>قد تُحتسب تكلفة طلب إضافي للنموذج عند كل إضافة. يُفعّل الوضع التلقائي هذه الميزة لنموذج Morph DeepSeek 1214 فقط.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>تلقائي</translation>
     </message>
@@ -4075,6 +4063,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>تحديث البحث المتوقف غير صالح.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>طلب النموذج التوقف وتنفيذ إجراءات إضافية في الوقت نفسه. لم يُنفَّذ أي من تلك الإجراءات.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

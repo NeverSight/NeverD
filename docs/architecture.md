@@ -20154,11 +20154,36 @@ and node stay numeric even if they equal the callback or name address.
 A return-PC store after the argument reload does not change which push
 supplied that value. Keep both stack effects.
 
+For an i386 Linux call, a shorter live register prefix does not move the
+first pushed word into an unused register. An embedded C definition can
+supply the physical count only when every formal has an entry location:
+EAX, EDX, ECX in order, then consecutive words starting at offset zero
+from a CFA frame base. Check the location at the entry PC, not a later
+spill. Reject gaps, wider arguments and ambiguous locations. For a
+selected definition, bind those carriers before SSA. For both selected
+and omitted targets, keep the proved count through both setup scans and
+signature bounding. Bind register-only calls before SSA so an incoming
+argument used without a setup move survives. The count does not supply
+values: recover the stack operands from actual stores. Query the matching
+definition for a void return even for an omitted direct target. A literal
+written to EAX for a segment load need not be a result. When HighC
+compacts unused parameters, match the kernel register prefix before
+dropping any positions. The stack-only cdecl order would move an ECX
+argument into EAX.
+
 For a joint source projection, preventing inlining
 alone does not preserve these calls: LLVM can replace unused arguments by
 poison or remove a call to a locally empty body. Treat referenced external
 definitions as interposable during source optimization and restore their
 linkage before publishing the module.
+
+On linked x86 Linux, the return PC of an entry call to `__fentry__`
+identifies the traced function. Index direct calls to the stated probe
+in the linked mcount table. Both C writers retain the function boundary
+with `noinline` at such an entry, including after ENDBR. A NOP or an
+unlisted call does not qualify. When the initial probe is selected too,
+preserve a proved plain return or jump to the return thunk as a native
+frame. An empty C body would let recompilation erase the probe.
 
 When LLVM combines adjacent x86 kernel frame stores into a nonvolatile
 constant-length fill, LLVMC uses an inline fill for the proved subrange

@@ -296,12 +296,17 @@ def local_preferences(cli, root):
     both = dict(file=file_rule, chat=chat_rule)
     with conversation(cli, home, context) as (invoke, until, ready):
         assert ready["localPromptControls"] and ready["archiveControls"]
+        assert ready["chatRowControls"]
         # An out-of-date Queue click must never turn into a new send or
         # create a workbench. Even the original (empty) session key is exact.
-        assert ready["queueControls"]
+        assert ready["queueControls"] and ready["steeringControls"]
         for mode in ("queue", "steer", "invalid"):
             invoke("followUp", "", mode, "Follow up", context)
             assert not until("error")["running"]
+        invoke("followUp", "", "steer", "No turn", context, "old-run")
+        assert not until("error")["running"]
+        invoke("steerQueued", "", "stale", "old-run")
+        assert not until("error")["running"]
         invoke("changeQueue", "", "resume", "stale", "")
         assert not until("error")["running"]
         invoke("chatPrompts", "")
@@ -320,10 +325,41 @@ def local_preferences(cli, root):
         assert until("chat_prompts")["layers"] == dict(file=file_rule, chat=blank)
         invoke("setChatPrompts", "", both, initial)
         assert not until("error")["fatal"]
+        # Right-click a *different* visible row. An empty target here is
+        # the original conversation, not shorthand for the active one.
+        invoke("renameChat", second, "Reference notes", "")
+        assert until("chats")["active"] == second
+        invoke("pinChat", second, True, "")
+        state = until("chats")
+        assert state["active"] == second
+        assert state["items"][0] == dict(id="", title="Reference notes", number=1, pinned=True)
+        invoke("chatPrompts", second, "")
+        inspected = until("chat_prompts")
+        assert inspected["session"] == second and inspected["target"] == ""
+        assert inspected["layers"] == both
+        # An inactive-row editor cannot reset the entire file's instructions.
+        invoke("setChatPrompts", second, both, initial, "")
+        assert not until("error")["fatal"]
+        other = dict(file=file_rule, chat=dict(text="Review this conversation only.", replace=False))
+        invoke("setChatPrompts", second, both, other, "")
+        assert until("chat_prompts")["layers"] == other
+        invoke("chatPrompts", second)
+        assert until("chat_prompts")["layers"] == dict(file=file_rule, chat=blank)
+        invoke("setChatPrompts", second, both, other, "")
+        assert not until("error")["fatal"]
+        invoke("setChatPrompts", second, other, both, "")
+        assert until("chat_prompts")["layers"] == both
         invoke("archiveChat", second, "")
         result = until("chats")
         assert result["active"] == second
         assert [row["id"] for row in result["items"]] == [second]
+        for target in ["", "not-a-chat"]:
+            for op, args in [("chatPrompts", []), ("setChatPrompts", [both, other]),
+                             ("pinChat", [False]), ("renameChat", ["Not visible"])]:
+                invoke(op, second, *args, target)
+                assert not until("error")["fatal"]
+        invoke("chatPrompts", "", second)
+        assert not until("error")["fatal"]
         invoke("deleteChat", second, "")
         assert not until("error")["fatal"]
     with conversation(cli, home, context) as (invoke, until, ready):
@@ -365,6 +401,66 @@ def local_preferences(cli, root):
     assert not (home / "config.json").exists()
 
 
+def workbench_drafts(cli, root):
+    home = root / "drafts"
+    home.mkdir()
+    note = root / "local-draft.txt"
+    note.write_text("A note", encoding="utf-8")
+    context = dict(input_path=str(note), project_path="", loaded=True, epoch="1",
+                   project_id="draft-test")
+    draft = "分段 📝\nOnly in this chat."
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["localDraftControls"] and not ready["hasSavedDraft"]
+        for key, text, cursor in (("not-active", draft, 2), ("", draft, -1),
+                                  ("", "a", 2), ("", " ", 0)):
+            invoke("saveChatDraft", key, text, cursor, False)
+            assert not until("error")["running"]
+        assert not (home / "workbench").exists()
+        invoke("saveChatDraft", "", draft, 5, False)
+        result = until("chat_draft")
+        assert result["hasSavedDraft"] and "text" not in result
+        invoke("saveChatDraft", "", "Refuse silent replacement", 2, False)
+        assert not until("error")["running"]
+        invoke("newChat", "")
+        result = until("chats")
+        second = result["active"]
+        assert second and not result["hasSavedDraft"] and "Only in" not in json.dumps(result)
+        for action in ("restoreChatDraft", "clearChatDraft"):
+            invoke(action, "")
+            assert not until("error")["running"]
+        invoke("switchChat", second, "")
+        assert until("chats")["hasSavedDraft"]
+    path, = (home / "workbench").glob("*/.nd-harness/router/conversation.json")
+    state = json.loads(path.read_text(encoding="utf-8"))
+    assert state["stashedDraft"] == dict(text=draft, cursor=5, context=[])
+    assert not state["messages"] and not state.get("draft")
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["hasSavedDraft"] and "Only in" not in json.dumps(ready)
+        invoke("listChats")
+        assert "Only in" not in json.dumps(until("chats"))
+        invoke("restoreChatDraft", "")
+        saved = until("chat_draft")
+        assert saved["text"] == draft and saved["cursor"] == 5
+        assert saved["hasSavedDraft"] and "context" not in saved
+        invoke("saveChatDraft", "", "Revised", 3, True)
+        assert until("chat_draft")["hasSavedDraft"]
+    # Two read-only previews. A stale removal must not delete the other
+    # window's replacement when the first window acquires the writer lock.
+    with conversation(cli, home, context) as (invoke, until, ready):
+        with conversation(cli, home, context) as (other, wait, _):
+            other("saveChatDraft", "", "Keep this one", 3, True)
+            assert wait("chat_draft")["hasSavedDraft"]
+        invoke("clearChatDraft", "")
+        assert not until("error")["running"]
+    with conversation(cli, home, context) as (invoke, until, ready):
+        invoke("restoreChatDraft", "")
+        assert until("chat_draft")["text"] == "Keep this one"
+        invoke("clearChatDraft", "")
+        assert not until("chat_draft")["hasSavedDraft"]
+    assert "stashedDraft" not in json.loads(path.read_text(encoding="utf-8"))
+    assert not (home / "settings.json").exists()
+
+
 def workbench_copies(cli, root):
     home = root / "copies"
     home.mkdir()
@@ -388,6 +484,11 @@ def workbench_copies(cli, root):
                 row("assistant", "Second reply", "succeeded")]
     messages[0]["context"] = [dict(kind="selection", title="Note", text="Not inherited")]
     messages[1]["runId"] = str(uuid4())
+    messages[1]["turnUsage"] = dict(
+        elapsedMs=5321, input=432, output=11, hasExecution=False, contextAttempts=[{"private": 1}],
+        effort={"level": "high", "reason": "manual", "judgeModel": "private"},
+        phases={"answer": {"requests": 1, "input": 432, "private": "secret"}},
+    )
     transcript["messages"] = messages
     path.write_text(json.dumps(transcript), encoding="utf-8")
     totals = dict(requests=3, titles=1, unknown=1, failed=0, cutoffs=0,
@@ -395,7 +496,7 @@ def workbench_copies(cli, root):
     path.with_name("session-usage.json").write_text(
         json.dumps(dict(version=1, **totals, private="Not a counter")), encoding="utf-8")
     with conversation(cli, home, context) as (invoke, until, ready):
-        assert ready["threadControls"]
+        assert ready["threadControls"] and ready["steeringControls"]
         visible = until("messages")["entries"]
         assert ready.get("usageControls")
         invoke("chatUsage", "")
@@ -403,7 +504,13 @@ def workbench_copies(cli, root):
         invoke("chatUsage", "different")
         assert not until("error")["fatal"]
         assert until("response")["result"] is False
-        assert all("id" not in row and "context" not in row for row in visible)
+        assert all(not {"id", "context", "createdAt"}.intersection(row) for row in visible)
+        usage = visible[1]["turnUsage"]
+        assert usage["elapsedMs"] == 5321 and usage["input"] == 432 and usage["output"] == 11
+        assert usage["hasExecution"] is False
+        assert usage["effort"] == {"level": "high", "reason": "manual"}
+        assert usage["phases"] == {"answer": {"requests": 1, "input": 432}}
+        assert "private" not in json.dumps(visible) and "contextAttempts" not in usage
         for session, key in [("", messages[1]["id"]), ("", visible[0]["editKey"]),
                              ("wrong", visible[1]["editKey"])]:
             invoke("forkChat", session, key)
@@ -428,12 +535,30 @@ def workbench_copies(cli, root):
         invoke("rewindChat", "", original[2]["editKey"])
         rewind = until("chats")["active"]
         assert rewind and rewind != copy
+        invoke("switchChat", rewind, "")
+        until("chats")
     for created in (copy, rewind):
         target = path.parent.parent / "sessions" / created / "router"
         for name in ("conversation", "context"):
             saved = (target / (name + ".json")).read_text(encoding="utf-8")
             assert "Not inherited" not in saved and messages[1]["runId"] not in saved
             assert "First reply" in saved and "Second reply" not in saved
+    # Storage and edit handles stay in commit order. The matching follow-up
+    # and brief reply must *display* above the revised answer, also on reopen.
+    messages.insert(2, dict(row("user", "One correction", "saved"),
+                            inputKind="steer", steerReply="Noted."))
+    transcript["messages"] = messages
+    path.write_text(json.dumps(transcript), encoding="utf-8")
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["session"] == ""
+        public = until("messages")["entries"]
+        assert [item["text"] for item in public] == [
+            "First question", "One correction", "First reply", "Second question", "Second reply"]
+        assert public[1]["steerReply"] == "Noted." and "editKey" not in public[1]
+        assert messages[2]["id"] not in json.dumps(public)
+        invoke("editMessage", "", public[2]["editKey"], "Revised")
+        delta = until("messages")
+        assert delta["entries"][2 - delta["from"]]["text"] == "Revised"
     assert not (home / "config.json").exists()
 
 
@@ -449,6 +574,7 @@ if __name__ == "__main__":
             standalone(cli, Path(tmp), server)
             workbench(cli, Path(tmp))
             local_preferences(cli, Path(tmp))
+            workbench_drafts(cli, Path(tmp))
             workbench_copies(cli, Path(tmp))
         finally:
             server.shutdown()

@@ -1019,12 +1019,12 @@
         <translation>已補充到目前工作</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>繼續處理任務…</translation>
+        <source>Sending…</source>
+        <translation>正在傳送…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>已收到補充，繼續目前的工作</translation>
+        <source>Update received</source>
+        <translation>已收到補充</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>插隊時簡短回覆</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>開啟</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>每次插隊可能多計一次模型請求的費用。「自動」只會為 Morph DeepSeek 1214 開啟。</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>自動選擇</translation>
     </message>
@@ -4075,6 +4063,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>中斷的研究更新無效。</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>模型同時要求停止並執行其他操作。這批操作均未執行。</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

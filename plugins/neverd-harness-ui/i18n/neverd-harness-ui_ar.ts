@@ -142,6 +142,14 @@
         <source>Start of reply</source>
         <translation>بداية الرد</translation>
     </message>
+    <message>
+        <source>Update</source>
+        <translation>إضافة</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms</source>
+        <translation>%1 · %2 مللي ثانية</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -282,36 +290,8 @@
         <translation>جهد الاستدلال</translation>
     </message>
     <message>
-        <source>Off</source>
-        <translation>إيقاف</translation>
-    </message>
-    <message>
-        <source>Low</source>
-        <translation>منخفض</translation>
-    </message>
-    <message>
-        <source>Medium</source>
-        <translation>متوسط</translation>
-    </message>
-    <message>
-        <source>High</source>
-        <translation>مرتفع</translation>
-    </message>
-    <message>
-        <source>Extra high</source>
-        <translation>مرتفع جدًا</translation>
-    </message>
-    <message>
-        <source>Maximum</source>
-        <translation>الحد الأقصى</translation>
-    </message>
-    <message>
         <source>Effort: %1</source>
         <translation>الجهد: %1</translation>
-    </message>
-    <message>
-        <source>Auto</source>
-        <translation>تلقائي</translation>
     </message>
     <message>
         <source>Model settings… · %1</source>
@@ -553,6 +533,58 @@
         <source>View queued messages</source>
         <translation>عرض الرسائل في قائمة الانتظار</translation>
     </message>
+    <message>
+        <source>Append local draft</source>
+        <translation>إلحاق المسودة المحلية</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>حذف</translation>
+    </message>
+    <message>
+        <source>Delete local draft?</source>
+        <translation>هل تريد حذف المسودة المحلية؟</translation>
+    </message>
+    <message>
+        <source>Delete local draft…</source>
+        <translation>حذف المسودة المحلية…</translation>
+    </message>
+    <message>
+        <source>Drafts</source>
+        <translation>المسودات</translation>
+    </message>
+    <message>
+        <source>Load local draft</source>
+        <translation>تحميل المسودة المحلية</translation>
+    </message>
+    <message>
+        <source>Only the saved copy for this chat will be deleted. Your input will stay here.</source>
+        <translation>ستُحذف فقط النسخة المحفوظة لهذه المحادثة. سيبقى النص الذي أدخلته هنا.</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>استبدال</translation>
+    </message>
+    <message>
+        <source>Replace local draft?</source>
+        <translation>هل تريد استبدال المسودة المحلية؟</translation>
+    </message>
+    <message>
+        <source>Replace local draft…</source>
+        <translation>استبدال المسودة المحلية…</translation>
+    </message>
+    <message>
+        <source>Save draft locally?</source>
+        <translation>هل تريد حفظ المسودة محليًا؟</translation>
+    </message>
+    <message>
+        <source>Save draft locally…</source>
+        <translation>حفظ المسودة محليًا…</translation>
+    </message>
+    <message>
+        <source>Save only the text and cursor for this chat on this device. Nothing will be sent.</source>
+        <translation>سيُحفظ نص المسودة وموضع المؤشر فقط لهذه المحادثة على هذا الجهاز. لن يتم إرسال أي شيء.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -673,6 +705,30 @@
         <source>Rewind</source>
         <translation>رجوع</translation>
     </message>
+    <message>
+        <source>Sending…</source>
+        <translation>جارٍ الإرسال…</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>إخفاء استخدام الرموز</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>يردّ النموذج على الإضافة…</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>عرض استخدام الرموز</translation>
+    </message>
+    <message>
+        <source>Update received</source>
+        <translation>تم استلام الإضافة</translation>
+    </message>
+    <message>
+        <source>Back to reading</source>
+        <translation>العودة إلى القراءة</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>
@@ -699,6 +755,10 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>استهلاك غير معروف: %1</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>رموز الاستدلال: %1</translation>
     </message>
 </context>
 <context>
@@ -889,6 +949,194 @@
     <message>
         <source>Image</source>
         <translation>صورة</translation>
+    </message>
+</context>
+<context>
+    <name>ExecutionView</name>
+    <message>
+        <source>Steps: %1</source>
+        <translation>الخطوات: %1</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>مسح عامل التصفية</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>نسخ الاستدعاءات الفاشلة</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>نسخ استدعاء الأداة</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>إظهار الاستدعاءات الفاشلة فقط</translation>
+    </message>
+</context>
+<context>
+    <name>ModelSettings</name>
+    <message>
+        <source>Extra high</source>
+        <translation>مرتفع جدًا</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>مرتفع</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>منخفض</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>الحد الأقصى</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>متوسط</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>إيقاف</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Auto</source>
+        <translation>تلقائي</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>الجهد: %1</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>%1 وارد / %2 صادر · المدة %3</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>الإجابة</translation>
+    </message>
+    <message>
+        <source>Brief replies</source>
+        <translation>ردود موجزة</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>من الذاكرة المؤقتة %1 (%2٪)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>من الذاكرة المؤقتة %1 (جزئي)</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>تقييم الصعوبة</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>تقييم النموذج: مهمة معقّدة</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>تقييم النموذج: مهمة آلية</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>تقييم النموذج: استدلال اعتيادي</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>الإعداد الافتراضي للمزوّد</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>الملخص</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— غير متاح · ≈ تقديري · ≥ جزئي</translation>
+    </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>تحليل أو مهمة منظّمة</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>سؤال معقّد أو متعدّد الأجزاء</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>محادثة أو طلب أطول</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>يلزم تصحيح</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>تحويل نصي مباشر</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>طلب صريح لقراءة ملف المشروع</translation>
+    </message>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>طلب صريح للاستدلال المتعمّق</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>الطلب الأول: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>متابعة لسياق معقّد أو ملخّص</translation>
+    </message>
+    <message>
+        <source>Historical task feedback</source>
+        <translation>ملاحظات المهام السابقة</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>اختيار يدوي</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>نتائج متعددة للأدوات</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>لا يوجد تقييم صالح؛ استُخدمت القواعد المحلية</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>نتيجة أداة واحدة</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>استعادة الرد</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>مراجعة المسودة الحالية</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>رسالة افتتاحية قصيرة</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>فشل استدعاء الأداة</translation>
     </message>
 </context>
 </TS>

@@ -140,6 +140,7 @@ def run_formatter(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="backslashreplace",
         )
     except OSError as error:
         print(f"clang-format check: {operation} failed: {error}", file=context.stderr)

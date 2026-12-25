@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.130"
+  version: "1.134"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Edit a Harness prompt from its heading or sidebar menu without navigating away from the current chat."
+  changelog: "Keep chat under the pointer at its chosen size. Show input immediately and distinguish local receipts from real model output."
 ---
 # Qt UI Design
 

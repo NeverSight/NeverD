@@ -32,7 +32,7 @@ bool projectRead(const tools::ToolInfo &tool) {
          id == "list_functions" || id == "inspect_function" ||
          id == "list_xrefs" || id == "read_decompilation" ||
          id == "ask_advisor" || id == "submit_result" ||
-         id == "report_goal_progress";
+         id == "report_goal_progress" || id == "end_turn";
 }
 
 QString searchText(QString text) {

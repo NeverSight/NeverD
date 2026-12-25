@@ -7709,8 +7709,50 @@ the attached-worker row when `NEVERD_HARNESS_ND_WORKER` and
 codec fixture. Set `NEVERD_HARNESS_UI_CAPTURES` to an empty directory to
 inspect the panel and menus, including the separate window. Repeat with
 `QT_SCALE_FACTOR=2` in a different directory. Exercise the ⋯ menu from
-both window modes and check that a rejected submission doesn't finish
-the next turn. Do not use a real model or the user's chat data.
+both window modes. Check the initial 560 × 640 size, host clamping,
+explicit resize and reset, opaque reading surface, mirrored actions and
+a theme switch while open. Exercise a queued update during a reply, its
+per-turn breakdown, failed-call filtering and returning to a passage after
+zooming. Check that a stale update cannot interrupt a different turn,
+a background prompt doesn't switch chats, and a saved draft survives a
+restart without restoring a selection. Do not use a real model or the
+user's chat data.
+
+In `workbenchUpdatesFollowTheirTurn`, use a wider, shorter chat and
+the local streaming server. Check the title stays under the pointer
+through a host layout, the reserved footer and detachment. Check the
+user row before the local receipt, the old stream closing and a single
+resumed request. The UI must not show a model acknowledgement or go idle
+until the held response arrives. In the standalone window,
+`steerFromBothComposers` covers Return and Send for main and side chat.
+In both UI tests check the cursor and selection on rejection. Replay a
+chat starting with the same question in the plugin, and switch chats
+before the receipt in the standalone window.
+Run `steerUsesTheSameTurn` for ordered, nonblocking input and
+`stopWinsOverSteering` for direct cancellation. In
+`pendingPlanPreventsEarlyCompletion`, check the model can cancel after a
+live update without turning a progress report into a completed plan.
+In `steerVisibleChatDraft`, compare the effort sent on the wire for a
+multilingual follow-up and for an explicit manual selection.
+
+Run `chatDecisionsFollowTheFloatingWindow` both offscreen and on Cocoa.
+Open History in the workbench, detach and move the chat, open Clear
+history, cancel, close with a question pending, reopen, dismiss with Esc
+and return to the workbench. Check the native transient parent on each
+surface and the widget under Cancel on Cocoa. A visible dialog in the
+widget tree alone is insufficient. Check Tab, Return and the corner close
+button too. For each theme, check the four straight edges in the widget
+capture: one physical pixel (one logical pixel rounded to the device grid
+in high contrast), then opaque fill. Only the corners should be transparent.
+Repeat at fractional scale. The footer must not show a second, squarer
+outline behind the rounded buttons when focus moves.
+
+In standalone Harness, `archivedChatConfirmationStaysAboveSettings`
+uses the real settings overlay and checks both mouse cancellation and Esc.
+`openAndFindInProjectFile` scrolls past the current file before filtering
+and closing the picker. On the software renderer the off-screen glyph
+must disappear without collapsing its slot. At 2×, `modelFormKeepsToolsVisible`
+clicks the controls once the reopened dialog has painted.
 
 Run `gh workflow run gui.yml --ref BRANCH` with the branch under review.
 Use the defaults for the full desktop suite with the fixture SDK.
@@ -8083,7 +8125,9 @@ reference selection. These cases also run in the native Windows/macOS checks;
 `stringsDetachWithSafeDesktopGeometry` restores desktop and project layouts
 into a differently sized main window. It checks both intact and oversized
 floating bounds before double-clicking the Strings tab, painting, docking
-back and double-clicking a row to navigate.
+back and double-clicking a row to navigate. On a smaller screen the fallback
+for an oversized hint must fit inside the available area even when the
+docked tab group is wider than the display.
 `floatingDocksReturnToWorkbench` checks returning through the client title bar,
 its dock button and the tab context menu in both themes. Direct dock actions
 work with the floating lock enabled; title-bar docking first unlocks it.
@@ -8269,7 +8313,8 @@ and array and alignment on a data item. Pseudocode offers only its own
 function's stack variables and function edits, none of the disassembly's item
 definitions, and keeps that function after synchronization is turned off.
 `floatingCommandDialogsStayWithTheirView` checks search, calculator input and
-results, options and other command dialogs against their floating owner.
+results, file and directory inspectors, font settings, plugin manager,
+model scan and other command dialogs against their floating owner.
 It activates the exposed pane and verifies native keyboard focus before
 opening the prompt. It also checks the Search and Jump labels, empty and
 filled fields, persistent format hints and Esc. The named workspace tests
@@ -9199,6 +9244,22 @@ controls. For a variadic callback, check the receiver, format and payload
 on each incoming edge, not only the number of emitted arguments. Recompile
 the i386 caller with regparm(3) and inspect the stack at the callback: the
 ellipsis moves even its two named parameters off the register bank.
+
+For i386 regparm recovery, give the caller three distinct registers and
+one pushed word. Have the callee ignore ECX but use the stack input.
+Check all four positions with and without its definition selected, then
+move the stack location one word beyond the CFA as a negative control.
+Also test an unchanged EAX across a call with no setup move. A segment
+load in a void callee must not turn the selector into a returned integer.
+Check the guest descriptor table and segment base, not just the C spelling.
+For a five-word callback that consumes only ECX, pass different values
+in all three registers and check that the third value reaches its user.
+
+For dynamic ftrace, check both the number of probes and the function
+containing each return PC when caller, callee and probe are compiled
+together. A missing table entry or a different call target must not
+impose that contract. Compare both C routes, including LLVMC NoOpt,
+after recompilation at `-O0` and `-O2`.
 
 For a split i386 logger push, vary both format pointers, include a
 disjoint frame spill between the shared pushes and check the format

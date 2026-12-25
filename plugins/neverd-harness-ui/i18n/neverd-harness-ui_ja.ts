@@ -142,6 +142,14 @@
         <source>Start of reply</source>
         <translation>回答の先頭</translation>
     </message>
+    <message>
+        <source>Update</source>
+        <translation>補足</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms</source>
+        <translation>%1 · %2 ミリ秒</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -282,36 +290,8 @@
         <translation>推論の強度</translation>
     </message>
     <message>
-        <source>Off</source>
-        <translation>オフ</translation>
-    </message>
-    <message>
-        <source>Low</source>
-        <translation>低</translation>
-    </message>
-    <message>
-        <source>Medium</source>
-        <translation>中</translation>
-    </message>
-    <message>
-        <source>High</source>
-        <translation>高</translation>
-    </message>
-    <message>
-        <source>Extra high</source>
-        <translation>非常に高い</translation>
-    </message>
-    <message>
-        <source>Maximum</source>
-        <translation>最大</translation>
-    </message>
-    <message>
         <source>Effort: %1</source>
         <translation>推論: %1</translation>
-    </message>
-    <message>
-        <source>Auto</source>
-        <translation>自動</translation>
     </message>
     <message>
         <source>Model settings… · %1</source>
@@ -553,6 +533,58 @@
         <source>View queued messages</source>
         <translation>送信待ちのメッセージを表示</translation>
     </message>
+    <message>
+        <source>Append local draft</source>
+        <translation>ローカルの下書きを末尾に追加</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Delete local draft?</source>
+        <translation>ローカルの下書きを削除しますか？</translation>
+    </message>
+    <message>
+        <source>Delete local draft…</source>
+        <translation>ローカルの下書きを削除…</translation>
+    </message>
+    <message>
+        <source>Drafts</source>
+        <translation>下書き</translation>
+    </message>
+    <message>
+        <source>Load local draft</source>
+        <translation>ローカルの下書きを読み込む</translation>
+    </message>
+    <message>
+        <source>Only the saved copy for this chat will be deleted. Your input will stay here.</source>
+        <translation>このチャットの保存済みの下書きのみを削除します。入力中のテキストは残ります。</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>置換</translation>
+    </message>
+    <message>
+        <source>Replace local draft?</source>
+        <translation>ローカルの下書きを置き換えますか？</translation>
+    </message>
+    <message>
+        <source>Replace local draft…</source>
+        <translation>ローカルの下書きを置き換え…</translation>
+    </message>
+    <message>
+        <source>Save draft locally?</source>
+        <translation>下書きをローカルに保存しますか？</translation>
+    </message>
+    <message>
+        <source>Save draft locally…</source>
+        <translation>下書きをローカルに保存…</translation>
+    </message>
+    <message>
+        <source>Save only the text and cursor for this chat on this device. Nothing will be sent.</source>
+        <translation>このチャットのテキストとカーソル位置のみをこの端末に保存します。送信はしません。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -673,6 +705,30 @@
         <source>Rewind</source>
         <translation>巻き戻す</translation>
     </message>
+    <message>
+        <source>Sending…</source>
+        <translation>送信中…</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>トークン使用量を隠す</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>モデルが追記に応答中…</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>トークン使用量を表示</translation>
+    </message>
+    <message>
+        <source>Update received</source>
+        <translation>追記を受信しました</translation>
+    </message>
+    <message>
+        <source>Back to reading</source>
+        <translation>元の位置に戻る</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>
@@ -699,6 +755,10 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>使用量不明: %1 件</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>推論トークン：%1</translation>
     </message>
 </context>
 <context>
@@ -889,6 +949,194 @@
     <message>
         <source>Image</source>
         <translation>画像</translation>
+    </message>
+</context>
+<context>
+    <name>ExecutionView</name>
+    <message>
+        <source>Steps: %1</source>
+        <translation>ステップ：%1</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>フィルターを解除</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>失敗した呼び出しをコピー</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>ツール呼び出しをコピー</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>失敗した呼び出しのみ表示</translation>
+    </message>
+</context>
+<context>
+    <name>ModelSettings</name>
+    <message>
+        <source>Extra high</source>
+        <translation>非常に高い</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>低</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>最大</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>オフ</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推論: %1</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>入力 %1 · 出力 %2 · 所要時間 %3</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>回答</translation>
+    </message>
+    <message>
+        <source>Brief replies</source>
+        <translation>短い返信</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>キャッシュヒット %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>キャッシュヒット %1（一部）</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>難易度の判定</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>モデルの判定：複雑な作業</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>モデルの判定：単純作業</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>モデルの判定：通常の推論</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>プロバイダーの既定値</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>再試行</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>要約</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 未報告 · ≈ 推定 · ≥ 一部のみ</translation>
+    </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>分析または構造化タスク</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>複雑な質問または複数の問い</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>通常の会話または長いリクエスト</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>修正が必要</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>単純なテキスト変換</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>プロジェクトファイルの明示的な読み取り</translation>
+    </message>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>深い推論を明示的に指定</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>最初のリクエスト：%1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>複雑な内容または要約した文脈への追加質問</translation>
+    </message>
+    <message>
+        <source>Historical task feedback</source>
+        <translation>過去のタスクの評価</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>手動で選択</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>複数のツール結果</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>有効な判定が得られなかったためローカルのルールを使用</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>ツール結果 1 件</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>応答の復旧</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>下書きを修正中</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>短い最初のメッセージ</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>ツール呼び出し失敗</translation>
     </message>
 </context>
 </TS>

@@ -1234,12 +1234,27 @@ chat has focus, **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists
 shortcuts, **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
 instead of saving the analysis. Focus a workbench view for its shortcuts.
 
-The chat header holds **New chat**, **Chat history**, **⋯** and **Close**.
-Use **⋯** for reading size, history navigation, Markdown export, local
-system prompts and window controls. Drag the title past the workbench edge
+The chat opens at **560 × 640** logical pixels or fits the available
+workbench. Drag any edge to resize. The chat keeps that size as the
+answer streams in. Drag the title past the workbench edge
 or choose **⋯ → Open chat in a separate window**. Return it from the same
-menu. Double-click the title to reset its position. Neither action sends
-a selection: the arrow in the composer opens a separate transfer preview.
+menu. Double-click the title to restore the default size and position.
+Moving the chat never sends a selection. Confirmations, the Markdown save
+dialog and the transfer preview from the composer open on the chat's
+current window. For chat and draft confirmations, the question is the
+title. **Cancel**, **Esc**, the **×** in the corner and closing the chat
+all dismiss the question without discarding your draft.
+
+During a reply, **Alt+Enter** sends a live update. You see the message
+immediately. The model interprets it in context; receipt is not a reply.
+Use **Stop** or `/stop` to cancel directly and pause queued questions.
+**Ctrl+Shift+Enter** queues text for later instead.
+
+Use **⋯ → Drafts → Save draft locally…** to keep a text-only copy for
+this chat after closing the workbench. **Ctrl+S** only swaps in memory.
+Right-click a chat in history to edit its system prompt without switching.
+Use **⋯ → Navigate chat** to jump to a question, heading, execution or
+evidence. **Back to reading** returns to the original passage.
 
 | Key | Action |
 | --- | --- |

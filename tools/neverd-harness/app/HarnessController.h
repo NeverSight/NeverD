@@ -53,9 +53,14 @@ public:
   QJsonObject workbenchUsage(const WorkbenchConversation *preview,
                              const QString &id, QString &error) const;
   QJsonObject workbenchPromptSettings(const WorkbenchConversation *preview,
-                                      const QString &id, QString &error) const;
-  bool updateWorkbenchPromptSettings(const QJsonObject &before,
+                                      const QString &active,
+                                      const QString &target,
+                                      QString &error) const;
+  bool updateWorkbenchPromptSettings(const QString &target,
+                                     const QJsonObject &before,
                                      const QJsonObject &layers, QString &error);
+  QJsonObject workbenchDraft(const WorkbenchConversation *preview) const;
+  bool storeWorkbenchDraft(const QString &text, int cursor);
   bool activateWorkbenchChat(QString &error);
   bool copyWorkbenchChat(qsizetype row, bool rewind);
   bool deleteWorkbenchChats(const QStringList &ids, bool clear);

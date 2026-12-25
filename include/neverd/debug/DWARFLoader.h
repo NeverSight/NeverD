@@ -143,6 +143,13 @@ public:
   embeddedParameterlessDefinitions(const BinaryImage &Image,
                                    std::span<const va_t> Entries);
 
+  /// Widths of fixed C parameters whose entry locations prove the
+  /// i386 regparm(3) prefix and consecutive CFA-relative stack suffix.
+  /// As above, require sorted linked entries and no hidden result.
+  static std::map<va_t, std::vector<uint16_t>>
+  embeddedI386RegparmParameters(const BinaryImage &Image,
+                                std::span<const va_t> Entries);
+
   /// Pointer positions in fixed C signatures with one integer carrier per
   /// parameter and no hidden result. Entries must be sorted as above.
   static std::map<va_t, std::vector<bool>>

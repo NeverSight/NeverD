@@ -74,27 +74,27 @@ void MessageText::render(const QString &text, int zoom, bool growing) {
   const auto previous = textCursor();
   const auto first = previous.anchor();
   const auto last = previous.position();
-  const auto ink = Color("Text");
-  const auto paper = Color("Base");
-  const bool dark =
-      !Color.highContrast() && paper.lightness() < ink.lightness();
+  // Use the same code ink and light-theme keyword adjustment as
+  // Theme.readingPalette in the standalone Harness.
+  const bool hc = Color.highContrast();
+  const bool dark = Color.dark() && !hc;
+  const auto ink = Color("CodeDefault");
+  const auto foreground = Color.foreground();
   const auto prose = dark ? mix(ink, Color("TabActiveText"), 0.48f) : ink;
   const auto token = [&](const char *name) {
-    return mix(Color(name), ink,
-               Color.highContrast() ? 0.34f
-               : dark               ? 0.13f
-                                    : 0.17f);
+    return mix(Color(name), foreground, hc ? 0.34f : dark ? 0.13f : 0.17f);
   };
+  const auto keyword = token("CodeKeyword");
+  const auto constant = token("CodeConstant");
   const QVariantMap syntax{
-      {"inlineCode", Color.highContrast()
-                         ? token("CodeConstant")
-                         : mix(token("CodeConstant"), prose, 0.35f)},
-      {"keyword", token("CodeKeyword")},
+      {"inlineCode", hc ? constant : mix(constant, ink, dark ? 0.36f : 0.45f)},
+      {"keyword",
+       dark || hc ? keyword : mix(keyword, Color("IconView"), 0.58f)},
       {"control", token("CodeControl")},
       {"type", token("CodeType")},
       {"function", token("CodeFunction")},
       {"variable", token("CodeVariable")},
-      {"constant", token("CodeConstant")},
+      {"constant", constant},
       {"number", token("CodeNumber")},
       {"string", token("CodeString")},
       {"comment", token("CodeComment")},
@@ -196,21 +196,24 @@ void MessageText::paintEvent(QPaintEvent *event) {
   QPainter p(viewport());
   p.translate(-horizontalScrollBar()->value(), -verticalScrollBar()->value());
   p.setRenderHint(QPainter::Antialiasing);
-  const auto paper = Color("Base");
   const auto ink = Color("Text");
   const bool hc = Color.highContrast();
-  const auto rule = hc ? ink : mix(paper, ink, 0.14f);
-  const auto header = hc ? paper : mix(paper, ink, 0.09f);
+  const bool dark = Color.dark();
+  const auto rule = hc ? Color("Border") : Color.layer(dark ? 0.095f : 0.122f);
+  const auto code = Color(hc ? "Window" : "AlternateBase");
+  const auto header = hc ? code : Color.layer(dark ? 0.065f : 0.053f);
+  const auto secondary = Color.secondary();
   p.setPen(hc ? QPen(ink) : QPen(Qt::NoPen));
-  p.setBrush(header);
+  p.setBrush(hc ? Color.paper() : Color.layer(dark ? 0.098f : 0.075f));
   for (const auto &box : std::as_const(Inline))
     p.drawRoundedRect(box.toRectF(), 4, 4);
   for (const auto &quote : std::as_const(Quotes)) {
     const auto box = quote.toRectF();
     p.fillRect(QRectF(isRightToLeft() ? box.right() - 3 : box.left(), box.top(),
                       3, box.height()),
-               hc ? ink : Color("SecondaryText"));
+               hc ? ink : secondary);
   }
+  p.setBrush(header);
   for (const auto &box : std::as_const(Headers))
     p.drawRoundedRect(box.toRectF(), 5, 5);
   for (const auto &line : std::as_const(Rules))
@@ -220,7 +223,7 @@ void MessageText::paintEvent(QPaintEvent *event) {
     const auto box = data["bounds"].toRectF().adjusted(0.5, 3, -0.5, -3);
     const auto height = data["headerHeight"].toReal();
     p.setPen(QPen(rule));
-    p.setBrush(hc ? paper : mix(paper, ink, 0.045f));
+    p.setBrush(code);
     p.drawRoundedRect(box, 9, 9);
     p.setPen(Qt::NoPen);
     p.setBrush(header);
@@ -228,7 +231,7 @@ void MessageText::paintEvent(QPaintEvent *event) {
     band.setHeight(height - 1);
     p.drawRoundedRect(band, 8, 8);
     p.fillRect(QRectF(band.left(), band.bottom() - 8, band.width(), 8), header);
-    p.setPen(Color("SecondaryText"));
+    p.setPen(secondary);
     const auto language = data["language"].toString().simplified();
     const auto label =
         band.adjusted(data["padding"].toReal(), 0, -height - 10, 0);

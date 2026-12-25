@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "DisassemblyView.h"
 #include "MainWindow.h"
 #include "PluginServices.h"
 
@@ -44,7 +45,7 @@ QMessageBox *preview(QWidget *parent, const QString &title,
 }
 } // namespace
 
-void MainWindow::previewObservation(const QString &question) {
+void MainWindow::previewObservation(QWidget *owner, const QString &question) {
   const auto captured = session_.pluginServices().currentContext();
   const auto peer = investigation_;
   const auto target = destination_;
@@ -62,7 +63,7 @@ void MainWindow::previewObservation(const QString &question) {
     return;
   }
   auto *box = preview(
-      this, tr("Send selection to investigation?"),
+      owner, tr("Send selection to investigation?"),
       target["destination"].toString() + "\n" + session_.projectPath() + "\n" +
           target["evidence"].toString() + " · " +
           captured["address"].toString() + " · " + session_.revision() +
@@ -141,12 +142,11 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
               investigation_->disconnectFromServer();
             investigation_ = peer;
             destination_ = request;
-            raise();
-            activateWindow();
-            // Use the verified, rebased destination. X normally resolves the
-            // focused operand, which may belong to another tab or cursor.
+            raiseWorkspace();
+            // Use the verified destination and its listing. Focus can still
+            // be in Harness or on a different tab when the link completes.
             if (!refs.isUndefined())
-              showReferencesDialog(target, refs == "to", nullptr);
+              showReferencesDialog(target, refs == "to", disassembly_);
             answer(peer, "linked");
           });
           return;
@@ -224,7 +224,7 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
                   value["name"] != review[undo ? "after" : "before"])
                 return answer(peer, "rejected", stale);
               auto *box = preview(
-                  this,
+                  raiseWorkspace(),
                   undo ? tr("Undo reviewed rename?")
                        : tr("Approve this rename?"),
                   session_.projectPath() + "\n" + review["address"].toString() +
@@ -248,8 +248,6 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
                               publicationFailed(peer, code, reason, stale);
                             });
                       });
-              raise();
-              activateWindow();
               box->open();
             },
             failed);
