@@ -542,6 +542,40 @@ TEST(UpdateCheck, FetchesManifestThenFallsBackToReleases) {
             "https://example.test/download/SHA256SUMS");
 }
 
+TEST(UpdateCheck, RejectsInvalidMetadataFieldTypes) {
+  std::string Error;
+  EXPECT_FALSE(parseManifest(R"({"tag":0})", &Error));
+  EXPECT_FALSE(Error.empty());
+  Error.clear();
+  EXPECT_FALSE(parseManifest(
+      R"({"release_id":"3389.0.9","assets":[{"name":0}]})", &Error));
+  EXPECT_FALSE(Error.empty());
+  Error.clear();
+  EXPECT_FALSE(parseGitHubReleases(R"([{"tag_name":0}])", Channel::Stable,
+                                  &Error));
+  EXPECT_FALSE(Error.empty());
+  Error.clear();
+  EXPECT_FALSE(parseGitHubReleases(
+      R"([{"tag_name":"v3389.0.9","assets":[
+        {"name":"NeverD.pkg","browser_download_url":0}]}])",
+      Channel::Stable, &Error));
+  EXPECT_FALSE(Error.empty());
+
+  std::map<std::string, std::string> Pages;
+  Pages[manifestUrl(Channel::Stable)] = R"({"tag":0})";
+  Pages[releasesApiUrl()] = R"([{"tag_name":"v3389.0.8","assets":[]}])";
+  auto Fetch = [&](std::string_view Url, std::string &Body, std::string *) {
+    const auto Found = Pages.find(std::string(Url));
+    if (Found == Pages.end())
+      return false;
+    Body = Found->second;
+    return true;
+  };
+  const auto Fallback = fetchAvailableRelease(Channel::Stable, Fetch);
+  ASSERT_TRUE(Fallback);
+  EXPECT_EQ(Fallback->Version.ReleaseId, "3389.0.8");
+}
+
 TEST(UpdateDigest, PrefersAssetShaThenSums) {
   UpdateAsset Asset;
   Asset.Name = "NeverD.pkg";

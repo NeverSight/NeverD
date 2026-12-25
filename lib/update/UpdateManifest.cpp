@@ -76,14 +76,8 @@ std::string releasesApiUrl() {
 }
 
 std::optional<UpdateRelease> parseManifest(std::string_view JsonText,
-                                           std::string *Error) {
-  Json Root;
-  try {
-    Root = Json::parse(JsonText);
-  } catch (const Json::exception &Ex) {
-    setError(Error, Ex.what());
-    return std::nullopt;
-  }
+                                           std::string *Error) try {
+  const Json Root = Json::parse(JsonText);
   if (!Root.is_object()) {
     setError(Error, "update manifest is not an object");
     return std::nullopt;
@@ -110,18 +104,15 @@ std::optional<UpdateRelease> parseManifest(std::string_view JsonText,
         Release.Assets.push_back(std::move(*Asset));
   }
   return Release;
+} catch (const Json::exception &Ex) {
+  setError(Error, Ex.what());
+  return std::nullopt;
 }
 
 std::optional<UpdateRelease> parseGitHubReleases(std::string_view JsonText,
                                                  Channel Wanted,
-                                                 std::string *Error) {
-  Json Root;
-  try {
-    Root = Json::parse(JsonText);
-  } catch (const Json::exception &Ex) {
-    setError(Error, Ex.what());
-    return std::nullopt;
-  }
+                                                 std::string *Error) try {
+  const Json Root = Json::parse(JsonText);
   if (!Root.is_array()) {
     setError(Error, "GitHub releases payload is not a list");
     return std::nullopt;
@@ -161,6 +152,9 @@ std::optional<UpdateRelease> parseGitHubReleases(std::string_view JsonText,
         Best.Assets.push_back(std::move(*Asset));
   }
   return Best;
+} catch (const Json::exception &Ex) {
+  setError(Error, Ex.what());
+  return std::nullopt;
 }
 
 namespace {
