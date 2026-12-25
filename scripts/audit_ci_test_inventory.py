@@ -98,7 +98,9 @@ class AuditResult:
         return tuple(sorted(record.name for record in self.selected_records))
 
 
-def _parse_test(index: int, raw_test: object) -> TestRecord:
+def _parse_test(
+    index: int, raw_test: object, label_pool: dict[frozenset[str], frozenset[str]]
+) -> TestRecord:
     if not isinstance(raw_test, dict):
         raise InventoryError(f"test entry {index} is not an object")
 
@@ -122,7 +124,10 @@ def _parse_test(index: int, raw_test: object) -> TestRecord:
         ):
             raise InventoryError(f"test {name!r} has malformed LABELS")
         labels.update(value)
-    return TestRecord(name=name, labels=frozenset(labels))
+    # Registrations typically repeat a small number of immutable owner sets.
+    # Share equal sets within this inventory rather than retaining a copy each.
+    frozen_labels = frozenset(labels)
+    return TestRecord(name=name, labels=label_pool.setdefault(frozen_labels, frozen_labels))
 
 
 def parse_inventory(document: object) -> tuple[TestRecord, ...]:
@@ -135,7 +140,10 @@ def parse_inventory(document: object) -> tuple[TestRecord, ...]:
     if not isinstance(raw_tests, list):
         raise InventoryError("CTest JSON has no tests list")
 
-    records = tuple(_parse_test(index, test) for index, test in enumerate(raw_tests))
+    label_pool: dict[frozenset[str], frozenset[str]] = {}
+    records = tuple(
+        _parse_test(index, test, label_pool) for index, test in enumerate(raw_tests)
+    )
     if not records:
         raise InventoryError("CTest discovered zero tests")
     return records
