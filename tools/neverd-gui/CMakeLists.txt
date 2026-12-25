@@ -372,6 +372,17 @@ if(BUILD_TESTING)
   set_tests_properties(NeverDGuiLibraryView PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
+  qt_add_executable(neverd-gui-signature-download-tests
+    tests/SignatureDownloadTests.cpp)
+  target_link_libraries(neverd-gui-signature-download-tests PRIVATE
+    neverd_gui_app Qt6::Test Qt6::Network)
+  set_target_properties(neverd-gui-signature-download-tests PROPERTIES
+    WIN32_EXECUTABLE FALSE)
+  add_test(NAME NeverDGuiSignatureDownload
+    COMMAND neverd-gui-signature-download-tests)
+  set_tests_properties(NeverDGuiSignatureDownload PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30 LABELS "GUI;Signatures")
+
   qt_add_executable(neverd-gui-unit-tests tests/WorkbenchUnitTests.cpp)
   qt_add_executable(neverd-gui-wheel-tests tests/WheelInputTests.cpp)
   target_link_libraries(neverd-gui-wheel-tests PRIVATE neverd_gui_app Qt6::Test)

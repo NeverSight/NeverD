@@ -20,14 +20,18 @@ The CLI's `--auto` uses the same fallback after `signature/` beside `neverd`
 and the legacy `signatures/` directories; `--sig-base` overrides the search.
 Fallback directories must contain `pe`, `elf`, `macho` and `features`.
 macOS release packages omit the signature tree so the signed app stays small.
-`neverd sigs --fetch` downloads `neverd-<version>-signatures.tar.xz` from
-NeverSight/NeverD GitHub Releases, checks `SHA256SUMS` when it is published,
-and installs the tree into the user data directory. The workbench offers the
-same download when **Apply bundled signatures** or automatic application finds
-no local tree. `NEVERD_SIGNATURE_URL`, `NEVERD_SIGNATURE_SUMS_URL`,
-`NEVERD_SIGNATURE_TAG` and `NEVERD_SIGNATURE_SHA256` override the release
-location for tests and nightly tags. Offline users can extract the archive
-into that user data directory themselves.
+`neverd sigs --fetch` queries NeverSight/NeverD GitHub Releases and downloads
+the newest `*-signatures.tar.xz` archive, including daily nightly prereleases.
+It checks `SHA256SUMS` when that release publishes it, and installs the tree
+into the user data directory. The workbench offers the same download when
+**Apply bundled signatures** or automatic application finds no local tree.
+`NEVERD_SIGNATURE_URL` and `NEVERD_SIGNATURE_TAG` pin a specific archive.
+`NEVERD_SIGNATURE_SUMS_URL`, `NEVERD_SIGNATURE_SHA256` and
+`NEVERD_SIGNATURE_RELEASES_API_URL` override the checksum listing and the
+releases query for tests. If the releases listing cannot be read, NeverD
+falls back to `neverd-<version>-signatures.tar.xz` on the `v<version>`
+release. Offline users can extract the archive into that user data directory
+themselves.
 
 Selection proceeds through three independent dimensions:
 

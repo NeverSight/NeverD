@@ -25,6 +25,8 @@ namespace {
 
 constexpr long long SignatureArchiveMaxBytes = 8LL * 1024 * 1024 * 1024;
 constexpr long SignatureArchiveTimeoutSeconds = 4 * 60 * 60;
+constexpr long long SignatureReleasesMaxBytes = 32LL * 1024 * 1024;
+constexpr long SignatureReleasesTimeoutSeconds = 60;
 
 std::string fileSHA256(const std::filesystem::path &Path) {
   std::ifstream In(Path, std::ios::binary);
@@ -60,6 +62,21 @@ void reportProgress(uint64_t Received, uint64_t Total) {
   llvm::errs().flush();
 }
 
+std::string discoverSignatureReleases(const std::filesystem::path &Work) {
+  const auto Listing = Work / "releases.json";
+  const std::string UserAgent =
+      neverd::sigs::signatureGitHubUserAgent(VersionString);
+  const std::vector<std::string> Headers = {
+      std::string("Accept: ") + neverd::sigs::SignatureGitHubJSONAccept};
+  const auto Result =
+      fetchURL(neverd::sigs::signatureReleasesAPIURL(), Listing, {},
+               SignatureReleasesMaxBytes, SignatureReleasesTimeoutSeconds,
+               UserAgent, Headers);
+  if (Result.Status != 200)
+    return {};
+  return readFile(Listing);
+}
+
 } // namespace
 
 int runSigFetch() { return fetchSignatureLibrary(); }
@@ -79,27 +96,42 @@ int fetchSignatureLibrary() {
     return 1;
   }
 
-  const std::string ArchiveName =
-      neverd::sigs::signatureArchiveName(VersionString);
-  const std::string ArchiveURL =
-      neverd::sigs::signatureArchiveURL(VersionString);
-  const std::string SumsURL = neverd::sigs::signatureSumsURL(VersionString);
   const auto Work = Destination.parent_path() / "signature-download";
   std::filesystem::create_directories(Work, EC);
+
+  std::string ReleasesJSON;
+  const bool Discover = neverd::sigs::signatureDownloadNeedsReleaseQuery();
+  if (Discover)
+    ReleasesJSON = discoverSignatureReleases(Work);
+  const auto Source =
+      neverd::sigs::resolveSignatureDownload(VersionString, ReleasesJSON);
+  if (Discover && neverd::sigs::signatureAssetsFromReleasesJSON(ReleasesJSON)
+                      .ArchiveURL.empty())
+    llvm::errs() << "Could not find a signature archive on GitHub Releases; "
+                    "trying "
+                 << Source.ArchiveURL << "\n";
+
   const auto SumsFile = Work / "SHA256SUMS";
-  const auto ArchiveFile = Work / ArchiveName;
+  const auto ArchiveFile = Work / Source.ArchiveName;
+  const std::string UserAgent =
+      neverd::sigs::signatureGitHubUserAgent(VersionString);
 
   std::string Sums;
-  const auto SumsResult = fetchURL(SumsURL, SumsFile, {});
-  if (SumsResult.Status == 200)
-    Sums = readFile(SumsFile);
-  else
+  if (!Source.SumsURL.empty()) {
+    const auto SumsResult =
+        fetchURL(Source.SumsURL, SumsFile, {}, 0, 0, UserAgent);
+    if (SumsResult.Status == 200)
+      Sums = readFile(SumsFile);
+    else
+      llvm::errs() << "SHA256SUMS was not available; continuing without it\n";
+  } else {
     llvm::errs() << "SHA256SUMS was not available; continuing without it\n";
+  }
 
-  llvm::errs() << "Downloading " << ArchiveURL << "\n";
-  const auto ArchiveResult =
-      fetchURL(ArchiveURL, ArchiveFile, reportProgress,
-               SignatureArchiveMaxBytes, SignatureArchiveTimeoutSeconds);
+  llvm::errs() << "Downloading " << Source.ArchiveURL << "\n";
+  const auto ArchiveResult = fetchURL(
+      Source.ArchiveURL, ArchiveFile, reportProgress, SignatureArchiveMaxBytes,
+      SignatureArchiveTimeoutSeconds, UserAgent);
   llvm::errs() << "\n";
   if (ArchiveResult.Status != 200) {
     llvm::WithColor::error()
@@ -115,7 +147,7 @@ int fetchSignatureLibrary() {
   }
 
   const auto Expected =
-      neverd::sigs::expectedSignatureDigest(Sums, ArchiveName);
+      neverd::sigs::expectedSignatureDigest(Sums, Source.ArchiveName);
   if (!Expected.empty()) {
     const auto Actual = fileSHA256(ArchiveFile);
     if (Actual != Expected) {
@@ -134,8 +166,8 @@ int fetchSignatureLibrary() {
     return 1;
   }
   std::filesystem::remove_all(Work, EC);
-  llvm::outs() << "Installed signatures in "
-               << neverd::pathToUTF8(Destination) << "\n";
+  llvm::outs() << "Installed signatures in " << neverd::pathToUTF8(Destination)
+               << "\n";
   return 0;
 }
 

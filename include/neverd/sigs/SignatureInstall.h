@@ -55,11 +55,46 @@ std::filesystem::path resolveSignatureTree(const SignatureTreeQuery &Query);
 std::filesystem::path signatureInstallDirectory();
 
 /// GitHub release tag, archive URL and SHA256SUMS URL. Environment overrides
-/// exist for tests and nightly tags.
+/// exist for tests and pinned tags. These name the version-pinned fallback
+/// used when release discovery is skipped or fails.
 std::string signatureReleaseTag(std::string_view Version);
 std::string signatureArchiveName(std::string_view Version);
 std::string signatureArchiveURL(std::string_view Version);
 std::string signatureSumsURL(std::string_view Version);
+
+/// Archive filename and download URLs chosen for one signature fetch.
+struct SignatureDownloadSource {
+  std::string ArchiveName;
+  std::string ArchiveURL;
+  /// Empty when the chosen release publishes no SHA256SUMS asset.
+  std::string SumsURL;
+};
+
+/// True when neither NEVERD_SIGNATURE_URL nor NEVERD_SIGNATURE_TAG is set, so
+/// the caller should query the GitHub Releases listing before resolving URLs.
+bool signatureDownloadNeedsReleaseQuery();
+
+/// GitHub Releases listing URL. NEVERD_SIGNATURE_RELEASES_API_URL overrides
+/// the default NeverSight/NeverD listing for local HTTP tests.
+std::string signatureReleasesAPIURL();
+
+/// User-Agent sent with the releases listing and the archive download.
+std::string signatureGitHubUserAgent(std::string_view Version);
+
+/// Accept header required by the GitHub Releases API.
+inline constexpr const char *SignatureGitHubJSONAccept =
+    "application/vnd.github+json";
+
+/// Newest non-draft release that publishes a *-signatures.tar.xz asset.
+/// Prereleases, including daily nightlies, are eligible. Empty ArchiveURL
+/// when \p JSON is unusable or no matching asset is present.
+SignatureDownloadSource signatureAssetsFromReleasesJSON(std::string_view JSON);
+
+/// NEVERD_SIGNATURE_URL and NEVERD_SIGNATURE_TAG win. Otherwise use the
+/// assets discovered in \p ReleasesJSON, then the version-pinned GitHub URL.
+SignatureDownloadSource
+resolveSignatureDownload(std::string_view Version,
+                         std::string_view ReleasesJSON = {});
 
 /// Hex digest recorded for \p FileName in a SHA256SUMS listing, or empty.
 std::string sha256FromSums(std::string_view Sums, std::string_view FileName);

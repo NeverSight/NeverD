@@ -21,15 +21,22 @@ class SignatureInstallTest : public ::testing::Test {
 protected:
   void SetUp() override {
     Root = std::filesystem::temp_directory_path() /
-           ("neverd-signature-install-" + std::to_string(reinterpret_cast<uintptr_t>(this)));
+           ("neverd-signature-install-" +
+            std::to_string(reinterpret_cast<uintptr_t>(this)));
     std::filesystem::remove_all(Root);
     std::filesystem::create_directories(Root);
     SavedHome = take("HOME");
     SavedOverride = take("NEVERD_SIGNATURE_DIR");
     SavedXdg = take("XDG_DATA_HOME");
+    SavedURL = take("NEVERD_SIGNATURE_URL");
+    SavedTag = take("NEVERD_SIGNATURE_TAG");
+    SavedSums = take("NEVERD_SIGNATURE_SUMS_URL");
     set("HOME", (Root / "home").string());
     unset("NEVERD_SIGNATURE_DIR");
     unset("XDG_DATA_HOME");
+    unset("NEVERD_SIGNATURE_URL");
+    unset("NEVERD_SIGNATURE_TAG");
+    unset("NEVERD_SIGNATURE_SUMS_URL");
     std::filesystem::create_directories(Root / "home");
   }
 
@@ -37,6 +44,9 @@ protected:
     restore("HOME", SavedHome);
     restore("NEVERD_SIGNATURE_DIR", SavedOverride);
     restore("XDG_DATA_HOME", SavedXdg);
+    restore("NEVERD_SIGNATURE_URL", SavedURL);
+    restore("NEVERD_SIGNATURE_TAG", SavedTag);
+    restore("NEVERD_SIGNATURE_SUMS_URL", SavedSums);
     std::filesystem::remove_all(Root);
   }
 
@@ -74,7 +84,7 @@ protected:
   }
 
   std::filesystem::path Root;
-  std::string SavedHome, SavedOverride, SavedXdg;
+  std::string SavedHome, SavedOverride, SavedXdg, SavedURL, SavedTag, SavedSums;
 };
 
 TEST_F(SignatureInstallTest, RelativeTreeWinsOverFallback) {
@@ -126,6 +136,108 @@ TEST_F(SignatureInstallTest, ParsesSha256Sums) {
       "other.tar.xz\n";
   EXPECT_EQ(sha256FromSums(Sums, "neverd-1-signatures.tar.xz"),
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+}
+
+namespace {
+
+constexpr const char *NightlyArchive =
+    "neverd-3389.0.1-nightly.20261224-signatures.tar.xz";
+constexpr const char *NightlyArchiveURL =
+    "https://github.com/NeverSight/NeverD/releases/download/"
+    "v3389.0.1-nightly.20261224/"
+    "neverd-3389.0.1-nightly.20261224-signatures.tar.xz";
+constexpr const char *NightlySumsURL =
+    "https://github.com/NeverSight/NeverD/releases/download/"
+    "v3389.0.1-nightly.20261224/SHA256SUMS";
+
+std::string ReleasesJSON() {
+  return R"JSON([
+    {"draft": true, "prerelease": true, "assets": [
+      {"name": "neverd-draft-signatures.tar.xz",
+       "browser_download_url": "https://example.test/draft-signatures.tar.xz"},
+      {"name": "SHA256SUMS",
+       "browser_download_url": "https://example.test/draft-SHA256SUMS"}
+    ]},
+    {"draft": false, "prerelease": false, "assets": [
+      {"name": "neverd-3389.0.1-linux-x86_64.tar.xz",
+       "browser_download_url": "https://example.test/linux.tar.xz"}
+    ]},
+    {"draft": false, "prerelease": true, "assets": [
+      {"name": "neverd-3389.0.1-nightly.20261224-signatures.tar.xz",
+       "browser_download_url": "https://github.com/NeverSight/NeverD/releases/download/v3389.0.1-nightly.20261224/neverd-3389.0.1-nightly.20261224-signatures.tar.xz"},
+      {"name": "SHA256SUMS",
+       "browser_download_url": "https://github.com/NeverSight/NeverD/releases/download/v3389.0.1-nightly.20261224/SHA256SUMS"}
+    ]},
+    {"draft": false, "prerelease": false, "assets": [
+      {"name": "neverd-3389.0.1-signatures.tar.xz",
+       "browser_download_url": "https://example.test/older-signatures.tar.xz"},
+      {"name": "SHA256SUMS",
+       "browser_download_url": "https://example.test/older-SHA256SUMS"}
+    ]}
+  ])JSON";
+}
+
+} // namespace
+
+TEST_F(SignatureInstallTest, ReleaseParserSkipsDraftsAndTakesNewestNightly) {
+  const auto Source = signatureAssetsFromReleasesJSON(ReleasesJSON());
+  EXPECT_EQ(Source.ArchiveName, NightlyArchive);
+  EXPECT_EQ(Source.ArchiveURL, NightlyArchiveURL);
+  EXPECT_EQ(Source.SumsURL, NightlySumsURL);
+}
+
+TEST_F(SignatureInstallTest, ReleaseParserSkipsReleasesWithoutSignatures) {
+  const std::string JSON = R"JSON([
+    {"draft": false, "assets": [
+      {"name": "SHA256SUMS", "browser_download_url": "https://example.test/SHA256SUMS"}
+    ]},
+    {"draft": false, "prerelease": true, "assets": [
+      {"name": "neverd-nightly-signatures.tar.xz",
+       "browser_download_url": "https://example.test/nightly-signatures.tar.xz"}
+    ]}
+  ])JSON";
+  const auto Source = signatureAssetsFromReleasesJSON(JSON);
+  EXPECT_EQ(Source.ArchiveName, "neverd-nightly-signatures.tar.xz");
+  EXPECT_EQ(Source.ArchiveURL,
+            "https://example.test/nightly-signatures.tar.xz");
+  EXPECT_TRUE(Source.SumsURL.empty());
+}
+
+TEST_F(SignatureInstallTest, ReleaseParserRejectsUnusableJSON) {
+  EXPECT_TRUE(signatureAssetsFromReleasesJSON("{").ArchiveURL.empty());
+  EXPECT_TRUE(signatureAssetsFromReleasesJSON("{\"message\":\"rate limited\"}")
+                  .ArchiveURL.empty());
+  EXPECT_TRUE(signatureAssetsFromReleasesJSON("[]").ArchiveURL.empty());
+}
+
+TEST_F(SignatureInstallTest, ResolvePrefersURLAndTagOverrides) {
+  set("NEVERD_SIGNATURE_URL", "https://example.test/custom.tar.xz");
+  auto Source = resolveSignatureDownload("3389.0.1", ReleasesJSON());
+  EXPECT_EQ(Source.ArchiveURL, "https://example.test/custom.tar.xz");
+  unset("NEVERD_SIGNATURE_URL");
+
+  set("NEVERD_SIGNATURE_TAG", "v3389.0.1-nightly.20261224");
+  Source = resolveSignatureDownload("3389.0.1", ReleasesJSON());
+  EXPECT_EQ(Source.ArchiveName, NightlyArchive);
+  EXPECT_EQ(Source.ArchiveURL,
+            std::string("https://github.com/NeverSight/NeverD/releases/"
+                        "download/v3389.0.1-nightly.20261224/") +
+                NightlyArchive);
+  unset("NEVERD_SIGNATURE_TAG");
+}
+
+TEST_F(SignatureInstallTest, ResolveUsesDiscoveredReleaseThenFallsBack) {
+  EXPECT_TRUE(signatureDownloadNeedsReleaseQuery());
+  auto Source = resolveSignatureDownload("3389.0.1", ReleasesJSON());
+  EXPECT_EQ(Source.ArchiveName, NightlyArchive);
+  EXPECT_EQ(Source.ArchiveURL, NightlyArchiveURL);
+  EXPECT_EQ(Source.SumsURL, NightlySumsURL);
+
+  Source = resolveSignatureDownload("3389.0.1", "");
+  EXPECT_EQ(Source.ArchiveName, "neverd-3389.0.1-signatures.tar.xz");
+  EXPECT_EQ(Source.ArchiveURL,
+            "https://github.com/NeverSight/NeverD/releases/download/"
+            "v3389.0.1/neverd-3389.0.1-signatures.tar.xz");
 }
 
 TEST_F(SignatureInstallTest, InstallsArchiveAtomically) {
