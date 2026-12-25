@@ -22,6 +22,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/low/X64ProbedAllocations.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
@@ -953,6 +954,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                 Low.SEHLocalUnwindContinuations.front().CalleeDependencies)
           throw LowToMedConversionError(
               "Windows SEH establisher frame: stale local-unwind callee proof");
+      std::optional<std::set<LowOpSite>> ProbedAllocations;
       for (int B = 0; B < N; ++B) {
         const bool IsSEHHandler =
             std::any_of(Func.Blocks[B].ExceptionalPreds.begin(),
@@ -994,11 +996,19 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                      !L.Preds.empty();
             });
         bool UnresolvedEntries = false;
+        // The allocations a page probe checked, found where the first
+        // handler needs them.
+        if (!ProbedAllocations) {
+          size_t Work = limits::kMaxSEHEstablisherFrameWork;
+          ProbedAllocations =
+              Image ? x64_stack_probe::probedAllocationSites(Low, *Image, Work)
+                    : std::set<LowOpSite>{};
+        }
         const auto FrameBytes = proveSEHEstablisherFrame(
             Low, Func, Func.Blocks[B].StartAddr, TRI,
             /*OrdinaryEntry=*/!IsRoot[B] || DecodedEntry, LocalUnwindDigest,
             /*CxxContinuation=*/false, nullptr, nullptr, SEHFrameUse,
-            &UnresolvedEntries);
+            &UnresolvedEntries, &*ProbedAllocations);
         Func.HasUnresolvedSEHFrame |= UnresolvedEntries;
         if (!IsRoot[B]) {
           // The runtime enters without a predecessor's PHI copies, so the

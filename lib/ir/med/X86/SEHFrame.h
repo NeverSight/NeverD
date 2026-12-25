@@ -37,7 +37,8 @@ std::optional<uint64_t> proveSEHEstablisherFrame(
     std::vector<int> *ProtectedSources = nullptr,
     std::map<int, std::set<va_t>> *ProtectedCalls = nullptr,
     LowSEHFrameUse Use = LowSEHFrameUse::InvocationIdentity,
-    bool *UnresolvedEntries = nullptr);
+    bool *UnresolvedEntries = nullptr,
+    const std::set<LowOpSite> *ProbedAllocations = nullptr);
 } // namespace x86_seh
 } // namespace neverd
 

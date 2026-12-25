@@ -1465,7 +1465,11 @@ return slot below every byte above it; a probed allocation only lowers that
 bound, also in a loop (`entryStackOffsetUpperBoundsWithAllocations`). A source
 `__except` handler's SP, which a protected `_alloca` makes vary, takes the
 range of every SP its scope can fault with, including those below a probed
-allocation (`sourceHandlerCallStackRanges`). The proof's work budget
+allocation (`sourceHandlerCallStackRanges`). Where that SP has one reader, the
+step before the handler's first call, its seed is that operation's input, in
+the handler's block or the one it alone falls into, and the range moves by the
+step. A probed allocation that starts from a handler's SP takes its range from
+that handler's and bounds the handlers of the scopes behind it. The proof's work budget
 (`sourceCallReturnReadWork`) adds a share for each MedIR operation and PHI to
 the shared part, as its linear passes visit each one: a function of a hundred
 thousand vector operations otherwise spends the shared part before any proof.
@@ -28340,10 +28344,22 @@ A row guards what the runtime applies it to. With the program counter in an x64 
 
 Each whole-function frame query validates its immutable CFG once and indexes protected blocks by handler. Budgets charge visited work. SEH finally callbacks retain a separate invocation stack, so an overlapping finally entry cannot establish an except body's parent SP. An SEH scope guards the instructions that start inside its range. clang-cl ends a range one byte past its last call's return address, so the instruction there is checked; an epilogue later in that block, which no scope guards, is not checked. The CFG builder ends a block after an instruction that holds such a bound, and the native SEH lowering of printed C takes a block every instruction of which starts inside a range (`emitNativeSEH`); native output, which rebuilds the table, still needs each bound at a block's edge.
 
-A source projection lets a frame-register function move SP inside a guard, as
-an `_alloca` in `__try` does, when the handler never explicitly reads the SP it
+Printed C lets a frame-register function move SP inside a guard, as an
+`_alloca` in `__try` does, or the room clang makes around each call of a
+function that has one, when the handler never explicitly reads the SP it
 resumes with before restoring it: faults before and after the move resume with
-different SPs (`LowSEHEstablisherFrame::HasVaryingEntrySP`). A conditional
+different SPs (`LowSEHEstablisherFrame::HasVaryingEntrySP`). Both C routes
+address such a frame through its frame register, so the one that requires the
+frame of the invocation admits it too, but for a catch continuation
+(`lowSEHFrameUseAdmitsUnreadEntrySP`). The handler may step that SP by
+constants, as clang does around a handler's own calls, and keep what it
+computes from it in a register or a temporary: no load, store, branch, return
+or callee takes such a value. A step down by a size an authenticated page
+probe has walked (`x64_stack_probe::probedAllocationSites`) allocates a block
+below wherever SP stood, and a full copy of SP right at that step is the
+block's address, which the code may keep and hand on: an `_alloca` behind one
+`__try` and before the next starts from the SP the first handler resumed
+with. A conditional
 branch that constants of the handler's own path decide reaches only its
 selected successor (`LowPathConstants`), so a handler that clears a pointer and
 joins the ordinary path's test of it skips the outgoing argument stores that
