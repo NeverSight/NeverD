@@ -11,10 +11,12 @@
 #ifndef NEVERD_TOOLS_HARNESS_GUI_APP_HARNESSUPDATE_H
 #define NEVERD_TOOLS_HARNESS_GUI_APP_HARNESSUPDATE_H
 
+#include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
 #include <QObject>
 #include <QString>
+#include <memory>
 #include <optional>
 
 class QNetworkAccessManager;
@@ -28,7 +30,7 @@ class HarnessUpdate final : public QObject {
   Q_PROPERTY(QString availableReleaseId READ availableReleaseId NOTIFY changed)
   Q_PROPERTY(QString status READ status NOTIFY changed)
   Q_PROPERTY(QString currentReleaseId READ currentReleaseId CONSTANT)
-  Q_PROPERTY(QString installMode READ installMode CONSTANT)
+  Q_PROPERTY(QString installMode READ installMode NOTIFY changed)
   Q_PROPERTY(QString channel READ channel NOTIFY changed)
   Q_PROPERTY(bool autoCheck READ autoCheck WRITE setAutoCheck NOTIFY changed)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
@@ -71,6 +73,9 @@ private:
   void handlePayload(const QByteArray &body, bool fromManifest);
   void verifyDownload();
   void applyVerified();
+  bool consumeDownload();
+  void beginInstallModeDetect();
+  void ensureInstallMode();
   QString cacheDirectory() const;
   neverd::update::Channel selectedChannel() const;
   bool skipped(const QString &tag) const;
@@ -78,6 +83,10 @@ private:
   QNetworkAccessManager *network_;
   QNetworkReply *reply_ = nullptr;
   neverd::update::InstallMode mode_ = neverd::update::InstallMode::Unknown;
+  bool modeReady_ = false;
+  bool modeDetectStarted_ = false;
+  QString downloadDigest_;
+  std::unique_ptr<neverd::support::Sha256FileWriter> downloadFile_;
   std::optional<neverd::update::UpdateRelease> release_;
   bool available_ = false;
   bool busy_ = false;

@@ -8,6 +8,7 @@
 #include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -141,6 +142,34 @@ TEST(UpdateManifest, ParsesChannelPointerAndFallsBackToReleases) {
   ASSERT_TRUE(Nightly) << Error;
   // A newer stable of the same base wins on the nightly channel.
   EXPECT_EQ(Nightly->Version.ReleaseId, "3389.0.1");
+}
+
+TEST(UpdateSums, HashesAFileWithoutASecondTinyBufferPath) {
+  const auto Stamp =
+      std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto Path =
+      std::filesystem::temp_directory_path() /
+      ("neverd-sha256-file-hex-" + std::to_string(Stamp) + ".bin");
+  {
+    std::ofstream Out(Path, std::ios::binary | std::ios::trunc);
+    std::string Chunk(64 * 1024, 'a');
+    for (int I = 0; I < 20; ++I)
+      Out << Chunk;
+  }
+  const auto FileDigest = neverd::support::sha256FileHex(Path);
+  neverd::support::Sha256FileWriter Writer(Path.string() + ".copy");
+  ASSERT_TRUE(Writer.ok());
+  {
+    std::ifstream In(Path, std::ios::binary);
+    std::string Bytes((std::istreambuf_iterator<char>(In)),
+                      std::istreambuf_iterator<char>());
+    ASSERT_TRUE(Writer.write(Bytes.data(), Bytes.size()));
+    EXPECT_EQ(Writer.finishHex(), FileDigest);
+    EXPECT_EQ(FileDigest, neverd::support::sha256Hex(Bytes));
+  }
+  std::error_code Error;
+  std::filesystem::remove(Path, Error);
+  std::filesystem::remove(Path.string() + ".copy", Error);
 }
 
 TEST(UpdateSums, ReadsSha256Sums) {

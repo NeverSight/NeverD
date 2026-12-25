@@ -13,12 +13,14 @@
 #include "NeverDSymbolDownload.h"
 
 #include "neverd/support/FilePath.h"
+#include "neverd/support/SHA256.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <dlfcn.h>
 #include <fstream>
 #include <type_traits>
+#include <vector>
 
 namespace neverd::cli {
 namespace {
@@ -90,13 +92,20 @@ struct Sink {
   std::ofstream Out;
   const TransferProgress *Progress;
   const Curl *Functions;
+  neverd::SHA256Stream *Digest = nullptr;
   CurlHandle *Handle = nullptr;
 };
 
 size_t write(char *Data, size_t Size, size_t Count, void *User) {
   auto *Target = static_cast<Sink *>(User);
-  Target->Out.write(Data, static_cast<std::streamsize>(Size * Count));
-  return Target->Out ? Size * Count : 0;
+  const auto Bytes = Size * Count;
+  Target->Out.write(Data, static_cast<std::streamsize>(Bytes));
+  if (!Target->Out)
+    return 0;
+  if (Target->Digest)
+    Target->Digest->update(llvm::ArrayRef<uint8_t>(
+        reinterpret_cast<const uint8_t *>(Data), Bytes));
+  return Bytes;
 }
 
 int progress(void *User, CurlOffset Total, CurlOffset Received, CurlOffset,
@@ -117,7 +126,8 @@ TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
                         const TransferProgress &Progress, long long ByteLimit,
                         long TimeoutSeconds, const std::string &UserAgent,
-                        const std::vector<std::string> &Headers) {
+                        const std::vector<std::string> &Headers,
+                        neverd::SHA256Stream *Digest) {
   if (ByteLimit <= 0)
     ByteLimit = MaxBytes;
   if (TimeoutSeconds <= 0)
@@ -125,8 +135,11 @@ TransferResult fetchURL(const std::string &URL,
   const Curl &Functions = curl();
   if (!Functions)
     return {0, "libcurl is not installed"};
-  Sink Target{std::ofstream(File, std::ios::binary | std::ios::trunc),
-              &Progress, &Functions};
+  std::vector<char> WriteBuffer(static_cast<size_t>(TransferBufferBytes));
+  Sink Target{std::ofstream(), &Progress, &Functions, Digest};
+  Target.Out.rdbuf()->pubsetbuf(
+      WriteBuffer.data(), static_cast<std::streamsize>(WriteBuffer.size()));
+  Target.Out.open(File, std::ios::binary | std::ios::trunc);
   if (!Target.Out)
     return {0, "cannot write " + pathToUTF8(File)};
   CurlHandle *Handle = Functions.Init();
@@ -162,6 +175,8 @@ TransferResult fetchURL(const std::string &URL,
   Functions.SetOption(Handle, OptTimeout, TimeoutSeconds);
   Functions.SetOption(Handle, OptMaxFileSize,
                       static_cast<CurlOffset>(ByteLimit));
+  Functions.SetOption(Handle, OptBufferSize,
+                      static_cast<long>(TransferBufferBytes));
   Functions.SetOption(Handle, OptWriteFunction, &write);
   Functions.SetOption(Handle, OptWriteData, &Target);
   Functions.SetOption(Handle, OptNoProgress, 0L);

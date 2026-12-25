@@ -44,6 +44,13 @@ inline constexpr size_t kAArch64DataWordsPerPage = 64;
 // multiple.
 inline constexpr size_t kLoadByteCheckpointBytes = 1024 * 1024;
 
+// lib/support/Checksum.cpp
+/// Hashing downloads write with a 256 KiB stdio buffer so a large archive is
+/// not flushed in the default 4–8 KiB pieces. File hashing stays on 64 KiB
+/// reads: a 256 MiB NeverDDigest run on this host was SHA-bound and did not
+/// gain from a 1 MiB buffer.
+inline constexpr size_t kSha256WriteBufferBytes = 256 * 1024;
+
 // NDDB storage and streaming. Metadata limits are aggregate admission budgets,
 // adjustable through project_database::ReadLimits; input bytes stream without
 // a total-size policy ceiling. Exhaustion is an explicit load error.

@@ -7,14 +7,18 @@
 #include "neverd/support/Checksum.h"
 
 #include "neverd/support/FilePath.h"
+#include "neverd/support/Limits.h"
 #include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <system_error>
+#include <vector>
 
 namespace neverd::support {
 namespace {
@@ -39,28 +43,40 @@ std::string_view trim(std::string_view Text) {
   return Text;
 }
 
-std::string replaceAll(std::string Text, std::string_view From,
-                       std::string_view To) {
-  if (From.empty())
-    return Text;
-  std::size_t At = 0;
-  while ((At = Text.find(From, At)) != std::string::npos) {
-    Text.replace(At, From.size(), To);
-    At += To.size();
-  }
-  return Text;
-}
-
 bool endsWith(std::string_view Text, std::string_view Suffix) {
   return Text.size() >= Suffix.size() &&
          Text.compare(Text.size() - Suffix.size(), Suffix.size(), Suffix) == 0;
 }
 
-std::string baseName(std::string_view Path) {
+std::string_view baseName(std::string_view Path) {
   const auto Slash = Path.find_last_of("/\\");
   if (Slash == std::string_view::npos)
-    return std::string(Path);
-  return std::string(Path.substr(Slash + 1));
+    return Path;
+  return Path.substr(Slash + 1);
+}
+
+bool consumeNightlyMarker(std::string_view &Text) {
+  if (Text.size() >= 8 && Text.substr(0, 8) == ".nightly") {
+    Text.remove_prefix(8);
+    return true;
+  }
+  if (Text.size() >= 8 && Text.substr(0, 8) == "~nightly") {
+    Text.remove_prefix(8);
+    return true;
+  }
+  return false;
+}
+
+bool debianNightlyNamesMatch(std::string_view Left, std::string_view Right) {
+  while (!Left.empty() && !Right.empty()) {
+    if (consumeNightlyMarker(Left) && consumeNightlyMarker(Right))
+      continue;
+    if (Left.front() != Right.front())
+      return false;
+    Left.remove_prefix(1);
+    Right.remove_prefix(1);
+  }
+  return Left.empty() && Right.empty();
 }
 
 bool sumsNameMatches(std::string_view Listed, std::string_view Wanted) {
@@ -70,11 +86,7 @@ bool sumsNameMatches(std::string_view Listed, std::string_view Wanted) {
     return true;
   if (!endsWith(ListedName, ".deb") || !endsWith(WantedName, ".deb"))
     return false;
-  if (replaceAll(ListedName, ".nightly", "~nightly") ==
-      replaceAll(WantedName, ".nightly", "~nightly"))
-    return true;
-  return replaceAll(ListedName, "~nightly", ".nightly") ==
-         replaceAll(WantedName, "~nightly", ".nightly");
+  return debianNightlyNamesMatch(ListedName, WantedName);
 }
 
 std::filesystem::path envPath(const char *Name) {
@@ -99,6 +111,10 @@ std::string sha256Hex(std::string_view Bytes) {
       reinterpret_cast<const std::uint8_t *>(Bytes.data()), Bytes.size())));
 }
 
+std::string sha256StreamHex(SHA256Stream &Stream) {
+  return hexDigest(Stream.final());
+}
+
 std::string sha256FileHex(const std::filesystem::path &Path) {
   std::ifstream In(Path, std::ios::binary);
   if (!In)
@@ -114,6 +130,69 @@ std::string sha256FileHex(const std::filesystem::path &Path) {
   if (!In.eof() && In.fail())
     return {};
   return hexDigest(Stream.final());
+}
+
+struct Sha256FileWriter::Impl {
+  explicit Impl(const std::filesystem::path &Path) : Path(Path) {
+    Buffer.resize(limits::support::kSha256WriteBufferBytes);
+    Out.rdbuf()->pubsetbuf(Buffer.data(),
+                           static_cast<std::streamsize>(Buffer.size()));
+    Out.open(Path, std::ios::binary | std::ios::trunc);
+    Ok = static_cast<bool>(Out);
+  }
+
+  std::filesystem::path Path;
+  std::vector<char> Buffer;
+  std::ofstream Out;
+  SHA256Stream Stream;
+  bool Ok = false;
+  bool Finished = false;
+};
+
+Sha256FileWriter::Sha256FileWriter(const std::filesystem::path &Path)
+    : Impl_(std::make_unique<Impl>(Path)) {}
+
+Sha256FileWriter::~Sha256FileWriter() {
+  if (Impl_ && !Impl_->Finished)
+    abort();
+}
+
+bool Sha256FileWriter::ok() const { return Impl_ && Impl_->Ok; }
+
+bool Sha256FileWriter::write(const void *Data, std::size_t Size) {
+  if (!Impl_ || !Impl_->Ok || Impl_->Finished)
+    return false;
+  if (Size == 0)
+    return true;
+  Impl_->Out.write(static_cast<const char *>(Data),
+                   static_cast<std::streamsize>(Size));
+  if (!Impl_->Out) {
+    Impl_->Ok = false;
+    return false;
+  }
+  Impl_->Stream.update(llvm::ArrayRef<std::uint8_t>(
+      static_cast<const std::uint8_t *>(Data), Size));
+  return true;
+}
+
+std::string Sha256FileWriter::finishHex() {
+  if (!Impl_ || Impl_->Finished)
+    return {};
+  Impl_->Finished = true;
+  Impl_->Out.close();
+  if (!Impl_->Ok || !Impl_->Out)
+    return {};
+  return hexDigest(Impl_->Stream.final());
+}
+
+void Sha256FileWriter::abort() {
+  if (!Impl_)
+    return;
+  Impl_->Finished = true;
+  Impl_->Ok = false;
+  Impl_->Out.close();
+  std::error_code Error;
+  std::filesystem::remove(Impl_->Path, Error);
 }
 
 bool isSha256Hex(std::string_view Text) {

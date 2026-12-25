@@ -13,7 +13,9 @@
 #include "NeverDSymbolDownload.h"
 
 #include "neverd/support/FilePath.h"
+#include "neverd/support/SHA256.h"
 
+#include <algorithm>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -55,7 +57,8 @@ TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
                         const TransferProgress &Progress, long long ByteLimit,
                         long TimeoutSeconds, const std::string &UserAgent,
-                        const std::vector<std::string> &Headers) {
+                        const std::vector<std::string> &Headers,
+                        neverd::SHA256Stream *Digest) {
   if (ByteLimit <= 0)
     ByteLimit = MaxBytes;
   if (TimeoutSeconds <= 0)
@@ -137,11 +140,15 @@ TransferResult fetchURL(const std::string &URL,
           ? Length
           : 0;
 
-  std::ofstream Out(File, std::ios::binary | std::ios::trunc);
+  std::vector<char> WriteBuffer(static_cast<size_t>(TransferBufferBytes));
+  std::ofstream Out;
+  Out.rdbuf()->pubsetbuf(WriteBuffer.data(),
+                         static_cast<std::streamsize>(WriteBuffer.size()));
+  Out.open(File, std::ios::binary | std::ios::trunc);
   if (!Out)
     return {0, "cannot write " + pathToUTF8(File)};
   const auto Started = GetTickCount64();
-  std::vector<char> Buffer;
+  std::vector<char> Buffer(static_cast<size_t>(TransferBufferBytes));
   uint64_t Received = 0;
   while (true) {
     DWORD Available = 0;
@@ -149,9 +156,10 @@ TransferResult fetchURL(const std::string &URL,
       return {0, lastError("Reading the response")};
     if (Available == 0)
       break;
-    Buffer.resize(Available);
+    const DWORD Wanted =
+        static_cast<DWORD>(std::min<size_t>(Available, Buffer.size()));
     DWORD Read = 0;
-    if (!WinHttpReadData(Request.get(), Buffer.data(), Available, &Read))
+    if (!WinHttpReadData(Request.get(), Buffer.data(), Wanted, &Read))
       return {0, lastError("Reading the response")};
     Received += Read;
     if (Received > static_cast<uint64_t>(ByteLimit))
@@ -162,6 +170,9 @@ TransferResult fetchURL(const std::string &URL,
     Out.write(Buffer.data(), Read);
     if (!Out)
       return {0, "cannot write " + pathToUTF8(File)};
+    if (Digest)
+      Digest->update(llvm::ArrayRef<uint8_t>(
+          reinterpret_cast<const uint8_t *>(Buffer.data()), Read));
     if (Progress)
       Progress(Received, Total);
   }

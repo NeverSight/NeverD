@@ -119,7 +119,8 @@ std::optional<UpdateRelease> parseGitHubReleases(std::string_view JsonText,
     return std::nullopt;
   }
 
-  std::optional<UpdateRelease> Best;
+  const Json *BestItem = nullptr;
+  std::optional<ReleaseVersion> BestVersion;
   for (const auto &Item : Root) {
     if (!Item.is_object() || Item.value("draft", false))
       continue;
@@ -127,24 +128,30 @@ std::optional<UpdateRelease> parseGitHubReleases(std::string_view JsonText,
     auto Version = parseReleaseId(Tag);
     if (!Version || !channelAccepts(Wanted, *Version))
       continue;
-    UpdateRelease Candidate;
-    Candidate.Tag = Tag;
-    Candidate.Channel = std::string(channelName(Wanted));
-    Candidate.Notes = Item.value("body", "");
-    Candidate.HtmlUrl = Item.value("html_url", "");
-    Candidate.Commit = Item.value("target_commitish", "");
-    Version->GitCommit = Candidate.Commit;
-    Candidate.Version = *Version;
-    if (Item.contains("assets") && Item["assets"].is_array()) {
-      for (const auto &AssetJson : Item["assets"])
-        if (auto Asset = parseAsset(AssetJson))
-          Candidate.Assets.push_back(std::move(*Asset));
+    Version->GitCommit = Item.value("target_commitish", "");
+    if (!BestVersion || compareRelease(*Version, *BestVersion) > 0) {
+      BestItem = &Item;
+      BestVersion = std::move(Version);
     }
-    if (!Best || compareRelease(Candidate.Version, Best->Version) > 0)
-      Best = std::move(Candidate);
   }
-  if (!Best)
+  if (!BestItem || !BestVersion) {
     setError(Error, "no matching GitHub release");
+    return std::nullopt;
+  }
+
+  UpdateRelease Best;
+  Best.Tag = BestItem->value("tag_name", "");
+  Best.Channel = std::string(channelName(Wanted));
+  Best.Notes = BestItem->value("body", "");
+  Best.HtmlUrl = BestItem->value("html_url", "");
+  Best.Commit = BestItem->value("target_commitish", "");
+  BestVersion->GitCommit = Best.Commit;
+  Best.Version = *BestVersion;
+  if (BestItem->contains("assets") && (*BestItem)["assets"].is_array()) {
+    for (const auto &AssetJson : (*BestItem)["assets"])
+      if (auto Asset = parseAsset(AssetJson))
+        Best.Assets.push_back(std::move(*Asset));
+  }
   return Best;
 }
 

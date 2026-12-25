@@ -290,6 +290,10 @@ inline constexpr int kSymbolDownloadRetryPauseMs =
 // tools/neverd-gui/app/SignatureDownload.cpp
 /// Signature archives are larger than a PDB and may take hours on a slow link.
 inline constexpr qint64 kSignatureDownloadMaxBytes = 8LL * 1024 * 1024 * 1024;
+/// Bound the Qt read buffer and per-chunk write size for large archives.
+inline constexpr qint64 kArchiveDownloadReadBytes = 256 * 1024;
+/// Keep progress-bar and speed updates from flooding the UI event loop.
+inline constexpr int kDownloadProgressIntervalMs = 80;
 
 // tools/neverd-gui/app/TypePickerDialog.cpp
 /// How many types a search lists, and how long typing pauses before one.

@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
+#include <optional>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -219,7 +221,12 @@ InstallMode detectInstallMode(const InstallProbe &Probe) {
 }
 
 InstallMode detectInstallMode() {
-  return detectInstallMode(currentInstallProbe());
+  static std::mutex Mutex;
+  static std::optional<InstallMode> Cached;
+  std::lock_guard<std::mutex> Lock(Mutex);
+  if (!Cached)
+    Cached = detectInstallMode(currentInstallProbe());
+  return *Cached;
 }
 
 std::string currentExecutablePath() { return currentExecutable(); }

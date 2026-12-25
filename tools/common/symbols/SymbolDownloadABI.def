@@ -51,6 +51,7 @@ NEVERD_CURL_VALUE(OptHTTPHeader, 10023)
 NEVERD_CURL_VALUE(OptXferInfoData, 10057)
 NEVERD_CURL_VALUE(OptProtocols, 10318)
 NEVERD_CURL_VALUE(OptRedirectProtocols, 10319)
+NEVERD_CURL_VALUE(OptBufferSize, 98)
 NEVERD_CURL_VALUE(OptWriteFunction, 20011)
 NEVERD_CURL_VALUE(OptXferInfoFunction, 20219)
 NEVERD_CURL_VALUE(OptMaxFileSize, 30117)
@@ -63,6 +64,8 @@ NEVERD_CURL_VALUE(ErrorBufferSize, 256)
 // time, how many redirects and retries it may take, and the pause before a
 // retry, which grows with each.
 NEVERD_SYMBOL_LIMIT(MaxBytes, 2LL * 1024 * 1024 * 1024)
+/// Curl receive buffer and WinHTTP read chunk for large archive transfers.
+NEVERD_SYMBOL_LIMIT(TransferBufferBytes, 256 * 1024)
 NEVERD_SYMBOL_LIMIT(ConnectSeconds, 30)
 NEVERD_SYMBOL_LIMIT(IdleSeconds, 30)
 NEVERD_SYMBOL_LIMIT(TransferSeconds, 600)
