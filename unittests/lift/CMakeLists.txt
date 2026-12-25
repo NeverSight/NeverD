@@ -5178,10 +5178,11 @@ if(LLD_EXEC)
                               ${gcc_cold_x64_stripped})
 
   # A frameless function's isolated trap part, whose FDE begins with the
-  # entry rule, and entry-like parts that stay functions; linked with their
-  # symbols and stripped.
+  # entry rule, entry-like parts that stay functions, and a part only a
+  # switch's table enters; linked with their symbols and stripped.
   foreach(entry_like_fixture test_gcc_frameless_cold_x64
-                             test_entry_like_parts_x64)
+                             test_entry_like_parts_x64
+                             test_gcc_cold_case_x64)
     set(entry_like_src
         "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/${entry_like_fixture}.s")
     set(entry_like_obj "${CMAKE_CURRENT_BINARY_DIR}/${entry_like_fixture}.o")
@@ -5205,6 +5206,31 @@ if(LLD_EXEC)
     list(APPEND ELF_EXECUTABLES ${entry_like_obj} ${entry_like_so}
                                 ${entry_like_stripped})
   endforeach()
+
+  # The same part entered through a table of absolute addresses, which only
+  # a program at a fixed address reads in its jump. A library beside it gives
+  # its calls import stubs.
+  set(cold_case_abs_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_gcc_cold_case_abs_x64.s")
+  set(cold_case_abs_obj
+      "${CMAKE_CURRENT_BINARY_DIR}/test_gcc_cold_case_abs_x64.o")
+  set(cold_case_abs_elf
+      "${CMAKE_CURRENT_BINARY_DIR}/test_gcc_cold_case_abs_x64.elf")
+  set(cold_case_library "${CMAKE_CURRENT_BINARY_DIR}/test_gcc_cold_case_x64.so")
+  add_custom_command(
+    OUTPUT ${cold_case_abs_obj}
+    COMMAND ${CLANG_EXEC} -target x86_64-linux-gnu -c ${cold_case_abs_src}
+            -o ${cold_case_abs_obj}
+    DEPENDS ${cold_case_abs_src}
+    COMMENT "Compiling x86-64 absolute cold case fixture")
+  add_custom_command(
+    OUTPUT ${cold_case_abs_elf}
+    COMMAND ${LLD_EXEC} --eh-frame-hdr --unresolved-symbols=ignore-all
+            -e cold_case_pick -o ${cold_case_abs_elf} ${cold_case_abs_obj}
+            ${cold_case_library}
+    DEPENDS ${cold_case_abs_obj} ${cold_case_library}
+    COMMENT "Linking x86-64 absolute cold case fixture")
+  list(APPEND ELF_EXECUTABLES ${cold_case_abs_obj} ${cold_case_abs_elf})
 
   # x86-64 indirect jumps with restored, live and unknown stack frames,
   # linked and stripped so no relocation names the table one of them reads.

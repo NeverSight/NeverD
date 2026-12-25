@@ -1934,6 +1934,15 @@ tables both use. Its rows join the parent's with their filters, which a pad's
 code compares the selector with, and their action records after the parent's;
 the lowering then reads one table for all the code the parent owns. Another
 part with landing pads stays a function of its own.
+A whole case of a switch can be cold (`case 0: abort();`), and then no branch
+enters the part: only the switch's table does. An x86-64 part no direct branch
+enters is bound to the one function that reads such a table and jumps through
+it with the frame the part's rules describe. The table lies in memory the
+program does not write, its leading slots name code of the function and of such
+parts, and holds either the distance to each case, which a `jmp *%reg` of the
+function adds to the address a `lea` took, or the address of each, which the
+jump reads itself. As a function the part ended the table at its slot, often
+the first, and the switch had no case left.
 COFF `IMAGE_SCN_CNT_CODE` is instruction-storage evidence independently of
 page execute permission. Ownership, selected pipeline entries and SDK batch
 selection share that distinction without changing the image's page flags.

@@ -15,6 +15,8 @@
 /// symbols and stripped.  test_gcc_frameless_cold_x64.s is GCC's isolated
 /// trap part of a frameless function, whose FDE begins with the entry rule;
 /// test_entry_like_parts_x64.s holds entry-like parts that stay functions.
+/// test_gcc_cold_case_x64.s and test_gcc_cold_case_abs_x64.s are GCC's cold
+/// part of a switch whose first case aborts.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -22,6 +24,7 @@
 
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/loader/DWARF/ItaniumEH.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryLoading.h"
 
@@ -228,6 +231,70 @@ TEST(X86_64ColdFragment, AFramelessTrapPartIsACaseOfItsSwitch) {
   EXPECT_NE(Mark.find("__builtin_trap()"), std::string::npos) << Source;
   EXPECT_TRUE(definitionOf(Source, "sub_" + llvm::utohexstr(*Cold)).empty())
       << Source;
+}
+
+/// The offset the first rule of \p Function puts the frame's address at.
+int64_t *firstFrameOffset(ExceptionFunction &Function) {
+  if (Function.Dwarf)
+    for (CFIInstruction &Rule : Function.Dwarf->Instructions)
+      if (Rule.Kind == CFIOpKind::DefCFAOffset)
+        return &Rule.Offset;
+  return nullptr;
+}
+
+// A whole case of a switch can be cold: `case 0: abort();`. No branch enters
+// that part, only the switch's table, which holds each case's distance from
+// it or its address. The function reads that table and jumps with the frame
+// the part's rules describe, so the part is its code. As a function of its
+// own the part ended the table before its first case, and the switch trapped
+// on every value.
+TEST(X86_64ColdFragment, APartOnlyATableEntersIsACaseOfItsSwitch) {
+  for (const char *File :
+       {"test_gcc_cold_case_x64.so", "test_gcc_cold_case_x64_stripped.so",
+        "test_gcc_cold_case_abs_x64.elf"}) {
+    SCOPED_TRACE(File);
+    const char *Named = llvm::StringRef(File).contains("abs")
+                            ? File
+                            : "test_gcc_cold_case_x64.so";
+    const std::optional<va_t> Cold = symbolStart(Named, "cold_case_pick.cold");
+    const std::optional<va_t> Pick = symbolStart(Named, "cold_case_pick");
+    if (!Cold || !Pick)
+      GTEST_SKIP() << "the fixture links with ld.lld";
+    std::optional<BinaryImage> Img = loadFixture(File);
+    ASSERT_TRUE(Img);
+    EXPECT_TRUE(boundTo(*Img, *Cold, *Pick));
+    const std::string Source = decompileAll(*Img);
+    const std::string Switch = definitionOf(Source, "cold_case_pick");
+    ASSERT_FALSE(Switch.empty()) << Source;
+    EXPECT_NE(Switch.find("switch ("), std::string::npos) << Source;
+    EXPECT_NE(Switch.find("abort();"), std::string::npos) << Source;
+    EXPECT_EQ(Switch.find("not proved"), std::string::npos) << Source;
+
+    // With rules for another frame the part continues no code that jumps
+    // through the table, and stays a function.
+    ExceptionInfo &Info = Img->ExceptionMetadata;
+    ExceptionFunction *Part = nullptr;
+    for (ExceptionFunction &Function : Info.Functions) {
+      Function.FragmentRanges.clear();
+      if (Function.CodeRange.Begin == *Cold)
+        Part = &Function;
+    }
+    ASSERT_NE(Part, nullptr);
+    const auto Unbind = [&] {
+      Part->Kind = RuntimeFunctionKind::Primary;
+      Part->PrimaryFunctionIndex.reset();
+      Img->ContinuationCodeStarts.clear();
+    };
+    int64_t *Offset = firstFrameOffset(*Part);
+    ASSERT_NE(Offset, nullptr);
+    Unbind();
+    *Offset += 16;
+    dwarf_eh::bindColdFragments(*Img);
+    EXPECT_FALSE(boundTo(*Img, *Cold, *Pick));
+    *Offset -= 16;
+    dwarf_eh::bindColdFragments(*Img);
+    EXPECT_TRUE(boundTo(*Img, *Cold, *Pick));
+  }
 }
 
 // An entry-like part that anything names as a function stays one: a direct

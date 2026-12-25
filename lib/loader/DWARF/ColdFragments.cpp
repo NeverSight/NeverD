@@ -38,6 +38,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DWARF/ItaniumEH.h"
@@ -322,6 +323,82 @@ void forEachDirectBranch(const BinaryImage &Img, VisitT Visit) {
   }
 }
 
+/// A jump table \p Img's x86-64 code reads, as an instruction names it.
+struct TableRead {
+  /// The instruction that names the table.
+  va_t Source = 0;
+  va_t Table = 0;
+  /// Whether its slots are 8-byte code addresses, read by the jump itself
+  /// (`jmp *table(,%rax,8)`), or 4-byte distances from the table, which a
+  /// later `jmp *%rax` of the function adds to its address.
+  bool Absolute = false;
+};
+
+/// Visit what may be such a read in \p Img's code, matched at every offset.
+template <typename VisitT>
+void forEachTableRead(const BinaryImage &Img, VisitT Visit) {
+  for (const Segment &Seg : Img.Segments) {
+    if (!Seg.isExecutable())
+      continue;
+    const uint8_t *D = Seg.Data.data();
+    const size_t N = Seg.Data.size();
+    for (size_t I = 0; I + 7 <= N; ++I) {
+      int32_t Displacement;
+      if (D[I] == 0x8D && (D[I + 1] & 0xC7) == 0x05) {
+        std::memcpy(&Displacement, D + I + 2, sizeof(Displacement));
+        Visit(TableRead{Seg.VA + I,
+                        static_cast<va_t>(Seg.VA + I + 6 +
+                                          static_cast<int64_t>(Displacement)),
+                        false});
+      } else if (D[I] == 0xFF && D[I + 1] == 0x24 &&
+                 (D[I + 2] & 0xC7) == 0xC5) {
+        std::memcpy(&Displacement, D + I + 3, sizeof(Displacement));
+        Visit(TableRead{Seg.VA + I,
+                        static_cast<va_t>(static_cast<int64_t>(Displacement)),
+                        true});
+      }
+    }
+  }
+}
+
+/// The code slot \p Index of \p Read's table names; none where the table's
+/// bytes end or lie in code or in memory a program may write.
+std::optional<va_t> tableTarget(const BinaryImage &Img, const TableRead &Read,
+                                uint32_t Index) {
+  const uint64_t Bytes = Read.Absolute ? sizeof(uint64_t) : sizeof(int32_t);
+  const va_t Slot = Read.Table + Index * Bytes;
+  const Segment *Seg = Img.getSegmentFor(Slot);
+  if (!Seg || Seg->isExecutable() || Seg->isWritable())
+    return std::nullopt;
+  const uint8_t *Data = Img.readVA(Slot, Bytes);
+  if (!Data)
+    return std::nullopt;
+  if (Read.Absolute) {
+    uint64_t Target;
+    std::memcpy(&Target, Data, sizeof(Target));
+    return Target;
+  }
+  int32_t Distance;
+  std::memcpy(&Distance, Data, sizeof(Distance));
+  return static_cast<va_t>(Read.Table + static_cast<int64_t>(Distance));
+}
+
+/// Whether \p F's code holds `jmp *%reg` where the rules in effect are
+/// \p Row, matched at every offset.
+bool jumpsThroughRegisterWith(const BinaryImage &Img, const Frame &F,
+                              const CFIRow &Row) {
+  const ExceptionAddressRange &Code = F.Function->CodeRange;
+  const uint8_t *D = Img.readVA(Code.Begin, Code.End - Code.Begin);
+  if (!D)
+    return false;
+  for (uint64_t I = 0; I + 2 <= Code.End - Code.Begin; ++I)
+    if (D[I] == 0xFF && (D[I + 1] & 0xF8) == 0xE0)
+      if (const std::optional<CFIRow> At = F.rowAt(Code.Begin + I);
+          At && *At == Row)
+        return true;
+  return false;
+}
+
 } // namespace
 
 void bindColdFragments(BinaryImage &Img) {
@@ -400,6 +477,52 @@ void bindColdFragments(BinaryImage &Img) {
     if (AtBranch && AtTarget && *AtBranch == *AtTarget)
       Parents[Fragment].insert(From);
   });
+  // A part that is a whole case of a switch (`case 0: abort();`) is entered
+  // through the switch's table alone. Its parent reads a table that names
+  // the part among its own code, and jumps through it with the frame the
+  // part's rules describe.
+  if (Img.Arch == Arch::X64 && llvm::any_of(Fragments, [&](const Frame *F) {
+        return !Parents.count(F);
+      })) {
+    std::map<const Frame *, std::set<const Frame *>> Cases;
+    forEachTableRead(Img, [&](const TableRead &Read) {
+      const std::optional<va_t> First = tableTarget(Img, Read, 0);
+      const Frame *From =
+          First ? frameContaining(AllFrames, Read.Source) : nullptr;
+      if (!From || FragmentSet.count(From))
+        return;
+      bool NamesOwnCode = false;
+      std::set<std::pair<const Frame *, va_t>> Entered;
+      for (uint32_t I = 0; I < limits::kMaxJumpTableEntries; ++I) {
+        const std::optional<va_t> Target = tableTarget(Img, Read, I);
+        if (!Target)
+          break;
+        if (From->Function->CodeRange.contains(*Target)) {
+          NamesOwnCode = true;
+          continue;
+        }
+        const Frame *Fragment = frameContaining(Fragments, *Target);
+        if (!Fragment)
+          break;
+        Entered.emplace(Fragment, *Target);
+      }
+      if (!NamesOwnCode)
+        return;
+      for (const auto &[Fragment, Target] : Entered) {
+        if (Parents.count(Fragment))
+          continue;
+        const std::optional<CFIRow> AtTarget = Fragment->rowAt(Target);
+        if (!AtTarget)
+          continue;
+        const std::optional<CFIRow> AtJump =
+            Read.Absolute ? From->rowAt(Read.Source) : std::nullopt;
+        if (Read.Absolute ? AtJump && *AtJump == *AtTarget
+                          : jumpsThroughRegisterWith(Img, *From, *AtTarget))
+          Cases[Fragment].insert(From);
+      }
+    });
+    Parents.merge(Cases);
+  }
 
   std::set<va_t> Bound;
   for (const auto &[Fragment, From] : Parents) {
