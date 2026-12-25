@@ -2609,10 +2609,11 @@ def validate_links(
                 continue
             if not separator or not fragment or destination.suffix.lower() != ".md":
                 continue
-            anchors = anchor_cache.setdefault(
-                destination_relative,
-                markdown_anchors(destination_relative, view),
-            )
+            if destination_relative not in anchor_cache:
+                anchor_cache[destination_relative] = markdown_anchors(
+                    destination_relative, view
+                )
+            anchors = anchor_cache[destination_relative]
             decoded_fragment = unquote(fragment)
             if decoded_fragment not in anchors:
                 report(
