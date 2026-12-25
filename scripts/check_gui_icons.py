@@ -127,14 +127,18 @@ def element_segments(element, tag: str):
     return []
 
 
-def straight(segment, scale_x: float, scale_y: float):
+def straight(segment, scale_x: float, scale_y: float, origin_x: float, origin_y: float):
     """The segment as a Line in drawn pixels, or None when it is not
     horizontal or vertical or is too short to show as a line."""
     x1, y1, x2, y2 = segment
     if x1 == x2 and y1 != y2:
-        line = Line("x", x1 * scale_x, min(y1, y2) * scale_y, max(y1, y2) * scale_y)
+        line = Line("x", (x1 - origin_x) * scale_x,
+                    (min(y1, y2) - origin_y) * scale_y,
+                    (max(y1, y2) - origin_y) * scale_y)
     elif y1 == y2 and x1 != x2:
-        line = Line("y", y1 * scale_y, min(x1, x2) * scale_x, max(x1, x2) * scale_x)
+        line = Line("y", (y1 - origin_y) * scale_y,
+                    (min(x1, x2) - origin_x) * scale_x,
+                    (max(x1, x2) - origin_x) * scale_x)
     else:
         return None
     return line if line.length >= SHORTEST_LINE else None
@@ -163,6 +167,7 @@ def check_icon(path: Path, allowed: set[str]) -> list[str]:
     width = float(root.get("width", view_box[2]))
     height = float(root.get("height", view_box[3]))
     scale_x, scale_y = width / view_box[2], height / view_box[3]
+    origin_x, origin_y = view_box[:2]
     strokes: list[tuple[Line, float, str]] = []
     fills: list[tuple[Line, str]] = []
     problems: list[str] = []
@@ -186,7 +191,7 @@ def check_icon(path: Path, allowed: set[str]) -> list[str]:
             problems.append(f"{path.name}: <{tag}> path data: {error}")
             segments = []
         for segment in segments:
-            line = straight(segment, scale_x, scale_y)
+            line = straight(segment, scale_x, scale_y, origin_x, origin_y)
             if line is None:
                 continue
             if stroked:
