@@ -2540,19 +2540,20 @@ def github_slug_base(heading: str) -> str:
 def markdown_anchors(path: Path, view: RepositoryView) -> set[str]:
     anchors: set[str] = set()
     occurrences: defaultdict[str, int] = defaultdict(int)
-    in_fence = False
     fence_marker = ""
+    fence_length = 0
     for line in view.read_text(path).splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith(("```", "~~~")):
-            marker = stripped[:3]
-            if not in_fence:
-                in_fence = True
-                fence_marker = marker
-            elif marker == fence_marker:
-                in_fence = False
+        if fence_marker:
+            stripped = line.strip()
+            if (len(stripped) >= fence_length
+                    and stripped.startswith(fence_marker)
+                    and not stripped.strip(fence_marker)):
+                fence_marker = ""
             continue
-        if in_fence:
+        if line.lstrip().startswith(("```", "~~~")):
+            marker = FENCE_RE.match(line).group(1)
+            fence_marker = marker[0]
+            fence_length = len(marker)
             continue
         for explicit in EXPLICIT_ANCHOR_RE.findall(line):
             anchors.add(unquote(explicit))
