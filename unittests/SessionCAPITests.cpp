@@ -622,6 +622,37 @@ protected:
     return buildProgramFrom(Name, {Text});
   }
 
+  /// Builds \p Text as the program \p Name, decompiles it whole, builds the
+  /// unit again and expects both programs to exit with \p ExitCode.
+  void expectBuildsAgain(const std::string &Name, std::string_view Text,
+                         int ExitCode) {
+    const auto Run = [](const std::string &Program,
+                        std::vector<llvm::StringRef> Arguments,
+                        std::string &Message) {
+      return llvm::sys::ExecuteAndWait(Program, Arguments, std::nullopt, {}, 60,
+                                       0, &Message);
+    };
+    const std::string Program = buildProgram(Name, Text);
+    ASSERT_FALSE(Program.empty());
+    std::string Message;
+    ASSERT_EQ(Run(Program, {Program}, Message), ExitCode) << Message;
+    ASSERT_EQ(neverd_session_load(Session, Program.c_str()), 1)
+        << takeString(neverd_last_error(Session));
+    const std::string Unit =
+        takeString(neverd_decompile_all(Session, Program.c_str(), 0, 0, 0));
+    ASSERT_FALSE(Unit.empty()) << takeString(neverd_last_error(Session));
+    EXPECT_EQ(Unit.find("neverd.not-decompiled"), std::string::npos) << Unit;
+    const std::string Source = write(Name + "-again.c", Unit);
+    const std::string Again = (Directory / (Name + "-again")).string();
+    ASSERT_EQ(Run(NEVERD_RUNTIME_FIXTURE_COMPILER,
+                  {NEVERD_RUNTIME_FIXTURE_COMPILER, "-O1",
+                   "-fno-strict-aliasing", "-w", Source, "-o", Again},
+                  Message),
+              0)
+        << Message << Unit;
+    EXPECT_EQ(Run(Again, {Again}, Message), ExitCode) << Message << Unit;
+  }
+
   void expectSignatureJSONName(const std::string &Name,
                                const std::string &Aliases = "",
                                const std::vector<std::string> &Listed = {}) {
@@ -8896,7 +8927,7 @@ TEST_F(SessionCAPITest, ATranslatedFormatPassesWhatItsMessageNames) {
   // The formats are what a message catalog returns for constant messages:
   // nine doubles, of which the last goes in a stack word, and a plural pair.
   // The program built again from its unit prints what the original does.
-  const std::string Program = buildProgram(
+  expectBuildsAgain(
       "catalog",
       "#include <libintl.h>\n"
       "#include <stdio.h>\n"
@@ -8921,32 +8952,51 @@ TEST_F(SessionCAPITest, ATranslatedFormatPassesWhatItsMessageNames) {
       "  return (int)strlen(text) + (int)strlen(more) +\n"
       "         (strcmp(text, \"1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 1.5 41 42\")\n"
       "              ? 64 : 0);\n"
-      "}\n");
-  ASSERT_FALSE(Program.empty());
-  std::string Message;
-  ASSERT_EQ(llvm::sys::ExecuteAndWait(Program, {Program}, std::nullopt, {}, 60,
-                                      0, &Message),
-            57)
-      << Message;
-  ASSERT_EQ(neverd_session_load(Session, Program.c_str()), 1)
-      << takeString(neverd_last_error(Session));
-  const std::string Unit =
-      takeString(neverd_decompile_all(Session, Program.c_str(), 0, 0, 0));
-  ASSERT_FALSE(Unit.empty()) << takeString(neverd_last_error(Session));
-  EXPECT_EQ(Unit.find("neverd.not-decompiled"), std::string::npos) << Unit;
-  const std::string Source = write("catalog-again.c", Unit);
-  const std::string Again = (Directory / "catalog-again").string();
-  ASSERT_EQ(llvm::sys::ExecuteAndWait(NEVERD_RUNTIME_FIXTURE_COMPILER,
-                                      {NEVERD_RUNTIME_FIXTURE_COMPILER, "-O1",
-                                       "-fno-strict-aliasing", "-w", Source,
-                                       "-o", Again},
-                                      std::nullopt, {}, 60, 0, &Message),
-            0)
-      << Message << Unit;
-  EXPECT_EQ(llvm::sys::ExecuteAndWait(Again, {Again}, std::nullopt, {}, 60, 0,
-                                      &Message),
-            57)
-      << Message << Unit;
+      "}\n",
+      57);
+#else
+  GTEST_SKIP() << "builds and runs an x86-64 Linux program";
+#endif
+}
+
+TEST_F(SessionCAPITest, ATailCallThroughAPointerInAnUncheckedSwitchIsMade) {
+#if defined(__linux__) && defined(__x86_64__)
+  // Nothing checks the switch's value, so its table is read slot by slot
+  // after every other table is resolved, and only then is the code behind
+  // it decoded. The jumps that end its cases are calls through the pointers
+  // they read; each trapped, as a table whose proof had run out.
+  expectBuildsAgain(
+      "slots",
+      "#include <stdlib.h>\n"
+      "#include <string.h>\n"
+      "struct node { unsigned char kind; long a; const char *b; };\n"
+      "static int first(const char *s) { return s[0]; }\n"
+      "static int last(const char *s) { return s[strlen(s) - 1]; }\n"
+      "int (*on_first)(const char *) = first;\n"
+      "int (*on_last)(const char *) = last;\n"
+      "long (*on_number)(long) = labs;\n"
+      "__attribute__((noinline)) static int pick(const struct node *n,\n"
+      "                                          const char *t) {\n"
+      "  switch (n->kind) {\n"
+      "  case 0: return on_first(t);\n"
+      "  case 1: return on_last(n->b);\n"
+      "  case 2: return (int)strlen(t) + (int)n->a;\n"
+      "  case 3: return on_first(n->b);\n"
+      "  case 4: return (int)on_number(n->a);\n"
+      "  case 5: return on_last(t) - 40;\n"
+      "  default: __builtin_unreachable();\n"
+      "  }\n"
+      "}\n"
+      "int main(int argc, char **argv) {\n"
+      "  if (argc > 5) { on_first = last; on_last = first; }\n"
+      "  int sum = argc;\n"
+      "  for (int i = 0; i < 6; i++) {\n"
+      "    struct node n = {(unsigned char)i, i * 3 - 40, \"123\"};\n"
+      "    sum = sum * 3 + pick(&n, \"text\") % 97;\n"
+      "  }\n"
+      "  return sum & 0x7f;\n"
+      "}\n",
+      52);
 #else
   GTEST_SKIP() << "builds and runs an x86-64 Linux program";
 #endif

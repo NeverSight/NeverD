@@ -3705,7 +3705,14 @@ again on the grown graph, and withdrawn for good if its table read changed:
 code its labels reach can enter its blocks another way, with another address
 in the register. The resolver's fixed point is not run
 again: that would retry proofs whose evidence ran out and drop the
-incompleteness they recorded. `dispatchUnprovedBranchesByValue` then keeps an
+incompleteness they recorded. It never saw the jumps this recovery decodes,
+though: the descent that finds one asks for a proof on a graph still being
+built, which defers it to a later stage and marks the jump as one whose evidence
+ran out. No stage follows, so each such jump is asked about here once, on the
+rebuilt graph and before any dispatch by value. One that reads a table a check
+bounds gets its proved edges. One that reads none is a tail call, as a `match`
+arm that ends in `jmp *slot(%rip)` is; left marked, it trapped on a valid path.
+`dispatchUnprovedBranchesByValue` then keeps an
 edge only where the
 same callee-saved-register test admits it, and withdraws all of them if it
 cannot decide. The table's address is no address of the lifted program,

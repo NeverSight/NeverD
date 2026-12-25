@@ -1081,6 +1081,61 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     }
   };
 
+  // Adds the code at \p Labels to the graph.
+  auto Reach = [&](llvm::ArrayRef<va_t> Labels) {
+    for (va_t Label : Labels) {
+      BlockStarts.insert(Label);
+      if (!ExploredAddrs.count(Label))
+        explore(Img, Dec, Label);
+    }
+    // The code behind a label can be the only code that takes the address of
+    // another part of the function, as a `return` in a `__try` does for the
+    // unwinder.
+    exploreAddressTakenRoots(Img, Dec);
+    splitBlocks();
+    rebuildBlocks(Func);
+    Revalidate();
+  };
+  // The indirect jumps a complete graph was asked about. The descent that
+  // decodes one defers every proof to the stages that run on the finished
+  // graph, and leaves the jump marked as one whose evidence ran out. No stage
+  // follows this recovery, so the jumps it decodes are asked about here: a
+  // jump that reads no table is a tail call through the pointer it reads (a
+  // `match` arm that ends in `jmp *slot(%rip)`), and one that does gets its
+  // proved edges before it is dispatched by value.
+  std::set<va_t> Settled;
+  auto UnresolvedJumps = [&] {
+    std::vector<va_t> Jumps;
+    for (const auto &[Address, Rec] : Insns)
+      if (Rec.IsBranch && Rec.IsIndirect && !Rec.IsCall && !Rec.IsRet &&
+          !Rec.IsCond && Settled.insert(Address).second &&
+          Rec.JumpTableTargets.empty())
+        Jumps.push_back(Address);
+    return Jumps;
+  };
+  UnresolvedJumps();
+  auto SettleDecodedJumps = [&] {
+    for (std::vector<va_t> Jumps = UnresolvedJumps(); !Jumps.empty();
+         Jumps = UnresolvedJumps()) {
+      std::vector<va_t> Labels;
+      for (va_t Address : Jumps) {
+        InsnRecord &Rec = Insns.at(Address);
+        ActiveJumpTableProofRoots.reset();
+        JumpTableProofContextComplete = true;
+        std::vector<va_t> Targets = resolveJumpTable(Img, Rec);
+        JumpTableProofContextComplete = false;
+        if (Targets.empty())
+          continue;
+        EverPublishedJumpTableBranches.insert(Address);
+        Labels.insert(Labels.end(), Targets.begin(), Targets.end());
+        Rec.JumpTableTargets = std::move(Targets);
+      }
+      if (Labels.empty())
+        return;
+      Reach(Labels);
+    }
+  };
+
   // Each round dispatches the jumps the code decoded so far holds; the code
   // their labels reach can hold another (a `match` after a `match`).
   bool Recovered = false;
@@ -1290,18 +1345,8 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     if (Explore.empty())
       break;
     Recovered = true;
-    for (va_t Label : Explore) {
-      BlockStarts.insert(Label);
-      if (!ExploredAddrs.count(Label))
-        explore(Img, Dec, Label);
-    }
-    // The code behind a label can be the only code that takes the address of
-    // another part of the function, as a `return` in a `__try` does for the
-    // unwinder.
-    exploreAddressTakenRoots(Img, Dec);
-    splitBlocks();
-    rebuildBlocks(Func);
-    Revalidate();
+    Reach(Explore);
+    SettleDecodedJumps();
   }
   return Recovered;
 }
