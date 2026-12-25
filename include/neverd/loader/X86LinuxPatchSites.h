@@ -11,6 +11,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,13 @@ bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target);
 /// A linked __mcount_loc record and a direct call to __fentry__ at
 /// the entry (optionally after the branch-target marker).
 bool isX86LinuxTracedEntry(const BinaryImage &Image, va_t Entry);
+
+/// Target encoded in an intact x86 Linux JMP + UD1 static-call slot.
+std::optional<va_t> x86LinuxStaticCallTarget(const BinaryImage &Image,
+                                             const Symbol &S);
+
+/// Inlining would remove a patch point or change its observed return PC.
+bool isX86LinuxPatchableEntry(const BinaryImage &Image, va_t Entry);
 
 /// Immutable evidence from the linked ELF. File == InvalidVA denotes a
 /// compact bug_entry. Only BUGFLAG_WARNING permits resumption.
@@ -65,6 +73,7 @@ struct X86LinuxPatchSites {
   va_t FtraceTableStart = 0;
   uint64_t FtraceTableSize = 0;
   std::vector<va_t> FtraceSites;
+  std::vector<va_t> StaticCallEntries;
   bool hasFtraceSites(const BinaryImage &Image) const;
   std::vector<X86LinuxWarning> Warnings;
   std::vector<X86LinuxBugEntry> FatalBugs;

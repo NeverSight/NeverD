@@ -573,13 +573,10 @@ struct I386TracePoints {
 // not just a same-named pair of functions.
 bool linkedTracePoint(const BinaryImage &Image, const TracePoint &T) {
   if (T.Ambiguous || !T.Site || !T.Trampoline || !T.Iterator || !T.Key ||
-      T.Site->Size != 36 || T.Trampoline->Size != 8 || T.Key->Size < 4 ||
-      !T.Iterator->Size ||
+      T.Site->Size != 36 || T.Key->Size < 4 || !T.Iterator->Size ||
       T.Iterator->Size > limits::kMaxCallSetupStackProofWork ||
-      !Image.isCodeRange(T.Trampoline->Addr, 8) ||
       !Image.isCodeRange(T.Iterator->Addr, T.Iterator->Size) ||
       !Image.isDataAddress(T.Site->Addr) || !Image.isDataAddress(T.Key->Addr) ||
-      Image.hasBytePatchIn(T.Trampoline->Addr, 8) ||
       Image.hasBytePatchIn(T.Iterator->Addr, T.Iterator->Size) ||
       Image.hasBytePatchIn(T.Site->Addr, T.Site->Size) ||
       Image.hasBytePatchIn(T.Key->Addr, 4))
@@ -587,15 +584,12 @@ bool linkedTracePoint(const BinaryImage &Image, const TracePoint &T) {
   using llvm::support::endian::read32le;
   const auto *Site = Image.readVA(T.Site->Addr, T.Site->Size);
   const auto *Key = Image.readVA(T.Key->Addr, 4);
-  const auto *Jump = Image.readVA(T.Trampoline->Addr, 8);
-  if (!Site || !Key || !Jump || read32le(Site + 12) != T.Key->Addr ||
+  if (!Site || !Key || read32le(Site + 12) != T.Key->Addr ||
       read32le(Site + 16) != T.Trampoline->Addr ||
       read32le(Site + 20) != T.Iterator->Addr ||
-      read32le(Key) != T.Iterator->Addr || Jump[0] != 0xe9 || Jump[5] != 0x0f ||
-      Jump[6] != 0xb9 || Jump[7] != 0xcc)
+      read32le(Key) != T.Iterator->Addr)
     return false;
-  return uint32_t(T.Trampoline->Addr + 5 + read32le(Jump + 1)) ==
-         T.Iterator->Addr;
+  return x86LinuxStaticCallTarget(Image, *T.Trampoline) == T.Iterator->Addr;
 }
 
 // Prove the physical event words on the straight-line first dispatch.
@@ -2241,19 +2235,13 @@ bool loadsMember(const LowBlock &Block, size_t Index,
 // A linked static-call trampoline is a transfer, not an ordinary SysV
 // implementation. Check the named target as well as the trampoline tag.
 llvm::StringRef x86LinuxXenTarget(const BinaryImage &Image, const Symbol &S) {
-  if (Image.Arch != Arch::X64 || !S.IsFunc || S.IsBoundaryGuess ||
-      S.Origin != NameOrigin::Stated || S.Name != "__SCT__xen_hypercall" ||
-      S.Size != 8 || !Image.isCodeRange(S.Addr, S.Size) ||
+  if (Image.Arch != Arch::X64 || S.Name != "__SCT__xen_hypercall" ||
       Image.functionHasBytePatch(S.Addr))
     return {};
-  const auto *P = Image.readVA(S.Addr, S.Size);
-  if (!P || P[0] != 0xe9 || P[5] != 0x0f || P[6] != 0xb9 || P[7] != 0xcc)
+  const auto Target = x86LinuxStaticCallTarget(Image, S);
+  if (!Target)
     return {};
-  const auto Jump =
-      decodeDirectBranch(Image.Arch, Image.Mode, P, 5, S.Addr, {.Jumps = true});
-  if (!Jump || !Jump->target())
-    return {};
-  const auto Name = helperName(Image, *Jump->target());
+  const auto Name = helperName(Image, *Target);
   if (Name == "xen_hypercall_hvm" || Name == "xen_hypercall_pv" ||
       Name == "xen_hypercall_amd" || Name == "xen_hypercall_intel")
     return Name;
@@ -2261,11 +2249,38 @@ llvm::StringRef x86LinuxXenTarget(const BinaryImage &Image, const Symbol &S) {
 }
 
 std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
-                                            const MedOp &Op, size_t Count) {
-  if (!Image || Image->Arch != Arch::X86 || !Op.IntegerCallSignature ||
-      Op.SourceCallHint || !Op.CalleeStackArgs || Op.CalleeRegisterArgs >= 3 ||
+                                            const MedOp &Op, size_t Count,
+                                            const MedCallInfo *Info) {
+  if (!Image || Image->Arch != Arch::X86 || Op.SourceCallHint ||
       !Op.NumInputs ||
       (Op.Opcode != NdOp::INDIR_CALL && !Op.Inputs[0].isConst()))
+    return std::nullopt;
+  if (!Op.IntegerCallSignature) {
+    // An unselected local callee may have no prototype. Retain the
+    // EAX/EDX prefix only when the outgoing stack run is proved and
+    // forwards whole incoming stack words. A freshly set ECX, an unknown
+    // slot or a private convention must not inherit the wrapper's prefix.
+    if (!Info || Op.Opcode != NdOp::CALL || Info->IsIndirect ||
+        !Info->ArgumentsInCalleeRegisterOrder || Info->ArgumentsFromPrototype ||
+        Info->SourceCalleeType || Info->SourceCallHint ||
+        Info->VarArgFixedCount >= 0 || Info->IndirectResultArgument ||
+        Info->IntegerRegisterArgCount != 2 ||
+        Info->FloatingRegisterArgCount != 0 ||
+        Info->StackArgumentSlotBytes != 4 || Count < 4 ||
+        Count != Info->Args.size() ||
+        Count != Info->StackArgumentOffsets.size() + 2 ||
+        !Image->LoadsAtLinkAddress || !Image->X86LinuxSites ||
+        !Image->isELF() || !Image->isCodeAddress(Info->TargetAddr))
+      return std::nullopt;
+    for (auto [I, Offset] : llvm::enumerate(Info->StackArgumentOffsets)) {
+      const auto &Word = Info->Args[I + 2];
+      if (Offset != static_cast<int64_t>(I * 4) || Word.Kind != MedVar::Param ||
+          Word.RegOff != kNoParamReg || Word.Size != 4)
+        return std::nullopt;
+    }
+    return 2;
+  }
+  if (!Op.CalleeStackArgs || Op.CalleeRegisterArgs >= 3)
     return std::nullopt;
   const auto &Params = Op.IntegerCallSignature->Parameters;
   using Kind = SourceABICarrierKind;
@@ -6750,22 +6765,10 @@ MemoryOperand memoryOperand(const MedBlock &B, size_t I) {
 // Kernel name fields publish a pointer, not a copy of the text. Only bind
 // the stored word itself, never the address arithmetic or another use of
 // the same integer. A writable suffix of .rodata is not string storage.
-void bindStoredText(const BinaryImage &Image, const MedFunc &Func, MedBlock &B,
-                    size_t I) {
-  auto &V = B.Ops[I].Inputs[1];
+void bindStoredText(const BinaryImage &Image, MedVar &V) {
   if (!V.isConst() || V.Size != Image.getPointerSize() ||
       V.Provenance != ConstantAddressProvenance::Unknown ||
-      V.AddressOwnerVA != InvalidVA || !Image.LoadsAtLinkAddress ||
-      !Image.X86LinuxSites || !Image.isDataAddress(V.ConstVal))
-    return;
-  // A local spill belongs to its consumer's ABI proof, not to a field
-  // publication. Only consider memory reached through an incoming argument.
-  const auto &Base = *memoryOperand(B, I).Base;
-  if (Base.Kind != MedVar::Reg || Base.Size != V.Size ||
-      !isEntryLiveInValue(Func, Base, Base.RegOff) ||
-      !llvm::any_of(Func.Params, [&](const MedVar &P) {
-        return P.RegOff == Base.RegOff && P.Size == Base.Size;
-      }))
+      V.AddressOwnerVA != InvalidVA || !Image.isDataAddress(V.ConstVal))
     return;
   const auto *Sec = Image.getSectionFor(V.ConstVal);
   const auto *Seg = Image.getSegmentFor(V.ConstVal);
@@ -6780,6 +6783,118 @@ void bindStoredText(const BinaryImage &Image, const MedFunc &Func, MedBlock &B,
       Text->Bytes < Tail.size() && !Tail[Text->Bytes] &&
       isX86LinuxLogData(Image, V.ConstVal, Text->Bytes + 1))
     V.Provenance = ConstantAddressProvenance::DataAddress;
+}
+
+// A field address can travel through a saved register or a loop PHI.
+// It is enough that one path publishes the write; this does not prove
+// the identity of a stored pointer on the other paths. Follow only
+// full-word copies and constant displacements. Build the graph once on
+// demand, and visit each edge at most once, including cycles.
+using PublishedBases = llvm::SmallDenseSet<MedValueKey, 8, MedValueKeyInfo>;
+
+bool incomingBase(const MedFunc &Func, const MedVar &V) {
+  if (V.Kind == MedVar::Param)
+    return V.RegOff == kNoParamReg;
+  return V.Kind == MedVar::Reg && isEntryLiveInValue(Func, V, V.RegOff) &&
+         llvm::any_of(Func.Params, [&](const MedVar &P) {
+           return P.RegOff == V.RegOff && P.Size == V.Size;
+         });
+}
+
+void collectPublishedBases(const MedFunc &Func, unsigned Word,
+                           PublishedBases &Bases) {
+  MedValueMap<llvm::SmallVector<MedValueKey, 2>> Uses;
+  llvm::SmallVector<MedValueKey, 16> Work;
+  auto Mark = [&](MedValueKey K) {
+    if (Bases.insert(K).second)
+      Work.push_back(K);
+  };
+  auto Forward = [&](const MedVar &From, const MedVar &To) {
+    if (From.isConst() || From.Size != Word)
+      return;
+    if (incomingBase(Func, From))
+      Mark(medValueKey(To));
+    else
+      Uses[medValueKey(From)].push_back(medValueKey(To));
+  };
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis)
+      if (Phi.Output.Size == Word && !Phi.ExceptionalEntry)
+        for (const auto &Arg : Phi.Args)
+          Forward(Arg.second, Phi.Output);
+    for (const auto &[I, Op] : llvm::enumerate(B.Ops)) {
+      if (Op.Dead || Op.Output.Size != Word)
+        continue;
+      // A pointer obtained from a call or loaded from a slot is not
+      // the address of the slot. Only the subsequent store is observed.
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          (Op.Opcode == NdOp::LOAD && !Op.ReturnAddressRead &&
+           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default))
+        Mark(medValueKey(Op.Output));
+      else if (Word == 4 && I && Op.Opcode == NdOp::SUBBYTES &&
+               Op.Inputs[1].isConst() && !Op.Inputs[1].ConstVal) {
+        // i386 LEA: effective addresses take a round trip through i64.
+        const auto &Ext = B.Ops[I - 1];
+        if (Ext.Opcode == NdOp::INT_ZEXT && Ext.Output == Op.Inputs[0] &&
+            Ext.Addr == Op.Addr)
+          Forward(Ext.Inputs[0], Op.Output);
+      } else if (Op.Opcode == NdOp::COPY ||
+                 ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+                  Op.Inputs[1].isConst() &&
+                  Op.Inputs[1].Provenance == ConstantAddressProvenance::Scalar))
+        Forward(Op.Inputs[0], Op.Output);
+    }
+  }
+  while (!Work.empty()) {
+    auto It = Uses.find(Work.pop_back_val());
+    if (It != Uses.end())
+      for (auto K : It->second)
+        Mark(K);
+  }
+}
+
+// Writes through a caller's pointer are externally visible at their actual
+// width. In particular a preceding zero test doesn't make a zero store
+// redundant, and adjacent fields aren't a single wider transfer. Keep the
+// store, not every read of the field. Frame spills and call setup do not
+// acquire a publication contract.
+void preserveFieldStore(const BinaryImage &Image, const MedFunc &Func,
+                        MedBlock &B, size_t I,
+                        std::optional<PublishedBases> &Bases) {
+  auto &Op = B.Ops[I];
+  if (!Image.LoadsAtLinkAddress || !Image.X86LinuxSites ||
+      Op.Addr == InvalidVA || Op.PrologueSave ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Op.MemoryOrdering != NdMemoryOrdering::None)
+    return;
+  const auto Size = Op.Inputs[1].Size;
+  if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
+    return;
+  const auto Address = memoryOperand(B, I);
+  const auto &Base = *Address.Base;
+  if (Base.isConst()) {
+    if (!Address.Offset && isExactAddressProvenance(Base.Provenance) &&
+        Image.isDataAddress(Base.ConstVal))
+      if (const auto *Seg = Image.getSegmentFor(Base.ConstVal);
+          Seg && Seg->isWritable() &&
+          Size <= Seg->Size - (Base.ConstVal - Seg->VA))
+        Op.SourceObserved = true;
+    return;
+  }
+  if (Base.Size != Image.getPointerSize() ||
+      (Base.Kind == MedVar::Reg &&
+       getTargetRegInfo(Image.Arch).isFrameReg(Base.RegOff)))
+    return;
+  if (incomingBase(Func, Base)) {
+    Op.SourceObserved = true;
+    if (Base.Kind == MedVar::Reg)
+      bindStoredText(Image, Op.Inputs[1]);
+    return;
+  }
+  if (!Bases)
+    collectPublishedBases(Func, Base.Size, Bases.emplace());
+  if (Bases->contains(medValueKey(Base)))
+    Op.SourceObserved = true;
 }
 
 struct UpdateSource {
@@ -7033,6 +7148,7 @@ void preserveX86LinuxObservations(MedFunc &Func, const BinaryImage &Image) {
   // Direct-only x64 HighC need not run module-wide argument recovery.
   // Decide read observability here, after SSA and the local call bindings
   // common to both source routes. Only candidates need a demand graph.
+  std::optional<PublishedBases> Bases;
   llvm::SmallVector<MedOp *, 2> Readbacks;
   size_t Count = 0;
   for (auto &B : Func.Blocks) {
@@ -7045,9 +7161,7 @@ void preserveX86LinuxObservations(MedFunc &Func, const BinaryImage &Image) {
       if (Op.Dead)
         continue;
       if (Op.Opcode == NdOp::STORE) {
-        if (!Op.PrologueSave &&
-            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-          bindStoredText(Image, Func, B, I);
+        preserveFieldStore(Image, Func, B, I, Bases);
         preserveBitUpdate(B, I, block);
       }
       if (!CheckReadbacks || Op.Opcode != NdOp::CALL || Op.Output.Size ||

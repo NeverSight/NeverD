@@ -11710,12 +11710,13 @@ bool HighCWriter::objectOutgrowsLiteral(va_t Addr,
   return false;
 }
 
-std::optional<std::string> HighCWriter::literalInterior(va_t Addr) const {
+const HighCWriter::InteriorLiteral *
+HighCWriter::interiorStringAt(va_t Addr) const {
   if (!Opts.Image || Opts.Image->isCodeAddress(Addr))
-    return std::nullopt;
+    return nullptr;
   if (const Segment *Seg = Opts.Image->getSegmentFor(Addr);
       !Seg || !Seg->isReadable() || Seg->isWritable())
-    return std::nullopt;
+    return nullptr;
   auto [Known, Added] = InteriorLiterals.try_emplace(Addr);
   if (Added) {
     const auto IsText = [](uint8_t Byte) {
@@ -11743,14 +11744,15 @@ std::optional<std::string> HighCWriter::literalInterior(va_t Addr) const {
       }
   }
   if (!Known->second)
-    return std::nullopt;
+    return nullptr;
   const InteriorLiteral &String = *Known->second;
   uint64_t Extent = 1;
   if (const auto Object = ImageObjects.find(Addr);
       Object != ImageObjects.end()) {
     const ImageObject &Held = Object->second;
-    if (Held.Written || Held.AlignedBytes > 1)
-      return std::nullopt;
+    if (Held.Written || Held.AlignedBytes > 1 ||
+        (Held.AddressTaken && Held.IndexedBytes && Opts.Image->X86LinuxSites))
+      return nullptr;
     Extent = std::max<uint64_t>(
         {Extent, Held.Type ? uint64_t(Held.Type->Size) : uint64_t{0},
          Held.ArrayBytes, Held.IndexedBytes});
@@ -11759,8 +11761,15 @@ std::optional<std::string> HighCWriter::literalInterior(va_t Addr) const {
   }
   const uint64_t Offset = Addr - String.Start;
   if (Offset + Extent > String.ArrayBytes)
+    return nullptr;
+  return &String;
+}
+
+std::optional<std::string> HighCWriter::literalInterior(va_t Addr) const {
+  const auto *Text = interiorStringAt(Addr);
+  if (!Text)
     return std::nullopt;
-  return "(" + String.Literal + " + " + std::to_string(Offset) + ")";
+  return "(" + Text->Literal + " + " + std::to_string(Addr - Text->Start) + ")";
 }
 
 std::optional<std::string> HighCWriter::imageBackingAddress(va_t Addr) const {

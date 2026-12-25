@@ -2177,7 +2177,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         OS << "*(" << Type << " volatile*)(";
       else
         OS << "*(volatile " << Type << "*)(";
-      OS << AddressText << ") = " << valueStr(Stored) << ";\n";
+      OS << AddressText << ") = " << integerPointerOperandStr(Stored) << ";\n";
       return;
     }
     const char *Ordering = "__ATOMIC_RELAXED";
@@ -2189,9 +2189,10 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     const std::string Value = freshVar("atomic_store");
     emitIndent(Indent);
     OS << "{ " << Type << " " << Value << " = "
-       << valueStr(SI->getValueOperand()) << "; __atomic_store((" << Type
-       << (SI->isVolatile() ? " volatile" : "") << "*)(" << AddressText
-       << "), &" << Value << ", " << Ordering << "); }\n";
+       << integerPointerOperandStr(SI->getValueOperand())
+       << "; __atomic_store((" << Type << (SI->isVolatile() ? " volatile" : "")
+       << "*)(" << AddressText << "), &" << Value << ", " << Ordering
+       << "); }\n";
     return;
   }
   if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst)) {

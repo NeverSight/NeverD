@@ -7756,6 +7756,23 @@ void recoverCallAbi(
           WidenedIntegerParameter = true;
         }
       }
+  // i386 kernel entries are also projected without a named prototype.
+  // The first stack word after EAX, EDX must not move to ECX when C
+  // flattens a stacked pair. Recheck after forwarding: a later recovery
+  // pass can expose a previously unused ECX. Never override a declaration
+  // or assign a prefix to a private, sparse register order.
+  if (KernelRegparm && !Func.ExactRegisterParameters &&
+      !Func.SourceParametersBound && !Func.SourceTypeHint && !ColdPart &&
+      Img->LoadsAtLinkAddress && Img->X86LinuxSites) {
+    Func.I386Regparm.reset();
+    const llvm::ArrayRef<MedVar> Params(Func.Params);
+    if (!Func.IsVariadic && Params.size() >= 4 &&
+        Params[0].RegOff == x86reg::RAX && Params[1].RegOff == x86reg::RDX &&
+        llvm::all_of(Params.drop_front(2), [](const MedVar &P) {
+          return P.RegOff == kNoParamReg && P.Size == 4;
+        }))
+      Func.I386Regparm = 2;
+  }
   if (!Func.SourceParametersBound &&
       (BoundFPResult || !PromoteFPParams.empty() || WidenedIntegerParameter))
     inferMedTypes(Func, TheArch, CalleeFPReturnSize);

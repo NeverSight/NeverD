@@ -317,12 +317,12 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
     Args.clear();
   // longjmp unwinds to the frame setjmp keeps, which is the one this C
   // function runs in, not the original's.
-  if (Image && CurMed && Args.size() > kSetjmpFrameArgument)
-    if (const auto *Info = CurMed->findCall(CurBlock.Id, CallIdx);
-        Info && Info->Args.size() == Args.size() &&
-        passesEstablisherFrame(*Image, *CurMed, CurOp,
-                               Info->Args[kSetjmpFrameArgument]))
-      Args[kSetjmpFrameArgument] = establisherFrameExpr(TargetArch);
+  const auto *Info = CurMed ? CurMed->findCall(CurBlock.Id, CallIdx) : nullptr;
+  if (Image && Info && Args.size() > kSetjmpFrameArgument &&
+      Info->Args.size() == Args.size() &&
+      passesEstablisherFrame(*Image, *CurMed, CurOp,
+                             Info->Args[kSetjmpFrameArgument]))
+    Args[kSetjmpFrameArgument] = establisherFrameExpr(TargetArch);
   // An image linked at a fixed address relocates no immediate, so a string
   // argument arrives as a plain number.  A parameter the callee reads as a C
   // string makes it the address of that string.
@@ -392,19 +392,18 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   CallExpr->IsLocalUnwind =
       Image && Target && isLowSEHLocalUnwindCallee(*Image, Target);
   CallExpr->SourceCallHint = CurOp.SourceCallHint;
-  if (!CallExpr->IsIndirectCall && CurOp.IntegerCallSignature)
+  if (!CallExpr->IsIndirectCall && TargetArch == Arch::X86)
     CallExpr->I386Regparm =
-        i386LinuxWordRegparm(Image, CurOp, CallExpr->Operands.size());
+        i386LinuxWordRegparm(Image, CurOp, CallExpr->Operands.size(), Info);
   CallExpr->VariadicVectorCount = CurOp.VariadicVectorCount;
-  if (CurMed)
-    if (const auto *Info = CurMed->findCall(CurBlock.Id, CallIdx)) {
-      CallExpr->SourceCalleeType = Info->SourceCalleeType;
-      CallExpr->DenseIntegerStackArguments =
-          hasDenseIntegerCallStack(*Info, CallExpr->Operands.size());
-      CallExpr->IndirectResultArgument =
-          Info->IndirectResultArgument &&
-          CallExpr->Operands.size() == Info->Args.size();
-    }
+  if (Info) {
+    CallExpr->SourceCalleeType = Info->SourceCalleeType;
+    CallExpr->DenseIntegerStackArguments =
+        hasDenseIntegerCallStack(*Info, CallExpr->Operands.size());
+    CallExpr->IndirectResultArgument =
+        Info->IndirectResultArgument &&
+        CallExpr->Operands.size() == Info->Args.size();
+  }
   // A selected direct caller need not have a module call summary.
   // Preserve the checked declaration and its exact carrier widths.
   if (Image && !CallExpr->SourceCalleeType && CurOp.IntegerCallSignature &&
@@ -421,14 +420,12 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
           Image ? Image->abiFormat() : BinaryFormat::Unknown))
     CallExpr->FloatingCallSignature =
         std::make_shared<FloatingCallArguments>(std::move(*Signature));
-  else if ((CurOp.CalleeFloatReturnBytes || CurOp.RegisterReturnFields) &&
-           CurMed)
-    if (const auto *Info = CurMed->findCall(CurBlock.Id, CallIdx))
-      if (auto Signature = recoveredFloatingCallArguments(
-              CurOp, *Info, TargetArch,
-              Image ? Image->abiFormat() : BinaryFormat::Unknown))
-        CallExpr->FloatingCallSignature =
-            std::make_shared<FloatingCallArguments>(std::move(*Signature));
+  else if ((CurOp.CalleeFloatReturnBytes || CurOp.RegisterReturnFields) && Info)
+    if (auto Signature = recoveredFloatingCallArguments(
+            CurOp, *Info, TargetArch,
+            Image ? Image->abiFormat() : BinaryFormat::Unknown))
+      CallExpr->FloatingCallSignature =
+          std::make_shared<FloatingCallArguments>(std::move(*Signature));
   CallExpr->Win64WordPairCall = isWin64WordPairCall(
       CurOp, TargetArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   // ARM64 uses X0:X1 for a proven two-word integer result. PDB line

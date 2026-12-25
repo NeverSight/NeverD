@@ -521,6 +521,10 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     if (!Stated(S))
       continue;
     llvm::StringRef Name = S.Name;
+    if (S.Size == 8 && Image.LoadsAtLinkAddress && Name.starts_with("__SCT__"))
+      if (auto Target = x86LinuxStaticCallTarget(Image, S);
+          Target && Image.isCodeAddress(*Target))
+        Sites.StaticCallEntries.push_back(S.Addr);
     // "verbose" is also a variable and a common local symbol. Use the
     // BPF declaration only for a function in the verifier's own unit.
     if (Name == "verbose" && Image.isCodeRange(S.Addr, S.Size) &&
@@ -631,6 +635,7 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     Parents.try_emplace(Name);
     Parts.emplace_back(&S, Name);
   }
+  llvm::sort(Sites.StaticCallEntries);
   Ftrace.collect(Image, Sites.FtraceSites);
   if (!Sites.FtraceSites.empty()) {
     Sites.FtraceTableStart = Ftrace.Start;
@@ -717,6 +722,30 @@ bool isX86LinuxTracedEntry(const BinaryImage &Image, va_t Entry) {
   }
   return !Image.hasBytePatchIn(Entry,
                                Prefix + getDirectBranchLength(Image.Arch));
+}
+
+std::optional<va_t> x86LinuxStaticCallTarget(const BinaryImage &Image,
+                                             const Symbol &S) {
+  if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !S.IsFunc ||
+      S.IsBoundaryGuess || S.Origin != NameOrigin::Stated || S.Size != 8 ||
+      !llvm::StringRef(S.Name).starts_with("__SCT__") ||
+      !Image.isCodeRange(S.Addr, S.Size) ||
+      Image.hasBytePatchIn(S.Addr, S.Size))
+    return std::nullopt;
+  const auto *P = Image.readVA(S.Addr, S.Size);
+  if (!P || P[0] != 0xe9 || P[5] != 0x0f || P[6] != 0xb9 || P[7] != 0xcc)
+    return std::nullopt;
+  const auto Jump =
+      decodeDirectBranch(Image.Arch, Image.Mode, P, 5, S.Addr, {.Jumps = true});
+  return Jump ? Jump->target() : std::nullopt;
+}
+
+bool isX86LinuxPatchableEntry(const BinaryImage &Image, va_t Entry) {
+  if (isX86LinuxTracedEntry(Image, Entry))
+    return true;
+  return Image.X86LinuxSites &&
+         llvm::binary_search(Image.X86LinuxSites->StaticCallEntries, Entry) &&
+         !Image.hasBytePatchIn(Entry, 8);
 }
 
 const X86LinuxPatchSites::ColdPart *x86LinuxColdPart(const BinaryImage &Image,
@@ -814,7 +843,7 @@ void readX86LinuxPatchSites(BinaryImage &Image,
   if (!Sites->Warnings.empty() || !Sites->FatalBugs.empty() ||
       !Sites->Jumps.empty() || !Sites->RegisterFixups.empty() ||
       !Sites->ColdParts.empty() || !Sites->Loggers.empty() ||
-      !Sites->FtraceSites.empty())
+      !Sites->FtraceSites.empty() || !Sites->StaticCallEntries.empty())
     Image.X86LinuxSites = std::move(Sites);
 }
 

@@ -4913,8 +4913,22 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         Value->Type->Size != pointerBytes(Opts.TheArch) ||
         Value->ConstProvenance == ConstantAddressProvenance::Scalar ||
         Value->ConstProvenance == ConstantAddressProvenance::AddressFragment ||
-        !isImageDataAddress(Value->ConstVal) || !stringLiteral(Value->ConstVal))
+        !isImageDataAddress(Value->ConstVal))
       return;
+    if (!stringLiteral(Value->ConstVal)) {
+      // A merged one-character string or its terminator may only be
+      // recognizable inside a longer literal. Keep the exact suffix,
+      // including the zero, instead of a fresh literal plus an offset.
+      const auto *Text = interiorStringAt(Value->ConstVal);
+      if (!Text)
+        return;
+      const auto Bytes = Text->ArrayBytes - (Value->ConstVal - Text->Start);
+      noteImageObject(Value->ConstVal, NdType::makeInt(1, false), false);
+      auto &Object = ImageObjects[Value->ConstVal];
+      Object.IndexedBytes = std::max(Object.IndexedBytes, Bytes);
+      Object.AddressTaken = true;
+      return;
+    }
     noteImageAddress(Value->ConstVal);
     ImageObjects[Value->ConstVal].AddressTaken = true;
   };

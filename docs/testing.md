@@ -9225,6 +9225,18 @@ mask, check both uses against the relocated address. The bit count stays
 numeric. In a named Xen suspend hook, popping the wait word into EAX
 during stack cleanup does not make it an integer result.
 
+For x86 Linux field stores, include a proven-zero destination and two
+adjacent writes in reverse address order. Check the store widths, not
+only the final bytes. Exercise a pointer passed on the stack, a pointer
+returned by a call, and a frame save that is not an output. Publishing
+the address of a frame field through an integer store must still compile
+in all three views. On i386, compare EAX/EDX plus two stacked words with
+the corresponding live-ECX case. Check both the wrapper definition and
+the omitted callee declaration; errors on both sides can cancel. With a
+biased table displacement, put an unrelated symbol before the array and
+change the loop bound for a negative control. For static calls, changing
+a single byte of the UD1 tag must remove the proof of a patchable boundary.
+
 For a memory mask, compare the ordered write addresses, widths and final
 bytes after compiling each projection at both O0 and O2. A byte write can
 leave the same bits as a word update. Include nonzero high bytes, separate
