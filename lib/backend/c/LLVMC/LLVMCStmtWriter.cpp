@@ -2156,9 +2156,10 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
   if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
       SI && SI->getPointerAddressSpace() == 0 &&
       (SI->isAtomic() ||
-       (SI->isVolatile() && (SI->getValueOperand()->getType()->isIntegerTy(8) ||
-                             (isScalarOfC(*SI->getValueOperand()->getType()) &&
-                              isThroughPointer(SI->getPointerOperand())))))) {
+       (SI->isVolatile() &&
+        (SI->getValueOperand()->getType()->isIntegerTy(8) ||
+         (KeepPointerStores && isScalarOfC(*SI->getValueOperand()->getType()) &&
+          isThroughPointer(SI->getPointerOperand())))))) {
     const llvm::Value *Address = SI->getPointerOperand();
     std::string AddressText;
     if (std::string Image = imageDataCName(Address); !Image.empty())

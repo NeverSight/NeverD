@@ -9229,7 +9229,9 @@ For a memory mask, compare the ordered write addresses, widths and final
 bytes after compiling each projection at both O0 and O2. A byte write can
 leave the same bits as a word update. Include nonzero high bytes, separate
 load and store instructions and a neighboring-field negative control.
-For indexed atomics, test a nonzero element. For an escaped text address,
+Where two arms share a store, vary just one arm's source displacement.
+For indexed atomics, check both comparison outcomes, the last element
+and the untouched neighbors. For an escaped text address,
 check the linked object and the bytes through its terminator. Report a
 relocated pointer separately from an identical raw write: matching string
 contents alone do not establish pointer identity.

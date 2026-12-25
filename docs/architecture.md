@@ -20979,9 +20979,12 @@ For linked x86 Linux source, preserve the read and the write of a word
 mask update together. A single instruction can compute its memory operand
 twice in IR. Across instructions require the same base version, width and
 displacement and follow only the stored low bytes back to the load, stopping
-at an intervening effect. Neither an atomic ordering nor extra alignment
-follows from access width. A real indexed atomic update needs storage for
-the declared array, not just its result type.
+at an intervening effect. For one store shared by a mask and a plain
+writeback, require every PHI arm to read that word and every predecessor
+to feed only that join. Mark the accesses only after all arms agree.
+Neither an atomic ordering nor extra alignment follows from access width.
+A real indexed atomic update needs storage for the declared array, not just
+its result type.
 
 A pointer-sized address published through an incoming argument may identify
 immutable text in the kernel's read-only data. Check the complete terminated

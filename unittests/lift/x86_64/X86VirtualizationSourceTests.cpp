@@ -16977,6 +16977,49 @@ TEST(X86LinuxKernelSource, BitUpdateKeepsTheMachineAccessWidth) {
   }
 }
 
+TEST(X86LinuxKernelSource, JoinedMaskRequiresEveryArmToReadTheSameWord) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const uint8_t Base = A == Arch::X64 ? 0x47 : 0x42; // rdi or edx
+    const uint8_t Test = A == Arch::X64 ? 0xf6 : 0xc0; // esi or eax
+    for (uint8_t Offset : {5, 7}) {
+      SCOPED_TRACE(Offset);
+      // Both arms contribute AX to a single store. Only one sets a bit.
+      // clang-format off
+      auto I = image(A, BinaryFormat::ELF,
+                     {0x85, Test, 0x74, 9,     // test; jz plain
+                      0x0f, 0xb7, Base, 5,      // movzx eax, word [base+5]
+                      0x83, 0xc8, 1, 0xeb, 4,   // or eax, 1; jmp join
+                      0x0f, 0xb7, Base, Offset, // plain: same or adjacent word
+                      0x66, 0x89, Base, 5,      // join: mov [base+5], ax
+                      0xc3});
+      // clang-format on
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        unsigned Reads = 0, Writes = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.SourceObserved) {
+              Reads += Op.Opcode == NdOp::LOAD && Op.Output.Size == 2;
+              Writes += Op.Opcode == NdOp::STORE && Op.Inputs[1].Size == 2;
+            }
+        EXPECT_EQ(Reads, Offset == 5 ? 2u : 0u) << C.str();
+        EXPECT_EQ(Writes, Offset == 5 ? 1u : 0u);
+        if (Offset == 5) {
+          // LLVM may sink the two mutually exclusive reads into the join.
+          EXPECT_TRUE(C.contains("const volatile int16_t") ||
+                      C.contains("const volatile uint16_t") ||
+                      C.contains("uint16_t volatile*"))
+              << C.str();
+          EXPECT_TRUE(C.contains("*(volatile int16_t") ||
+                      C.contains("*(volatile uint16_t"))
+              << C.str();
+        }
+        EXPECT_FALSE(C.contains("__builtin_trap"));
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, SplitMaskRequiresTheSameImageWord) {
   for (Arch A : {Arch::X86, Arch::X64})
     for (bool Same : {false, true}) {

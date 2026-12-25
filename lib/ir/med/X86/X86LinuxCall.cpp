@@ -6782,22 +6782,17 @@ void bindStoredText(const BinaryImage &Image, const MedFunc &Func, MedBlock &B,
     V.Provenance = ConstantAddressProvenance::DataAddress;
 }
 
-// Recompiling an ordinary C mask update can shrink a dword read/write to
-// a byte at a different address. Preserve both machine accesses, not an
-// atomic RMW. Walk the stored low bytes only as far as the preceding effect:
-// successive stores never rescan the same interval.
-void preserveBitUpdate(MedBlock &B, size_t I) {
-  const size_t StoreIndex = I;
-  auto &Store = B.Ops[I];
-  if (Store.Addr == InvalidVA || Store.PrologueSave ||
-      Store.MemoryOrdering != NdMemoryOrdering::None ||
-      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default)
-    return;
-  const MedVar *Value = &Store.Inputs[1];
-  const auto Width = Value->Size;
-  if (Value->isConst() || (Width != 2 && Width != 4 && Width != 8))
-    return;
-  bool Masked = false;
+struct UpdateSource {
+  MedOp *Read;
+  const MedVar *Incoming;
+};
+
+// Walk the stored low bytes only as far as the preceding effect. Return an
+// incoming value only if its entire local def-use chain was transparent.
+UpdateSource updateSource(MedBlock &B, size_t I, const MedVar *Value,
+                          const MedBlock &StoreBlock, size_t StoreIndex,
+                          bool &Masked) {
+  const auto Width = StoreBlock.Ops[StoreIndex].Inputs[1].Size;
   while (I) {
     auto &Op = B.Ops[--I];
     if (Op.Dead)
@@ -6806,17 +6801,17 @@ void preserveBitUpdate(MedBlock &B, size_t I) {
       // x86's single memory operand can be lowered with separate address
       // temporaries for the two halves of one instruction. Across instructions
       // require the exact same address, not just equal displacements.
-      if (Masked && Op.NumInputs == 1 && Op.Output == *Value &&
-          Op.Output.Size == Width && !Op.ReturnAddressRead &&
+      if (Op.NumInputs == 1 && Op.Output == *Value && Op.Output.Size == Width &&
+          !Op.ReturnAddressRead &&
           Op.MemoryOrdering == NdMemoryOrdering::None &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-          (Op.Addr == Store.Addr ||
-           memoryOperand(B, I) == memoryOperand(B, StoreIndex)))
-        Op.SourceObserved = Store.SourceObserved = true;
-      return;
+          (Op.Addr == StoreBlock.Ops[StoreIndex].Addr ||
+           memoryOperand(B, I) == memoryOperand(StoreBlock, StoreIndex)))
+        return {&Op, nullptr};
+      return {};
     }
     if (medReadsInputsWhole(Op))
-      return;
+      return {};
     if (Op.Output != *Value)
       continue;
     switch (Op.Opcode) {
@@ -6830,14 +6825,66 @@ void preserveBitUpdate(MedBlock &B, size_t I) {
       break;
     case NdOp::SUBBYTES:
       if (!Op.Inputs[1].isConst() || Op.Inputs[1].ConstVal)
-        return;
+        return {};
       break;
     default:
-      return;
+      return {};
     }
     Value = &Op.Inputs[0];
     if (Value->isConst() || Value->Size < Width)
+      return {};
+  }
+  return {nullptr, Value};
+}
+
+// Recompiling an ordinary C mask update can shrink a dword read/write to
+// a byte at a different address. Preserve both accesses, not an atomic RMW.
+void preserveBitUpdate(MedBlock &B, size_t I,
+                       llvm::function_ref<MedBlock *(int)> Block) {
+  auto &Store = B.Ops[I];
+  if (Store.Addr == InvalidVA || Store.PrologueSave ||
+      Store.MemoryOrdering != NdMemoryOrdering::None ||
+      Store.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return;
+  const auto &Value = Store.Inputs[1];
+  const auto Width = Value.Size;
+  if (Value.isConst() || (Width != 2 && Width != 4 && Width != 8))
+    return;
+  bool Masked = false;
+  auto Source = updateSource(B, I, &Value, B, I, Masked);
+  if (Source.Read) {
+    if (Masked)
+      Source.Read->SourceObserved = Store.SourceObserved = true;
+    return;
+  }
+  if (!Source.Incoming || B.Phis.empty() || !B.ExceptionalPreds.empty())
+    return;
+  // Some paths write the unchanged word and others set a bit, all with
+  // one shared store. Prove every PHI arm before marking any load. Only
+  // visit a predecessor tail if it feeds this join exclusively.
+  auto Phi = llvm::find_if(
+      B.Phis, [&](const PhiNode &P) { return P.Output == *Source.Incoming; });
+  if (Phi == B.Phis.end() || Phi->ExceptionalEntry ||
+      Phi->Args.size() != B.Preds.size())
+    return;
+  llvm::SmallVector<MedOp *, 4> Reads;
+  for (const auto &[Id, Arg] : Phi->Args) {
+    auto *Pred = Block(Id);
+    if (Arg.isConst() || !Pred || Pred == &B || Pred->Succs.size() != 1 ||
+        Pred->Succs.front() != B.Id || !Pred->ExceptionalSuccs.empty())
       return;
+    size_t End = Pred->Ops.size();
+    if (End && Pred->Ops.back().Opcode == NdOp::BRANCH)
+      --End;
+    auto Arm = updateSource(*Pred, End, &Arg, B, I, Masked);
+    if (!Arm.Read)
+      return;
+    Reads.push_back(Arm.Read);
+  }
+  if (Masked && !Reads.empty()) {
+    for (auto *Read : Reads)
+      Read->SourceObserved = true;
+    Store.SourceObserved = true;
   }
 }
 
@@ -7001,7 +7048,7 @@ void preserveX86LinuxObservations(MedFunc &Func, const BinaryImage &Image) {
         if (!Op.PrologueSave &&
             Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
           bindStoredText(Image, Func, B, I);
-        preserveBitUpdate(B, I);
+        preserveBitUpdate(B, I, block);
       }
       if (!CheckReadbacks || Op.Opcode != NdOp::CALL || Op.Output.Size ||
           !Op.IntegerCallSignature)
