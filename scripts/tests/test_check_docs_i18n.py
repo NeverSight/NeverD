@@ -2602,6 +2602,28 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         self.assertNotIn("scripts.tests.test_check_docs_i18n", main)
 
 
+class MarkdownAnchorFenceTests(unittest.TestCase):
+    def test_anchors_ignore_shorter_fences_and_nonclosing_fence_lines(self):
+        for marker in ("`", "~"):
+            with self.subTest(marker=marker):
+                sample = (
+                    "# Before\n"
+                    + marker * 4 + "markdown\n"
+                    + marker * 3 + "\n"
+                    "# Hidden one\n"
+                    '<a id="hidden-anchor"></a>\n'
+                    + marker * 4 + "not-a-close\n"
+                    "# Hidden two\n"
+                    + marker * 5 + "  \n"
+                    "# After\n"
+                )
+                self.assertEqual(
+                    i18n.markdown_anchors(Path("docs/example.md"), _TextView(sample)),
+                    {"before", "after"},
+                )
+
+
+
 class MarkdownLinkCacheTests(unittest.TestCase):
     def test_repeated_links_parse_each_destination_only_once_per_check(self):
         source = Path("docs/example.md")
