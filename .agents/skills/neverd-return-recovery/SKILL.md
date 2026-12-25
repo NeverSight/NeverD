@@ -52,6 +52,15 @@ The GP recovery lives in [PICGlobalPointer.cpp](../../../lib/ir/med/lower/MIPS/P
 
 ## Verify a change
 
+For an i386 EDX:EAX result, keep the demand for two words separate from
+the proof of each word. Test both asymmetric joins: several guards that
+retain one dominating EDX literal without a PHI, and an EDX-only PHI with
+the low word in the SSA return operand. Reject a clobber, partial write,
+exceptional edge or missing definition. Check the full value in HighC
+and both LLVMC modes after recompilation. For two consecutive 64-bit
+regparm arguments, poison ECX and put the second pair entirely on the
+stack. Test both wrap directions with distinct upper halves.
+
 When timing source return recovery, enable
 `setSourceReturnProjectionEnabled(true)` and time `LowToMedConverter::convert`
 on the same decoded function. Settle the return contract outside that interval

@@ -12148,6 +12148,13 @@ entry:
         llvm::raw_string_ostream Out(Source);
         ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, Out, Options));
         ASSERT_NE(Source.find("image_bits"), std::string::npos);
+        if (Volatile) {
+          EXPECT_EQ(Source.find("image_byte"), std::string::npos) << Source;
+          EXPECT_EQ(llvm::StringRef(Source).count(
+                        "volatile struct __attribute__((packed, may_alias))"),
+                    2u)
+              << Source;
+        }
         Source += R"c(
 int main(void) {
   return store_frame_address(0x87654321U) != 0x87654321U ||

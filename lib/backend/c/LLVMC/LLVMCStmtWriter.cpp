@@ -2018,8 +2018,11 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     if (Size)
       if (auto Pointer =
               imageByteArrayPointer(Load->getPointerOperand(), Size)) {
+        // A volatile word remains one access even without a discarded-read
+        // observation. The packed alias preserves an unaligned byte offset.
         if (Load->isVolatile() &&
-            Load->getMetadata(llvm_value_provenance::ObservedLoadAttachment)) {
+            (Size <= 8 || Load->getMetadata(
+                              llvm_value_provenance::ObservedLoadAttachment))) {
           EmitObservedRead(*Load, *Pointer);
           return;
         }
@@ -2055,7 +2058,15 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         OS << "{ " << typeToCLLVM(Store->getValueOperand()->getType()) << " "
            << Bits << " = "
            << integerPointerOperandStr(Store->getValueOperand()) << ";\n";
-        if (Store->isVolatile()) {
+        if (Store->isVolatile() && Size <= 8) {
+          // Splitting a word into volatile bytes changes the sequence of
+          // externally visible stores. Keep the exact-width scalar lvalue.
+          emitIndent(Indent + 1);
+          OS << c_memory::packedObject(
+                    typeToCLLVM(Store->getValueOperand()->getType()),
+                    "volatile", *Pointer)
+             << " = " << Bits << ";\n";
+        } else if (Store->isVolatile()) {
           const std::string Index = freshVar("image_byte");
           emitIndent(Indent + 1);
           OS << "for (unsigned " << Index << " = 0; " << Index << " < " << Size

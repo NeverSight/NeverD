@@ -9204,6 +9204,22 @@ flags, lengths on both sides of the bound, and a successful transfer
 with nonzero upper halves. Check all ten words at the output helper,
 including the relocated copy callback (or its explicit null).
 
+For i386 guarded pair returns, test the shared maximum-time exit, a
+computed value with nonzero upper bits, and both directions of sequence
+wrap. Poison ECX when a second pair has to be stacked. Compare both
+result words for HighC and LLVMC with and without LLVM optimization.
+For linked read-only arguments, pass the same bits as a pointer and an
+integer, then move the storage. Only the pointer follows the move.
+Compare the widths and order of volatile image accesses, not just their
+final bytes. A sequence of byte stores is not one word store.
+
+For Linux timer setup, test the caller both alone and with the callee
+selected. Check all five arguments, including the lockdep name and key
+when they are both null. On i386 compare both stack slots at call entry;
+on amd64 check the 32-bit flags and the two following pointer registers.
+Also check the emitted call before recompilation: a compiler that sees
+the definition can remove writes to unused argument registers.
+
 For checked i386 seeks, vary the high halves of the offset, size and
 helper result independently. Compare the three register words and all
 five stack words at the generic helper. Try both sides of the whence

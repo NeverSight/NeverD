@@ -48,6 +48,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -5756,6 +5757,53 @@ TEST(X86LinuxKernelSource, I386SysctlKeepsBufferAndBothStackWords) {
         Other);
 }
 
+TEST(X86LinuxKernelSource, I386TimerKeepsUnusedLockdepArguments) {
+  // With lockdep disabled the callee ignores both stack arguments. Their
+  // zeroes still belong to this call, not to stores in the caller's frame.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x6a, 0,    0x6a, 0, 0x31, 0xc9, 0xe8, 6,    0,    0,
+                  0,    0x83, 0xc4, 8, 0x31, 0xc0, 0xc3, 0x89, 0x10, 0xc3});
+  I.Symbols.front().Size = 17;
+  I.addSymbol("init_timer_key", Entry + 17, 3, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 17})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &CI = F.CallInfos.front();
+          ASSERT_EQ(CI.Args.size(), 5u) << C.str();
+          const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+          ASSERT_TRUE(Op.IntegerCallSignature);
+          const auto &Args = Op.IntegerCallSignature->Parameters;
+          ASSERT_EQ(Args.size(), 5u);
+          EXPECT_EQ(Args[3].StackOffset, 4);
+          EXPECT_EQ(Args[4].StackOffset, 8);
+          EXPECT_EQ(Op.Output.Size, 0u);
+          EXPECT_TRUE(C.contains("void init_timer_key(")) << C.str();
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Other);
+}
+
+TEST(X86LinuxKernelSource, X64TimerKeepsWordFlagsAndBothLockdepPointers) {
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0xbf, 7, 0, 0, 0, 0xbe, 9,    0,    0,    0,
+                  0xba, 1, 0, 0, 0, 0x31, 0xc9, 0x45, 0x31, 0xc0,
+                  0xe8, 3, 0, 0, 0, 0x31, 0xc0, 0xc3, 0xc3});
+  I.Symbols.front().Size = 28;
+  I.addSymbol("init_timer_on_stack_key", Entry + 28, 1, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+    EXPECT_TRUE(C.contains("void init_timer_on_stack_key(uint64_t, uint64_t, "
+                           "uint32_t, uint64_t, uint64_t)"))
+        << C.str();
+    EXPECT_TRUE(C.contains("init_timer_on_stack_key(7, 9, 1, 0, 0)"))
+        << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386WarningHasAFixedKernelPrototype) {
   // __warn(file, line, caller, taint, regs, args), not libc warn(fmt, ...).
   auto I = image(Arch::X86, BinaryFormat::ELF,
@@ -6773,8 +6821,89 @@ TEST(X86LinuxKernelSource, I386LoopJoinDoesNotWidenAnotherCallersWord) {
       Entry + 30);
 }
 
+TEST(X86LinuxKernelSource, I386PairKeepsCommonHighWordAcrossGuards) {
+  // rdtsc; mov ecx,eax; mov eax,-1; mov edx,INT_MAX; test cl,1; jz limit;
+  // test cl,2; jz limit; mov eax,9; mov edx,7; ret; limit: ret.
+  // Both guards reach the same EDX write. Neither needs an EDX PHI.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x0f, 0x31, 0x89, 0xc1, 0xb8, 0xff, 0xff, 0xff, 0xff,
+                  0xba, 0xff, 0xff, 0xff, 0x7f, 0xf6, 0xc1, 1,    0x74,
+                  16,   0xf6, 0xc1, 2,    0x74, 11,   0xb8, 9,    0,
+                  0,    0,    0xba, 7,    0,    0,    0,    0xc3, 0xc3});
+  I.Symbols.front().Name = "ntp_get_next_leap";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+    EXPECT_TRUE(F.Params.empty()) << C.str();
+    EXPECT_TRUE(C.contains("0x7FFFFFFF") || C.contains("9223372036854775807"))
+        << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, I386PairRejectsAnUnprovenHighWord) {
+  MedFunc F;
+  F.Entry = Entry;
+  F.Blocks.resize(3);
+  auto &Root = F.Blocks[0];
+  auto &Guard = F.Blocks[1];
+  auto &Join = F.Blocks[2];
+  Root.Id = 0;
+  Root.StartAddr = Entry;
+  Guard.Id = 1;
+  Guard.Preds = {0};
+  Join.Id = 2;
+  Join.Preds = {0, 1};
+  const std::map<int, const MedBlock *> Blocks{
+      {0, &Root}, {1, &Guard}, {2, &Join}};
+  auto High = [&] { return commonI386HighLiteral(F, Join, Blocks); };
+  EXPECT_EQ(High(), nullptr);
+  auto &Write = Root.Ops.emplace_back();
+  Write.Opcode = NdOp::COPY;
+  Write.Output.Kind = MedVar::Reg;
+  Write.Output.RegOff = x86reg::RDX;
+  Write.Output.Size = 4;
+  Write.NumInputs = 1;
+  Write.Inputs[0] = MedVar::makeConst(7, 4);
+  EXPECT_EQ(High(), &Write.Inputs[0]);
+  Guard.Ops.push_back(Write);
+  Guard.Ops.back().Inputs[0] = MedVar::makeConst(8, 4);
+  EXPECT_EQ(High(), nullptr);
+  Guard.Ops.back().Output.Size = 1;
+  Guard.Ops.back().Inputs[0] = MedVar::makeConst(8, 1);
+  EXPECT_EQ(High(), nullptr);
+  Guard.Ops.clear();
+  Guard.Ops.emplace_back().Opcode = NdOp::CALL;
+  EXPECT_EQ(High(), nullptr);
+  Guard.Ops.clear();
+  Guard.ExceptionalPreds.emplace_back();
+  EXPECT_EQ(High(), nullptr);
+}
+
+TEST(X86LinuxKernelSource, I386PairJoinsOnlyHighWord) {
+  // mov ecx,eax; mov eax,[esp+4]; or eax,ecx; xor edx,ecx;
+  // test ecx,ecx; jz done; inc edx; done: ret.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x89, 0xc1, 0x8b, 0x44, 0x24, 4, 0x09, 0xc8, 0x31, 0xca, 0x85,
+                  0xc9, 0x74, 1, 0x42, 0xc3});
+  I.Symbols.front().Name = "__mptcp_expand_seq";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+    EXPECT_EQ(F.I386Regparm, 2u) << C.str();
+    EXPECT_EQ(F.Params.size(), 4u) << C.str();
+    auto Body = C.split('{').second;
+    EXPECT_TRUE(Body.contains("arg1") && Body.contains("arg2")) << C.str();
+    EXPECT_TRUE(Body.contains("<< 0x20") || Body.contains("<< 32")) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386PairForwardsFirstAndStacksSecondOperand) {
-  for (const char *Name : {"ktime_add_safe", "to_ratio", "div64_u64"}) {
+  for (const char *Name :
+       {"ktime_add_safe", "to_ratio", "div64_u64", "__mptcp_expand_seq"}) {
     SCOPED_TRACE(Name);
     // call clock; push 3; push 5; call add; add esp,8; xor eax,edx; ret
     auto I = image(Arch::X86, BinaryFormat::ELF,
@@ -8663,6 +8792,104 @@ BinaryImage linkedSiteImage(Arch A, std::vector<uint8_t> Code,
   Add(".data", SiteData, 16, Data.Flags);
   I.Segments.push_back(std::move(Data));
   return I;
+}
+
+TEST(X86LinuxKernelSource, EmbeddedDwarfRelocatesOnlyThePointerOccurrence) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const bool Wide = A == Arch::X64;
+    const uint8_t Word = Wide ? 8 : 4;
+    // Pass the same immediate as an address and a numeric value.
+    std::vector<uint8_t> Code =
+        Wide ? std::vector<uint8_t>{0x48, 0xc7, 0xc7, 0, 0x20, 0, 0,
+                                    0x48, 0xc7, 0xc6, 0, 0x20, 0, 0}
+             : std::vector<uint8_t>{0xb8, 0, 0x20, 0, 0, 0xba, 0, 0x20, 0, 0};
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xc3});
+    const auto Offset = uint8_t(Code.size());
+    if (Wide)
+      Code.insert(Code.end(), {0x48, 0x89, 0xf8, 0x48, 0x31, 0xf0, 0xc3});
+    else
+      Code.insert(Code.end(), {0x31, 0xd0, 0xc3});
+    const auto Length = uint8_t(Code.size() - Offset);
+    auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
+    I.LoadsAtLinkAddress = true;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    I.Segments.back().Data[0] = 'A';
+    I.Segments.back().Data[1] = 'B';
+    I.Segments.back().Data[2] = 'C';
+    I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
+    I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+    I.Symbols.front().Size = Offset;
+    I.addSymbol("label", SiteTable, 8, false).Origin = NameOrigin::Stated;
+    I.addSymbol("consume", Entry + Offset, Length, true).Origin =
+        NameOrigin::Stated;
+    auto Add = [&](const char *Name, std::vector<uint8_t> Bytes) {
+      Section S;
+      S.Name = Name;
+      S.FileOff = I.Raw.size();
+      S.FileSz = S.Size = Bytes.size();
+      I.Raw.insert(I.Raw.end(), Bytes.begin(), Bytes.end());
+      I.Sections.push_back(std::move(S));
+    };
+    // DWARF 4: one C definition, two formals, pointer and unsigned word.
+    Add(".debug_abbrev",
+        {1, 0x11, 1,    0x13, 5,    0,    0,    2,    0x2e, 1, 3,
+         8, 0x11, 1,    0x12, 6,    0x27, 0x19, 0x49, 0x13, 0, 0,
+         3, 5,    0,    0x49, 0x13, 0,    0,    4,    0x0f, 0, 0,
+         0, 5,    0x24, 0,    0x0b, 0x0b, 0x3e, 0x0b, 0,    0, 0});
+    std::vector<uint8_t> Info = {0, 0, 0,    0, 4, 0, 0, 0,
+                                 0, 0, Word, 1, 2, 0, 2};
+    for (char C : "consume")
+      Info.push_back(C);
+    Info.insert(Info.end(), {Offset, 0x10});
+    Info.resize(Info.size() + Word - 2);
+    Info.insert(Info.end(), {Length, 0, 0, 0});
+    const auto Ptr = uint8_t(Info.size() + 15);
+    const auto Scalar = uint8_t(Ptr + 1);
+    Info.insert(Info.end(), {Scalar, 0, 0, 0, 3, Ptr, 0, 0,    0, 3,
+                             Scalar, 0, 0, 0, 0, 4,   5, Word, 7, 0});
+    Info[0] = uint8_t(Info.size() - 4);
+    Add(".debug_info", std::move(Info));
+    std::vector<uint8_t> Aranges(16 + 4 * Word);
+    Aranges[0] = uint8_t(Aranges.size() - 4);
+    Aranges[4] = 2;
+    Aranges[10] = Word;
+    Aranges[16] = Offset;
+    Aranges[17] = 0x10;
+    Aranges[16 + Word] = Length;
+    Add(".debug_aranges", std::move(Aranges));
+    for (bool Match : {true, false}) {
+      if (!Match)
+        --I.Symbols.back().Size;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        llvm::ArrayRef<MedVar> Args;
+        if (F.CallInfos.empty()) {
+          // Direct HighC can keep just the signature's operands.
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              if (Op.Opcode == NdOp::CALL && Op.NumInputs == 3)
+                Args = llvm::ArrayRef<MedVar>(Op.Inputs).slice(1, 2);
+        } else {
+          ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+          Args = F.CallInfos.front().Args;
+        }
+        ASSERT_EQ(Args.size(), 2u) << C.str();
+        EXPECT_EQ(Args[0].Provenance == ConstantAddressProvenance::DataAddress,
+                  Match)
+            << C.str();
+        EXPECT_NE(Args[1].Provenance, ConstantAddressProvenance::DataAddress)
+            << C.str();
+        if (Match) {
+          EXPECT_EQ(Args[1].Provenance, ConstantAddressProvenance::Scalar);
+          EXPECT_TRUE(
+              C.contains("consume(label, 0x2000)") ||
+              (C.contains("(unk_1000) + 0x1000") && C.contains(", 0x2000);")))
+              << C.str();
+        }
+      });
+    }
+  }
 }
 
 TEST(X86LinuxKernelSource, SplitFormatSurvivesDisjointStackStores) {

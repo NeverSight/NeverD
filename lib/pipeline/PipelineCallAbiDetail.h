@@ -548,6 +548,11 @@ struct CalleeSummaryMaps {
   }
 };
 
+/// Mark direct constant operands whose linked C parameter is a pointer.
+/// A null Maps selects the already-bound SysV operands without CallInfos.
+void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
+                                const CalleeSummaryMaps *Maps);
+
 /// A forwarder probe of \p Body as forwarder propagation probes a body
 /// (propagateForwardedCallArities) under \p Shared's summaries, whose
 /// register arities, total arities and variadic marks it reads from
