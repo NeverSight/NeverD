@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -51,6 +52,28 @@ class GenerateUpdateManifestTests(unittest.TestCase):
             ])
             self.assertEqual(status, 1)
             self.assertFalse(output.exists())
+
+    def test_absolute_path_resolves_with_or_without_explicit_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "NeverD.zip"
+            path.write_bytes(b"payload")
+            expected = gen.parse_asset(str(path), "")
+            self.assertEqual(expected["install_modes"], ["WindowsPortableZip"])
+            self.assertEqual(gen.parse_asset(f"{path}:WindowsPortableZip", ""), expected)
+            with self.assertRaisesRegex(ValueError, "unknown install mode"):
+                gen.parse_asset(f"{path}:NotAMode", "")
+
+    @unittest.skipIf(os.name == "nt", "colon in filename requires a POSIX filesystem")
+    def test_colon_in_existing_asset_path_is_not_a_mode_separator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "distribution:build.zip"
+            path.write_bytes(b"payload")
+            expected = gen.parse_asset(str(path), "")
+            self.assertEqual(expected["name"], path.name)
+            self.assertEqual(expected["install_modes"], ["WindowsPortableZip"])
+            self.assertEqual(gen.parse_asset(f"{path}:WindowsPortableZip", ""), expected)
+            with self.assertRaisesRegex(ValueError, "unknown install mode"):
+                gen.parse_asset(f"{path}:NotAMode", "")
 
     def test_infer_pkg_mode(self):
         self.assertEqual(gen.infer_modes("NeverD.pkg"), ["MacOSSignedPkg"])
