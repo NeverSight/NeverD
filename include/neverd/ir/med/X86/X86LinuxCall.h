@@ -25,6 +25,7 @@ struct BinaryImage;
 struct Symbol;
 struct MedFunc;
 struct MedBlock;
+struct MedCallInfo;
 struct MedOp;
 struct LowFunc;
 struct LowBlock;
@@ -220,8 +221,11 @@ bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
 
 /// Register prefix for a fixed i386 Linux call projected as words.
 /// Only needed when the stack starts before the third register is used.
+/// Without a fixed signature, a direct forwarder needs the actual call
+/// layout as proof; its own entry prefix does not describe the callee.
 std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
-                                            const MedOp &Op, size_t Count);
+                                            const MedOp &Op, size_t Count,
+                                            const MedCallInfo *Info = nullptr);
 
 /// A checked linked declaration. This excludes thunks with a separate ABI.
 bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,

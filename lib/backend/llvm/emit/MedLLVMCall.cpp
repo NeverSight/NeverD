@@ -2393,8 +2393,8 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         CalleeTy->getReturnType()->isVoidTy() ? "" : "call");
     Call->setCallingConv(Callee->getCallingConv());
     if (Callee->isDeclaration() && Callable == Callee && !Callee->isVarArg() &&
-        Op.IntegerCallSignature)
-      if (auto Prefix = i386LinuxWordRegparm(Img, Op, Callee->arg_size()))
+        TargetArch == Arch::X86)
+      if (auto Prefix = i386LinuxWordRegparm(Img, Op, Callee->arg_size(), CI))
         Callee->addFnAttr(LLVMSourceI386Regparm, std::to_string(*Prefix));
     if (Callee->isDeclaration() &&
         isWin64WordPairCall(Op, TargetArch, TargetFormat))

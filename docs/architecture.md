@@ -20946,7 +20946,10 @@ by at least two physical stack words. Recheck that split after recovering
 forwarded arguments, since a later pass may expose ECX. A stack suffix
 in this layout still needs `regparm(2)` even when there is no source type
 for the pair. Do not replace an explicit contract or a cold entry's
-private register order.
+private register order. Check an omitted callee separately: a direct
+forwarder that also sends EAX/EDX followed by consecutive whole stack
+words needs the same prefix on the callee declaration. An explicit ECX
+argument breaks that proof, even if the caller did not receive ECX.
 
 When the ABI proves two full integer return words, copy propagation may
 remove the write to the first return register. Both projections must use

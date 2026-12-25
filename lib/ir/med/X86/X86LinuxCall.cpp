@@ -2249,11 +2249,38 @@ llvm::StringRef x86LinuxXenTarget(const BinaryImage &Image, const Symbol &S) {
 }
 
 std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
-                                            const MedOp &Op, size_t Count) {
-  if (!Image || Image->Arch != Arch::X86 || !Op.IntegerCallSignature ||
-      Op.SourceCallHint || !Op.CalleeStackArgs || Op.CalleeRegisterArgs >= 3 ||
+                                            const MedOp &Op, size_t Count,
+                                            const MedCallInfo *Info) {
+  if (!Image || Image->Arch != Arch::X86 || Op.SourceCallHint ||
       !Op.NumInputs ||
       (Op.Opcode != NdOp::INDIR_CALL && !Op.Inputs[0].isConst()))
+    return std::nullopt;
+  if (!Op.IntegerCallSignature) {
+    // An unselected local callee may have no prototype. Retain the
+    // EAX/EDX prefix only when the outgoing stack run is proved and
+    // forwards whole incoming stack words. A freshly set ECX, an unknown
+    // slot or a private convention must not inherit the wrapper's prefix.
+    if (!Info || Op.Opcode != NdOp::CALL || Info->IsIndirect ||
+        !Info->ArgumentsInCalleeRegisterOrder || Info->ArgumentsFromPrototype ||
+        Info->SourceCalleeType || Info->SourceCallHint ||
+        Info->VarArgFixedCount >= 0 || Info->IndirectResultArgument ||
+        Info->IntegerRegisterArgCount != 2 ||
+        Info->FloatingRegisterArgCount != 0 ||
+        Info->StackArgumentSlotBytes != 4 || Count < 4 ||
+        Count != Info->Args.size() ||
+        Count != Info->StackArgumentOffsets.size() + 2 ||
+        !Image->LoadsAtLinkAddress || !Image->X86LinuxSites ||
+        !Image->isELF() || !Image->isCodeAddress(Info->TargetAddr))
+      return std::nullopt;
+    for (auto [I, Offset] : llvm::enumerate(Info->StackArgumentOffsets)) {
+      const auto &Word = Info->Args[I + 2];
+      if (Offset != static_cast<int64_t>(I * 4) || Word.Kind != MedVar::Param ||
+          Word.RegOff != kNoParamReg || Word.Size != 4)
+        return std::nullopt;
+    }
+    return 2;
+  }
+  if (!Op.CalleeStackArgs || Op.CalleeRegisterArgs >= 3)
     return std::nullopt;
   const auto &Params = Op.IntegerCallSignature->Parameters;
   using Kind = SourceABICarrierKind;

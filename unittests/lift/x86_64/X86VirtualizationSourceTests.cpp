@@ -16984,6 +16984,55 @@ TEST(X86LinuxKernelSource, I386StackWordsKeepTheirPhysicalRegisterPrefix) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386StackPairSurvivesAnUnprototypedForwarder) {
+  for (bool ThirdRegister : {false, true}) {
+    SCOPED_TRACE(ThirdRegister);
+    // An omitted direct callee still consumes the words in physical order.
+    // The wrapper saves EAX/EDX across the first call, then forwards the
+    // stacked pair. An actual ECX setup uses the ordinary three-register ABI.
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x55, 0x89, 0xe5,             // push ebp; mov ebp,esp
+        0x57, 0x89, 0xd7,             // push edi; mov edi,edx
+        0x56, 0x89, 0xc6,             // push esi; mov esi,eax
+        0xe8, 0, 0, 0, 0,             // call before
+        0xff, 0x75, 12, 0x89, 0xf0,   // push [ebp+12]; mov eax,esi
+        0x89, 0xfa, 0xff, 0x75, 8};   // mov edx,edi; push [ebp+8]
+    if (ThirdRegister)
+      Code.insert(Code.end(), {0xb9, 7, 0, 0, 0});
+    Code.insert(Code.end(), {0xe8, 8, 0, 0, 0,   // call consume
+                             0x83, 0xc4, 8, 0x5e, 0x5f, 0xc9, 0xc3,
+                             0xc3});              // before: ret
+    const size_t Sink = Code.size();
+    llvm::support::endian::write32le(Code.data() + 10, Sink - 1 - 14);
+    Code.insert(Code.end(), {1, 0xd0}); // add eax,edx
+    if (ThirdRegister)
+      Code.insert(Code.end(), {1, 0xc8}); // add eax,ecx
+    Code.insert(Code.end(), {3, 0x44, 0x24, 4, 3, 0x44, 0x24, 8, 0xc3});
+    // clang-format on
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data.rel", 8);
+    I.LoadsAtLinkAddress = true;
+    I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+    I.Symbols.front().Size = Sink - 1;
+    I.addSymbol("before", Entry + Sink - 1, 1, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("consume", Entry + Sink, I.Segments.front().Size - Sink, true)
+        .Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u) << C.str();
+      const auto &Info = F.CallInfos.back();
+      EXPECT_EQ(Info.IntegerRegisterArgCount, ThirdRegister ? 3 : 2) << C.str();
+      EXPECT_EQ(Info.StackArgumentOffsets, (std::vector<int64_t>{0, 4}));
+      EXPECT_EQ(Info.StackArgumentSlotBytes, 4);
+      EXPECT_TRUE(Info.ArgumentsInCalleeRegisterOrder);
+      ASSERT_TRUE(C.contains(" consume(")) << C.str();
+      const auto Declaration = C.split(" consume(").first.rsplit('\n').second;
+      EXPECT_EQ(Declaration.contains("regparm(2)"), !ThirdRegister) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, PostIncrementIndexDoesNotReadThePreviousObject) {
   for (uint8_t Limit : {8, 9}) {
     SCOPED_TRACE(Limit);
