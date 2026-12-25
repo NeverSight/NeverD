@@ -7,7 +7,6 @@ catalog equal to its sources."""
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 from pathlib import Path
 import shutil
 import subprocess
@@ -89,7 +88,7 @@ def check(name, directory, stem, sources, lupdate, errors):
                 value = "".join(form.itertext())
                 if not value.strip():
                     errors.append(f"{path.name}: empty translation {key[:2]!r}")
-                if Counter(PLACEHOLDER.findall(value)) != Counter(PLACEHOLDER.findall(source)):
+                if sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source)):
                     errors.append(f"{path.name}: placeholder mismatch {key[:2]!r}")
                 if value.count("\n") != source.count("\n"):
                     errors.append(f"{path.name}: multiline layout mismatch {key[:2]!r}")
