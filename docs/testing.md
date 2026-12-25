@@ -9196,6 +9196,10 @@ For i386 regparm recovery, give the caller three distinct registers and
 one pushed word. Have the callee ignore ECX but use the stack input.
 Check all four positions with and without its definition selected, then
 move the stack location one word beyond the CFA as a negative control.
+Also test an unchanged EAX across a call with no setup move. A segment
+load in a void callee must not turn the selector into a returned integer.
+Check the guest descriptor table and segment base, not just the C spelling.
+
 For dynamic ftrace, check both the number of probes and the function
 containing each return PC when caller, callee and probe are compiled
 together. A missing table entry or a different call target must not

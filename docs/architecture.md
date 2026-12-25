@@ -20162,8 +20162,11 @@ from a CFA frame base. Check the location at the entry PC, not a later
 spill. Reject gaps, wider arguments and ambiguous locations. For a
 selected definition, bind those carriers before SSA. For both selected
 and omitted targets, keep the proved count through both setup scans and
-signature bounding. The count does not supply values: recover the stack
-operands from actual stores.
+signature bounding. Bind register-only calls before SSA so an incoming
+argument used without a setup move survives. The count does not supply
+values: recover the stack operands from actual stores. Query the matching
+definition for a void return even for an omitted direct target. A literal
+written to EAX for a segment load need not be a result.
 
 For a joint source projection, preventing inlining
 alone does not preserve these calls: LLVM can replace unused arguments by

@@ -2200,7 +2200,9 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       // The stack stores, not speculative loads from the caller's frame,
       // supply the actual operands. Keep the counts for omitted callees too.
       Result.CallEntryArgumentCounts.emplace(Entry, Widths.size());
-      if (!SourceCalleeFunctions.contains(Entry))
+      const bool InRegisters = Widths.size() <= Order.size();
+      const bool Selected = SourceCalleeFunctions.contains(Entry);
+      if (!Selected && !InRegisters)
         continue;
       FixedIntegerCallArguments Args;
       Args.Parameters.reserve(Widths.size());
@@ -2212,7 +2214,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           Args.Parameters.push_back({SourceABICarrierKind::Stack, 0,
                                      int64_t(I - Order.size() + 1) * 4, 4});
       }
-      KernelEntryArguments.emplace(Entry, std::move(Args));
+      // A register-only call may simply forward the caller's live-in.
+      // Bind its uses before SSA, even when nothing writes a setup value.
+      // A stack suffix still needs the reaching stores from the setup scan.
+      if (InRegisters)
+        Result.CallEntryIntegerArguments.mutate().try_emplace(Entry, Args);
+      if (Selected)
+        KernelEntryArguments.emplace(Entry, std::move(Args));
     }
   }
   // A projected LowIR body must remain alive until the source stack checks.
