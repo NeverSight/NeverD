@@ -82,8 +82,6 @@ QJsonObject ChatPhases::toJson() const {
   QJsonObject data;
   if (Answer.Requests)
     data["answer"] = Answer.toJson();
-  if (Commentary.Requests)
-    data["commentary"] = Commentary.toJson();
   if (Summary.Requests)
     data["summary"] = Summary.toJson();
   if (Retry.Requests)

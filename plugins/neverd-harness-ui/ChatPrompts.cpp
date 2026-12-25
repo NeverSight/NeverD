@@ -11,7 +11,6 @@
 
 #include "ComposerBox.h"
 
-#include <QAccessibilityHints>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QFrame>
@@ -22,7 +21,6 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStyle>
-#include <QStyleHints>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
@@ -71,9 +69,7 @@ private:
   void nextCheckState() override {
     const auto old = position();
     QCheckBox::nextCheckState();
-    if (Color.highContrast() ||
-        QGuiApplication::styleHints()->accessibility()->motionPreference() ==
-            Qt::MotionPreference::ReducedMotion)
+    if (!Color.animate())
       return;
     Slide.stop();
     Slide.setStartValue(old);
@@ -161,6 +157,17 @@ ChatPrompts::ChatPrompts(const AppearanceContext *appearance, Apply apply,
             [this, button] { select(button == File); });
   }
   layout->addWidget(tabs);
+  auto *subject = new QHBoxLayout;
+  subject->setSpacing(7);
+  TargetIcon = new QLabel(this);
+  TargetIcon->setFixedSize(16, 16);
+  subject->addWidget(TargetIcon);
+  Target = new QLabel(this);
+  Target->setObjectName("NeverDHarnessPromptTarget");
+  Target->setTextFormat(Qt::PlainText);
+  Target->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  subject->addWidget(Target, 1);
+  layout->addLayout(subject);
 
   auto *box = new ComposerBox(appearance, this);
   box->setObjectName("NeverDHarnessInstructionSheet");
@@ -212,12 +219,18 @@ ChatPrompts::ChatPrompts(const AppearanceContext *appearance, Apply apply,
   hide();
 }
 
+void ChatPrompts::refreshIcons() {
+  Reset->setIcon(chatIcon("undo", Color("SecondaryText")));
+  TargetIcon->setPixmap(
+      chatIcon("comment", Color("IconNavigation")).pixmap(16, 16));
+}
+
 void ChatPrompts::retranslate() {
   Title->setText(
       QCoreApplication::translate("WorkspaceSettings", "System prompt"));
-  Reset->setIcon(chatIcon("undo", Color("SecondaryText")));
   Reset->setText(
       QCoreApplication::translate("WorkspaceSettings", "Restore defaults"));
+  refreshIcons();
   File->setText(tr("This file"));
   Chat->setText(tr("This chat"));
   Field->setAccessibleName(Title->text());
@@ -229,10 +242,32 @@ void ChatPrompts::retranslate() {
     select(Scope == "file");
 }
 
-void ChatPrompts::open(const QJsonObject &settings) {
+void ChatPrompts::updateTarget() {
+  Target->setText(Target->fontMetrics().elidedText(
+      TargetName, Qt::ElideMiddle, Target->contentsRect().width()));
+}
+
+void ChatPrompts::resizeEvent(QResizeEvent *event) {
+  QWidget::resizeEvent(event);
+  updateTarget();
+}
+
+void ChatPrompts::open(const QJsonObject &settings, const QString &targetName) {
   Original = Layers = settings;
+  // A command on another history row has exactly one scope. Keep the
+  // selected title visible; "This chat" would point to the wrong conversation.
+  TargetName = targetName;
+  Target->setAccessibleName(TargetName);
+  Target->setToolTip(
+      TargetName.isEmpty()
+          ? QString{}
+          : QStringLiteral("<qt>%1</qt>").arg(TargetName.toHtmlEscaped()));
+  TargetIcon->setVisible(!TargetName.isEmpty());
+  Target->setVisible(!TargetName.isEmpty());
+  File->parentWidget()->setVisible(TargetName.isEmpty());
   setEnabled(true);
   show();
+  updateTarget();
   select(false);
   focusField();
 }
@@ -257,9 +292,8 @@ void ChatPrompts::select(bool file) {
     Field->setPlainText(layer["text"].toString());
     Replace->setChecked(layer["replace"].toBool());
   }
-  Field->setPlaceholderText(
-      file ? tr("Instructions for all chats with this file…")
-           : tr("Instructions for this chat only…"));
+  Field->setHint(file ? tr("Instructions for all chats with this file…")
+                      : tr("Instructions for this chat only…"));
   edited();
 }
 

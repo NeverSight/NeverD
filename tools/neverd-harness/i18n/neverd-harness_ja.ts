@@ -1019,12 +1019,12 @@
         <translation>現在のタスクに追加済み</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>タスクを続行中…</translation>
+        <source>Sending…</source>
+        <translation>送信中…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>追記を受信 · タスクを続行中</translation>
+        <source>Update received</source>
+        <translation>追記を受信しました</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>追加メッセージへの短い返信</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>オン</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>追加のたびにモデルへのリクエストが 1 回分課金される場合があります。自動では Morph DeepSeek 1214 でのみ有効です。</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>自動</translation>
     </message>
@@ -4075,6 +4063,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>中断された調査の更新が無効です。</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>モデルが停止と追加の操作を同時に要求しました。いずれの操作も実行されませんでした。</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

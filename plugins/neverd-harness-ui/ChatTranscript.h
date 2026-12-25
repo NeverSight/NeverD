@@ -8,11 +8,15 @@
 #define NEVERD_PLUGINS_HARNESS_UI_CHATTRANSCRIPT_H
 
 #include <QCoreApplication>
+#include <QJsonObject>
 #include <QList>
+#include <QPointer>
 #include <QScrollArea>
 #include <functional>
 
 class QJsonArray;
+class QTextBrowser;
+class QTimer;
 class QToolButton;
 class QUrl;
 class QVBoxLayout;
@@ -39,6 +43,8 @@ public:
                  const AppearanceContext *appearance, MakeButton makeButton,
                  Activate activate, QWidget *parent);
   void setCommandsEnabled(bool enabled);
+  void setProgress(const QJsonObject &state);
+  void refreshAppearance();
   void setThreadControls(bool available) { ThreadControls = available; }
   bool canBranch(Tool action) const;
   void browseThreads(ChatPicker &picker, Tool action, const QString &query);
@@ -53,7 +59,9 @@ public:
   };
   QString selectedLine() const;
   Results findText(const Query &query, int step, qsizetype changedFrom);
-  void scrollToTail();
+  void scrollToTail(bool visitLive = false);
+  bool canReturn() const;
+  void returnToReading();
   bool readPage(int key, bool pressed);
   void restoreLastQuestion();
   bool hasRuns() const;
@@ -66,10 +74,14 @@ public:
   void copyReply(ChatPicker &picker, const QString &number,
                  bool immediately = false);
   void zoom(int delta);
-  void replaceTail(qsizetype first, const QJsonArray &entries);
+  // The pending row is visual only. Wire offsets and history operations
+  // always refer to confirmed messages.
+  void stageInput(const QString &text, bool steering);
+  bool retractInput();
+  void replaceTail(qsizetype first, const QJsonArray &entries, bool posted);
   void updateExecution(const QString &runId, qsizetype first,
                        const QJsonArray &records);
-  bool empty() const { return Bubbles.isEmpty(); }
+  bool empty() const { return Bubbles.isEmpty() && !Outgoing; }
 
 protected:
   void changeEvent(QEvent *event) override;
@@ -90,6 +102,18 @@ private:
   OpenLink Navigate;
   RequestExecution RequestLog;
   const AppearanceContext *Appearance;
+  struct ReadingPoint {
+    QPointer<QTextBrowser> Body;
+    int Position = 0;
+    int Top = 0;
+  };
+  ReadingPoint visibleLine() const;
+  void rememberReading();
+  void positionLine(const ReadingPoint &point);
+  void labelNavigation();
+  void layoutNavigation();
+  ReadingPoint Departure;
+  QToolButton *Back = nullptr;
   QToolButton *Latest = nullptr;
   int Zoom = 0;
   MakeButton Button;
@@ -104,9 +128,14 @@ private:
   QList<Hit> Hits;
   qsizetype Current = -1;
   void updateLatest();
+  void updateTime();
+  void updateProgress();
+  QJsonObject Progress;
+  QTimer *Clock = nullptr;
   QString LastQuery;
   QVBoxLayout *Messages = nullptr;
   QList<Bubble *> Bubbles;
+  Bubble *Outgoing = nullptr;
   bool FollowingTail = true;
 };
 } // namespace neverd::gui::pluginui

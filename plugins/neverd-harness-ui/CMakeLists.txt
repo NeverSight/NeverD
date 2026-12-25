@@ -8,6 +8,7 @@ set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-harness")
 set(chat_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-harness-gui/app")
 add_library(neverd-harness-ui MODULE
   HarnessUiPlugin.cpp
+  ChatExecution.cpp
   ChatFind.cpp
   ChatPicker.cpp
   ChatPrompts.cpp
@@ -36,14 +37,18 @@ qt_add_resources(neverd-harness-ui harness_launcher
     "${harness_icons}/chevron_down-dark.svg"
     "${harness_icons}/filter.svg"
     "${harness_icons}/comment.svg"
+    "${harness_icons}/pseudocode.svg"
     "${harness_icons}/keyboard.svg"
     "${harness_icons}/patch_nop.svg"
+    "${harness_icons}/back.svg"
     "${harness_icons}/forward.svg"
     "${harness_icons}/search_text.svg"
     "${harness_icons}/start_previous.svg"
     "${harness_icons}/copy.svg"
     "${harness_icons}/file_produce.svg"
     "${harness_icons}/pin.svg"
+    "${harness_icons}/bookmark.svg"
+    "${harness_icons}/file_load.svg"
     "${harness_icons}/save.svg"
     "${harness_icons}/rename.svg"
     "${harness_icons}/options.svg"

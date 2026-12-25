@@ -63,8 +63,11 @@ ChatQueue::ChatQueue(const AppearanceContext *appearance, QWidget *parent)
   layout->addStretch();
   Steer = button("NeverDHarnessSteer");
   Enqueue = button("NeverDHarnessEnqueue");
-  connect(Steer, &QToolButton::clicked, this,
-          [this] { emit followUp("steer"); });
+  connect(Steer, &QToolButton::pressed, this, [this] { Pressed = Run; });
+  connect(Steer, &QToolButton::clicked, this, [this] {
+    if (Pressed == Run)
+      emit followUp("steer");
+  });
   connect(Enqueue, &QToolButton::clicked, this,
           [this] { emit followUp("queue"); });
   retranslate();
@@ -79,7 +82,7 @@ void ChatQueue::retranslate() {
   describe(
       Enqueue,
       QCoreApplication::translate("Conversation", "Queue for the next round"),
-      "Ctrl+Return");
+      "Ctrl+Shift+Return");
   Steer->setIcon(chatIcon("comment", Color("SecondaryText")));
   Enqueue->setIcon(chatIcon("start_previous", Color("IconNavigation")));
   describe(Pause,
@@ -104,11 +107,18 @@ void ChatQueue::replace(const QJsonArray &entries, bool paused) {
   retranslate();
 }
 
+void ChatQueue::setTurn(const QString &run, bool legacy) {
+  if (Run != run)
+    Menu->close();
+  Run = run;
+  Legacy = legacy;
+}
+
 void ChatQueue::display(bool running, bool canCompose, bool enabled) {
   Summary->setVisible(!empty());
   Pause->setVisible(!empty());
   Pause->setEnabled(Paused || running);
-  Steer->setVisible(running && canCompose);
+  Steer->setVisible(running && canCompose && (Legacy || !Run.isEmpty()));
   Enqueue->setVisible(canCompose && (running || Paused));
   setEnabled(enabled);
   setVisible(!empty() || !Enqueue->isHidden());
@@ -175,6 +185,14 @@ void ChatQueue::openMenu() {
       item->setObjectName("NeverDHarnessQueue:" + action);
       item->setEnabled(enabled);
     };
+    if (!Run.isEmpty()) {
+      auto *promoteItem = commands->addAction(
+          chatIcon("comment", Color("IconNavigation")),
+          QCoreApplication::translate("Conversation",
+                                      "Add to the current task"),
+          this, [this, key, run = Run] { emit promote(key, run); });
+      promoteItem->setObjectName("NeverDHarnessQueue:steer");
+    }
     option(
         "rename",
         Paused

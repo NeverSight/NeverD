@@ -68,6 +68,7 @@ private:
 
   WorkspaceClient &Workspace;
   QString Id;
+  qint64 PendingDraftId = 0;
   QJsonObject State;
   QSet<QByteArray> Changed;
 };
@@ -284,6 +285,10 @@ public:
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
   Q_INVOKABLE bool resumeInputQueue();
+  /// Post an editor submission without waiting for the CLI. A nonzero
+  /// ticket settles after the corresponding state update, even on rejection.
+  Q_INVOKABLE qint64 postInput(const QString &objectId, const QString &runId,
+                               bool side);
   Q_INVOKABLE bool steerDraft(const QString &objectId, const QString &runId,
                               bool side);
   Q_INVOKABLE bool steerQueuedInput(const QString &id, const QString &runId,
@@ -333,6 +338,7 @@ public:
   Q_INVOKABLE void pauseGoal();
 
 signals:
+  void inputSettled(qint64 ticket, bool accepted);
   void workspaceChanged();
   void objectChanged();
   void messagesChanged();
@@ -391,6 +397,7 @@ private:
   QList<QJsonObject> Events;
   SideChatClient *Side = nullptr;
   QJsonValue Reply;
+  QSet<qint64> Posted;
   qint64 RequestId = 0;
   qint64 PendingDraftId = 0;
   bool Ready = false;

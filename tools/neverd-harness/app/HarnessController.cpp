@@ -944,8 +944,7 @@ bool HarnessController::renameSession(const QString &projectId,
   // The picker can name a background session. Never infer the target from
   // the current project, a row number or a possibly duplicated title.
   const SessionKey session{projectId, sessionId};
-  if ((WorkbenchClient &&
-       (session != activeSession() || !sideChatId.isEmpty())) ||
+  if ((WorkbenchClient && (projectId != ActiveId || !sideChatId.isEmpty())) ||
       !Conversations.contains(session) ||
       !SessionIndexes.value(projectId).visible(sessionId) ||
       (!sideChatId.isEmpty() &&
@@ -977,8 +976,7 @@ bool HarnessController::setSessionPinned(const QString &projectId,
                                          const QString &id, bool pinned) {
   const auto *project = findProject(projectId);
   auto index = SessionIndexes.value(projectId);
-  if (!project ||
-      (WorkbenchClient && activeSession() != SessionKey{projectId, id}) ||
+  if (!project || (WorkbenchClient && projectId != ActiveId) ||
       !index.visible(id)) {
     emit operationError(tr("This conversation is no longer available."));
     return false;

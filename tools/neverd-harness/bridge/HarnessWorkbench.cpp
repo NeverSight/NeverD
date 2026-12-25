@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <algorithm>
+#include <initializer_list>
 #include <utility>
 
 namespace neverd::harness {
@@ -32,11 +33,62 @@ bool editableMessage(const QJsonObject &message) {
          status != "pending" && status != "running" && status != "save_pending";
 }
 
+// Saved turns can also contain context previews, replay receipts and provider
+// metadata. A timing disclosure needs counters, not that private envelope.
+QJsonObject turnSummary(const QJsonObject &usage) {
+  QJsonObject result;
+  const auto numbers = [](const QJsonObject &source, QJsonObject &out,
+                          std::initializer_list<const char *> fields) {
+    for (const auto *name : fields)
+      if (const auto value = source.value(name); value.isDouble())
+        out.insert(name, value);
+  };
+  numbers(usage, result,
+          {"elapsedMs", "input", "output", "cached", "reasoningTokens",
+           "executionRows", "failedTools"});
+  for (const auto *name :
+       {"hasExecution", "estimated", "incomplete", "cacheIncomplete"})
+    if (const auto value = usage.value(name); value.isBool())
+      result.insert(name, value);
+  const auto decision = [](const QJsonObject &source) {
+    QJsonObject selected;
+    if (source.value("level").isString())
+      selected = {{"level", source.value("level").toString()},
+                  {"reason", source.value("reason").toString()}};
+    return selected;
+  };
+  const auto effort = usage.value("effort").toObject();
+  auto selected = decision(effort);
+  if (const auto first = decision(effort.value("first").toObject());
+      !first.isEmpty())
+    selected["first"] = first;
+  if (!selected.isEmpty())
+    result["effort"] = selected;
+  const auto timing = usage.value("phases").toObject();
+  QJsonObject phases;
+  for (const auto *name :
+       {"judge", "answer", "commentary", "summary", "retry"}) {
+    const auto source = timing.value(name).toObject();
+    QJsonObject phase;
+    numbers(source, phase, {"requests", "input", "output", "ms"});
+    for (const auto *flag : {"estimated", "incomplete"})
+      if (source.value(flag).isBool())
+        phase.insert(flag, source.value(flag));
+    if (!phase.isEmpty())
+      phases.insert(name, phase);
+  }
+  if (!phases.isEmpty())
+    result["phases"] = phases;
+  return result;
+}
+
 QJsonObject executionSummary(const QJsonObject &record) {
   QJsonObject summary;
   for (const auto *field :
        {"label", "name", "address", "state", "elapsedMs", "evidenceId"})
     summary.insert(field, record.value(field));
+  if (record.value("kind") == "user_input_applied")
+    summary["inputApplied"] = true;
   if (record.value("state") == "failed") {
     const auto error = record.value("result").toObject().value("error");
     summary.insert("error", error.isObject() ? error.toObject().value("message")
@@ -87,11 +139,15 @@ void HarnessWorkbench::announceReady() {
       {"modelControls", true},
       {"chatControls", true},
       {"historyControls", true},
+      {"chatRowControls", true},
       {"archiveControls", true},
       {"queueControls", true},
+      {"steeringControls", true},
       {"threadControls", true},
       {"usageControls", true},
       {"localPromptControls", true},
+      {"localDraftControls", true},
+      {"hasSavedDraft", !Controller.workbenchDraft(&*Preview).isEmpty()},
       {"session", Preview->Index.Active},
       {"multipleChats",
        Preview->Index.Ids.size() - Preview->Index.Archived.size() > 1},
@@ -150,22 +206,54 @@ void HarnessWorkbench::publishMessages() {
     return;
   // Never expose persistent message IDs. An edit handle refers to one
   // version of a displayed row, not to an arbitrary row in a project.
-  EditKeys.resize(tail["from"].toInteger());
+  const auto from = tail["from"].toInteger();
+  EditKeys.resize(from);
+  // The store keeps the question/answer pair together for replay and
+  // editing. Render its updates just before the answer, as in standalone.
+  // If only an update changed, include the whole group in the wire delta.
+  auto first = from;
+  const auto isUpdate = [](const QJsonArray &rows, qsizetype i) {
+    return i < rows.size() && rows.at(i).toObject()["inputKind"] == "steer";
+  };
+  while (first > 0 && (isUpdate(messages, first) || isUpdate(Published, first)))
+    --first;
   QJsonArray changes;
-  for (const auto &entry : tail["entries"].toArray()) {
-    const auto message = entry.toObject();
+  QJsonObject answer;
+  for (auto i = first; i < messages.size(); ++i) {
+    const auto message = messages.at(i).toObject();
     QJsonObject row{{"role", message.value("role")},
                     {"text", message.value("text")},
                     {"status", message.value("status")},
                     {"runId", message.value("runId")},
                     {"edited", message.value("edited")}};
-    const auto key = editableMessage(message) ? QUuid::createUuid() : QUuid{};
-    EditKeys.append(key);
+    if (message["role"] == "assistant") {
+      if (message["status"] == "running" && message["createdAt"].isString())
+        row["createdAt"] = message["createdAt"];
+      if (const auto summary = turnSummary(message["turnUsage"].toObject());
+          !summary.isEmpty())
+        row["turnUsage"] = summary;
+    }
+    if (message["inputKind"] == "steer") {
+      row["inputKind"] = "steer";
+      if (message["steerReply"].isString())
+        row["steerReply"] = message["steerReply"];
+    } else if (!answer.isEmpty()) {
+      changes.append(answer);
+      answer = {};
+    }
+    if (i >= from)
+      EditKeys.append(editableMessage(message) ? QUuid::createUuid() : QUuid{});
+    const auto key = EditKeys.at(i);
     if (!key.isNull())
       row["editKey"] = key.toString(QUuid::WithoutBraces);
-    changes.append(row);
+    if (message["role"] == "assistant" && isUpdate(messages, i + 1))
+      answer = row;
+    else
+      changes.append(row);
   }
-  Publish({{"type", "messages"}, {"from", tail["from"]}, {"entries", changes}});
+  if (!answer.isEmpty())
+    changes.append(answer);
+  Publish({{"type", "messages"}, {"from", first}, {"entries", changes}});
   Published = messages;
 }
 
@@ -280,8 +368,16 @@ void HarnessWorkbench::publishState() {
                        ? QString{}
                        : progress.last().toMap().value("activity").toString()}};
   // Do not serialize the rest of contextUsage (it can contain previews).
-  if (!Controller.running()) {
-    const auto usage = Controller.contextUsage();
+  const auto usage = Controller.contextUsage();
+  const auto run = usage.value("run").toMap();
+  if (Controller.running()) {
+    if (run.value("canSteer").toBool())
+      state["steerRun"] = run.value("id").toString();
+    state["runId"] = run.value("id").toString();
+    state["steps"] = run.value("steps").toLongLong();
+    state["receiving"] = run.value("receiving").toBool();
+    state["busyTools"] = run.value("activeTools").toInt() > 0;
+  } else {
     if ((usage.value("measured").toBool() ||
          usage.value("estimated").toBool()) &&
         usage.value("trigger").toLongLong() > 0) {
@@ -329,6 +425,24 @@ void HarnessWorkbench::manageChat(const QString &method,
     qsizetype index = -1;
     QJsonObject before;
     const bool copy = method == "forkChat" || method == "rewindChat";
+    const bool saveDraft = method == "saveChatDraft";
+    const bool draft =
+        saveDraft || method == "restoreChatDraft" || method == "clearChatDraft";
+    if (draft) {
+      before = Controller.workbenchDraft(Preview ? &*Preview : nullptr);
+      if (!before.value("context").toArray().isEmpty() ||
+          before.value("recoveryDraft").toBool())
+        return fail(unavailable);
+      if (saveDraft) {
+        const auto text = args.at(1).toString();
+        const int cursor = args.at(2).toInt(-1);
+        if (text.trimmed().isEmpty() || cursor < 0 || cursor > text.size() ||
+            args.at(3).toBool() != !before.isEmpty())
+          return fail(unavailable);
+      } else if (before.isEmpty()) {
+        return fail(unavailable);
+      }
+    }
     if (copy || method == "editMessage") {
       const QUuid key(args.at(1).toString());
       index = EditKeys.indexOf(key);
@@ -346,6 +460,26 @@ void HarnessWorkbench::manageChat(const QString &method,
     const auto project = Controller.activeId();
     if (expected != Controller.activeProject()["sessionId"].toString())
       return fail(unavailable);
+    if (draft) {
+      // Another window may have replaced a saved copy between the read-only
+      // preview and the first action which acquired this project's lock.
+      if (before != Controller.workbenchDraft(nullptr))
+        return fail(unavailable);
+      QJsonObject result{{"type", "chat_draft"},
+                         {"session", expected},
+                         {"action", method},
+                         {"hasSavedDraft", method != "clearChatDraft"}};
+      if (method == "restoreChatDraft") {
+        result["text"] = before.value("text");
+        result["cursor"] = before.value("cursor");
+      } else if (!Controller.storeWorkbenchDraft(
+                     saveDraft ? args.at(1).toString() : QString{},
+                     saveDraft ? args.at(2).toInt() : 0)) {
+        return; // The controller reports the write failure.
+      }
+      Publish(result);
+      return;
+    }
     if (method == "newChat" || method == "switchChat") {
       const bool changed =
           method == "newChat"
@@ -373,10 +507,11 @@ void HarnessWorkbench::manageChat(const QString &method,
       if (archive && id == expected && !Controller.activateWorkbenchChat(error))
         return fail(error, true);
     } else if (method == "setChatPrompts") {
+      const auto target = args.size() == 4 ? args.last().toString() : expected;
       if (!Controller.updateWorkbenchPromptSettings(
-              args.at(1).toObject(), args.at(2).toObject(), error))
+              target, args.at(1).toObject(), args.at(2).toObject(), error))
         return fail(error);
-      publishPrompts(method, expected);
+      publishPrompts(method, expected, target);
       return;
     } else if (method == "deleteChat" || method == "clearChats") {
       const bool clear = method == "clearChats";
@@ -394,13 +529,15 @@ void HarnessWorkbench::manageChat(const QString &method,
         return; // The controller signaled the reason.
       if (ids.contains(expected) && !Controller.activateWorkbenchChat(error))
         return fail(error, true);
-    } else if (method == "renameChat") {
-      if (!Controller.renameSession(project, expected, {},
-                                    args.at(1).toString()))
+    } else if (method == "renameChat" || method == "pinChat") {
+      const auto target = args.size() == 3 ? args.last().toString() : expected;
+      const bool changed = method == "renameChat"
+                               ? Controller.renameSession(project, target, {},
+                                                          args.at(1).toString())
+                               : Controller.setSessionPinned(
+                                     project, target, args.at(1).toBool());
+      if (!changed)
         return; // The controller already signaled the reason.
-    } else if (method == "pinChat") {
-      if (!Controller.setSessionPinned(project, expected, args.at(1).toBool()))
-        return;
     } else if (method == "editMessage") {
       // Another window may have changed the saved transcript while this
       // was a read-only preview. Never redirect an edit by row number.
@@ -427,21 +564,25 @@ void HarnessWorkbench::manageChat(const QString &method,
       method == "clearChats" || method == "archiveChat" ||
       method == "restoreChat")
     Controller.addWorkbenchModels(result, Preview ? &*Preview : nullptr);
+  result["hasSavedDraft"] =
+      !Controller.workbenchDraft(Preview ? &*Preview : nullptr).isEmpty();
   result["type"] = "chats";
   result["action"] = method;
   Publish(result);
 }
 
 void HarnessWorkbench::publishPrompts(const QString &method,
+                                      const QString &active,
                                       const QString &id) {
   QString error;
   const auto layers = Controller.workbenchPromptSettings(
-      Preview ? &*Preview : nullptr, id, error);
+      Preview ? &*Preview : nullptr, active, id, error);
   if (!error.isEmpty())
     return fail(error);
   Publish({{"type", "chat_prompts"},
            {"action", method},
-           {"session", id},
+           {"session", active},
+           {"target", id},
            {"layers", layers}});
 }
 
@@ -451,18 +592,38 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
     Controller.cancelRun();
     return QJsonValue{};
   }
-  if (method == "followUp" && args.size() == 4 && args.at(0).isString() &&
-      args.at(1).isString() && args.at(2).isString() && args.at(3).isObject()) {
+  if (method == "followUp" && (args.size() == 4 || args.size() == 5) &&
+      args.at(0).isString() && args.at(1).isString() && args.at(2).isString() &&
+      args.at(3).isObject()) {
     const auto mode = args.at(1).toString();
     if (!AnalysisReady ||
         args.at(0) != Controller.activeProject()["sessionId"].toString() ||
-        (mode != "queue" && mode != "steer") ||
+        (mode == "steer"
+             ? args.size() != 5 || args.at(4).toString().isEmpty() ||
+                   args.at(4) != PublishedState.value("steerRun")
+             : mode != "queue" || args.size() != 4) ||
         (!Controller.running() && !(mode == "queue" && QueuePaused))) {
       fail(Text::tr(
           "The analysis is already running or the session is not ready."));
       return false;
     }
     return submit(args.at(2).toString().trimmed(), args.at(3).toObject(), mode);
+  }
+  if (method == "steerQueued" && args.size() == 3 && args.at(0).isString() &&
+      args.at(1).isString() && args.at(2).isString()) {
+    const auto index = QueueKeys.indexOf(args.at(1).toString());
+    // Check both the row version and the turn the user was reading. An
+    // update must never land on the next turn when a menu outlives this one.
+    const bool moved =
+        AnalysisReady && index >= 0 &&
+        args.at(0) == Controller.activeProject()["sessionId"].toString() &&
+        Controller.steerQueuedInput(
+            PublishedQueue.at(index).toObject()["id"].toString(),
+            args.at(2).toString(), false);
+    if (!moved)
+      fail(Text::tr(
+          "The queue changed. Check the pending messages and try again."));
+    return moved;
   }
   if (method == "changeQueue" && args.size() == 4 && args.at(0).isString() &&
       args.at(1).isString() && args.at(2).isString() && args.at(3).isString()) {
@@ -483,25 +644,34 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
     }
     return QJsonObject{{"session", id}, {"totals", totals}};
   }
-  if (method == "chatPrompts" && args.size() == 1 && args.at(0).isString()) {
-    publishPrompts(method, args.at(0).toString());
+  // The first argument is always the expected active session. Optional
+  // final row keys let a newer client act on the clicked history entry.
+  const auto forRow = [&](qsizetype count) {
+    return (args.size() == count ||
+            (args.size() == count + 1 && args.last().isString())) &&
+           args.first().isString();
+  };
+  if (method == "chatPrompts" && forRow(1)) {
+    publishPrompts(method, args.first().toString(), args.last().toString());
     return QJsonValue{};
   }
   if (((method == "listChats" || method == "listArchivedChats") &&
        args.isEmpty()) ||
-      (method == "setChatPrompts" && args.size() == 3 &&
-       args.at(0).isString() && args.at(1).isObject() &&
+      (method == "setChatPrompts" && forRow(3) && args.at(1).isObject() &&
        args.at(2).isObject()) ||
-      (method == "newChat" && args.size() == 1 && args.at(0).isString()) ||
+      (method == "saveChatDraft" && args.size() == 4 && args.at(0).isString() &&
+       args.at(1).isString() && args.at(2).isDouble() && args.at(3).isBool()) ||
+      ((method == "newChat" || method == "restoreChatDraft" ||
+        method == "clearChatDraft") &&
+       args.size() == 1 && args.at(0).isString()) ||
       (method == "clearChats" && args.size() == 2 && args.at(0).isString() &&
        args.at(1).isArray()) ||
-      ((method == "switchChat" || method == "renameChat" ||
-        method == "forkChat" || method == "rewindChat" ||
-        method == "deleteChat" || method == "archiveChat" ||
-        method == "restoreChat") &&
+      (method == "renameChat" && forRow(2) && args.at(1).isString()) ||
+      ((method == "switchChat" || method == "forkChat" ||
+        method == "rewindChat" || method == "deleteChat" ||
+        method == "archiveChat" || method == "restoreChat") &&
        args.size() == 2 && args.at(0).isString() && args.at(1).isString()) ||
-      (method == "pinChat" && args.size() == 2 && args.at(0).isString() &&
-       args.at(1).isBool()) ||
+      (method == "pinChat" && forRow(2) && args.at(1).isBool()) ||
       (method == "editMessage" && args.size() == 3 && args.at(0).isString() &&
        args.at(1).isString() && args.at(2).isString())) {
     manageChat(method, args);

@@ -27,6 +27,7 @@ public:
   ChatTranscript::Query query() const;
   void display(qsizetype current, qsizetype count);
   void showOptions();
+  void updateOptions();
   void reset();
 
 signals:
@@ -36,7 +37,6 @@ protected:
   void changeEvent(QEvent *event) override;
 
 private:
-  void updateOptions();
   Colors Color;
   QLineEdit *Field;
   QLabel *Count;

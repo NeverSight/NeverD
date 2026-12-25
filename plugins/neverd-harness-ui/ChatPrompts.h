@@ -19,11 +19,12 @@
 
 class QCheckBox;
 class QLabel;
-class QPlainTextEdit;
 class QPushButton;
 class QToolButton;
 
 namespace neverd::gui::pluginui {
+
+class ComposerField;
 
 class ChatPrompts final : public QWidget {
   Q_DECLARE_TR_FUNCTIONS(neverd::gui::pluginui::ChatPrompts)
@@ -32,23 +33,29 @@ public:
   using Apply = std::function<void(const QJsonObject &, const QJsonObject &)>;
   ChatPrompts(const AppearanceContext *appearance, Apply apply,
               std::function<void()> cancel, QWidget *parent);
-  void open(const QJsonObject &settings);
+  void open(const QJsonObject &settings, const QString &targetName);
   void reportError(const QString &error);
   void focusField();
   void save();
   void retranslate();
+  void refreshIcons();
 
 private:
+  void resizeEvent(QResizeEvent *event) override;
+  void updateTarget();
   void select(bool file);
   void edited();
 
   Colors Color;
   QLabel *Title;
+  QLabel *TargetIcon;
+  QLabel *Target;
+  QString TargetName;
   QLabel *Hint;
   QToolButton *Reset;
   QPushButton *File;
   QPushButton *Chat;
-  QPlainTextEdit *Field;
+  ComposerField *Field;
   QCheckBox *Replace;
   QPushButton *Cancel;
   QPushButton *Save;

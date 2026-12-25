@@ -17,8 +17,13 @@
 #include "Session.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
+#include "WindowFrame.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
+
+#ifdef TEST_HARNESS_UI
+#include "../../neverd-harness/tests/GuiModelServer.h"
+#endif
 
 #include <QAbstractButton>
 #include <QAction>
@@ -28,13 +33,18 @@
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QDir>
+#include <QDirListing>
+#include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFontInfo>
+#include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -48,7 +58,6 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
-#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
@@ -57,6 +66,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QWindow>
 #include <memory>
 #include <numbers>
 
@@ -91,6 +101,18 @@ private:
   QSettings::Format Format;
 };
 
+// Keep each live plugin fixture out of the user's saved chats and settings.
+[[nodiscard]] auto useHarnessHome(const QString &path) {
+  const auto prior = qgetenv("NEVERD_HARNESS_HOME");
+  qputenv("NEVERD_HARNESS_HOME", path.toUtf8());
+  return qScopeGuard([prior] {
+    if (prior.isNull())
+      qunsetenv("NEVERD_HARNESS_HOME");
+    else
+      qputenv("NEVERD_HARNESS_HOME", prior);
+  });
+}
+
 bool write(const QString &path, const QByteArray &bytes) {
   QFile file(path);
   return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
@@ -119,6 +141,79 @@ void captureChat(QWidget *widget, const QString &name) {
   QVERIFY(widget->grab().save(QDir(out).filePath(name + ".png")));
 }
 
+// Sample the physical edge, not the widget's logical margin. A second
+// frame (or a few fading pixels of shadow) must not surround a sheet.
+void checkDecisionFrame(QDialog *dialog) {
+  QVERIFY(dialog->windowFlags().testFlag(Qt::NoDropShadowWindowHint));
+  const auto frame = dialog->grab().toImage();
+  const auto &theme = Theme::instance();
+  const auto check = [&](int inset, const QColor &color) {
+    const int x = frame.width() / 2;
+    const int y = frame.height() / 2;
+    for (const auto point :
+         {QPoint(inset, y), QPoint(frame.width() - 1 - inset, y),
+          QPoint(x, inset), QPoint(x, frame.height() - 1 - inset)})
+      QCOMPARE(frame.pixelColor(point), color);
+  };
+  const int stroke =
+      theme.highContrast() ? qRound(frame.devicePixelRatio()) : 1;
+  for (int inset = 0; inset < stroke; ++inset)
+    check(inset, theme.chrome("FloatingWindowBorder"));
+  check(stroke, theme.chrome("Window"));
+  for (const auto &corner :
+       {frame.rect().topLeft(), frame.rect().topRight(),
+        frame.rect().bottomLeft(), frame.rect().bottomRight()})
+    QCOMPARE(frame.pixelColor(corner).alpha(), 0);
+  // The workbench's tighter button outline must not peek through the
+  // rounded answers, even when high contrast draws both contours.
+  for (const auto *button :
+       dialog->findChildren<QPushButton *>(Qt::FindDirectChildrenOnly)) {
+    const auto point =
+        (button->pos() + QPoint(2, 0)) * frame.devicePixelRatio();
+    QCOMPARE(frame.pixelColor(point), theme.chrome("Window"));
+  }
+}
+
+void clickChatAction(QWidget *panel, const char *name) {
+  auto *button = panel->findChild<QToolButton *>("NeverDHarnessMore");
+  auto *menu = panel->findChild<QMenu *>("NeverDHarnessMoreMenu");
+  QVERIFY(button && menu);
+  QTest::mouseClick(button, Qt::LeftButton);
+  QTRY_VERIFY(menu->isVisible());
+  QCOMPARE(menu->windowHandle()->transientParent(),
+           panel->window()->windowHandle());
+  auto *action = menu->findChild<QAction *>(QLatin1String(name));
+  QVERIFY(action && action->isEnabled());
+  const auto area = menu->actionGeometry(action);
+  QVERIFY(!area.isEmpty() && menu->rect().contains(area.center()));
+  QTest::mouseClick(menu, Qt::LeftButton, {}, area.center());
+  QTRY_VERIFY(!menu->isVisible());
+}
+
+// Preedit is visible ink, not a draft. The hint must return after
+// cancellation, and the next composition must commit exactly once.
+void checkPreedit(QPlainTextEdit *field, const QString &name) {
+  const auto hint = field->placeholderText();
+  QVERIFY(!hint.isEmpty() && field->toPlainText().isEmpty());
+  QInputMethodEvent compose("ni", {});
+  QApplication::sendEvent(field, &compose);
+  captureChat(field, name);
+  QVERIFY(field->placeholderText().isEmpty());
+  QVERIFY(field->toPlainText().isEmpty());
+  QInputMethodEvent cancel;
+  QApplication::sendEvent(field, &cancel);
+  QCOMPARE(field->placeholderText(), hint);
+  QVERIFY(field->toPlainText().isEmpty());
+  QInputMethodEvent retry("ni", {});
+  QApplication::sendEvent(field, &retry);
+  QInputMethodEvent commit;
+  commit.setCommitString(QStringLiteral("你"));
+  QApplication::sendEvent(field, &commit);
+  QCOMPARE(field->toPlainText(), QStringLiteral("你"));
+  field->clear();
+  QCOMPARE(field->placeholderText(), hint);
+}
+
 QString prepareInspector(const QString &dir, const QString &id) {
   const QFileInfo module(QStringLiteral(TEST_NATIVE_UI));
   if (!QDir().mkpath(dir) ||
@@ -140,49 +235,35 @@ QString prepareInspector(const QString &dir, const QString &id) {
 }
 
 #ifdef TEST_HARNESS_UI
-class ModelServer final : public QObject {
-public:
-  ModelServer() {
-    connect(&Tcp, &QTcpServer::newConnection, this, [this] {
-      auto *socket = Tcp.nextPendingConnection();
-      connect(
-          socket, &QTcpSocket::readyRead, this,
-          [this, socket, bytes = QByteArray{}]() mutable {
-            bytes += socket->readAll();
-            const auto end = bytes.indexOf("\r\n\r\n");
-            if (end < 0)
-              return;
-            qsizetype length = 0;
-            for (const auto &line : bytes.left(end).split('\n'))
-              if (line.toLower().startsWith("content-length:"))
-                length = line.mid(15).trimmed().toLongLong();
-            if (bytes.size() < end + 4 + length)
-              return;
-            Requests.append(
-                QJsonDocument::fromJson(bytes.mid(end + 4, length)).object());
-            Sockets.append(socket);
-            socket->disconnect(this);
-          });
-    });
+// Hold the title through the space reserved for the workbench footer, across
+// the window edge, and into the desktop. A chat update can request layout
+// between any two samples; neither surface should lose the grab point.
+void pullChatIntoWindow(QWidget &panel) {
+  auto *bar = panel.findChild<QWidget *>("NeverDHarnessTitleBar");
+  QVERIFY(bar && !panel.isWindow());
+  const auto size = panel.size();
+  const int edge = panel.parentWidget()->height() - panel.geometry().bottom();
+  const auto grip = bar->rect().center();
+  const auto start = bar->mapToGlobal(grip);
+  QTest::mousePress(bar, Qt::LeftButton, Qt::NoModifier, grip);
+  for (const int dy : {edge / 2, edge - 2, edge, edge + 40}) {
+    const auto target = start + QPoint(0, dy);
+    QMouseEvent move(QEvent::MouseMove, bar->mapFromGlobal(target), target,
+                     Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(bar, &move);
+    QCOMPARE(bar->mapToGlobal(grip), target);
+    QEvent layout(QEvent::LayoutRequest);
+    QCoreApplication::sendEvent(&panel, &layout);
+    QCoreApplication::processEvents();
+    QCOMPARE(bar->mapToGlobal(grip), target);
+    QCOMPARE(panel.size(), size);
   }
+  QTest::mouseRelease(bar, Qt::LeftButton, Qt::NoModifier, grip);
+  QVERIFY(panel.isWindow());
+}
 
-  void respond(qsizetype index, const QJsonObject &output) {
-    auto *socket = Sockets.at(index);
-    const QJsonObject body{
-        {"status", "completed"},
-        {"output", QJsonArray{output}},
-        {"usage", QJsonObject{{"input_tokens", 12}, {"output_tokens", 7}}}};
-    const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
-    socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                  "Connection: close\r\nContent-Length: " +
-                  QByteArray::number(bytes.size()) + "\r\n\r\n" + bytes);
-    socket->disconnectFromHost();
-  }
-
-  QTcpServer Tcp;
-  QList<QJsonObject> Requests;
-  QList<QTcpSocket *> Sockets;
-};
+using neverd::harness::test::answer;
+using neverd::harness::test::ModelServer;
 
 QJsonObject call(const QString &name, const QString &id,
                  const QJsonObject &arguments = {}) {
@@ -191,13 +272,6 @@ QJsonObject call(const QString &name, const QString &id,
           {"call_id", id},
           {"arguments", QString::fromUtf8(QJsonDocument(arguments).toJson(
                             QJsonDocument::Compact))}};
-}
-
-QJsonObject answer(const QString &text) {
-  return {{"type", "message"},
-          {"role", "assistant"},
-          {"content",
-           QJsonArray{QJsonObject{{"type", "output_text"}, {"text", text}}}}};
 }
 
 QJsonObject outputFor(const QJsonObject &request, const QString &id) {
@@ -216,7 +290,12 @@ QJsonObject outputFor(const QJsonObject &request, const QString &id) {
 class NativeUiTests final : public QObject {
   Q_OBJECT
 
+public:
+  static void initMain() { WindowFrame::prepareNativeWindows(); }
+
 private slots:
+  void initTestCase() { WindowFrame::frameDialogs(*qApp); }
+
   void nativeComponentsOwnTheirViewsAndFollowProjectEpoch() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -642,7 +721,10 @@ private slots:
   // around the welcome text are not covered by the composer or suggestions.
   static void checkChatSurface(QWidget *panel) {
     const auto image = panel->grab().toImage();
-    const auto surface = Theme::instance().chrome("Base").rgba();
+    const auto &theme = Theme::instance();
+    const auto surface =
+        theme.chrome(theme.mode() == Theme::Mode::Dark ? "Window" : "Base")
+            .rgba();
     for (const auto &point :
          {QPoint(panel->width() / 2, 4), QPoint(5, panel->height() / 2),
           QPoint(panel->width() - 6, panel->height() / 3),
@@ -650,6 +732,138 @@ private slots:
       const auto pixel = image.pixelColor(point * image.devicePixelRatio());
       QCOMPARE(pixel.alpha(), 255);
       QCOMPARE(pixel.rgba(), surface);
+    }
+  }
+
+  void chatDecisionsFollowTheFloatingWindow_data() {
+    harnessComposerFitsTheWorkbench_data();
+  }
+
+  void chatDecisionsFollowTheFloatingWindow() {
+    QFETCH(int, theme);
+    QFETCH(QString, language);
+    ScopedTestSettings settings("HarnessWindow");
+    QVERIFY(settings.isValid());
+    const auto home = useHarnessHome(settings.filePath("."));
+    auto &palette = Theme::instance();
+    const auto prior = palette.choice();
+    const auto direction = qApp->layoutDirection();
+    const auto restore = qScopeGuard([&] {
+      qApp->setLayoutDirection(direction);
+      palette.setChoice(prior);
+      palette.apply();
+    });
+    QSettings().setValue("ui/language", language);
+    qApp->setLayoutDirection(language == "ar" ? Qt::RightToLeft
+                                              : Qt::LeftToRight);
+    palette.setChoice(Theme::Choice(theme));
+    palette.apply();
+    const auto binary = settings.filePath("preview.bin");
+    QVERIFY(write(binary, QByteArray("fixture")));
+    Session session(QStringLiteral(TEST_WORKER));
+    QWidget window;
+    GuiPluginUiHost host(
+        window, session, [&] { return window.rect(); }, [](const auto &) {});
+    window.setGeometry(40, 70, 690, 660);
+    WindowFrame::attach(window);
+    window.show();
+    session.open(binary);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 7000);
+    ActionRegistry registry;
+    AnalysisPlugins plugins(session, registry, nullptr,
+                            QStringLiteral(TEST_HARNESS_UI), &host);
+    auto *launcher =
+        window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
+    QVERIFY(launcher && panel);
+    launcher->click();
+    auto *prompt = panel->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+    auto *chats = panel->findChild<QToolButton *>("NeverDHarnessChats");
+    auto *history = panel->findChild<QMenu *>("NeverDHarnessChatMenu");
+    auto *fresh = panel->findChild<QToolButton *>("NeverDHarnessNewChat");
+    QVERIFY(prompt && chats && history && fresh);
+    QTRY_VERIFY(fresh->isVisible() && fresh->isEnabled());
+    fresh->click();
+    QTRY_VERIFY(chats->isEnabled());
+    prompt->setPlainText("Keep this draft");
+    // Open the same menu in all three places. It already has a native
+    // handle when its owner changes. A widget parent alone does not prove
+    // that the window manager presents the question on the right window.
+    enum class Step {
+      Embedded,
+      Detached,
+      CloseWithQuestion,
+      Reopened,
+      Redocked
+    };
+    for (const auto step :
+         {Step::Embedded, Step::Detached, Step::CloseWithQuestion,
+          Step::Reopened, Step::Redocked}) {
+      const bool detached = step != Step::Embedded && step != Step::Redocked;
+      if (panel->isWindow() != detached) {
+        clickChatAction(panel, "NeverDHarnessFloat");
+        QTRY_VERIFY(panel->isWindow() == detached && panel->isVisible());
+        if (detached)
+          panel->move(window.pos() + QPoint(210, 30));
+      }
+      auto *owner = panel->window()->windowHandle();
+      QVERIFY(owner);
+      chats->click();
+      QTRY_VERIFY(history->isVisible());
+      QCOMPARE(history->windowHandle()->transientParent(), owner);
+      auto *clear = history->findChild<QAction *>("NeverDHarnessClearChats");
+      QVERIFY(clear && clear->isEnabled());
+      QTest::mouseClick(history, Qt::LeftButton, Qt::NoModifier,
+                        history->actionGeometry(clear).center());
+      QTRY_VERIFY(!history->isVisible());
+      QPointer<QDialog> question =
+          panel->findChild<QDialog *>("NeverDHarnessConfirmRemoval");
+      QVERIFY(question && question->isVisible());
+      QCOMPARE(QApplication::activeModalWidget(), question.data());
+      QCOMPARE(question->windowHandle()->transientParent(), owner);
+      auto *cancel = question->findChild<QPushButton *>("NeverDHarnessDismiss");
+      QVERIFY(cancel && cancel->isVisible() && cancel->isEnabled());
+      if (step == Step::Detached) {
+        if (QGuiApplication::platformName() == "cocoa")
+          QTRY_COMPARE(QApplication::widgetAt(
+                           cancel->mapToGlobal(cancel->rect().center())),
+                       cancel);
+        captureChat(question, QString::fromLatin1(QTest::currentDataTag()) +
+                                  "-detached-clear");
+        checkDecisionFrame(question);
+        auto *clearButton =
+            question->findChild<QPushButton *>("NeverDHarnessConfirmDelete");
+        QVERIFY(clearButton && !clearButton->isDefault());
+        QTRY_COMPARE(question->focusWidget(), cancel);
+        QTest::keyClick(cancel, Qt::Key_Tab);
+        QTRY_COMPARE(question->focusWidget(), clearButton);
+        checkDecisionFrame(question);
+        QTest::keyClick(clearButton, Qt::Key_Return);
+        QVERIFY(question && question->isVisible());
+      }
+      if (step == Step::CloseWithQuestion) {
+        // Closing the owner is never consent, and must not strand a
+        // modal window on the workbench.
+        panel->close();
+        QVERIFY(panel->isHidden());
+        QVERIFY(!QApplication::activeModalWidget());
+        QTRY_VERIFY(!question);
+        launcher->click();
+        QTRY_VERIFY(panel->isWindow() && panel->isVisible());
+      } else {
+        if (step == Step::Reopened)
+          QTest::keyClick(cancel, Qt::Key_Escape);
+        else if (step == Step::Redocked) {
+          auto *close =
+              question->findChild<QToolButton *>("NeverDHarnessDecisionClose");
+          QVERIFY(close && close->isVisible() && close->isEnabled());
+          QTest::mouseClick(close, Qt::LeftButton);
+        } else
+          QTest::mouseClick(cancel, Qt::LeftButton);
+        QTRY_VERIFY(!question && !QApplication::activeModalWidget());
+        QVERIFY(panel->isVisible() && panel->isEnabled());
+      }
+      QCOMPARE(prompt->toPlainText(), "Keep this draft");
     }
   }
 
@@ -662,7 +876,7 @@ private slots:
     const auto open = [&](Session &session, QWidget &window,
                           GuiPluginUiHost &) -> QWidget * {
       auto &jobs = session.pluginServices().jobs();
-      window.resize(1000, 700);
+      window.resize(1080, 780);
       window.show();
       QString error;
       jobs.install(QStringLiteral(TEST_HARNESS_UI), error);
@@ -723,7 +937,7 @@ private slots:
       // its share of the room when it grows again.
       window.resize(700, 500);
       QTRY_VERIFY(window.rect().contains(panel->geometry()));
-      window.resize(1000, 700);
+      window.resize(1080, 780);
       QTRY_COMPARE(panel->geometry(), moved);
     }
     {
@@ -740,7 +954,7 @@ private slots:
       auto *title = panel->findChild<QWidget *>("NeverDHarnessTitleBar");
       QTest::mouseDClick(title, Qt::LeftButton, Qt::NoModifier,
                          QPoint(title->width() / 2, title->height() / 2));
-      QTRY_VERIFY(panel->size() == QSize(480, 560) && restsIn(window, *panel));
+      QTRY_VERIFY(panel->size() == QSize(560, 640) && restsIn(window, *panel));
       QVERIFY(!QSettings().contains("guiPlugins/neverd.harness-ui/chatPlace"));
       QVERIFY(!QSettings().contains("guiPlugins/neverd.harness-ui/chatSize"));
       // Away from there it stands where it is let go; near it, it snaps
@@ -750,14 +964,26 @@ private slots:
       QTRY_COMPARE(panel->pos(), rest + QPoint(150, 40));
       dragTitle(*title, QPoint(-140, -35));
       QTRY_COMPARE(panel->pos(), rest);
-      window.resize(900, 640);
+      window.resize(900, 740);
       QTRY_VERIFY(panel->pos() != rest && restsIn(window, *panel));
       // Little room to move as a child. Pulling the title past the edge
       // frees the same conversation, including its unsubmitted draft.
       window.resize(540, 620);
-      QTRY_VERIFY(restsIn(window, *panel));
+      QTRY_VERIFY(window.rect().contains(panel->geometry()) &&
+                  panel->width() < 540 && panel->height() < 620);
+      QCOMPARE(panel->geometry().center(), window.rect().center());
       auto *draft = panel->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
       QVERIFY(draft);
+      // With nothing to inspect, leave the whole row to the hint. A
+      // dangling transfer arrow and three unavailable starters waste room.
+      auto *empty = panel->findChild<QLabel *>("NeverDHarnessNoBinary");
+      auto *transfer = panel->findChild<QToolButton *>("NeverDHarnessTransfer");
+      QVERIFY(empty && empty->isVisible() && transfer && transfer->isHidden());
+      QTRY_VERIFY(empty->width() >=
+                  empty->fontMetrics().horizontalAdvance(empty->text()));
+      for (auto *item :
+           panel->findChildren<QAbstractButton *>("NeverDHarnessSuggestion"))
+        QVERIFY(item->isHidden());
       draft->setPlainText("Unsent question");
       const auto start = panel->mapToGlobal(QPoint{});
       dragTitle(*title, {140, 90});
@@ -789,8 +1015,14 @@ private slots:
       };
       dragTitle(*title, {80, 50});
       QCOMPARE(panel->pos(), start + QPoint(220, 140));
+      // A system drag can end without delivering a release to the title.
+      panel->move(panel->pos() + QPoint(15, 5));
+      QTRY_COMPARE(QSettings()
+                       .value("guiPlugins/neverd.harness-ui/chatWindow")
+                       .toByteArray(),
+                   panel->saveGeometry());
       const QRect free = panel->geometry();
-      window.resize(800, 700);
+      window.resize(800, 780);
       QWidget focus;
       focus.resize(700, 500);
       focus.show();
@@ -884,10 +1116,11 @@ private slots:
     QVERIFY(ball && panel);
     QTRY_VERIFY(ball->isVisible());
     ball->click();
-    // 520 pixels of room across: the smaller golden part before the
+    // 440 pixels of room across: the smaller golden part before the
     // conversation, on the side its lines start from.
     QTRY_VERIFY(panel->isVisible());
-    QTRY_COMPARE(panel->pos(), QPoint(mirrored ? 321 : 199, 70));
+    QTRY_COMPARE(panel->size(), QSize(560, 640));
+    QTRY_COMPARE(panel->pos(), QPoint(mirrored ? 272 : 168, 30));
   }
 
   // Focus mode lends a window of its own to the views; they go there where
@@ -925,14 +1158,15 @@ private slots:
                 ball->geometry().right() > 1100 &&
                 ball->geometry().bottom() > 700);
     // The shortcut opens the conversation in the workspace, at its golden
-    // section (720 pixels free across, 240 down), and closes it again.
+    // section even in the larger host, and closes it again.
     workspace->activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(workspace.get()));
     workspace->setFocus();
     QTest::keyClick(workspace.get(), Qt::Key_I,
                     Qt::ControlModifier | Qt::AltModifier);
     QTRY_VERIFY(panel->isVisible() && ball->isChecked());
-    QTRY_COMPARE(panel->pos(), QPoint(275, 120));
+    QTRY_VERIFY(restsIn(*workspace, *panel));
+    QVERIFY(area.contains(panel->geometry()));
     QTRY_COMPARE(QApplication::focusWidget(), prompt);
     QTest::keyClick(prompt, Qt::Key_I, Qt::ControlModifier | Qt::AltModifier);
     QTRY_VERIFY(panel->isHidden() && !ball->isChecked());
@@ -965,6 +1199,8 @@ private slots:
   void askHarnessFollowsFocusMode() {
     const ScopedTestSettings settings("HarnessFocusMode");
     QVERIFY(settings.isValid());
+    const auto home = useHarnessHome(settings.filePath("."));
+    Theme::instance().apply();
     QSettings().setValue(settings::OpenInNewInstance, false);
     static const bool docking = (configureDocking(), true);
     Q_UNUSED(docking);
@@ -1021,6 +1257,20 @@ private slots:
     QTRY_VERIFY(panel->isVisible() && ball->isChecked());
     QTRY_COMPARE(QApplication::focusWidget(), prompt);
     QVERIFY(workspace->rect().contains(panel->geometry()));
+    QVERIFY(panel->geometry().bottom() < row.top());
+
+    clickChatAction(panel, "NeverDHarnessFloat");
+    QTRY_VERIFY(panel->isWindow() && panel->isVisible());
+    panel->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(panel));
+    prompt->setFocus();
+    QTRY_VERIFY(prompt->hasFocus());
+    QTest::keyClick(prompt, Qt::Key_I, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(panel->isHidden() && !ball->isChecked(), 1500);
+    ball->click();
+    QTRY_VERIFY(panel->isWindow() && panel->isVisible());
+    clickChatAction(panel, "NeverDHarnessFloat");
+    QTRY_COMPARE(panel->window(), workspace);
 
     // Leaving focus mode brings both back, the conversation still open.
     mode->trigger();
@@ -1029,6 +1279,10 @@ private slots:
     QCOMPARE(panel->window(), &window);
     QTRY_VERIFY(ball->isVisible() && panel->isVisible());
     QTRY_VERIFY(window.rect().contains(panel->geometry()));
+    QTRY_COMPARE(panel->size(), QSize(560, 640));
+    auto *fresh = panel->findChild<QToolButton *>("NeverDHarnessNewChat");
+    QTRY_VERIFY(fresh && fresh->isEnabled());
+    captureChat(&window, "in-workbench");
   }
 
   void harnessComposerFitsTheWorkbench_data() {
@@ -1051,12 +1305,8 @@ private slots:
     auto &palette = Theme::instance();
     const auto prior = palette.choice();
     const auto direction = qApp->layoutDirection();
-    const auto home = qgetenv("NEVERD_HARNESS_HOME");
+    const auto home = useHarnessHome(settings.filePath("."));
     const auto restore = qScopeGuard([&] {
-      if (home.isNull())
-        qunsetenv("NEVERD_HARNESS_HOME");
-      else
-        qputenv("NEVERD_HARNESS_HOME", home);
       qApp->setLayoutDirection(direction);
       palette.setChoice(prior);
       palette.apply();
@@ -1066,7 +1316,6 @@ private slots:
                                               : Qt::LeftToRight);
     palette.setChoice(Theme::Choice(theme));
     palette.apply();
-    qputenv("NEVERD_HARNESS_HOME", settings.filePath(".").toUtf8());
     // A deliberately long model name, with a restricted list of levels.
     const QString modelName = "local/desktop-preview-2026-12-instruct";
     const QJsonObject effort{{"supported_levels", QJsonArray{"low", "high"}}};
@@ -1127,7 +1376,56 @@ private slots:
     QVERIFY(QTest::qWaitForWindowActive(&window));
     prompt->setFocus(Qt::OtherFocusReason);
     QTRY_VERIFY(prompt->hasFocus());
+    const auto suggestions =
+        panel->findChildren<QAbstractButton *>("NeverDHarnessSuggestion");
+    QCOMPARE(suggestions.size(), 3);
+    // Once the model name and attachment have arrived, the starters
+    // should rest one layout gap above the composer, not a blank row.
+    const auto starterGap = [&] {
+      const auto *last = suggestions.last();
+      return box->mapTo(panel, QPoint()).y() -
+             last->mapTo(panel, QPoint(0, last->height())).y();
+    };
+    QTRY_COMPARE(starterGap(), box->parentWidget()->layout()->spacing());
     capture(panel, "panel");
+    checkChatSurface(panel);
+    QList<QImage> marks;
+    for (auto *item : suggestions) {
+      QVERIFY(item->isVisible() && item->isEnabled());
+      const auto icon = item->icon();
+      const auto mark = icon.pixmap(16, 16).toImage();
+      QVERIFY(!mark.isNull() && !marks.contains(mark));
+      QCOMPARE(icon.pixmap(16, 16, QIcon::Active).toImage(), mark);
+      QCOMPARE(icon.pixmap(16, 16, QIcon::Selected).toImage(), mark);
+      marks.append(mark);
+    }
+    // A keyboard highlight must be immediate, keep the same icon, and
+    // not reflow the label. A live theme change must retint all three.
+    if (Theme::Choice(theme) == Theme::Choice::Dark) {
+      const auto before = suggestions.at(1)->geometry();
+      suggestions.at(1)->setFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(suggestions.at(1)->hasFocus());
+      QCOMPARE(suggestions.at(1)->geometry(), before);
+      capture(panel, "focused-action");
+      prompt->setFocus(Qt::OtherFocusReason);
+      const auto original = panel->styleSheet();
+      palette.setChoice(Theme::Choice::Light);
+      palette.apply();
+      QTRY_VERIFY(panel->styleSheet() != original);
+      QTRY_VERIFY(suggestions.at(0)->icon().pixmap(16, 16).toImage() !=
+                  marks.at(0));
+      checkChatSurface(panel);
+      capture(panel, "switched-light");
+      palette.setChoice(Theme::Choice::Dark);
+      palette.apply();
+      QTRY_VERIFY(panel->styleSheet() == original);
+      for (int i = 0; i < suggestions.size(); ++i)
+        QTRY_COMPARE(suggestions.at(i)->icon().pixmap(16, 16).toImage(),
+                     marks.at(i));
+      checkChatSurface(panel);
+    }
+    checkPreedit(prompt,
+                 QString::fromLatin1(QTest::currentDataTag()) + "-preedit");
     // No second, workbench-painted field or rectangular Send outline should
     // show through a composer with its own surface.
     const auto image = box->grab().toImage();
@@ -1137,6 +1435,8 @@ private slots:
     const auto paper = at(QPoint(5, prompt->geometry().center().y()));
     QCOMPARE(at(prompt->geometry().topLeft() + QPoint(4, 0)), paper);
     QCOMPARE(at(send->geometry().topLeft() + QPoint(2, 0)), paper);
+    if (Theme::Choice(theme) == Theme::Choice::Light)
+      QVERIFY(paper.rgba() != palette.chrome("Base").rgba());
     // Local commands must not escape to the model, or steal the first
     // keystroke from an IME or a draft. Test both ways into the same list.
     auto *commands = panel->findChild<QToolButton *>("NeverDHarnessCommands");
@@ -1249,6 +1549,25 @@ private slots:
         QKeySequence(QKeySequence::Save).toString(QKeySequence::NativeText));
     QTRY_COMPARE(options->count(), 1);
     capture(panel, "shortcut-match");
+    if (Theme::Choice(theme) == Theme::Choice::Dark) {
+      const auto filter = query->text();
+      const auto row = options->currentRow();
+      const auto mark = [&] {
+        return options->item(0)->icon().pixmap(16, 16).toImage();
+      };
+      const auto original = mark();
+      QVERIFY(!original.isNull());
+      palette.setChoice(Theme::Choice::Light);
+      palette.apply();
+      QTRY_VERIFY(query->isVisible() && options->count() == 1 &&
+                  mark() != original);
+      QCOMPARE(query->text(), filter);
+      QCOMPARE(options->currentRow(), row);
+      capture(panel, "switched-commands");
+      palette.setChoice(Theme::Choice::Dark);
+      palette.apply();
+      QTRY_VERIFY(options->count() == 1 && mark() == original);
+    }
     QTest::keyClick(query, Qt::Key_Escape);
     QCOMPARE(prompt->toPlainText(), "Draft · 一\nSecond line");
     QCOMPARE(hostCalls, 0);
@@ -1295,9 +1614,11 @@ private slots:
       QTRY_VERIFY(menu && menu->isVisible());
       auto *windowAction = menu->findChild<QAction *>("NeverDHarnessFloat");
       QVERIFY(windowAction && windowAction->isEnabled());
-      // Reopening a dynamic menu must not retain invisible submenus.
+      // Nothing to save in an empty editor: just Text size, with no
+      // stale submenus when switching between mounted and detached.
       QCOMPARE(menu->findChildren<QMenu *>(Qt::FindDirectChildrenOnly).size(),
                1);
+      QVERIFY(!menu->findChild<QAction *>("NeverDHarnessAction:savedraft"));
       capture(menu, panel->isWindow() ? "more-window" : "more");
       menu->setActiveAction(windowAction);
       QTest::keyClick(menu, Qt::Key_Return);
@@ -1345,6 +1666,8 @@ private slots:
     QTRY_VERIFY(field->isVisible());
     capture(panel, "compact-preferences");
     QTRY_VERIFY(field->hasFocus());
+    checkPreedit(field, QString::fromLatin1(QTest::currentDataTag()) +
+                            "-instructions-preedit");
     QVERIFY(chat->isChecked());
     QVERIFY(!save->isEnabled() && !reset->isEnabled());
     QVERIFY(!QFileInfo::exists(settings.filePath("workbench")));
@@ -1369,6 +1692,25 @@ private slots:
     QVERIFY(replace->isChecked());
     field->setPlainText("Use Italian.");
     QVERIFY(save->isEnabled());
+    if (Theme::Choice(theme) == Theme::Choice::Dark) {
+      // Repainting the editor must not reload saved settings over an edit.
+      auto cursor = field->textCursor();
+      cursor.setPosition(4);
+      cursor.setPosition(11, QTextCursor::KeepAnchor);
+      field->setTextCursor(cursor);
+      const auto before = panel->styleSheet();
+      palette.setChoice(Theme::Choice::Light);
+      palette.apply();
+      QTRY_VERIFY(panel->styleSheet() != before);
+      QCOMPARE(field->textCursor().selectedText(), QStringLiteral("Italian"));
+      QVERIFY(replace->isChecked() && save->isEnabled());
+      capture(panel, "switched-settings");
+      palette.setChoice(Theme::Choice::Dark);
+      palette.apply();
+      QTRY_COMPARE(panel->styleSheet(), before);
+      QCOMPARE(field->toPlainText(), QStringLiteral("Use Italian."));
+      QVERIFY(chat->isChecked());
+    }
     file->click();
     QVERIFY(!replace->isChecked() && field->toPlainText().isEmpty());
     field->setPlainText("Write short paragraphs.");
@@ -1410,6 +1752,343 @@ private slots:
     QCOMPARE(prompt->toPlainText(), "A draft before opening settings");
   }
 
+  void workbenchUpdatesFollowTheirTurn_data() {
+    harnessComposerFitsTheWorkbench_data();
+  }
+
+  void workbenchUpdatesFollowTheirTurn() {
+    QFETCH(int, theme);
+    QFETCH(QString, language);
+    ScopedTestSettings settings("HarnessUpdates");
+    QVERIFY(settings.isValid());
+    auto &palette = Theme::instance();
+    const auto prior = palette.choice();
+    const auto direction = qApp->layoutDirection();
+    const auto home = useHarnessHome(settings.filePath("."));
+    const auto restore = qScopeGuard([&] {
+      qApp->setLayoutDirection(direction);
+      palette.setChoice(prior);
+      palette.apply();
+    });
+    QSettings().setValue("ui/language", language);
+    qApp->setLayoutDirection(language == "ar" ? Qt::RightToLeft
+                                              : Qt::LeftToRight);
+    palette.setChoice(Theme::Choice(theme));
+    palette.apply();
+    ModelServer model;
+    QVERIFY(model.Tcp.listen(QHostAddress::LocalHost));
+    QJsonObject profile{
+        {"protocol", "responses"},
+        {"model", "local"},
+        {"url",
+         QString("http://127.0.0.1:%1/responses").arg(model.Tcp.serverPort())},
+        {"reasoningEffort", "medium"},
+        {"steerReplies", true}};
+    QVERIFY(write(settings.filePath("config.json"),
+                  QJsonObject{{"version", 1},
+                              {"projects", QJsonArray{}},
+                              {"generateMemory", false},
+                              {"mcpPath", QStringLiteral(TEST_MCP)},
+                              {"model", profile}}));
+    const auto binary = settings.filePath("preview.bin");
+    QVERIFY(write(binary, QByteArray("fixture")));
+    Session session(QStringLiteral(TEST_WORKER));
+    QWidget window;
+    GuiPluginUiHost host(
+        window, session, [&] { return window.rect().adjusted(0, 0, 0, -32); },
+        [](const auto &) {});
+    window.resize(1024, 790);
+    window.show();
+    session.open(binary);
+    QTRY_VERIFY_WITH_TIMEOUT(session.loaded(), 7000);
+    session.pluginServices().setSelectionProvider(
+        [] { return QJsonObject{{"function_address", "0x11000"}}; });
+    session.pluginServices().refreshContext();
+    ActionRegistry registry;
+    AnalysisPlugins plugins(session, registry, nullptr,
+                            QStringLiteral(TEST_HARNESS_UI), &host);
+    auto *launcher =
+        window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+    auto *panel = window.findChild<QWidget *>("NeverDHarnessChat");
+    QVERIFY(panel && launcher);
+    launcher->click();
+    const auto capture = [panel](const QString &name) {
+      captureChat(panel,
+                  QString::fromLatin1(QTest::currentDataTag()) + "-" + name);
+    };
+    const auto tool = [panel](const char *name) {
+      return panel->findChild<QToolButton *>(QLatin1String(name));
+    };
+    auto *prompt = panel->findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+    auto *queue = tool("NeverDHarnessQueue");
+    auto *steer = tool("NeverDHarnessSteer");
+    auto *fresh = tool("NeverDHarnessNewChat");
+    QVERIFY(prompt && queue && steer && fresh);
+    QTRY_VERIFY(fresh->isEnabled());
+    // A wider, shorter view must not revert to the opening size when
+    // the transcript, activity line, queue or update controls change.
+    const QSize chosen(744, 602);
+    panel->resize(chosen);
+    prompt->setPlainText("整理一下这周的工作笔记。");
+    QTest::keyClick(prompt, Qt::Key_Return);
+    QVERIFY(prompt->toPlainText().isEmpty());
+    QPointer<QWidget> question =
+        panel->findChild<QWidget *>("NeverDHarnessUserMessage");
+    QVERIFY(question && question->isVisible());
+    QTRY_COMPARE_WITH_TIMEOUT(model.Requests.size(), 1, 12000);
+    QVERIFY(question && question->isVisible());
+    QCOMPARE(panel->findChildren<QWidget *>("NeverDHarnessUserMessage").size(),
+             1);
+    QCOMPARE(panel->size(), chosen);
+    auto *status = panel->findChild<QLabel *>("NeverDHarnessStatus");
+    QVERIFY(status);
+    QTRY_VERIFY(status->isVisible());
+    // A long unbroken activity name is not a window size constraint.
+    status->setText(QString(160, 'x'));
+    QCOMPARE(panel->sizeHint(), chosen);
+    prompt->setPlainText("按时间排列，只保留三条。");
+    QTRY_VERIFY(steer->isVisible() && steer->isEnabled());
+    QTest::keyClick(prompt, Qt::Key_Return,
+                    Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(queue->isVisible() && queue->isEnabled());
+    QTRY_VERIFY(prompt->toPlainText().isEmpty());
+    QCOMPARE(model.Requests.size(), 1);
+    const QString draft = "下次再问。";
+    prompt->setPlainText(draft);
+    queue->click();
+    auto *menu = queue->findChild<QMenu *>("NeverDHarnessQueueMenu");
+    QTRY_VERIFY(menu && menu->isVisible());
+    auto *move = menu->findChild<QAction *>("NeverDHarnessQueue:steer");
+    QVERIFY(move && move->isEnabled());
+    menu->close();
+    move->trigger();
+    QTRY_VERIFY(!queue->isVisible());
+    QTRY_VERIFY(!prompt->isReadOnly());
+    QCOMPARE(prompt->toPlainText(), draft);
+    QTRY_VERIFY(model.Requests.size() >= 2);
+    const auto update = QJsonDocument(model.Requests.at(1)).toJson();
+    QVERIFY(update.contains(QStringLiteral("按时间排列").toUtf8()));
+    QVERIFY(!update.contains(draft.toUtf8()));
+    QVERIFY(update.contains(QStringLiteral("整理一下这周").toUtf8()));
+    auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
+    QVERIFY(reply);
+    QCOMPARE(panel->size(), chosen);
+    capture("updated");
+    model.respond(
+        1, answer("1. 统一主题配色。\n2. 改进会话切换。\n3. 复核交互细节。"));
+    QTRY_VERIFY(fresh->isEnabled());
+    QVERIFY(!panel->findChild<QLabel *>("NeverDHarnessBrief"));
+    QCOMPARE(prompt->toPlainText(), draft);
+    auto *toggle = tool("NeverDHarnessTurnDetails");
+    QTRY_VERIFY(toggle && toggle->isVisible());
+    QVERIFY(!toggle->accessibleName().isEmpty());
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    auto *details = panel->findChild<QLabel *>("NeverDHarnessTurnStats");
+    QTRY_VERIFY(details && details->isVisible());
+    QVERIFY(details->text().contains("12") && details->text().contains("7"));
+    // With no extra request there is no separate commentary usage row.
+    QVERIFY2(details->text().count('\n') >= 2, qPrintable(details->text()));
+    QTRY_VERIFY2(details->height() >= details->heightForWidth(details->width()),
+                 qPrintable(details->text()));
+    QCOMPARE(panel->findChildren<QWidget *>("NeverDHarnessReply").size(), 1);
+    QCOMPARE(model.Requests.size(), 2);
+    // Expanding details can bring up a vertical scroll bar. A user bubble
+    // must not lose its trailing edge to the narrower viewport, also in RTL.
+    auto *thread = panel->findChild<QScrollArea *>("NeverDHarnessTranscript");
+    QVERIFY(thread);
+    QTRY_VERIFY(thread->widget()->width() <= thread->viewport()->width());
+    capture("turn");
+    const int expandedHeight = reply->height();
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QTRY_VERIFY(details->isHidden());
+    QTRY_VERIFY(reply->height() < expandedHeight);
+    auto *text = reply->findChild<QTextBrowser *>("NeverDHarnessMessageText");
+    QVERIFY(text);
+    QTRY_VERIFY(text->pos().y() - toggle->geometry().bottom() < 14);
+    QCOMPARE(panel->size(), chosen);
+    capture("answered");
+    // Use the same quiet selection on the draft and the displayed prose.
+    // High contrast retains the workbench's original foreground pair.
+    const auto checkSelection = [&] {
+      const auto colors = text->palette();
+      QCOMPARE(prompt->palette().highlight().color(),
+               colors.highlight().color());
+      if (palette.highContrast()) {
+        QCOMPARE(colors.highlight().color(), palette.chrome("Highlight"));
+        QCOMPARE(colors.highlightedText().color(),
+                 palette.chrome("HighlightedText"));
+      } else {
+        QVERIFY(colors.highlight().color() != palette.chrome("Highlight"));
+        QCOMPARE(colors.highlightedText().color(),
+                 palette.chrome("TabActiveText"));
+      }
+    };
+    checkSelection();
+    if (Theme::Choice(theme) == Theme::Choice::Dark) {
+      const auto selection = text->document()->find("统一主题配色");
+      QVERIFY(!selection.isNull());
+      text->setTextCursor(selection);
+      const auto ink = [&] {
+        return text->textCursor().charFormat().foreground().color();
+      };
+      const auto original = ink();
+      capture("reply-selected");
+      palette.setChoice(Theme::Choice::Light);
+      palette.apply();
+      QTRY_VERIFY(ink().lightness() < original.lightness());
+      QCOMPARE(text->textCursor().selectedText(), "统一主题配色");
+      QCOMPARE(prompt->toPlainText(), draft);
+      checkChatSurface(panel);
+      checkSelection();
+      capture("reply-switch");
+      QCOMPARE(model.Requests.size(), 2);
+
+      palette.setChoice(Theme::Choice::Dark);
+      palette.apply();
+      QTRY_COMPARE(ink(), original);
+      text->setTextCursor(QTextCursor(text->document()));
+      prompt->setPlainText("整理下周的笔记。");
+      QTest::keyClick(prompt, Qt::Key_Return);
+      QTRY_COMPARE(model.Requests.size(), 3);
+      auto *stream = model.Sockets.at(2);
+      stream->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                    "Connection: close\r\n\r\n"
+                    "data: {\"type\":\"response.output_text.delta\","
+                    "\"delta\":\"先整理待办事项。\"}\n\n");
+      stream->flush();
+      const auto displayed = [&](const QString &part) {
+        for (auto *row :
+             panel->findChildren<QTextBrowser *>("NeverDHarnessMessageText"))
+          if (row->isVisible() && row->toPlainText().contains(part))
+            return true;
+        return false;
+      };
+      QTRY_VERIFY(displayed("先整理待办事项"));
+      QCOMPARE(panel->size(), chosen);
+      prompt->setFocus(Qt::OtherFocusReason);
+      prompt->setPlainText("别查了");
+      QTRY_VERIFY(steer->isVisible() && steer->isEnabled());
+      pullChatIntoWindow(*panel);
+      QCOMPARE(panel->focusWidget(), prompt);
+      checkChatSurface(panel);
+      QCOMPARE(prompt->toPlainText(), "别查了");
+      capture("streaming");
+
+      // The user's update appears before the CLI receipt. Only the
+      // resumed model request can acknowledge it and finish the reply.
+      QElapsedTimer timer;
+      timer.start();
+      steer->click();
+      QVERIFY(prompt->toPlainText().isEmpty());
+      QVERIFY(displayed("别查了"));
+      if (!qEnvironmentVariableIsEmpty("NEVERD_HARNESS_UI_CAPTURES")) {
+        qInfo() << "live input: compact staged ms" << timer.elapsed();
+        capture("sending");
+      }
+      QTRY_COMPARE(model.Requests.size(), 4);
+      QTRY_COMPARE(stream->state(), QAbstractSocket::UnconnectedState);
+      const auto resumed =
+          QJsonDocument(model.Requests.last()["input"].toArray()).toJson();
+      QVERIFY(resumed.contains(QStringLiteral("整理下周的笔记").toUtf8()));
+      QCOMPARE(resumed.count(QStringLiteral("别查了").toUtf8()), 1);
+      QVERIFY(!resumed.contains(QStringLiteral("先整理待办事项").toUtf8()));
+      QVERIFY(!fresh->isEnabled());
+      const auto lastActivity = [&] {
+        for (const auto *label :
+             panel->findChildren<QLabel *>("NeverDHarnessExecutionLatest"))
+          if (label->isVisible())
+            return label->text();
+        return QString{};
+      };
+      QTRY_COMPARE(lastActivity(), "已收到补充");
+      capture("received");
+      model.respond(3, answer("好的，已停止。"));
+      QTRY_VERIFY(fresh->isEnabled() && status->isHidden());
+      QTRY_VERIFY(displayed("好的，已停止。"));
+      QCOMPARE(model.Requests.size(), 4);
+      QVERIFY(displayed("别查了"));
+      auto *send = panel->findChild<QPushButton *>("NeverDHarnessSend");
+      QVERIFY(send && !send->isEnabled());
+      QCOMPARE(panel->size(), chosen);
+      capture("stopped");
+      prompt->setPlainText("只列标题。");
+      QTest::keyClick(prompt, Qt::Key_Return);
+      QTRY_COMPARE(model.Requests.size(), 5);
+      QCOMPARE(panel->size(), chosen);
+
+      // At the minimum size, scroll a long draft rather than collapsing
+      // the Stop button or enlarging the window during generation.
+      panel->resize(panel->minimumSize());
+      prompt->setPlainText(QString(500, 'x'));
+      QTRY_VERIFY(steer->isVisible() && prompt->verticalScrollBar()->maximum());
+      QCOMPARE(send->size(), send->sizeHint());
+      model.respond(4, answer("下周工作计划"));
+      QTRY_VERIFY(displayed("下周工作计划") && fresh->isEnabled());
+      QCOMPARE(panel->size(), panel->minimumSize());
+
+      // Stop overtakes an update in the CLI while the local UI still
+      // displays the old turn. Don't lose or replay the rejected draft.
+      panel->resize(chosen);
+      prompt->setPlainText("另起一份通知。");
+      QTest::keyClick(prompt, Qt::Key_Return);
+      QTRY_COMPARE(model.Requests.size(), 6);
+      const QString unsent = "  未发送的草稿 🗒\n下一行。  ";
+      prompt->setPlainText(unsent);
+      auto cursor = prompt->textCursor();
+      cursor.setPosition(5);
+      cursor.setPosition(2, QTextCursor::KeepAnchor);
+      prompt->setTextCursor(cursor);
+      QTRY_VERIFY(steer->isVisible() && steer->isEnabled());
+      send->click();
+      steer->click();
+      QVERIFY(displayed("未发送的草稿"));
+      QTRY_VERIFY(!prompt->isReadOnly() && fresh->isEnabled());
+      QCOMPARE(prompt->toPlainText(), unsent);
+      QCOMPARE(prompt->textCursor().position(), 2);
+      QCOMPARE(prompt->textCursor().anchor(), 5);
+      QVERIFY(!displayed("未发送的草稿"));
+      QTRY_COMPARE(model.Sockets.last()->state(),
+                   QAbstractSocket::UnconnectedState);
+      QCOMPARE(model.Requests.size(), 6);
+
+      // Slash commands use the same direct stop, not another model turn.
+      prompt->setPlainText("A short list.");
+      QTest::keyClick(prompt, Qt::Key_Return);
+      QTRY_COMPARE(model.Requests.size(), 7);
+      QTRY_VERIFY(!prompt->isReadOnly());
+      prompt->setPlainText("/stop");
+      QTest::keyClick(prompt, Qt::Key_Return);
+      QTRY_VERIFY(fresh->isEnabled());
+      QTRY_COMPARE(model.Sockets.last()->state(),
+                   QAbstractSocket::UnconnectedState);
+      QVERIFY(prompt->toPlainText().isEmpty());
+      QCOMPARE(model.Requests.size(), 7);
+
+      // The old transcript may start with exactly the same question.
+      // Its initial replay isn't an acknowledgement of a new send.
+      auto &catalog = session.pluginServices().jobs().catalog();
+      neverd::plugin::Diagnostic diagnostic;
+      QPointer<QWidget> retiring(panel);
+      QVERIFY(catalog.setEnabled("neverd.harness-ui", false, diagnostic));
+      QTRY_VERIFY(!retiring && !catalog.retiring("neverd.harness-ui"));
+      QVERIFY(write(settings.filePath("config.json"), QByteArray("invalid")));
+      QVERIFY(catalog.setEnabled("neverd.harness-ui", true, diagnostic));
+      auto *again =
+          window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
+      QVERIFY(again);
+      again->click();
+      auto *repeat = window.findChild<QPlainTextEdit *>("NeverDHarnessPrompt");
+      QVERIFY(repeat);
+      const QString same = "整理一下这周的工作笔记。";
+      repeat->setPlainText(same);
+      QTest::keyClick(repeat, Qt::Key_Return);
+      QVERIFY(repeat->toPlainText().isEmpty());
+      QTRY_VERIFY(!repeat->isReadOnly());
+      QCOMPARE(repeat->toPlainText(), same);
+      QCOMPARE(model.Requests.size(), 7);
+    }
+  }
+
   void harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding_data() {
     QTest::addColumn<bool>("native");
     // The mock engine uses a fixture digest, not a real input identity.
@@ -1436,14 +2115,7 @@ private slots:
     QVERIFY(model.Tcp.listen(QHostAddress::LocalHost));
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const auto priorHome = qgetenv("NEVERD_HARNESS_HOME");
-    qputenv("NEVERD_HARNESS_HOME", dir.path().toUtf8());
-    const auto restoreHome = qScopeGuard([&] {
-      if (priorHome.isNull())
-        qunsetenv("NEVERD_HARNESS_HOME");
-      else
-        qputenv("NEVERD_HARNESS_HOME", priorHome);
-    });
+    const auto restoreHome = useHarnessHome(dir.path());
     const QJsonObject profile{
         {"protocol", "responses"},
         {"model", "mock"},
@@ -1802,6 +2474,34 @@ private slots:
     // Opening a saved conversation does not read the model configuration.
     QVERIFY(write(configPath, QByteArray("invalid model configuration")));
     QTRY_VERIFY(!jobs.catalog().retiring("neverd.harness-ui"));
+
+    // Complete this disposable trace with two local failures. Nothing
+    // should ask the model again or put raw arguments on the clipboard.
+    QStringList traces;
+    using Flag = QDirListing::IteratorFlag;
+    for (const auto &f :
+         QDirListing(dir.filePath("workbench"), {"events.jsonl"},
+                     Flag::Recursive | Flag::IncludeHidden))
+      traces.append(f.filePath());
+    QCOMPARE(traces.size(), 1);
+    {
+      QFile trace(traces.first());
+      QVERIFY(trace.open(QIODevice::Append));
+      for (const auto &name : {"load_notes", "format_table"}) {
+        const QJsonObject entry{
+            {"kind", "tool_result"},
+            {"tool", name},
+            {"callId", name},
+            {"node", QJsonObject{{"label", "Notebook"}}},
+            {"result",
+             QJsonObject{
+                 {"error", QJsonObject{{"message", "Section unavailable."}}},
+                 {"privateField", "Never export this"}}}};
+        auto record =
+            QJsonDocument(entry).toJson(QJsonDocument::Compact) + '\n';
+        QCOMPARE(trace.write(record), record.size());
+      }
+    }
     QVERIFY(jobs.catalog().setEnabled("neverd.harness-ui", true, diagnostic));
     auto *reopenedBall =
         window.findChild<QAbstractButton *>("NeverDHarnessLauncher");
@@ -1823,13 +2523,69 @@ private slots:
         previousReply->findChild<QTreeWidget *>("NeverDHarnessExecutionRows");
     QVERIFY(savedExecution && savedRows);
     QCOMPARE(savedRows->topLevelItemCount(), 0);
+    // Check the translation on a real trace. Text-only replies below should
+    // have timing details but no empty log to open.
+    const auto savedLanguage = QSettings().value("ui/language");
+    QSettings().setValue("ui/language", "zh-CN");
+    QEvent changeLanguage(QEvent::LanguageChange);
+    QApplication::sendEvent(reopenedBall, &changeLanguage);
+    QTRY_VERIFY(savedExecution->text().startsWith(QStringLiteral("执行记录")));
+    QSettings().setValue("ui/language", savedLanguage);
+    QApplication::sendEvent(reopenedBall, &changeLanguage);
+    QTRY_VERIFY(savedExecution->text().startsWith("Execution"));
     savedExecution->click();
-    QTRY_COMPARE(savedRows->topLevelItemCount(), 5);
+    QTRY_COMPARE(savedRows->topLevelItemCount(), 7);
     for (int row : {3, 4}) {
       QVERIFY(savedRows->topLevelItem(row)->text(0).contains("submit_result"));
       QVERIFY(savedRows->topLevelItem(row)->text(1).startsWith("Done"));
     }
     QVERIFY(savedRows->topLevelItem(2)->text(0).contains("read_disassembly"));
+    auto *failures =
+        previousReply->findChild<QToolButton *>("NeverDHarnessFailures");
+    auto *copyFailures =
+        previousReply->findChild<QToolButton *>("NeverDHarnessCopyFailures");
+    QVERIFY(failures && copyFailures);
+    QTRY_VERIFY(failures->isVisible() && copyFailures->isVisible());
+    QVERIFY(failures->text().contains('2'));
+    failures->click();
+    QVERIFY(failures->isChecked());
+    for (int i = 0; i != 7; ++i)
+      QCOMPARE(savedRows->topLevelItem(i)->isHidden(), i < 5);
+    savedRows->setCurrentItem(savedRows->topLevelItem(5));
+    auto *errorLine =
+        previousReply->findChild<QLabel *>("NeverDHarnessCallFailure");
+    QTRY_VERIFY(errorLine && errorLine->isVisible());
+    QVERIFY(errorLine->text().contains("Section unavailable."));
+    // A folded-out diagnostic stays next to the filtered calls, not at
+    // the old bottom of the unfiltered log.
+    QTRY_VERIFY(errorLine->y() - savedRows->geometry().bottom() <=
+                errorLine->fontMetrics().height());
+    QTRY_VERIFY(savedRows->visualItemRect(savedRows->topLevelItem(6)).bottom() <
+                savedRows->viewport()->height());
+    capture(reopened, "failed-calls");
+    QSettings().setValue("ui/language", "zh-CN");
+    QApplication::sendEvent(reopenedBall, &changeLanguage);
+    QTRY_VERIFY(failures->text().contains(QStringLiteral("失败")));
+    capture(reopened, "zh-failed-calls");
+    QSettings().setValue("ui/language", savedLanguage);
+    QApplication::sendEvent(reopenedBall, &changeLanguage);
+    QTRY_VERIFY(failures->text().contains("Failed"));
+    if (QGuiApplication::platformName() == "offscreen") {
+      copyFailures->click();
+      const auto copied = QGuiApplication::clipboard()->text();
+      QVERIFY(copied.contains("load_notes") && copied.contains("format_table"));
+      QVERIFY(copied.contains("Section unavailable."));
+      QVERIFY(!copied.contains("Never export this") &&
+              !copied.contains("read_disassembly"));
+      QTest::keySequence(savedRows, QKeySequence::Copy);
+      const auto single = QGuiApplication::clipboard()->text();
+      QVERIFY(single.contains("load_notes") &&
+              !single.contains("format_table"));
+    }
+    failures->click();
+    QVERIFY(!savedRows->topLevelItem(2)->isHidden());
+    savedRows->setCurrentItem(savedRows->topLevelItem(2));
+    QTRY_VERIFY(!errorLine->isVisible());
     navigated.clear();
     auto *savedStatus = reopened->findChild<QLabel *>("NeverDHarnessStatus");
     QVERIFY(savedStatus);
@@ -1929,6 +2685,21 @@ private slots:
     };
     savedExecution->click();
     QTRY_VERIFY(!savedRows->isVisible());
+    // A trip through the execution history and outline has one return
+    // point. Anchor a particular line of a repeated paragraph, not its text
+    // or its old pixel position.
+    const int mark = savedText->toPlainText().indexOf(
+        "More listing details.", savedText->toPlainText().size() / 3);
+    QVERIFY(mark > 0);
+    const auto lineY = [&] {
+      QTextCursor line(savedText->document());
+      line.setPosition(mark);
+      return savedText->viewport()
+          ->mapTo(reader->viewport(), savedText->cursorRect(line).topLeft())
+          .y();
+    };
+    bar->setValue(bar->value() + lineY() - 5);
+    QTRY_COMPARE(lineY(), 5);
     runCommand("/runs");
     QTRY_VERIFY(passages->isVisible());
     filter->setText("Include the listing");
@@ -1939,6 +2710,13 @@ private slots:
     QTRY_VERIFY(reopened->rect().intersects(
         QRect(savedRows->mapTo(reopened, QPoint{}), savedRows->size())));
     capture(reopened, "execution");
+    auto *back = reader->findChild<QToolButton *>("NeverDHarnessBackToReading");
+    auto *tailButton = reader->findChild<QToolButton *>("NeverDHarnessLatest");
+    QTRY_VERIFY(back && back->isVisible() && !back->icon().isNull());
+    QVERIFY(tailButton &&
+            (!tailButton->isVisible() ||
+             !back->geometry().intersects(tailButton->geometry())));
+    QVERIFY(lineY() < 0);
     reopenedPrompt->setFocus();
     runCommand("/evidence");
     QTRY_VERIFY(passages->isVisible() && passages->count() == 1);
@@ -1956,6 +2734,17 @@ private slots:
     auto *codeCopy =
         reopened->findChild<QToolButton *>("NeverDHarnessCopyCode");
     QTRY_VERIFY(codeCopy && codeCopy->isVisible());
+    QVERIFY(back->isVisible());
+    const auto oldHeight = savedText->height();
+    runCommand("/larger");
+    QTRY_VERIFY(savedText->height() > oldHeight);
+    capture(reopened, "back-to-reading");
+    back->click();
+    QTRY_VERIFY(!back->isVisible());
+    QTRY_VERIFY(qAbs(lineY() - 5) <= 2);
+    QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
+    runCommand("/resetzoom");
+    QTRY_COMPARE(savedText->height(), oldHeight);
     if (QGuiApplication::platformName() == "offscreen") {
       codeCopy->click();
       QCOMPARE(QGuiApplication::clipboard()->text(), "int total = 3;");
@@ -2100,14 +2889,129 @@ private slots:
     auto *moreChat = reopened->findChild<QToolButton *>("NeverDHarnessMore");
     auto *moreActions = reopened->findChild<QMenu *>("NeverDHarnessMoreMenu");
     QVERIFY(moreChat && moreActions);
+    // Export opens a file dialog, not the plugin's own confirmation.
+    // It must follow the same owner after the panel leaves the workbench.
+    clickChatAction(reopened, "NeverDHarnessFloat");
+    QTRY_VERIFY(reopened->isWindow());
+    clickChatAction(reopened, "NeverDHarnessAction:export");
+    auto *formats = reopened->findChild<QListWidget *>("NeverDHarnessChoices");
+    QTRY_VERIFY(formats && formats->isVisible() && formats->count() == 2);
+    QTest::mouseClick(formats->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      formats->visualItemRect(formats->item(1)).center());
+    auto *fileDialog = reopened->findChild<QFileDialog *>();
+    QVERIFY(fileDialog && fileDialog->isVisible());
+    QCOMPARE(fileDialog->windowHandle()->transientParent(),
+             reopened->windowHandle());
+    fileDialog->reject();
+    QTRY_VERIFY(!QApplication::activeModalWidget());
+    // Exercise both hosts for the same draft and branch confirmations.
+    if (native) {
+      clickChatAction(reopened, "NeverDHarnessFloat");
+      QTRY_VERIFY(!reopened->isWindow());
+    }
+    auto *chatOwner = reopened->window();
+    QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
+
+    // A durable copy is deliberately separate from the in-memory swap slot.
+    // Confirming it must neither send the question nor capture this address.
+    const auto draftAction = [&](const QString &key) {
+      moreChat->click();
+      QTRY_VERIFY(moreActions->isVisible());
+      const auto matches =
+          moreActions->findChildren<QAction *>("NeverDHarnessAction:" + key);
+      QCOMPARE(matches.size(), 1);
+      auto *action = matches.first();
+      QVERIFY(action->isEnabled());
+      auto *drafts = qobject_cast<QMenu *>(action->parent());
+      QVERIFY(drafts && drafts != moreActions);
+      if (key == "loaddraft") {
+        QList<QImage> marks;
+        for (auto *entry : drafts->actions()) {
+          if (entry->isSeparator())
+            continue;
+          const auto mark =
+              entry->icon().pixmap(16, 16).toImage().convertToFormat(
+                  QImage::Format_Alpha8);
+          QVERIFY(!mark.isNull() && !marks.contains(mark));
+          marks.append(mark);
+        }
+        capture(drafts, "draft-actions");
+      }
+      moreActions->hide();
+      chatOwner->activateWindow();
+      QVERIFY(QTest::qWaitForWindowActive(chatOwner));
+      action->trigger();
+    };
+    auto *draftChip =
+        reopened->findChild<QToolButton *>("NeverDHarnessRestoreDraft");
+    auto *draftContext =
+        reopened->findChild<QAbstractButton *>("NeverDHarnessIncludeContext");
+    QVERIFY(draftChip && draftContext);
+    draftContext->setChecked(true);
+    auto draftCursor = reopenedPrompt->textCursor();
+    draftCursor.setPosition(4);
+    reopenedPrompt->setTextCursor(draftCursor);
+    const auto saveCopy = [&] {
+      return reopened->findChild<QDialog *>("NeverDHarnessConfirmDraft");
+    };
+    draftAction("savedraft");
+    QTRY_VERIFY(saveCopy() && saveCopy()->isVisible());
+    checkDecisionFrame(saveCopy());
+    QCOMPARE(saveCopy()->windowHandle()->transientParent(),
+             chatOwner->windowHandle());
+    QTest::keyClick(saveCopy(), Qt::Key_Escape);
+    QTRY_VERIFY(!saveCopy());
+    QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
+    draftAction("savedraft");
+    QTRY_VERIFY(saveCopy() && saveCopy()->isVisible());
+    auto *acceptDraft =
+        saveCopy()->findChild<QPushButton *>("NeverDHarnessKeepDraft");
+    QVERIFY(acceptDraft);
+    capture(saveCopy(), "save-draft");
+    acceptDraft->click();
+    QTRY_VERIFY(!saveCopy() && !reopenedPrompt->isReadOnly());
+    QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
+    QVERIFY(draftContext->isChecked());
+    reopenedPrompt->clear();
+    QTRY_VERIFY(draftChip->isVisible() && draftChip->isEnabled());
+    capture(reopened, "saved-copy");
+    draftChip->click();
+    QTRY_COMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
+    QCOMPARE(reopenedPrompt->textCursor().position(), 4);
+    QVERIFY(!draftContext->isChecked());
+    reopenedPrompt->setPlainText("Unrelated draft");
+    draftAction("loaddraft");
+    QTRY_COMPARE(reopenedPrompt->toPlainText(),
+                 "Unrelated draft\n\nKeep this draft");
+    reopenedPrompt->undo();
+    QCOMPARE(reopenedPrompt->toPlainText(), "Unrelated draft");
+    reopenedPrompt->setPlainText("Keep this draft");
+    draftAction("deletedraft");
+    auto *forget =
+        reopened->findChild<QDialog *>("NeverDHarnessConfirmRemoval");
+    QTRY_VERIFY(forget && forget->isVisible());
+    QCOMPARE(forget->windowHandle()->transientParent(),
+             chatOwner->windowHandle());
+    auto *removeCopy =
+        forget->findChild<QPushButton *>("NeverDHarnessConfirmDelete");
+    QVERIFY(removeCopy);
+    removeCopy->click();
+    QTRY_VERIFY(
+        !reopened->findChild<QDialog *>("NeverDHarnessConfirmRemoval") &&
+        !reopenedPrompt->isReadOnly());
+    QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
+    reopenedPrompt->clear();
+    QVERIFY(!draftChip->isVisible());
+    QCOMPARE(model.Requests.size(), 6);
+    reopenedPrompt->setPlainText("Keep this draft");
     moreChat->click();
     QTRY_VERIFY(moreActions->isVisible());
     capture(moreActions, "more-conversation");
     auto *fork = moreActions->findChild<QAction *>("NeverDHarnessAction:fork");
     QVERIFY(fork && fork->isEnabled());
     moreActions->hide();
-    window.activateWindow();
-    QVERIFY(QTest::qWaitForWindowActive(&window));
+    chatOwner->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(chatOwner));
     fork->trigger();
     QTRY_VERIFY(passages->isVisible() && passages->count() == 2);
     QTest::keyClick(filter, Qt::Key_Return);
@@ -2115,8 +3019,15 @@ private slots:
       return reopened->findChild<QDialog *>("NeverDHarnessConfirmThread");
     };
     QTRY_VERIFY(preview() && preview()->isVisible());
+    checkDecisionFrame(preview());
+    QCOMPARE(preview()->windowHandle()->transientParent(),
+             chatOwner->windowHandle());
     QTest::keyClick(preview(), Qt::Key_Escape);
     QTRY_VERIFY(!preview());
+    if (reopened->isWindow()) {
+      clickChatAction(reopened, "NeverDHarnessFloat");
+      QTRY_VERIFY(!reopened->isWindow());
+    }
     QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
 
     window.activateWindow();
@@ -2263,7 +3174,7 @@ private slots:
 
     // The right mouse button must not activate the row first. Escape is
     // safe, and deleting a different row preserves this chat's draft.
-    const auto removeOriginal = [&](bool keyboard) {
+    const auto rowAction = [&](const char *action, bool keyboard) {
       historyButton->click();
       QTRY_VERIFY(menu->isVisible());
       auto *row = menu->findChild<QAction *>("NeverDHarnessSession:");
@@ -2280,22 +3191,58 @@ private slots:
       auto *actions = reopened->findChild<QMenu *>("NeverDHarnessChatActions");
       QVERIFY(actions);
       QTRY_VERIFY(actions->isVisible());
-      if (!keyboard)
-        capture(actions, "delete-chat");
-      auto *remove = actions->findChild<QAction *>("NeverDHarnessDeleteChat");
-      QVERIFY(remove);
-      actions->setActiveAction(remove);
+      if (!keyboard && QByteArray(action) == "NeverDHarnessDeleteChat")
+        capture(actions, "chat-actions");
+      auto *item = actions->findChild<QAction *>(QLatin1String(action));
+      QVERIFY(item && item->isEnabled());
+      actions->setActiveAction(item);
       QTest::keyClick(actions, Qt::Key_Return);
     };
     const auto confirmation = [&] {
       return reopened->findChild<QDialog *>("NeverDHarnessConfirmRemoval");
     };
-    removeOriginal(false);
+    rowAction("NeverDHarnessPinChat", false);
+    QTRY_VERIFY(historyButton->isEnabled());
+    rowAction("NeverDHarnessRenameChat", true);
+    QTRY_VERIFY(name->isVisible());
+    QCOMPARE(name->text(), QStringLiteral("Design & review"));
+    name->setText("Check & revise");
+    QTest::keyClick(name, Qt::Key_Return);
+    QTRY_VERIFY(!name->isVisible() && historyButton->isEnabled());
+    rowAction("NeverDHarnessRowPrompt", false);
+    auto *target = reopened->findChild<QLabel *>("NeverDHarnessPromptTarget");
+    auto *field =
+        reopened->findChild<QPlainTextEdit *>("NeverDHarnessInstructions");
+    auto *savePrompt =
+        reopened->findChild<QPushButton *>("NeverDHarnessSavePrompt");
+    auto *fileTab =
+        reopened->findChild<QPushButton *>("NeverDHarnessFileScope");
+    QVERIFY(target && field && savePrompt && fileTab);
+    QTRY_VERIFY(target->isVisible() && field->isVisible());
+    QCOMPARE(target->text(), QStringLiteral("Check & revise"));
+    QVERIFY(!fileTab->isVisible());
+    field->setPlainText("List the changes in reverse chronological order.");
+    capture(reopened, "other-chat-prompt");
+    savePrompt->click();
+    QTRY_VERIFY(!field->isVisible() && historyButton->isEnabled());
+    QCOMPARE(reopenedPrompt->toPlainText(), QStringLiteral("Second draft"));
+    rowAction("NeverDHarnessRowPrompt", true);
+    QTRY_VERIFY(field->isVisible());
+    QCOMPARE(field->toPlainText(),
+             "List the changes in reverse chronological order.");
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    field->setFocus();
+    QTRY_VERIFY(field->hasFocus());
+    QTest::keyClick(field, Qt::Key_Escape);
+    QTRY_VERIFY(!field->isVisible() && historyButton->isEnabled());
+    QCOMPARE(model.Requests.size(), 6);
+    rowAction("NeverDHarnessDeleteChat", false);
     QTRY_VERIFY(confirmation() && confirmation()->isVisible());
     QTest::keyClick(confirmation(), Qt::Key_Escape);
     QTRY_VERIFY(!confirmation());
     QCOMPARE(reopenedPrompt->toPlainText(), QStringLiteral("Second draft"));
-    removeOriginal(true);
+    rowAction("NeverDHarnessDeleteChat", true);
     QTRY_VERIFY(confirmation() && confirmation()->isVisible());
     auto *remove =
         confirmation()->findChild<QPushButton *>("NeverDHarnessConfirmDelete");
@@ -2440,11 +3387,14 @@ private slots:
     QApplication::sendEvent(reopenedBall, &languageChange);
     QTRY_COMPARE(moreChat->toolTip(), QStringLiteral("更多操作"));
     auto *speaker = reopened->findChild<QLabel *>("NeverDHarnessSpeaker");
-    auto *logToggle =
-        reopened->findChild<QToolButton *>("NeverDHarnessExecutionToggle");
-    QVERIFY(speaker && logToggle);
+    auto *timing =
+        reopened->findChild<QToolButton *>("NeverDHarnessTurnDetails");
+    QVERIFY(speaker && timing);
+    QVERIFY(
+        !reopened->findChild<QToolButton *>("NeverDHarnessExecutionToggle"));
     QTRY_COMPARE(speaker->text(), QStringLiteral("你"));
-    QTRY_VERIFY(logToggle->text().startsWith(QStringLiteral("执行记录")));
+    QTRY_VERIFY(
+        timing->toolTip().startsWith(QStringLiteral("查看 token 用量")));
     capture(reopened, "zh-chat");
     moreChat->click();
     QTRY_VERIFY(moreActions->isVisible());

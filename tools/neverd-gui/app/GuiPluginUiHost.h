@@ -30,7 +30,7 @@ public:
   GuiPluginUiHost(QWidget &workbench, Session &session,
                   std::function<QRect()> available, Navigate navigate);
   ~GuiPluginUiHost() override;
-  std::function<void(const QString &)> previewObservation;
+  std::function<void(QWidget *, const QString &)> previewObservation;
   bool contains(const QWidget *widget) const;
   QList<QAction *> menuActions(const QString &pluginId) const;
   /// Moves every view onto \p surface, another window the person works in,

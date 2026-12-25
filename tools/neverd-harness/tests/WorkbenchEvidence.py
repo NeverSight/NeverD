@@ -188,7 +188,27 @@ def run(cli, root, server, context, attachment):
         assert "options" not in ready
         entries = until("messages")["entries"]
         allowed = {"role", "text", "status", "runId", "editKey", "edited"}
-        assert all(set(entry) <= allowed for entry in entries)
+        for entry in entries:
+            if entry["role"] != "assistant":
+                assert set(entry) <= allowed
+                continue
+            # Only a running answer needs its start time. A saved one
+            # carries a display summary, not the provider's usage record.
+            assert set(entry) <= allowed | {"turnUsage"}, set(entry) - allowed
+            usage = entry["turnUsage"]
+            assert usage["elapsedMs"] >= 0 and usage["hasExecution"] is True
+            assert set(usage) <= {
+                "elapsedMs", "input", "output", "cached", "reasoningTokens", "executionRows",
+                "failedTools", "hasExecution", "estimated", "incomplete", "cacheIncomplete",
+                "effort", "phases",
+            }
+            effort = usage.get("effort", {})
+            assert set(effort) <= {"level", "reason", "first"}
+            assert set(effort.get("first", {})) <= {"level", "reason"}
+            phases = usage.get("phases", {})
+            assert set(phases) <= {"judge", "answer", "commentary", "summary", "retry"}
+            assert all(set(phase) <= {"requests", "input", "output", "ms", "estimated", "incomplete"}
+                       for phase in phases.values())
         question = next(row for row in entries if row["role"] == "user")
         original_count = len(server.requests)
         old_key = question["editKey"]

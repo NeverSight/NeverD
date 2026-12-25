@@ -2372,6 +2372,32 @@ the workbench.
   the host edge, move across the desktop, close/reopen, lend the view to
   focus mode, return and reset. Keep the same draft, process and stream.
   Leave the title grabbable between its grip and four quiet commands.
+  Check the pointer offset during a slow pull across the reserved
+  footer, including a host layout between moves. Snap only on release.
+  A temporary host clamp is not a new preferred size. Fit activity and
+  long drafts inside the card; never let a reply resize the window or
+  squeeze the Stop control.
+- Show a submitted message in the same input event, not after disk,
+  process or network I/O. Use a quiet local sending state, not simulated
+  model output. Reconcile the same row with the receipt, restore a rejected
+  draft and keep its original chat identity. Test a delayed local receipt,
+  a held model response and an explicit stop separately. Never infer task
+  state from the words in the conversation.
+- Keep the mount for lifetime, but use a regular frameless window for a
+  detached chat. On macOS Qt can skip a `Qt::Tool` when attaching a sheet:
+  even with the right widget parent, Cancel can sit behind a blocked chat.
+  Don't use always-on-top. Check the native transient parent and hit-test
+  Cancel after moving, returning and reopening. Try both a history question
+  and a file dialog. Hiding the chat must not leave a modal child behind.
+  For a host-provided preview, identify the requesting surface rather than
+  trusting keyboard focus while a menu closes.
+- Use the question as the title of a compact chat confirmation. Keep a
+  real window-modal dialog, but avoid a second workbench frame inside a
+  native sheet. Paint an opaque window surface with a single device-pixel
+  edge, rounded corners and no shadow gutter. Retain the stronger stroke
+  in high contrast. Inspect the straight edges at 1×, 125% and 2×.
+  Check Cancel, Esc and the corner close button. Tab should reveal one
+  focus ring following the button, not a second square outline underneath.
 - Keep New, History, More and Close in the heading. Use a horizontal
   ellipsis for secondary actions. Group reading and export above settings,
   then put detach/return and reset last. Show only one window direction;
@@ -2383,6 +2409,9 @@ the workbench.
   The command picker floats above the composer, which stays put. Hide an
   obstructed welcome message, never half-cover it. Test an empty input,
   selected draft, IME preedit, code block, RTL and a short, narrow panel.
+  In both the question and instructions, the first composing syllable
+  replaces the hint before any text commits. Cancel brings the hint back;
+  accepting a candidate must not submit the question.
 - Match a shortcut exactly in native and portable notation. A focused
   chat can own Save for draft exchange, but the host must still own Save
   outside the panel. Make empty-input reading keys discoverable without
@@ -2392,11 +2421,28 @@ the workbench.
   while text is set aside. Change it to Swap drafts when typing again.
   Keep the full caption when space permits. Slash completion consumes
   its input, unlike a menu action; never stash a command as its own draft.
-  The plugin slot is in memory, not the standalone chat's durable slot.
+  The swap slot stays in memory. A local copy needs an explicit save,
+  separate from swap and send. Restore just text and cursor, with context
+  off. Append as one undoable edit if there is text in the editor.
+- The compact chat belongs to the workbench. On graphite, use its
+  `Window` behind messages, with neutral ink steps for the
+  composer and questions. Use the native Base on light and both
+  high-contrast themes. Never lighten a glyph on press. Three first
+  questions get three small semantic marks; keep repeated message tools
+  neutral. Reveal the trailing chevron without moving the words. Skip
+  fades on keyboard focus, reduced motion and high contrast.
+- Standalone `Theme.readingPalette` is the reference for code, links and
+  passage selection. Keep both selection colors native in high contrast.
+  Check a live theme switch with text selected: preserve the selection
+  and draft while refreshing prose, controls, and the opaque card.
+- A detour should have a way back. Remember the original text position
+  rather than a scrollbar percentage across a log, heading and zoom
+  change. Clear the destination on chat switch. Collapse empty execution
+  controls and size filtered logs for the rows still visible.
 - Preserve the chat's opaque reading surface when it becomes a tool
   window. Don't turn on `WA_TranslucentBackground` as a mounted card
   changes roles: its styled fill can vanish and stay missing on return.
-  Grab the card itself and check alpha and the theme's `Base` at the
+  Grab the card itself and check alpha 255 and the reading surface at the
   title, empty body edges and footer, not just the solid input. Check a
   saved detached launch, resizing, focus mode and docking in each theme.
 - New chat is a new conversation, not an empty transcript. Keep unsent
@@ -2439,23 +2485,17 @@ the workbench.
   six-dot grip says so) and resizes by its edges, as VS Code moves its quick
   input. It opens at the golden section across the workbench, with the smaller
   golden part of the free width (0.382, `2 - std::numbers::phi` in
-  `AgentUiPlugin.cpp`) before it on the side a line starts from: left of the
+  `HarnessUiPlugin.cpp`) before it on the side a line starts from: left of the
   middle in a left-to-right language, right of it in Arabic. In a 1000 by 700
-  workbench it stands at (199, 70). The corner beside the entry button read
-  worse than the middle, and on 2026-11-15 the user still found the middle
-  uncomfortable and asked for the golden section, further left (SKILL.md
-  section 1.9). Down, it keeps to the middle of the whole workbench, which
-  already sits above the middle of the dock area because the toolbars take the
-  top (137 pixels of a 1440 by 864 workbench); a golden section down the whole
-  workbench would put its top 21 pixels above the dock area there, where the
-  host stops it against the toolbars. It keeps its place as its share
-  of the room it can move in, so it holds its relative place when the
-  workbench resizes. Moved within 20 pixels of where it opens, on either axis,
-  it snaps there (VS Code snaps its quick input to the horizontal center
-  within the same distance), and a double click on the title puts it back
-  there at its first size. It opens at 480 by 560 pixels, about the tallest
-  that still sits in the middle of a 1440 by 864 workbench, whose dock area
-  starts 137 pixels down; 440 by 520 read as cramped. In a small workbench the
+  workbench it stands at (168, 30) before the host clamps it. The corner
+  beside the entry button read worse than the middle, and on 2026-11-15
+  the user asked for the golden section, further left (SKILL.md section
+  1.9). Center vertically, then let the workbench keep the card
+  clear of its toolbars and command line. It remembers its share of the
+  free space when the host resizes. Within 20 logical pixels of rest,
+  snap on that axis. First open and double-click reset use 560 by 640
+  logical pixels. A smaller host constrains the visible card, never its
+  chosen size. Preserve a user's explicit resize. In a small workbench the
   panel may cover the entry button, so it closes by its own button and Escape
   too. It stays open until closed, without a hover preview or a pin, and
   closing gives the keyboard back to the view that had it.
@@ -2483,23 +2523,23 @@ the workbench.
   second, smaller mark beside the title repeated it a few lines above.
 - Explain a new entry once, beside it, in a small card with one button, as
   Fluent teaches a new entry point.
-- Lay out a conversation as VS Code's chat view. An empty conversation says
-  what the view does in the middle of the panel: the mark at 40 pixels in
-  the secondary text color, as VS Code draws its chat welcome's icon, a
-  heading a step larger than the panel's title, and the message centered at
-  a short measure of about 40 average characters. First questions are
-  compact chips as wide as their words, just above the composer. Full-width
-  outlined rows under a top-anchored welcome, with a blue mark beside the
-  blue Send, read as cluttered.
-- Make the composer one box in the input fill, outlined in the focus color
-  while the prompt has focus: the prompt, then what the question takes
-  along, then Send. Show that context as one chip, as VS Code shows a
-  chat's current file: its cross leaves the context out, and the chip
-  turns dashed and italic, with a plus that takes it back. A gray context
-  line above the conversation and an "Attach current selection" check box
-  below the prompt said the same thing twice. Without a binary, a line in
-  the chip's place says to open one, beside a Send that waits for it; a
-  placeholder alone left a disabled Send unexplained once typing hid it.
+- Keep the introduction centered, with a navigation-colored mark in a
+  52 px slot, a heading one step above the title, and a description no
+  wider than about 56 average characters. Just above the input, use quiet
+  full-width starter rows, not three outlined buttons. Collapse the mark,
+  then the description and heading, as space runs out. Keep the questions
+  accessible on a short screen.
+- Make the composer one surface. Use a small change in fill on focus, a
+  faint edge on white and the native focus line in high contrast. Keep
+  context above the text and model, reasoning and Send in the footer. One
+  chip names the attached context; its cross leaves it out, and a plus
+  brings it back. Without a binary, give the full row to an open-file hint,
+  hide the starters and transfer arrow, and disable Send. A placeholder
+  alone left a disabled Send unexplained once typing hid it.
+- Change the theme while the panel is open, not just before startup.
+  Check that the title, paper, prompt, conversation, search and execution
+  rows change together. Repainting must not reset the selected command,
+  text selection, scope or pending system prompt.
 - Type prose in the interface font. The workbench's text fields type in the
   code font (`theme.qss`), so a chat prompt sets the interface font in its
   own sheet, as VS Code's chat input uses the interface font. Grow a prompt
@@ -2514,11 +2554,10 @@ the workbench.
   that outline showed inside the box's. No style sheet reaches the box;
   rules for the field's page (Qt leaves a scroll area's viewport unstyled)
   or its scroll bar painted nothing either.
-- Outline chips in VS Code's `chat.requestBorder`: a tenth of white in a
-  dark theme and of black in a light one, which shows on the panel and on
-  the input fill alike, and the theme's border in high contrast. A dark
-  theme's toolbar hover gray is its input gray, so a chip in the composer
-  hovers with the same tenth.
+- Distinguish a chip from the input with one more step of neutral fill.
+  Reserve outlines for keyboard focus and high contrast. Use a bookmark
+  to set text aside in memory and a disk to save it locally. They are not
+  the same action, even if the user has only one active conversation.
 - Show code in a plugin view in the workbench's code font
   (`AppearanceContext::codeFont`). Markdown asks for a generic monospace
   family that the workbench process does not resolve, and the workbench's
@@ -2950,10 +2989,11 @@ the workbench.
   search line, focus, hit targets and last result in all four palettes.
   Scroll past the keyboard selection before pinning the bottom result by
   mouse. The viewport must not snap back. Check that offscreen row glyphs
-  don't paint over the filters at 2× with large text. For the switcher's
-  fixed-height rows, cull the centered glyphs without changing their slots
-  or switching layers on retiring delegates. Close the window immediately
-  after filtering across projects on the Qt software backend.
+  don't paint over the filters at 2× with large text. In fixed-height
+  chat and file pickers, share the list's check for centered glyphs.
+  Cull them without changing slots or switching layers on retiring
+  delegates. On the Qt software backend, close the window immediately
+  after filtering files as well as after switching projects.
 - Rewind by saved question ID, not by matching text. Keep repeated questions
   distinct. Preview the cut and revalidate on confirmation. Start a peer
   chat with only earlier public messages and the unsent question; neither

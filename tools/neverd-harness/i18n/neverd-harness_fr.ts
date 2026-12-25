@@ -1019,12 +1019,12 @@
         <translation>Ajouté à la tâche en cours</translation>
     </message>
     <message>
-        <source>Continuing task…</source>
-        <translation>Poursuite de la tâche…</translation>
+        <source>Sending…</source>
+        <translation>Envoi en cours…</translation>
     </message>
     <message>
-        <source>Update received · Continuing task</source>
-        <translation>Ajout reçu · Poursuite de la tâche</translation>
+        <source>Update received</source>
+        <translation>Ajout reçu</translation>
     </message>
     <message>
         <source>Model responding to update…</source>
@@ -2614,18 +2614,6 @@ Révision de l’analyse %3 · %4</translation>
 <context>
     <name>ModelSettings</name>
     <message>
-        <source>Brief replies to updates</source>
-        <translation>Réponses brèves aux précisions</translation>
-    </message>
-    <message>
-        <source>On</source>
-        <translation>Activé</translation>
-    </message>
-    <message>
-        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
-        <translation>Chaque précision peut entraîner la facturation d’une requête supplémentaire. Le mode automatique ne l’active que pour Morph DeepSeek 1214.</translation>
-    </message>
-    <message>
         <source>Automatic</source>
         <translation>Automatique</translation>
     </message>
@@ -4075,6 +4063,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Invalid interrupted research update.</source>
         <translation>La mise à jour interrompue de la recherche est invalide.</translation>
+    </message>
+    <message>
+        <source>The model requested both a stop and more actions. None of those actions ran.</source>
+        <translation>Le modèle a demandé à la fois un arrêt et des actions supplémentaires. Aucune de ces actions n’a été exécutée.</translation>
     </message>
     <message>
         <source>Invalid interrupted tool batch.</source>

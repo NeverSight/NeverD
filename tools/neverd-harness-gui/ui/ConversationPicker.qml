@@ -147,14 +147,7 @@ SearchPicker {
         readonly property string overflow: label.truncated
             ? (detail.truncated ? label.text + "\n" + detail.text : label.text)
             : detail.truncated ? detail.text : ""
-        // Software Shapes can paint through an empty clip. Keep the slots
-        // but cull offscreen icons together: changing layers on delegates
-        // awaiting deletion can outlive the popup window.
-        readonly property bool showIcons: {
-            if (GraphicsInfo.api !== GraphicsInfo.Software) return true
-            const center = y + height / 2 - picker.results.contentY
-            return center > -Theme.iconSize / 2 && center < picker.results.height + Theme.iconSize / 2
-        }
+        readonly property bool showIcons: picker.results.showRowIcons(row)
         readonly property string status: modelData.status === "waiting" ? qsTr("Needs approval")
                                          : modelData.status === "running" ? qsTr("Running") : ""
         width: picker.results.width

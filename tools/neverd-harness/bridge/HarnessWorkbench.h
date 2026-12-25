@@ -16,6 +16,7 @@
 #include <QJsonArray>
 #include <QList>
 #include <QUuid>
+#include <QVariantMap>
 #include <functional>
 #include <optional>
 
@@ -35,7 +36,8 @@ private:
   void finishPreparation();
   void prepare(const QString &attachment);
   void publishMessages();
-  void publishPrompts(const QString &method, const QString &id);
+  void publishPrompts(const QString &method, const QString &active,
+                      const QString &target);
   void manageChat(const QString &method, const QJsonArray &args);
   void publishExecution(const QString &runId, qsizetype first,
                         const QJsonArray &rows);
@@ -52,6 +54,7 @@ private:
   std::function<void(const QJsonObject &)> Publish;
   QJsonObject Binding, PublishedState;
   QJsonArray Published;
+  // Private IDs are resolved here, never sent to the plugin.
   // Parallel to Published: a changed suffix invalidates just its edit keys.
   QList<QUuid> EditKeys;
   // As for transcript edits, queue operations use opaque display handles.

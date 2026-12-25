@@ -142,6 +142,14 @@
         <source>Start of reply</source>
         <translation>답변 시작</translation>
     </message>
+    <message>
+        <source>Update</source>
+        <translation>추가 지시</translation>
+    </message>
+    <message>
+        <source>%1 · %2 ms</source>
+        <translation>%1 · %2밀리초</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
@@ -282,36 +290,8 @@
         <translation>추론 강도</translation>
     </message>
     <message>
-        <source>Off</source>
-        <translation>끄기</translation>
-    </message>
-    <message>
-        <source>Low</source>
-        <translation>낮음</translation>
-    </message>
-    <message>
-        <source>Medium</source>
-        <translation>중간</translation>
-    </message>
-    <message>
-        <source>High</source>
-        <translation>높음</translation>
-    </message>
-    <message>
-        <source>Extra high</source>
-        <translation>매우 높음</translation>
-    </message>
-    <message>
-        <source>Maximum</source>
-        <translation>최대</translation>
-    </message>
-    <message>
         <source>Effort: %1</source>
         <translation>추론: %1</translation>
-    </message>
-    <message>
-        <source>Auto</source>
-        <translation>자동</translation>
     </message>
     <message>
         <source>Model settings… · %1</source>
@@ -553,6 +533,58 @@
         <source>View queued messages</source>
         <translation>대기 중인 메시지 보기</translation>
     </message>
+    <message>
+        <source>Append local draft</source>
+        <translation>로컬 초안 이어 붙이기</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>삭제</translation>
+    </message>
+    <message>
+        <source>Delete local draft?</source>
+        <translation>로컬 초안을 삭제할까요?</translation>
+    </message>
+    <message>
+        <source>Delete local draft…</source>
+        <translation>로컬 초안 삭제…</translation>
+    </message>
+    <message>
+        <source>Drafts</source>
+        <translation>초안</translation>
+    </message>
+    <message>
+        <source>Load local draft</source>
+        <translation>로컬 초안 불러오기</translation>
+    </message>
+    <message>
+        <source>Only the saved copy for this chat will be deleted. Your input will stay here.</source>
+        <translation>이 대화에 저장된 사본만 삭제합니다. 입력 중인 내용은 그대로 남습니다.</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>바꾸기</translation>
+    </message>
+    <message>
+        <source>Replace local draft?</source>
+        <translation>로컬 초안을 덮어쓸까요?</translation>
+    </message>
+    <message>
+        <source>Replace local draft…</source>
+        <translation>로컬 초안 덮어쓰기…</translation>
+    </message>
+    <message>
+        <source>Save draft locally?</source>
+        <translation>초안을 로컬에 저장할까요?</translation>
+    </message>
+    <message>
+        <source>Save draft locally…</source>
+        <translation>초안을 로컬에 저장…</translation>
+    </message>
+    <message>
+        <source>Save only the text and cursor for this chat on this device. Nothing will be sent.</source>
+        <translation>이 기기에는 이 대화의 텍스트와 커서 위치만 저장됩니다. 아무것도 전송되지 않습니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
@@ -673,6 +705,30 @@
         <source>Rewind</source>
         <translation>되감기</translation>
     </message>
+    <message>
+        <source>Sending…</source>
+        <translation>보내는 중…</translation>
+    </message>
+    <message>
+        <source>Hide token usage</source>
+        <translation>토큰 사용량 숨기기</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>모델이 추가 요청에 응답하는 중…</translation>
+    </message>
+    <message>
+        <source>Show token usage</source>
+        <translation>토큰 사용량 표시</translation>
+    </message>
+    <message>
+        <source>Update received</source>
+        <translation>추가 요청 접수</translation>
+    </message>
+    <message>
+        <source>Back to reading</source>
+        <translation>읽던 곳으로</translation>
+    </message>
 </context>
 <context>
     <name>ContextMeter</name>
@@ -699,6 +755,10 @@
     <message>
         <source>Unknown usage: %1</source>
         <translation>사용량 미확인: %1개</translation>
+    </message>
+    <message>
+        <source>Reasoning tokens: %1</source>
+        <translation>추론 토큰: %1</translation>
     </message>
 </context>
 <context>
@@ -889,6 +949,194 @@
     <message>
         <source>Image</source>
         <translation>이미지</translation>
+    </message>
+</context>
+<context>
+    <name>ExecutionView</name>
+    <message>
+        <source>Steps: %1</source>
+        <translation>단계: %1</translation>
+    </message>
+    <message>
+        <source>Clear filter</source>
+        <translation>필터 해제</translation>
+    </message>
+    <message>
+        <source>Copy failed calls</source>
+        <translation>실패한 호출 복사</translation>
+    </message>
+    <message>
+        <source>Copy tool call</source>
+        <translation>도구 호출 복사</translation>
+    </message>
+    <message>
+        <source>Show failed calls only</source>
+        <translation>실패한 호출만 표시</translation>
+    </message>
+</context>
+<context>
+    <name>ModelSettings</name>
+    <message>
+        <source>Extra high</source>
+        <translation>매우 높음</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>높음</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>낮음</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>최대</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>중간</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>끄기</translation>
+    </message>
+</context>
+<context>
+    <name>ReasoningChoice</name>
+    <message>
+        <source>Auto</source>
+        <translation>자동</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>추론: %1</translation>
+    </message>
+</context>
+<context>
+    <name>TurnUsageLabel</name>
+    <message>
+        <source>%1 in / %2 out · %3 elapsed</source>
+        <translation>입력 %1 · 출력 %2 · 소요 시간 %3</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>답변</translation>
+    </message>
+    <message>
+        <source>Brief replies</source>
+        <translation>짧은 답변</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (%2%)</source>
+        <translation>캐시 적중 %1 (%2%)</translation>
+    </message>
+    <message>
+        <source>Cache hits %1 (partial)</source>
+        <translation>캐시 적중 %1 (일부)</translation>
+    </message>
+    <message>
+        <source>Effort check</source>
+        <translation>난이도 평가</translation>
+    </message>
+    <message>
+        <source>Model assessment: complex task</source>
+        <translation>모델 평가: 복잡한 작업</translation>
+    </message>
+    <message>
+        <source>Model assessment: mechanical task</source>
+        <translation>모델 평가: 단순 작업</translation>
+    </message>
+    <message>
+        <source>Model assessment: routine reasoning</source>
+        <translation>모델 평가: 일반 추론</translation>
+    </message>
+    <message>
+        <source>Provider default</source>
+        <translation>공급자 기본값</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>재시도</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>요약</translation>
+    </message>
+    <message>
+        <source>— unavailable · ≈ estimated · ≥ partial</source>
+        <translation>— 정보 없음 · ≈ 추정 · ≥ 일부만 집계</translation>
+    </message>
+    <message>
+        <source>Analysis or structured task</source>
+        <translation>분석 또는 구조화된 작업</translation>
+    </message>
+    <message>
+        <source>Complex or multi-part question</source>
+        <translation>복잡하거나 여러 부분으로 구성된 질문</translation>
+    </message>
+    <message>
+        <source>Conversation or longer request</source>
+        <translation>일반 대화 또는 긴 요청</translation>
+    </message>
+    <message>
+        <source>Correction needed</source>
+        <translation>수정 필요</translation>
+    </message>
+    <message>
+        <source>Direct text transformation</source>
+        <translation>단순 텍스트 변환</translation>
+    </message>
+    <message>
+        <source>Explicit project file read</source>
+        <translation>프로젝트 파일 읽기 요청</translation>
+    </message>
+    <message>
+        <source>Explicit request for deep reasoning</source>
+        <translation>심층 추론을 명시적으로 요청함</translation>
+    </message>
+    <message>
+        <source>First request: %1</source>
+        <translation>첫 요청: %1</translation>
+    </message>
+    <message>
+        <source>Follow-up to complex or summarized context</source>
+        <translation>복잡하거나 요약된 맥락에 대한 후속 질문</translation>
+    </message>
+    <message>
+        <source>Historical task feedback</source>
+        <translation>이전 작업 피드백</translation>
+    </message>
+    <message>
+        <source>Manual selection</source>
+        <translation>직접 선택</translation>
+    </message>
+    <message>
+        <source>Multiple tool results</source>
+        <translation>여러 도구 결과</translation>
+    </message>
+    <message>
+        <source>No valid assessment; using local fallback</source>
+        <translation>유효한 평가가 없어 로컬 규칙 사용</translation>
+    </message>
+    <message>
+        <source>One tool result</source>
+        <translation>도구 결과 1개</translation>
+    </message>
+    <message>
+        <source>Reply recovery</source>
+        <translation>응답 복구</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>현재 초안 수정 중</translation>
+    </message>
+    <message>
+        <source>Short opening message</source>
+        <translation>짧은 첫 메시지</translation>
+    </message>
+    <message>
+        <source>Tool failure</source>
+        <translation>도구 호출 실패</translation>
     </message>
 </context>
 </TS>
