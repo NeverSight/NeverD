@@ -1370,6 +1370,82 @@ int main(void) {
                 [](const std::string &) {});
 }
 
+TEST(I386CallContract, AFloatResultLeavesNoResultInEAX) {
+  // void wrap(float *v, float a) {
+  //   float s = sinf(a), x = v[0]; v[0] = x * s; v[1] = x + s; }
+  // sinf returns in ST0, and wrap pops each value it computes there. What
+  // sinf happened to leave in EAX is no result either.
+  std::vector<uint8_t> Code = {0x53,                    // push ebx
+                               0x83, 0xEC, 0x14,        // sub esp, 0x14
+                               0x8B, 0x5C, 0x24, 0x1C,  // mov ebx, [esp+0x1c]
+                               0xFF, 0x74, 0x24, 0x20}; // push [esp+0x20]
+  const std::vector<uint8_t> Call = callThroughSlot(slot(0));
+  Code.insert(Code.end(), Call.begin(), Call.end());
+  Code.insert(Code.end(), {0xD9, 0x03,       // fld dword ptr [ebx]
+                           0xD9, 0xC1,       // fld st(1)
+                           0xD8, 0xC9,       // fmul st, st(1)
+                           0xD9, 0x1B,       // fstp dword ptr [ebx]
+                           0xDE, 0xC1,       // faddp st(1), st
+                           0xD9, 0x5B, 0x04, // fstp dword ptr [ebx+4]
+                           0x83, 0xC4, 0x18, // add esp, 0x18
+                           0x5B, 0xC3});     // pop ebx; ret
+  runMathOnI386(Code, {"sinf"},
+                "#include <math.h>\n#define sinf neverd_test_sinf\n"
+                "float sinf(float);\n",
+                R"(
+float sinf(float value) { return value == 0.5f ? 4.0f : -100.0f; }
+int main(void) {
+  float v[2] = {3.0f, 0.0f};
+  ((void (*)(float *, float))wrap)(v, 0.5f);
+  return v[0] != 12.0f || v[1] != 7.0f;
+}
+)",
+                [](const std::string &Source) {
+                  EXPECT_NE(Source.find("void wrap("), std::string::npos)
+                      << Source;
+                });
+}
+
+TEST(I386CallContract, AFunctionThatPopsItsX87ValueReturnsNoFloat) {
+  // void wrap(double *p, void (*call)(void)) { call(); *p += *p; }
+  // It returns the sum only where it leaves it in ST0. A callee behind a
+  // pointer hides how deep the x87 stack is after it, and with it the depth
+  // at the return.
+  for (const bool CallsUnknown : {false, true})
+    for (const bool Returns : {false, !CallsUnknown}) {
+      SCOPED_TRACE(CallsUnknown);
+      SCOPED_TRACE(Returns);
+      std::vector<uint8_t> Code;
+      if (CallsUnknown)
+        Code = {0xFF, 0x54, 0x24, 0x08}; // call dword ptr [esp+8]
+      // mov ecx, [esp+4]; fld qword ptr [ecx]; fadd st, st(0)
+      Code.insert(Code.end(), {0x8B, 0x4C, 0x24, 0x04, 0xDD, 0x01, 0xD8, 0xC0});
+      // fst or fstp qword ptr [ecx]; ret
+      Code.insert(Code.end(), {0xDD, uint8_t(Returns ? 0x11 : 0x19), 0xC3});
+      runOnI386(
+          makeELFImage(Code, {}), "",
+          std::string(R"(
+static int called;
+static void call(void) { ++called; }
+int main(void) {
+  double value = 1.5;
+)") +
+              (Returns ? "  if (((double (*)(double *, void "
+                         "(*)(void)))wrap)(&value, call)"
+                         " != 3.0)\n    return 1;\n"
+                       : "  ((void (*)(double *, void (*)(void)))wrap)(&value, "
+                         "call);\n") +
+              "  return value != 3.0 || called != " +
+              (CallsUnknown ? "1" : "0") + ";\n}\n",
+          [&](const std::string &Source) {
+            EXPECT_EQ(Source.find("double wrap(") != std::string::npos, Returns)
+                << Source;
+            if (!Returns && !CallsUnknown)
+              EXPECT_NE(Source.find("void wrap("), std::string::npos) << Source;
+          });
+    }
+}
+
 TEST(I386CallContract, ACallKeepsTheVolatileRegistersItsCalleeNeverWrites) {
   // MSVC /O2 passes a value in ECX across a local callee that never writes
   // it, as a throw passes the object a constructor left there: every i386

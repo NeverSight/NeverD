@@ -2878,11 +2878,15 @@ void CFGBuilder::fixupFpuStack(
   std::vector<bool> HasReset(N, false), HasFpu(N, false);
   std::vector<std::map<va_t, uint8_t>> PoppedSlots(N);
   bool HasTagOperations = false;
+  // Whether some block returns with a value it wrote at the top of the stack.
+  bool LeavesValue = false;
 
   for (size_t I = 0; I < N; ++I) {
     auto &Blk = Func.Blocks[I];
     bool First = true;
     int CallShift = 0;
+    // The slots that hold a value the block wrote and has not popped.
+    uint8_t Written = 0;
     for (const LowInstructionBoundary &Boundary : Blk.InstructionBoundaries) {
       const auto It = Insns.find(Boundary.Address);
       if (It == Insns.end())
@@ -2895,6 +2899,7 @@ void CFGBuilder::fixupFpuStack(
       if (Rec.FpuReset) {
         HasReset[I] = true;
         CallShift = 0;
+        Written = 0;
       }
       const int Delta = demaskDelta(Rec.FpuTopOut - Rec.FpuTopIn);
       BlockDelta[I] += Delta;
@@ -2990,6 +2995,18 @@ void CFGBuilder::fixupFpuStack(
           PoppedSlots[I][Boundary.Address] |=
               uint8_t(1u << ((InstructionTop + K) & 7));
       LiftedOut[I] = (Rec.FpuTopOut + CallShift) & 7;
+      bool Returns = false;
+      for (size_t O = Boundary.FirstOp;
+           O < Boundary.FirstOp + Boundary.OpCount && O < Blk.Ops.size(); ++O) {
+        const LowOp &Op = Blk.Ops[O];
+        Returns |= Op.Opcode == NdOp::RETURN;
+        if (isStReg(Op.Output) && Op.Output.Size == x86reg::FPURegSize)
+          Written |= uint8_t(1u << x86reg::stRegIndex(Op.Output.Offset));
+      }
+      if (const auto Popped = PoppedSlots[I].find(Boundary.Address);
+          Popped != PoppedSlots[I].end())
+        Written &= uint8_t(~Popped->second);
+      LeavesValue |= Returns && (Written & (1u << LiftedOut[I]));
     }
     for (auto &Op : Blk.Ops) {
       if (isStReg(Op.Output)) {
@@ -3017,6 +3034,9 @@ void CFGBuilder::fixupFpuStack(
           ? SharedX87CallGraphs->contract(*this, Func.Entry, *X87CallEffects)
           : X87CallEffects->contract(Func.Entry);
   Func.ConsumesX87Argument = EntryContract && EntryContract->ConsumesInput;
+  Func.ReturnsNoX87Value =
+      EntryContract ? !EntryContract->ConsumesInput && EntryContract->Delta == 0
+                    : !LeavesValue;
   const bool ReturnsX87 = EntryContract && !EntryContract->ConsumesInput &&
                           EntryContract->Delta == -1;
   auto bindReturn = [&](LowBlock &Block, int Top) {

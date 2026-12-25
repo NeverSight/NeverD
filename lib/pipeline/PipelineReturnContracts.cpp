@@ -19,8 +19,9 @@
 ///  - nothing defined, by a path that shows the function means no value:
 ///    the return register as the function entered it, when no parameter
 ///    arrives in it (no instruction on the way wrote it and no call was
-///    made), or the result of a callee that returned and returns nothing, a
-///    routine declared void or a function such a path of its own shows.
+///    made), or the result of a callee that returned and returns nothing
+///    there: a routine declared void, one whose float comes back in a
+///    register of its own, or a function such a path of its own shows.
 ///    Compiled code that means to return a value has no such path;
 ///  - the parameter that arrived in the return register of a function that
 ///    never writes it (AArch64 x0 of a writer through its pointer argument):
@@ -233,7 +234,9 @@ struct FunctionFacts {
   ValueMap<const MedOp *> Defs;
   /// The intrinsic each bound output of a multi-output intrinsic comes from.
   ValueMap<const MedOp *> IntrinsicOutputDefs;
-  /// The integer result register clobbered by an explicitly void call.
+  /// The integer result register as a call left it that returned nothing
+  /// there: an explicitly void one, or one with a float result
+  /// (returnsFloatElsewhere).
   std::set<ValueKey> VoidCallClobbers;
   using Join = return_contract::PhiSite;
   ValueMap<Join> Phis;
@@ -310,6 +313,20 @@ bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
          !Image.functionHasBytePatch(Op.Inputs[0].ConstVal);
 }
 
+/// Whether \p Op is a call that returned a float in a register of its own. The
+/// integer result register then holds nothing the program knows, as after a
+/// call that returns nothing. What a call leaves on the x87 stack is its
+/// result (X87CallContract); only a declaration tells one in a vector register
+/// from what the callee happened to leave there.
+bool returnsFloatElsewhere(const MedOp &Op, const TargetRegInfo &TRI) {
+  return (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+         !Op.DoesNotReturn && Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+         (TRI.isX87StackReg(Op.Output.RegOff) ||
+          (Op.ScalarCallSignature &&
+           Op.ScalarCallSignature->ReturnKind == NdTypeKind::Float &&
+           Op.Output.RegOff != TRI.IntReturnReg));
+}
+
 bool isComparison(NdOp Opcode) {
   switch (Opcode) {
   case NdOp::INT_EQUAL:
@@ -368,7 +385,8 @@ public:
   }
 
   bool leavesVoid(const MedOp &Op) const {
-    return BoundVoidCalls.contains(&Op) || leavesVoidCallClobber(Image, Op);
+    return BoundVoidCalls.contains(&Op) || leavesVoidCallClobber(Image, Op) ||
+           returnsFloatElsewhere(Op, TRI);
   }
 
   ReturnRegister at(const MedBlock &Block, size_t Index) {

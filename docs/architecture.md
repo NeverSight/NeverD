@@ -6810,7 +6810,9 @@ The return contracts settle that from each function's return paths, its
 callees and its callers together (`PipelineReturnContracts.cpp`). A path that
 never wrote the result register, where no parameter arrives in it, shows the
 function means no value, and so does a path that hands back what a callee
-left when that callee returned and returns nothing; a constant another path
+left when that callee returned and returns nothing there: a `void` one, or one
+whose float comes back in a register of its own, ST0 or the vector register
+its declaration names (`returnsFloatElsewhere`). A constant another path
 holds is then what the code happened to hold (`xor eax, eax` to store a
 zero). An x86 path that pops the register back from the word the entry block
 pushed it into (`push rax; call helper; pop rax; ret`) never wrote it either,
@@ -7175,6 +7177,13 @@ has typed, so what such a call leaves shows nothing, and neither does the
 register as the function was entered, which may be its argument. The check
 is made again when a callee is typed later, since that turns a leftover
 into a result.
+On i386 a float returns in ST0, and the depth of the x87 stack tells whether
+one did. A return made with the stack as deep as the entry had it leaves no
+value there, whatever the body loaded and popped (`LowFunc::ReturnsNoX87Value`):
+the function's proved call contract says so, or, where a callee it cannot
+follow hides the depth, the values the return's own block wrote and has not
+popped. A function that ended in `fstp` was typed `double` from the value it
+had stored, and returned it.
 A tail call that forwards a float is rewired to the vector register after
 its arguments are recovered. Where the call's result was already moved to
 the value the caller's SSA holds for that register after the call

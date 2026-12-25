@@ -28397,6 +28397,12 @@ callers of `sinf`, `lrint`, `sincos`, `ldexp`, `ilogb` and `llrint` on both
 routes. They fail where a routine the table lacks passes no argument or
 returns RAX.
 
+`I386CallContract.AFloatResultLeavesNoResultInEAX` runs the C of a function
+that ends by storing a call's floating result, and
+`AFunctionThatPopsItsX87ValueReturnsNoFloat` one that loads, stores and pops a
+double, with and without a callee that hides the depth of the x87 stack. Both
+return nothing. They fail where such a function is given an integer or a
+`double` result.
 `MedCachedCallTarget.CapturedScalarImportsKeepTheirDeclaredPointerType`
 checks x64 and ARM64 Windows pointer declarations and executes their scalar
 source projection on the host, including replacement of the import slot after
