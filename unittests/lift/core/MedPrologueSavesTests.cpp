@@ -7591,6 +7591,213 @@ TEST_P(MedPrologueSaves, OwnHandlersTakeTheFrameAndNotTheSave) {
   }
 }
 
+/// A Win64 function at \p Entry whose body \p Ops follows the seed of its
+/// first argument register and precedes its return.
+MedFunc takesFirstArgument(va_t Entry, std::vector<MedOp> Ops) {
+  MedFunc Func;
+  Func.Entry = Entry;
+  Func.CC = CallingConv::Win64;
+  MedBlock Block;
+  Block.Id = 0;
+  Block.StartAddr = Entry;
+  Block.Ops = {op(NdOp::COPY, rcx(0), {rcx(0)})};
+  Block.Ops.insert(Block.Ops.end(), Ops.begin(), Ops.end());
+  Block.Ops.push_back(op(NdOp::RETURN, none(), {MedVar::makeConst(0, 8)}));
+  Func.Blocks.push_back(std::move(Block));
+  return Func;
+}
+
+TEST_P(MedPrologueSaves, ACalleeThatReachesOtherBytesLeavesTheSaveASave) {
+  constexpr va_t Target = 0x3000;
+  const auto Constant = [](int64_t Value) {
+    return MedVar::makeConst(uint64_t(Value), 8);
+  };
+  // `[rcx + Distance]`, as the address of a load or a store.
+  const auto At = [&](int64_t Distance) {
+    return op(NdOp::INT_ADD, temp(20), {rcx(0), Constant(Distance)});
+  };
+  const MedOp Read = op(NdOp::LOAD, temp(21), {temp(20)});
+  MedVar Word = temp(22);
+  Word.Size = 4;
+  // The low half of the register is a value of its own.
+  MedVar Low = reg(5, rcx(0).RegOff, 0);
+  Low.Size = 4;
+  MedVar Second = reg(4, getTargetRegInfo(Arch::X64).Win64ParamRegs[1], 0);
+  const MedOp Other = op(NdOp::CALL, none(), {Constant(0x4000)});
+  struct Case {
+    const char *Name;
+    std::vector<MedOp> Body;
+    bool LeftOut;
+  };
+  const Case Cases[] = {
+      // Clang's outlined `__finally` body: the locals below the frame pointer.
+      {"reads below", {At(-8), Read}, true},
+      {"writes below",
+       {At(-4), op(NdOp::STORE, none(), {temp(20), MedVar::makeConst(1, 4)})},
+       true},
+      {"reads above", {At(8), Read}, true},
+      {"reads nothing", {}, true},
+      {"reads the save", {op(NdOp::LOAD, temp(21), {rcx(0)})}, false},
+      {"reads into the save", {At(-4), Read}, false},
+      {"reads above, then the save",
+       {At(8), Read, op(NdOp::LOAD, temp(25), {rcx(0)})},
+       false},
+      {"reads below, then the save",
+       {At(-8), Read, op(NdOp::LOAD, temp(25), {rcx(0)})},
+       false},
+      {"subtracts a constant",
+       {op(NdOp::INT_SUB, temp(20), {rcx(0), Constant(4)}),
+        op(NdOp::LOAD, Word, {temp(20)})},
+       true},
+      {"reads its last byte", {At(7), Read}, false},
+      {"writes the save",
+       {op(NdOp::STORE, none(), {rcx(0), MedVar::makeConst(1, 4)})},
+       false},
+      {"adds an index",
+       {op(NdOp::INT_ADD, temp(23), {rcx(0), Second}),
+        op(NdOp::INT_ADD, temp(20), {temp(23), Constant(-8)}), Read},
+       false},
+      {"keeps it in a register",
+       {op(NdOp::COPY, rbx(1), {rcx(0)}), At(-8), Read},
+       false},
+      {"stores it",
+       {At(-8), op(NdOp::STORE, none(), {temp(20), rcx(0)})},
+       false},
+      {"reads half of it", {op(NdOp::COPY, Word, {Low})}, false},
+      {"compares it",
+       {op(NdOp::INT_EQUAL, Word, {rcx(0), Constant(0)})},
+       false},
+      {"hands it on",
+       {op(NdOp::CALL, none(), {Constant(0x4000), rcx(0)})},
+       false},
+      {"calls while the register holds it", {At(-8), Read, Other}, false},
+      {"calls after the register is written",
+       {At(-8), Read, op(NdOp::COPY, rcx(1), {Constant(0)}), Other},
+       true},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    MedFunc Func = handsOutTheSave(
+        op(NdOp::CALL, none(), {MedVar::makeConst(Target, 8)}), Target);
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    ASSERT_FALSE(save(Func).PrologueSave);
+    const MedFunc Callee = takesFirstArgument(Target, C.Body);
+    markCalleeSavesNoCalleeReads(Func, Arch::X64, BinaryFormat::COFF,
+                                 {{Target, &Callee}});
+    EXPECT_EQ(save(Func).PrologueSave, C.LeftOut);
+  }
+  // A body that returns the address, one of another function, and none.
+  MedFunc Returns = takesFirstArgument(Target, {});
+  Returns.Blocks[0].Ops.back().Inputs[0] = rcx(0);
+  const MedFunc Elsewhere = takesFirstArgument(Target + 0x100, {});
+  const std::map<va_t, const MedFunc *> Bodies[] = {
+      {{Target, &Returns}}, {{Target, &Elsewhere}}, {}};
+  for (const auto &Callees : Bodies) {
+    MedFunc Func = handsOutTheSave(
+        op(NdOp::CALL, none(), {MedVar::makeConst(Target, 8)}), Target);
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    markCalleeSavesNoCalleeReads(Func, Arch::X64, BinaryFormat::COFF, Callees);
+    EXPECT_FALSE(save(Func).PrologueSave);
+  }
+  // Each operand is judged by its own register: the same address in a second
+  // one observes the save where the body keeps that register, and nothing
+  // where the body never reads it.
+  const auto Caller = [&] {
+    MedFunc Func = handsOutTheSave(
+        op(NdOp::CALL, none(), {MedVar::makeConst(Target, 8)}), Target);
+    return Func;
+  };
+  const std::vector<MedOp> Below{At(-8), Read};
+  const auto LeftOut = [&](MedFunc Func, const MedFunc &Callee) {
+    markCalleeSavesNoCalleeReads(Func, Arch::X64, BinaryFormat::COFF,
+                                 {{Target, &Callee}});
+    return save(Func).PrologueSave;
+  };
+  for (bool Kept : {false, true}) {
+    SCOPED_TRACE(Kept);
+    std::vector<MedOp> Body = Below;
+    if (Kept)
+      Body.push_back(op(NdOp::COPY, rbx(1), {Second}));
+    const MedFunc Callee = takesFirstArgument(Target, Body);
+    MedFunc Twice = Caller();
+    Twice.CallInfos.front().Args.push_back(sp(1));
+    markStackAccesses(Twice, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(LeftOut(Twice, Callee), !Kept);
+    // An operand the operation itself lists has the position of its place.
+    MedFunc Listed = Caller();
+    MedOp &Call = Listed.Blocks[0].Ops[Listed.CallInfos.front().OpIdx];
+    Call.addInput(sp(1));
+    Call.CalleeRegisterArgs = 1;
+    markStackAccesses(Listed, Arch::X64, BinaryFormat::COFF);
+    EXPECT_TRUE(LeftOut(Listed, Callee));
+  }
+  const MedFunc Reader = takesFirstArgument(Target, Below);
+  {
+    // Another convention gives the position another register.
+    MedFunc Foreign = Reader;
+    Foreign.CC = CallingConv::SysV_AMD64;
+    MedFunc Func = Caller();
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    EXPECT_FALSE(LeftOut(Func, Foreign));
+    // A handler may run the body's code with another frame's registers.
+    MedFunc Handled = Reader;
+    Handled.Blocks[0].ExceptionalSuccs.emplace_back();
+    EXPECT_FALSE(LeftOut(Func, Handled));
+    // A body that leaves by a jump takes the register along.
+    MedFunc Leaves = Reader;
+    Leaves.Blocks[0].Ops.back() = op(NdOp::BRANCH, none(), {Constant(0x5000)});
+    EXPECT_FALSE(LeftOut(Func, Leaves));
+    // A value the address joins may be it.
+    MedFunc Joined = Reader;
+    PhiNode Phi;
+    Phi.Output = temp(24);
+    Phi.Args = {{0, rcx(0)}};
+    Joined.Blocks[0].Phis.push_back(Phi);
+    EXPECT_FALSE(LeftOut(Func, Joined));
+    // An argument its call record names, though the operation lists none.
+    MedFunc Hands = takesFirstArgument(
+        Target, {At(-8), Read, op(NdOp::COPY, rcx(1), {Constant(0)}), Other});
+    EXPECT_TRUE(LeftOut(Func, Hands));
+    MedCallInfo Record;
+    Record.BlockId = 0;
+    Record.OpIdx = 4;
+    Record.TargetAddr = 0x4000;
+    Record.Args = {temp(20)};
+    Hands.CallInfos.push_back(Record);
+    EXPECT_FALSE(LeftOut(Func, Hands));
+  }
+  {
+    // An address four bytes into the save, which the body never uses.
+    MedFunc Func = Caller();
+    auto &Ops = Func.Blocks[0].Ops;
+    Ops.insert(Ops.begin() + 5,
+               op(NdOp::INT_ADD, temp(30), {sp(1), Constant(4)}));
+    ++Func.CallInfos.front().OpIdx;
+    Func.CallInfos.front().Args = {temp(30)};
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    ASSERT_FALSE(save(Func).PrologueSave);
+    EXPECT_TRUE(LeftOut(Func, takesFirstArgument(Target, {})));
+    // With a run-time index the callee starts from no address this proof
+    // places.
+    MedFunc Indexed = Caller();
+    auto &Indexing = Indexed.Blocks[0].Ops;
+    Indexing.insert(Indexing.begin() + 5,
+                    op(NdOp::INT_ADD, temp(30), {sp(1), Second}));
+    ++Indexed.CallInfos.front().OpIdx;
+    Indexed.CallInfos.front().Args = {temp(30)};
+    markStackAccesses(Indexed, Arch::X64, BinaryFormat::COFF);
+    EXPECT_FALSE(LeftOut(Indexed, Reader));
+  }
+  {
+    // The bodies settle the saves their operands point into and no other: a
+    // save this body's own proof kept stays, whatever became of its reason.
+    MedFunc Func = Caller();
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    Func.CallInfos.front().Args.clear();
+    EXPECT_FALSE(LeftOut(Func, Reader));
+  }
+}
+
 TEST_P(MedPrologueSaves, AnAlignmentCheckReadsNothingOfTheSave) {
   for (Intrinsic Check : {Intrinsic::RequireAligned, Intrinsic::Fxrstor}) {
     SCOPED_TRACE(int(Check));

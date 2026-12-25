@@ -158,9 +158,14 @@ Open:
   recognized, and LLVM C prints string data as an undefined `unk_400000`.
 - A native rewrite of a 32-bit registration frame still traps where a division
   fails: the frame proof admits no inline assembly.
-- The save of RDI in a parent whose `__finally` clang outlined and called with
-  `rbp` stays in LLVM C and traps at entry: the callee takes a frame address, and
-  nothing proves what it reads.
+- A save of a callee-saved register whose slot's address a call takes is one
+  decision in MedIR and another in HighIR. MedIR keeps it a store unless the
+  call is of the function's own handler or the callee's body bounds what it
+  reaches (`markCalleeSavesNoCalleeReads`), and LLVM C then stores an
+  unrecovered value, which traps at entry. HighIR's own strip drops such a
+  save of any register but the frame pointer and the link register
+  (`stripPrologueEpilogue`), so HighC prints no store there. Where the callee
+  is unknown the two views still differ.
 - HighC prints an image-relative index (`[r14 + rsi*4 + RVA]`, r14 the image base)
   with the original's RVA.
 - Where a handler's unwind resumes the parent, HighC reads the result register as

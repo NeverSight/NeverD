@@ -1250,6 +1250,8 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     if (Complete.count(Func.Entry)) {
       markUnobservedBorrowedFrameStores(Func, Image.Arch, Image.abiFormat(),
                                         Callees);
+      markCalleeSavesNoCalleeReads(Func, Image.Arch, Image.abiFormat(), Callees,
+                                   &Image);
       recoverSpilledTransferCounts(Func, Image,
                                    Result.CallUserPrototypes.get());
       markUnreadStackArgumentStores(Func, Image,

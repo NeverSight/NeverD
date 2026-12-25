@@ -6324,6 +6324,19 @@ or of the runtime's local unwind, which runs them, goes nowhere else: a
 writes it as a jump, so does the call that runs each. 36 functions of the EH
 corpus's ARM images with such a jump declared the words they push as
 parameters, and their calls printed 56 placeholders more in each C route.
+A direct call of any other function hands the address to that function's
+body, and once the unit's bodies are known the body says what the address
+reaches. Where every use of the Win64 argument register is the address of a
+load or a store a constant away, the call reads those bytes and no others, and
+a save they miss is no store. A body that copies the address into a register,
+reads a part of it, stores, joins, compares or returns it, adds a run-time
+index, or reaches a call, an intrinsic or a jump out while the register still
+holds it gives no such bound, and the save stays a store. Clang's frame
+pointer on x64 is the address of the lowest register its prologue pushed, and
+the body it outlines from a `__finally` takes that pointer and reads the
+locals below it: called on the ordinary way out, it kept the save of RDI a
+store of a value nothing recovers, and the LLVM C of such a function stopped
+at its entry.
 Call recovery still adds a register a callee reads as a forwarded argument. The save of r3 gave four parameters to every
 function that pushes an even count that way: in the EH corpus's ARM images
 890 functions declared parameters their code never reads and 298 do, and

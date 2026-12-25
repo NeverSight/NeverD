@@ -178,6 +178,20 @@ void markUnobservedBorrowedFrameStores(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const std::map<va_t, const MedFunc *> &Callees);
 
+/// With the unit's bodies known, mark each save of a callee-saved register
+/// that stayed a store only because a direct call receives the address of its
+/// slot, where the body of that callee proves the bytes it reaches through the
+/// address and they miss the slot. Clang's frame pointer is the address of the
+/// lowest register its prologue pushed, and the body it outlines from a
+/// `__finally` takes that pointer and reads the locals below it. A callee
+/// whose body lets the address out of constant-displacement loads and stores
+/// keeps the save a store, as does any other observer of the slot. Only Win64
+/// register operands are judged: each position names its register there.
+void markCalleeSavesNoCalleeReads(
+    MedFunc &Func, Arch Architecture, BinaryFormat Format,
+    const std::map<va_t, const MedFunc *> &Callees,
+    const BinaryImage *Image = nullptr);
+
 /// In a source projection an explicit scalar call already passes its stack
 /// arguments. Omit the duplicate stores only when all memory observations
 /// (including borrowed byte spans) are known and miss those private words.
