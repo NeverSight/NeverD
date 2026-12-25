@@ -207,6 +207,24 @@ class ClangFormatCheckTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
 
+    def test_missing_git_is_an_infrastructure_failure(self) -> None:
+        def run_command(command: list[str], **kwargs: object):
+            self.assertEqual(command[0], "git")
+            raise FileNotFoundError("git executable not found")
+
+        stderr = io.StringIO()
+        result = check_clang_format.main(
+            ["--all"],
+            repo_root=Path("/repo"),
+            run_command=run_command,
+            stderr=stderr,
+        )
+
+        self.assertEqual(result, 2)
+        self.assertIn(
+            "Git path discovery failed: git executable not found", stderr.getvalue()
+        )
+
     def test_formatter_execution_error_is_an_infrastructure_failure(self) -> None:
         def run_command(command: list[str], **kwargs: object):
             if command[0] == "git":
