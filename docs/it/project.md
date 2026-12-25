@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 696aecb06d5be98b8dcd2d4226655fe9e7f3009f150e8c40a5d4d96f73f4cb5f -->
+<!-- i18n-source: da759a237e4aa0cec0349cb982dc19da358d0df4d7f59a3ffadfb9ae2f17739b -->
 
 <div align="center">
 
@@ -274,7 +274,7 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 | `export` | Esporta i risultati |
 | `plugins` | Elenca o esegue i plugin |
 
-La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
+La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). `sigs --fetch` scarica quella libreria nella directory utente quando un pacchetto macOS non la include. Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

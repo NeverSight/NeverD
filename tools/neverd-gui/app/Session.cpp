@@ -7,6 +7,8 @@
 #include "ProjectFileWatcher.h"
 #include "SettingsKeys.h"
 
+#include "neverd/sigs/SignatureInstall.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -22,6 +24,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
+#include <filesystem>
 
 namespace neverd::gui {
 namespace {
@@ -1898,6 +1901,15 @@ void Session::loadBundledSignatures() {
 }
 
 QString Session::bundledSignatureTree() {
+  neverd::sigs::SignatureTreeQuery Query;
+  const auto Root = QCoreApplication::applicationDirPath().toUtf8();
+  Query.ExecutableDir = std::filesystem::u8path(Root.constData());
+  const auto Resolved = neverd::sigs::resolveSignatureTree(Query);
+  if (!Resolved.empty()) {
+    const auto UTF8 = Resolved.u8string();
+    return QString::fromUtf8(reinterpret_cast<const char *>(UTF8.data()),
+                             static_cast<int>(UTF8.size()));
+  }
   return QDir(QCoreApplication::applicationDirPath())
       .filePath(QStringLiteral("signature"));
 }

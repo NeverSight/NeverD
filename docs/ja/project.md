@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 696aecb06d5be98b8dcd2d4226655fe9e7f3009f150e8c40a5d4d96f73f4cb5f -->
+<!-- i18n-source: da759a237e4aa0cec0349cb982dc19da358d0df4d7f59a3ffadfb9ae2f17739b -->
 
 <div align="center">
 
@@ -274,7 +274,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 結果のエクスポート |
 | `plugins` | プラグインの一覧表示と実行 |
 
-ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
+ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。macOS パッケージが同梱しない場合、`sigs --fetch` はそのライブラリをユーザーデータディレクトリへ取得します。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
 
 <!-- i18n-section: sdk-and-plugins -->
 

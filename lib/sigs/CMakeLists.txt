@@ -13,6 +13,7 @@ add_neverd_component_library(NeverDSigs
   SignatureRuntimePointerContext.cpp
   SignatureCodeLayoutContext.cpp
   CodeLayoutEvidence.cpp
+  SignatureInstall.cpp
   SignatureMatcher.cpp
   X86/X86ReferenceBoundary.cpp
 

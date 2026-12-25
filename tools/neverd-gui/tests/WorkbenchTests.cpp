@@ -2588,7 +2588,8 @@ private slots:
     const auto point = table->visualRect(table->model()->index(0, 0)).center();
     QVERIFY(table->viewport()->rect().contains(point));
     QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::NoModifier, point);
-    QTest::mouseDClick(table->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+    QTest::mouseDClick(table->viewport(), Qt::LeftButton, Qt::NoModifier,
+                       point);
     auto *listing = bench.window->disassembly();
     QTRY_VERIFY_WITH_TIMEOUT(listing->isVisible() &&
                                  listing->currentAddress() == address,
@@ -7113,15 +7114,25 @@ private slots:
     bench.session.open(input);
     QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, OpenTimeoutMs);
     const auto data = bench.session.metadata();
-    const auto directory =
-        QCoreApplication::applicationDirPath() + "/signature";
+    const auto directory = Session::bundledSignatureTree();
     if (QFileInfo(directory).isDir())
       QVERIFY(data.contains("signature_matches"));
     else {
+      QTimer dismiss;
+      connect(&dismiss, &QTimer::timeout, this, [] {
+        if (auto *box =
+                qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            box &&
+            box->objectName() == QLatin1String("signatureDownloadPrompt"))
+          box->done(QMessageBox::No);
+      });
+      dismiss.start(5);
+      QTest::qWait(50);
       const auto warnings = data.value("warnings").toArray();
       QVERIFY(std::any_of(warnings.begin(), warnings.end(), [&](const auto &w) {
         return w.toString().contains(directory);
       }));
+      dismiss.stop();
     }
     QCOMPARE(choose(false, true), std::make_pair(true, true));
     QVERIFY(!QSettings().value(settings::AutoSignatures).toBool());
@@ -15963,20 +15974,33 @@ private slots:
                     ->findChild<QPlainTextEdit *>();
     QVERIFY(log);
     const auto tree = Session::bundledSignatureTree();
-    QCOMPARE(tree, QCoreApplication::applicationDirPath() +
-                       QStringLiteral("/signature"));
+    const auto relative =
+        QCoreApplication::applicationDirPath() + QStringLiteral("/signature");
+    if (QFileInfo(relative).isDir())
+      QCOMPARE(tree, relative);
     const auto shown = QDir::toNativeSeparators(tree);
     const auto applying =
         QStringLiteral("Applying bundled signatures from %1").arg(shown);
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, this, [] {
+      if (auto *box =
+              qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+          box && box->objectName() == QLatin1String("signatureDownloadPrompt"))
+        box->done(QMessageBox::No);
+    });
+    dismiss.start(5);
     apply->trigger();
+    dismiss.stop();
     if (QFileInfo(tree).isDir()) {
       QVERIFY(log->toPlainText().contains(applying));
       QTRY_VERIFY_WITH_TIMEOUT(log->toPlainText().contains(QStringLiteral(
                                    "Signature pack applied: 0 byte matches")),
                                OpenTimeoutMs);
     } else {
-      QVERIFY(log->toPlainText().contains(
-          QStringLiteral("No bundled signature folder at %1").arg(shown)));
+      QTRY_VERIFY_WITH_TIMEOUT(
+          log->toPlainText().contains(
+              QStringLiteral("No bundled signature folder at %1").arg(shown)),
+          OpenTimeoutMs);
       QVERIFY(!log->toPlainText().contains(applying));
     }
   }

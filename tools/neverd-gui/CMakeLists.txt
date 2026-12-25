@@ -76,7 +76,10 @@ include(app/DesktopIpc.cmake)
 list(REMOVE_ITEM NEVERD_GUI_APP_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/app/InstanceServer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/app/DeepLink.cpp")
-add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES} web/PackageReviewDialog.cpp)
+add_library(neverd_gui_app STATIC ${NEVERD_GUI_APP_SOURCES} web/PackageReviewDialog.cpp
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/sigs/SignatureInstall.cpp")
+target_compile_definitions(neverd_gui_app PUBLIC
+  NEVERD_VERSION_STRING="${PROJECT_VERSION}")
 target_include_directories(neverd_gui_app PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/app"
   # Listing roles and address classes are shared with the worker, and

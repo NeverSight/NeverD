@@ -8,7 +8,7 @@
 
 `neverd sigs INPUT --auto --sig-base signatures`는 캐시 항목을 열거나 파싱하거나 매핑하기 전에 패턴 파일을 선택합니다. SDK와 GUI도 같은 `SignatureDB` 선택을 사용합니다. `--sig-file`과 `--sig-dir`로 명시한 로드는 호출자가 고른 내용을 그대로 유지합니다. 디렉터리 선택은 일반 `.pat`와 NeverD `.npat` 패턴을 모두 다루며, 두 형식은 라이브러리 이름 줄기와 번호가 붙은 파트를 공유합니다. `.npat` 파일에는 명시적인 컨텍스트 제약이 들어 있어 이전 리더는 이 파일을 무시하고 일반 팩만 사용합니다.
 
-GUI에서 자동 적용을 켜면 실행 파일 옆의 `signature/` 폴더만 사용합니다. CLI의 `--auto` 역시 이 폴더를 우선하며 기존 `signatures/` 폴더도 지원합니다. `--sig-base` 지정이 최우선입니다. 인식된 Linux 커널은 `linux-kernel` 트리를 사용합니다. 압축된 x86 부팅 이미지는 먼저 압축을 풀어야 합니다.
+워크벤치는 기본적으로 파일을 열 때 기본 제공 시그니처를 적용하지 않습니다. 켜면 실행 파일 옆의 `signature/` 폴더를 우선하며, 그곳의 끊어진 심볼릭 링크는 없는 것으로 봅니다. 없으면 `NEVERD_SIGNATURE_DIR`와 사용자 데이터 디렉터리(macOS에서는 `~/Library/Application Support/NeverD/signature`, 있으면 `/Library/Application Support/NeverD/signature`)를 차례로 찾습니다. CLI의 `--auto`도 `neverd` 옆의 `signature/`와 기존 `signatures/` 다음에 같은 대체 경로를 쓰며 `--sig-base`가 검색을 덮어씁니다. 대체 디렉터리에는 `pe`, `elf`, `macho`, `features`가 있어야 합니다. macOS 배포본은 시그니처 트리를 넣지 않습니다. `neverd sigs --fetch`는 GitHub Releases에서 `neverd-<version>-signatures.tar.xz`를 받아, 제공되면 `SHA256SUMS`를 확인하고 사용자 데이터 디렉터리에 설치합니다. 워크벤치도 로컬 트리가 없으면 같은 다운로드를 제안합니다. `NEVERD_SIGNATURE_URL`, `NEVERD_SIGNATURE_SUMS_URL`, `NEVERD_SIGNATURE_TAG`, `NEVERD_SIGNATURE_SHA256`는 테스트와 나이틀리 태그용 재정의입니다. 오프라인에서는 같은 디렉터리에 직접 풀 수 있습니다. 인식된 Linux 커널은 `linux-kernel` 트리를 사용합니다. 압축된 x86 부팅 이미지는 먼저 압축을 풀어야 합니다.
 
 ## 선택 단계
 

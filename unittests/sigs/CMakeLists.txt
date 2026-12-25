@@ -17,6 +17,7 @@ add_neverd_unittest(NeverDSignatureTests
   SignatureCodeLayoutContextTests.cpp
   SignatureMatcherTests.cpp
   SignatureTreeTests.cpp
+  SignatureInstallTests.cpp
   X86ReferenceBoundaryTests.cpp
   ThrowInfoReferenceTests.cpp
   SynthesizedRoutineTests.cpp

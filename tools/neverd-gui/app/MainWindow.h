@@ -58,6 +58,7 @@ class GraphOverview;
 class HexView;
 class NavigationBand;
 class MicrosoftSymbols;
+class SignatureLibrary;
 class OutputWindow;
 class Session;
 class GuiPluginUiHost;
@@ -455,6 +456,7 @@ private:
   AnalysisPlugins *plugins_ = nullptr;
   GuiPluginUiHost *pluginUi_ = nullptr;
   MicrosoftSymbols *microsoftSymbols_ = nullptr;
+  SignatureLibrary *signatureLibrary_ = nullptr;
   /// A file to open once the worker has started, asking for its debug
   /// information then.
   std::optional<std::pair<QString, LoadOptions>> debugPromptPending_;

@@ -381,9 +381,12 @@ cl::opt<std::string> InputFile(
     cl::sub(ItemsCmd), cl::sub(OperandsCmd), cl::sub(SearchCmd),
     cl::sub(SectionsCmd), cl::sub(SymbolsCmd), cl::sub(RelocsCmd),
     cl::sub(HeadersCmd), cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd),
-    cl::sub(DashboardCmd), cl::sub(SigsCmd), cl::sub(SymbolicCmd),
-    cl::sub(ScanCmd), cl::sub(MobileCmd), cl::sub(AnalysisSectionsCmd),
+    cl::sub(DashboardCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd),
+    cl::sub(MobileCmd), cl::sub(AnalysisSectionsCmd),
     cl::sub(FastDecompileCmd));
+
+cl::opt<std::string> SigsInput(cl::Positional, cl::desc("[binary]"),
+                               cl::Optional, cl::sub(SigsCmd));
 
 cl::opt<std::string> OutputFile("o", cl::sub(ObjdumpCmd), cl::sub(ObjeditCmd),
                                 cl::sub(LuaCmd), cl::sub(PythonCmd),
@@ -2607,9 +2610,15 @@ cl::opt<std::string>
     SigBase("sig-base",
             cl::desc("Signature tree to select from as --auto does (default: "
                      "signature/ beside neverd, then legacy signatures/ "
-                     "beside neverd or in the current directory)"),
+                     "beside neverd or in the current directory, then "
+                     "NEVERD_SIGNATURE_DIR and the user data directory)"),
             cl::init(""), cl::sub(SigsCmd), cl::sub(ScanCmd),
             cl::sub(DecompileCmd), cl::sub(FuncsCmd));
+
+cl::opt<bool> SigFetch("fetch",
+                       cl::desc("Download the signature library into the user "
+                                "data directory"),
+                       cl::sub(SigsCmd));
 
 //===----------------------------------------------------------------------===//
 // merge-project and setup-git

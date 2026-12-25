@@ -52,6 +52,10 @@ add_neverd_tool(neverd
   NeverDCLIOptions.cpp
   NeverDCLIFunctions.cpp
   NeverDSymbolDownload.cpp
+  NeverDSignatureFetch.cpp
+  # The macOS CLI resolves C++ helpers through libneverd, which does not
+  # export NeverDSigs internals. Compile the installer into the tool as well.
+  ${CMAKE_SOURCE_DIR}/lib/sigs/SignatureInstall.cpp
   NeverDTranslateOutput.cpp
   ExportTable.cpp
   cmd/NeverDCmdJavaRecovery.cpp
@@ -232,6 +236,10 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/model_scan_test.py"
               "$<TARGET_FILE:neverd>" "${_neverd_sections_worker}" "$<TARGET_FILE:neverd_shared>")
     set_tests_properties(NeverDModelScanCLI PROPERTIES TIMEOUT 120 LABELS "CLI;Model")
+    add_test(NAME NeverDSignatureFetchCLI
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/signature_fetch_test.py"
+              "$<TARGET_FILE:neverd>")
+    set_tests_properties(NeverDSignatureFetchCLI PROPERTIES TIMEOUT 60 LABELS "CLI;Signatures")
     add_test(NAME NeverDAnalysisSectionsCLI
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/analysis_sections_test.py"
               "$<TARGET_FILE:neverd>" ${_neverd_sections_worker})
