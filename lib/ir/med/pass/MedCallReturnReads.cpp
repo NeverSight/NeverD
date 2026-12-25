@@ -511,13 +511,37 @@ static bool checkSourceCallReturnReads(
     if (!charge(Remaining, Stores.size()))
       return Exhausted();
     std::vector<std::pair<int64_t, int64_t>> Spills;
+    // A pushed word, an argument of a call or padding under one, is no slot
+    // the frame allocates: a CALL can write its return address there only
+    // once the word is released, and then nothing may read either. Its own
+    // rule leaves out the push whose word nothing reads (markUnreadPushes);
+    // where that rule does not run, the CALL's write does.
+    const MedBlockIdIndex SpillBlocks(Func);
+    const auto &Registers = getTargetRegInfo(Image.Arch);
+    const bool PushesJudged = judgesUnreadPushes(Image.Arch, Image.abiFormat());
+    const auto Pushed = [&](const Access &Store) {
+      if (!PushesJudged)
+        return false;
+      const MedBlock *Block = SpillBlocks.first(Store.Block);
+      if (!Block || !Store.Position)
+        return false;
+      const MedOp &Alloc = Block->Ops[Store.Position - 1];
+      return Alloc.Opcode == NdOp::INT_SUB && Alloc.NumInputs == 2 &&
+             Alloc.Addr == Store.Op->Addr &&
+             Alloc.Output == Store.Op->Inputs[0] &&
+             Alloc.Output.Kind == MedVar::Reg &&
+             Registers.isStackPointer(Alloc.Output.RegOff) &&
+             Alloc.Inputs[1].isConst() &&
+             Alloc.Inputs[1].ConstVal == Store.Op->Inputs[1].Size;
+    };
     const auto &Entry = Func.Blocks.front();
     size_t FirstEntrySpill = Entry.Ops.size();
     for (const auto &[Op, Store] : Stores)
       if (!Op->Inputs[1].isConst() && Op->Inputs[1].Size &&
           Op->Inputs[1].Size <= Width && Store.Begin < 0 && Store.End <= 0 &&
           isSourcePrivateFrameAccess(Func, Image.Arch, Image.abiFormat(),
-                                     Store.Begin, Op->Inputs[1].Size)) {
+                                     Store.Begin, Op->Inputs[1].Size) &&
+          !Pushed(Store)) {
         Spills.emplace_back(Store.Begin, Store.End);
         if (Store.Block == Entry.Id)
           FirstEntrySpill = std::min(FirstEntrySpill, Store.Position);

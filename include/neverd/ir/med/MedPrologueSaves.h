@@ -198,6 +198,19 @@ void markCalleeSavesNoCalleeReads(
 void markUnreadStackArgumentStores(MedFunc &Func, const BinaryImage &Image,
                                    const std::set<va_t> &UserPrototypes);
 
+/// In source mode, mark each push nothing reads as a PrologueSave, whose
+/// value then counts as no use of the register it holds. A compiler pushes
+/// whatever register is at hand to keep the stack aligned at a call with an
+/// odd number of stack words. No load, stack variable or escaped address
+/// reaches such a word, and each call made while it stands at or above the
+/// call's stack pointer reads known stack words, of which it is none
+/// (MedOp::ExactArguments, a bound signature or MedOp::CalleeStackArgs).
+void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format);
+
+/// Whether markUnreadPushes judges the pushes of such code. Elsewhere a pushed
+/// word is a scratch slot like any other the frame spills to.
+bool judgesUnreadPushes(Arch Architecture, BinaryFormat Format);
+
 /// After call argument recovery, omit each store of a scratch register's
 /// undefined incoming value (holdsUndefinedIncomingScratch), as an alignment
 /// `push rax` makes one, into the function's own frame below the entry stack

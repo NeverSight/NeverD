@@ -209,6 +209,7 @@ void prepareMedStackAccesses(MedFunc &Func, const LowFunc &Source,
         ": a CALL return-slot proof waits for callee return ranges");
   markSourceStackAccesses(Func, Image.Arch, Image.abiFormat(), Func.EntryKind,
                           &Image);
+  markUnreadPushes(Func, Image.Arch, Image.abiFormat());
   if (Image.Arch == Arch::AArch64 && !Func.FrameSize && !Func.FrameHeadroom) {
     const auto &Registers = getTargetRegInfo(Image.Arch);
     const bool AuthenticatesWithSP =

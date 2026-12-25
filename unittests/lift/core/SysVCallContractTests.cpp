@@ -2190,6 +2190,68 @@ TEST(SysVCallContract, ASharedCallIsBoundOnlyWhereEveryPathThatStaysAgrees) {
   }
 }
 
+// void ensure(int n) { if (size < n) size = n; }
+// label(buf, n, who) { ensure(n);
+//   return sprintf(buf, "%ld %s %ld %s %ld", n, who, n, who, n); }
+// The fifth value goes in a stack word, and the compiler pushes RAX under it to
+// keep the stack aligned: whatever ensure left there. \p WritesRAX has ensure
+// store through EAX, and \p PopsRAX pops the word into RAX before the return
+// instead of RCX.
+std::string liftAlignedLabel(bool WritesRAX, bool PopsRAX) {
+  constexpr va_t Ensure = Text, Label = Text + 0x10, Stub = Text + 0x80,
+                 Format = Text + 0x1000, Size = Text + 0x3000;
+  std::vector<uint8_t> Code(0x90, 0xCC);
+  put(Code, Ensure,
+      WritesRAX
+          ? std::vector<uint8_t>{0x39, 0x3D, 0xFA, 0x2F, 0x00, 0x00, 0x7D, 0x07,
+                                 0x97, 0x89, 0x05, 0xF1, 0x2F, 0x00, 0x00, 0xC3}
+          : std::vector<uint8_t>{0x39, 0x3D, 0xFA, 0x2F, 0x00, 0x00, 0x7D, 0x06,
+                                 0x89, 0x3D, 0xF2, 0x2F, 0x00, 0x00, 0xC3});
+  const uint8_t Release = PopsRAX ? 0x58 : 0x59;
+  put(Code, Label,
+      {0x53, 0x41, 0x54,    0x41, 0x55, 0x48, 0x89, 0xFB, 0x49, 0x89, 0xF4,
+       0x49, 0x89, 0xD5,    0x0F, 0x1F, 0x00, 0x89, 0xF7, 0xE8, 0xD8, 0xFF,
+       0xFF, 0xFF, 0x50,    0x41, 0x54, 0x48, 0x89, 0xDF, 0x48, 0x8D, 0x35,
+       0xCB, 0x0F, 0x00,    0x00, 0x4C, 0x89, 0xE2, 0x4C, 0x89, 0xE9, 0x4D,
+       0x89, 0xE0, 0x4D,    0x89, 0xE9, 0x31, 0xC0, 0xE8, 0x38, 0x00, 0x00,
+       0x00, 0x5A, Release, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3});
+  BinaryImage Img = makeImportImage(
+      Code, {{Ensure, "ensure"}, {Label, "label"}}, {{Stub, "sprintf"}});
+  addReadOnlyData(Img, Format, "%ld %s %ld %s %ld");
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Size;
+  Data.Size = Data.FileSz = 8;
+  Data.Data.assign(8, 0);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.Segments.push_back(std::move(Data));
+  return liftEntries(Img, {Ensure, Label});
+}
+
+TEST(SysVCallContract, AWordPushedToAlignTheStackReadsNoResult) {
+  // The format names five values and the `pop` after the call discards the
+  // word, so nothing reads it and ensure returns nothing, on its early return
+  // too.
+  for (bool WritesRAX : {false, true}) {
+    SCOPED_TRACE(WritesRAX);
+    const std::string Source = liftAlignedLabel(WritesRAX, /*PopsRAX=*/false);
+    EXPECT_NE(Source.find("void ensure("), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    compileAndRun(Source + R"C(
+#include <string.h>
+int main(void) {
+  char Text[64];
+  label((uintptr_t)Text, 7, (uintptr_t)"x");
+  return strcmp(Text, "7 x 7 x 7") ? 1 : 0;
+}
+)C");
+  }
+  // `pop rax` before the return takes the word: it is ensure's result.
+  const std::string ReadBack =
+      liftAlignedLabel(/*WritesRAX=*/true, /*PopsRAX=*/true);
+  EXPECT_EQ(ReadBack.find("void ensure("), std::string::npos) << ReadBack;
+}
+
 TEST(SysVCallContract, MachOConstantFormatMustFitTheReadOnlyDataSection) {
   // Linked Mach-O sections inherit __TEXT's execute permission. Only the
   // format and one integer reach printf, even if later registers are live.

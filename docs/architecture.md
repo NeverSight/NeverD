@@ -16573,6 +16573,26 @@ reads back stays, so that the read fails where it uses the value: a spill
 read back before a call has its slot, or R10, which carries a nested
 function's static chain. A variadic function's register save area is not
 such a store; its registers carry what its callers pass.
+A push that only keeps the stack aligned can hold a defined value too. Under an
+odd number of stack arguments GCC pushes whatever register is at hand, often
+the RAX of the last call (`call ensure; push rax; push r12; ...; call sprintf`).
+Read as a use of that register, the word gave `ensure` a result it does not
+return, and each of its ways out that sets no RAX trapped. `markUnreadPushes`
+(System V x86-64, once a function's stack accesses are known) marks such a push
+as a prologue save and leaves it no value. The function must not read the word:
+no load reaches it but the `pop` that releases it into a register overwritten
+before anything can read it, no stack variable covers it and its address goes
+nowhere, an exchange that writes it to memory included. Nor may a callee. On every path on which the word stands, exceptional
+ones among them, each call made with it at or above the stack pointer must read
+known stack words of which it is none: those of an exact call or a bound
+signature, or as many as its callee takes. A variadic callee without a
+signature, a call through a pointer, and a return, tail call or untracked jump
+made while the word stands keep the push as it is. Nor is a pushed word one of
+the frame's spill slots where the reads of a call's result are checked
+(`checkSourceCallReturnReads`): a call can put its return address there only
+once the word is released. Both rules hold for the same targets
+(`judgesUnreadPushes`): where no pass judges the pushes, a pushed word is
+checked as the spill it may be.
 Recovery records where it ended the register arguments at the target
 (`MedCallInfo::TargetRegisterArgIdx`): HighIR's own scan does not extend them
 past it, since dead-code elimination leaves only stale earlier writes of that

@@ -16083,10 +16083,17 @@ of a `movaps` from an instruction that reads its operand, and
 register summary calls unread. `UndefinedScratchStores.*` pushes registers that
 carry nothing into a function. The store goes unless a path, also an exceptional
 one, reads one of its bytes back before other code writes it; an address of the
-slot in a call fills it, and an unknown jump may read it. Scratch-spill cases cover
-post-entry registers,
-temporaries and unavailable values across x86, x64, ARM and AArch64 with
-COFF/ELF/Mach-O frame models. Explicit x86 flags transfers keep their effects
+slot in a call fills it, and an unknown jump may read it. `UnreadPushes.*`
+pushes a value to align the stack: the calls made while the word stands read as
+many stack words as their callees take, any number where that is unknown,
+variadic or the callee comes from a pointer, and a return, tail call or
+untracked jump leaves the word to its target.
+`SysVCallContract.AWordPushedToAlignTheStackReadsNoResult` runs the C of a
+function that pushes what a `void` routine left in RAX, with a word that is
+popped and returned as the negative control.
+Scratch-spill cases cover post-entry registers, temporaries and unavailable
+values across x86, x64, ARM and AArch64 with COFF/ELF/Mach-O frame models.
+Explicit x86 flags transfers keep their effects
 without observing unrelated lifted-frame bytes. Malformed transfers, exceptional
 edges, observed restores, ABI-preserved/result registers and later implicit call
 readers retain the spill. A restored scratch register must be killed before a

@@ -7486,6 +7486,211 @@ TEST(UndefinedScratchStores, AnUnknownJumpMayReadTheSlot) {
   }
 }
 
+/// A push of a value and what the function does while the word stands.
+class StandingPush : public ScratchPush {
+public:
+  StandingPush() : ScratchPush(x86reg::RAX, BinaryFormat::ELF) {}
+
+  /// `add rsp, 8`: the word lies below the stack pointer after it.
+  void release() { add(op(NdOp::INT_ADD, sp(Released++), {Slot, number(8)})); }
+  /// A call whose callee reads \p Positional arguments, -1 for an unknown
+  /// callee: a seventh is the word the stack pointer is at.
+  MedOp &calls(int Positional) {
+    MedOp Call = op(NdOp::CALL, none(), {number(0x3000)});
+    Call.CalleeRegisterArgs = Positional < 0 ? -1 : std::min(Positional, 6);
+    Call.CalleeStackArgs = Positional;
+    add(Call);
+    return Func.Blocks.back().Ops.back();
+  }
+  void leaves(Intrinsic Id) {
+    add(op(NdOp::INTRINSIC, none(),
+           {MedVar::makeConst(static_cast<uint64_t>(Id), 4)}));
+  }
+  /// Whether nothing reads the word.
+  bool unread() {
+    markUnreadPushes(Func, Arch::X64, BinaryFormat::ELF);
+    const MedOp &Store = Func.Blocks[0].Ops[3];
+    EXPECT_EQ(Store.PrologueSave, Store.Inputs[1].isConst());
+    return Store.PrologueSave;
+  }
+
+private:
+  int Released = 2;
+};
+
+TEST(UnreadPushes, ACallReadsTheWordsItsCalleeTakes) {
+  for (int Positional : {-1, 0, 6, 7}) {
+    SCOPED_TRACE(Positional);
+    StandingPush P;
+    P.calls(Positional);
+    P.release();
+    P.ret();
+    EXPECT_EQ(P.unread(), Positional == 0 || Positional == 6);
+  }
+  // A variadic callee may read any word.
+  StandingPush Variadic;
+  Variadic.calls(1).CalleeVariadicFrom = 1;
+  Variadic.release();
+  Variadic.ret();
+  EXPECT_FALSE(Variadic.unread());
+  // A call through a pointer variable has the counts of the routine the
+  // variable starts at. Another stored there may read a word that one ignores.
+  for (int Positional : {-1, 0, 6, 7}) {
+    SCOPED_TRACE(Positional);
+    StandingPush Indirect;
+    MedOp &Call = Indirect.calls(Positional);
+    Call.Opcode = NdOp::INDIR_CALL;
+    Call.Inputs[0] = rcx(0);
+    Indirect.release();
+    Indirect.ret();
+    EXPECT_FALSE(Indirect.unread());
+  }
+  // Its own loads stand for the words an exact call reads.
+  for (bool Read : {false, true}) {
+    StandingPush Exact;
+    if (Read)
+      Exact.ret(Exact.load());
+    Exact.calls(-1).ExactArguments = true;
+    Exact.release();
+    Exact.ret();
+    EXPECT_EQ(Exact.unread(), !Read);
+  }
+  // A call made after the word is gone writes its return address there.
+  StandingPush After;
+  After.release();
+  After.calls(-1);
+  After.ret();
+  EXPECT_TRUE(After.unread());
+  // And one made with another value in the word reads that value.
+  StandingPush Filled;
+  Filled.store();
+  Filled.calls(-1);
+  Filled.release();
+  Filled.ret();
+  EXPECT_TRUE(Filled.unread());
+}
+
+TEST(UnreadPushes, AnAddressOfTheWordWrittenElsewhereKeepsIt) {
+  // `push rax; mov rcx, [out]; xchg [rcx], rsp`: whoever reads the pointer
+  // there finds the word.
+  for (NdOp Opcode :
+       {NdOp::STORE, NdOp::ATOMIC_XCHG, NdOp::ATOMIC_ADD, NdOp::ATOMIC_CMPXCHG})
+    for (bool Address : {false, true}) {
+      SCOPED_TRACE(testing::Message() << ndOpName(Opcode) << ":" << Address);
+      StandingPush P;
+      const MedVar Value = Address ? P.Slot : rcx(1);
+      MedOp Write = op(Opcode, none(), {rcx(0), Value});
+      if (Opcode == NdOp::ATOMIC_CMPXCHG)
+        Write = op(Opcode, none(), {rcx(0), rcx(1), Value});
+      if (Opcode != NdOp::STORE) {
+        Write.Output = reg(20, x86reg::RDX, 1);
+        Write.MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+      }
+      P.add(Write);
+      P.calls(0);
+      P.release();
+      P.ret();
+      EXPECT_EQ(P.unread(), !Address);
+    }
+}
+
+TEST(UnreadPushes, APopIntoAnArgumentRegisterMayPassTheWord) {
+  // `push rax; call f; pop rdx; call g`: RDX, the third argument register,
+  // holds the word when g is called.
+  for (int Takes : {-1, 0, 2, 3})
+    for (bool ThroughPointer : {false, true}) {
+      SCOPED_TRACE(testing::Message() << Takes << ":" << ThroughPointer);
+      StandingPush P;
+      P.calls(0);
+      P.add(op(NdOp::LOAD, reg(20, x86reg::RDX, 1), {P.Slot}));
+      P.release();
+      MedOp &Call = P.calls(0);
+      Call.CalleeRegisterArgs = Takes;
+      // The counts of a call through a pointer variable are those of the
+      // routine the variable starts at, which another may replace.
+      if (ThroughPointer) {
+        Call.Opcode = NdOp::INDIR_CALL;
+        Call.Inputs[0] = rcx(0);
+      }
+      P.ret();
+      EXPECT_EQ(P.unread(), !ThroughPointer && (Takes == 0 || Takes == 2));
+    }
+}
+
+TEST(UnreadPushes, AWayOutLeavesAStandingWordToItsTarget) {
+  // `push rax; ret` and `push rax; jmp f` go on through the word.
+  for (bool Released : {false, true}) {
+    SCOPED_TRACE(Released);
+    StandingPush Returns;
+    if (Released)
+      Returns.release();
+    Returns.ret();
+    EXPECT_EQ(Returns.unread(), Released);
+    StandingPush Jumps;
+    if (Released)
+      Jumps.release();
+    MedOp &Jump = Jumps.calls(0);
+    Jump.IsTailCall = true;
+    Jumps.ret();
+    EXPECT_EQ(Jumps.unread(), Released);
+  }
+  // A jump finds its arguments above the return address: the word above the
+  // one the stack pointer is at is the seventh.
+  for (int Positional : {6, 7}) {
+    SCOPED_TRACE(Positional);
+    StandingPush Argument;
+    Argument.add(
+        op(NdOp::INT_SUB, sp(9), {Argument.Slot, ScratchPush::number(8)}));
+    MedOp &Jump = Argument.calls(Positional);
+    Jump.IsTailCall = true;
+    Jump.DoesNotReturn = true;
+    EXPECT_FALSE(Argument.unread());
+  }
+  // A far return keeps the stack; a trap ends the program.
+  StandingPush Far;
+  Far.leaves(Intrinsic::Retf);
+  EXPECT_FALSE(Far.unread());
+  StandingPush Trap;
+  Trap.leaves(Intrinsic::Ud2);
+  EXPECT_TRUE(Trap.unread());
+  StandingPush NoReturn;
+  NoReturn.calls(0).DoesNotReturn = true;
+  EXPECT_TRUE(NoReturn.unread());
+  // A jump the graph does not follow.
+  StandingPush Unknown;
+  Unknown.add(op(NdOp::INDIR_BR, none(), {rcx(0)}));
+  EXPECT_FALSE(Unknown.unread());
+}
+
+TEST(UnreadPushes, EveryPathTheWordStandsOnCounts) {
+  for (bool Raises : {false, true})
+    for (int Positional : {-1, 0}) {
+      SCOPED_TRACE(testing::Message() << Raises << ":" << Positional);
+      StandingPush P;
+      if (!Raises)
+        P.add(op(NdOp::COND_BR, none(), {ScratchPush::number(0x1020), rcx(0)}));
+      // This arm ends the word's life; the other calls with it standing.
+      const int Quiet = P.block();
+      P.calls(0);
+      P.release();
+      P.ret();
+      const int Other = P.block();
+      PhiNode Stack;
+      Stack.Output = sp(8);
+      Stack.Args = {{Raises ? Quiet : 0, P.Slot}};
+      P.Func.Blocks.back().Phis.push_back(Stack);
+      P.calls(Positional);
+      P.add(op(NdOp::INT_ADD, sp(9), {sp(8), ScratchPush::number(8)}));
+      P.ret();
+      P.go(0, Quiet);
+      if (Raises)
+        P.raise(Quiet, Other);
+      else
+        P.go(0, Other);
+      EXPECT_EQ(P.unread(), Positional == 0);
+    }
+}
+
 TEST(UndefinedScratchStores, ADispatcherSetsTheRegistersOfOtherBlocks) {
   // The same push in the block an exception enters stores what the
   // dispatcher left in RAX.

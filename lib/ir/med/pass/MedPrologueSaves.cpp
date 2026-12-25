@@ -788,6 +788,10 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
       case NdOp::ATOMIC_CMPXCHG:
         if (Derived(Op.Inputs[0]) && !Accesses.count(&Op))
           Observers.push_back({Op.Inputs[0], true});
+        // What an atomic operation writes is stored like any other value.
+        for (unsigned I = 1; I < Op.NumInputs; ++I)
+          if (Derived(Op.Inputs[I]))
+            Observers.push_back({Op.Inputs[I], false});
         break;
       case NdOp::STORE:
         if (Op.NumInputs >= 2 && Derived(Op.Inputs[1]) && !Accesses.count(&Op))
@@ -895,12 +899,18 @@ struct CalleeSaveRead {
 
 using OpPositions = std::map<const MedOp *, std::pair<size_t, size_t>>;
 
+/// What a call does with a register it does not name.
+enum class CallRegisterUse { MayRead, Overwrites, Keeps };
+
 /// Whether the register value \p Value, which \p Definition writes, is
 /// overwritten on every path before a return, call, intrinsic or indirect
-/// branch could read the register implicitly.
-bool registerDiesInside(const MedFunc &Func, const OpPositions &Positions,
-                        const MedVar &Value, const MedOp &Definition,
-                        size_t &Budget) {
+/// branch could read the register implicitly. \p UseBy, where given, answers
+/// for each call on the way.
+bool registerDiesInside(
+    const MedFunc &Func, const OpPositions &Positions, const MedVar &Value,
+    const MedOp &Definition, size_t &Budget,
+    llvm::function_ref<CallRegisterUse(const MedOp &, const MedVar &)> UseBy =
+        nullptr) {
   const auto At = Positions.find(&Definition);
   if (At == Positions.end())
     return false;
@@ -917,6 +927,14 @@ bool registerDiesInside(const MedFunc &Func, const OpPositions &Positions,
         return false;
       --Budget;
       const MedOp &Op = Block.Ops[I];
+      if (UseBy && !Op.IsTailCall &&
+          (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
+        const CallRegisterUse Use = UseBy(Op, Value);
+        if (Use == CallRegisterUse::MayRead)
+          return false;
+        Overwritten = Use == CallRegisterUse::Overwrites || Op.DoesNotReturn;
+        continue;
+      }
       if (Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::CALL ||
           Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INDIR_BR ||
           Op.Opcode == NdOp::INTRINSIC)
@@ -2442,9 +2460,11 @@ struct ScratchSlotFlow {
 /// as in a local it fills (`int x; get(&x); return x;`). A load whose value
 /// nothing reads, such as the pop that frees an alignment push, reads nothing
 /// back. A dispatch to unknown targets counts as a read, as does a path past
-/// \p Budget.
-bool readsBackStoredBytes(const ScratchSlotFlow &Flow, const FrameAccess &Store,
-                          bool CallsFill, size_t &Budget) {
+/// \p Budget. \p Discards, where given, says instead which loads read nothing.
+bool readsBackStoredBytes(
+    const ScratchSlotFlow &Flow, const FrameAccess &Store, bool CallsFill,
+    size_t &Budget,
+    llvm::function_ref<bool(const MedOp &)> Discards = nullptr) {
   using State = std::tuple<size_t, size_t, uint64_t>;
   const auto [StoreBlock, StoreIndex] = Flow.Positions.at(Store.Op);
   std::vector<State> Work{
@@ -2491,7 +2511,8 @@ bool readsBackStoredBytes(const ScratchSlotFlow &Flow, const FrameAccess &Store,
         if (Op.Opcode == NdOp::STORE)
           // A store C leaves out fills nothing there.
           Pending &= Op.PrologueSave ? Pending : ~Bytes;
-        else if ((Pending & Bytes) && !Flow.Reads.unread(Op.Output))
+        else if ((Pending & Bytes) &&
+                 !(Discards ? Discards(Op) : Flow.Reads.unread(Op.Output)))
           return true;
         break;
       }
@@ -4917,8 +4938,10 @@ public:
 
   /// Whether the body reads a byte of \p Store back. \p CallsFill as for
   /// readsBackStoredBytes; with \p Escapes, code that is handed an address in
-  /// the slot reads it too.
-  bool reads(const FrameAccess &Store, bool CallsFill, bool Escapes) {
+  /// the slot reads it too. With \p Pushed, a `pop` that only releases the
+  /// word reads nothing (discards).
+  bool reads(const FrameAccess &Store, bool CallsFill, bool Escapes,
+             bool Pushed = false) {
     const int64_t End = Store.Offset + Store.Size;
     if (llvm::any_of(VariableReads, [&](const auto &Read) {
           return Store.overlaps(Read.first, Read.second);
@@ -4943,10 +4966,194 @@ public:
                  (!By.Indexed || Store.overlaps(By.Base, By.Base + 1));
         }))
       return true;
-    return Loaded && readsBackStoredBytes(*Flow, Store, CallsFill, Budget);
+    const auto Discards = [&](const MedOp &Load) { return discards(Load); };
+    return Loaded &&
+           readsBackStoredBytes(
+               *Flow, Store, CallsFill, Budget,
+               Pushed ? llvm::function_ref<bool(const MedOp &)>(Discards)
+                      : nullptr);
+  }
+
+  /// Whether nothing takes the value \p Load reads: every copy, view and
+  /// join of it is dead, and each register that holds one is overwritten
+  /// before anything could read it unnamed. A compiler releases a word it
+  /// pushed with a `pop` into a register it has no use for; a call after it
+  /// reads that register only where its callee may take it as an argument,
+  /// which the counts of a call through a pointer do not say (passedOn).
+  bool discards(const MedOp &Load) {
+    if (!Flow->Reads.onlyDeadCopiesAndExtensions(Load.Output, Budget))
+      return false;
+    const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
+    const IntegerArgumentLayout Layout = TRI.integerArgumentLayout(Format);
+    const auto UseBy = [&](const MedOp &Call, const MedVar &Value) {
+      const int Argument = Layout.registerIndex(Value.RegOff);
+      if (!Call.ExactArguments && !Call.IntegerCallSignature &&
+          !Call.ScalarCallSignature &&
+          (Call.Opcode == NdOp::INDIR_CALL || Call.CalleeRegisterArgs < 0 ||
+           Call.CalleeVariadicFrom >= 0 ||
+           (Argument >= 0 && Argument < Call.CalleeRegisterArgs)))
+        return CallRegisterUse::MayRead;
+      return TRI.isCallPreserved(Value.RegOff, Value.Size, Format) ||
+                     Call.CallPreservedGPRs
+                 ? CallRegisterUse::Keeps
+                 : CallRegisterUse::Overwrites;
+    };
+    std::vector<const MedOp *> Pending{&Load};
+    std::set<const MedOp *> Seen;
+    while (!Pending.empty()) {
+      const MedOp &Definition = *Pending.back();
+      Pending.pop_back();
+      if (!Budget || !Seen.insert(&Definition).second)
+        continue;
+      --Budget;
+      const MedVar &Value = Definition.Output;
+      if (Value.Kind == MedVar::Reg &&
+          !registerDiesInside(Func, Flow->Positions, Value, Definition, Budget,
+                              UseBy))
+        return false;
+      if (const auto It = Flow->Reads.Ops.find(keyOf(Value));
+          It != Flow->Reads.Ops.end())
+        Pending.insert(Pending.end(), It->second.begin(), It->second.end());
+    }
+    return Budget != 0;
+  }
+
+  /// Whether other code may read the word \p Push leaves on the stack: a
+  /// call as one of its stack arguments, or what runs after the function.
+  /// Every path from the push is followed while the word stands. A call made
+  /// with the word below its stack pointer owns those bytes and ends the
+  /// path, as a store over the word does. A call made with it at or above
+  /// reads it unless the words the call reads are known: the loads made for
+  /// them at the call (reads answers for those), or the count of positional
+  /// arguments its callee takes. A return, a tail call or another transfer
+  /// made with the word still standing leaves it to its target, which may
+  /// also return through it.
+  bool passedOn(const FrameAccess &Push) {
+    if (!Flow)
+      Flow.emplace(Func, Architecture, Format, Loads, Stores);
+    if (!Stacks)
+      Stacks = stacksAtTransfers();
+    const IntegerArgumentLayout Layout =
+        getTargetRegInfo(Architecture).integerArgumentLayout(Format);
+    const auto ReadBy = [&](const MedOp &Call, int64_t Stack) {
+      if (Call.ExactArguments || Call.IntegerCallSignature ||
+          Call.ScalarCallSignature)
+        return false;
+      // The counts of a call through a pointer variable are those of the
+      // routine the variable starts at. One stored there later may read more.
+      if (Call.Opcode == NdOp::INDIR_CALL)
+        return true;
+      const int64_t Position =
+          static_cast<int64_t>(Layout.Registers.size()) +
+          (Push.Offset - Stack) / int64_t(Layout.SlotBytes);
+      return Call.CalleeStackArgs < 0 || Call.CalleeVariadicFrom >= 0 ||
+             Position < Call.CalleeStackArgs;
+    };
+    const auto [PushBlock, PushIndex] = Flow->Positions.at(Push.Op);
+    std::vector<std::pair<size_t, size_t>> Work{{PushBlock, PushIndex + 1}};
+    std::set<size_t> Entered;
+    while (!Work.empty()) {
+      const auto [B, First] = Work.back();
+      Work.pop_back();
+      if (!First && !Entered.insert(B).second)
+        continue;
+      const MedBlock &Block = Func.Blocks[B];
+      bool Ended = false;
+      for (size_t I = First; !Ended && I < Block.Ops.size(); ++I) {
+        if (!Budget)
+          return true;
+        --Budget;
+        const MedOp &Op = Block.Ops[I];
+        if (Op.Dead)
+          continue;
+        switch (Op.Opcode) {
+        case NdOp::STORE: {
+          const auto At = Flow->Accesses.find(&Op);
+          Ended = At != Flow->Accesses.end() && !Op.PrologueSave &&
+                  At->second->Offset <= Push.Offset &&
+                  At->second->Offset + int64_t(At->second->Size) >=
+                      Push.Offset + int64_t(Push.Size);
+          break;
+        }
+        case NdOp::CALL:
+        case NdOp::INDIR_CALL:
+        case NdOp::RETURN: {
+          const auto Stack = Stacks->find(&Op);
+          if (Stack == Stacks->end())
+            return true;
+          if (Push.Offset < Stack->second) {
+            Ended = true;
+            break;
+          }
+          if (Op.Opcode == NdOp::RETURN || Op.IsTailCall ||
+              ReadBy(Op, Stack->second))
+            return true;
+          Ended = Op.DoesNotReturn;
+          break;
+        }
+        case NdOp::INTRINSIC:
+          Ended = Op.NumInputs && Op.Inputs[0].isConst() &&
+                  isUnconditionalTrapIntrinsic(
+                      static_cast<Intrinsic>(Op.Inputs[0].ConstVal),
+                      Op.NumInputs > 1 && Op.Inputs[1].isConst()
+                          ? std::optional<uint64_t>(Op.Inputs[1].ConstVal)
+                          : std::nullopt);
+          break;
+        default:
+          break;
+        }
+      }
+      // A far or interrupt return, or a jump the graph does not follow.
+      if (!Ended && Block.Succs.empty())
+        return true;
+      // An earlier call of the block may throw while the word still stands.
+      std::vector<int> Next;
+      if (!Ended)
+        Next = Block.Succs;
+      for (const ExceptionalEdge &Edge : Block.ExceptionalSuccs)
+        Next.push_back(Edge.BlockId);
+      for (const int Id : Next) {
+        const auto At = Flow->BlockIndex.find(Id);
+        if (At == Flow->BlockIndex.end())
+          return true;
+        Work.emplace_back(At->second, 0);
+      }
+    }
+    return false;
   }
 
 private:
+  /// The entry offset of the stack pointer each call and return is made with,
+  /// where it is known.
+  std::map<const MedOp *, int64_t> stacksAtTransfers() {
+    const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
+    std::map<int, MedVar> Entries;
+    std::map<const MedOp *, MedVar> Pointers =
+        sourceCallStackPointers(Func, Architecture, Budget, Entries);
+    for (const MedBlock &Block : Func.Blocks) {
+      const auto Entry = Entries.find(Block.Id);
+      const MedVar *Pointer = Entry == Entries.end() ? nullptr : &Entry->second;
+      for (const MedOp &Op : Block.Ops) {
+        if (Op.Opcode == NdOp::RETURN && !Op.Dead && Pointer)
+          Pointers.emplace(&Op, *Pointer);
+        if (Op.Output.Size && Op.Output.Kind == MedVar::Reg &&
+            Op.Output.RegOff == TRI.StackPointer)
+          Pointer = &Op.Output;
+      }
+    }
+    std::vector<MedVar> Values;
+    for (const auto &[Transfer, Pointer] : Pointers)
+      Values.push_back(Pointer);
+    const auto Offsets =
+        entryStackOffsets(Func, Values, Architecture, Format, Func.EntryKind);
+    std::map<const MedOp *, int64_t> Result;
+    size_t I = 0;
+    for (const auto &[Transfer, Pointer] : Pointers)
+      if (const auto &Offset = Offsets[I++])
+        Result.emplace(Transfer, *Offset);
+    return Result;
+  }
+
   MedFunc &Func;
   const Arch Architecture;
   const BinaryFormat Format;
@@ -4955,6 +5162,7 @@ private:
   std::vector<std::pair<int64_t, int64_t>> VariableReads;
   std::optional<ScratchSlotFlow> Flow;
   std::optional<std::vector<FrameObserver>> Observers;
+  std::optional<std::map<const MedOp *, int64_t>> Stacks;
   size_t Budget = limits::ir::kUndefinedScratchEscapeWork;
 };
 } // namespace
@@ -4982,6 +5190,39 @@ unreadFrameStores(MedFunc &Func, Arch Architecture, BinaryFormat Format,
         !ReadBack.reads(Store, /*CallsFill=*/false, /*Escapes=*/true))
       Unread.insert(Store.Op);
   return Unread;
+}
+
+bool judgesUnreadPushes(Arch Architecture, BinaryFormat Format) {
+  return Architecture == Arch::X64 && Format != BinaryFormat::COFF;
+}
+
+void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format) {
+  if (!judgesUnreadPushes(Architecture, Format) || Func.Blocks.empty() ||
+      Func.SkippedSSA || Func.AnalystStackFrame || Func.FrameSize <= 0)
+    return;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  std::set<const MedOp *> Pushes;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && !Op.PrologueSave &&
+          !Op.Dead && !Op.Inputs[1].isConst() &&
+          isStackPush(Block, {0, Op.Inputs[1].Size, const_cast<MedOp *>(&Op)},
+                      TRI))
+        Pushes.insert(&Op);
+  if (Pushes.empty())
+    return;
+  FrameReadBack ReadBack(Func, Architecture, Format);
+  for (const FrameAccess &Push : ReadBack.ownStores())
+    if (Pushes.count(Push.Op) &&
+        !ReadBack.reads(Push, /*CallsFill=*/false, /*Escapes=*/true,
+                        /*Pushed=*/true) &&
+        !ReadBack.passedOn(Push)) {
+      Push.Op->PrologueSave = true;
+      // The word holds nothing the program reads, so it reads no register:
+      // a call whose result it held returns nothing for it.
+      Push.Op->Inputs[1] =
+          MedVar::makeConst(0, Push.Size, ConstantAddressProvenance::Scalar);
+    }
 }
 
 void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
