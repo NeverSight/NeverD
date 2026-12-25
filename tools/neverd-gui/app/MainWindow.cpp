@@ -66,6 +66,7 @@
 #include "SetTypeDialog.h"
 #include "SettingsKeys.h"
 #include "ShortcutHint.h"
+#include "SignatureLibrary.h"
 #include "SingleLineText.h"
 #include "SymbolTablePromptDialog.h"
 #include "Theme.h"
@@ -880,6 +881,7 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   buildStatusBar();
   connectSession();
   microsoftSymbols_ = new MicrosoftSymbols(session_, this);
+  signatureLibrary_ = new SignatureLibrary(session_, this);
   connect(&session_, &Session::stateChanged, this, [this] {
     if (debugPromptPending_ && session_.connected()) {
       auto [path, options] = *std::exchange(debugPromptPending_, std::nullopt);
@@ -2037,6 +2039,9 @@ void MainWindow::connectSession() {
     updateActions();
     disassembly_->focusContent();
     openPendingLink();
+    if (QSettings().value(settings::AutoSignatures).toBool() &&
+        !QFileInfo(Session::bundledSignatureTree()).isDir())
+      signatureLibrary_->offerDownload(true);
     // Scripted command lines run once the opening state has settled.
     if (!pendingCommands_.isEmpty())
       QTimer::singleShot(
@@ -2936,8 +2941,12 @@ void MainWindow::connectActions() {
     if (!path.isEmpty())
       session_.loadSignatures(path, true);
   });
-  on(ActionId::FileLoadBundledSignatures,
-     [this] { session_.loadBundledSignatures(); });
+  on(ActionId::FileLoadBundledSignatures, [this] {
+    if (!QFileInfo(Session::bundledSignatureTree()).isDir())
+      signatureLibrary_->offerDownload(true);
+    else
+      session_.loadBundledSignatures();
+  });
   on(ActionId::FileExportListing, [this] { exportCurrent(false); });
   on(ActionId::FileExportPseudocode, [this] { exportCurrent(true); });
   on(ActionId::FileSave, [this] { session_.save(); });

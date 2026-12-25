@@ -53,7 +53,12 @@ std::string lastError(const char *What) {
 
 TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
-                        const TransferProgress &Progress) {
+                        const TransferProgress &Progress, long long ByteLimit,
+                        long TimeoutSeconds) {
+  if (ByteLimit <= 0)
+    ByteLimit = MaxBytes;
+  if (TimeoutSeconds <= 0)
+    TimeoutSeconds = static_cast<long>(TransferSeconds);
   std::wstring Address = wide(URL);
   URL_COMPONENTS Parts = {};
   Parts.dwStructSize = sizeof(Parts);
@@ -139,10 +144,10 @@ TransferResult fetchURL(const std::string &URL,
     if (!WinHttpReadData(Request.get(), Buffer.data(), Available, &Read))
       return {0, lastError("Reading the response")};
     Received += Read;
-    if (Received > static_cast<uint64_t>(MaxBytes))
+    if (Received > static_cast<uint64_t>(ByteLimit))
       return {0, "the file exceeds the download limit"};
     if (GetTickCount64() - Started >
-        static_cast<uint64_t>(TransferSeconds) * 1000)
+        static_cast<uint64_t>(TimeoutSeconds) * 1000)
       return {0, "the download timed out"};
     Out.write(Buffer.data(), Read);
     if (!Out)

@@ -287,6 +287,10 @@ inline constexpr int kSymbolDownloadTransferRetries =
 inline constexpr int kSymbolDownloadRetryPauseMs =
     ::neverd::limits::symbol_download::kRetryPauseMs;
 
+// tools/neverd-gui/app/SignatureDownload.cpp
+/// Signature archives are larger than a PDB and may take hours on a slow link.
+inline constexpr qint64 kSignatureDownloadMaxBytes = 8LL * 1024 * 1024 * 1024;
+
 // tools/neverd-gui/app/TypePickerDialog.cpp
 /// How many types a search lists, and how long typing pauses before one.
 inline constexpr int kTypePickerDialogSearchLimit = 100;

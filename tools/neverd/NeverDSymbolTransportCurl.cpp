@@ -111,7 +111,12 @@ int progress(void *User, CurlOffset Total, CurlOffset Received, CurlOffset,
 
 TransferResult fetchURL(const std::string &URL,
                         const std::filesystem::path &File,
-                        const TransferProgress &Progress) {
+                        const TransferProgress &Progress, long long ByteLimit,
+                        long TimeoutSeconds) {
+  if (ByteLimit <= 0)
+    ByteLimit = MaxBytes;
+  if (TimeoutSeconds <= 0)
+    TimeoutSeconds = TransferSeconds;
   const Curl &Functions = curl();
   if (!Functions)
     return {0, "libcurl is not installed"};
@@ -136,9 +141,9 @@ TransferResult fetchURL(const std::string &URL,
                       static_cast<long>(ConnectSeconds));
   Functions.SetOption(Handle, OptLowSpeedLimit, 1L);
   Functions.SetOption(Handle, OptLowSpeedTime, static_cast<long>(IdleSeconds));
-  Functions.SetOption(Handle, OptTimeout, static_cast<long>(TransferSeconds));
+  Functions.SetOption(Handle, OptTimeout, TimeoutSeconds);
   Functions.SetOption(Handle, OptMaxFileSize,
-                      static_cast<CurlOffset>(MaxBytes));
+                      static_cast<CurlOffset>(ByteLimit));
   Functions.SetOption(Handle, OptWriteFunction, &write);
   Functions.SetOption(Handle, OptWriteData, &Target);
   Functions.SetOption(Handle, OptNoProgress, 0L);

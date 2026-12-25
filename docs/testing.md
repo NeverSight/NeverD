@@ -7764,11 +7764,15 @@ Run with the chooser cancellation and discovery-selection tests.
 
 `bundledSignaturesApplyWithoutAskingForADirectory` checks that the Functions
 window's context menu offers **Apply bundled signatures** on a row and below
-the rows. The command applies the `signature/` tree beside the executable
-without a dialog. Like `bundledSignaturesAreOptIn`, it follows the build:
-with a staged tree, Output names it and the worker applies it. Without one,
-Output names the missing folder and the worker gets no request. Run it with
-and without a staged `signature/` after changing the bundled tree.
+the rows. The command applies the resolved signature tree without asking for
+a directory. Like `bundledSignaturesAreOptIn`, it follows the build:
+with a staged or fallback tree, Output names it and the worker applies it.
+Without one, the workbench offers a download; declining names the missing
+folder and the worker gets no request. Run it with and without a staged
+`signature/` after changing the bundled tree. `NeverDSignatureTests` covers
+relative lookup, dangling symlinks, fallback validation and archive install.
+`NeverDSignatureFetchCLI` downloads a fixture archive from a local HTTP
+server.
 
 `generationCreatesIndependentWindows` checks the shared desktop controller's
 F5/Tab and IR commands: independent functions, repeated generation of the same

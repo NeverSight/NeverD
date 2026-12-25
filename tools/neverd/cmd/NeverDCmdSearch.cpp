@@ -14,6 +14,9 @@
 #include "../NeverDCLI.h"
 #include "../ResourceLimits.h"
 
+#include "neverd/sigs/SignatureInstall.h"
+#include "neverd/support/FilePath.h"
+
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Format.h"
@@ -230,16 +233,18 @@ Expected<int> applyRequestedSignatures(neverd_session_t Sess,
     std::filesystem::path Base = SigBase.getValue();
     if (Base.empty()) {
       static int Anchor;
-      const auto ExeDir =
+      neverd::sigs::SignatureTreeQuery Query;
+      Query.ExecutableDir =
           std::filesystem::u8path(sys::fs::getMainExecutable(Argv0, &Anchor))
               .parent_path();
-      Base = ExeDir / "signature";
-      if (!std::filesystem::exists(Base))
-        Base = ExeDir / "signatures";
-      if (!std::filesystem::exists(Base))
-        Base = std::filesystem::current_path() / "signatures";
+      Query.LegacyCliPaths = true;
+      Query.WorkingDirectory = std::filesystem::current_path();
+      Base = neverd::sigs::resolveSignatureTree(Query);
+      if (Base.empty())
+        Base = Query.ExecutableDir / "signature";
     }
-    MatchCount = neverd_auto_apply_signatures(Sess, Base.string().c_str());
+    MatchCount =
+        neverd_auto_apply_signatures(Sess, neverd::pathToUTF8(Base).c_str());
   } else if (!SigFile.getValue().empty()) {
     MatchCount = neverd_apply_signature_file(Sess, SigFile.getValue().c_str());
   } else if (!SigDir.getValue().empty()) {

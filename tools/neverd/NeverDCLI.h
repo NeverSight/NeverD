@@ -748,6 +748,8 @@ extern llvm::cl::opt<std::string> SigDir;
 extern llvm::cl::opt<std::string> SigFile;
 extern llvm::cl::opt<bool> SigAuto;
 extern llvm::cl::opt<std::string> SigBase;
+extern llvm::cl::opt<bool> SigFetch;
+extern llvm::cl::opt<std::string> SigsInput;
 
 // Instruction reference.
 extern llvm::cl::list<std::string> IsaMnemonics;
@@ -916,6 +918,7 @@ int runOperands(neverd_session_t Sess);
 // NeverDCmdSearch.cpp — byte/string search and signature matching.
 int runSearch(neverd_session_t Sess);
 int runSigs(neverd_session_t Sess, const char *Argv0);
+int runSigFetch();
 
 // NeverDCmdExport.cpp — file export and two-binary diff.
 int runExport(neverd_session_t Sess);

@@ -176,9 +176,9 @@ NEVERD_ACTION(FileLoadBundledSignatures,
               QT_TRANSLATE_NOOP("Actions", "Apply &bundled signatures"), "",
               "signatures",
               QT_TRANSLATE_NOOP("Actions",
-                                "Apply every matching pack of the signature "
-                                "folder beside the executable, without "
-                                "choosing a directory"))
+                                "Apply every matching pack of the resolved "
+                                "signature folder, without choosing a "
+                                "directory"))
 NEVERD_ACTION(
     FileExportListing, QT_TRANSLATE_NOOP("Actions", "Create &LST file..."), "",
     "text_view",

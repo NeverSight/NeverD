@@ -12,9 +12,14 @@ Before packaging, initialize the pinned packs with `git submodule update --init
 signatures` in the repository root. The desktop install and standalone macOS
 packager require the runtime trees, including `linux-kernel` and `features`,
 but exclude the checkout metadata, generators and test corpus. Verify
-`bin/signature/` in the staged product; the macOS copy lives in the signed
-bundle's resources and uses relative links from `Contents/MacOS` and `bin`.
-Automatic application on open is opt-in under **Options → General**.
+`bin/signature/` in Linux and Windows products. macOS release bundles omit
+`Contents/Resources/signature` and the `MacOS/signature` and `bin/signature`
+links so the signed app stays small. Build the standalone archive with
+`python3 scripts/package_signatures.py --version <version> --output dist`.
+Pass `--bundle-signatures` to `package_macos.py`, or
+`-DNEVERD_BUNDLE_MACOS_SIGNATURES=ON` to a Darwin install, to keep the old
+in-bundle layout. Automatic application on open is opt-in under
+**Options → General**.
 
 Harness-enabled installs include `bin/neverd-harness`, which serves both the
 standalone Harness window and the native chat plugin. On Windows and Linux the

@@ -5,15 +5,20 @@ if(NOT NEVERD_BUNDLE_DESKTOP_RUNTIME OR (APPLE AND NOT CMAKE_SYSTEM_NAME STREQUA
 endif()
 include(GNUInstallDirs)
 include("${CMAKE_CURRENT_LIST_DIR}/NeverDCommandAliases.cmake")
-if(APPLE)
+option(NEVERD_BUNDLE_MACOS_SIGNATURES
+  "Install the signature tree inside the macOS application bundle" OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NEVERD_BUNDLE_MACOS_SIGNATURES)
   install(CODE "
     set(signature_bundle \"\${CMAKE_INSTALL_PREFIX}/NeverD.app\")
+    set(signature_bundle_macos ON)
     file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin\")
     file(CREATE_LINK \"../NeverD.app/Contents/Resources/signature\"
       \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin/signature\" SYMBOLIC)
   ")
+  install(SCRIPT "${CMAKE_CURRENT_LIST_DIR}/NeverDStageSignatures.cmake")
+elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  install(SCRIPT "${CMAKE_CURRENT_LIST_DIR}/NeverDStageSignatures.cmake")
 endif()
-install(SCRIPT "${CMAKE_CURRENT_LIST_DIR}/NeverDStageSignatures.cmake")
 if(MSVC)
   set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
   include(InstallRequiredSystemLibraries)
