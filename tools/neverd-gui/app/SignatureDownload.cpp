@@ -9,12 +9,13 @@
 #include "../ResourceLimits.h"
 
 #include "neverd/sigs/SignatureInstall.h"
+#include "neverd/support/Checksum.h"
+#include "neverd/support/FilePath.h"
 
 #ifndef NEVERD_VERSION_STRING
 #define NEVERD_VERSION_STRING "3389.0.1"
 #endif
 
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -26,19 +27,12 @@ namespace neverd::gui {
 namespace {
 
 QString fromPath(const std::filesystem::path &Path) {
-  const auto UTF8 = Path.u8string();
-  return QString::fromUtf8(reinterpret_cast<const char *>(UTF8.data()),
-                           static_cast<int>(UTF8.size()));
+  return QString::fromStdString(neverd::pathToUTF8(Path));
 }
 
 QString fileSHA256(const QString &Path) {
-  QFile File(Path);
-  if (!File.open(QIODevice::ReadOnly))
-    return {};
-  QCryptographicHash Hash(QCryptographicHash::Sha256);
-  if (!Hash.addData(&File))
-    return {};
-  return QString::fromLatin1(Hash.result().toHex());
+  return QString::fromStdString(
+      neverd::support::sha256FileHex(neverd::pathFromUTF8(Path.toStdString())));
 }
 
 } // namespace

@@ -1,3 +1,6 @@
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDChecksum.cmake")
+neverd_add_checksum()
+
 add_neverd_component_library(NeverDSigs
   LibraryFeature.cpp
   LibraryRecognition.cpp
@@ -19,4 +22,8 @@ add_neverd_component_library(NeverDSigs
 
   LINK_COMPONENTS
   Loader
+
+  LINK_LIBS
+  NeverDChecksum
 )
+target_link_libraries(NeverDSigs PUBLIC NeverDChecksum)

@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="it" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,7 +135,7 @@
         <translation>Crea file &amp;LST...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
+        <source>Write the current function's listing to a text file</source>
         <translation>Scrivi il listato della funzione corrente in un file di testo</translation>
     </message>
     <message>
@@ -144,7 +143,7 @@
         <translation>Crea file &amp;C...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
+        <source>Write the current function's pseudocode to a C file</source>
         <translation>Scrivi lo pseudocodice della funzione corrente in un file C</translation>
     </message>
     <message>
@@ -193,7 +192,7 @@
     </message>
     <message>
         <source>Undo the last comment or rename</source>
-        <translation>Annulla l&apos;ultimo commento o l&apos;ultima ridenominazione</translation>
+        <translation>Annulla l'ultimo commento o l'ultima ridenominazione</translation>
     </message>
     <message>
         <source>&amp;Redo</source>
@@ -201,7 +200,7 @@
     </message>
     <message>
         <source>Redo the last undone change</source>
-        <translation>Ripristina l&apos;ultima modifica annullata</translation>
+        <translation>Ripristina l'ultima modifica annullata</translation>
     </message>
     <message>
         <source>&amp;Copy</source>
@@ -217,7 +216,7 @@
     </message>
     <message>
         <source>Copy the current address</source>
-        <translation>Copia l&apos;indirizzo corrente</translation>
+        <translation>Copia l'indirizzo corrente</translation>
     </message>
     <message>
         <source>Copy &amp;link</source>
@@ -233,11 +232,11 @@
     </message>
     <message>
         <source>Rename the current address</source>
-        <translation>Rinomina l&apos;indirizzo corrente</translation>
+        <translation>Rinomina l'indirizzo corrente</translation>
     </message>
     <message>
         <source>Comment the current address</source>
-        <translation>Commenta l&apos;indirizzo corrente</translation>
+        <translation>Commenta l'indirizzo corrente</translation>
     </message>
     <message>
         <source>Mar&amp;k position...</source>
@@ -245,15 +244,15 @@
     </message>
     <message>
         <source>Bookmark the current address</source>
-        <translation>Aggiungi un segnalibro all&apos;indirizzo corrente</translation>
+        <translation>Aggiungi un segnalibro all'indirizzo corrente</translation>
     </message>
     <message>
         <source>Jump to &amp;operand</source>
-        <translation>Vai all&apos;&amp;operando</translation>
+        <translation>Vai all'&amp;operando</translation>
     </message>
     <message>
         <source>Follow the name or address under the cursor</source>
-        <translation>Segui il nome o l&apos;indirizzo sotto il cursore</translation>
+        <translation>Segui il nome o l'indirizzo sotto il cursore</translation>
     </message>
     <message>
         <source>Jump in a new &amp;window</source>
@@ -285,7 +284,7 @@
     </message>
     <message>
         <source>Move to the start of the next function</source>
-        <translation>Vai all&apos;inizio della funzione successiva</translation>
+        <translation>Vai all'inizio della funzione successiva</translation>
     </message>
     <message>
         <source>Pre&amp;vious function</source>
@@ -293,7 +292,7 @@
     </message>
     <message>
         <source>Move to the start of the previous function</source>
-        <translation>Vai all&apos;inizio della funzione precedente</translation>
+        <translation>Vai all'inizio della funzione precedente</translation>
     </message>
     <message>
         <source>Jump to pseudo&amp;code</source>
@@ -309,7 +308,7 @@
     </message>
     <message>
         <source>Jump to an address, name or expression</source>
-        <translation>Vai a un indirizzo, un nome o un&apos;espressione</translation>
+        <translation>Vai a un indirizzo, un nome o un'espressione</translation>
     </message>
     <message>
         <source>Jump by na&amp;me...</source>
@@ -349,7 +348,7 @@
     </message>
     <message>
         <source>List references to the current item</source>
-        <translation>Elenca i riferimenti all&apos;elemento corrente</translation>
+        <translation>Elenca i riferimenti all'elemento corrente</translation>
     </message>
     <message>
         <source>List cross references f&amp;rom...</source>
@@ -357,11 +356,11 @@
     </message>
     <message>
         <source>List references made by the current instruction</source>
-        <translation>Elenca i riferimenti effettuati dall&apos;istruzione corrente</translation>
+        <translation>Elenca i riferimenti effettuati dall'istruzione corrente</translation>
     </message>
     <message>
         <source>Jump to &amp;xref to operand...</source>
-        <translation>Vai a un &amp;riferimento incrociato all&apos;operando...</translation>
+        <translation>Vai a un &amp;riferimento incrociato all'operando...</translation>
     </message>
     <message>
         <source>List references to the name under the cursor</source>
@@ -397,7 +396,7 @@
     </message>
     <message>
         <source>Repeat the last text search</source>
-        <translation>Ripeti l&apos;ultima ricerca di testo</translation>
+        <translation>Ripeti l'ultima ricerca di testo</translation>
     </message>
     <message>
         <source>Sequence of &amp;bytes...</source>
@@ -413,15 +412,15 @@
     </message>
     <message>
         <source>Repeat the last byte search</source>
-        <translation>Ripeti l&apos;ultima ricerca di byte</translation>
+        <translation>Ripeti l'ultima ricerca di byte</translation>
     </message>
     <message>
         <source>Search highlight &amp;up</source>
-        <translation>Cerca evidenziazione verso l&apos;&amp;alto</translation>
+        <translation>Cerca evidenziazione verso l'&amp;alto</translation>
     </message>
     <message>
         <source>Move to the previous occurrence of the highlighted identifier</source>
-        <translation>Vai all&apos;occorrenza precedente dell&apos;identificatore evidenziato</translation>
+        <translation>Vai all'occorrenza precedente dell'identificatore evidenziato</translation>
     </message>
     <message>
         <source>Search highlight &amp;down</source>
@@ -429,7 +428,7 @@
     </message>
     <message>
         <source>Move to the next occurrence of the highlighted identifier</source>
-        <translation>Vai all&apos;occorrenza successiva dell&apos;identificatore evidenziato</translation>
+        <translation>Vai all'occorrenza successiva dell'identificatore evidenziato</translation>
     </message>
     <message>
         <source>Lock or &amp;unlock</source>
@@ -520,7 +519,7 @@
         <translation>Genera &amp;LowIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
+        <source>Show the current function's LowIR</source>
         <translation>Mostra il LowIR della funzione corrente</translation>
     </message>
     <message>
@@ -528,7 +527,7 @@
         <translation>Genera &amp;MedIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
+        <source>Show the current function's MedIR</source>
         <translation>Mostra il MedIR della funzione corrente</translation>
     </message>
     <message>
@@ -536,16 +535,16 @@
         <translation>Genera &amp;HighIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
-        <translation>Mostra l&apos;HighIR della funzione corrente</translation>
+        <source>Show the current function's HighIR</source>
+        <translation>Mostra l'HighIR della funzione corrente</translation>
     </message>
     <message>
         <source>Generate LLVM &amp;IR</source>
         <translation>Genera LLVM &amp;IR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
-        <translation>Mostra l&apos;LLVM IR della funzione corrente</translation>
+        <source>Show the current function's LLVM IR</source>
+        <translation>Mostra l'LLVM IR della funzione corrente</translation>
     </message>
     <message>
         <source>Generate &amp;LLVM C</source>
@@ -617,7 +616,7 @@
     </message>
     <message>
         <source>Show references to the current item</source>
-        <translation>Mostra i riferimenti all&apos;elemento corrente</translation>
+        <translation>Mostra i riferimenti all'elemento corrente</translation>
     </message>
     <message>
         <source>Pathfinder</source>
@@ -697,7 +696,7 @@
     </message>
     <message>
         <source>Evaluate an expression</source>
-        <translation>Valuta un&apos;espressione</translation>
+        <translation>Valuta un'espressione</translation>
     </message>
     <message>
         <source>F&amp;ull screen</source>
@@ -773,15 +772,15 @@
     </message>
     <message>
         <source>&amp;Repeat last palette command</source>
-        <translation>&amp;Ripeti l&apos;ultimo comando della palette</translation>
+        <translation>&amp;Ripeti l'ultimo comando della palette</translation>
     </message>
     <message>
         <source>Run the last command chosen in the palette again</source>
-        <translation>Esegui di nuovo l&apos;ultimo comando scelto nella palette</translation>
+        <translation>Esegui di nuovo l'ultimo comando scelto nella palette</translation>
     </message>
     <message>
         <source>&amp;Whole-program analysis</source>
-        <translation>&amp;Analisi dell&apos;intero programma</translation>
+        <translation>&amp;Analisi dell'intero programma</translation>
     </message>
     <message>
         <source>Analyze every function together in the background</source>
@@ -905,7 +904,7 @@
     </message>
     <message>
         <source>Start a function at the current address</source>
-        <translation>Crea una funzione a partire dall&apos;indirizzo corrente</translation>
+        <translation>Crea una funzione a partire dall'indirizzo corrente</translation>
     </message>
     <message>
         <source>&amp;Delete function</source>
@@ -921,7 +920,7 @@
     </message>
     <message>
         <source>Define a value at the current address; again for the next size</source>
-        <translation>Definisci un valore all&apos;indirizzo corrente; ripeti per passare alla dimensione successiva</translation>
+        <translation>Definisci un valore all'indirizzo corrente; ripeti per passare alla dimensione successiva</translation>
     </message>
     <message>
         <source>&amp;String</source>
@@ -929,7 +928,7 @@
     </message>
     <message>
         <source>Define the string that starts at the current address</source>
-        <translation>Definisci la stringa che inizia all&apos;indirizzo corrente</translation>
+        <translation>Definisci la stringa che inizia all'indirizzo corrente</translation>
     </message>
     <message>
         <source>Undef&amp;ine</source>
@@ -937,71 +936,71 @@
     </message>
     <message>
         <source>Turn the current item back into undefined bytes</source>
-        <translation>Riconverti l&apos;elemento corrente in byte non definiti</translation>
+        <translation>Riconverti l'elemento corrente in byte non definiti</translation>
     </message>
     <message>
         <source>&amp;Number</source>
         <translation>&amp;Numero</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
-        <translation>Mostra il numero dell&apos;operando nel formato scelto dal listato</translation>
+        <source>Show the operand's number as the listing chooses</source>
+        <translation>Mostra il numero dell'operando nel formato scelto dal listato</translation>
     </message>
     <message>
         <source>&amp;Hexadecimal</source>
         <translation>&amp;Esadecimale</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
-        <translation>Mostra il numero dell&apos;operando in esadecimale</translation>
+        <source>Show the operand's number in hexadecimal</source>
+        <translation>Mostra il numero dell'operando in esadecimale</translation>
     </message>
     <message>
         <source>&amp;Decimal</source>
         <translation>&amp;Decimale</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
-        <translation>Mostra il numero dell&apos;operando in decimale</translation>
+        <source>Show the operand's number in decimal</source>
+        <translation>Mostra il numero dell'operando in decimale</translation>
     </message>
     <message>
         <source>&amp;Binary</source>
         <translation>&amp;Binario</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
-        <translation>Mostra il numero dell&apos;operando in binario</translation>
+        <source>Show the operand's number in binary</source>
+        <translation>Mostra il numero dell'operando in binario</translation>
     </message>
     <message>
         <source>&amp;Character</source>
         <translation>&amp;Carattere</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
-        <translation>Mostra il numero dell&apos;operando come caratteri</translation>
+        <source>Show the operand's number as characters</source>
+        <translation>Mostra il numero dell'operando come caratteri</translation>
     </message>
     <message>
         <source>&amp;Offset</source>
         <translation>&amp;Offset</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
-        <translation>Mostra il numero dell&apos;operando come l&apos;indirizzo che indica</translation>
+        <source>Show the operand's number as the address it names</source>
+        <translation>Mostra il numero dell'operando come l'indirizzo che indica</translation>
     </message>
     <message>
         <source>Change &amp;sign</source>
         <translation>Cambia &amp;segno</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
-        <translation>Mostra il numero dell&apos;operando con il segno cambiato</translation>
+        <source>Show the operand's number with its sign changed</source>
+        <translation>Mostra il numero dell'operando con il segno cambiato</translation>
     </message>
     <message>
         <source>Bitwise ne&amp;gate</source>
         <translation>Ne&amp;gazione bit a bit</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
-        <translation>Mostra il numero dell&apos;operando con i bit invertiti</translation>
+        <source>Show the operand's number with its bits inverted</source>
+        <translation>Mostra il numero dell'operando con i bit invertiti</translation>
     </message>
     <message>
         <source>C&amp;ode</source>
@@ -1065,15 +1064,15 @@
     </message>
     <message>
         <source>Declare the types a C or C++ header declares, in the Local Types editor</source>
-        <translation>Dichiara i tipi che un&apos;intestazione C o C++ dichiara, nell&apos;editor dei tipi locali</translation>
+        <translation>Dichiara i tipi che un'intestazione C o C++ dichiara, nell'editor dei tipi locali</translation>
     </message>
     <message>
         <source>S&amp;tructure offset...</source>
         <translation>Offset di s&amp;truttura...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
-        <translation>Mostra l&apos;operando come membro di un tipo locale, con i tipi ordinati in base a quanto vi corrispondono gli accessi del codice</translation>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
+        <translation>Mostra l'operando come membro di un tipo locale, con i tipi ordinati in base a quanto vi corrispondono gli accessi del codice</translation>
     </message>
     <message>
         <source>Con&amp;vert to struct *...</source>
@@ -1096,7 +1095,7 @@
         <translation>&amp;Librerie di tipi</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
         <translation>Mostra le librerie di tipi unite ai tipi del programma, e aggiungine o escludine una</translation>
     </message>
     <message>
@@ -1718,7 +1717,7 @@
     </message>
     <message>
         <source>Choose an absolute MCP executable path</source>
-        <translation>Scegli un percorso assoluto per l&apos;eseguibile MCP</translation>
+        <translation>Scegli un percorso assoluto per l'eseguibile MCP</translation>
     </message>
     <message>
         <source>Connecting</source>
@@ -1770,11 +1769,11 @@
     </message>
     <message>
         <source>MCP session identifier is too large</source>
-        <translation>L&apos;identificatore di sessione MCP è troppo lungo</translation>
+        <translation>L'identificatore di sessione MCP è troppo lungo</translation>
     </message>
     <message>
         <source>Invalid MCP event data</source>
-        <translation>Dati dell&apos;evento MCP non validi</translation>
+        <translation>Dati dell'evento MCP non validi</translation>
     </message>
     <message>
         <source>Invalid MCP protocol version</source>
@@ -1798,11 +1797,11 @@
     </message>
     <message>
         <source>Connected; tool list is partial</source>
-        <translation>Connesso; l&apos;elenco degli strumenti è parziale</translation>
+        <translation>Connesso; l'elenco degli strumenti è parziale</translation>
     </message>
     <message>
         <source>Connected; resource list is partial</source>
-        <translation>Connesso; l&apos;elenco delle risorse è parziale</translation>
+        <translation>Connesso; l'elenco delle risorse è parziale</translation>
     </message>
     <message>
         <source>MCP tool reported an error</source>
@@ -5443,7 +5442,7 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     </message>
     <message>
         <source>Saved variable names belong to a different source rendering</source>
-        <translation>I nomi delle variabili salvati appartengono a un&apos;altra versione del sorgente generato</translation>
+        <translation>I nomi delle variabili salvati appartengono a un'altra versione del sorgente generato</translation>
     </message>
     <message>
         <source>Expand block (%1)</source>
@@ -5517,7 +5516,7 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     </message>
     <message>
         <source>Show each recognized library operation as a one-line summary; copy and export keep the full code.</source>
-        <translation>Mostra ogni operazione di libreria riconosciuta come riepilogo su una riga; la copia e l&apos;esportazione mantengono il codice completo.</translation>
+        <translation>Mostra ogni operazione di libreria riconosciuta come riepilogo su una riga; la copia e l'esportazione mantengono il codice completo.</translation>
     </message>
     <message>
         <source>Keep this function while the disassembly moves on</source>
@@ -5652,8 +5651,8 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Trasporto</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>Argomenti in JSON, ad esempio [&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>Argomenti in JSON, ad esempio ["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5717,7 +5716,7 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     </message>
     <message>
         <source>Absolute path to server executable</source>
-        <translation>Percorso assoluto dell&apos;eseguibile del server</translation>
+        <translation>Percorso assoluto dell'eseguibile del server</translation>
     </message>
     <message>
         <source>Disconnect</source>
@@ -5756,7 +5755,7 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     <name>neverd::gui::DisassemblyView</name>
     <message>
         <source>Graph view requires a location inside a function.</source>
-        <translation>La vista a grafo richiede una posizione all&apos;interno di una funzione.</translation>
+        <translation>La vista a grafo richiede una posizione all'interno di una funzione.</translation>
     </message>
     <message>
         <source> (Synchronized with %1)</source>
@@ -5766,8 +5765,8 @@ Fai doppio clic per andare alla dichiarazione.</translation>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
-        <translation>Carattere imprevisto &apos;%1&apos;</translation>
+        <source>Unexpected character '%1'</source>
+        <translation>Carattere imprevisto '%1'</translation>
     </message>
     <message>
         <source>Empty expression</source>
@@ -5775,15 +5774,15 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     </message>
     <message>
         <source>Unexpected text after the expression</source>
-        <translation>Testo imprevisto dopo l&apos;espressione</translation>
+        <translation>Testo imprevisto dopo l'espressione</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
-        <translation>Nome sconosciuto &apos;%1&apos;</translation>
+        <source>Unknown name '%1'</source>
+        <translation>Nome sconosciuto '%1'</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
-        <translation>Manca &apos;)&apos;</translation>
+        <source>Missing ')'</source>
+        <translation>Manca ')'</translation>
     </message>
     <message>
         <source>Expected a value</source>
@@ -5895,7 +5894,7 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     </message>
     <message>
         <source>Enter jumps to the expression; arrows choose a match.</source>
-        <translation>Invio porta all&apos;espressione; le frecce scelgono una corrispondenza.</translation>
+        <translation>Invio porta all'espressione; le frecce scelgono una corrispondenza.</translation>
     </message>
     <message numerus="yes">
         <source>%n matches</source>
@@ -5984,8 +5983,8 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Database modificato</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
-        <translation>%1 è cambiato dopo l&apos;apertura in quest&apos;area di lavoro, forse in un altro NeverD. Sostituire il contenuto attuale con il progetto di quest&apos;area di lavoro?</translation>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
+        <translation>%1 è cambiato dopo l'apertura in quest'area di lavoro, forse in un altro NeverD. Sostituire il contenuto attuale con il progetto di quest'area di lavoro?</translation>
     </message>
     <message>
         <source>Automatically apply bundled signatures when opening a file</source>
@@ -6005,7 +6004,7 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     </message>
     <message>
         <source>%1 is already open in another NeverD; switching to it.</source>
-        <translation>%1 è già aperto in un altro NeverD; passaggio a quell&apos;istanza.</translation>
+        <translation>%1 è già aperto in un altro NeverD; passaggio a quell'istanza.</translation>
     </message>
     <message>
         <source>Unsaved changes</source>
@@ -6109,7 +6108,7 @@ Fai doppio clic per andare alla dichiarazione.</translation>
     </message>
     <message>
         <source>Place the cursor inside a function to decompile it.</source>
-        <translation>Posiziona il cursore all&apos;interno di una funzione per decompilarla.</translation>
+        <translation>Posiziona il cursore all'interno di una funzione per decompilarla.</translation>
     </message>
     <message>
         <source>Text search</source>
@@ -6186,8 +6185,8 @@ Con segno: %4</translation>
         <translation>Ambiente interattivo di disassemblaggio e decompilazione.</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>Distribuito con licenza GNU Affero General Public License v3. La maggior parte delle icone sono &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; di Microsoft, usate con licenza &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; i formati degli operandi sono contorni di JetBrains Mono NL; il chrome dei controlli, i glifi di avvio rapido e il logo sono di NeverD.</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Distribuito con licenza GNU Affero General Public License v3. La maggior parte delle icone sono &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; di Microsoft, usate con licenza &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; i formati degli operandi sono contorni di JetBrains Mono NL; il chrome dei controlli, i glifi di avvio rapido e il logo sono di NeverD.</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6343,7 +6342,7 @@ Con segno: %4</translation>
     </message>
     <message>
         <source>Also read C strings that are not UTF-8 in %1, when the code pages of only one script read them as text</source>
-        <translation>Leggi anche con %1 le stringhe C non UTF-8, quando solo le tabelle codici di un&apos;unica scrittura le leggono come testo</translation>
+        <translation>Leggi anche con %1 le stringhe C non UTF-8, quando solo le tabelle codici di un'unica scrittura le leggono come testo</translation>
     </message>
     <message>
         <source>Try this code page first for C strings that are not UTF-8; it wins when other code pages read them too</source>
@@ -6359,7 +6358,7 @@ Con segno: %4</translation>
     </message>
     <message>
         <source>Display columns: a wide East Asian character counts two</source>
-        <translation>Colonne di visualizzazione: un carattere largo dell&apos;Asia orientale conta come due</translation>
+        <translation>Colonne di visualizzazione: un carattere largo dell'Asia orientale conta come due</translation>
     </message>
     <message>
         <source>Columns: %1</source>
@@ -6443,19 +6442,19 @@ Con segno: %4</translation>
     </message>
     <message>
         <source>Use unverified PDB for analysis</source>
-        <translation>Usa PDB non verificato per l&apos;analisi</translation>
+        <translation>Usa PDB non verificato per l'analisi</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
-        <translation>Questo PE non contiene un&apos;identità PDB (GUID/age) con cui effettuare il confronto. L&apos;architettura e la disposizione delle sezioni del PDB selezionato corrispondono, ma non è possibile verificarne la build.
+        <translation>Questo PE non contiene un'identità PDB (GUID/age) con cui effettuare il confronto. L'architettura e la disposizione delle sezioni del PDB selezionato corrispondono, ma non è possibile verificarne la build.
 
-Usare questo PDB per l&apos;analisi? I suoi simboli, tipi, firme delle funzioni e intervalli di indirizzi saranno usati come input dell&apos;analisi. Scegliere il PDB sbagliato può produrre risultati errati.</translation>
+Usare questo PDB per l'analisi? I suoi simboli, tipi, firme delle funzioni e intervalli di indirizzi saranno usati come input dell'analisi. Scegliere il PDB sbagliato può produrre risultati errati.</translation>
     </message>
     <message>
         <source>This engine cannot use an unverified PDB for analysis</source>
-        <translation>Questo motore non può usare un PDB non verificato per l&apos;analisi</translation>
+        <translation>Questo motore non può usare un PDB non verificato per l'analisi</translation>
     </message>
     <message>
         <source>Line</source>
@@ -6571,7 +6570,7 @@ Usare questo PDB per l&apos;analisi? I suoi simboli, tipi, firme delle funzioni 
     </message>
     <message>
         <source>Load a MAP file of another build</source>
-        <translation>Carica un file MAP di un&apos;altra build</translation>
+        <translation>Carica un file MAP di un'altra build</translation>
     </message>
     <message>
         <source>%1
@@ -6579,7 +6578,7 @@ Usare questo PDB per l&apos;analisi? I suoi simboli, tipi, firme delle funzioni 
 Load its names anyway? Names at the wrong addresses mislead the analysis.</source>
         <translation>%1
 
-Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l&apos;analisi.</translation>
+Caricare comunque i suoi nomi? Nomi agli indirizzi sbagliati fuorviano l'analisi.</translation>
     </message>
     <message>
         <source>DWARF files (*.debug *.dSYM);;All files (*)</source>
@@ -7005,7 +7004,7 @@ Dopo:
     </message>
     <message>
         <source>Map a binary file at a virtual address in the current image. Save the project to keep it. The input binary stays unchanged.</source>
-        <translation>Mappa un file binario a un indirizzo virtuale nell&apos;immagine corrente. Salva il progetto per conservarlo. Il binario di input resta invariato.</translation>
+        <translation>Mappa un file binario a un indirizzo virtuale nell'immagine corrente. Salva il progetto per conservarlo. Il binario di input resta invariato.</translation>
     </message>
     <message>
         <source>Permissions:</source>
@@ -7633,7 +7632,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>  x [expr]          list references to the current item or expr</source>
-        <translation>  x [expr]          elenca i riferimenti all&apos;elemento corrente o a expr</translation>
+        <translation>  x [expr]          elenca i riferimenti all'elemento corrente o a expr</translation>
     </message>
     <message>
         <source>  n &lt;name&gt;          rename the current function</source>
@@ -7641,15 +7640,15 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>  c &lt;text&gt;          comment the current address</source>
-        <translation>  c &lt;text&gt;          commenta l&apos;indirizzo corrente</translation>
+        <translation>  c &lt;text&gt;          commenta l'indirizzo corrente</translation>
     </message>
     <message>
         <source>  d [expr]          decompile the current or given function</source>
         <translation>  d [expr]          decompila la funzione corrente o quella indicata</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    cerca nel binario</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    cerca nel binario</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7657,7 +7656,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>  analyze, save     whole-program analysis, save comments</source>
-        <translation>  analyze, save     analisi dell&apos;intero programma, salva i commenti</translation>
+        <translation>  analyze, save     analisi dell'intero programma, salva i commenti</translation>
     </message>
     <message>
         <source>  &lt;expr&gt;            evaluate: 0x10, 10h, #16, names, + - * / % &amp; | ^ &lt;&lt; &gt;&gt; ~</source>
@@ -7782,8 +7781,8 @@ Destinazione %1</translation>
         <translation>Questo file potrebbe essere già aperto in un altro NeverD (%1)</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
-        <translation>%1 è rimasto invariato; non contiene le modifiche di quest&apos;area di lavoro.</translation>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
+        <translation>%1 è rimasto invariato; non contiene le modifiche di quest'area di lavoro.</translation>
     </message>
     <message>
         <source>Starting analysis worker…</source>
@@ -7823,7 +7822,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Edits are paused while the pending save, open or close completes.</source>
-        <translation>Le modifiche sono sospese fino al completamento del salvataggio, dell&apos;apertura o della chiusura in corso.</translation>
+        <translation>Le modifiche sono sospese fino al completamento del salvataggio, dell'apertura o della chiusura in corso.</translation>
     </message>
     <message>
         <source>Renamed %1 to %2</source>
@@ -7843,11 +7842,11 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
-        <translation>Analisi dell&apos;intero programma avviata; le viste restano disponibili.</translation>
+        <translation>Analisi dell'intero programma avviata; le viste restano disponibili.</translation>
     </message>
     <message>
         <source>Whole-program analysis finished</source>
-        <translation>Analisi dell&apos;intero programma completata</translation>
+        <translation>Analisi dell'intero programma completata</translation>
     </message>
     <message>
         <source>Queued requests cancelled; a running engine call finishes unless the worker is restarted.</source>
@@ -7855,7 +7854,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>%1 describes a different version of this file and was not used; saving replaces it.</source>
-        <translation>%1 descrive un&apos;altra versione di questo file e non è stato usato; il salvataggio lo sostituisce.</translation>
+        <translation>%1 descrive un'altra versione di questo file e non è stato usato; il salvataggio lo sostituisce.</translation>
     </message>
     <message>
         <source>Could not restore %1 from the database.</source>
@@ -7866,15 +7865,15 @@ Destinazione %1</translation>
         <translation>Database salvato: %1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
         <translation>I file del progetto descrivono un’altra build di %1 (SHA-256 %2…); i loro indirizzi potrebbero non corrispondere a questa. La prossima modifica registra questa build.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
         <translation>I file del progetto sono cambiati sul disco e sono stati caricati; l’annullamento parte da qui.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
         <translation>I file del progetto sono cambiati sul disco e sono stati caricati; l’annullamento parte da qui. Commenti non salvati mantenuti sopra: %1</translation>
     </message>
     <message>
@@ -7911,7 +7910,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Undefined the item at %1</source>
-        <translation>Definizione dell&apos;elemento in %1 rimossa</translation>
+        <translation>Definizione dell'elemento in %1 rimossa</translation>
     </message>
     <message>
         <source>Defined %1 at %2</source>
@@ -7927,7 +7926,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>An instruction is already defined at %1</source>
-        <translation>Un&apos;istruzione è già definita in %1</translation>
+        <translation>Un'istruzione è già definita in %1</translation>
     </message>
     <message>
         <source>PDB loaded: %1 (%2 names, identity verified)</source>
@@ -7939,7 +7938,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>PDB loaded for analysis: %1 (%2 names, user confirmed, identity unverified)</source>
-        <translation>PDB caricato per l&apos;analisi: %1 (%2 nomi, confermato dall&apos;utente, identità non verificata)</translation>
+        <translation>PDB caricato per l'analisi: %1 (%2 nomi, confermato dall'utente, identità non verificata)</translation>
     </message>
     <message>
         <source>Opened without the PDB the input names, as chosen</source>
@@ -7967,7 +7966,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>MAP loaded unchecked: %1 (%2 names added, of another build)</source>
-        <translation>MAP caricato senza verifica: %1 (%2 nomi aggiunti, di un&apos;altra build)</translation>
+        <translation>MAP caricato senza verifica: %1 (%2 nomi aggiunti, di un'altra build)</translation>
     </message>
     <message>
         <source>MAP loaded: %1 (%2 names added)</source>
@@ -7975,7 +7974,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>MAP not loaded: %1 does not fit the image as loaded</source>
-        <translation>MAP non caricato: %1 non corrisponde all&apos;immagine caricata</translation>
+        <translation>MAP non caricato: %1 non corrisponde all'immagine caricata</translation>
     </message>
     <message numerus="yes">
         <source>Showed %n operands as members of %1</source>
@@ -8044,8 +8043,8 @@ Destinazione %1</translation>
         <translation>&amp;Tipo di processore</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
-        <translation>L&apos;intestazione del file indica il processore</translation>
+        <source>The file's header states the processor</source>
+        <translation>L'intestazione del file indica il processore</translation>
     </message>
     <message>
         <source>Analysis</source>
@@ -8065,7 +8064,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Display the analysis progress in the status line</source>
-        <translation>Mostra l&apos;avanzamento dell&apos;analisi nella barra di stato</translation>
+        <translation>Mostra l'avanzamento dell'analisi nella barra di stato</translation>
     </message>
     <message>
         <source>Options</source>
@@ -8077,18 +8076,18 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Read the PDB, DWARF or linker map that belongs to the input</source>
-        <translation>Leggi il PDB, le informazioni DWARF o la mappa del linker associati all&apos;input</translation>
+        <translation>Leggi il PDB, le informazioni DWARF o la mappa del linker associati all'input</translation>
     </message>
     <message>
         <source>NeverD cannot load this file: %1</source>
         <translation>NeverD non può caricare questo file: %1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
         <translation>Elencato solo per il nome del file; il contenuto non corrisponde a questo formato</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
         <translation>Solo il nome del file suggerisce un formato; scegli una riga per caricare il file in quel formato</translation>
     </message>
     <message>
@@ -8104,7 +8103,7 @@ Destinazione %1</translation>
         <translation>Indirizzo base a cui caricare il file</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
+        <source>Choose the processor the file's code runs on</source>
         <translation>Scegli il processore che esegue il codice del file</translation>
     </message>
     <message>
@@ -8121,7 +8120,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Image &amp;base</source>
-        <translation>&amp;Base dell&apos;immagine</translation>
+        <translation>&amp;Base dell'immagine</translation>
     </message>
     <message>
         <source>Loading si&amp;ze</source>
@@ -8133,7 +8132,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>The image base</source>
-        <translation>La base dell&apos;immagine</translation>
+        <translation>La base dell'immagine</translation>
     </message>
     <message>
         <source>To the end of the file</source>
@@ -8141,7 +8140,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Where execution starts</source>
-        <translation>Dove inizia l&apos;esecuzione</translation>
+        <translation>Dove inizia l'esecuzione</translation>
     </message>
     <message>
         <source>Where in the file the loaded bytes start</source>
@@ -8312,19 +8311,19 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>A matching copy is at that path.</source>
-        <translation>In quel percorso c&apos;è una copia corrispondente.</translation>
+        <translation>In quel percorso c'è una copia corrispondente.</translation>
     </message>
     <message>
         <source>A matching copy is beside the input file:</source>
-        <translation>Accanto al file di input c&apos;è una copia corrispondente:</translation>
+        <translation>Accanto al file di input c'è una copia corrispondente:</translation>
     </message>
     <message>
         <source>A matching copy is in a symbol directory:</source>
-        <translation>In una directory di simboli c&apos;è una copia corrispondente:</translation>
+        <translation>In una directory di simboli c'è una copia corrispondente:</translation>
     </message>
     <message>
         <source>A matching copy is in the symbol store:</source>
-        <translation>Nell&apos;archivio dei simboli c&apos;è una copia corrispondente:</translation>
+        <translation>Nell'archivio dei simboli c'è una copia corrispondente:</translation>
     </message>
     <message>
         <source>Do you want to load it?</source>
@@ -8332,7 +8331,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>%1 belongs to another build.</source>
-        <translation>%1 appartiene a un&apos;altra build.</translation>
+        <translation>%1 appartiene a un'altra build.</translation>
     </message>
     <message>
         <source>%1 cannot be read.</source>
@@ -8340,15 +8339,15 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>No matching copy is on this computer, and no symbol server is configured.</source>
-        <translation>Su questo computer non c&apos;è una copia corrispondente e non è configurato alcun server di simboli.</translation>
+        <translation>Su questo computer non c'è una copia corrispondente e non è configurato alcun server di simboli.</translation>
     </message>
     <message>
         <source>Do you want to browse for the PDB file on disk?</source>
         <translation>Cercare il file PDB sul disco?</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
-        <translation>Su questo computer non c&apos;è una copia corrispondente. Per cercarla vengono inviati solo il nome e l&apos;identità di build del PDB.</translation>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
+        <translation>Su questo computer non c'è una copia corrispondente. Per cercarla vengono inviati solo il nome e l'identità di build del PDB.</translation>
     </message>
     <message>
         <source>Do you want to look for this file on the Microsoft Symbol Server?</source>
@@ -8375,8 +8374,8 @@ Destinazione %1</translation>
         <translation>Il file scaricato non è il PDB di questa build.</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
-        <translation>Impossibile trovare il file PDB &apos;%1&apos;.</translation>
+        <source>Could not find PDB file '%1'.</source>
+        <translation>Impossibile trovare il file PDB '%1'.</translation>
     </message>
     <message>
         <source>Do you want to try again, or to browse for the PDB file on disk?</source>
@@ -8403,7 +8402,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Cannot create the symbol store directory %1.</source>
-        <translation>Impossibile creare la directory dell&apos;archivio dei simboli %1.</translation>
+        <translation>Impossibile creare la directory dell'archivio dei simboli %1.</translation>
     </message>
     <message>
         <source>Cannot open a temporary symbol file in %1: %2</source>
@@ -8568,7 +8567,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Analysis decides where the function ends</source>
-        <translation>L&apos;analisi determina dove termina la funzione</translation>
+        <translation>L'analisi determina dove termina la funzione</translation>
     </message>
     <message>
         <source>&amp;Start address</source>
@@ -8628,7 +8627,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Analysis stops control flow at every call to the function</source>
-        <translation>L&apos;analisi interrompe il flusso di controllo a ogni chiamata alla funzione</translation>
+        <translation>L'analisi interrompe il flusso di controllo a ogni chiamata alla funzione</translation>
     </message>
     <message>
         <source>&amp;Far function</source>
@@ -8729,11 +8728,11 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Analyst disposition</source>
-        <translation>Esito dell&apos;analista</translation>
+        <translation>Esito dell'analista</translation>
     </message>
     <message>
         <source>Disposition source</source>
-        <translation>Origine dell&apos;esito</translation>
+        <translation>Origine dell'esito</translation>
     </message>
     <message>
         <source>Finding ID</source>
@@ -8752,7 +8751,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Evidence coverage is partial. Analyst dispositions are caller assertions; package safety, publisher authentication and runtime behavior are not verified.</source>
-        <translation>La copertura delle evidenze è parziale. Gli esiti dell&apos;analista sono asserzioni del chiamante; la sicurezza dei pacchetti, l&apos;autenticazione dell&apos;editore e il comportamento in fase di esecuzione non sono verificati.</translation>
+        <translation>La copertura delle evidenze è parziale. Gli esiti dell'analista sono asserzioni del chiamante; la sicurezza dei pacchetti, l'autenticazione dell'editore e il comportamento in fase di esecuzione non sono verificati.</translation>
     </message>
     <message>
         <source>Preview file…</source>
@@ -8792,7 +8791,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Manifest member</source>
-        <translation>Manifesto nell&apos;archivio</translation>
+        <translation>Manifesto nell'archivio</translation>
     </message>
     <message>
         <source>Manifest format</source>
@@ -8812,7 +8811,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Capture descriptor</source>
-        <translation>Descrittore dell&apos;acquisizione</translation>
+        <translation>Descrittore dell'acquisizione</translation>
     </message>
     <message>
         <source>Assess selected evidence</source>
@@ -8840,11 +8839,11 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Accepted risk (analyst assertion)</source>
-        <translation>Rischio accettato (asserzione dell&apos;analista)</translation>
+        <translation>Rischio accettato (asserzione dell'analista)</translation>
     </message>
     <message>
         <source>False positive (analyst assertion)</source>
-        <translation>Falso positivo (asserzione dell&apos;analista)</translation>
+        <translation>Falso positivo (asserzione dell'analista)</translation>
     </message>
     <message>
         <source>Record disposition</source>
@@ -8884,11 +8883,11 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>Anteprima: %1 artefatti, %2 byte. L&apos;acquisizione legge i byte locali; sorgente e nomi restano privati.</translation>
+        <translation>Anteprima: %1 artefatti, %2 byte. L'acquisizione legge i byte locali; sorgente e nomi restano privati.</translation>
     </message>
     <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
-        <translation>%1 risultati · %2 decisioni dell&apos;analista · copertura parziale · head %3</translation>
+        <translation>%1 risultati · %2 decisioni dell'analista · copertura parziale · head %3</translation>
     </message>
     <message>
         <source>Select local evidence to preview or assess.</source>
@@ -8908,7 +8907,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Saved opaque evidence IDs and analyst assertions locally.</source>
-        <translation>ID opachi delle evidenze e asserzioni dell&apos;analista salvati in locale.</translation>
+        <translation>ID opachi delle evidenze e asserzioni dell'analista salvati in locale.</translation>
     </message>
     <message>
         <source>Load local review</source>
@@ -8920,7 +8919,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Loaded %1 assertions. Restore validates the entire chain against the current assessment; nothing has been applied.</source>
-        <translation>%1 asserzioni caricate. Il ripristino convalida l&apos;intera catena rispetto alla valutazione corrente; non è stato ancora applicato nulla.</translation>
+        <translation>%1 asserzioni caricate. Il ripristino convalida l'intera catena rispetto alla valutazione corrente; non è stato ancora applicato nulla.</translation>
     </message>
     <message>
         <source>Unsaved review</source>
@@ -8928,7 +8927,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
-        <translation>Scartare le asserzioni dell&apos;analista non salvate e continuare?</translation>
+        <translation>Scartare le asserzioni dell'analista non salvate e continuare?</translation>
     </message>
 </context>
 <context>
@@ -9445,16 +9444,16 @@ Destinazione %1</translation>
         <translation>MAP di %1, %2 nomi. Non registra nulla da confrontare con il file di input.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
-        <translation>MAP di %1, %2 nomi. Registra la marca temporale di build %3, ma quella del file di input è %4: appartiene a un&apos;altra build.</translation>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
+        <translation>MAP di %1, %2 nomi. Registra la marca temporale di build %3, ma quella del file di input è %4: appartiene a un'altra build.</translation>
     </message>
     <message>
         <source>%1 MAP, %2 names. It places %3 at %4, %5 bytes, but the input file has it at %6, %7 bytes: it belongs to another build.</source>
-        <translation>MAP di %1, %2 nomi. Colloca %3 a %4, di %5 byte, ma il file di input lo ha a %6, di %7 byte: appartiene a un&apos;altra build.</translation>
+        <translation>MAP di %1, %2 nomi. Colloca %3 a %4, di %5 byte, ma il file di input lo ha a %6, di %7 byte: appartiene a un'altra build.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
-        <translation>MAP di %1, %2 nomi. %3 delle sue %4 funzioni si trovano fuori dal codice del file di input: appartiene a un&apos;altra build.</translation>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
+        <translation>MAP di %1, %2 nomi. %3 delle sue %4 funzioni si trovano fuori dal codice del file di input: appartiene a un'altra build.</translation>
     </message>
     <message>
         <source>MAP file found</source>
@@ -9510,7 +9509,7 @@ Destinazione %1</translation>
     <message numerus="yes">
         <source>Also show the %n other instructions that go through %1 as members</source>
         <translation>
-            <numerusform>Mostra come membro anche l&apos;altra istruzione che passa per %1 (%n)</numerusform>
+            <numerusform>Mostra come membro anche l'altra istruzione che passa per %1 (%n)</numerusform>
             <numerusform>Mostra come membri anche le altre %n istruzioni che passano per %1</numerusform>
         </translation>
     </message>
@@ -9543,8 +9542,8 @@ Destinazione %1</translation>
         <translation>Offset</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
-        <translation>Lettura di ciò che il codice fa tramite il puntatore dell&apos;operando…</translation>
+        <source>Reading what the code does through the operand's pointer…</source>
+        <translation>Lettura di ciò che il codice fa tramite il puntatore dell'operando…</translation>
     </message>
     <message>
         <source>Search types: a name, a typedef, Type.member or .member</source>
@@ -9560,14 +9559,14 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>The operand keeps its number.</source>
-        <translation>L&apos;operando mantiene il suo numero.</translation>
+        <translation>L'operando mantiene il suo numero.</translation>
     </message>
     <message>
         <source>The program has no structures or unions. Declare them in Local types (%1).</source>
         <translation>Il programma non ha strutture né unioni. Dichiarale in Tipi locali (%1).</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
         <translation>Il registro punta %1 byte dentro %2, a %3: gli accessi che lo precedono leggono i membri precedenti del record, come annulla CONTAINING_RECORD.</translation>
     </message>
     <message>
@@ -9575,7 +9574,7 @@ Destinazione %1</translation>
         <translation>Tipo</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
             <numerusform>Tipi ordinati in base a come il %n accesso della funzione tramite %1 cade sui loro membri.</numerusform>
             <numerusform>Tipi ordinati in base a come i %n accessi della funzione tramite %1 cadono sui loro membri.</numerusform>
@@ -9633,11 +9632,11 @@ Destinazione %1</translation>
         <translation>Lettura di ciò che il codice fa tramite il parametro…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
+        <source>The parameter's name, which the declaration keeps</source>
         <translation>Il nome del parametro, che la dichiarazione conserva</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
             <numerusform>Tipi ordinati in base a come il %n accesso della funzione tramite %1, dove arriva %2, cade sui loro membri.</numerusform>
             <numerusform>Tipi ordinati in base a come i %n accessi della funzione tramite %1, dove arriva %2, cadono sui loro membri.</numerusform>
@@ -9678,8 +9677,8 @@ Destinazione %1</translation>
         <translation>Alla colonna %1: %2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
-        <translation>Restituisce la dichiarazione della funzione alle sue informazioni di debug e all&apos;analisi</translation>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
+        <translation>Restituisce la dichiarazione della funzione alle sue informazioni di debug e all'analisi</translation>
     </message>
     <message>
         <source>Name</source>
@@ -9709,7 +9708,7 @@ Destinazione %1</translation>
         <translation>La dichiarazione che hai dato a %1, letta rispetto ai tipi locali durante la digitazione.</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
         <translation>La dichiarazione della funzione non si legge, quindi i suoi parametri non possono essere tipizzati uno per uno. Imposta invece il tipo della funzione.</translation>
     </message>
     <message>
@@ -9717,8 +9716,8 @@ Destinazione %1</translation>
         <translation>Tipo</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
-        <translation>Usa il tipo dell&apos;&amp;analisi</translation>
+        <source>Use the &amp;analysis' type</source>
+        <translation>Usa il tipo dell'&amp;analisi</translation>
     </message>
     <message>
         <source>%1 is a %2-byte source variable. Enter a scalar or pointer type from the local types.</source>
@@ -9801,21 +9800,21 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Left out, as the program sizes a type they hold otherwise: %1</source>
-        <translation>Esclusi perché il programma dà un&apos;altra dimensione a un tipo che contengono: %1</translation>
+        <translation>Esclusi perché il programma dà un'altra dimensione a un tipo che contengono: %1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
+        <source>1 type library joins the program's types.</source>
         <translation>1 libreria di tipi è unita ai tipi del programma.</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
             <numerusform>%n libreria di tipi è unita ai tipi del programma.</numerusform>
             <numerusform>%n librerie di tipi sono unite ai tipi del programma.</numerusform>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
+        <source>No type library joins the program's types.</source>
         <translation>Nessuna libreria di tipi è unita ai tipi del programma.</translation>
     </message>
     <message>
@@ -9831,7 +9830,7 @@ Destinazione %1</translation>
         <translation>Aggiungi una libreria di tipi</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
+        <source>Libraries whose records lay out as the program's:</source>
         <translation>Librerie i cui record sono disposti come quelli del programma:</translation>
     </message>
     <message>
@@ -9839,7 +9838,7 @@ Destinazione %1</translation>
         <translation>Aggiungi</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
+        <source>Reading the program's types again...</source>
         <translation>Rilettura dei tipi del programma...</translation>
     </message>
     <message>
@@ -10229,7 +10228,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Checking file identity</source>
-        <translation>Controllo dell&apos;identità del file</translation>
+        <translation>Controllo dell'identità del file</translation>
     </message>
     <message>
         <source>Comparing binaries</source>
@@ -10265,7 +10264,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Loading input</source>
-        <translation>Caricamento dell&apos;input</translation>
+        <translation>Caricamento dell'input</translation>
     </message>
     <message>
         <source>Matching exact features</source>
@@ -10277,7 +10276,7 @@ Destinazione %1</translation>
     </message>
     <message>
         <source>Preparing image metadata</source>
-        <translation>Preparazione dei metadati dell&apos;immagine</translation>
+        <translation>Preparazione dei metadati dell'immagine</translation>
     </message>
     <message>
         <source>Preparing input bytes</source>
@@ -10496,7 +10495,7 @@ Limiti: primario %12; secondario %13. Identità dei riferimenti: %14.</translati
     </message>
     <message>
         <source>Synthetic operation: linked by a direct operand; its address is not an original instruction.</source>
-        <translation>Operazione sintetica: collegata da un operando diretto; il suo indirizzo non è un&apos;istruzione originale.</translation>
+        <translation>Operazione sintetica: collegata da un operando diretto; il suo indirizzo non è un'istruzione originale.</translation>
     </message>
     <message>
         <source>Trace inputs</source>
@@ -10551,7 +10550,7 @@ Limiti: primario %12; secondario %13. Identità dei riferimenti: %14.</translati
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
 Rimuove la coppia esistente del candidato %1 ↔ %2 · %3.</translation>
     </message>
@@ -10565,7 +10564,7 @@ Rimuove la coppia esistente %1 ↔ %2.</translation>
         <source>
 This function has incomplete analysis.</source>
         <translation>
-L&apos;analisi di questa funzione è incompleta.</translation>
+L'analisi di questa funzione è incompleta.</translation>
     </message>
     <message>
         <source>
@@ -10575,7 +10574,7 @@ Registra la corrispondenza scelta. Annulla ripristina le coppie precedenti.</tra
     </message>
     <message>
         <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 funzioni · Seleziona una riga per esaminare l&apos;abbinamento corrente.</translation>
+        <translation>%1 funzioni · Seleziona una riga per esaminare l'abbinamento corrente.</translation>
     </message>
     <message>
         <source>%1 is already paired with this function.</source>
@@ -10722,7 +10721,7 @@ Structural correspondence does not establish semantic equivalence or patch prese
 Identità primaria: %1
 Identità secondaria: %2
 
-La corrispondenza strutturale non dimostra l&apos;equivalenza semantica né la presenza della patch.</translation>
+La corrispondenza strutturale non dimostra l'equivalenza semantica né la presenza della patch.</translation>
     </message>
     <message>
         <source> (difference %1)</source>
@@ -10730,11 +10729,11 @@ La corrispondenza strutturale non dimostra l&apos;equivalenza semantica né la p
     </message>
     <message>
         <source> Function discovery is partial.</source>
-        <translation> L&apos;individuazione delle funzioni è parziale.</translation>
+        <translation> L'individuazione delle funzioni è parziale.</translation>
     </message>
     <message>
         <source> image base</source>
-        <translation> base dell&apos;immagine</translation>
+        <translation> base dell'immagine</translation>
     </message>
     <message>
         <source> input format</source>
@@ -10766,7 +10765,7 @@ La corrispondenza strutturale non dimostra l&apos;equivalenza semantica né la p
     </message>
     <message>
         <source>Analyst review…</source>
-        <translation>Revisione dell&apos;analista…</translation>
+        <translation>Revisione dell'analista…</translation>
     </message>
     <message>
         <source>Auto format</source>
@@ -10794,11 +10793,11 @@ La corrispondenza strutturale non dimostra l&apos;equivalenza semantica né la p
     </message>
     <message>
         <source>Cancellation requested — waiting for computation to stop…</source>
-        <translation>Annullamento richiesto — attesa dell&apos;arresto del calcolo…</translation>
+        <translation>Annullamento richiesto — attesa dell'arresto del calcolo…</translation>
     </message>
     <message>
         <source>Capture bounded SSA observations in address order. Pipeline cancellation is checked between functions. See Dependencies for omitted and unsupported functions.</source>
-        <translation>Raccogli osservazioni SSA limitate in ordine di indirizzo. L&apos;annullamento della pipeline viene controllato tra una funzione e l&apos;altra. Vedi Dipendenze per le funzioni omesse e non supportate.</translation>
+        <translation>Raccogli osservazioni SSA limitate in ordine di indirizzo. L'annullamento della pipeline viene controllato tra una funzione e l'altra. Vedi Dipendenze per le funzioni omesse e non supportate.</translation>
     </message>
     <message>
         <source>Change review…</source>
@@ -10894,7 +10893,7 @@ La corrispondenza strutturale non dimostra l&apos;equivalenza semantica né la p
     </message>
     <message>
         <source>Image base</source>
-        <translation>Base dell&apos;immagine</translation>
+        <translation>Base dell'immagine</translation>
     </message>
     <message>
         <source>Index and verify finite dependency neighborhoods across functions. Includes dependency evidence.</source>
@@ -10906,11 +10905,11 @@ La corrispondenza strutturale non dimostra l&apos;equivalenza semantica né la p
     </message>
     <message>
         <source>Inspect overlapping region and transformation hypotheses. Enable analysis in Settings before comparing.</source>
-        <translation>Esamina le regioni sovrapposte e le ipotesi di trasformazione. Abilita l&apos;analisi nelle Impostazioni prima del confronto.</translation>
+        <translation>Esamina le regioni sovrapposte e le ipotesi di trasformazione. Abilita l'analisi nelle Impostazioni prima del confronto.</translation>
     </message>
     <message>
         <source>Inventory side</source>
-        <translation>Lato dell&apos;inventario</translation>
+        <translation>Lato dell'inventario</translation>
     </message>
     <message>
         <source>Loading %1…</source>
@@ -10935,7 +10934,7 @@ Coverage: %7</source>
 Somiglianza: %3
 Confidenza euristica: %4%
 Modifiche: %5
-Confermato dall&apos;analista: %6
+Confermato dall'analista: %6
 Copertura: %7</translation>
     </message>
     <message>
@@ -11068,7 +11067,7 @@ Copertura: %7</translation>
     </message>
     <message>
         <source>Select both inputs and their original settings, then reopen a saved comparison. Input hashes and analysis revisions are checked.</source>
-        <translation>Seleziona entrambi gli input e le impostazioni originali, poi riapri un confronto salvato. Vengono controllati gli hash degli input e le revisioni dell&apos;analisi.</translation>
+        <translation>Seleziona entrambi gli input e le impostazioni originali, poi riapri un confronto salvato. Vengono controllati gli hash degli input e le revisioni dell'analisi.</translation>
     </message>
     <message>
         <source>Settings</source>
@@ -11267,7 +11266,7 @@ Lacune: %4</translation>
         <source>%1 · %2 · %3 SSA operations
 Select an operation to follow dependencies. Synthetic operations have block provenance.</source>
         <translation>%1 · %2 · %3 operazioni SSA
-Seleziona un&apos;operazione per seguirne le dipendenze. Le operazioni sintetiche conservano la provenienza del blocco.</translation>
+Seleziona un'operazione per seguirne le dipendenze. Le operazioni sintetiche conservano la provenienza del blocco.</translation>
     </message>
     <message>
         <source>Cancel</source>
@@ -11307,7 +11306,7 @@ Seleziona un&apos;operazione per seguirne le dipendenze. Le operazioni sintetich
     </message>
     <message>
         <source>Select an operation, then trace its inputs or uses.</source>
-        <translation>Seleziona un&apos;operazione, poi seguine gli input o gli utilizzi.</translation>
+        <translation>Seleziona un'operazione, poi seguine gli input o gli utilizzi.</translation>
     </message>
     <message>
         <source>Trace inputs</source>
@@ -11472,7 +11471,7 @@ Letture e scritture all’indirizzo di un argomento recuperato. Gli effetti dell
     </message>
     <message>
         <source>Viewport limit reached — zoom in to inspect remaining blocks</source>
-        <translation>Limite dell&apos;area visibile raggiunto — ingrandisci per esaminare i blocchi rimanenti</translation>
+        <translation>Limite dell'area visibile raggiunto — ingrandisci per esaminare i blocchi rimanenti</translation>
     </message>
 </context>
 <context>
@@ -11577,7 +11576,7 @@ Indicizzate %7 / %8 funzioni; %9; %10.</translation>
     </message>
     <message>
         <source>Known targets omitted by the depth or function limit. Work or index stops can leave further targets unobserved.</source>
-        <translation>Destinazioni note omesse dal limite di profondità o di funzioni. Le interruzioni del lavoro o dell&apos;indicizzazione possono lasciare altre destinazioni non osservate.</translation>
+        <translation>Destinazioni note omesse dal limite di profondità o di funzioni. Le interruzioni del lavoro o dell'indicizzazione possono lasciare altre destinazioni non osservate.</translation>
     </message>
     <message>
         <source>Length</source>
@@ -11613,7 +11612,7 @@ Indicizzate %7 / %8 funzioni; %9; %10.</translation>
     </message>
     <message>
         <source>One shortest observed witness; alternate paths remain in all call sites. Seeds have an empty path.</source>
-        <translation>Un testimone osservato di lunghezza minima; i percorsi alternativi restano nell&apos;insieme dei siti di chiamata. I semi hanno un percorso vuoto.</translation>
+        <translation>Un testimone osservato di lunghezza minima; i percorsi alternativi restano nell'insieme dei siti di chiamata. I semi hanno un percorso vuoto.</translation>
     </message>
     <message>
         <source>Original instruction: %1  %2 %3</source>
@@ -11637,7 +11636,7 @@ Indicizzate %7 / %8 funzioni; %9; %10.</translation>
     </message>
     <message>
         <source>Reviewing exact import identities and recovered call arguments. Collect SSA dependencies when starting the comparison to qualify contracts. Missing or ambiguous evidence remains visible.</source>
-        <translation>Esame delle identità esatte delle importazioni e degli argomenti di chiamata recuperati. Raccogli le dipendenze SSA all&apos;avvio del confronto per qualificare i contratti. Gli elementi probanti mancanti o ambigui restano visibili.</translation>
+        <translation>Esame delle identità esatte delle importazioni e degli argomenti di chiamata recuperati. Raccogli le dipendenze SSA all'avvio del confronto per qualificare i contratti. Gli elementi probanti mancanti o ambigui restano visibili.</translation>
     </message>
     <message>
         <source>Roles (zero-based): %1</source>
@@ -11701,7 +11700,7 @@ Indicizzate %7 / %8 funzioni; %9; %10.</translation>
     </message>
     <message>
         <source>Unresolved sites and coverage gaps across the input</source>
-        <translation>Siti irrisolti e lacune di copertura nell&apos;intero input</translation>
+        <translation>Siti irrisolti e lacune di copertura nell'intero input</translation>
     </message>
     <message>
         <source>complete</source>
@@ -11709,19 +11708,19 @@ Indicizzate %7 / %8 funzioni; %9; %10.</translation>
     </message>
     <message>
         <source>index scan complete</source>
-        <translation>scansione dell&apos;indice completa</translation>
+        <translation>scansione dell'indice completa</translation>
     </message>
     <message>
         <source>index scan partial</source>
-        <translation>scansione dell&apos;indice parziale</translation>
+        <translation>scansione dell'indice parziale</translation>
     </message>
     <message>
         <source>input discovery complete</source>
-        <translation>individuazione dell&apos;input completa</translation>
+        <translation>individuazione dell'input completa</translation>
     </message>
     <message>
         <source>input discovery partial</source>
-        <translation>individuazione dell&apos;input parziale</translation>
+        <translation>individuazione dell'input parziale</translation>
     </message>
 </context>
 <context>
@@ -11862,7 +11861,7 @@ Indicizzate %7 / %8 funzioni; %9; %10.</translation>
     </message>
     <message>
         <source>Entry evidence</source>
-        <translation>Elementi probanti dell&apos;ingresso</translation>
+        <translation>Elementi probanti dell'ingresso</translation>
     </message>
     <message>
         <source>Event</source>
@@ -11904,7 +11903,7 @@ Indicizzate %7 / %8 funzioni; %9; %10.</translation>
     </message>
     <message>
         <source>Heuristic confidence; structural similarity does not prove semantic equivalence.</source>
-        <translation>Confidenza euristica; la somiglianza strutturale non dimostra l&apos;equivalenza semantica.</translation>
+        <translation>Confidenza euristica; la somiglianza strutturale non dimostra l'equivalenza semantica.</translation>
     </message>
     <message>
         <source>Hypothesis</source>
@@ -12116,7 +12115,7 @@ Spiegazioni euristiche, comportamento non convalidato.
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
-        <translation>SSA non disponibile nell&apos;ambito raccolto</translation>
+        <translation>SSA non disponibile nell'ambito raccolto</translation>
     </message>
     <message>
         <source>Scan incomplete</source>
@@ -12383,7 +12382,7 @@ Copertura: %4% / %5% dei nodi SSA osservati in queste funzioni. Il controllo e g
     </message>
     <message>
         <source>Enable region analysis in comparison Settings, then compare again.</source>
-        <translation>Abilita l&apos;analisi delle regioni nelle impostazioni del confronto, poi confronta di nuovo.</translation>
+        <translation>Abilita l'analisi delle regioni nelle impostazioni del confronto, poi confronta di nuovo.</translation>
     </message>
     <message>
         <source>Inline</source>
@@ -12431,7 +12430,7 @@ Copertura: %4% / %5% dei nodi SSA osservati in queste funzioni. Il controllo e g
     </message>
     <message>
         <source>Select a hypothesis to inspect its shared spans.</source>
-        <translation>Seleziona un&apos;ipotesi per esaminarne gli intervalli condivisi.</translation>
+        <translation>Seleziona un'ipotesi per esaminarne gli intervalli condivisi.</translation>
     </message>
     <message>
         <source>Shared native instruction runs suggest possible transformations. Review competing explanations and uncovered code; these results do not validate behavior or patch presence.</source>
@@ -12522,11 +12521,11 @@ Copertura: %4% / %5% delle istruzioni ammesse, incluse le chiamate dirette assoc
     </message>
     <message>
         <source>Analyst review — NeverD</source>
-        <translation>Revisione dell&apos;analista — NeverD</translation>
+        <translation>Revisione dell'analista — NeverD</translation>
     </message>
     <message>
         <source>Analyst statements do not change computed matching or validate patch behavior. Authors are self-described. Save/export the comparison to keep this history on disk.</source>
-        <translation>Le dichiarazioni dell&apos;analista non cambiano le corrispondenze calcolate né convalidano il comportamento della patch. Gli autori si identificano autonomamente. Salva o esporta il confronto per conservare questa cronologia su disco.</translation>
+        <translation>Le dichiarazioni dell'analista non cambiano le corrispondenze calcolate né convalidano il comportamento della patch. Gli autori si identificano autonomamente. Salva o esporta il confronto per conservare questa cronologia su disco.</translation>
     </message>
     <message>
         <source>Append assessment</source>
@@ -12592,7 +12591,7 @@ Sostituisce: %2</translation>
     </message>
     <message>
         <source>Loading analyst history…</source>
-        <translation>Caricamento della cronologia dell&apos;analista…</translation>
+        <translation>Caricamento della cronologia dell'analista…</translation>
     </message>
     <message>
         <source>Manual assessment of %1 ↔ %2</source>
@@ -12675,7 +12674,7 @@ Sostituisce: %2</translation>
     </message>
     <message>
         <source>The worker could not acknowledge cancellation.</source>
-        <translation>Il processo non ha potuto confermare l&apos;annullamento.</translation>
+        <translation>Il processo non ha potuto confermare l'annullamento.</translation>
     </message>
     <message>
         <source>This worker does not support binary comparison.</source>
@@ -12728,7 +12727,7 @@ Lavoro di dimostrazione: %1; partizioni completate: %2; tentativi: %3
     </message>
     <message>
         <source>Check equal integer returns and defined termination in the lifted models, for all defined input bitvectors at matching register locations. Native-state equivalence and security are outside this check.</source>
-        <translation>Verifica l&apos;uguaglianza dei ritorni interi e la terminazione definita nei modelli tradotti in IR, per tutti i vettori di bit di input definiti in posizioni di registro corrispondenti. L&apos;equivalenza dello stato nativo e la sicurezza sono escluse da questo controllo.</translation>
+        <translation>Verifica l'uguaglianza dei ritorni interi e la terminazione definita nei modelli tradotti in IR, per tutti i vettori di bit di input definiti in posizioni di registro corrispondenti. L'equivalenza dello stato nativo e la sicurezza sono escluse da questo controllo.</translation>
     </message>
     <message>
         <source>Detail: %1
@@ -12744,7 +12743,7 @@ Lavoro di dimostrazione: %1; partizioni completate: %2; tentativi: %3
     </message>
     <message>
         <source>Equivalence remains unproved; this does not establish a difference.</source>
-        <translation>L&apos;equivalenza resta non dimostrata; questo non dimostra una differenza.</translation>
+        <translation>L'equivalenza resta non dimostrata; questo non dimostra una differenza.</translation>
     </message>
     <message>
         <source>Full report</source>
@@ -12764,7 +12763,7 @@ Questo risultato non valuta la vulnerabilità né lo stato della correzione.
     </message>
     <message>
         <source>Inputs or pairing changed. Select the function pair again.</source>
-        <translation>Gli input o l&apos;abbinamento sono cambiati. Seleziona di nuovo la coppia di funzioni.</translation>
+        <translation>Gli input o l'abbinamento sono cambiati. Seleziona di nuovo la coppia di funzioni.</translation>
     </message>
     <message>
         <source>Inputs: retained comparison sources.
@@ -12774,7 +12773,7 @@ Questo risultato non valuta la vulnerabilità né lo stato della correzione.
     </message>
     <message>
         <source>Lifting and checking this pair… Cancellation is cooperative.</source>
-        <translation>Traduzione in IR e controllo della coppia… L&apos;annullamento è cooperativo.</translation>
+        <translation>Traduzione in IR e controllo della coppia… L'annullamento è cooperativo.</translation>
     </message>
     <message>
         <source>Limits changed. Check again.</source>
@@ -12800,7 +12799,7 @@ Questo risultato non valuta la vulnerabilità né lo stato della correzione.
     </message>
     <message>
         <source>Pairing changed. Select the function pair again.</source>
-        <translation>L&apos;abbinamento è cambiato. Seleziona di nuovo la coppia di funzioni.</translation>
+        <translation>L'abbinamento è cambiato. Seleziona di nuovo la coppia di funzioni.</translation>
     </message>
     <message>
         <source>Primary %1 (%2) ↔ Secondary %3 (%4)</source>
@@ -16151,7 +16150,7 @@ Il grafo precedente è ancora disponibile.</translation>
         <translation>Nessuna operazione MedIR è associata a questa istruzione; l’ottimizzazione potrebbe averla rimossa.</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
         <translation>Il MedIR di questa funzione ha %1 righe, più di quante se ne leggano qui. Aprilo con «Genera MedIR».</translation>
     </message>
     <message>
@@ -16347,7 +16346,9 @@ Il grafo precedente è ancora disponibile.</translation>
         <source>Unknown</source>
         <translation>Sconosciuto</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>Copia comando di installazione</translation></message><message><source>Copied</source><translation>Copiato</translation></message><message><source>Open Package</source><translation>Apri pacchetto</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>Pacchetto scaricato: %1
+Installa con: %2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

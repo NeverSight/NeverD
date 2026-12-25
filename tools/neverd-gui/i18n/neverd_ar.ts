@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="ar" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,7 +135,7 @@
         <translation>إنشاء ملف LST(&amp;L)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
+        <source>Write the current function's listing to a text file</source>
         <translation>كتابة قائمة تفكيك الدالة الحالية في ملف نصي</translation>
     </message>
     <message>
@@ -144,7 +143,7 @@
         <translation>إنشاء ملف C(&amp;C)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
+        <source>Write the current function's pseudocode to a C file</source>
         <translation>كتابة الشيفرة الزائفة للدالة الحالية في ملف C</translation>
     </message>
     <message>
@@ -520,7 +519,7 @@
         <translation>توليد LowIR(&amp;L)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
+        <source>Show the current function's LowIR</source>
         <translation>إظهار LowIR للدالة الحالية</translation>
     </message>
     <message>
@@ -528,7 +527,7 @@
         <translation>توليد MedIR(&amp;M)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
+        <source>Show the current function's MedIR</source>
         <translation>إظهار MedIR للدالة الحالية</translation>
     </message>
     <message>
@@ -536,7 +535,7 @@
         <translation>توليد HighIR(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
+        <source>Show the current function's HighIR</source>
         <translation>إظهار HighIR للدالة الحالية</translation>
     </message>
     <message>
@@ -544,7 +543,7 @@
         <translation>توليد LLVM IR(&amp;I)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
+        <source>Show the current function's LLVM IR</source>
         <translation>إظهار LLVM IR للدالة الحالية</translation>
     </message>
     <message>
@@ -944,7 +943,7 @@
         <translation>رقم(&amp;N)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
+        <source>Show the operand's number as the listing chooses</source>
         <translation>عرض رقم المعامل كما تختاره قائمة التفكيك</translation>
     </message>
     <message>
@@ -952,7 +951,7 @@
         <translation>ست عشري(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
+        <source>Show the operand's number in hexadecimal</source>
         <translation>عرض رقم المعامل بالنظام الست عشري</translation>
     </message>
     <message>
@@ -960,7 +959,7 @@
         <translation>عشري(&amp;D)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
+        <source>Show the operand's number in decimal</source>
         <translation>عرض رقم المعامل بالنظام العشري</translation>
     </message>
     <message>
@@ -968,7 +967,7 @@
         <translation>ثنائي(&amp;B)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
+        <source>Show the operand's number in binary</source>
         <translation>عرض رقم المعامل بالنظام الثنائي</translation>
     </message>
     <message>
@@ -976,7 +975,7 @@
         <translation>حرف(&amp;C)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
+        <source>Show the operand's number as characters</source>
         <translation>عرض رقم المعامل كأحرف</translation>
     </message>
     <message>
@@ -984,7 +983,7 @@
         <translation>إزاحة(&amp;O)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
+        <source>Show the operand's number as the address it names</source>
         <translation>عرض رقم المعامل كالعنوان الذي يشير إليه</translation>
     </message>
     <message>
@@ -992,7 +991,7 @@
         <translation>تغيير الإشارة(&amp;S)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
+        <source>Show the operand's number with its sign changed</source>
         <translation>عرض رقم المعامل بإشارة معكوسة</translation>
     </message>
     <message>
@@ -1000,7 +999,7 @@
         <translation>النفي على مستوى البت(&amp;G)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
+        <source>Show the operand's number with its bits inverted</source>
         <translation>عرض رقم المعامل مع عكس البتات</translation>
     </message>
     <message>
@@ -1072,7 +1071,7 @@
         <translation>إزاحة البنية(&amp;T)...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
         <translation>عرض المعامل كعضو في نوع محلي، مع ترتيب الأنواع حسب مدى توافق وصول الشيفرة معها</translation>
     </message>
     <message>
@@ -1096,7 +1095,7 @@
         <translation>مكتبات الأنواع(&amp;A)</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
         <translation>عرض مكتبات الأنواع التي تنضم إلى أنواع البرنامج، وإضافة مكتبة أو إزالتها</translation>
     </message>
     <message>
@@ -5672,8 +5671,8 @@ Double-click to go to the declaration.</source>
         <translation>طريقة النقل</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>الوسائط بصيغة JSON، مثل ‎[&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>الوسائط بصيغة JSON، مثل ‎["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5786,7 +5785,7 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
+        <source>Unexpected character '%1'</source>
         <translation>حرف غير متوقع «%1»</translation>
     </message>
     <message>
@@ -5798,11 +5797,11 @@ Double-click to go to the declaration.</source>
         <translation>نص غير متوقع بعد التعبير</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
+        <source>Unknown name '%1'</source>
         <translation>اسم غير معروف «%1»</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
+        <source>Missing ')'</source>
         <translation>القوس «‎)‎» مفقود</translation>
     </message>
     <message>
@@ -6008,7 +6007,7 @@ Double-click to go to the declaration.</source>
         <translation>تغيّرت قاعدة البيانات</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
         <translation>تغيّر %1 بعد أن فتحته مساحة العمل هذه، ربما في NeverD آخر. هل تريد استبدال محتواه الحالي بمشروع مساحة العمل هذه؟</translation>
     </message>
     <message>
@@ -6210,8 +6209,8 @@ Signed: %4</source>
         <translation>منصة عمل تفاعلية للتفكيك وفك الترجمة.</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>مرخّص بموجب رخصة GNU Affero General Public License v3. معظم الأيقونات هي &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; من Microsoft، وتُستخدم بموجب &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;؛ وصيغ المعاملات مخططات لـ JetBrains Mono NL؛ وكروم عناصر التحكم وحروف البدء السريع والشعار من NeverD.</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>مرخّص بموجب رخصة GNU Affero General Public License v3. معظم الأيقونات هي &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; من Microsoft، وتُستخدم بموجب &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;؛ وصيغ المعاملات مخططات لـ JetBrains Mono NL؛ وكروم عناصر التحكم وحروف البدء السريع والشعار من NeverD.</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6470,7 +6469,7 @@ Signed: %4</source>
         <translation>استخدام PDB غير مُتحقَّق منه للتحليل</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
         <translation>لا يحمل ملف PE هذا هوية (GUID/age) لمطابقة ملف PDB. تتطابق المعمارية وتخطيط الأقسام في ملف PDB المحدد، لكن لا يمكن التحقق من بنائه.
@@ -7672,8 +7671,8 @@ Target %1</source>
         <translation>  d [expr]          فك ترجمة الدالة الحالية أو المحددة</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    البحث في الملف الثنائي</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    البحث في الملف الثنائي</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7806,7 +7805,7 @@ Target %1</source>
         <translation>قد يكون هذا الملف مفتوحًا بالفعل في NeverD آخر (%1)</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
         <translation>تُرك %1 كما هو؛ فهو لا يتضمن تغييرات مساحة العمل هذه.</translation>
     </message>
     <message>
@@ -7890,15 +7889,15 @@ Target %1</source>
         <translation>تم حفظ قاعدة البيانات: %1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
         <translation>تصف ملفات المشروع إصدارًا آخر من %1 ‏(SHA-256 ‏%2…)؛ قد لا تطابق عناوينها هذا الإصدار. يسجّل التعديل التالي هذا الإصدار.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
         <translation>تغيّرت ملفات المشروع على القرص وتم تحميلها؛ يبدأ التراجع من هنا.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
         <translation>تغيّرت ملفات المشروع على القرص وتم تحميلها؛ يبدأ التراجع من هنا. التعليقات غير المحفوظة التي أُبقيت فوقها: %1</translation>
     </message>
     <message>
@@ -8072,7 +8071,7 @@ Target %1</source>
         <translation>نوع المعالج(&amp;Y)</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
+        <source>The file's header states the processor</source>
         <translation>يحدد رأس الملف المعالج</translation>
     </message>
     <message>
@@ -8112,11 +8111,11 @@ Target %1</source>
         <translation>لا يستطيع NeverD تحميل هذا الملف: %1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
         <translation>مُدرج بسبب اسم الملف فقط؛ محتواه لا يدل على هذا التنسيق</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
         <translation>اسم الملف وحده يوحي بتنسيق؛ اختر صفًا لتحميل الملف بهذه الطريقة</translation>
     </message>
     <message>
@@ -8132,7 +8131,7 @@ Target %1</source>
         <translation>العنوان الأساسي لتحميل الملف</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
+        <source>Choose the processor the file's code runs on</source>
         <translation>اختر المعالج الذي تعمل عليه شيفرة الملف</translation>
     </message>
     <message>
@@ -8375,7 +8374,7 @@ Target %1</source>
         <translation>هل تريد استعراض القرص بحثًا عن ملف PDB؟</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
         <translation>لا توجد نسخة مطابقة على هذا الكمبيوتر. لا يُرسَل للبحث عنها سوى اسم ملف PDB وهوية بنائه.</translation>
     </message>
     <message>
@@ -8403,7 +8402,7 @@ Target %1</source>
         <translation>الملف الذي تم تنزيله ليس ملف PDB الخاص بهذا البناء.</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
+        <source>Could not find PDB file '%1'.</source>
         <translation>تعذّر العثور على ملف PDB «%1».</translation>
     </message>
     <message>
@@ -9521,7 +9520,7 @@ Target %1</source>
         <translation>ملف MAP من ‎%1، عدد الأسماء: %2. لا يسجّل شيئًا يمكن مطابقته مع ملف الإدخال.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
         <translation>ملف MAP من ‎%1، عدد الأسماء: %2. يسجّل ختم البناء ‎%3، لكن ختم ملف الإدخال ‎%4: إنه ينتمي إلى بناء آخر.</translation>
     </message>
     <message>
@@ -9529,7 +9528,7 @@ Target %1</source>
         <translation>ملف MAP من ‎%1، عدد الأسماء: %2. يضع ‎%3 عند ‎%4 (عدد البايتات: ‎%5)، لكن ملف الإدخال يضعه عند ‎%6 (عدد البايتات: ‎%7): إنه ينتمي إلى بناء آخر.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
         <translation>ملف MAP من ‎%1، عدد الأسماء: %2. عدد دواله الواقعة خارج شيفرة ملف الإدخال: ‎%3 من ‎%4، إنه ينتمي إلى بناء آخر.</translation>
     </message>
     <message>
@@ -9639,7 +9638,7 @@ Target %1</source>
         <translation>الإزاحة</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
+        <source>Reading what the code does through the operand's pointer…</source>
         <translation>جارٍ قراءة ما تفعله الشيفرة عبر مؤشر المعامل…</translation>
     </message>
     <message>
@@ -9663,7 +9662,7 @@ Target %1</source>
         <translation>لا يحتوي البرنامج على بنى أو اتحادات. صرّح عنها في الأنواع المحلية (%1‎).</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
         <translation>يشير المسجل إلى %1 بايت داخل %2، عند %3: تقرأ عمليات الوصول التي تسبقه الأعضاءَ الأسبق في السجل، كما يتراجع عنه CONTAINING_RECORD.</translation>
     </message>
     <message>
@@ -9671,7 +9670,7 @@ Target %1</source>
         <translation>النوع</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
             <numerusform>رُتبت الأنواع حسب كيفية وقوع وصول الدالة عبر %1 على أعضائها (%n).</numerusform>
             <numerusform>رُتبت الأنواع حسب كيفية وقوع وصول الدالة عبر %1 على أعضائها (%n).</numerusform>
@@ -9737,11 +9736,11 @@ Target %1</source>
         <translation>جارٍ قراءة ما تفعله الشيفرة عبر المعامل…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
+        <source>The parameter's name, which the declaration keeps</source>
         <translation>اسم المعامل، الذي يحتفظ به التصريح</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
             <numerusform>الأنواع مرتبة حسب وقوع %n وصول للدالة عبر %1، حيث يصل %2، على أعضائها.</numerusform>
             <numerusform>الأنواع مرتبة حسب وقوع %n وصول للدالة عبر %1، حيث يصل %2، على أعضائها.</numerusform>
@@ -9790,7 +9789,7 @@ Target %1</source>
         <translation>عند العمود %1: %2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
         <translation>إعادة تصريح الدالة إلى معلومات التصحيح والتحليل</translation>
     </message>
     <message>
@@ -9825,7 +9824,7 @@ Target %1</source>
         <translation>التصريح الذي أعطيته لـ %1، يُقرأ مقابل الأنواع المحلية أثناء الكتابة.</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
         <translation>تصريح الدالة لا يُقرأ، لذا لا يمكن تعيين أنواع معاملاتها واحدًا تلو الآخر. عيّن نوع الدالة بدلًا من ذلك.</translation>
     </message>
     <message>
@@ -9833,7 +9832,7 @@ Target %1</source>
         <translation>النوع</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
+        <source>Use the &amp;analysis' type</source>
         <translation>استخدام نوع التحليل(&amp;A)</translation>
     </message>
     <message>
@@ -9920,11 +9919,11 @@ Target %1</source>
         <translation>مستبعدة لأن البرنامج يعطي نوعًا تحتويه حجمًا آخر: %1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
+        <source>1 type library joins the program's types.</source>
         <translation>مكتبة أنواع واحدة منضمة إلى أنواع البرنامج.</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
             <numerusform>%n مكتبة أنواع منضمة إلى أنواع البرنامج.</numerusform>
             <numerusform>%n مكتبة أنواع منضمة إلى أنواع البرنامج.</numerusform>
@@ -9935,7 +9934,7 @@ Target %1</source>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
+        <source>No type library joins the program's types.</source>
         <translation>لا توجد مكتبة أنواع منضمة إلى أنواع البرنامج.</translation>
     </message>
     <message>
@@ -9951,7 +9950,7 @@ Target %1</source>
         <translation>إضافة مكتبة أنواع</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
+        <source>Libraries whose records lay out as the program's:</source>
         <translation>المكتبات التي تُرتَّب سجلاتها كسجلات البرنامج:</translation>
     </message>
     <message>
@@ -9959,7 +9958,7 @@ Target %1</source>
         <translation>إضافة</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
+        <source>Reading the program's types again...</source>
         <translation>جارٍ إعادة قراءة أنواع البرنامج...</translation>
     </message>
     <message>
@@ -10699,7 +10698,7 @@ Boundaries: primary %12; secondary %13. Reference identities: %14.</source>
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
 يزيل الزوج الحالي للمرشح %1 ↔ %2 · %3.</translation>
     </message>
@@ -16299,7 +16298,7 @@ Your previous graph is still available.</source>
         <translation>لا توجد عملية MedIR مرتبطة بهذه التعليمة؛ ربما أزالها التحسين.</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
         <translation>يحتوي MedIR لهذه الدالة على %1 سطرًا، أكثر مما يُقرأ هنا. افتحه عبر «توليد MedIR».</translation>
     </message>
     <message>
@@ -16495,7 +16494,9 @@ Your previous graph is still available.</source>
         <source>Unknown</source>
         <translation>غير معروف</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>نسخ أمر التثبيت</translation></message><message><source>Copied</source><translation>تم النسخ</translation></message><message><source>Open Package</source><translation>فتح الحزمة</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>الحزمة المنزّلة: %1
+التثبيت باستخدام: %2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

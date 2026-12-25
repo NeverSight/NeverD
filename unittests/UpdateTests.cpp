@@ -4,23 +4,41 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 
+using neverd::update::applyPortableArchive;
+using neverd::update::assetForMode;
 using neverd::update::Channel;
 using neverd::update::compareRelease;
 using neverd::update::defaultChannel;
 using neverd::update::detectInstallMode;
 using neverd::update::InstallMode;
+using neverd::update::installModeCanApply;
+using neverd::update::installModeCanDownload;
+using neverd::update::installModeIsSystemPackage;
 using neverd::update::InstallProbe;
 using neverd::update::isNewerRelease;
 using neverd::update::macPackageSignatureAccepted;
 using neverd::update::parseGitHubReleases;
 using neverd::update::parseManifest;
 using neverd::update::parseReleaseId;
+using neverd::update::PortableApplyRequest;
+using neverd::update::portableApplyRequestIsSafe;
+using neverd::update::sha256File;
 using neverd::update::sha256FromSums;
 using neverd::update::sha256Hex;
+using neverd::update::swapPortableDirectories;
+using neverd::update::systemPackageInstallCommand;
+using neverd::update::updatePathIsSafe;
+using neverd::update::UpdateRelease;
+using neverd::update::writePortableApplyHelper;
 
 TEST(UpdateVersion, ParsesStableAndNightly) {
   const auto Stable = parseReleaseId("v3389.0.1");
@@ -171,3 +189,199 @@ TEST(UpdateMacPackage, AcceptsPinnedDeveloperIdInstaller) {
       "Developer ID Installer: Other (TEAMIDTEAM)"));
   EXPECT_FALSE(macPackageSignatureAccepted("Apple Development"));
 }
+
+TEST(UpdateSums, MatchesDebianNightlyTildeAndDotSpellings) {
+  const char *Sums =
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  "
+      "neverd_3389.0.1~nightly.20261225-1_amd64.deb\n";
+  const auto Digest =
+      sha256FromSums(Sums, "neverd_3389.0.1.nightly.20261225-1_amd64.deb");
+  ASSERT_TRUE(Digest);
+  EXPECT_EQ(*Digest,
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
+  EXPECT_EQ(neverd::support::sha256FromSums(
+                Sums, "neverd_3389.0.1~nightly.20261225-1_amd64.deb"),
+            Digest);
+}
+
+TEST(UpdateAssets, SelectsTheArchiveForEachInstallMode) {
+  UpdateRelease Release;
+  Release.Assets = {
+      {"NeverD.pkg", "https://example.test/NeverD.pkg", 1, "", {}},
+      {"neverd-macos-arm64.tar.xz",
+       "https://example.test/mac.tar.xz",
+       1,
+       "",
+       {}},
+      {"neverd-windows-x86_64.zip", "https://example.test/win.zip", 1, "", {}},
+      {"neverd-linux-x86_64.tar.xz",
+       "https://example.test/linux.tar.xz",
+       1,
+       "",
+       {}},
+      {"neverd_1-1_amd64.deb", "https://example.test/neverd.deb", 1, "", {}},
+      {"neverd-1-1-x86_64.pkg.tar.zst",
+       "https://example.test/arch.pkg.tar.zst",
+       1,
+       "",
+       {}},
+  };
+  ASSERT_TRUE(assetForMode(Release, InstallMode::MacOSSignedPkg));
+  EXPECT_EQ(assetForMode(Release, InstallMode::MacOSSignedPkg)->Name,
+            "NeverD.pkg");
+  EXPECT_EQ(assetForMode(Release, InstallMode::MacOSPortableTar)->Name,
+            "neverd-macos-arm64.tar.xz");
+  EXPECT_EQ(assetForMode(Release, InstallMode::WindowsPortableZip)->Name,
+            "neverd-windows-x86_64.zip");
+  EXPECT_EQ(assetForMode(Release, InstallMode::LinuxPortableTar)->Name,
+            "neverd-linux-x86_64.tar.xz");
+  EXPECT_EQ(assetForMode(Release, InstallMode::LinuxDeb)->Name,
+            "neverd_1-1_amd64.deb");
+  EXPECT_EQ(assetForMode(Release, InstallMode::LinuxArch)->Name,
+            "neverd-1-1-x86_64.pkg.tar.zst");
+}
+
+TEST(UpdateInstallMode, PortableModesCanApplyAndPackagesDownload) {
+  EXPECT_TRUE(installModeCanApply(InstallMode::MacOSSignedPkg));
+  EXPECT_TRUE(installModeCanApply(InstallMode::WindowsPortableZip));
+  EXPECT_TRUE(installModeCanApply(InstallMode::LinuxPortableTar));
+  EXPECT_TRUE(installModeCanApply(InstallMode::MacOSPortableTar));
+  EXPECT_FALSE(installModeCanApply(InstallMode::LinuxDeb));
+  EXPECT_TRUE(installModeCanDownload(InstallMode::LinuxDeb));
+  EXPECT_TRUE(installModeIsSystemPackage(InstallMode::LinuxArch));
+  EXPECT_EQ(
+      systemPackageInstallCommand(InstallMode::LinuxDeb, "/tmp/neverd.deb"),
+      "sudo apt install '/tmp/neverd.deb'");
+  EXPECT_EQ(systemPackageInstallCommand(InstallMode::LinuxArch,
+                                        "/tmp/neverd.pkg.tar.zst"),
+            "sudo pacman -U '/tmp/neverd.pkg.tar.zst'");
+}
+
+namespace {
+
+std::filesystem::path makeTempDir(const std::string &Name) {
+  const auto Root =
+      std::filesystem::temp_directory_path() / ("neverd-update-" + Name);
+  std::filesystem::remove_all(Root);
+  std::filesystem::create_directories(Root);
+  return Root;
+}
+
+void writeFile(const std::filesystem::path &Path, std::string_view Text) {
+  std::filesystem::create_directories(Path.parent_path());
+  std::ofstream Out(Path);
+  Out << Text;
+}
+
+} // namespace
+
+TEST(UpdatePortableApply, RejectsUnsafePathsAndSystemRoots) {
+  std::string Error;
+  EXPECT_FALSE(updatePathIsSafe("relative/path", &Error));
+  EXPECT_FALSE(updatePathIsSafe("/tmp/../etc/passwd", &Error));
+  PortableApplyRequest Request;
+  Request.Mode = InstallMode::LinuxPortableTar;
+  Request.ArchivePath = "/tmp/neverd.tar.xz";
+  Request.ArchiveSha256 =
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  Request.InstallRoot = "/opt/neverd";
+  Request.HelperDirectory = "/tmp/neverd-updates";
+  Request.RelaunchPath = "/opt/neverd/bin/neverd-gui";
+  EXPECT_FALSE(portableApplyRequestIsSafe(Request, &Error));
+  Request.InstallRoot = "/tmp/NeverD-portable";
+  Request.HelperDirectory = "/tmp/NeverD-portable/helper";
+  EXPECT_FALSE(portableApplyRequestIsSafe(Request, &Error));
+}
+
+TEST(UpdatePortableApply, WritesHelpersThatWaitVerifyAndStayOutsideInstall) {
+  const auto Root = makeTempDir("helper");
+  PortableApplyRequest Request;
+#ifdef _WIN32
+  Request.Mode = InstallMode::WindowsPortableZip;
+  Request.ArchivePath = (Root / "update.zip").string();
+  Request.InstallRoot = (Root / "install").string();
+  Request.RelaunchPath = (Root / "install" / "bin" / "neverd-gui.exe").string();
+#else
+  Request.Mode = InstallMode::LinuxPortableTar;
+  Request.ArchivePath = (Root / "update.tar.xz").string();
+  Request.InstallRoot = (Root / "install").string();
+  Request.RelaunchPath = (Root / "install" / "bin" / "neverd-gui").string();
+#endif
+  Request.ArchiveSha256 =
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  Request.HelperDirectory = (Root / "cache").string();
+  Request.GuiPid = 4242;
+  Request.WorkerPid = 4343;
+  std::filesystem::create_directories(Request.InstallRoot);
+  std::string Error;
+  const auto Helper = writePortableApplyHelper(Request, &Error);
+  ASSERT_TRUE(Helper) << Error;
+  EXPECT_EQ(Helper->find(Request.InstallRoot), std::string::npos);
+  std::ifstream In(*Helper);
+  std::string Script((std::istreambuf_iterator<char>(In)),
+                     std::istreambuf_iterator<char>());
+  EXPECT_NE(Script.find("4242"), std::string::npos);
+  EXPECT_NE(Script.find(Request.ArchiveSha256), std::string::npos);
+#ifdef _WIN32
+  EXPECT_NE(Script.find("Wait-Process"), std::string::npos);
+  EXPECT_NE(Script.find("Expand-Archive"), std::string::npos);
+  EXPECT_EQ(Script.find("Invoke-Expression"), std::string::npos);
+#else
+  EXPECT_NE(Script.find("kill -0"), std::string::npos);
+  EXPECT_NE(Script.find("tar -xJf"), std::string::npos);
+  EXPECT_EQ(Script.find("eval "), std::string::npos);
+#endif
+}
+
+TEST(UpdatePortableApply, SwapsDirectoriesAndRollsBackOnFailure) {
+  const auto Root = makeTempDir("swap");
+  const auto Install = Root / "install";
+  const auto Payload = Root / "payload";
+  const auto Backup = Root / "backup";
+  writeFile(Install / "marker.txt", "old");
+  writeFile(Payload / "marker.txt", "new");
+  std::string Error;
+  ASSERT_TRUE(swapPortableDirectories(Install.string(), Payload.string(),
+                                      Backup.string(), &Error))
+      << Error;
+  std::ifstream In(Install / "marker.txt");
+  std::string Text;
+  In >> Text;
+  EXPECT_EQ(Text, "new");
+  EXPECT_FALSE(std::filesystem::exists(Backup));
+
+  writeFile(Install / "marker.txt", "current");
+  EXPECT_FALSE(swapPortableDirectories(Install.string(),
+                                       (Root / "missing-payload").string(),
+                                       Backup.string(), &Error));
+  std::ifstream Restored(Install / "marker.txt");
+  Restored >> Text;
+  EXPECT_EQ(Text, "current");
+}
+
+#ifndef _WIN32
+TEST(UpdatePortableApply, ExtractsTarAndReplacesThePortableRoot) {
+  const auto Root = makeTempDir("apply");
+  const auto Install = Root / "install";
+  const auto Payload = Root / "payload" / "NeverD";
+  const auto Archive = Root / "update.tar.xz";
+  writeFile(Install / "bin" / "neverd-gui", "old-gui");
+  writeFile(Payload / "bin" / "neverd-gui", "new-gui");
+  const auto Tar = std::string("tar -cJf ") + Archive.string() + " -C " +
+                   (Root / "payload").string() + " NeverD";
+  ASSERT_EQ(std::system(Tar.c_str()), 0);
+  PortableApplyRequest Request;
+  Request.Mode = InstallMode::LinuxPortableTar;
+  Request.ArchivePath = Archive.string();
+  Request.ArchiveSha256 = *sha256File(Archive.string());
+  Request.InstallRoot = Install.string();
+  Request.HelperDirectory = (Root / "cache").string();
+  Request.RelaunchPath = (Install / "bin" / "neverd-gui").string();
+  std::string Error;
+  ASSERT_TRUE(applyPortableArchive(Request, &Error)) << Error;
+  std::ifstream In(Install / "bin" / "neverd-gui");
+  std::string Text;
+  In >> Text;
+  EXPECT_EQ(Text, "new-gui");
+}
+#endif

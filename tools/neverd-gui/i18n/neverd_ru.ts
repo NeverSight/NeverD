@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="ru" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,7 +135,7 @@
         <translation>&amp;Создать файл LST...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
+        <source>Write the current function's listing to a text file</source>
         <translation>Записать листинг текущей функции в текстовый файл</translation>
     </message>
     <message>
@@ -144,7 +143,7 @@
         <translation>Создать &amp;файл C...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
+        <source>Write the current function's pseudocode to a C file</source>
         <translation>Записать псевдокод текущей функции в файл C</translation>
     </message>
     <message>
@@ -520,7 +519,7 @@
         <translation>&amp;Сгенерировать LowIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
+        <source>Show the current function's LowIR</source>
         <translation>Показать LowIR текущей функции</translation>
     </message>
     <message>
@@ -528,7 +527,7 @@
         <translation>С&amp;генерировать MedIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
+        <source>Show the current function's MedIR</source>
         <translation>Показать MedIR текущей функции</translation>
     </message>
     <message>
@@ -536,7 +535,7 @@
         <translation>Сг&amp;енерировать HighIR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
+        <source>Show the current function's HighIR</source>
         <translation>Показать HighIR текущей функции</translation>
     </message>
     <message>
@@ -544,7 +543,7 @@
         <translation>Сге&amp;нерировать LLVM IR</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
+        <source>Show the current function's LLVM IR</source>
         <translation>Показать LLVM IR текущей функции</translation>
     </message>
     <message>
@@ -944,7 +943,7 @@
         <translation>&amp;Число</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
+        <source>Show the operand's number as the listing chooses</source>
         <translation>Показать число операнда в формате листинга по умолчанию</translation>
     </message>
     <message>
@@ -952,7 +951,7 @@
         <translation>&amp;Шестнадцатеричное</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
+        <source>Show the operand's number in hexadecimal</source>
         <translation>Показать число операнда в шестнадцатеричном виде</translation>
     </message>
     <message>
@@ -960,7 +959,7 @@
         <translation>&amp;Десятичное</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
+        <source>Show the operand's number in decimal</source>
         <translation>Показать число операнда в десятичном виде</translation>
     </message>
     <message>
@@ -968,7 +967,7 @@
         <translation>Д&amp;воичное</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
+        <source>Show the operand's number in binary</source>
         <translation>Показать число операнда в двоичном виде</translation>
     </message>
     <message>
@@ -976,7 +975,7 @@
         <translation>&amp;Символ</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
+        <source>Show the operand's number as characters</source>
         <translation>Показать число операнда как символы</translation>
     </message>
     <message>
@@ -984,7 +983,7 @@
         <translation>С&amp;мещение</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
+        <source>Show the operand's number as the address it names</source>
         <translation>Показать число операнда как адрес, на который оно указывает</translation>
     </message>
     <message>
@@ -992,7 +991,7 @@
         <translation>Сменить &amp;знак</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
+        <source>Show the operand's number with its sign changed</source>
         <translation>Показать число операнда с противоположным знаком</translation>
     </message>
     <message>
@@ -1000,7 +999,7 @@
         <translation>&amp;Побитовое отрицание</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
+        <source>Show the operand's number with its bits inverted</source>
         <translation>Показать число операнда с инвертированными битами</translation>
     </message>
     <message>
@@ -1072,7 +1071,7 @@
         <translation>Смещение в с&amp;труктуре...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
         <translation>Показать операнд как поле локального типа; типы упорядочены по тому, насколько им соответствуют обращения кода</translation>
     </message>
     <message>
@@ -1096,7 +1095,7 @@
         <translation>Библиотеки типо&amp;в</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
         <translation>Показать библиотеки типов, присоединённые к типам программы, и добавить или исключить одну</translation>
     </message>
     <message>
@@ -5657,8 +5656,8 @@ Double-click to go to the declaration.</source>
         <translation>Транспорт</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>Аргументы в формате JSON, например [&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>Аргументы в формате JSON, например ["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5771,7 +5770,7 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
+        <source>Unexpected character '%1'</source>
         <translation>Неожиданный символ «%1»</translation>
     </message>
     <message>
@@ -5783,11 +5782,11 @@ Double-click to go to the declaration.</source>
         <translation>Неожиданный текст после выражения</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
+        <source>Unknown name '%1'</source>
         <translation>Неизвестное имя «%1»</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
+        <source>Missing ')'</source>
         <translation>Отсутствует «)»</translation>
     </message>
     <message>
@@ -5990,7 +5989,7 @@ Double-click to go to the declaration.</source>
         <translation>База данных изменена</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
         <translation>%1 изменился после открытия в этой рабочей области, возможно, в другом экземпляре NeverD. Заменить его текущее содержимое проектом этой рабочей области?</translation>
     </message>
     <message>
@@ -6192,8 +6191,8 @@ Signed: %4</source>
         <translation>Интерактивная среда для дизассемблирования и декомпиляции.</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>Распространяется по лицензии GNU Affero General Public License v3. Большинство значков — &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; от Microsoft, используемые по лицензии &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; форматы операндов — контуры JetBrains Mono NL; хром элементов управления, глифы быстрого старта и логотип — NeverD.</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>Распространяется по лицензии GNU Affero General Public License v3. Большинство значков — &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; от Microsoft, используемые по лицензии &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; форматы операндов — контуры JetBrains Mono NL; хром элементов управления, глифы быстрого старта и логотип — NeverD.</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6452,7 +6451,7 @@ Signed: %4</source>
         <translation>Использовать непроверенный PDB для анализа</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
         <translation>В этом PE нет идентификатора PDB (GUID/age) для сопоставления. Архитектура и расположение секций выбранного PDB совпадают, но его сборку нельзя проверить.
@@ -7654,8 +7653,8 @@ Target %1</source>
         <translation>  d [expr]          декомпилировать текущую или указанную функцию</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    искать в двоичном файле</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    искать в двоичном файле</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7788,7 +7787,7 @@ Target %1</source>
         <translation>Возможно, этот файл уже открыт в другом экземпляре NeverD (%1)</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
         <translation>%1 оставлен без изменений; изменения этой рабочей области в него не вошли.</translation>
     </message>
     <message>
@@ -7872,15 +7871,15 @@ Target %1</source>
         <translation>База данных сохранена: %1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
         <translation>Файлы проекта описывают другую сборку %1 (SHA-256 %2…); их адреса могут не совпадать с этой. Следующее изменение запишет эту сборку.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
         <translation>Файлы проекта изменились на диске и были загружены; отмена начинается отсюда.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
         <translation>Файлы проекта изменились на диске и были загружены; отмена начинается отсюда. Несохранённые комментарии, сохранённые поверх: %1</translation>
     </message>
     <message>
@@ -8051,7 +8050,7 @@ Target %1</source>
         <translation>&amp;Тип процессора</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
+        <source>The file's header states the processor</source>
         <translation>Процессор определяется заголовком файла</translation>
     </message>
     <message>
@@ -8091,11 +8090,11 @@ Target %1</source>
         <translation>NeverD не может загрузить этот файл: %1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
         <translation>Указан только из-за имени файла; содержимое не указывает на этот формат</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
         <translation>Формат подсказывает только имя файла; выберите строку, чтобы загрузить файл в этом формате</translation>
     </message>
     <message>
@@ -8111,7 +8110,7 @@ Target %1</source>
         <translation>Базовый адрес загрузки файла</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
+        <source>Choose the processor the file's code runs on</source>
         <translation>Выберите процессор, на котором выполняется код файла</translation>
     </message>
     <message>
@@ -8354,7 +8353,7 @@ Target %1</source>
         <translation>Найти файл PDB на диске?</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
         <translation>На этом компьютере нет подходящей копии. Для поиска отправляются только имя и идентификатор сборки PDB.</translation>
     </message>
     <message>
@@ -8382,7 +8381,7 @@ Target %1</source>
         <translation>Загруженный файл не является PDB этой сборки.</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
+        <source>Could not find PDB file '%1'.</source>
         <translation>Не удалось найти файл PDB «%1».</translation>
     </message>
     <message>
@@ -9464,7 +9463,7 @@ Target %1</source>
         <translation>MAP-файл %1, имён: %2. В нём нет данных для сверки с входным файлом.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
         <translation>MAP-файл %1, имён: %2. В нём записана метка времени сборки %3, а у входного файла — %4: он относится к другой сборке.</translation>
     </message>
     <message>
@@ -9472,7 +9471,7 @@ Target %1</source>
         <translation>MAP-файл %1, имён: %2. Он размещает %3 по адресу %4 (байт: %5), а во входном файле — по адресу %6 (байт: %7): он относится к другой сборке.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
         <translation>MAP-файл %1, имён: %2. Функций вне кода входного файла: %3 из %4 — он относится к другой сборке.</translation>
     </message>
     <message>
@@ -9567,7 +9566,7 @@ Target %1</source>
         <translation>Смещение</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
+        <source>Reading what the code does through the operand's pointer…</source>
         <translation>Чтение того, что код делает через указатель операнда…</translation>
     </message>
     <message>
@@ -9591,7 +9590,7 @@ Target %1</source>
         <translation>В программе нет структур и объединений. Объявите их в окне «Локальные типы» (%1).</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
         <translation>Регистр указывает на %1 байт внутрь %2, на %3: обращения перед ним читают более ранние поля записи, как это отменяет CONTAINING_RECORD.</translation>
     </message>
     <message>
@@ -9599,7 +9598,7 @@ Target %1</source>
         <translation>Тип</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
             <numerusform>Типы упорядочены по тому, как %n обращение функции через %1 попадает на их поля.</numerusform>
             <numerusform>Типы упорядочены по тому, как %n обращения функции через %1 попадают на их поля.</numerusform>
@@ -9659,11 +9658,11 @@ Target %1</source>
         <translation>Чтение того, что код делает через параметр…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
+        <source>The parameter's name, which the declaration keeps</source>
         <translation>Имя параметра, которое сохраняет объявление</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
             <numerusform>Типы упорядочены по тому, как %n обращение функции через %1, куда передаётся %2, попадает на их поля.</numerusform>
             <numerusform>Типы упорядочены по тому, как %n обращения функции через %1, куда передаётся %2, попадают на их поля.</numerusform>
@@ -9706,7 +9705,7 @@ Target %1</source>
         <translation>В столбце %1: %2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
         <translation>Вернуть объявление функции её отладочной информации и анализу</translation>
     </message>
     <message>
@@ -9738,7 +9737,7 @@ Target %1</source>
         <translation>Объявление, которое вы дали %1; читается по локальным типам по мере ввода.</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
         <translation>Объявление функции не читается, поэтому её параметры нельзя типизировать по одному. Задайте вместо этого тип функции.</translation>
     </message>
     <message>
@@ -9746,7 +9745,7 @@ Target %1</source>
         <translation>Тип</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
+        <source>Use the &amp;analysis' type</source>
         <translation>Использовать тип &amp;анализа</translation>
     </message>
     <message>
@@ -9833,11 +9832,11 @@ Target %1</source>
         <translation>Исключены, так как программа задаёт другой размер содержащемуся в них типу: %1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
+        <source>1 type library joins the program's types.</source>
         <translation>1 библиотека типов присоединена к типам программы.</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
             <numerusform>%n библиотека типов присоединена к типам программы.</numerusform>
             <numerusform>%n библиотеки типов присоединены к типам программы.</numerusform>
@@ -9845,7 +9844,7 @@ Target %1</source>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
+        <source>No type library joins the program's types.</source>
         <translation>К типам программы не присоединена ни одна библиотека типов.</translation>
     </message>
     <message>
@@ -9861,7 +9860,7 @@ Target %1</source>
         <translation>Добавление библиотеки типов</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
+        <source>Libraries whose records lay out as the program's:</source>
         <translation>Библиотеки, записи которых размещаются так же, как у программы:</translation>
     </message>
     <message>
@@ -9869,7 +9868,7 @@ Target %1</source>
         <translation>Добавить</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
+        <source>Reading the program's types again...</source>
         <translation>Повторное чтение типов программы...</translation>
     </message>
     <message>
@@ -10588,7 +10587,7 @@ Boundaries: primary %12; secondary %13. Reference identities: %14.</source>
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
 Удаляет существующую пару кандидата %1 ↔ %2 · %3.</translation>
     </message>
@@ -16188,7 +16187,7 @@ Your previous graph is still available.</source>
         <translation>С этой инструкцией не связана ни одна операция MedIR; возможно, её удалила оптимизация.</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
         <translation>MedIR этой функции содержит %1 строк, больше, чем читается здесь. Откройте его командой «Сгенерировать MedIR».</translation>
     </message>
     <message>
@@ -16384,7 +16383,9 @@ Your previous graph is still available.</source>
         <source>Unknown</source>
         <translation>Неизвестно</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>Копировать команду установки</translation></message><message><source>Copied</source><translation>Скопировано</translation></message><message><source>Open Package</source><translation>Открыть пакет</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>Загруженный пакет: %1
+Установить командой: %2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

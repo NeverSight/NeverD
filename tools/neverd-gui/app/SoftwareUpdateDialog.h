@@ -31,8 +31,9 @@ namespace neverd::gui {
 class SoftwareUpdateDialog final : public QDialog {
   Q_OBJECT
 public:
-  explicit SoftwareUpdateDialog(QWidget *parent = nullptr,
-                                QNetworkAccessManager *network = nullptr);
+  explicit SoftwareUpdateDialog(
+      QWidget *parent = nullptr, QNetworkAccessManager *network = nullptr,
+      std::optional<neverd::update::InstallMode> mode = std::nullopt);
 
   void startCheck(bool manual);
   const neverd::update::UpdateRelease *available() const {
@@ -58,10 +59,12 @@ private:
   void cancelDownload();
   void verifyDownload();
   void applyOrOpen();
+  void copyInstallCommand();
   void skipVersion();
   void updateProgress(qint64 received, qint64 total);
   QString installModeLabel() const;
   QString downloadDirectory() const;
+  QString installCommand() const;
   bool skipped(const QString &tag) const;
 
   QNetworkAccessManager *network_;
@@ -77,6 +80,7 @@ private:
   QPushButton *skip_ = nullptr;
   QPushButton *retry_ = nullptr;
   QPushButton *cancel_ = nullptr;
+  QPushButton *copyCommand_ = nullptr;
   neverd::update::InstallMode mode_ = neverd::update::InstallMode::Unknown;
   std::optional<neverd::update::UpdateRelease> available_;
   QString packagePath_;

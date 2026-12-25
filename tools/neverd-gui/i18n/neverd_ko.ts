@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!DOCTYPE TS>
+<?xml version='1.0' encoding='utf-8'?>
 <TS version="2.1" language="ko" sourcelanguage="en">
 <context>
     <name>Actions</name>
@@ -136,7 +135,7 @@
         <translation>LST 파일 만들기(&amp;L)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s listing to a text file</source>
+        <source>Write the current function's listing to a text file</source>
         <translation>현재 함수의 리스팅을 텍스트 파일로 저장합니다</translation>
     </message>
     <message>
@@ -144,7 +143,7 @@
         <translation>C 파일 만들기(&amp;C)...</translation>
     </message>
     <message>
-        <source>Write the current function&apos;s pseudocode to a C file</source>
+        <source>Write the current function's pseudocode to a C file</source>
         <translation>현재 함수의 의사 코드를 C 파일로 저장합니다</translation>
     </message>
     <message>
@@ -520,7 +519,7 @@
         <translation>LowIR 생성(&amp;L)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LowIR</source>
+        <source>Show the current function's LowIR</source>
         <translation>현재 함수의 LowIR을 표시합니다</translation>
     </message>
     <message>
@@ -528,7 +527,7 @@
         <translation>MedIR 생성(&amp;M)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s MedIR</source>
+        <source>Show the current function's MedIR</source>
         <translation>현재 함수의 MedIR을 표시합니다</translation>
     </message>
     <message>
@@ -536,7 +535,7 @@
         <translation>HighIR 생성(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s HighIR</source>
+        <source>Show the current function's HighIR</source>
         <translation>현재 함수의 HighIR을 표시합니다</translation>
     </message>
     <message>
@@ -544,7 +543,7 @@
         <translation>LLVM IR 생성(&amp;I)</translation>
     </message>
     <message>
-        <source>Show the current function&apos;s LLVM IR</source>
+        <source>Show the current function's LLVM IR</source>
         <translation>현재 함수의 LLVM IR을 표시합니다</translation>
     </message>
     <message>
@@ -944,7 +943,7 @@
         <translation>숫자(&amp;N)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the listing chooses</source>
+        <source>Show the operand's number as the listing chooses</source>
         <translation>피연산자의 숫자를 리스팅의 기본 형식으로 표시합니다</translation>
     </message>
     <message>
@@ -952,7 +951,7 @@
         <translation>16진수(&amp;H)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in hexadecimal</source>
+        <source>Show the operand's number in hexadecimal</source>
         <translation>피연산자의 숫자를 16진수로 표시합니다</translation>
     </message>
     <message>
@@ -960,7 +959,7 @@
         <translation>10진수(&amp;D)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in decimal</source>
+        <source>Show the operand's number in decimal</source>
         <translation>피연산자의 숫자를 10진수로 표시합니다</translation>
     </message>
     <message>
@@ -968,7 +967,7 @@
         <translation>2진수(&amp;B)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number in binary</source>
+        <source>Show the operand's number in binary</source>
         <translation>피연산자의 숫자를 2진수로 표시합니다</translation>
     </message>
     <message>
@@ -976,7 +975,7 @@
         <translation>문자(&amp;C)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as characters</source>
+        <source>Show the operand's number as characters</source>
         <translation>피연산자의 숫자를 문자로 표시합니다</translation>
     </message>
     <message>
@@ -984,7 +983,7 @@
         <translation>오프셋(&amp;O)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number as the address it names</source>
+        <source>Show the operand's number as the address it names</source>
         <translation>피연산자의 숫자를 그 값이 가리키는 주소로 표시합니다</translation>
     </message>
     <message>
@@ -992,7 +991,7 @@
         <translation>부호 바꾸기(&amp;S)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its sign changed</source>
+        <source>Show the operand's number with its sign changed</source>
         <translation>피연산자 숫자의 부호를 바꿔 표시합니다</translation>
     </message>
     <message>
@@ -1000,7 +999,7 @@
         <translation>비트 반전(&amp;G)</translation>
     </message>
     <message>
-        <source>Show the operand&apos;s number with its bits inverted</source>
+        <source>Show the operand's number with its bits inverted</source>
         <translation>피연산자 숫자의 비트를 반전하여 표시합니다</translation>
     </message>
     <message>
@@ -1072,7 +1071,7 @@
         <translation>구조체 오프셋(&amp;T)...</translation>
     </message>
     <message>
-        <source>Show the operand as a member of a local type, the types ranked by how the code&apos;s accesses fit them</source>
+        <source>Show the operand as a member of a local type, the types ranked by how the code's accesses fit them</source>
         <translation>피연산자를 로컬 형식의 멤버로 표시합니다. 형식은 코드의 액세스가 얼마나 맞는지에 따라 정렬됩니다</translation>
     </message>
     <message>
@@ -1096,7 +1095,7 @@
         <translation>형식 라이브러리(&amp;A)</translation>
     </message>
     <message>
-        <source>Show the type libraries the program&apos;s types join, and add or remove one</source>
+        <source>Show the type libraries the program's types join, and add or remove one</source>
         <translation>프로그램의 형식에 결합되는 형식 라이브러리를 표시하고, 하나를 추가하거나 제외합니다</translation>
     </message>
     <message>
@@ -5647,8 +5646,8 @@ Double-click to go to the declaration.</source>
         <translation>전송 방식</translation>
     </message>
     <message>
-        <source>Arguments as JSON, for example [&quot;--help&quot;]</source>
-        <translation>JSON 형식의 인수. 예: [&quot;--help&quot;]</translation>
+        <source>Arguments as JSON, for example ["--help"]</source>
+        <translation>JSON 형식의 인수. 예: ["--help"]</translation>
     </message>
     <message>
         <source>Bearer token (optional)</source>
@@ -5761,8 +5760,8 @@ Double-click to go to the declaration.</source>
 <context>
     <name>neverd::gui::Expression</name>
     <message>
-        <source>Unexpected character &apos;%1&apos;</source>
-        <translation>예기치 않은 문자 &apos;%1&apos;</translation>
+        <source>Unexpected character '%1'</source>
+        <translation>예기치 않은 문자 '%1'</translation>
     </message>
     <message>
         <source>Empty expression</source>
@@ -5773,12 +5772,12 @@ Double-click to go to the declaration.</source>
         <translation>식 뒤에 예기치 않은 텍스트가 있습니다</translation>
     </message>
     <message>
-        <source>Unknown name &apos;%1&apos;</source>
-        <translation>알 수 없는 이름 &apos;%1&apos;</translation>
+        <source>Unknown name '%1'</source>
+        <translation>알 수 없는 이름 '%1'</translation>
     </message>
     <message>
-        <source>Missing &apos;)&apos;</source>
-        <translation>&apos;)&apos;가 없습니다</translation>
+        <source>Missing ')'</source>
+        <translation>')'가 없습니다</translation>
     </message>
     <message>
         <source>Expected a value</source>
@@ -5978,7 +5977,7 @@ Double-click to go to the declaration.</source>
         <translation>데이터베이스가 변경됨</translation>
     </message>
     <message>
-        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench&apos;s project?</source>
+        <source>%1 changed after this workbench opened it, perhaps in another NeverD. Replace what it holds now with this workbench's project?</source>
         <translation>%1은(는) 이 작업 공간에서 연 뒤에 변경되었습니다. 다른 NeverD에서 변경되었을 수 있습니다. 현재 내용을 이 작업 공간의 프로젝트로 바꾸시겠습니까?</translation>
     </message>
     <message>
@@ -6180,8 +6179,8 @@ Signed: %4</source>
         <translation>대화형 디스어셈블러 및 디컴파일러 작업 공간입니다.</translation>
     </message>
     <message>
-        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
-        <translation>GNU Affero General Public License v3에 따라 라이선스가 부여됩니다. 아이콘 대부분은 Microsoft의 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;이며 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;에 따라 사용합니다. 피연산자 형식은 JetBrains Mono NL 글리프 외곽선이고, 컨트롤 크롬·빠른 시작 글리프·로고는 NeverD의 것입니다.</translation>
+        <source>Licensed under the GNU Affero General Public License v3. Most icons are &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt; by Microsoft, used under &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;; operand formats are outlines of JetBrains Mono NL; the control chrome, quick start glyphs and the logo are NeverD's.</source>
+        <translation>GNU Affero General Public License v3에 따라 라이선스가 부여됩니다. 아이콘 대부분은 Microsoft의 &lt;a href="https://github.com/microsoft/vscode-codicons"&gt;Codicons&lt;/a&gt;이며 &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;에 따라 사용합니다. 피연산자 형식은 JetBrains Mono NL 글리프 외곽선이고, 컨트롤 크롬·빠른 시작 글리프·로고는 NeverD의 것입니다.</translation>
     </message>
     <message>
         <source>Code font</source>
@@ -6440,7 +6439,7 @@ Signed: %4</source>
         <translation>검증되지 않은 PDB를 분석에 사용</translation>
     </message>
     <message>
-        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB&apos;s machine and section layout match, but its build cannot be verified.
+        <source>This PE has no PDB identity (GUID/age) to match against. The selected PDB's machine and section layout match, but its build cannot be verified.
 
 Use this PDB for analysis? Its symbols, types, function signatures and address ranges will be used as analysis input. Choosing the wrong PDB can produce incorrect results.</source>
         <translation>이 PE에는 PDB와 대조할 식별 정보(GUID/age)가 없습니다. 선택한 PDB의 아키텍처와 섹션 배치는 일치하지만 같은 빌드인지 확인할 수 없습니다.
@@ -7642,8 +7641,8 @@ Target %1</source>
         <translation>  d [expr]          현재 함수 또는 지정한 함수 디컴파일</translation>
     </message>
     <message>
-        <source>  f &lt;hex|&quot;text&quot;&gt;    search the binary</source>
-        <translation>  f &lt;hex|&quot;text&quot;&gt;    바이너리 검색</translation>
+        <source>  f &lt;hex|"text"&gt;    search the binary</source>
+        <translation>  f &lt;hex|"text"&gt;    바이너리 검색</translation>
     </message>
     <message>
         <source>  graph, hex        show the graph or hex view</source>
@@ -7776,7 +7775,7 @@ Target %1</source>
         <translation>이 파일은 다른 NeverD에서 이미 열려 있을 수 있습니다(%1)</translation>
     </message>
     <message>
-        <source>%1 was left as it is; this workbench&apos;s changes are not in it.</source>
+        <source>%1 was left as it is; this workbench's changes are not in it.</source>
         <translation>%1은(는) 그대로 두었습니다. 이 작업 공간의 변경 사항은 포함되지 않았습니다.</translation>
     </message>
     <message>
@@ -7860,15 +7859,15 @@ Target %1</source>
         <translation>데이터베이스를 저장했습니다: %1</translation>
     </message>
     <message>
-        <source>The project&apos;s files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
+        <source>The project's files describe another build of %1 (SHA-256 %2…); their addresses may not match this one. The next edit records this build.</source>
         <translation>프로젝트 파일이 %1의 다른 빌드(SHA-256 %2…)를 설명합니다. 주소가 이 빌드와 맞지 않을 수 있습니다. 다음 편집에서 이 빌드를 기록합니다.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here.</source>
+        <source>The project's files changed on disk and were loaded; undo starts here.</source>
         <translation>프로젝트 파일이 디스크에서 변경되어 불러왔습니다. 실행 취소는 여기서부터 시작됩니다.</translation>
     </message>
     <message>
-        <source>The project&apos;s files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
+        <source>The project's files changed on disk and were loaded; undo starts here. Unsaved comments kept on top: %1</source>
         <translation>프로젝트 파일이 디스크에서 변경되어 불러왔습니다. 실행 취소는 여기서부터 시작됩니다. 그 위에 유지한 저장되지 않은 주석: %1</translation>
     </message>
     <message>
@@ -8037,7 +8036,7 @@ Target %1</source>
         <translation>프로세서 유형(&amp;Y)</translation>
     </message>
     <message>
-        <source>The file&apos;s header states the processor</source>
+        <source>The file's header states the processor</source>
         <translation>파일 헤더에 프로세서가 명시되어 있습니다</translation>
     </message>
     <message>
@@ -8077,11 +8076,11 @@ Target %1</source>
         <translation>NeverD가 이 파일을 불러올 수 없습니다: %1</translation>
     </message>
     <message>
-        <source>Listed for the file&apos;s name alone; its contents do not show this format</source>
+        <source>Listed for the file's name alone; its contents do not show this format</source>
         <translation>파일 이름만 보고 나열했습니다. 내용으로는 이 형식임을 확인할 수 없습니다</translation>
     </message>
     <message>
-        <source>Only the file&apos;s name suggests a format; choose a row to load the file that way</source>
+        <source>Only the file's name suggests a format; choose a row to load the file that way</source>
         <translation>파일 이름으로만 형식을 짐작할 수 있습니다. 해당 형식으로 불러오려면 행을 선택하세요</translation>
     </message>
     <message>
@@ -8097,7 +8096,7 @@ Target %1</source>
         <translation>파일을 불러올 기준 주소</translation>
     </message>
     <message>
-        <source>Choose the processor the file&apos;s code runs on</source>
+        <source>Choose the processor the file's code runs on</source>
         <translation>파일의 코드가 실행되는 프로세서를 선택하세요</translation>
     </message>
     <message>
@@ -8340,7 +8339,7 @@ Target %1</source>
         <translation>디스크에서 PDB 파일을 찾아보시겠습니까?</translation>
     </message>
     <message>
-        <source>No matching copy is on this computer. Only the PDB&apos;s name and build identity are sent to look for it.</source>
+        <source>No matching copy is on this computer. Only the PDB's name and build identity are sent to look for it.</source>
         <translation>이 컴퓨터에 일치하는 사본이 없습니다. 검색할 때는 PDB 이름과 빌드 식별 정보만 전송됩니다.</translation>
     </message>
     <message>
@@ -8368,8 +8367,8 @@ Target %1</source>
         <translation>다운로드한 파일은 이 빌드의 PDB가 아닙니다.</translation>
     </message>
     <message>
-        <source>Could not find PDB file &apos;%1&apos;.</source>
-        <translation>PDB 파일 &apos;%1&apos;을(를) 찾을 수 없습니다.</translation>
+        <source>Could not find PDB file '%1'.</source>
+        <translation>PDB 파일 '%1'을(를) 찾을 수 없습니다.</translation>
     </message>
     <message>
         <source>Do you want to try again, or to browse for the PDB file on disk?</source>
@@ -9426,7 +9425,7 @@ Target %1</source>
         <translation>%1 MAP, 이름 %2개. 입력 파일과 대조할 정보가 기록되어 있지 않습니다.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file&apos;s is %4: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. It records the build stamp %3, but the input file's is %4: it belongs to another build.</source>
         <translation>%1 MAP, 이름 %2개. 기록된 빌드 타임스탬프는 %3이지만 입력 파일은 %4입니다: 다른 빌드의 파일입니다.</translation>
     </message>
     <message>
@@ -9434,7 +9433,7 @@ Target %1</source>
         <translation>%1 MAP, 이름 %2개. %3을(를) %4(%5바이트)에 두지만 입력 파일에서는 %6(%7바이트)에 있습니다: 다른 빌드의 파일입니다.</translation>
     </message>
     <message>
-        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file&apos;s code: it belongs to another build.</source>
+        <source>%1 MAP, %2 names. %3 of its %4 functions lie outside the input file's code: it belongs to another build.</source>
         <translation>%1 MAP, 이름 %2개. 함수 %4개 중 %3개가 입력 파일의 코드 밖에 있습니다: 다른 빌드의 파일입니다.</translation>
     </message>
     <message>
@@ -9519,7 +9518,7 @@ Target %1</source>
         <translation>오프셋</translation>
     </message>
     <message>
-        <source>Reading what the code does through the operand&apos;s pointer…</source>
+        <source>Reading what the code does through the operand's pointer…</source>
         <translation>피연산자의 포인터를 통한 코드의 액세스를 읽는 중…</translation>
     </message>
     <message>
@@ -9543,7 +9542,7 @@ Target %1</source>
         <translation>프로그램에 구조체나 공용체가 없습니다. 로컬 형식(%1)에서 선언하십시오.</translation>
     </message>
     <message>
-        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record&apos;s earlier members, as CONTAINING_RECORD undoes.</source>
+        <source>The register points %1 bytes into %2, at %3: the accesses before it read the record's earlier members, as CONTAINING_RECORD undoes.</source>
         <translation>레지스터는 %2의 %1바이트 위치(%3)를 가리킵니다. 그 앞의 액세스는 CONTAINING_RECORD가 되돌리듯 레코드의 앞쪽 멤버를 읽습니다.</translation>
     </message>
     <message>
@@ -9551,7 +9550,7 @@ Target %1</source>
         <translation>형식</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1 land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1 land on their members.</source>
         <translation>
             <numerusform>함수에서 %1을(를) 거치는 액세스 %n개가 멤버에 맞는 정도에 따라 형식을 정렬했습니다.</numerusform>
         </translation>
@@ -9607,11 +9606,11 @@ Target %1</source>
         <translation>코드가 매개변수를 통해 하는 일을 읽는 중…</translation>
     </message>
     <message>
-        <source>The parameter&apos;s name, which the declaration keeps</source>
+        <source>The parameter's name, which the declaration keeps</source>
         <translation>선언에 유지되는 매개변수 이름</translation>
     </message>
     <message numerus="yes">
-        <source>Types ranked by how the function&apos;s %n accesses through %1, where %2 arrives, land on their members.</source>
+        <source>Types ranked by how the function's %n accesses through %1, where %2 arrives, land on their members.</source>
         <translation>
             <numerusform>%2이(가) 전달되는 %1을(를) 통한 함수의 액세스 %n개가 멤버에 어떻게 맞는지에 따라 형식을 정렬했습니다.</numerusform>
         </translation>
@@ -9650,7 +9649,7 @@ Target %1</source>
         <translation>%1번째 열: %2</translation>
     </message>
     <message>
-        <source>Hand the function&apos;s declaration back to its debug information and analysis</source>
+        <source>Hand the function's declaration back to its debug information and analysis</source>
         <translation>함수 선언을 디버그 정보와 분석 결과로 되돌립니다</translation>
     </message>
     <message>
@@ -9680,7 +9679,7 @@ Target %1</source>
         <translation>%1에 지정한 선언입니다. 입력하는 동안 로컬 형식에 따라 읽습니다.</translation>
     </message>
     <message>
-        <source>The function&apos;s declaration does not read, so its parameters cannot be typed one by one. Set the function&apos;s type instead.</source>
+        <source>The function's declaration does not read, so its parameters cannot be typed one by one. Set the function's type instead.</source>
         <translation>함수 선언을 읽을 수 없어 매개변수 형식을 하나씩 지정할 수 없습니다. 대신 함수의 형식을 설정하세요.</translation>
     </message>
     <message>
@@ -9688,7 +9687,7 @@ Target %1</source>
         <translation>형식</translation>
     </message>
     <message>
-        <source>Use the &amp;analysis&apos; type</source>
+        <source>Use the &amp;analysis' type</source>
         <translation>분석 형식 사용(&amp;A)</translation>
     </message>
     <message>
@@ -9775,17 +9774,17 @@ Target %1</source>
         <translation>프로그램에서 크기가 다른 형식을 포함하므로 제외됨: %1</translation>
     </message>
     <message>
-        <source>1 type library joins the program&apos;s types.</source>
+        <source>1 type library joins the program's types.</source>
         <translation>형식 라이브러리 1개가 프로그램의 형식에 결합되어 있습니다.</translation>
     </message>
     <message numerus="yes">
-        <source>%n type libraries join the program&apos;s types.</source>
+        <source>%n type libraries join the program's types.</source>
         <translation>
             <numerusform>형식 라이브러리 %n개가 프로그램의 형식에 결합되어 있습니다.</numerusform>
         </translation>
     </message>
     <message>
-        <source>No type library joins the program&apos;s types.</source>
+        <source>No type library joins the program's types.</source>
         <translation>프로그램의 형식에 결합된 형식 라이브러리가 없습니다.</translation>
     </message>
     <message>
@@ -9801,7 +9800,7 @@ Target %1</source>
         <translation>형식 라이브러리 추가</translation>
     </message>
     <message>
-        <source>Libraries whose records lay out as the program&apos;s:</source>
+        <source>Libraries whose records lay out as the program's:</source>
         <translation>레코드 배치가 프로그램과 같은 라이브러리:</translation>
     </message>
     <message>
@@ -9809,7 +9808,7 @@ Target %1</source>
         <translation>추가</translation>
     </message>
     <message>
-        <source>Reading the program&apos;s types again...</source>
+        <source>Reading the program's types again...</source>
         <translation>프로그램의 형식을 다시 읽는 중...</translation>
     </message>
     <message>
@@ -10514,7 +10513,7 @@ Boundaries: primary %12; secondary %13. Reference identities: %14.</source>
     <name>neverd::gui::ComparisonCounterpartDialog</name>
     <message>
         <source>
-Removes the candidate&apos;s existing pair %1 ↔ %2 · %3.</source>
+Removes the candidate's existing pair %1 ↔ %2 · %3.</source>
         <translation>
 후보의 기존 쌍 %1 ↔ %2 · %3을 제거합니다.</translation>
     </message>
@@ -16114,8 +16113,8 @@ Your previous graph is still available.</source>
         <translation>이 명령어에 대응하는 MedIR 연산이 없습니다. 최적화로 제거되었을 수 있습니다.</translation>
     </message>
     <message>
-        <source>This function&apos;s MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
-        <translation>이 함수의 MedIR은 %1줄로, 여기서 읽을 수 있는 한도를 넘습니다. &apos;MedIR 생성&apos;으로 여세요.</translation>
+        <source>This function's MedIR has %1 lines, more than is read here. Open it with Generate MedIR.</source>
+        <translation>이 함수의 MedIR은 %1줄로, 여기서 읽을 수 있는 한도를 넘습니다. 'MedIR 생성'으로 여세요.</translation>
     </message>
     <message>
         <source>Function %1</source>
@@ -16310,7 +16309,9 @@ Your previous graph is still available.</source>
         <source>Unknown</source>
         <translation>알 수 없음</translation>
     </message>
-</context>
+<message><source>Copy Install Command</source><translation>설치 명령 복사</translation></message><message><source>Copied</source><translation>복사됨</translation></message><message><source>Open Package</source><translation>패키지 열기</translation></message><message><source>Downloaded package: %1
+Install with: %2</source><translation>다운로드한 패키지: %1
+설치 명령: %2</translation></message></context>
 <context>
     <name>neverd::gui::SignatureDownload</name>
     <message>

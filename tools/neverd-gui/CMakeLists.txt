@@ -14,6 +14,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-mcp" "${CMAKE_BINARY_DIR}/mcp")
 endif()
 
+if(NOT TARGET NeverDChecksum)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDChecksum.cmake")
+  if(NOT LLVM_INCLUDE_DIRS)
+    find_package(LLVM REQUIRED CONFIG)
+  endif()
+  neverd_add_checksum()
+endif()
 if(NOT TARGET NeverDUpdate)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../lib/update"
     "${CMAKE_CURRENT_BINARY_DIR}/update")
@@ -95,7 +102,8 @@ target_include_directories(neverd_gui_app PUBLIC
 target_include_directories(neverd_gui_app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../pluginsdk/gui")
 target_link_libraries(neverd_gui_app PUBLIC neverd_desktop_ipc neverd_gui_core neverd_gui_web Qt6::Widgets Qt6::Svg
-  Qt6::Sql Qt6::Concurrent KDAB::kddockwidgets NeverDProjectDatabase NeverDUpdate)
+  Qt6::Sql Qt6::Concurrent KDAB::kddockwidgets NeverDProjectDatabase NeverDUpdate
+  NeverDChecksum)
 # A window that draws its own frame tells the Wayland compositor where its
 # shadow ends through Qt's private native window interface.
 target_link_libraries(neverd_gui_app PRIVATE Qt6::GuiPrivate)

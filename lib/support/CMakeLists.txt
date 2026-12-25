@@ -1,4 +1,5 @@
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDPerformance.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDChecksum.cmake)
 neverd_add_text_acceleration()
 
 add_neverd_component_library(NeverDDigest
@@ -6,6 +7,7 @@ add_neverd_component_library(NeverDDigest
   SHA512.cpp
   LLVM_COMPONENTS Support TargetParser
 )
+neverd_add_checksum()
 
 # Apple's compression formats, for the loaders and the object inspector.
 add_neverd_component_library(NeverDCompression

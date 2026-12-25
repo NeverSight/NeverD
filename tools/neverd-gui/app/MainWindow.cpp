@@ -90,6 +90,7 @@
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/SupportNote.h"
 #include "neverd/support/NumericInput.h"
+#include "neverd/update/Update.h"
 
 #include <QAbstractItemView>
 #include <QAbstractTableModel>
@@ -2112,6 +2113,8 @@ void MainWindow::connectSession() {
                 choice == QMessageBox::Save      ? QStringLiteral("save")
                 : choice == QMessageBox::Discard ? QStringLiteral("discard")
                                                  : QStringLiteral("cancel"));
+            if (choice == QMessageBox::Cancel)
+              pendingUpdatePackage_.clear();
             Q_UNUSED(action);
           });
   connect(&session_, &Session::databaseConflict, this,
@@ -5352,8 +5355,17 @@ void MainWindow::showCheckUpdates(bool manual) {
 }
 
 void MainWindow::applyAvailableUpdate(const QString &packagePath) {
+  pendingUpdatePackage_ = packagePath;
   close();
   if (isVisible())
+    return;
+  finishAvailableUpdate();
+}
+
+void MainWindow::finishAvailableUpdate() {
+  const auto packagePath = pendingUpdatePackage_;
+  pendingUpdatePackage_.clear();
+  if (packagePath.isEmpty())
     return;
 #ifdef Q_OS_MACOS
   QProcess harness;
@@ -5366,8 +5378,47 @@ void MainWindow::applyAvailableUpdate(const QString &packagePath) {
         {QStringLiteral("-e"),
          QStringLiteral("tell application \"NeverD Harness\" to quit")});
   }
-  QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath));
 #endif
+  const auto mode = update::detectInstallMode();
+  if (mode == update::InstallMode::MacOSSignedPkg) {
+    QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath));
+    QApplication::quit();
+    return;
+  }
+  if (update::installModeIsPortable(mode)) {
+    update::PortableApplyRequest request;
+    request.Mode = mode;
+    request.ArchivePath = packagePath.toStdString();
+    request.ArchiveSha256 =
+        update::sha256File(request.ArchivePath).value_or(std::string());
+    request.InstallRoot = update::portableInstallRoot(
+        QCoreApplication::applicationFilePath().toStdString());
+    request.HelperDirectory = update::defaultUpdateCacheDirectory();
+    request.GuiPid = QCoreApplication::applicationPid();
+#ifdef Q_OS_MACOS
+    request.RelaunchPath = request.InstallRoot;
+    if (request.RelaunchPath.size() < 10 ||
+        request.RelaunchPath.compare(request.RelaunchPath.size() - 10, 10,
+                                     "NeverD.app") != 0)
+      request.RelaunchPath += "/NeverD.app";
+#elif defined(Q_OS_WIN)
+    request.RelaunchPath = request.InstallRoot + "\\bin\\neverd-gui.exe";
+#else
+    request.RelaunchPath = request.InstallRoot + "/bin/neverd-gui";
+#endif
+    std::string error;
+    const auto helper = update::writePortableApplyHelper(request, &error);
+    if (helper) {
+      const auto plan = update::planPortableApply(request, &error);
+      if (plan && !plan->LaunchCommand.empty()) {
+        QStringList arguments;
+        for (std::size_t i = 1; i < plan->LaunchCommand.size(); ++i)
+          arguments.append(QString::fromStdString(plan->LaunchCommand[i]));
+        QProcess::startDetached(
+            QString::fromStdString(plan->LaunchCommand.front()), arguments);
+      }
+    }
+  }
   QApplication::quit();
 }
 
@@ -8016,6 +8067,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
   KDDockWidgets::QtWidgets::MainWindow::closeEvent(event);
   if (!event->isAccepted())
     return;
+  if (!pendingUpdatePackage_.isEmpty())
+    finishAvailableUpdate();
 
   // Floating panes with minimize controls are independent top-level windows.
   // Save their layout first, then close every pane and its auxiliary windows

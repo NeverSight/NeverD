@@ -128,6 +128,7 @@ add_neverd_tool(neverd
   NeverDMobile
   neverd_tool_json
   neverd_source_reading
+  NeverDChecksum
 )
 neverd_stage_json_notice(neverd)
 

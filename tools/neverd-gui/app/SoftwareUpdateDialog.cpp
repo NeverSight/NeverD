@@ -15,9 +15,12 @@
 
 #include "neverd/ReleaseIdentity.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
@@ -28,8 +31,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QTextBrowser>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -47,11 +50,12 @@ QString formatBytes(qint64 bytes) {
 
 } // namespace
 
-SoftwareUpdateDialog::SoftwareUpdateDialog(QWidget *parent,
-                                           QNetworkAccessManager *network)
+SoftwareUpdateDialog::SoftwareUpdateDialog(
+    QWidget *parent, QNetworkAccessManager *network,
+    std::optional<update::InstallMode> mode)
     : QDialog(parent),
       network_(network ? network : new QNetworkAccessManager(this)),
-      mode_(update::detectInstallMode()) {
+      mode_(mode ? *mode : update::detectInstallMode()) {
   setObjectName(QStringLiteral("softwareUpdateDialog"));
   setWindowTitle(tr("Software Update"));
   setFixedWidth(config::kPdbPromptDialogDialogWidth + 80);
@@ -110,6 +114,8 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(QWidget *parent,
   retry_->setObjectName(QStringLiteral("updateRetry"));
   cancel_ = new QPushButton(tr("Cancel"), this);
   cancel_->setObjectName(QStringLiteral("updateCancel"));
+  copyCommand_ = new QPushButton(tr("Copy Install Command"), this);
+  copyCommand_->setObjectName(QStringLiteral("updateCopyCommand"));
   primary_ = new QPushButton(tr("Download"), this);
   primary_->setObjectName(QStringLiteral("updatePrimary"));
   buttons->addWidget(skip_);
@@ -117,6 +123,7 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(QWidget *parent,
   buttons->addWidget(later_);
   buttons->addWidget(retry_);
   buttons->addWidget(cancel_);
+  buttons->addWidget(copyCommand_);
   buttons->addWidget(primary_);
   layout->addLayout(buttons);
 
@@ -127,6 +134,8 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(QWidget *parent,
   connect(retry_, &QPushButton::clicked, this, [this] { startCheck(true); });
   connect(cancel_, &QPushButton::clicked, this,
           &SoftwareUpdateDialog::cancelDownload);
+  connect(copyCommand_, &QPushButton::clicked, this,
+          &SoftwareUpdateDialog::copyInstallCommand);
   connect(primary_, &QPushButton::clicked, this, [this] {
     if (state_ == State::Downloaded)
       applyOrOpen();
@@ -391,11 +400,29 @@ void SoftwareUpdateDialog::applyOrOpen() {
     emit installRequested(packagePath_);
     return;
   }
+  if (state_ == State::Downloaded &&
+      update::installModeIsSystemPackage(mode_) && !packagePath_.isEmpty()) {
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(packagePath_)))
+      QDesktopServices::openUrl(
+          QUrl::fromLocalFile(QFileInfo(packagePath_).absolutePath()));
+    return;
+  }
   const auto url =
       available_ && !available_->HtmlUrl.empty()
           ? QString::fromStdString(available_->HtmlUrl)
           : QStringLiteral("https://github.com/NeverSight/NeverD/releases");
   QDesktopServices::openUrl(QUrl(url));
+}
+
+void SoftwareUpdateDialog::copyInstallCommand() {
+  const auto command = installCommand();
+  if (command.isEmpty())
+    return;
+  QGuiApplication::clipboard()->setText(command);
+  copyCommand_->setText(tr("Copied"));
+  QTimer::singleShot(1500, copyCommand_, [this] {
+    copyCommand_->setText(tr("Copy Install Command"));
+  });
 }
 
 void SoftwareUpdateDialog::skipVersion() {
@@ -427,19 +454,29 @@ void SoftwareUpdateDialog::setState(State state) {
   skip_->setVisible(state == State::Ready || state == State::Downloaded);
   later_->setVisible(!downloading);
   primary_->setVisible(!checking && !downloading && state != State::Failed);
+  copyCommand_->setVisible(state == State::Downloaded &&
+                           update::installModeIsSystemPackage(mode_));
   if (state == State::Ready) {
-    if (update::installModeCanApply(mode_) &&
+    if (update::installModeCanDownload(mode_) && available_ &&
         update::assetForMode(*available_, mode_))
       primary_->setText(tr("Download"));
     else
       primary_->setText(tr("Open Release Page"));
   } else if (state == State::Downloaded) {
-    primary_->setText(update::installModeCanApply(mode_)
-                          ? tr("Install && Restart")
-                          : tr("Open Release Page"));
+    if (update::installModeCanApply(mode_))
+      primary_->setText(tr("Install && Restart"));
+    else if (update::installModeIsSystemPackage(mode_))
+      primary_->setText(tr("Open Package"));
+    else
+      primary_->setText(tr("Open Release Page"));
+    if (update::installModeIsSystemPackage(mode_)) {
+      status_->setText(tr("Downloaded package: %1\nInstall with: %2")
+                           .arg(packagePath_, installCommand()));
+    }
   } else if (state == State::Idle) {
     primary_->setVisible(false);
     skip_->setVisible(false);
+    copyCommand_->setVisible(false);
   }
 }
 
@@ -464,14 +501,12 @@ QString SoftwareUpdateDialog::installModeLabel() const {
 }
 
 QString SoftwareUpdateDialog::downloadDirectory() const {
-#ifdef Q_OS_MACOS
-  return QDir::homePath() +
-         QStringLiteral("/Library/Application Support/NeverD/updates");
-#else
-  const auto root =
-      QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-  return root + QStringLiteral("/updates");
-#endif
+  return QString::fromStdString(update::defaultUpdateCacheDirectory());
+}
+
+QString SoftwareUpdateDialog::installCommand() const {
+  return QString::fromStdString(
+      update::systemPackageInstallCommand(mode_, packagePath_.toStdString()));
 }
 
 bool SoftwareUpdateDialog::skipped(const QString &tag) const {

@@ -11,4 +11,7 @@ private slots:
   void dialogShowsNewerReleaseFromLocalManifest();
   void dialogFallsBackToReleasesApi();
   void skipPersistsTheOfferedTag();
+  void downloadDirectoryUsesTheUserUpdateCache();
+  void systemPackageDialogOffersOpenAndCopy();
+  void portableDialogDownloadsTheMatchingArchive();
 };
