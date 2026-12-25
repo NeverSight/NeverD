@@ -11,6 +11,7 @@ from scripts.audit_ci_test_inventory import (
     SOURCE_DIALECT_LABELS,
     InventoryError,
     audit_inventory,
+    parse_inventory,
     write_github_reports,
 )
 
@@ -125,6 +126,24 @@ class AuditInventoryTests(unittest.TestCase):
                         with self.assertRaisesRegex(InventoryError, "source dialect"):
                             audit_inventory(document, profile, expression,
                                             semantic_minimum=2, patch_minimum=2)
+
+    def test_registrations_share_immutable_label_sets_within_one_inventory(self):
+        document = ctest_inventory(
+            ("a", ("owner", "common")), ("b", ("common", "owner")),
+            ("c", ("other",)), ("d", ()), ("e", ()), ("f", ("owner", "common")),
+        )
+        records = parse_inventory(document)
+        self.assertIs(records[0].labels, records[1].labels)
+        self.assertIs(records[0].labels, records[5].labels)
+        self.assertEqual(records[0].labels, frozenset({"owner", "common"}))
+        self.assertEqual(records[2].labels, frozenset({"other"}))
+        self.assertIs(records[3].labels, records[4].labels)
+        self.assertEqual(records[3].labels, frozenset())
+        self.assertEqual(tuple(record.name for record in records), ("a", "b", "c", "d", "e", "f"))
+        # A new parse is independent even when the input changes.
+        document["tests"][0]["properties"][0]["value"] = ["different"]
+        self.assertEqual(parse_inventory(document)[0].labels, frozenset({"different"}))
+        self.assertEqual(records[0].labels, frozenset({"owner", "common"}))
 
     def test_selected_records_retain_labels_for_execution_reconciliation(self):
         result = self.audit("linux-semantic", r"^NeverDPatchFullTests$")
