@@ -147,6 +147,11 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
   // when the selected definition was built without lockdep and ignores them.
   const bool Timer =
       Name == "init_timer_key" || Name == "init_timer_on_stack_key";
+  // The wait queue and sleeping lock initializers take (object, name,
+  // class key). A build without lockdep may only read the first register.
+  const bool LockClass = Name == "__mutex_init" || Name == "__init_rwsem" ||
+                         Name == "__init_waitqueue_head" ||
+                         Name == "__init_swait_queue_head";
   if (TheArch == Arch::X86) {
     // fs/seq_file.c: a u64 cannot use just ECX under regparm(3).
     // The optional width follows both halves on the stack.
@@ -180,7 +185,7 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
     // drivers/base/core.c passes level, device and a va_format pointer.
     // kernel/trace/trace_seq.c and fs/seq_file.c pass seq, fmt and a
     // va_list by value. Unlike their printf variants these use regparm.
-    if (Name == "__dev_printk" || Name == "trace_seq_vprintf" ||
+    if (LockClass || Name == "__dev_printk" || Name == "trace_seq_vprintf" ||
         Name == "seq_vprintf" || Name == "trace_check_vprintf" ||
         Name == "bpf_verifier_vlog")
       return llvm::ArrayRef(Words).take_front(3);
@@ -191,6 +196,13 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
         Name == "pcpu_memcg_post_alloc_hook")
       return llvm::ArrayRef(Words).take_front(4);
   } else if (TheArch == Arch::X64) {
+    if (LockClass) {
+      static constexpr Param Lock64[] = {
+          {Kind::IntegerRegister, x86reg::RDI, 0, 8},
+          {Kind::IntegerRegister, x86reg::RSI, 0, 8},
+          {Kind::IntegerRegister, x86reg::RDX, 0, 8}};
+      return Lock64;
+    }
     if (Timer) {
       static constexpr Param Timer64[] = {
           {Kind::IntegerRegister, x86reg::RDI, 0, 8},
@@ -216,13 +228,19 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
   return {};
 }
 
+static bool takesSecondInt(llvm::StringRef Name) {
+  // IRQ vector, socket lock subclass and page order are int-sized
+  // even on amd64. The latter two may be constant at every local call.
+  return Name == "__common_interrupt" || Name == "lock_sock_nested" ||
+         Name == "free_pages";
+}
+
 std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
                                                Arch TheArch) {
   if (const auto Args = extendedVoidParameters(Name, TheArch); !Args.empty())
     return Args.size();
-  // DEFINE_IDTENTRY_IRQ takes regs and an unsigned long. Its inner
-  // helper takes regs and the extracted u32 vector. Neither returns AX.
-  if (Name == "common_interrupt" || Name == "__common_interrupt")
+  // DEFINE_IDTENTRY_IRQ itself takes regs and an unsigned long.
+  if (Name == "common_interrupt" || takesSecondInt(Name))
     return 2;
   if (Name == "efi_call_virt_check_flags" || Name == "x86_pmu_stop")
     return 2;
@@ -867,11 +885,35 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       return Call;
     }
-    // The buffer stays in ECX even when forwarded without a local use.
-    // Stack words: lenp/ppos for sysctl, length/flags for remote reads.
-    if (Name == "proc_dointvec_minmax" ||
+    // ECX stays live even when forwarded without a local use. Stack
+    // words: lenp/ppos for sysctl, length/flags for remote reads, or
+    // nid/name after the GFP flags in drivers/base/devres.c.
+    if (Name == "proc_dointvec" || Name == "proc_dointvec_minmax" ||
+        Name == "__devres_alloc_node" ||
         (!Image.IsRelocatable && Name == "access_remote_vm")) {
       auto Call = fiveRegparmWords();
+      Call.BindDefinition = true;
+      return Call;
+    }
+    // The hook, work and timer implementations may only forward the
+    // argument. Do not infer (void) from an empty or tail-calling body.
+    if (Name == "security_locked_down" || Name == "timer_delete_sync" ||
+        Name == "cancel_work_sync") {
+      auto Call = registers({RAX}, RAX, Volatile);
+      if (Name == "cancel_work_sync")
+        Call.ResultBytes = 1;
+      Call.BindDefinition = true;
+      return Call;
+    }
+    // drivers/clk/clk-bulk.c can fold to return 0 without an OF node.
+    if (Name == "clk_bulk_get_all") {
+      auto Call = registers({RAX, RDX}, RAX, Volatile);
+      Call.BindDefinition = true;
+      return Call;
+    }
+    // SELinux passes (table, visit, context) even for a null context.
+    if (Name == "hashtab_map") {
+      auto Call = registers({RAX, RDX, RCX}, RAX, Volatile);
       Call.BindDefinition = true;
       return Call;
     }
@@ -1175,7 +1217,11 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // three register arguments and a stacked flag or context.
     // mm/shmem.c: shmem_get_folio(inode, index, &folio, sgp). The stacked
     // mode must not displace the live index or the ECX output address.
-    if (Name == "__alloc_pages" || Name == "acpi_ns_build_normalized_path" ||
+    // The pushed word may also be a wake key, a match callback or the
+    // ACPICA object type after the three debug-location operands.
+    if (Name == "__wake_up" || Name == "bus_find_device" ||
+        Name == "acpi_ut_create_internal_object_dbg" ||
+        Name == "__alloc_pages" || Name == "acpi_ns_build_normalized_path" ||
         Name == "acpi_walk_resources" || Name == "shmem_get_folio") {
       auto Call = fourRegparmWords();
       Call.BindDefinition = true;
@@ -1987,7 +2033,7 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         if (*Count == 2)
           Call.Arguments.Parameters.push_back(
               {SourceABICarrierKind::IntegerRegister, RSI, 0,
-               uint16_t(S.Name == "__common_interrupt" ? 4 : 8)});
+               uint16_t(takesSecondInt(S.Name) ? 4 : 8)});
       } else
         Call.Preserved = 0xffffu;
       if (Selected.try_emplace(S.Addr, &S).second)
@@ -2643,7 +2689,7 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op) {
   return Params.size() == 1 ||
          (Params[1].Kind == SourceABICarrierKind::IntegerRegister &&
           Params[1].Register == (Wide ? RSI : RDX) &&
-          Params[1].Bytes == (Name == "__common_interrupt" ? 4 : Word));
+          Params[1].Bytes == (takesSecondInt(Name) ? 4 : Word));
 }
 
 llvm::ArrayRef<uint64_t>
@@ -2820,6 +2866,19 @@ MedVar *pushedLastWord(MedBlock &B, const MedOp &Call, unsigned Words) {
            Op->MemoryAddressSpace == NdMemoryAddressSpace::Default;
   };
   const auto *Read = Prev();
+  // CALL can also store its return PC below ESP after the argument
+  // reload. Start the memory proof at the actual SSA read, not at the
+  // last instruction of the call. Keep the return slot store intact.
+  if (Plain(Read, NdOp::STORE) && Read->Addr == Call.Addr) {
+    const auto *Slot = Prev();
+    if (!Slot || Slot->Addr != Call.Addr || Slot->Opcode != NdOp::INT_SUB ||
+        Slot->Output != Read->Inputs[0] || Slot->Output.Kind != MedVar::Temp ||
+        !Slot->Inputs[1].isConst() || Slot->Inputs[1].ConstVal != 4 ||
+        Slot->Inputs[0].Kind != MedVar::Reg ||
+        Slot->Inputs[0].RegOff != x86reg::RSP)
+      return nullptr;
+    Read = Prev();
+  }
   const auto *Address = Prev();
   if (!Read || !Address || Read->Addr != Call.Addr ||
       !Plain(Read, NdOp::LOAD) ||
@@ -2951,6 +3010,66 @@ void bindBroadcastObject(const BinaryImage &Image, MedFunc &F) {
           !S->IsBoundaryGuess && S->Origin == NameOrigin::Stated)
         V.Provenance = ConstantAddressProvenance::DataAddress;
     }
+}
+
+// Device resources, bus searches and SELinux map walks take a callback
+// in different positions. Never turn a size, flag or context into code
+// just because its bits coincide with an entry point.
+void bindCallbackOperands(const BinaryImage &Image, MedBlock &Block, MedOp &Op,
+                          MedCallInfo *CI = nullptr) {
+  if (!Op.IntegerCallSignature || !Op.Output.Size || Op.NumInputs < 4 ||
+      Op.NumInputs > 6 || Op.SourceCallHint || !Op.Inputs[0].isConst() ||
+      Image.IsRelocatable || !Image.LoadsAtLinkAddress ||
+      (CI && CI->Args.size() + 1 != Op.NumInputs))
+    return;
+  const auto Callee = helperName(Image, Op.Inputs[0].ConstVal);
+  unsigned I;
+  if (Op.NumInputs == 6 && Callee == "__devres_alloc_node")
+    I = 1;
+  else if (Op.NumInputs == 5 && Callee == "bus_find_device")
+    I = 4;
+  else if (Op.NumInputs == 4 && Callee == "hashtab_map")
+    I = 2;
+  else
+    return;
+  auto &Callback = Op.Inputs[I];
+  if (Callback.isConst() && Callback.Size == Image.getPointerSize() &&
+      Callback.Provenance == ConstantAddressProvenance::Unknown &&
+      (!CI || CI->Args[I - 1] == Callback) &&
+      Image.hasAuthenticatedFunctionEntryAt(Callback.ConstVal)) {
+    Callback.Provenance = ConstantAddressProvenance::CodeAddress;
+    if (CI)
+      CI->Args[I - 1] = Callback;
+  }
+  if (Op.NumInputs != 6)
+    return;
+  // Size, GFP flags and node are numeric even when their bits name
+  // the same image object as another operand. Mark the occurrence,
+  // not the producer: the very same value can also feed the push.
+  for (unsigned J = 2; J != 5; ++J) {
+    auto &V = Op.Inputs[J];
+    if (!V.isConst() || V.Provenance != ConstantAddressProvenance::Unknown ||
+        V.AddressOwnerVA != InvalidVA || (CI && CI->Args[J - 1] != V))
+      continue;
+    V.Provenance = ConstantAddressProvenance::Scalar;
+    if (CI)
+      CI->Args[J - 1] = V;
+  }
+  // The final name may still be a reload through ESP + 4. Relocate
+  // the value in the actual push, not the stack address or node ID.
+  auto *Name = &Op.Inputs[5];
+  if (CI && CI->Args.back() != *Name)
+    return;
+  if (!Name->isConst() && Image.Arch == Arch::X86 && !Op.IsTailCall)
+    Name = pushedLastWord(Block, Op, 2);
+  if (Name && Name->isConst() && Name->Size == Image.getPointerSize() &&
+      Name->Provenance == ConstantAddressProvenance::Unknown &&
+      Image.isDataAddress(Name->ConstVal) &&
+      isX86LinuxLogData(Image, Name->ConstVal, 1)) {
+    Name->Provenance = ConstantAddressProvenance::DataAddress;
+    if (CI && Name == &Op.Inputs[5])
+      CI->Args.back() = *Name;
+  }
 }
 
 // Only the first two arguments of this SMP call are callbacks. A
@@ -3199,6 +3318,8 @@ void bindX86LinuxDirectOperands(const BinaryImage &Image,
           Objects.collectHead(Image, F, Op);
         else if (Op.IntegerCallSignature && Op.NumInputs == 3)
           bindPairOperands(Image, Op);
+        if (!Op.ExactArguments && Op.IntegerCallSignature && Op.Output.Size)
+          bindCallbackOperands(Image, B, Op);
         if (Op.NumInputs == 2 && !Op.SourceCallHint &&
             !Op.ScalarCallSignature && Op.Inputs[0].isConst() &&
             Op.Inputs[1].Size == Image.getPointerSize() &&
@@ -3263,6 +3384,8 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
       if (!CI.IsIndirect && CI.Args.size() == 10 && Op.IntegerCallSignature &&
           Op.NumInputs == 11 && CI.Args.back() == Op.Inputs[10])
         bindEventCopy(Image, Block, Op);
+      if (!CI.IsIndirect && Op.Output.Size)
+        bindCallbackOperands(Image, Block, Op, &CI);
       if (!CI.IsIndirect && CI.Args.size() == 3)
         Objects.collectHead(Image, F, Op, &CI);
       if (!CI.IsIndirect && CI.Args.size() == 2 && Op.IntegerCallSignature &&

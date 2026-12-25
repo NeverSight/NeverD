@@ -1379,6 +1379,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   Headers.insert("stdbool.h");
   Headers.insert("stdint.h");
   NeedsUnalignedTypes = false;
+  bool NeedsInlineFrameFill = false;
   std::map<std::string, std::pair<llvm::IntegerType *, bool>> FunnelShifts;
   std::map<std::string, ScalarIntegerMinMax> IntegerMinMax;
   std::map<std::string, ScalarIntegerSaturation> IntegerSaturations;
@@ -1715,6 +1716,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
           if (IID == llvm::Intrinsic::memcpy ||
               IID == llvm::Intrinsic::memmove || IID == llvm::Intrinsic::memset)
             Headers.insert("string.h");
+          if (IID == llvm::Intrinsic::memset && !NeedsInlineFrameFill)
+            NeedsInlineFrameFill = isInlineFrameFill(*CI);
           if (IID == llvm::Intrinsic::fshl || IID == llvm::Intrinsic::fshr) {
             FunnelShifts.emplace(
                 functionIdentifier(*Callee),
@@ -1832,6 +1835,12 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   if (const auto *Exit = Mod.getFunction("llvm.x86.vmgexit.sev");
       Exit && !Exit->use_empty())
     OS << X86VmgexitCompilerDispatch;
+  if (NeedsInlineFrameFill)
+    OS << "#ifndef __has_builtin\n#define __has_builtin(x) 0\n#endif\n"
+          "#if !__has_builtin(__builtin_memset_inline)\n"
+          "#define __builtin_memset_inline(D, V, N) __builtin_memset((D), (V), "
+          "(N))\n"
+          "#endif\n";
   if (NeedsX86SystemRegisterDispatch)
     OS << X86SystemRegisterCompilerDispatch;
   if (NeedsX86SegmentMoveDispatch)

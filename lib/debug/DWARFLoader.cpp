@@ -2178,6 +2178,45 @@ DWARFDebugContext::Impl::declaredTypeDie(llvm::DWARFDie Die) const {
              : llvm::DWARFDie();
 }
 
+// GCC can emit a concrete out-of-line copy of an inlined C function.
+// Use the prototype only if every concrete formal names the corresponding
+// abstract formal. Equal arity alone doesn't exclude a specialized clone.
+static bool hasOrderedCPrototype(llvm::DWARFDie Die) {
+  using namespace llvm::dwarf;
+  if (Die.find(DW_AT_specification) || Die.find(DW_AT_calling_convention))
+    return false;
+  if (!Die.find(DW_AT_abstract_origin))
+    return toUnsigned(Die.find(DW_AT_prototyped), 0) == 1;
+
+  const auto Origin =
+      Die.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+  if (!Origin || Origin.getDwarfUnit() != Die.getDwarfUnit() ||
+      Origin.getTag() != DW_TAG_subprogram || Origin.find(DW_AT_declaration) ||
+      Origin.find(DW_AT_specification) || Origin.find(DW_AT_abstract_origin) ||
+      Origin.find(DW_AT_calling_convention) || Die.find(DW_AT_name) ||
+      toUnsigned(Die.find(DW_AT_prototyped), 1) != 1 ||
+      toUnsigned(Origin.find(DW_AT_prototyped), 0) != 1)
+    return false;
+  auto Parameter = [](llvm::DWARFDie D) {
+    return D.getTag() == DW_TAG_formal_parameter ||
+           D.getTag() == DW_TAG_unspecified_parameters;
+  };
+  const auto Concrete = llvm::make_filter_range(Die.children(), Parameter);
+  const auto Abstract = llvm::make_filter_range(Origin.children(), Parameter);
+  return std::equal(Concrete.begin(), Concrete.end(), Abstract.begin(),
+                    Abstract.end(),
+                    [](llvm::DWARFDie Copy, llvm::DWARFDie Formal) {
+                      return Formal.getTag() == DW_TAG_formal_parameter &&
+                             Copy.getTag() == DW_TAG_formal_parameter &&
+                             !Formal.find(DW_AT_artificial) &&
+                             !Formal.find(DW_AT_specification) &&
+                             !Formal.find(DW_AT_abstract_origin) &&
+                             !Copy.find(DW_AT_specification) &&
+                             Copy.getAttributeValueAsReferencedDie(
+                                 DW_AT_abstract_origin) == Formal;
+                    });
+}
+
 std::map<va_t, std::vector<bool>>
 DWARFDebugContext::embeddedWordPointerParameters(
     const BinaryImage &Image, std::span<const va_t> Entries) {
@@ -2188,9 +2227,7 @@ DWARFDebugContext::embeddedWordPointerParameters(
   std::map<va_t, std::vector<bool>> Candidates;
   const auto Found =
       embeddedCDefinitions(Image, Entries, [&](va_t Entry, llvm::DWARFDie Die) {
-        if (toUnsigned(Die.find(DW_AT_prototyped), 0) != 1 ||
-            Die.find(DW_AT_abstract_origin) || Die.find(DW_AT_specification) ||
-            Die.find(DW_AT_calling_convention))
+        if (!hasOrderedCPrototype(Die))
           return false;
         const auto Result = Impl::resolveDeclaredType(Die);
         if (Result.TheStatus == Status::Malformed)

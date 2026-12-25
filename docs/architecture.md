@@ -20132,12 +20132,38 @@ Conversely, when only EDX has a PHI, pair it with the full low word
 carried by the SSA return operand before using a scalar fallback.
 
 For fixed x86 Linux calls, a matched embedded C definition can distinguish
-an immutable data pointer from an integer with the same bits. Bind the
+a static data pointer from an integer with the same bits. Bind the
 occurrence in both the direct operands and the recovered argument list,
 not every occurrence of the address. Require exact arity, one integer
 carrier per formal and no hidden return, mixed bank or variadic tail.
+For a concrete copy of an inlined definition, require the same unit and
+a one-to-one, in-order origin for every formal. A matching count alone
+does not establish the positions. Outside read-only storage require an
+exact stated object, not just a value in a writable range.
+An exact symbol in a zero-based per-CPU template is still an offset.
+A pointer formal alone does not authorize rebasing it: the callee can
+add the CPU base, as in `this_cpu_ptr`.
 Explicit provenance and user declarations take precedence. This lookup
 uses the CU address index for the selection, not a full debug import.
+
+An unused formal is still passed. Without lockdep the initializers of a
+mutex, rwsem or wait queue still take the name and class key. On i386
+`__devres_alloc_node` receives the release callback, size and GFP flags
+in EAX, EDX and ECX before the stacked node and name. The size, flags
+and node stay numeric even if they equal the callback or name address.
+A return-PC store after the argument reload does not change which push
+supplied that value. Keep both stack effects.
+
+For a joint source projection, preventing inlining
+alone does not preserve these calls: LLVM can replace unused arguments by
+poison or remove a call to a locally empty body. Treat referenced external
+definitions as interposable during source optimization and restore their
+linkage before publishing the module.
+
+When LLVM combines adjacent x86 kernel frame stores into a nonvolatile
+constant-length fill, LLVMC uses an inline fill for the proved subrange
+of the local allocation. An external call to `memset`, a dynamic count
+and a destination outside the frame do not qualify.
 
 For a declared byte predicate, narrow the return read before subregister
 repair. In `setne cl; mov eax, ecx; ret`, AL comes from the new EAX.

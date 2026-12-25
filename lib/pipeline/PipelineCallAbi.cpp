@@ -42,6 +42,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -2827,7 +2828,7 @@ const OmittedCalleeBodies &omittedCalleeBodies(const BinaryImage &Img,
   return *Result.OmittedCallees;
 }
 
-// A linked kernel can encode a pointer to immutable data as a plain
+// A linked kernel can encode a pointer to static data as a plain
 // immediate. Relocate that occurrence only: the same number in an integer
 // argument is not a pointer. Query the CU index once for the whole selection.
 void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
@@ -2863,9 +2864,20 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
           Arg.AddressOwnerVA != InvalidVA ||
           (!Inputs.empty() && Inputs[I] != Arg) ||
           !Img.isDataAddress(Arg.ConstVal) ||
-          !isX86LinuxLogData(Img, Arg.ConstVal, 1) ||
           Result.CallUserPrototypes.count(Target))
         continue;
+      // A pointer formal can be __percpu. Its zero-based template symbol
+      // denotes an offset for this_cpu_ptr, not a flat image address.
+      // Lock-class keys in ordinary writable storage, on the other hand,
+      // are addresses. Require an exact object rather than a field guess.
+      if (!isX86LinuxLogData(Img, Arg.ConstVal, 1)) {
+        if (isLinkedPerCpuOffset(Img, Arg.ConstVal))
+          continue;
+        const auto *S = Img.findSymbolAt(Arg.ConstVal);
+        if (!S || S->IsFunc || S->IsSection || S->IsBoundaryGuess ||
+            S->Origin != NameOrigin::Stated)
+          continue;
+      }
       Sites.push_back({Target, Args.size(), I, &Arg,
                        CI && !Inputs.empty() ? &Inputs[I] : nullptr});
       Entries.push_back(Target);
