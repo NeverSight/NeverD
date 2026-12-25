@@ -9204,6 +9204,12 @@ flags, lengths on both sides of the bound, and a successful transfer
 with nonzero upper halves. Check all ten words at the output helper,
 including the relocated copy callback (or its explicit null).
 
+For checked i386 seeks, vary the high halves of the offset, size and
+helper result independently. Compare the three register words and all
+five stack words at the generic helper. Try both sides of the whence
+limit, including a negative value. A rejected seek must skip the helper
+and return the sign-extended error through the same EDX:EAX pair.
+
 Test the same variadic call with the logger selected and unselected.
 Inspect the actual format bytes after relinking and two distinct words
 from the native list. For `%pV`, follow both the pair and the pointer to

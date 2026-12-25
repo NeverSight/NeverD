@@ -6890,6 +6890,41 @@ TEST(X86LinuxKernelSource, I386StackedPairCanBeTheEntireResult) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386SeekWrapperJoinsFullOffsetAndError) {
+  for (const char *Name :
+       {"fixed_size_llseek", "no_seek_end_llseek_size", "no_seek_end_llseek"}) {
+    SCOPED_TRACE(Name);
+    // The success edge forwards EDX:EAX from a separately selected helper.
+    // The error edge defines both halves locally and joins the same RET.
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x83, 0x7c, 0x24, 4, 1, 0x77, 19,  // cmp whence,1; ja error
+        0x6a, 5, 0x6a, 4, 0x6a, 3, 0x6a, 2, 0x6a, 1,
+        0xe8, 16, 0, 0, 0, 0x83, 0xc4, 20, 0xc3,
+        0xb8, 0xea, 0xff, 0xff, 0xff, 0xba, 0xff, 0xff, 0xff, 0xff,
+        0xeb, 0xf3, 0xc3};
+    // clang-format on
+    const auto Size = Code.size() - 1;
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Name = Name;
+    I.Symbols.front().Size = Size;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("generic_file_llseek_size", Entry + Size, 1, true).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_TRUE(F.ReturnType);
+      EXPECT_EQ(F.ReturnType->Size, 8u) << C.str();
+      EXPECT_EQ(F.Params.size(),
+                llvm::StringRef(Name) == "no_seek_end_llseek" ? 4u : 6u)
+          << C.str();
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      EXPECT_EQ(F.CallInfos.front().Args.size(), 8u) << C.str();
+      EXPECT_TRUE(C.contains("generic_file_llseek_size(")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386StackedNumberKeepsFollowingWord) {
   // Two register words, a stacked u64 and a final word (width, callback
   // or device pointer). No part of the stacked pair can occupy ECX.

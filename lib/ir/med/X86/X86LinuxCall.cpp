@@ -1057,11 +1057,25 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     // kernel/time/namespace.c: clockid, both halves of ktime_t, then
     // the offsets pointer. Only the returned duration is in DX:AX.
-    // fs/read_write.c: file, the low and high offset, then whence.
-    if (Name == "do_timens_ktime_to_host" || Name == "vfs_llseek") {
+    if (Name == "do_timens_ktime_to_host") {
       Pair = true;
-      auto Call = fourRegparmWords();
-      Call.BindDefinition = Name == "vfs_llseek";
+      return fourRegparmWords();
+    }
+    // fs/read_write.c: file and both halves of offset fill the registers.
+    // whence and any loff_t bounds follow on the stack. A checked wrapper
+    // returns either the full helper result or the full negative error.
+    if (Name == "vfs_llseek" || Name == "no_seek_end_llseek" ||
+        Name == "fixed_size_llseek" || Name == "no_seek_end_llseek_size" ||
+        Name == "generic_file_llseek_size") {
+      Pair = true;
+      auto Call = Name == "vfs_llseek" || Name == "no_seek_end_llseek"
+                      ? fourRegparmWords()
+                      : sixRegparmWords();
+      if (Name == "generic_file_llseek_size")
+        for (int Offset : {16, 20})
+          Call.Arguments.Parameters.push_back(
+              {SourceABICarrierKind::Stack, 0, Offset, 4});
+      Call.BindDefinition = true;
       return Call;
     }
     // net/core/secure_seq.c forwards SipHash's full 64-bit result.
