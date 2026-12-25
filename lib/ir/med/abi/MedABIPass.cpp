@@ -5021,6 +5021,15 @@ void recoverCallAbi(
         unsigned Offset = 0;
       };
       std::map<int, llvm::SmallVector<StackByte, 8>> PartialSlots;
+      // The values wider than a word that a direct call passes whole, by the
+      // word each starts at, and the words each takes: no other store fills
+      // them.
+      std::map<int, int> WholeValues;
+      const auto InsideWholeValue = [&](int Slot) {
+        const auto Next = WholeValues.lower_bound(Slot);
+        return Next != WholeValues.begin() &&
+               std::prev(Next)->first + std::prev(Next)->second > Slot;
+      };
       const bool ColdSysVStack =
           ColdX64 && !CI.IsIndirect && !OpenVariadicArity && !PatchedCallee &&
           !Op.IsTailCall && CalleeArgs > NumIntParamRegs &&
@@ -5167,11 +5176,31 @@ void recoverCallAbi(
           const bool SplitWide = Lanes > 1 && ScalarSlots && CalleeArgs >= 0 &&
                                  SlotIdx + Lanes <= CalleeArgs &&
                                  SlotIdx + Lanes <= MaxArgs;
-          if (SplitWide) {
+          // Where nothing says how many words a direct callee takes, as past
+          // a variadic one's named parameters, the value still fills each
+          // word it was stored to. A double or a long double alone in its
+          // words is one argument. One that a later store wrote a word of,
+          // or that a vector register held several arguments in, passes them
+          // word by word.
+          const bool FillsWords =
+              Lanes > 1 && !SplitWide && !CI.IsIndirect &&
+              (CalleeArgs < 0 || HeaderVariadic || OpenVariadicArity) &&
+              SlotOff % StackSlotBytes == 0 && SlotIdx + Lanes <= MaxArgs;
+          bool Whole = FillsWords && SV.Size <= x86reg::FPURegSize &&
+                       !(Convention && Convention->PairAlignedWideArguments &&
+                         SlotOff % (2 * StackSlotBytes) != 0);
+          for (int L = 0; Whole && L < Lanes; ++L)
+            Whole = !FoundMask[SlotIdx + L] && !InsideWholeValue(SlotIdx + L);
+          if (Whole) {
+            Found[SlotIdx] = SV;
+            FoundMask[SlotIdx] = true;
+            FromStackScan[SlotIdx] = true;
+            WholeValues.emplace(SlotIdx, Lanes);
+          } else if (SplitWide || FillsWords) {
             for (int L = 0; L < Lanes; ++L) {
               // The reverse scan already owns any later overwrite of this
               // lane; that does not hide the other lanes of the wide store.
-              if (FoundMask[SlotIdx + L])
+              if (FoundMask[SlotIdx + L] || InsideWholeValue(SlotIdx + L))
                 continue;
               const int Bytes =
                   std::min<int>(StackSlotBytes, SV.Size - L * StackSlotBytes);
@@ -5181,7 +5210,7 @@ void recoverCallAbi(
               FoundMask[SlotIdx + L] = true;
               FromStackScan[SlotIdx + L] = true;
             }
-          } else if (!FoundMask[SlotIdx]) {
+          } else if (!FoundMask[SlotIdx] && !InsideWholeValue(SlotIdx)) {
             Found[SlotIdx] = SV;
             FoundMask[SlotIdx] = true;
             FromStackScan[SlotIdx] = true;
@@ -5193,7 +5222,8 @@ void recoverCallAbi(
         const int64_t Slot =
             StackArgBase +
             (Offset - CallLayout.CallStackBase) / CallLayout.SlotBytes;
-        if (Slot < 0 || Slot >= MaxArgs || FoundMask[Slot])
+        if (Slot < 0 || Slot >= MaxArgs || FoundMask[Slot] ||
+            InsideWholeValue(static_cast<int>(Slot)))
           continue;
         // As in the block's own scan: a saved or undefined incoming register
         // is no argument of an indirect call.
@@ -5236,6 +5266,7 @@ void recoverCallAbi(
             StackArgBase +
             (Offset - CallLayout.CallStackBase) / CallLayout.SlotBytes;
         if (Slot < 0 || Slot >= MaxArgs || Slot >= RequiredWords ||
+            InsideWholeValue(static_cast<int>(Slot)) ||
             (FoundMask[Slot] && !NeedsStackBoundary))
           continue;
         Found[Slot] = Materialize(Materialize, Index);
@@ -6350,15 +6381,19 @@ void recoverCallAbi(
                                      IntegerLayout.SlotBytes);
         }
         // A wide stack argument (an 8-byte double passed whole) covers several
-        // argument slots. For an INDIRECT call the callee arity is unknown, so
-        // SplitWide above leaves the wide store unsplit and its high slot a gap
-        // that would otherwise truncate the rest of the argument list -- skip
-        // the slots it occupies.  Restricted to indirect calls: a direct call
-        // splits its wide stores into per-slot lanes (SplitWide), so a "wide"
-        // found arg there is followed by genuine separate-argument slots that
-        // must NOT be skipped.
+        // argument slots.  A direct call records the ones such a value fills
+        // (WholeValues) and splits any other wide store into per-slot lanes,
+        // so a "wide" found arg of its that is not recorded is followed by
+        // genuine separate-argument slots that must NOT be skipped.  For an
+        // INDIRECT call the callee arity is unknown, so SplitWide above leaves
+        // the wide store unsplit and its high slot a gap that would otherwise
+        // truncate the rest of the argument list -- skip the slots it
+        // occupies.
         // Register values occupy one register position. n32's pointers are
         // four bytes, but its integer registers and stack slots are eight.
+        if (const auto Wide = WholeValues.find(K);
+            Wide != WholeValues.end() && !Gap)
+          K += Wide->second - 1;
         if (!Gap && CI.IsIndirect && FromStackScan[K] &&
             Found[K].Size > CallLayout.SlotBytes && CallLayout.SlotBytes > 0) {
           int Span = Found[K].Size / CallLayout.SlotBytes;

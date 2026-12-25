@@ -28385,6 +28385,10 @@ routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either
 word at O0/O2 with undefined-behavior traps. The fixed import ABI, rather than
 the store's vector transport, determines its scalar argument positions.
+`I386CallContract.AStoredDoubleFillsBothOfItsArgumentWords` calls `fwrite` and
+then `printf("%d %g", 1, d)` over the same outgoing words. It fails where the
+stream `fwrite` left in the double's high word is passed as an argument after
+it.
 
 `LibCArity.FloatMathIsWhatItsHeaderDeclares` compares each row of the math
 table with the type the platform's `<math.h>` gives the routine, and

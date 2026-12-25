@@ -17095,7 +17095,13 @@ unresolved operands. It cannot replace them with scratch register writes.
 Unknown and variadic imports keep their existing setup recovery.
 The i386 stack summary also counts fixed imports without a published register
 count. When that known ABI consumes every slot of a wide outgoing store,
-MedIR splits the store into those lanes for both source routes.
+MedIR splits the store into those lanes for both source routes. Past the named
+parameters of a variadic callee nothing gives such a count, and the store
+still fills each word it covers. A value of up to an x87 register's ten bytes
+that is alone in its words is one argument, as the double of a `printf` is,
+and an older store to one of those words is none: the high word of
+`fprintf(f, "%g", d)`'s double was the stream of an earlier `fwrite`. A wider
+value, or one a later store wrote a word of, passes its words one by one.
 HighC's outgoing-push projection retains every setup definition read by a
 visible statement. This includes image-loaded call arguments as well as stack
 addresses used after the call; hiding a PUSH cannot erase its live producer.

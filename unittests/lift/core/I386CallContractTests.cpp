@@ -1446,6 +1446,74 @@ int main(void) {
     }
 }
 
+TEST(I386CallContract, AStoredDoubleFillsBothOfItsArgumentWords) {
+  // void wrap(FILE *f, double d) {
+  //   fwrite("%d %g", 1, 2, f); printf("%d %g", 1, d); }
+  // The double's store covers the words that held fwrite's count and stream.
+  // The older store of the stream is no high word of the double.
+  constexpr va_t Format = 0x404000;
+  std::vector<uint8_t> Code = {0x83, 0xEC, 0x1C,       // sub esp, 0x1c
+                               0x8B, 0x44, 0x24, 0x20, // mov eax, [esp+0x20]
+                               0x89, 0x44, 0x24, 0x0C, // mov [esp+0xc], eax
+                               0xC7, 0x44, 0x24, 0x08, // mov [esp+8], 2
+                               0x02, 0x00, 0x00, 0x00};
+  const auto Begin = [&](size_t Import) {
+    // mov [esp+4], 1; mov [esp], Format; call [slot]
+    Code.insert(Code.end(),
+                {0xC7, 0x44, 0x24, 0x04, 0x01, 0x00, 0x00, 0x00, 0xC7, 0x04,
+                 0x24, uint8_t(Format), uint8_t(Format >> 8),
+                 uint8_t(Format >> 16), uint8_t(Format >> 24)});
+    const std::vector<uint8_t> Call = callThroughSlot(slot(Import));
+    Code.insert(Code.end(), Call.begin(), Call.end());
+  };
+  Begin(0);
+  // fld qword ptr [esp+0x24]; fstp qword ptr [esp+8]
+  Code.insert(Code.end(), {0xDD, 0x44, 0x24, 0x24, 0xDD, 0x5C, 0x24, 0x08});
+  Begin(1);
+  Code.insert(Code.end(), {0x83, 0xC4, 0x1C, 0xC3}); // add esp, 0x1c; ret
+  BinaryImage Img = makeELFImage(Code, {"fwrite", "printf"});
+  const llvm::StringRef Text = "%d %g";
+  Segment Data;
+  Data.Name = ".rodata";
+  Data.VA = Format;
+  Data.Data.assign(Text.begin(), Text.end());
+  Data.Data.push_back(0);
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Img.Segments.push_back(std::move(Data));
+  runOnI386(Img,
+            R"(#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#define fwrite neverd_test_fwrite
+#define printf neverd_test_printf
+size_t fwrite(const void *, size_t, size_t, FILE *);
+int printf(const char *, ...);
+)",
+            R"(
+static int written, printed;
+size_t fwrite(const void *data, size_t size, size_t count, FILE *stream) {
+  written = !memcmp(data, "%d %g", 6) && size == 1 && count == 2 &&
+            stream == (FILE *)&written;
+  return count;
+}
+int printf(const char *format, ...) {
+  va_list arguments;
+  va_start(arguments, format);
+  const int number = va_arg(arguments, int);
+  const double value = va_arg(arguments, double);
+  va_end(arguments);
+  printed = !strcmp(format, "%d %g") && number == 1 && value == 2.71828;
+  return 0;
+}
+int main(void) {
+  ((void (*)(void *, double))wrap)(&written, 2.71828);
+  return !written || !printed;
+}
+)",
+            [](const std::string &) {});
+}
+
 TEST(I386CallContract, ACallKeepsTheVolatileRegistersItsCalleeNeverWrites) {
   // MSVC /O2 passes a value in ECX across a local callee that never writes
   // it, as a throw passes the object a constructor left there: every i386
