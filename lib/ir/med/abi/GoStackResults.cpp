@@ -767,17 +767,24 @@ std::optional<GoUnreturnedCallWord> goUnreturnedCallWordRead(
         if (!State.test(Byte))
           continue;
         // The call whose words hold the byte: the block's newest such call,
-        // else one whose words do.
+        // else the first in the code whose words do. The areas are in the
+        // order of their calls' storage, which differs from run to run: the
+        // refusal named another call each time.
         const int64_t At = Low + Byte;
         const auto Holds = [&](const MedOp *Call) {
           const auto Found = Areas.find(Call);
           return Found != Areas.end() && !Found->second.Returns &&
                  Found->second.Begin <= At && At < Found->second.End;
         };
+        const auto Earlier = [](const MedOp *A, const MedOp *B) {
+          return std::pair(A->Addr, A->CallSiteId) <
+                 std::pair(B->Addr, B->CallSiteId);
+        };
         const MedOp *Call = Newest && Holds(Newest) ? Newest : nullptr;
-        for (const auto &Area : Areas)
-          if (!Call && Holds(Area.first))
-            Call = Area.first;
+        if (!Call)
+          for (const auto &Area : Areas)
+            if (Holds(Area.first) && (!Call || Earlier(Area.first, Call)))
+              Call = Area.first;
         GoUnreturnedCallWord Found;
         Found.Read = E.Op->Addr;
         if (Call) {
