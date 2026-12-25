@@ -4,11 +4,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "neverd/ReleaseIdentity.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/update/Update.h"
 
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 #ifdef _WIN32
@@ -91,11 +93,22 @@ bool contains(std::string_view Haystack, std::string_view Needle) {
 }
 
 std::string macBundleFrom(std::string_view Executable) {
-  const auto Marker = std::string("/NeverD.app/");
-  const auto At = Executable.find(Marker);
-  if (At == std::string_view::npos)
+  for (const char *Marker : {"/NeverD.app/", "/NeverD Harness.app/"}) {
+    const auto At = Executable.find(Marker);
+    if (At != std::string_view::npos)
+      return std::string(Executable.substr(0, At + std::strlen(Marker) - 1));
+  }
+  return {};
+}
+
+std::string signedMacBundle(std::string_view Bundle) {
+  if (Bundle.size() >= 10 &&
+      Bundle.compare(Bundle.size() - 10, 10, "NeverD.app") == 0)
+    return std::string(Bundle);
+  const auto Slash = Bundle.rfind('/');
+  if (Slash == std::string_view::npos)
     return {};
-  return std::string(Executable.substr(0, At + Marker.size() - 1));
+  return std::string(Bundle.substr(0, Slash + 1)) + "NeverD.app";
 }
 
 } // namespace
@@ -138,9 +151,15 @@ bool installModeIsPortable(InstallMode Mode) {
          Mode == InstallMode::LinuxPortableTar;
 }
 
-bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput) {
-  return contains(CheckSignatureOutput, "Developer ID Installer") &&
-         contains(CheckSignatureOutput, MacDeveloperTeamId);
+std::string_view macTeamId() { return neverd::MacTeamId; }
+
+bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput,
+                                 std::string_view TeamId) {
+  if (!contains(CheckSignatureOutput, "Developer ID Installer"))
+    return false;
+  if (TeamId.empty())
+    return true;
+  return contains(CheckSignatureOutput, TeamId);
 }
 
 InstallProbe currentInstallProbe() {
@@ -161,9 +180,10 @@ InstallMode detectInstallMode(const InstallProbe &Probe) {
   std::string Bundle = Probe.BundlePath;
   if (Bundle.empty())
     Bundle = macBundleFrom(Exe);
-  if (Bundle == "/Applications/NeverD.app" ||
-      Bundle.ends_with("/Applications/NeverD.app")) {
-    const auto Signature = Run({"codesign", "-dv", "--verbose=4", Bundle});
+  const auto Product = signedMacBundle(Bundle);
+  if (Product == "/Applications/NeverD.app" ||
+      Product.ends_with("/Applications/NeverD.app")) {
+    const auto Signature = Run({"codesign", "-dv", "--verbose=4", Product});
     const auto Receipts = Run({"pkgutil", "--pkgs"});
     const bool DeveloperId = contains(Signature, "Developer ID Application") ||
                              contains(Signature, "Developer ID Installer");
@@ -201,5 +221,7 @@ InstallMode detectInstallMode(const InstallProbe &Probe) {
 InstallMode detectInstallMode() {
   return detectInstallMode(currentInstallProbe());
 }
+
+std::string currentExecutablePath() { return currentExecutable(); }
 
 } // namespace neverd::update

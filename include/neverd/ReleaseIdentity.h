@@ -22,12 +22,18 @@
 #ifndef NEVERD_GIT_COMMIT
 #define NEVERD_GIT_COMMIT "unknown"
 #endif
+#ifndef NEVERD_MAC_TEAM_ID
+#define NEVERD_MAC_TEAM_ID ""
+#endif
 
 namespace neverd {
 
 inline constexpr const char *ReleaseId = NEVERD_RELEASE_ID;
 inline constexpr const char *ReleaseChannel = NEVERD_RELEASE_CHANNEL;
 inline constexpr const char *GitCommit = NEVERD_GIT_COMMIT;
+/// Empty on open-source and development builds; signed packages then skip
+/// Team ID pinning and still require a Developer ID Installer signature.
+inline constexpr const char *MacTeamId = NEVERD_MAC_TEAM_ID;
 
 } // namespace neverd
 

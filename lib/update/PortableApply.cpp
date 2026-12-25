@@ -203,10 +203,12 @@ std::string unixHelperScript(const PortableApplyRequest &Request,
       << "  echo 'portable swap failed; restored the previous install' >&2\n"
       << "  exit 1\n"
       << "fi\n"
-      << "if [ -d \"$RELAUNCH\" ]; then\n"
-      << "  open \"$RELAUNCH\"\n"
-      << "else\n"
-      << "  \"$RELAUNCH\" >/dev/null 2>&1 &\n"
+      << "if [ -n \"$RELAUNCH\" ]; then\n"
+      << "  if [ -d \"$RELAUNCH\" ]; then\n"
+      << "    open \"$RELAUNCH\"\n"
+      << "  else\n"
+      << "    \"$RELAUNCH\" >/dev/null 2>&1 &\n"
+      << "  fi\n"
       << "fi\n"
       << "rm -rf \"$BACKUP\" \"$STAGING\"\n"
       << "rm -f \"$0\"\n";
@@ -272,7 +274,8 @@ std::string windowsHelperScript(const PortableApplyRequest &Request,
          "-Leaf)\n"
       << "  throw\n"
       << "}\n"
-      << "Start-Process -FilePath $Relaunch\n"
+      << "if (-not [string]::IsNullOrWhiteSpace($Relaunch)) { "
+         "Start-Process -FilePath $Relaunch }\n"
       << "if (Test-Path $Backup) { Remove-Item -Recurse -Force $Backup }\n"
       << "if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }\n";
   return Out.str();
@@ -312,8 +315,11 @@ std::string portableInstallRoot(std::string_view ExecutablePath,
     return pathToUTF8(Bundle);
   }
 #endif
-  if (Exe.filename() == "neverd-gui" || Exe.filename() == "neverd-gui.exe" ||
-      Exe.filename() == "NeverD") {
+  const auto Name = Exe.filename();
+  if (Name == "neverd-gui" || Name == "neverd-gui.exe" || Name == "NeverD" ||
+      Name == "neverd" || Name == "neverd.exe" || Name == "neverd-harness" ||
+      Name == "neverd-harness.exe" || Name == "neverd-harness-gui" ||
+      Name == "neverd-harness-gui.exe" || Name == "NeverD Harness") {
     if (Exe.parent_path().filename() == "bin")
       return pathToUTF8(Exe.parent_path().parent_path());
     if (Exe.parent_path().filename() == "MacOS")
@@ -359,7 +365,11 @@ bool portableApplyRequestIsSafe(const PortableApplyRequest &Request,
   }
   if (!updatePathIsSafe(Request.ArchivePath, Error) ||
       !updatePathIsSafe(Request.InstallRoot, Error) ||
-      !updatePathIsSafe(Request.HelperDirectory, Error) ||
+      !updatePathIsSafe(Request.HelperDirectory, Error))
+    return false;
+  if (Request.Relaunch && !updatePathIsSafe(Request.RelaunchPath, Error))
+    return false;
+  if (!Request.Relaunch && !Request.RelaunchPath.empty() &&
       !updatePathIsSafe(Request.RelaunchPath, Error))
     return false;
   const fs::path Root = pathFromUTF8(Request.InstallRoot);

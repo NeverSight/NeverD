@@ -2103,6 +2103,38 @@ Révision de l’analyse %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>Disponible : %1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>Copier la commande d’installation</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Version actuelle : %1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Télécharger</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Plus tard</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Ignorer cette version</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>Mise à jour logicielle</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Mise à jour disponible</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>Revenir à la conversation précédente de l’historique</translation>
     </message>
@@ -5922,6 +5954,38 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>Rechercher les mises à jour…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Rechercher les mises à jour au démarrage</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Vérification uniquement ; NeverD ne télécharge jamais une mise à jour en arrière-plan.</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Version actuelle : %1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Nightly</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Stable</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>Canal de mise à jour</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Mises à jour</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>Invite système</translation>
     </message>
@@ -7427,6 +7491,59 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>Les données d’utilisation manquent pour certaines requêtes.</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>Une version plus récente de NeverD est disponible.</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Recherche de mises à jour…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>Paquet téléchargé : %1
+Installer avec : %2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>Téléchargement de la mise à jour…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>Page de publication ouverte.</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>Paquet vérifié ouvert dans Installer.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Le téléchargement a échoué : %1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>Le fichier téléchargé ne correspond pas à SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>La signature du paquet n’a pas pu être vérifiée.</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>La mise à jour est prête à être installée.</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>Cette compilation n’a pas d’identité de version valide.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>Vous êtes à jour.</translation>
     </message>
 </context>
 </TS>

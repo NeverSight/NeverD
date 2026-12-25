@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: da759a237e4aa0cec0349cb982dc19da358d0df4d7f59a3ffadfb9ae2f17739b -->
+<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
 
 <div align="center">
 
@@ -193,6 +193,7 @@ neverd <command> [options] <binary>
 ```
 
 `neverd --help` listet alle Befehle auf, `neverd <command> --help` deren Optionen.
+`neverd --check-update` meldet die aktuelle Release-Kennung und ob eine neuere Version vorliegt. `neverd update` lädt das passende Release für diese Installation herunter und prüft es.
 
 <!-- i18n-section: pipeline -->
 

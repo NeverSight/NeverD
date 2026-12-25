@@ -38,6 +38,23 @@ ApplicationWindow {
     palette.link: Theme.chrome("Link")
     palette.accent: Theme.chrome("Accent")
 
+    QtObject {
+        id: fallbackUpdates
+        property bool updateAvailable: false
+        property string availableReleaseId: ""
+        property string status: ""
+        property string currentReleaseId: ""
+        property string channel: "stable"
+        property bool autoCheck: false
+        property string installCommand: ""
+        function check(manual) {}
+        function skipAvailable() {}
+        function downloadAndApply() {}
+        function copyInstallCommand() {}
+        function setChannel(value) {}
+    }
+    readonly property var updates: (typeof updater !== "undefined" && updater)
+                                   ? updater : fallbackUpdates
     readonly property bool compactColumns: width < 1100
     property bool projectsVisible: true
     property bool sideOpen: false
@@ -685,6 +702,17 @@ ApplicationWindow {
                                 anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 5
                                 width: 6; height: 6; radius: 3; color: Theme.accent
+                            }
+                        }
+                        TitleAction {
+                            objectName: "updateAvailableIndicator"
+                            visible: window.updates.updateAvailable
+                            glyph: "sync"
+                            hint: qsTr("Update available")
+                            Accessible.name: hint
+                            onClicked: {
+                                window.updates.check(true)
+                                updateSheet.open()
                             }
                         }
                         TitleAction {
@@ -1352,6 +1380,82 @@ ApplicationWindow {
             }
         }
     }
+    Sheet {
+        id: updateSheet
+        objectName: "updateSheet"
+        glyph: "sync"
+        title: qsTr("Software Update")
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.text
+                font.pointSize: Theme.basePointSize
+                text: qsTr("Current version: %1").arg(window.updates.currentReleaseId)
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: window.updates.updateAvailable
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.text
+                font.pointSize: Theme.basePointSize
+                text: qsTr("Available: %1").arg(window.updates.availableReleaseId)
+            }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
+                text: window.updates.status
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: window.updates.installCommand.length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.text
+                font.pointSize: Theme.smallPointSize
+                text: window.updates.installCommand
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    objectName: "updateSkip"
+                    visible: window.updates.updateAvailable
+                    text: qsTr("Skip this version")
+                    quiet: true
+                    onClicked: {
+                        window.updates.skipAvailable()
+                        updateSheet.close()
+                    }
+                }
+                ActionButton {
+                    text: qsTr("Later")
+                    quiet: true
+                    onClicked: updateSheet.close()
+                }
+                ActionButton {
+                    objectName: "updatePrimary"
+                    visible: window.updates.updateAvailable || window.updates.installCommand.length > 0
+                    primary: true
+                    text: window.updates.installCommand.length > 0 ? qsTr("Copy Install Command")
+                                                            : qsTr("Download")
+                    onClicked: {
+                        if (window.updates.installCommand.length > 0)
+                            window.updates.copyInstallCommand()
+                        else
+                            window.updates.downloadAndApply()
+                    }
+                }
+            }
+        }
+    }
     WorkspaceSettings {
         id: settingsDialog
         parent: Overlay.overlay
@@ -1363,6 +1467,10 @@ ApplicationWindow {
         onChooseWorkbench: guiFileDialog.open()
         onOpenModel: window.showModelSettings()
         onOpenToolCenter: window.showToolCenter()
+        onCheckUpdates: {
+            window.updates.check(true)
+            updateSheet.open()
+        }
         onExportRequested: (projectId, sessionId) => exportDialog.showFor(projectId, sessionId, "")
         onDeleteRequested: (projectId, sessionId, title) => window.confirmDeleteSession(projectId, sessionId, title)
     }

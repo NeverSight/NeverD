@@ -2103,6 +2103,38 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>可用版本：%1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>複製安裝指令</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>目前版本：%1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>下載</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>稍後</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>略過此版本</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>軟體更新</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>有可用更新</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>退回上一個瀏覽過的對話</translation>
     </message>
@@ -5922,6 +5954,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>檢查更新…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>啟動時檢查更新</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>僅檢查；NeverD 不會在背景下載更新。</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>目前版本：%1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>每夜版</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>穩定版</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>更新通道</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>更新</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>系統提示詞</translation>
     </message>
@@ -7427,6 +7491,59 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>部分請求未回傳用量資料。</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>有較新的 NeverD 可用。</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>正在檢查更新…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>已下載套件：%1
+安裝指令：%2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>正在下載更新…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>已開啟發行頁面。</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>已在安裝器中開啟經過驗證的套件。</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>下載失敗：%1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>下載的檔案與 SHA256SUMS 不符。</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>無法驗證套件簽章。</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>更新已準備好安裝。</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>此建置沒有有效的發行識別。</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>已是最新版本。</translation>
     </message>
 </context>
 </TS>

@@ -4,6 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "neverd/ReleaseIdentity.h"
+#include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
 #include <cctype>
@@ -115,6 +117,23 @@ std::string_view channelName(Channel Value) {
 
 Channel defaultChannel(std::string_view InstalledChannel) {
   return InstalledChannel == "nightly" ? Channel::Nightly : Channel::Stable;
+}
+
+Channel selectedChannel(std::string_view Override) {
+  if (Override == "nightly" || Override == "stable")
+    return parseChannel(Override);
+  const auto Env = support::envOr("NEVERD_UPDATE_CHANNEL", {});
+  if (Env == "nightly" || Env == "stable")
+    return parseChannel(Env);
+  return defaultChannel(neverd::ReleaseChannel);
+}
+
+std::optional<ReleaseVersion> installedRelease() {
+  auto Version = parseReleaseId(neverd::ReleaseId);
+  if (!Version)
+    return std::nullopt;
+  Version->GitCommit = neverd::GitCommit;
+  return Version;
 }
 
 } // namespace neverd::update

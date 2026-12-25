@@ -56,6 +56,7 @@ std::optional<uint64_t> parseAddrArg(StringRef Ref) {
 //===----------------------------------------------------------------------===//
 
 cl::SubCommand LiftCmd("lift", "Lift binary to LLVM IR");
+cl::SubCommand UpdateCmd("update", "Check for or install a NeverD update");
 cl::SubCommand WebCmd("web", "Inspect offline web artifacts");
 cl::list<std::string> WebArguments(
     cl::Positional,
@@ -2998,5 +2999,34 @@ cl::opt<unsigned long long> TranslateObjectGeneration(
     cl::value_desc("number"),
     cl::init(::neverd::limits::cli::kDefaultTranslateObjectGeneration),
     cl::sub(TranslateObjectCmd));
+
+//===----------------------------------------------------------------------===//
+// Update
+//===----------------------------------------------------------------------===//
+
+cl::opt<bool> CheckUpdate("check-update",
+                          cl::desc("Report whether a newer NeverD release is "
+                                   "available"),
+                          cl::sub(cl::SubCommand::getTopLevel()));
+
+cl::opt<bool> UpdateCheck("check",
+                          cl::desc("Report whether a newer NeverD release is "
+                                   "available"),
+                          cl::sub(UpdateCmd));
+
+cl::opt<std::string>
+    UpdateChannel("channel", cl::desc("Update channel: stable or nightly"),
+                  cl::value_desc("channel"), cl::init(""), cl::sub(UpdateCmd),
+                  cl::sub(cl::SubCommand::getTopLevel()));
+
+cl::opt<bool> UpdateYes("yes",
+                        cl::desc("Download and apply the update without "
+                                 "prompting"),
+                        cl::sub(UpdateCmd));
+
+cl::opt<bool> UpdateApply("apply",
+                          cl::desc("Download and apply the update without "
+                                   "prompting"),
+                          cl::sub(UpdateCmd));
 
 } // namespace neverd::cli

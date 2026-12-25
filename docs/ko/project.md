@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: da759a237e4aa0cec0349cb982dc19da358d0df4d7f59a3ffadfb9ae2f17739b -->
+<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
 
 <div align="center">
 
@@ -193,6 +193,7 @@ neverd <command> [options] <binary>
 ```
 
 `neverd --help`는 모든 명령을, `neverd <command> --help`는 해당 명령의 옵션을 보여 줍니다.
+`neverd --check-update`는 현재 릴리스 식별자와 새 버전 여부를 알려 줍니다. `neverd update`는 이 설치에 맞는 릴리스를 내려받아 검증합니다.
 
 <!-- i18n-section: pipeline -->
 

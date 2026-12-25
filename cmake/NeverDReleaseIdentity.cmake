@@ -20,6 +20,11 @@ if(NOT NEVERD_RELEASE_CHANNEL MATCHES "^(stable|nightly|dev)$")
           "NEVERD_RELEASE_CHANNEL must be stable, nightly, or dev")
 endif()
 
+if(NOT DEFINED NEVERD_MAC_TEAM_ID)
+  set(NEVERD_MAC_TEAM_ID "" CACHE STRING
+      "Apple Developer Team ID pinned for signed macOS packages; empty skips Team ID matching")
+endif()
+
 if(NOT DEFINED NEVERD_GIT_COMMIT)
   set(_neverd_git_commit "")
   find_package(Git QUIET)
@@ -43,7 +48,13 @@ endif()
 add_compile_definitions(
   "NEVERD_RELEASE_ID=\"${NEVERD_RELEASE_ID}\""
   "NEVERD_RELEASE_CHANNEL=\"${NEVERD_RELEASE_CHANNEL}\""
-  "NEVERD_GIT_COMMIT=\"${NEVERD_GIT_COMMIT}\"")
+  "NEVERD_GIT_COMMIT=\"${NEVERD_GIT_COMMIT}\""
+  "NEVERD_MAC_TEAM_ID=\"${NEVERD_MAC_TEAM_ID}\"")
 
 message(STATUS
         "NeverD release identity ${NEVERD_RELEASE_ID} (${NEVERD_RELEASE_CHANNEL}, ${NEVERD_GIT_COMMIT})")
+if(NEVERD_MAC_TEAM_ID STREQUAL "")
+  message(STATUS "NeverD macOS Team ID is unset; signed packages skip Team ID pinning")
+else()
+  message(STATUS "NeverD macOS Team ID ${NEVERD_MAC_TEAM_ID}")
+endif()

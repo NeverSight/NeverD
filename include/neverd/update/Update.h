@@ -72,6 +72,8 @@ struct InstallProbe {
 
 /// Paths and process IDs for a portable directory swap. The helper lives
 /// outside the install root and never runs unverified archive contents.
+/// When \c Relaunch is false, the helper swaps the tree and exits without
+/// starting NeverD again (CLI updates).
 struct PortableApplyRequest {
   InstallMode Mode = InstallMode::Unknown;
   std::string ArchivePath;
@@ -81,6 +83,7 @@ struct PortableApplyRequest {
   std::string HelperDirectory;
   std::int64_t GuiPid = 0;
   std::int64_t WorkerPid = 0;
+  bool Relaunch = true;
 };
 
 struct PortableApplyPlan {
@@ -110,6 +113,8 @@ std::string defaultManifestUrl(Channel Value);
 std::string defaultReleasesApiUrl();
 std::string manifestUrl(Channel Value);
 std::string releasesApiUrl();
+/// `--channel`, then `NEVERD_UPDATE_CHANNEL`, then the installed stamp.
+Channel selectedChannel(std::string_view Override = {});
 
 std::optional<UpdateRelease> parseManifest(std::string_view Json,
                                            std::string *Error = nullptr);
@@ -129,6 +134,8 @@ std::optional<std::string> sha256File(std::string_view Path);
 
 InstallMode detectInstallMode(const InstallProbe &Probe);
 InstallMode detectInstallMode();
+/// Absolute path of the running executable, or empty when it cannot be read.
+std::string currentExecutablePath();
 std::string_view installModeName(InstallMode Mode);
 bool installModeCanApply(InstallMode Mode);
 bool installModeCanDownload(InstallMode Mode);
@@ -136,12 +143,44 @@ bool installModeIsSystemPackage(InstallMode Mode);
 bool installModeIsPortable(InstallMode Mode);
 
 const UpdateAsset *assetForMode(const UpdateRelease &Release, InstallMode Mode);
+const UpdateAsset *sumsAsset(const UpdateRelease &Release);
 
-/// True when `pkgutil --check-signature` names Developer ID Installer and the
-/// pinned NeverD Team ID.
-bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput);
+/// Digest from the asset record, or from a SHA256SUMS listing.
+std::optional<std::string> expectedAssetDigest(const UpdateAsset &Asset,
+                                               std::string_view Sums = {});
 
-inline constexpr const char *MacDeveloperTeamId = "S2Y55Z888N";
+/// Installed identity from the stamped ReleaseId and git commit.
+std::optional<ReleaseVersion> installedRelease();
+
+using UpdateFetchText = std::function<bool(
+    std::string_view Url, std::string &Body, std::string *Error)>;
+
+/// Manifest first, then the GitHub Releases listing. Does not use
+/// `/releases/latest`.
+std::optional<UpdateRelease>
+fetchAvailableRelease(Channel Wanted, const UpdateFetchText &Fetch,
+                      std::string *Error = nullptr);
+
+struct UpdateCheck {
+  ReleaseVersion Installed;
+  Channel Selected = Channel::Stable;
+  InstallMode Mode = InstallMode::Unknown;
+  std::optional<UpdateRelease> Available;
+  bool Newer = false;
+};
+
+std::optional<UpdateCheck> checkForUpdate(Channel Wanted, InstallMode Mode,
+                                          const UpdateFetchText &Fetch,
+                                          std::string *Error = nullptr);
+
+/// Configured Apple Team ID, or empty when the build does not pin one.
+std::string_view macTeamId();
+
+/// True when `pkgutil --check-signature` names Developer ID Installer.
+/// When \p TeamId is non-empty, the output must also contain that Team ID.
+/// An empty Team ID skips pinning.
+bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput,
+                                 std::string_view TeamId = macTeamId());
 
 /// User cache for verified downloads. Honors `NEVERD_UPDATE_CACHE_DIR`.
 std::string defaultUpdateCacheDirectory();

@@ -2103,6 +2103,38 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>المتاح: %1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>نسخ أمر التثبيت</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>الإصدار الحالي: %1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>تنزيل</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>لاحقًا</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>تخطي هذا الإصدار</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>تحديث البرنامج</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>يتوفر تحديث</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>الرجوع إلى المحادثة السابقة في السجل</translation>
     </message>
@@ -5922,6 +5954,38 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>التحقق من التحديثات…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>التحقق من التحديثات عند بدء التشغيل</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>تحقق فقط؛ لا يقوم NeverD بتنزيل تحديث في الخلفية.</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>الإصدار الحالي: %1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>ليلي</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>مستقر</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>قناة التحديث</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>التحديثات</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>تعليمات النظام</translation>
     </message>
@@ -7427,6 +7491,59 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>لا تتوفر بيانات الاستخدام لبعض الطلبات.</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>يتوفر إصدار أحدث من NeverD.</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>جارٍ التحقق من التحديثات…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>الحزمة المنزّلة: %1
+التثبيت باستخدام: %2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>جارٍ تنزيل التحديث…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>تم فتح صفحة الإصدار.</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>تم فتح الحزمة التي تم التحقق منها في المثبّت.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>فشل التنزيل: %1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>الملف المنزّل لا يطابق SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>تعذر التحقق من توقيع الحزمة.</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>التحديث جاهز للتثبيت.</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>لا يحتوي هذا البناء على هوية إصدار صالحة.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>أنت تستخدم أحدث إصدار.</translation>
     </message>
 </context>
 </TS>

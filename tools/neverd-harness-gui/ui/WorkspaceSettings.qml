@@ -13,6 +13,7 @@ Popup {
     signal chooseWorkbench()
     signal openModel()
     signal openToolCenter()
+    signal checkUpdates()
     signal exportRequested(string projectId, string sessionId)
     signal deleteRequested(string projectId, string sessionId, string title)
 
@@ -267,7 +268,7 @@ Popup {
                             number: 0
                             glyph: "options"
                             glyphColor: Theme.chrome("RowIconNavigation")
-                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text, "API"].join(" ")
+                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text, updateCheck.text, "API"].join(" ")
                         }
                         SectionButton {
                             id: appearanceTab
@@ -493,6 +494,47 @@ Popup {
                             Layout.fillWidth: true
                             Caption { id: dataLabel; text: qsTr("Global data directory"); color: Theme.text; font.pointSize: Theme.basePointSize }
                             Caption { text: settings.backend.dataDirectory; wrapMode: Text.Wrap }
+                        }
+                        Heading { text: qsTr("Updates"); Layout.topMargin: Theme.spaceLarge }
+                        Rule {}
+                        Preference {
+                            id: autoCheckUpdates
+                            title: qsTr("Check for updates on startup")
+                            description: qsTr("Check only; NeverD never downloads an update in the background.")
+                            checked: settings.appWindow.updates.autoCheck
+                            onCheckedChanged: if (visible) settings.appWindow.updates.autoCheck = checked
+                        }
+                        Rule {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                text: qsTr("Update channel")
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                            }
+                            ChoiceField {
+                                id: updateChannel
+                                objectName: "settingsUpdateChannel"
+                                model: [qsTr("Stable"), qsTr("Nightly")]
+                                currentIndex: settings.appWindow.updates.channel === "nightly" ? 1 : 0
+                                onActivated: settings.appWindow.updates.setChannel(currentIndex === 1 ? "nightly" : "stable")
+                            }
+                        }
+                        Rule {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                text: qsTr("Current version: %1").arg(settings.appWindow.updates.currentReleaseId)
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                            }
+                            ActionButton {
+                                id: updateCheck
+                                objectName: "settingsCheckUpdates"
+                                glyph: "sync"
+                                text: qsTr("Check for Updates…")
+                                onClicked: settings.checkUpdates()
+                            }
                         }
                     }
                     AppearanceSettings {

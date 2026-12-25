@@ -2103,6 +2103,38 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Available: %1</source>
+        <translation>Disponible: %1</translation>
+    </message>
+    <message>
+        <source>Copy Install Command</source>
+        <translation>Copiar comando de instalación</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Versión actual: %1</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Descargar</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Más tarde</translation>
+    </message>
+    <message>
+        <source>Skip this version</source>
+        <translation>Omitir esta versión</translation>
+    </message>
+    <message>
+        <source>Software Update</source>
+        <translation>Actualización de software</translation>
+    </message>
+    <message>
+        <source>Update available</source>
+        <translation>Actualización disponible</translation>
+    </message>
+    <message>
         <source>Back to visited conversation</source>
         <translation>Volver a la conversación anterior del historial</translation>
     </message>
@@ -5922,6 +5954,38 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Check for Updates…</source>
+        <translation>Buscar actualizaciones…</translation>
+    </message>
+    <message>
+        <source>Check for updates on startup</source>
+        <translation>Buscar actualizaciones al iniciar</translation>
+    </message>
+    <message>
+        <source>Check only; NeverD never downloads an update in the background.</source>
+        <translation>Solo comprobar; NeverD nunca descarga una actualización en segundo plano.</translation>
+    </message>
+    <message>
+        <source>Current version: %1</source>
+        <translation>Versión actual: %1</translation>
+    </message>
+    <message>
+        <source>Nightly</source>
+        <translation>Nightly</translation>
+    </message>
+    <message>
+        <source>Stable</source>
+        <translation>Estable</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>Canal de actualización</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Actualizaciones</translation>
+    </message>
+    <message>
         <source>System prompt</source>
         <translation>Prompt del sistema</translation>
     </message>
@@ -7427,6 +7491,59 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Some requests have no usage data.</source>
         <translation>Algunas solicitudes no tienen datos de uso.</translation>
+    </message>
+</context>
+<context>
+    <name>HarnessUpdate</name>
+    <message>
+        <source>A newer NeverD is available.</source>
+        <translation>Hay una versión más reciente de NeverD.</translation>
+    </message>
+    <message>
+        <source>Checking for updates…</source>
+        <translation>Buscando actualizaciones…</translation>
+    </message>
+    <message>
+        <source>Downloaded package: %1
+Install with: %2</source>
+        <translation>Paquete descargado: %1
+Instalar con: %2</translation>
+    </message>
+    <message>
+        <source>Downloading the update…</source>
+        <translation>Descargando la actualización…</translation>
+    </message>
+    <message>
+        <source>Opened the release page.</source>
+        <translation>Se abrió la página de la versión.</translation>
+    </message>
+    <message>
+        <source>Opened the verified package in Installer.</source>
+        <translation>Se abrió el paquete verificado en Installer.</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>La descarga falló: %1</translation>
+    </message>
+    <message>
+        <source>The downloaded file does not match SHA256SUMS.</source>
+        <translation>El archivo descargado no coincide con SHA256SUMS.</translation>
+    </message>
+    <message>
+        <source>The package signature could not be verified.</source>
+        <translation>No se pudo verificar la firma del paquete.</translation>
+    </message>
+    <message>
+        <source>The update is ready to install.</source>
+        <translation>La actualización está lista para instalarse.</translation>
+    </message>
+    <message>
+        <source>This build has no valid release identity.</source>
+        <translation>Esta compilación no tiene una identidad de versión válida.</translation>
+    </message>
+    <message>
+        <source>You are up to date.</source>
+        <translation>Está actualizado.</translation>
     </message>
 </context>
 </TS>
