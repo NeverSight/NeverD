@@ -3434,9 +3434,11 @@ TEST(GoWriteBarriers, AStoringBarrierReadsItsGoroutine) {
   // R11 read them, as they do the others a real barrier saves.
   EXPECT_NE(Text.find("stack_storage.var_m28 = "), std::string::npos) << Text;
   EXPECT_NE(Text.find("main_flush();"), std::string::npos) << Text;
+  // One statement may read both, before anything else can write either.
   const auto Reads = [](const std::string &C, llvm::StringRef Register) {
-    return std::regex_search(C, std::regex("__asm__ volatile\\(\"mov\\{q %%" +
-                                           Register.str() + ","));
+    return std::regex_search(
+        C, std::regex("__asm__ volatile\\(\"[^;\\n]*mov\\{q %%" +
+                      Register.str() + ","));
   };
   const std::string Lifted = llvmCBody(T.Img, "runtime_gcWriteBarrier");
   for (const std::string &C : {Text, Lifted}) {
