@@ -3469,30 +3469,48 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
     return A;
   };
 
-  // A loop-carried value that only forwards the PHI output still denotes one
-  // exact identity and may collapse to its initializer.  Address arithmetic
-  // such as `p = PHI(&f, p + 4)` is a different invariant: it is a dynamic,
+  // A loop-carried value that only forwards the PHI output, through copies and
+  // the joins on its way round, still denotes one exact identity and may
+  // collapse to its initializer.  Address arithmetic such as
+  // `p = PHI(&f, p + 4)` is a different invariant: it is a dynamic,
   // relocation-aware relation and must retain the current SSA value.
   auto isPureIdentityRecurrence = [&](const PhiNode &Root,
                                       const MedVar &Start) {
+    const AddressProvenanceVarKey RootKey =
+        addressProvenanceVarKey(Root.Output);
     std::set<AddressProvenanceVarKey> Seen;
-    MedVar Current = Start;
-    while (!Current.isConst()) {
-      if (addressProvenanceVarKey(Current) ==
-          addressProvenanceVarKey(Root.Output))
-        return true;
+    std::vector<MedVar> Work{Start};
+    while (!Work.empty()) {
+      const MedVar Current = Work.back();
+      Work.pop_back();
+      if (Current.isConst())
+        return false;
       const AddressProvenanceVarKey Key = addressProvenanceVarKey(Current);
-      if (!Seen.insert(Key).second)
-        return false;
+      if (Key == RootKey || !Seen.insert(Key).second)
+        continue;
+      if (const PhiNode *Join = lookupPhi(Current)) {
+        if (Join->ExceptionalEntry)
+          return false;
+        for (const auto &[Pred, Arg] : Join->Args) {
+          if (classifyPhiIncomingEdge(*Join, Pred) ==
+              PhiEdgeFeasibility::Infeasible)
+            continue;
+          if (Arg.Size != Current.Size)
+            return false;
+          Work.push_back(Arg);
+        }
+        continue;
+      }
       const MedOp *Def = lookupDef(Current);
-      if (!Def)
+      const std::optional<MedVar> Forwarded =
+          Def ? pointerPreservingInput(*Def) : std::nullopt;
+      // An entry register's own copy forwards nothing.
+      if (!Forwarded || Forwarded->Size != Current.Size ||
+          addressProvenanceVarKey(*Forwarded) == Key)
         return false;
-      std::optional<MedVar> Forwarded = pointerPreservingInput(*Def);
-      if (!Forwarded || Forwarded->Size != Current.Size)
-        return false;
-      Current = *Forwarded;
+      Work.push_back(*Forwarded);
     }
-    return false;
+    return true;
   };
 
   auto finishValueMerge = [](CodeProof Result) {

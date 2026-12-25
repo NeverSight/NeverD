@@ -2941,4 +2941,87 @@ TEST(SEHCallbackFrame, AFilterTakingAFrameTheFunctionHasNotDoesNotCompile) {
       << Unknown;
 }
 
+/// A loop that calls, inside a `__try`, a function whose address it keeps in
+/// RSI. The scope's handler puts another one there when \p Changes.
+BinaryImage makeGuardedLoopImage(bool Changes) {
+  constexpr va_t Callee = Entry + 0x60, Other = Entry + 0x70;
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Img.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = 0xc0;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xcc);
+  // push rsi; push rbx; sub rsp,0x28; lea rsi,[rip+Callee]; mov ebx,3
+  place(Text.Data, 0x00,
+        {0x56, 0x53, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x35, 0x53, 0, 0, 0,
+         0xbb, 0x03, 0, 0, 0});
+  // loop: mov ecx,ebx; call rsi; nop; jmp next | handler: lea rsi,[rip+Other],
+  // or a seven-byte nop | next: dec ebx; jne loop; add rsp,0x28; pop rbx;
+  // pop rsi; ret
+  place(Text.Data, 0x12, {0x8b, 0xcb, 0xff, 0xd6, 0x90, 0xeb, 0x07});
+  if (Changes)
+    place(Text.Data, 0x19, {0x48, 0x8d, 0x35, 0x50, 0, 0, 0});
+  else
+    place(Text.Data, 0x19, {0x0f, 0x1f, 0x80, 0, 0, 0, 0});
+  place(Text.Data, 0x20,
+        {0xff, 0xcb, 0x75, 0xee, 0x48, 0x83, 0xc4, 0x28, 0x5b, 0x5e, 0xc3});
+  // lea eax,[rcx+1]; ret | lea eax,[rcx+2]; ret
+  place(Text.Data, 0x60, {0x8d, 0x41, 0x01, 0xc3});
+  place(Text.Data, 0x70, {0x8d, 0x41, 0x02, 0xc3});
+  place(Text.Data, 0xb0, {0xc3});
+  Img.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = ".text";
+  Code.VA = Entry;
+  Code.Size = 0xc0;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Sections.push_back(std::move(Code));
+  constexpr va_t End = Entry + 0x2b;
+  Img.Symbols.push_back(Symbol::makeFunc(Entry, End - Entry));
+  Img.Symbols.push_back(Symbol::makeFunc(Callee, 4));
+  Img.Symbols.push_back(Symbol::makeFunc(Other, 4));
+  ExceptionFunction Parent;
+  Parent.CodeRange = {Entry, End};
+  Parent.Encoding = ExceptionEncoding::X64UnwindV1;
+  Parent.UnwindVersion = 1;
+  Parent.UnwindFlags = 3;
+  Parent.PrologueSize = 6;
+  Parent.Personality = ExceptionPersonality::CSpecificHandler;
+  Parent.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::AllocateSmall, 6, 0x28));
+  Parent.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::PushNonVolatile, 2, 0, 3));
+  Parent.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::PushNonVolatile, 1, 0, 6));
+  Parent.SEH.emplace();
+  SEHScopeRecord Except;
+  Except.GuardedRange = {Entry + 0x14, Entry + 0x17};
+  Except.Kind = SEHScopeKind::CatchAll;
+  Except.HandlerVA = Except.ContinuationVA = Entry + 0x19;
+  Parent.SEH->Scopes.push_back(Except);
+  Img.ExceptionMetadata.Functions.push_back(std::move(Parent));
+  return withPersonality(std::move(Img));
+}
+
+TEST(SEHGuardedLoop, AFunctionPointerKeptAcrossItStaysThatFunction) {
+  // RSI comes back to the loop's head by two ways, from the guarded call and
+  // from the scope's handler, and is the callee's address on both.
+  const std::string Kept =
+      parentText(decompileLLVMC(makeGuardedLoopImage(/*Changes=*/false)));
+  EXPECT_NE(Kept.find("__except"), std::string::npos) << Kept;
+  EXPECT_NE(Kept.find("sub_140001060"), std::string::npos) << Kept;
+  // After a handler that sets another one, the call is not to the first alone.
+  const std::string Changed =
+      parentText(decompileLLVMC(makeGuardedLoopImage(/*Changes=*/true)));
+  EXPECT_EQ(Changed.find("sub_140001060") == std::string::npos,
+            Changed.find("sub_140001070") == std::string::npos)
+      << Changed;
+}
+
 } // namespace

@@ -14285,6 +14285,11 @@ destructor `push offset veneer` for an iterator, both take the module's
 symbol for that import (`importedSymbolIdentity`), since the veneer itself
 is absent from MedIR. A value the code computes from a veneer's address
 still needs a lifted owner, as the code-identity proof requires.
+A function pointer that a loop keeps in a register stays that function where
+every way back to the loop's head only copies or joins it, as the ways out of a
+guarded call do: the one past it and the one from its scope's handler. A way
+that brings another value or another width ends the identity, as does a join the
+exception dispatcher enters with a value of its own.
 
 A fatal code or data pointer resolution ends that body's LLVM emission at the
 next operation boundary, including predicated effects, deferred dispatch stores
