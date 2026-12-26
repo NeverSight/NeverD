@@ -9870,6 +9870,17 @@ bool LLVMCWriter::uncondBranchFallsIntoEHBoundary(
   return false;
 }
 
+/// Whether writeGoto prints the jump \p From ends in. A funclet's return is the
+/// end of its clause, and a call that unwinds to a funclet goes on with what
+/// prints next or with a goto of its own.
+static bool endsInPrintedJump(const llvm::BasicBlock &From) {
+  const llvm::Instruction *Term = From.getTerminator();
+  if (const auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Term))
+    return Invoke->getUnwindDest()->isLandingPad();
+  return llvm::isa<llvm::UncondBrInst, llvm::CondBrInst, llvm::SwitchInst>(
+      Term);
+}
+
 bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
   if (!BB || !BB->getParent() || BB->isLandingPad() || isCatchPadBlock(*BB) ||
       hasCleanupPad(*BB))
@@ -9880,7 +9891,8 @@ bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
   while (Pred && isPrintPassthrough(Pred) && Hops.insert(Pred).second)
     Pred = Pred->getSinglePredecessor();
   const auto *Br = llvm::dyn_cast<llvm::UncondBrInst>(BB->getTerminator());
-  if (!Pred || !Br || !Br->getSuccessor(0) || Br->getSuccessor(0) == BB)
+  if (!Pred || !endsInPrintedJump(*Pred) || !Br || !Br->getSuccessor(0) ||
+      Br->getSuccessor(0) == BB)
     return false;
   const llvm::BasicBlock *Succ = Br->getSuccessor(0);
   if (edgePrintsPhiCopy(BB, Succ))
