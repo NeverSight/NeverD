@@ -23,13 +23,13 @@ def exercise(tui, cli, root, server):
         ws.ask("Save this exchange.")
         ws.invoke("setDraft", "Keep the draft")
         current = ws.state["activeId"]
-        assert ws.invoke("createProject", "Other project", str(other))
+        assert ws.invoke("createProject", "Other project", str(other)), ws.notices
         assert ws.invoke("updateToolAccess", "chat-only")
         ws.ask("Confirm the other project.")
         assert ws.invoke("renameSession", ws.state["activeId"],
                          ws.state["activeProject"]["sessionId"], "", "History route")
         copies.mkdir()
-        assert ws.invoke("selectProject", current)
+        assert ws.invoke("selectProject", current), ws.notices
     finally:
         ws.close()
 

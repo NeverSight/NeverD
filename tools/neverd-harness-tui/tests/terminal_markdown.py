@@ -1,10 +1,7 @@
 """Find, preview and reuse one exact fenced block, even when its contents repeat."""
 
-import base64
-import os
 from pathlib import Path
 import sys
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F5, Workspace, run_fixture, stream, terminal
@@ -39,26 +36,7 @@ def exercise(tui, cli, root, server):
         view.write(b"code\r")
         selected = view.expect("OSC 52", "second = 23", "Y Confirm")
         assert "## Summary" not in selected
-        if os.name == "nt":
-            # ConPTY controls the host clipboard integration.
-            view.write(ESC)
-            view.expect("Explain this exact block")
-        else:
-            # A private PTY has no clipboard. Capture the protocol without
-            # forwarding it to the user's emulator and check the exact bytes.
-            read = view.transport.read
-            output = bytearray()
-
-            def capture(timeout):
-                data = read(timeout)
-                output.extend(data)
-                return data
-
-            with patch.object(view.transport, "read", capture):
-                view.write(b"y")
-                view.expect("Explain this exact block", "OSC 52")
-            assert b"\x1b]52;c;" + base64.b64encode(block.encode()) + b"\x07" in output
-            assert output.count(b"\x1b]52;") == 1
+        view.check_copy(block, "Explain this exact block")
         command(view, "messages Notes", "Message actions", "Notes")
         view.write(b"\r")
         view.expect("Code 2", "second = 23")

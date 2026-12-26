@@ -71,12 +71,12 @@ void WorkspaceScreen::projectMenu() {
   choose(guiText("EditorWorkspace", "Source control"), [this] { git(); });
   choose(guiText("ProjectSidebar", "Analysis objects"),
          [this] { objectMenu(); });
-  choose(guiText("Main", "Project folder") + "  ·  " +
-             field(project, "directory"),
-         [this] {
-           openDesktop(
-               QUrl::fromLocalFile(field(Client.activeProject(), "directory")));
-         });
+  const auto directory = field(project, "directory");
+  const auto folder = guiText("Main", "Project folder");
+  choose(folder + "  ·  " + directory,
+         [this, directory] { openDesktop(QUrl::fromLocalFile(directory)); });
+  choose(guiText("ChatTranscript", "Copy") + "  ·  " + folder,
+         [this, directory] { copyText(directory, [this] { projectMenu(); }); });
   choose(guiText("ProjectSidebar", "Conversations"), [this] { sessions(); });
   choose(guiText("Main", "Change review"), [this] { review(); });
   choose(guiText("Main", "Remove project…"), [this] {

@@ -446,15 +446,17 @@ void WorkspaceScreen::copyText(const QString &value, Action back) {
   // control characters in the selected text and require an explicit action.
   confirm(
       guiText("ChatTranscript", "Copy") + "  ·  OSC 52", value,
-      [this, value] {
+      [this, value, back] {
         const auto data =
             QByteArray("\x1b]52;c;") + value.toUtf8().toBase64() + '\a';
         std::fwrite(data.data(), 1, static_cast<size_t>(data.size()), stdout);
         std::fflush(stdout);
         chat();
+        if (back)
+          back();
         Feedback = guiText("ChatTranscript", "Copy") + "  ·  OSC 52";
       },
-      std::move(back));
+      back);
 }
 
 void WorkspaceScreen::copyReply(QString index) {

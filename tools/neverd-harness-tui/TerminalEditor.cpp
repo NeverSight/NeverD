@@ -45,6 +45,20 @@ int columns(std::string_view prefix) {
 
 } // namespace
 
+EditorPosition editorPosition(std::string_view content, size_t cursor) {
+  const auto before = content.substr(0, cursor);
+  const auto newline = before.rfind('\n');
+  const auto start = newline == std::string_view::npos ? 0 : newline + 1;
+  const auto row = before.substr(start);
+  const auto lines = std::count(before.begin(), before.end(), '\n');
+  // File input is valid UTF-8. Count code points, including tabs and wide
+  // characters, once each regardless of the number of occupied cells.
+  const auto columns =
+      std::count_if(row.begin(), row.end(),
+                    [](unsigned char c) { return (c & 0xc0) != 0x80; });
+  return {start, static_cast<int>(lines + 1), static_cast<int>(columns + 1)};
+}
+
 std::deque<EditorRow> editorWindow(std::string_view content, size_t start,
                                    size_t cursor, int line, int width,
                                    int height, bool wrap) {

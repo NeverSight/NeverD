@@ -2,6 +2,7 @@
 """Continue a saved chat through a native POSIX PTY or Windows ConPTY."""
 
 import argparse
+import base64
 from contextlib import contextmanager
 import errno
 from http.server import ThreadingHTTPServer
@@ -99,6 +100,28 @@ class Terminal:
 
     def submit(self, text):
         self.write(b"\x1b[200~" + text.encode() + b"\x1b[201~" + F5)
+
+    def check_copy(self, value, *returned):
+        if os.name == "nt":
+            # ConPTY owns host clipboard integration. Cancel the preview.
+            self.write(b"\x1b")
+            self.expect(*returned)
+            return
+        # Capture exactly one write on a private PTY. No host clipboard
+        # access is needed and the sequence never reaches the outer shell.
+        output = bytearray()
+        read = self.transport.read
+
+        def capture(timeout):
+            data = read(timeout)
+            output.extend(data)
+            return data
+
+        with patch.object(self.transport, "read", capture):
+            self.write(b"y")
+            self.expect("OSC 52", *returned)
+        assert b"\x1b]52;c;" + base64.b64encode(value.encode()) + b"\x07" in output
+        assert output.count(b"\x1b]52;") == 1
 
     def quit(self):
         self.write(F10)

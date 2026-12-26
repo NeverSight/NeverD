@@ -30,9 +30,8 @@ def check_preview(tui, root, book, draft):
         panned = view.expect("tail-36-end", "Word wrap [ ]")
         assert "start-36" not in panned
         view.write(CTRL_Y)
-        view.expect("OSC 52", ":36", "Y Confirm")
-        view.write(ESC)
-        view.expect("tail-36-end")
+        view.expect("OSC 52", "columns.txt:36", "Y Confirm")
+        view.check_copy("columns.txt:36", "tail-36-end", "Word wrap [ ]")
         # Neither the fixed number column nor the hidden prefix belongs
         # to the selection, even across a double-width character.
         start = point(view, "界 tail-36")

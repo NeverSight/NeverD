@@ -2165,17 +2165,7 @@ Element WorkspaceScreen::readerView(int width, int height) {
 Element WorkspaceScreen::fileView(int width, int height) {
   const auto &file = Buffers[BufferPath];
   const bool dirty = file.Document.newFile() || FileText != file.Saved;
-  const auto first =
-      FileCursor > 0 ? FileText.rfind('\n', FileCursor - 1) : std::string::npos;
-  const int start =
-      first == std::string::npos ? 0 : static_cast<int>(first) + 1;
-  const auto line =
-      std::count(FileText.begin(), FileText.begin() + FileCursor, '\n') + 1;
-  const auto column =
-      QString::fromUtf8(FileText.data() + start, FileCursor - start)
-          .toUcs4()
-          .size() +
-      1;
+  const auto [start, line, column] = editorPosition(FileText, FileCursor);
   PageRows = std::max(1, height - 2);
   auto info = guiText("CodeEditor", "Ln %1, Col %2").arg(line).arg(column);
   if (width >= 74)
@@ -2193,9 +2183,8 @@ Element WorkspaceScreen::fileView(int width, int height) {
                      static_cast<int>(QString::number(line + PageRows).size()));
   const int gutter = digits ? digits + 3 : 0;
   const bool reviewed = reviewingFile();
-  auto visible =
-      editorWindow(FileText, start, FileCursor, static_cast<int>(line),
-                   width - gutter, PageRows, file.Wrap);
+  auto visible = editorWindow(FileText, start, FileCursor, line, width - gutter,
+                              PageRows, file.Wrap);
   Elements rows;
   auto state = FileSyntax.at(FileText, file.codeMode(),
                              visible.empty() ? 0 : visible.front().LineStart);

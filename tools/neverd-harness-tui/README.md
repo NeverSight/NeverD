@@ -179,6 +179,11 @@ Review it before sending.
 
 ## Browse a local path
 
+Choose **Copy · Project folder** in `/project` to review and copy the full
+directory. File locations use paths relative to this directory. In the
+editor, **Ctrl-O → Copy file location** includes both line and column.
+With a compatible terminal, press **Y** to copy using OSC 52. Esc cancels.
+
 Press **F3** when a path field shows **Browse…**. This works for opening or
 creating a project, adding or relocating an analysis object, exporting a
 conversation and choosing files or folders in settings. Type part of a name

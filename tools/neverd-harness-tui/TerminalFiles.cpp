@@ -8,6 +8,7 @@
 /// GUI.
 
 #include "Config.h"
+#include "TerminalEditor.h"
 #include "TerminalScreen.h"
 #include "platform/AppPaths.h"
 
@@ -197,7 +198,7 @@ void WorkspaceScreen::files(QString query, bool edit, int selected) {
                });
       }
       choose(guiText("EditorWorkspace", "Copy relative path"),
-             [this, relative] { copyText(relative); });
+             [this, relative, back] { copyText(relative, back); });
     };
   };
   for (const auto &entry : Client.files()) {
@@ -364,7 +365,9 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
                         [reopen, mode] { reopen(mode); });
             });
             choose(guiText("EditorWorkspace", "Copy relative path"),
-                   [this, relative] { copyText(relative); });
+                   [this, relative, reopen, mode] {
+                     copyText(relative, [reopen, mode] { reopen(mode); });
+                   });
             choose(guiText("Main", "Project files"), back);
           });
   ReaderKeys.push_back({Event::a, TerminalText::tr("A Attach"), attach});
@@ -374,7 +377,7 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
                         "Ctrl-O " + guiText("EditorWorkspace", "Edit file"),
                         edit});
   Preview = PreviewPane{
-      path, location,
+      relative, location,
       static_cast<int>(QString::number(preview.count('\n') + 1).size())};
   ReaderLanguage = language;
   if (!preview.isEmpty())
@@ -914,12 +917,15 @@ void WorkspaceScreen::fileActions() {
   choose("Ctrl-Y  " + guiText("EditMenu", "Redo"), [this] { fileUndo(true); });
   choose(guiText("EvidenceView", "Attach as reference"),
          [this] { fileSelection(); });
+  const auto relative = Buffers[BufferPath].Document.relativePath();
+  auto resume = [this, path = BufferPath] { openBuffer(path); };
   choose(guiText("EditorWorkspace", "Copy relative path"),
-         [this] { copyText(Buffers[BufferPath].Document.relativePath()); });
-  choose(guiText("SourceBar", "Copy file location"), [this] {
-    auto line =
-        std::count(FileText.begin(), FileText.begin() + FileCursor, '\n') + 1;
-    copyText(BufferPath + ":" + QString::number(line));
+         [this, relative, resume] { copyText(relative, resume); });
+  choose(guiText("SourceBar", "Copy file location"), [this, relative, resume] {
+    const auto at = editorPosition(FileText, FileCursor);
+    copyText(relative + ":" + QString::number(at.Line) + ":" +
+                 QString::number(at.Column),
+             resume);
   });
   choose(guiText("ShortcutGuide", "Duplicate line"),
          [this] { changeLine(0, true); });

@@ -15,6 +15,14 @@
 
 namespace neverd::harness::terminal {
 
+struct EditorPosition {
+  size_t LineStart;
+  int Line, Column;
+};
+
+// Use one-based Unicode character positions for both Go to line and Copy.
+EditorPosition editorPosition(std::string_view content, size_t cursor);
+
 struct EditorRow {
   int Number;
   bool Continuation = false;
