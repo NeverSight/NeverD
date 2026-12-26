@@ -57,7 +57,7 @@ def exercise(tui, cli, root, server):
         view.expect("Additional instructions", "Replace inherited prompt")
         view.write(b"\r")
         view.expect("Ctrl-U Clear")
-        view.submit("Use two short paragraphs.\nCite the source.")
+        view.submit("Use two short paragraphs.\nCite the source.", chat=False)
         view.expect("Use two short paragraphs.", "F5 Save settings")
         view.write(F5)
         view.expect("Y Confirm", "Cite the source.", "Other notes")

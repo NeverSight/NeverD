@@ -98,8 +98,15 @@ class Terminal:
                 return screen
         raise AssertionError(f"Expected {texts!r} in the terminal. Last screen:\n{self.screen.text()}")
 
-    def submit(self, text):
-        self.write(b"\x1b[200~" + text.encode() + b"\x1b[201~" + F5)
+    def submit(self, text, *, chat=True):
+        if os.name == "nt":
+            # ConPTY negotiates VT mode itself. Ctrl-N inserts a newline
+            # in chat, but opens a new file in the editor. Multiline fields
+            # and files always use Enter for a newline and F5 to save.
+            newline = b"\x0e" if chat else b"\r"
+            self.write(text.encode().replace(b"\n", newline) + F5)
+        else:
+            self.write(b"\x1b[200~" + text.encode() + b"\x1b[201~" + F5)
 
     def check_copy(self, value, *returned):
         if os.name == "nt":
@@ -234,17 +241,11 @@ def exercise(tui, cli, root, server):
     with terminal(tui, root) as view:
         view.expect("COPPER noted.")
         print(f"Restored prior assistant reply from saved session {session_id}.", flush=True)
-        if os.name == "nt":
-            from windows_terminal import encode_text
-
-            # ConPTY hosts the console and negotiates VT mode itself. Ctrl-N
-            # and F5 work with either answer to the bracketed-paste query.
-            view.write(encode_text(question.replace("\n", "\x0e")) + F5)
-        else:
+        if os.name != "nt":
             assert view.paste_query, "The TUI did not query bracketed-paste support"
             view.write(b"\x1b[?2004;1$y")
             view.expect("Enter Send/Queue")
-            view.submit(question)
+        view.submit(question)
         view.expect(reply, "READY")
         resumed_messages = server.requests[1]["messages"]
         assert any(row["role"] == "user" and "Remember that our prefix is COPPER." in row["content"]

@@ -171,7 +171,10 @@ class WindowsTerminal:
         # A synchronous Win32 pipe write can block when the child stops
         # taking input. Leave the caller free to enforce the expect/quit
         # deadline. One writer preserves the ordering of every keystroke.
-        self.input_requests.put(bytes(data))
+        # A draft can also be typed directly, without an eventual submit.
+        # Translate at the console boundary so both paths type the same text.
+        data = bytes(data)
+        self.input_requests.put(data if data.isascii() else encode_text(data.decode()))
 
     def read(self, timeout):
         try:

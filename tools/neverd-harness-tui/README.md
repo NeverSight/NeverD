@@ -402,11 +402,15 @@ command palette, settings, draft, language of the next model request and
 original GUI preference.
 Builds with FriBidi additionally check Arabic display and search.
 
-The session test restores a temporary project through a macOS or Linux PTY or a
-Windows ConPTY. It checks that the first question includes the old conversation
-and F4 displays the real worker's disassembly. The test starts a follow-up
-in English, switches the interface to Japanese and verifies that the draft
-and attached evidence survive. The loopback model reads and cites that record.
+Windows ConPTY and the macOS and Linux PTYs share the history, transcript
+search, evidence paging, queue and model catalog tests. The backend suspension
+and raw input mode tests use POSIX signals and termios on macOS and Linux.
+
+The session test restores a temporary project in each terminal. It checks that
+the first question includes the old conversation and **F4** displays the real
+worker's disassembly. The test starts a follow-up in English, switches the
+interface to Japanese and verifies that the draft and attached evidence
+survive. The loopback model reads and cites that record.
 Reopening in Simplified Chinese checks the session ID, citation, attachments
 and unsent draft.
 The `terminal_only` input of the Desktop GUI workflow builds the current TUI and

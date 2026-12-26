@@ -123,7 +123,7 @@ def exercise(tui, cli, root, server):
         view.write(ESC)
         view.expect("Unsent question")
         command(view, "create journal.md", "Ln 1, Col 1", "journal.md")
-        view.submit("line one\nline two")
+        view.submit("line one\nline two", chat=False)
         view.expect("Saved journal.md")
         assert (ws.book / "journal.md").read_bytes() == b"line one\nline two"
         view.write(CTRL_T)
