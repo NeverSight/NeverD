@@ -277,10 +277,8 @@ bool AddressWalk::step(const LowBlock &Block, size_t I, WalkState &S) {
     const std::optional<unsigned> Floating = floatingReadBytes(Op);
     if (Floating && In(1).K != StackValue::Unrelated)
       Followed = read(Block, I, In(1), *Floating, S);
-    // An intrinsic may read through an address, and a vector register or a
-    // wider value may carry one along.
-    if (Op.Opcode == NdOp::INTRINSIC ||
-        (Op.Output.Size >= kPointerBytes && !stackKeyOf(Op.Output)))
+    // An intrinsic may read through an address.
+    if (Op.Opcode == NdOp::INTRINSIC || computesUntracked(Op))
       for (unsigned K = Floating ? 2 : 0; Followed && K < Op.NumInputs; ++K)
         Followed = Leaves(K);
     if (!Flow.compute(Op, S.Values))

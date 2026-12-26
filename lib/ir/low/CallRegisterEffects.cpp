@@ -961,6 +961,13 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         return K < Op.NumInputs ? stackValueOf(S, Op.Inputs[K]) : StackValue{};
       };
       const bool DirectTarget = Op.NumInputs > 0 && Op.Inputs[0].isConst();
+      const auto LetOut = [&](unsigned K) {
+        Unknown |= Escapes(In(K));
+        FrameEscapes(In(K));
+      };
+      if (Op.Opcode != NdOp::INTRINSIC && computesUntracked(Op))
+        for (unsigned K = 0; K < Op.NumInputs; ++K)
+          LetOut(K);
       if (Flow.compute(Op, S))
         continue;
       switch (Op.Opcode) {
@@ -984,18 +991,15 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
             !HandedBack)
           ReadRange(Address, Op.Output.Size);
         // An atomic also stores its value operands.
-        for (unsigned K = 1; K < Op.NumInputs; ++K) {
-          Unknown |= Escapes(In(K));
-          FrameEscapes(In(K));
-        }
+        for (unsigned K = 1; K < Op.NumInputs; ++K)
+          LetOut(K);
         Set(Op.Output, {});
         continue;
       }
       case NdOp::STORE: {
         // Writing the slots reads none; storing a pointer to them lets
         // other code read them.
-        Unknown |= Escapes(In(1));
-        FrameEscapes(In(1));
+        LetOut(1);
         const StackValue A = In(0);
         // GCC can reserve a local with push reg and immediately fill it
         // with another argument. Only the new value reaches later loads,
@@ -1121,10 +1125,8 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         // preserve its dependence even when its offset is no longer affine.
         if (Op.Opcode == NdOp::INTRINSIC)
           for (unsigned K = 0; K < Op.NumInputs; ++K)
-            if (!(FPRead && K == 1)) {
-              Unknown |= Escapes(In(K));
-              FrameEscapes(In(K));
-            }
+            if (!(FPRead && K == 1))
+              LetOut(K);
         Flow.obscure(Op, S);
         continue;
       }

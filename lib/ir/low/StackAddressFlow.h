@@ -85,6 +85,24 @@ inline bool wholeWord(const NdVar &V) {
   return V.Size == 8 && (!V.isReg() || V.Offset % 8 == 0);
 }
 
+/// Whether \p Op computes a value that can carry on an address it is given
+/// where no state keeps it: in a vector register, or as part of a wider value
+/// (`movq xmm0, rax`).
+inline bool computesUntracked(const LowOp &Op) {
+  switch (Op.Opcode) {
+  case NdOp::LOAD:
+  case NdOp::ATOMIC_XCHG:
+  case NdOp::ATOMIC_ADD:
+  case NdOp::ATOMIC_CMPXCHG:
+  case NdOp::CALL:
+  case NdOp::INDIR_CALL:
+    return false;
+  default:
+    return Op.Output.Size >= 8 &&
+           (!stackKeyOf(Op.Output) || !wholeWord(Op.Output));
+  }
+}
+
 /// Whether two register or temporary values share a byte.
 inline bool sharesBytes(const NdVar &A, const NdVar &B) {
   return A.Space == B.Space && (A.isReg() || A.isTemp()) && A.Size && B.Size &&

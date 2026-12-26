@@ -453,6 +453,37 @@ TEST(CallStackRange, ReturningAnIncomingAddressKeepsItsObservedInputs) {
     }
 }
 
+TEST(CallStackRange, AFrameAddressInAVectorRegisterLeavesTheFrame) {
+  // push r8; mov rax, rsp; [rdi] = rax, as it is or by `movq xmm0, rax`: code
+  // elsewhere reads what the slot holds.
+  enum Kept { Nowhere, Plainly, InAVector };
+  for (const Kept How : {Nowhere, Plainly, InAVector}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    auto Image = image();
+    Image.Format = BinaryFormat::ELF;
+    auto Function = indexedLoad(0x10);
+    auto &Block = Function.Blocks.front();
+    Block.Ops.clear();
+    append(Block, NdOp::INT_SUB, SP, {SP, NdVar::cst(8, 8)});
+    append(Block, NdOp::STORE, {}, {SP, NdVar::reg(x86reg::R8, 8)});
+    append(Block, NdOp::COPY, Address, {SP});
+    NdVar Value = Address;
+    if (How == InAVector) {
+      Value = NdVar::reg(x86reg::XMM0, 16);
+      append(Block, NdOp::INT_ZEXT, Value, {Address});
+    }
+    if (How != Nowhere)
+      append(Block, NdOp::STORE, {}, {NdVar::reg(x86reg::RDI, 8), Value});
+    append(Block, NdOp::INT_ADD, SP, {SP, NdVar::cst(8, 8)});
+    append(Block, NdOp::RETURN, {}, {NdVar::reg(x86reg::RAX, 8)});
+    const auto Effect = localRegisterEffect(Image, Function);
+    const auto Solved =
+        solveCallRegisterEffects({{Function.Entry, Effect}}, 0xF07, 0x306);
+    EXPECT_EQ(Solved.EntryReads.at(Function.Entry)[x86reg::R8 / 8],
+              How == Nowhere ? 0u : 8u);
+  }
+}
+
 TEST(CallStackRange, TransformedHomeAddressesRetainTheirIncomingValues) {
   const std::vector<std::vector<uint8_t>> Transforms = {
       {},
