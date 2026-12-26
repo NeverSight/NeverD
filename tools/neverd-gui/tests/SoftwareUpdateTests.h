@@ -8,6 +8,8 @@ private slots:
   void init();
   void developmentBuildsDoNotAutoCheckByDefault();
   void channelDefaultsToNightlyOnDevelopmentBuilds();
+  void checkingAndCurrentDoNotShowAnEmptyNotesPane();
+  void failedCheckKeepsTheShortReasonBesideTheVersion();
   void dialogShowsNewerReleaseFromLocalManifest();
   void dialogFallsBackToReleasesApi();
   void skipPersistsTheOfferedTag();

@@ -4,20 +4,30 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "Session.h"
 #include "SignatureDownload.h"
+#include "SignatureLibrary.h"
+#include "Theme.h"
+#include "WindowFrame.h"
 
 #include "neverd/sigs/SignatureInstall.h"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QLocale>
 #include <QProcess>
+#include <QProgressBar>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -116,19 +126,16 @@ bool writeArchive(const QString &root, const QString &name, QByteArray &archive,
   return true;
 }
 
-QString installedMarker() {
-  const auto directory = neverd::sigs::userSignatureDirectory();
-  const auto utf8 = directory.u8string();
-  return QString::fromUtf8(reinterpret_cast<const char *>(utf8.data()),
-                           static_cast<int>(utf8.size())) +
-         QStringLiteral("/pe/marker");
-}
-
 } // namespace
 
 class SignatureDownloadTests final : public QObject {
   Q_OBJECT
 private slots:
+  void initTestCase() {
+    neverd::gui::WindowFrame::frameDialogs(*qApp);
+    neverd::gui::Theme::instance().apply();
+  }
+
   void init() {
     home_ = std::make_unique<QTemporaryDir>();
     QVERIFY(home_->isValid());
@@ -136,6 +143,7 @@ private slots:
     savedURL_ = qgetenv("NEVERD_SIGNATURE_URL");
     savedTag_ = qgetenv("NEVERD_SIGNATURE_TAG");
     savedSums_ = qgetenv("NEVERD_SIGNATURE_SUMS_URL");
+    savedDigest_ = qgetenv("NEVERD_SIGNATURE_SHA256");
     savedAPI_ = qgetenv("NEVERD_SIGNATURE_RELEASES_API_URL");
     savedDir_ = qgetenv("NEVERD_SIGNATURE_DIR");
     qputenv("HOME", home_->path().toUtf8());
@@ -144,6 +152,7 @@ private slots:
     qunsetenv("NEVERD_SIGNATURE_URL");
     qunsetenv("NEVERD_SIGNATURE_TAG");
     qunsetenv("NEVERD_SIGNATURE_SUMS_URL");
+    qunsetenv("NEVERD_SIGNATURE_SHA256");
     qunsetenv("NEVERD_SIGNATURE_DIR");
   }
 
@@ -153,8 +162,199 @@ private slots:
     restore("NEVERD_SIGNATURE_URL", savedURL_);
     restore("NEVERD_SIGNATURE_TAG", savedTag_);
     restore("NEVERD_SIGNATURE_SUMS_URL", savedSums_);
+    restore("NEVERD_SIGNATURE_SHA256", savedDigest_);
     restore("NEVERD_SIGNATURE_RELEASES_API_URL", savedAPI_);
     restore("NEVERD_SIGNATURE_DIR", savedDir_);
+  }
+
+  void progressNamesTheLibraryAndKeepsItsCancelVisible() {
+    using namespace neverd::gui;
+    QTcpServer hold;
+    QVERIFY(hold.listen(QHostAddress::LocalHost));
+    qputenv("NEVERD_SIGNATURE_RELEASES_API_URL",
+            "http://127.0.0.1:" + QByteArray::number(hold.serverPort()) +
+                "/releases");
+    Session session(QStringLiteral("unused-worker"));
+    QWidget host;
+    host.resize(800, 600);
+    host.show();
+    SignatureLibrary library(session, &host);
+    const QString dest = home_->filePath("工作台 with spaces/bin/signature");
+    library.offerDownload(dest);
+    auto *start = library.findChild<QPushButton *>("signatureStart");
+    auto *cancel = library.findChild<QPushButton *>("signatureCancel");
+    auto *status = library.findChild<QLabel *>("signatureStatus");
+    auto *path = library.findChild<QLabel *>("signatureDestination");
+    auto *percent = library.findChild<QLabel *>("signaturePercent");
+    auto *amount = library.findChild<QLabel *>("signatureAmount");
+    auto *bar = library.findChild<QProgressBar *>();
+    auto *transfer = library.findChild<SignatureDownload *>();
+    QVERIFY(start && cancel && status && path && percent && amount && bar &&
+            transfer);
+    QVERIFY(!library.windowTitle().isEmpty());
+    QCOMPARE(path->accessibleName(), QDir::toNativeSeparators(dest));
+    QVERIFY(!hold.hasPendingConnections());
+    QVERIFY(!bar->isVisible());
+    const auto promptSize = library.size();
+    QTest::mouseClick(start, Qt::LeftButton);
+    QTRY_VERIFY(hold.hasPendingConnections());
+    QCOMPARE(transfer->stage(), SignatureDownload::Stage::Discovering);
+    QVERIFY(library.isVisible() && bar->isVisible() && bar->height() >= 4);
+    QVERIFY(!status->text().isEmpty() && status->isVisible());
+    QCOMPARE(bar->accessibleName(), status->text());
+    QVERIFY(bar->y() >= status->geometry().bottom());
+    QVERIFY(!start->isVisible() && cancel->isVisible() && !cancel->isDefault());
+    QVERIFY(library.rect().contains(cancel->geometry()));
+    QCOMPARE(bar->maximum(), 0);
+    QCOMPARE(library.size(), promptSize);
+    QVERIFY(amount->text().isEmpty() && percent->text().isEmpty());
+    QTest::keyClick(&library, Qt::Key_Escape);
+    QTRY_VERIFY(!library.isVisible());
+    QVERIFY(!transfer->running());
+
+    // Hold a real reply open: a missing length is not zero percent.
+    qputenv("NEVERD_SIGNATURE_URL",
+            "http://127.0.0.1:" + QByteArray::number(hold.serverPort()) +
+                "/pack.tar.xz");
+    qputenv("NEVERD_SIGNATURE_SUMS_URL",
+            "http://127.0.0.1:" + QByteArray::number(hold.serverPort()) +
+                "/SHA256SUMS");
+    hold.nextPendingConnection()->deleteLater();
+    for (const bool totalKnown : {false, true}) {
+      library.offerDownload(dest);
+      QTest::mouseClick(start, Qt::LeftButton);
+      QTRY_VERIFY(hold.hasPendingConnections());
+      QCOMPARE(transfer->stage(), SignatureDownload::Stage::Checksums);
+      auto *sums = hold.nextPendingConnection();
+      sums->write(httpResponse("test"));
+      sums->disconnectFromHost();
+      QTRY_VERIFY(hold.hasPendingConnections());
+      auto *reply = hold.nextPendingConnection();
+      QCOMPARE(transfer->stage(), SignatureDownload::Stage::Downloading);
+      reply->write(totalKnown
+                       ? "HTTP/1.1 200 OK\r\nContent-Length: 131072\r\n\r\n"
+                       : "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+      // Keep the transfer open past Qt's progress notification interval.
+      reply->write(QByteArray(4096, 'x'));
+      QTest::qWait(180);
+      reply->write(QByteArray(49152 - 4096, 'x'));
+      QTRY_VERIFY(amount->text().contains(QLocale().formattedDataSize(49152)));
+      QVERIFY(amount->isVisible() && bar->isVisible());
+      QVERIFY(library.rect().contains(amount->geometry()));
+      QVERIFY(!amount->geometry().intersects(cancel->geometry()));
+      QCOMPARE(bar->accessibleDescription(), amount->text());
+      QCOMPARE(library.size(), promptSize);
+      QCOMPARE(bar->maximum(), totalKnown ? 1000 : 0);
+      if (totalKnown) {
+        QCOMPARE(bar->value(), 375);
+        QVERIFY(percent->text().contains(QLocale().toString(37)));
+        QVERIFY(amount->text().contains(QLocale().formattedDataSize(131072)));
+      } else {
+        QVERIFY(percent->text().isEmpty());
+      }
+      QTest::mouseClick(cancel, Qt::LeftButton);
+      QTRY_VERIFY(!library.isVisible() && !transfer->running());
+      QVERIFY(!QFileInfo::exists(dest));
+      QVERIFY(QDir(QFileInfo(dest).absolutePath()).isEmpty());
+    }
+  }
+
+  void failedVerificationCanRetryAndInstallInBackground() {
+    using namespace neverd::gui;
+    FixtureServer server;
+    server.archiveName = QStringLiteral("neverd-test-signatures.tar.xz");
+    QVERIFY(writeArchive(home_->path(), server.archiveName, server.archive,
+                         server.sums));
+    QVERIFY(server.listen());
+    qputenv("NEVERD_SIGNATURE_URL",
+            (server.base() + "/" + server.archiveName).toUtf8());
+    qputenv("NEVERD_SIGNATURE_SUMS_URL",
+            (server.base() + "/SHA256SUMS").toUtf8());
+    qputenv("NEVERD_SIGNATURE_SHA256", QByteArray(64, 'f'));
+    Session session(QStringLiteral("unused-worker"));
+    QWidget host;
+    host.show();
+    SignatureLibrary library(session, &host);
+    const auto destination = home_->filePath("portable/bin/signature");
+    library.offerDownload(destination);
+    auto *start = library.findChild<QPushButton *>("signatureStart");
+    auto *cancel = library.findChild<QPushButton *>("signatureCancel");
+    auto *status = library.findChild<QLabel *>("signatureStatus");
+    auto *bar = library.findChild<QProgressBar *>();
+    auto *transfer = library.findChild<SignatureDownload *>();
+    QVERIFY(start && cancel && status && bar && transfer);
+    const auto download = start->text();
+    const auto stop = cancel->text();
+    QSignalSpy failed(transfer, &SignatureDownload::failed);
+    QSignalSpy installed(transfer, &SignatureDownload::installed);
+    QTest::mouseClick(start, Qt::LeftButton);
+    QTRY_COMPARE(failed.size(), 1);
+    QVERIFY(!transfer->running() && !bar->isVisible());
+    QVERIFY(status->text().contains("SHA-256"));
+    QVERIFY(start->isVisible() && start->text() != download);
+    QVERIFY(QDir(QFileInfo(destination).absolutePath()).isEmpty());
+
+    qunsetenv("NEVERD_SIGNATURE_SHA256");
+    const auto retrySize = library.size();
+    bool backgrounded = false;
+    connect(transfer, &SignatureDownload::stageChanged, &library,
+            [&](SignatureDownload::Stage stage) {
+              if (stage != SignatureDownload::Stage::Installing)
+                return;
+              QVERIFY(bar->isVisible() && bar->maximum() == 0);
+              QVERIFY(cancel->text() != stop && cancel->isVisible());
+              QVERIFY(!status->text().isEmpty());
+              QCoreApplication::sendPostedEvents(&library,
+                                                 QEvent::LayoutRequest);
+              QCOMPARE(library.size(), retrySize);
+              QVERIFY(cancel->width() >= cancel->minimumSizeHint().width());
+              QVERIFY(library.rect().contains(cancel->geometry()));
+              QTest::mouseClick(cancel, Qt::LeftButton);
+              backgrounded = !library.isVisible() && transfer->running();
+              // A second invocation must show the same job, never retarget it.
+              transfer->start(home_->filePath("other"));
+              library.offerDownload(destination);
+              QVERIFY(library.isVisible() && !start->isVisible());
+              QTest::keyClick(&library, Qt::Key_Escape);
+            });
+    QTest::mouseClick(start, Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(installed.size(), 1, 15000);
+    QVERIFY(backgrounded && !library.isVisible() && !transfer->running());
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(installed.constFirst().constFirst().toString(), destination);
+    QVERIFY(QFileInfo::exists(destination + "/pe/marker"));
+    QVERIFY(!QFileInfo::exists(home_->filePath("other")));
+    QCOMPARE(QDir(QFileInfo(destination).absolutePath())
+                 .entryList(QDir::AllEntries | QDir::NoDotAndDotDot),
+             QStringList{"signature"});
+  }
+
+  void missingArchiveReportsTheHttpStatusNotTheRequestUrl() {
+    using namespace neverd::gui;
+    FixtureServer server;
+    server.archiveName = QStringLiteral("missing.tar.xz");
+    QVERIFY(server.listen());
+    qputenv("NEVERD_SIGNATURE_URL",
+            (server.base() + "/" + server.archiveName).toUtf8());
+    qputenv("NEVERD_SIGNATURE_SUMS_URL",
+            (server.base() + "/SHA256SUMS").toUtf8());
+    Session session(QStringLiteral("unused-worker"));
+    QWidget host;
+    host.show();
+    SignatureLibrary library(session, &host);
+    library.offerDownload(home_->filePath("bin/signature"));
+    auto *start = library.findChild<QPushButton *>("signatureStart");
+    auto *status = library.findChild<QLabel *>("signatureStatus");
+    auto *transfer = library.findChild<SignatureDownload *>();
+    QVERIFY(start && status && transfer);
+    QSignalSpy errors(transfer, &SignatureDownload::failed);
+    QTest::mouseClick(start, Qt::LeftButton);
+    QTRY_COMPARE(errors.size(), 1);
+    QCOMPARE(status->text(),
+             transfer->tr("Could not download signatures: %1").arg("HTTP 404"));
+    QVERIFY(!status->text().contains(server.base()));
+    QVERIFY(!transfer->running() && start->isVisible());
+    QVERIFY(QDir(home_->filePath("bin")).isEmpty());
   }
 
   void discoversNewestNightlyArchive() {
@@ -193,13 +393,22 @@ private slots:
     neverd::gui::SignatureDownload download;
     QSignalSpy installed(&download, &neverd::gui::SignatureDownload::installed);
     QSignalSpy failed(&download, &neverd::gui::SignatureDownload::failed);
-    download.start();
+    using Stage = neverd::gui::SignatureDownload::Stage;
+    QList<Stage> phases;
+    connect(&download, &neverd::gui::SignatureDownload::stageChanged, this,
+            [&](Stage stage) { phases.push_back(stage); });
+    const auto destination = home_->filePath("portable/bin/signature");
+    download.start(destination);
     QTRY_VERIFY_WITH_TIMEOUT(!installed.isEmpty() || !failed.isEmpty(), 15000);
     QVERIFY2(failed.isEmpty(),
              qPrintable(failed.isEmpty() ? QString()
                                          : failed.first().first().toString()));
     QCOMPARE(installed.size(), 1);
-    QFile marker(installedMarker());
+    QCOMPARE(phases, QList<Stage>({Stage::Discovering, Stage::Checksums,
+                                   Stage::Downloading, Stage::Installing}));
+    QVERIFY(!download.running());
+    QCOMPARE(installed.first().first().toString(), destination);
+    QFile marker(destination + "/pe/marker");
     QVERIFY(marker.open(QIODevice::ReadOnly));
     QCOMPARE(marker.readAll(), QByteArray("ok"));
     QCOMPARE(server.lastAccept, QByteArray("application/vnd.github+json"));
@@ -216,7 +425,7 @@ private:
 
   std::unique_ptr<QTemporaryDir> home_;
   QByteArray savedHome_, savedLocalAppData_, savedURL_, savedTag_, savedSums_,
-      savedAPI_, savedDir_;
+      savedAPI_, savedDir_, savedDigest_;
 };
 
 QTEST_MAIN(SignatureDownloadTests)

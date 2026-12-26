@@ -52,6 +52,8 @@ public:
                              bool archived, QString &error) const;
   QJsonObject workbenchUsage(const WorkbenchConversation *preview,
                              const QString &id, QString &error) const;
+  QJsonObject workbenchEvidence(const WorkbenchConversation *preview,
+                                const QString &id, bool includePage) const;
   QJsonObject workbenchPromptSettings(const WorkbenchConversation *preview,
                                       const QString &active,
                                       const QString &target,
@@ -212,7 +214,6 @@ public:
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
   void enableAutomaticTitles() { AutomaticTitles = true; }
   void openEvidenceInGui(const QString &id, int choice = -1);
-  QJsonObject attachedEvidenceLocation() const;
   static QString historicalEvidence();
   void proposeRename(const QString &id, const QString &name);
   bool reviewInGui(const QString &id);

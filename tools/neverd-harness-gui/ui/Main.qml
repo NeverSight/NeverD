@@ -40,6 +40,8 @@ ApplicationWindow {
 
     QtObject {
         id: fallbackUpdates
+        property bool busy: false
+        property bool failed: false
         property bool updateAvailable: false
         property string availableReleaseId: ""
         property string status: ""
@@ -51,7 +53,7 @@ ApplicationWindow {
         function skipAvailable() {}
         function downloadAndApply() {}
         function copyInstallCommand() {}
-        function setChannel(value) {}
+        function setChannel(value) { channel = value }
     }
     readonly property var updates: (typeof updater !== "undefined" && updater)
                                    ? updater : fallbackUpdates
@@ -710,10 +712,8 @@ ApplicationWindow {
                             glyph: "sync"
                             hint: qsTr("Update available")
                             Accessible.name: hint
-                            onClicked: {
-                                window.updates.check(true)
-                                updateSheet.open()
-                            }
+                            // Show the offer or transfer already in progress.
+                            onClicked: updateSheet.open()
                         }
                         TitleAction {
                             id: panelToggle
@@ -1383,51 +1383,71 @@ ApplicationWindow {
     Sheet {
         id: updateSheet
         objectName: "updateSheet"
-        glyph: "sync"
+        readonly property bool hasCommand: window.updates.installCommand.length > 0
+        readonly property bool done: !window.updates.busy && (!window.updates.updateAvailable || hasCommand)
+        glyph: window.updates.failed ? "folder_alert" : done ? "check" : "sync"
+        ink: window.updates.failed ? Theme.error : done ? Theme.resultInk : Theme.activityInk
         title: qsTr("Software Update")
+        onOpened: updateLater.forceActiveFocus()
+        onClosed: copiedCommand.stop()
+        Timer { id: copiedCommand; interval: 1500 }
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
-            Label {
+            ColumnLayout {
                 Layout.fillWidth: true
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.text
-                font.pointSize: Theme.basePointSize
-                text: qsTr("Current version: %1").arg(window.updates.currentReleaseId)
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: window.updates.updateAvailable
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.text
-                font.pointSize: Theme.basePointSize
-                text: qsTr("Available: %1").arg(window.updates.availableReleaseId)
-            }
-            Label {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.secondary
-                font.pointSize: Theme.smallPointSize
-                text: window.updates.status
-            }
-            Label {
-                Layout.fillWidth: true
-                visible: window.updates.installCommand.length > 0
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.text
-                font.pointSize: Theme.smallPointSize
-                text: window.updates.installCommand
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spaceSmall
-                Item { Layout.fillWidth: true }
-                ActionButton {
-                    objectName: "updateSkip"
+                spacing: Theme.spaceTiny
+                Label {
+                    Layout.fillWidth: true
                     visible: window.updates.updateAvailable
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.emphasis
+                    font.pointSize: Theme.basePointSize
+                    font.weight: Font.DemiBold
+                    text: qsTr("Available: %1").arg(window.updates.availableReleaseId)
+                }
+                Label {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: window.updates.updateAvailable ? Theme.secondary : Theme.text
+                    font.pointSize: window.updates.updateAvailable ? Theme.smallPointSize : Theme.basePointSize
+                    text: qsTr("Current version: %1").arg(window.updates.currentReleaseId)
+                }
+            }
+            // The installer status already contains the command. Present it
+            // once and let a long path scroll independently of the actions.
+            ScrollPane {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 6 * Math.ceil(Theme.baseMetrics.height))
+                contentWidth: availableWidth
+                contentHeight: updateStatus.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                bar.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                onVisibleChanged: if (visible) scrollToStart()
+                Label {
+                    id: updateStatus
+                    objectName: "updateStatus"
+                    width: parent.width
+                    text: window.updates.status
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: window.updates.failed ? Theme.error : Theme.text
+                    font.pointSize: Theme.basePointSize
+                }
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.spaceSmall
+                columns: width >= updateSkip.implicitWidth + updateActions.implicitWidth + columnSpacing ? 2 : 1
+                columnSpacing: Theme.spaceSmall
+                rowSpacing: Theme.spaceSmall
+                ActionButton {
+                    id: updateSkip
+                    objectName: "updateSkip"
+                    Layout.alignment: Qt.AlignLeft
+                    visible: window.updates.updateAvailable
+                    enabled: !window.updates.busy
                     text: qsTr("Skip this version")
                     quiet: true
                     onClicked: {
@@ -1435,22 +1455,46 @@ ApplicationWindow {
                         updateSheet.close()
                     }
                 }
-                ActionButton {
-                    text: qsTr("Later")
-                    quiet: true
-                    onClicked: updateSheet.close()
-                }
-                ActionButton {
-                    objectName: "updatePrimary"
-                    visible: window.updates.updateAvailable || window.updates.installCommand.length > 0
-                    primary: true
-                    text: window.updates.installCommand.length > 0 ? qsTr("Copy Install Command")
-                                                            : qsTr("Download")
-                    onClicked: {
-                        if (window.updates.installCommand.length > 0)
-                            window.updates.copyInstallCommand()
-                        else
-                            window.updates.downloadAndApply()
+                RowLayout {
+                    id: updateActions
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceSmall
+                    Item { Layout.fillWidth: true }
+                    ActionButton {
+                        id: updateLater
+                        objectName: "updateLater"
+                        text: window.updates.updateAvailable && !updateSheet.done
+                              ? qsTr("Later") : qsTr("Close")
+                        quiet: updatePrimary.visible
+                        onClicked: updateSheet.close()
+                    }
+                    ActionButton {
+                        id: updatePrimary
+                        objectName: "updatePrimary"
+                        visible: window.updates.updateAvailable || updateSheet.hasCommand || window.updates.failed
+                        enabled: !window.updates.busy
+                        primary: true
+                        // Reserve both labels so copying never moves a
+                        // neighboring action under the pointer.
+                        readonly property string copyLabel: qsTr("Copy Install Command")
+                        readonly property string copiedLabel: qsTranslate("ChatTranscript", "Copied")
+                        FontMetrics { id: actionMetrics; font: updatePrimary.font }
+                        Layout.preferredWidth: updateSheet.hasCommand
+                            ? Math.max(implicitWidth, Math.ceil(Math.max(actionMetrics.advanceWidth(copyLabel),
+                                       actionMetrics.advanceWidth(copiedLabel))) + leftPadding + rightPadding)
+                            : implicitWidth
+                        text: updateSheet.hasCommand ? (copiedCommand.running ? copiedLabel : copyLabel)
+                            : window.updates.failed ? qsTranslate("TurnUsageLabel", "Retry") : qsTr("Download")
+                        onClicked: {
+                            if (updateSheet.hasCommand) {
+                                window.updates.copyInstallCommand()
+                                copiedCommand.restart()
+                            } else if (window.updates.updateAvailable) {
+                                window.updates.downloadAndApply()
+                            } else {
+                                window.updates.check(true)
+                            }
+                        }
                     }
                 }
             }

@@ -16235,8 +16235,16 @@ Votre graphe précédent reste disponible.</translation>
         <translation>taille inconnue</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>Téléchargement de la mise à jour…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>Ignorer cette version</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Fermer</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16285,6 +16293,10 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>You are up to date.</source>
         <translation>Vous êtes à jour.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>Impossible de rechercher des mises à jour : %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16356,8 +16368,12 @@ Installer avec : %2</translation></message></context>
         <translation>Impossible de créer %1</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>Impossible de résoudre le répertoire de signatures de l’utilisateur.</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>Impossible d’installer les signatures dans %1.</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>Impossible de déterminer le dossier des signatures.</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16372,8 +16388,8 @@ Installer avec : %2</translation></message></context>
         <translation>L’archive de signatures dépasse la limite de téléchargement.</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>Le téléchargement des signatures a échoué avec HTTP %1.</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>Impossible de télécharger les signatures : %1</translation>
     </message>
 </context>
 <context>
@@ -16391,12 +16407,32 @@ Installer avec : %2</translation></message></context>
         <translation>Téléchargement des signatures…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>Aucune bibliothèque de signatures n’a été trouvée. La télécharger dans %1 ?</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>Recherche de la dernière bibliothèque de signatures…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>Téléchargement des signatures</translation>
+        <source>Fetching checksum information…</source>
+        <translation>Récupération des sommes de contrôle…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>Aucune bibliothèque de signatures trouvée. La télécharger ici ?</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>Extraction et installation des signatures…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>Continuer en arrière-plan</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Réessayer</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Télécharger</translation>
     </message>
 </context>
 </TS>

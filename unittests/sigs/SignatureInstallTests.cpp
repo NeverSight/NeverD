@@ -28,10 +28,12 @@ protected:
     SavedHome = take("HOME");
     SavedOverride = take("NEVERD_SIGNATURE_DIR");
     SavedXdg = take("XDG_DATA_HOME");
+    SavedLocal = take("LOCALAPPDATA");
     SavedURL = take("NEVERD_SIGNATURE_URL");
     SavedTag = take("NEVERD_SIGNATURE_TAG");
     SavedSums = take("NEVERD_SIGNATURE_SUMS_URL");
     set("HOME", (Root / "home").string());
+    set("LOCALAPPDATA", (Root / "home" / "local").string());
     unset("NEVERD_SIGNATURE_DIR");
     unset("XDG_DATA_HOME");
     unset("NEVERD_SIGNATURE_URL");
@@ -42,6 +44,7 @@ protected:
 
   void TearDown() override {
     restore("HOME", SavedHome);
+    restore("LOCALAPPDATA", SavedLocal);
     restore("NEVERD_SIGNATURE_DIR", SavedOverride);
     restore("XDG_DATA_HOME", SavedXdg);
     restore("NEVERD_SIGNATURE_URL", SavedURL);
@@ -84,6 +87,7 @@ protected:
   }
 
   std::filesystem::path Root;
+  std::string SavedLocal;
   std::string SavedHome, SavedOverride, SavedXdg, SavedURL, SavedTag, SavedSums;
 };
 
@@ -103,8 +107,61 @@ TEST_F(SignatureInstallTest, DanglingRelativeSymlinkIsMissing) {
   makeTree(userSignatureDirectory());
   SignatureTreeQuery Query;
   Query.ExecutableDir = Exe;
+  EXPECT_TRUE(resolveSignatureTree(Query).empty());
+  EXPECT_EQ(signatureInstallDirectory(Query), Exe / "signature");
+  Query.SignedPackage = true;
   EXPECT_EQ(resolveSignatureTree(Query), userSignatureDirectory());
 }
+
+TEST_F(SignatureInstallTest, PortableTreeDoesNotUseAnotherInstallsData) {
+  SignatureTreeQuery Query;
+  EXPECT_TRUE(signatureInstallDirectory(Query).empty());
+  Query.ExecutableDir = Root / "Local build" / "bin";
+  Query.WorkingDirectory = Root / "shell";
+  Query.LegacyCliPaths = true;
+  makeTree(userSignatureDirectory());
+  EXPECT_TRUE(resolveSignatureTree(Query).empty());
+  const auto Target = Query.ExecutableDir / "signature";
+  EXPECT_EQ(signatureInstallDirectory(Query), Target);
+  makeTree(Target);
+  EXPECT_EQ(resolveSignatureTree(Query), Target);
+}
+
+TEST_F(SignatureInstallTest, BundleResolvesPortableSiblingOrSignedUserData) {
+  SignatureTreeQuery Query;
+  const auto Bin = Root / "Local build" / "bin";
+  Query.ExecutableDir = Bin / "Renamed.app" / "Contents" / "MacOS";
+  std::filesystem::create_directories(Query.ExecutableDir);
+  const auto Target = Bin / "signature";
+  makeTree(userSignatureDirectory());
+  EXPECT_EQ(signatureInstallDirectory(Query), Target);
+  EXPECT_TRUE(resolveSignatureTree(Query).empty());
+  makeTree(Target);
+  EXPECT_EQ(resolveSignatureTree(Query), Target);
+
+  Query.SignedPackage = true;
+  EXPECT_EQ(signatureInstallDirectory(Query), userSignatureDirectory());
+  EXPECT_EQ(resolveSignatureTree(Query), userSignatureDirectory());
+  makeTree(Query.ExecutableDir / "signature");
+  EXPECT_EQ(resolveSignatureTree(Query), Query.ExecutableDir / "signature");
+  EXPECT_EQ(signatureInstallDirectory(Query), userSignatureDirectory());
+}
+
+#ifndef _WIN32
+TEST_F(SignatureInstallTest, MissingBuildLinkTargetIsRestoredOutsideApp) {
+  SignatureTreeQuery Query;
+  const auto Bin = Root / "bin";
+  Query.ExecutableDir = Bin / "neverd-gui.app" / "Contents" / "MacOS";
+  std::filesystem::create_directories(Query.ExecutableDir);
+  const auto Link = Query.ExecutableDir / "signature";
+  std::filesystem::create_directory_symlink("../../../signature", Link);
+  EXPECT_TRUE(resolveSignatureTree(Query).empty());
+  makeTree(signatureInstallDirectory(Query));
+  EXPECT_TRUE(std::filesystem::is_symlink(Link));
+  EXPECT_EQ(resolveSignatureTree(Query), Link);
+  EXPECT_TRUE(std::filesystem::equivalent(Link, Bin / "signature"));
+}
+#endif
 
 TEST_F(SignatureInstallTest, EnvironmentFallbackRequiresAValidTree) {
   const auto Exe = Root / "bin";
@@ -117,6 +174,10 @@ TEST_F(SignatureInstallTest, EnvironmentFallbackRequiresAValidTree) {
   EXPECT_TRUE(resolveSignatureTree(Query).empty());
   makeTree(Override, true);
   EXPECT_EQ(resolveSignatureTree(Query), Override);
+  EXPECT_EQ(signatureInstallDirectory(Query), Exe / "signature");
+  Query.SignedPackage = true;
+  EXPECT_EQ(resolveSignatureTree(Query), Override);
+  EXPECT_EQ(signatureInstallDirectory(Query), userSignatureDirectory());
 }
 
 TEST_F(SignatureInstallTest, CliKeepsLegacySignaturesDirectories) {

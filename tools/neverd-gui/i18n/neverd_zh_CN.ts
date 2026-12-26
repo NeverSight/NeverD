@@ -16198,8 +16198,16 @@ Your previous graph is still available.</source>
         <translation>未知大小</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>正在下载更新…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>跳过此版本</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16248,6 +16256,10 @@ Your previous graph is still available.</source>
     <message>
         <source>You are up to date.</source>
         <translation>已是最新版本。</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>无法检查更新：%1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16319,8 +16331,12 @@ Install with: %2</source><translation>已下载的软件包：%1
         <translation>无法创建 %1</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>无法解析用户签名目录。</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>无法将签名库安装到 %1。</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>无法确定签名库目录。</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16335,8 +16351,8 @@ Install with: %2</source><translation>已下载的软件包：%1
         <translation>签名归档超过下载上限。</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>签名下载失败，HTTP %1。</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>签名库下载失败：%1</translation>
     </message>
 </context>
 <context>
@@ -16354,12 +16370,32 @@ Install with: %2</source><translation>已下载的软件包：%1
         <translation>正在下载签名库…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>未找到签名库。要下载到 %1 吗？</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>正在查找最新签名库…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>签名下载</translation>
+        <source>Fetching checksum information…</source>
+        <translation>正在获取校验信息…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>未找到签名库。要下载到以下位置吗？</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>正在解压并安装签名库…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>转入后台</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>下载</translation>
     </message>
 </context>
 </TS>

@@ -15,6 +15,15 @@
 #include <utility>
 #include <vector>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/SecBase.h>
+#include <Security/SecCode.h>
+#endif
+#endif
+
 #ifdef _WIN32
 #include <process.h>
 #include <windows.h>
@@ -27,6 +36,39 @@ extern char **environ;
 
 namespace neverd::sigs {
 namespace {
+
+#if defined(__APPLE__) && TARGET_OS_OSX
+// A local arm64 build normally has an ad-hoc code signature too. Only
+// certificate-backed distributions keep their downloads in user data.
+// This is a layout decision, not a check of the publisher's identity.
+bool hasSigningCertificate() {
+  SecCodeRef Self = nullptr;
+  if (SecCodeCopySelf(kSecCSDefaultFlags, &Self) != errSecSuccess)
+    return false;
+  CFDictionaryRef Info = nullptr;
+  const auto Status =
+      SecCodeCopySigningInformation(Self, kSecCSSigningInformation, &Info);
+  CFRelease(Self);
+  if (Status != errSecSuccess || !Info)
+    return false;
+  const auto Certificates = static_cast<CFArrayRef>(
+      CFDictionaryGetValue(Info, kSecCodeInfoCertificates));
+  const bool Signed = Certificates && CFArrayGetCount(Certificates) > 0;
+  CFRelease(Info);
+  return Signed;
+}
+#endif
+
+std::filesystem::path portableDirectory(const std::filesystem::path &Bin) {
+  // Local GUI builds have a MacOS/signature -> ../../../signature link.
+  // The target may not exist yet; do not replace the link with a directory.
+  if (Bin.filename() == "MacOS" && Bin.parent_path().filename() == "Contents") {
+    const auto Bundle = Bin.parent_path().parent_path();
+    if (Bundle.extension() == ".app")
+      return Bundle.parent_path();
+  }
+  return Bin;
+}
 
 std::filesystem::path envPath(const char *Name) {
   const char *Value = std::getenv(Name);
@@ -141,6 +183,17 @@ bool runTarExtract(const std::filesystem::path &Archive,
 
 } // namespace
 
+SignatureTreeQuery
+SignatureTreeQuery::forExecutable(const std::filesystem::path &Directory) {
+  SignatureTreeQuery Query;
+  Query.ExecutableDir = Directory;
+#if defined(__APPLE__) && TARGET_OS_OSX
+  static const bool Signed = hasSigningCertificate();
+  Query.SignedPackage = Signed;
+#endif
+  return Query;
+}
+
 bool signatureDirectoryPresent(const std::filesystem::path &Path) {
   std::error_code EC;
   return std::filesystem::is_directory(Path, EC) && !EC;
@@ -171,9 +224,16 @@ std::filesystem::path systemSignatureDirectory() {
 }
 
 std::filesystem::path resolveSignatureTree(const SignatureTreeQuery &Query) {
-  const auto Relative = Query.ExecutableDir / "signature";
-  if (signatureDirectoryPresent(Relative))
-    return Relative;
+  if (!Query.ExecutableDir.empty()) {
+    const auto Relative = Query.ExecutableDir / "signature";
+    if (signatureDirectoryPresent(Relative))
+      return Relative;
+    if (!Query.SignedPackage) {
+      const auto Portable = signatureInstallDirectory(Query);
+      if (Portable != Relative && signatureDirectoryPresent(Portable))
+        return Portable;
+    }
+  }
   if (Query.LegacyCliPaths) {
     const auto Beside = Query.ExecutableDir / "signatures";
     if (signatureDirectoryPresent(Beside))
@@ -187,6 +247,8 @@ std::filesystem::path resolveSignatureTree(const SignatureTreeQuery &Query) {
   }
   if (auto Override = envPath("NEVERD_SIGNATURE_DIR"); usableFallback(Override))
     return Override;
+  if (!Query.SignedPackage)
+    return {};
   if (auto User = userSignatureDirectory(); usableFallback(User))
     return User;
   if (auto System = systemSignatureDirectory(); usableFallback(System))
@@ -194,8 +256,14 @@ std::filesystem::path resolveSignatureTree(const SignatureTreeQuery &Query) {
   return {};
 }
 
-std::filesystem::path signatureInstallDirectory() {
-  return userSignatureDirectory();
+std::filesystem::path
+signatureInstallDirectory(const SignatureTreeQuery &Query) {
+  if (Query.SignedPackage)
+    return userSignatureDirectory();
+  const auto Root = portableDirectory(Query.ExecutableDir);
+  if (Root.empty())
+    return {};
+  return Root / "signature";
 }
 
 std::string signatureReleaseTag(std::string_view Version) {

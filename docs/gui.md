@@ -117,18 +117,26 @@ this off, and these then replace the program here too.
 
 **Options → General → Automatically apply bundled signatures when opening a file**
 is off by default. When enabled, each open uses [automatic selection](signature-selection.md)
-from the resolved signature tree: first `signature/` beside the workbench
-executable, then `NEVERD_SIGNATURE_DIR` and the user data directory. Output
-reports byte matches or a warning if the tree could not be loaded. This does
+from `signature/` beside the workbench or the `.app`, then
+`NEVERD_SIGNATURE_DIR`. Only signed macOS releases fall back to Application
+Support. Output reports byte matches or a warning if the tree could not
+be loaded. This does
 not change the current image or disable manual signature loading.
 
 **File → Load file → Apply bundled signatures** applies that same tree to the
 open image at once, without asking for a directory. The Functions window's
 context menu offers it too, on a row or below the rows. Output names the tree,
-then the byte matches. If no local tree is found, the workbench offers to
-download the signature library into the user data directory. A build without
-the `signatures` submodule stages no tree; then nothing loads until a download
-or a manual extract is present, and Output names the folder it looked for.
+then the byte matches. A build without the `signatures` submodule stages
+no tree. If the library is missing, **Download signatures** shows the
+destination before making any request: `bin/signature/` in a local build
+or user Application Support in a certificate-signed macOS release.
+
+The same window follows release discovery, checksum lookup, download and
+installation. A known size shows bytes and a percentage, an unknown size
+only the bytes received. **Cancel** or Esc discards an incomplete transfer.
+Once extraction starts, **Run in background** lets the installation finish
+without blocking the workbench. A file opened meanwhile does not inherit
+the previous file's apply request. On failure, **Retry** starts a fresh download.
 **Signature directory...** still applies any other tree.
 
 When a PE capture omits its trailing TLS or certificate data, the loader
@@ -308,7 +316,9 @@ and then follows the detected install mode. `--channel stable|nightly`
 overrides the channel. NeverD Harness reads the same channel, startup-check
 and skipped-version settings. **Workspace settings → General → Check for
 Updates…** opens Software Update; a title-bar mark appears only after a
-newer release is found.
+newer release is found. In Harness, save a channel change before checking.
+Cancelling the settings sheet leaves the saved channel and startup check
+unchanged.
 
 **Software Update** downloads the archive that matches this install into the
 user NeverD data directory and checks it against `SHA256SUMS`. A signed
@@ -335,8 +345,10 @@ The workbench opens with the default desktop:
   close buttons; the workbench owns this chrome on macOS too;
 - the navigation band across the top: the whole address space colored by
   library functions, regular functions, instructions, data, unexplored bytes
-  and external symbols, with the current position in yellow. Click or drag
-  anywhere in the strip's row, including the space just above and below it;
+  and external symbols, with the current position in yellow. Hover to
+  preview an address and its legend key without moving the current position.
+  Click or drag anywhere in the strip's row, including the space just above
+  and below it;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows; import thunks and recognized library functions are
   tinted. Ordinary functions use a quieter version of the tab's cube icon.
@@ -1275,6 +1287,12 @@ dialog and the transfer preview from the composer open on the chat's
 current window. For chat and draft confirmations, the question is the
 title. **Cancel**, **Esc**, the **×** in the corner and closing the chat
 all dismiss the question without discarding your draft.
+
+Click a citation in a reply to read the saved excerpt above the composer.
+Click another to compare it, or press **Esc** to dismiss the preview. This
+does not move the workbench. **Open in workbench** appears only for a
+verified live address. It brings the workbench forward and tucks the chat
+away. Click **Back to chat** to return to the same conversation and draft.
 
 Click the model name and choose **Set model for this chat…**. Type an ID
 or press **Down** to search the configured provider's models. Choose an

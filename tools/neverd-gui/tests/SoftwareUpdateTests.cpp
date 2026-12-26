@@ -27,12 +27,15 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QObject>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextBrowser>
 
 using neverd::gui::autoCheckUpdates;
 using neverd::gui::defaultAutoCheckUpdates;
@@ -97,6 +100,57 @@ void SoftwareUpdateTests::channelDefaultsToNightlyOnDevelopmentBuilds() {
   QCOMPARE(updateChannel(), neverd::update::Channel::Stable);
 }
 
+void SoftwareUpdateTests::checkingAndCurrentDoNotShowAnEmptyNotesPane() {
+  LocalHttp http;
+  QVERIFY(http.listen());
+  http.route("/manifest", R"({"tag":"v1.0.0","release_id":"1.0.0",
+      "commit":"old","notes":"No longer relevant","assets":[]})");
+  qputenv("NEVERD_UPDATE_MANIFEST_URL", QByteArray("http://127.0.0.1:") +
+                                            QByteArray::number(http.port()) +
+                                            "/manifest");
+  SoftwareUpdateDialog dialog(nullptr, nullptr,
+                              neverd::update::InstallMode::Unknown);
+  QSignalSpy current(&dialog, &SoftwareUpdateDialog::upToDate);
+  auto *notes = dialog.findChild<QTextBrowser *>("updateNotes");
+  auto *later = dialog.findChild<QPushButton *>("updateLater");
+  QVERIFY(notes && later);
+  dialog.startCheck(true);
+  dialog.show();
+  QVERIFY(!notes->isVisible());
+  const int checkingHeight = dialog.height();
+  QTRY_COMPARE(current.size(), 1);
+  QVERIFY(!notes->isVisible());
+  QVERIFY(later->isVisible());
+  QCOMPARE(later->text(), dialog.tr("Close"));
+  QCOMPARE(dialog.height(), checkingHeight);
+  QVERIFY(dialog.height() < dialog.fontMetrics().height() * 14);
+}
+
+void SoftwareUpdateTests::failedCheckKeepsTheShortReasonBesideTheVersion() {
+  LocalHttp http;
+  QVERIFY(http.listen());
+  const auto origin =
+      QByteArray("http://127.0.0.1:") + QByteArray::number(http.port());
+  qputenv("NEVERD_UPDATE_MANIFEST_URL", origin + "/manifest");
+  qputenv("NEVERD_UPDATE_RELEASES_API_URL", origin + "/releases");
+  SoftwareUpdateDialog dialog(nullptr, nullptr,
+                              neverd::update::InstallMode::Unknown);
+  auto *status = dialog.findChild<QLabel *>("updateStatus");
+  auto *current = dialog.findChild<QLabel *>("updateVersions");
+  auto *retry = dialog.findChild<QPushButton *>("updateRetry");
+  QVERIFY(status && current && retry);
+  // After showing long release notes, the window can be taller than
+  // the retry view. Extra space should not split the two lines.
+  dialog.resize(490, 428);
+  dialog.startCheck(true);
+  dialog.show();
+  QTRY_VERIFY(retry->isVisible());
+  QCOMPARE(status->text(),
+           dialog.tr("Could not check for updates: %1").arg("HTTP 404"));
+  QTRY_VERIFY(current->y() - status->y() < dialog.fontMetrics().height() * 3);
+  QVERIFY(retry->geometry().bottom() > dialog.height() - 3 * retry->height());
+}
+
 void SoftwareUpdateTests::dialogShowsNewerReleaseFromLocalManifest() {
   LocalHttp http;
   QVERIFY(http.listen());
@@ -131,7 +185,17 @@ void SoftwareUpdateTests::dialogShowsNewerReleaseFromLocalManifest() {
                   .contains(QStringLiteral("3389.0.2")));
   QCOMPARE(dialog.findChild<QLabel *>("updateStatus")->text(),
            dialog.tr("A newer NeverD is available."));
-  QVERIFY(dialog.findChild<QPushButton *>("updatePrimary")->isVisible());
+  auto *notes = dialog.findChild<QTextBrowser *>("updateNotes");
+  QVERIFY(notes && notes->isVisible());
+  QCOMPARE(notes->toPlainText(), QStringLiteral("Local fixture notes"));
+  auto *skip = dialog.findChild<QPushButton *>("updateSkip");
+  auto *primary = dialog.findChild<QPushButton *>("updatePrimary");
+  QVERIFY(primary->isVisible() && primary->property("mainAction").toBool());
+  QVERIFY(!skip->isDefault() && !skip->autoDefault());
+  // Reading a release must never make Return skip or install it.
+  notes->setFocus();
+  QTest::keyClick(notes, Qt::Key_Return);
+  QVERIFY(dialog.isVisible());
   dialog.reject();
 }
 
@@ -227,8 +291,31 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
                dialog.tr("Open Package"));
   auto *copy = dialog.findChild<QPushButton *>("updateCopyCommand");
   QVERIFY(copy->isVisible());
+  auto *later = dialog.findChild<QPushButton *>("updateLater");
+  auto *primary = dialog.findChild<QPushButton *>("updatePrimary");
+  auto *skip = dialog.findChild<QPushButton *>("updateSkip");
+  // Simulate a long translation in a narrow dialog. The last two
+  // controls stay together and the secondary actions can wrap.
+  skip->setText(QString(28, QLatin1Char('M')));
+  primary->setText(QString(19, QLatin1Char('M')));
+  dialog.resize(448, 200);
+  QCoreApplication::processEvents();
+  for (auto *button : {skip, later, copy, primary}) {
+    QVERIFY(dialog.rect().contains(button->geometry()));
+    QVERIFY(button->width() >= button->minimumSizeHint().width());
+  }
+  QCOMPARE(primary->geometry().center().y(), later->geometry().center().y());
+  QVERIFY(!copy->geometry().intersects(later->geometry()));
+  auto *notes = dialog.findChild<QTextBrowser *>("updateNotes");
+  auto *status = dialog.findChild<QLabel *>("updateStatus");
+  QVERIFY(!notes->geometry().intersects(status->geometry()));
+  const QRect before = copy->geometry();
+  const QRect adjacent = later->geometry();
   copy->click();
+  QCoreApplication::processEvents();
   QCOMPARE(copy->text(), dialog.tr("Copied"));
+  QCOMPARE(copy->geometry(), before);
+  QCOMPARE(later->geometry(), adjacent);
   QVERIFY(QApplication::clipboard()->text().contains(
       QStringLiteral("sudo apt install")));
   QVERIFY(dialog.findChild<QLabel *>("updateStatus")
@@ -274,8 +361,16 @@ void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {
   QCOMPARE(dialog.findChild<QPushButton *>("updatePrimary")->text(),
            dialog.tr("Download"));
   dialog.findChild<QPushButton *>("updatePrimary")->click();
+  auto *progress = dialog.findChild<QProgressBar *>("updateProgress");
+  QVERIFY(progress && progress->isVisible());
+  QCOMPARE(progress->maximum(), 0);
+  // Reopening while the download is pending must not start a check
+  // over the transfer or leave a stale progress indication.
+  dialog.startCheck(true);
+  QVERIFY(progress->isVisible());
   QTRY_COMPARE(dialog.findChild<QPushButton *>("updatePrimary")->text(),
                dialog.tr("Install && Restart"));
+  QVERIFY(!progress->isVisible());
   QVERIFY(QFile::exists(cache.path() + QStringLiteral("/neverd-linux.tar.xz")));
 }
 

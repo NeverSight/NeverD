@@ -2119,6 +2119,10 @@ Analysis revision %3 · %4</source>
         <translation>다운로드</translation>
     </message>
     <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
         <source>Later</source>
         <translation>나중에</translation>
     </message>
@@ -7506,7 +7510,7 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
-    <name>HarnessUpdate</name>
+    <name>neverd::harness::HarnessUpdate</name>
     <message>
         <source>A newer NeverD is available.</source>
         <translation>새 NeverD를 사용할 수 있습니다.</translation>
@@ -7532,6 +7536,10 @@ Install with: %2</source>
     <message>
         <source>Opened the verified package in Installer.</source>
         <translation>검증된 패키지를 설치 프로그램에서 열었습니다.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>업데이트를 확인할 수 없습니다: %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>

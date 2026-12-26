@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
+<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
 
 <div align="center">
 
@@ -137,6 +137,26 @@ cmake --build build
 ./build/bin/neverd funcs binary
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
+
+<!-- i18n-section: cli-install -->
+
+## Installazione e aggiornamento della CLI
+
+Installare o aggiornare la CLI autonoma su Linux o macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+Installare o aggiornare la CLI autonoma in Windows PowerShell:
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+Il canale predefinito è nightly. Fissare un canale o un tag pubblicato con `NEVERD_CHANNEL=stable` o `NEVERD_VERSION=v3389.0.1`. Dopo l’installazione, `neverd update` scarica l’archivio CLI corrispondente a questa installazione.
+
+Il pacchetto CLI per macOS non è ancora firmato. Se Gatekeeper blocca `neverd`, rimuovere l’attributo di quarantena con `xattr -dr com.apple.quarantine ~/.neverd` oppure usare il percorso della directory estratta. `install.sh` esegue lo stesso comando `xattr` su macOS quando `xattr` è disponibile.
 
 <!-- i18n-section: building -->
 
@@ -275,7 +295,7 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 | `export` | Esporta i risultati |
 | `plugins` | Elenca o esegue i plugin |
 
-La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). `sigs --fetch` scarica quella libreria nella directory utente quando un pacchetto macOS non la include. Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
+La maggior parte dei comandi di analisi accetta `--json`. `sigs --auto` sceglie il set di firme incluso che corrisponde a formato, architettura e numero di bit (vedi la [selezione delle firme](signature-selection.md)). `sigs --fetch` installa la libreria in `signature/` accanto al programma o alla `.app`. Solo i pacchetti macOS firmati con certificato usano Application Support dell’utente. Le librerie di grandi dimensioni già analizzate vengono salvate nella directory di cache dell’utente; `NEVERD_SIGNATURE_CACHE` indica un’altra directory e `off` disattiva la cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

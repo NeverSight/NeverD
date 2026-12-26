@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Package a standalone NeverD CLI archive from a build or install tree."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import platform
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+GUI_NAMES = {
+    "neverd-gui",
+    "neverd-gui.exe",
+    "neverd-harness-gui",
+    "neverd-harness-gui.exe",
+    "neverd-qt",
+    "neverd-qt.exe",
+    "NeverD",
+    "NeverD.exe",
+    "NeverD Harness",
+}
+CLI_NAMES = {
+    "neverd",
+    "neverd.exe",
+    "neverd-harness",
+    "neverd-harness.exe",
+    "neverd-mcp",
+    "neverd-mcp.exe",
+    "neverd-worker",
+    "neverd-worker.exe",
+    "neverd-bench",
+    "neverd-bench.exe",
+    "neverd-sigmaker",
+    "neverd-sigmaker.exe",
+    "neverd-plugin-host",
+    "neverd-plugin-host.exe",
+    "neverd-web-mcp",
+    "neverd-web-mcp.exe",
+    "nd",
+    "ndh",
+    "nd.cmd",
+    "ndh.cmd",
+}
+SYSTEM_PREFIXES = (
+    "/usr/lib/",
+    "/usr/lib64/",
+    "/lib/",
+    "/lib64/",
+    "/System/",
+    "/Library/Apple/",
+)
+QT_MARKERS = ("qt6", "qt5", "libqt", "qtcore", "qtgui", "qtwidgets")
+PYTHON_MARKERS = ("libpython", "python3", "Python.framework")
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def host_platform() -> str:
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    arm = machine in {"arm64", "aarch64"}
+    if system == "darwin":
+        if not arm:
+            raise SystemExit("standalone CLI packages support macOS arm64 only")
+        return "macos-arm64"
+    if system == "linux":
+        return "linux-arm64" if arm else "linux-x86_64"
+    if system == "windows":
+        return "windows-arm64" if arm else "windows-x64"
+    raise SystemExit(f"unsupported host platform: {system}-{machine}")
+
+
+def archive_name(release_id: str, platform_id: str) -> str:
+    suffix = ".zip" if platform_id.startswith("windows-") else ".tar.xz"
+    return f"neverd-{release_id}-cli-{platform_id}{suffix}"
+
+
+def payload_root_name(release_id: str, platform_id: str) -> str:
+    return f"neverd-{release_id}-cli-{platform_id}"
+
+
+def find_prefix(source: Path) -> Path:
+    source = source.resolve()
+    if (source / "bin" / "neverd").is_file() or (source / "bin" / "neverd.exe").is_file():
+        return source
+    if (source / "neverd").is_file() or (source / "neverd.exe").is_file():
+        return source.parent if source.name == "bin" else source
+    if (source / "NeverD.app").is_dir():
+        return source
+    raise FileNotFoundError(f"no neverd CLI under {source}")
+
+
+def bin_dir(prefix: Path) -> Path:
+    if (prefix / "bin").is_dir():
+        return prefix / "bin"
+    return prefix
+
+
+def is_qt_name(name: str) -> bool:
+    lower = name.lower()
+    return any(marker in lower for marker in QT_MARKERS)
+
+
+def is_gui_name(name: str) -> bool:
+    return name in GUI_NAMES or name.endswith(".app")
+
+
+def is_cli_executable(path: Path) -> bool:
+    name = path.name
+    if is_gui_name(name) or is_qt_name(name):
+        return False
+    if name in CLI_NAMES:
+        return True
+    if path.suffix.lower() in {".dll", ".dylib", ".so", ".exe"} and name not in CLI_NAMES:
+        return False
+    if path.is_symlink() and path.name in {"nd", "ndh"}:
+        return True
+    return False
+
+
+def magic(path: Path) -> bytes:
+    try:
+        with path.open("rb") as stream:
+            return stream.read(4)
+    except OSError:
+        return b""
+
+
+def is_macho(path: Path) -> bool:
+    header = magic(path)
+    return header in {
+        b"\xfe\xed\xfa\xce",
+        b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xcf\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe",
+        b"\xbe\xba\xfe\xca",
+    }
+
+
+def is_elf(path: Path) -> bool:
+    return magic(path) == b"\x7fELF"
+
+
+def is_pe(path: Path) -> bool:
+    return magic(path)[:2] == b"MZ"
+
+
+def is_system_library(path: str) -> bool:
+    if path.startswith(SYSTEM_PREFIXES):
+        return True
+    lower = path.lower()
+    if "windows\\system32" in lower or "windows/system32" in lower:
+        return True
+    name = Path(path).name.lower()
+    return name in {
+        "libc.so.6",
+        "libm.so.6",
+        "libdl.so.2",
+        "libpthread.so.0",
+        "librt.so.1",
+        "ld-linux-x86-64.so.2",
+        "ld-linux-aarch64.so.1",
+        "linux-vdso.so.1",
+    }
+
+
+def run_text(command: list[str]) -> str:
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+    except OSError:
+        return ""
+    return result.stdout
+
+
+def macho_dependencies(path: Path) -> list[str]:
+    output = run_text(["otool", "-L", str(path)])
+    deps = []
+    for line in output.splitlines()[1:]:
+        item = line.strip().split(" ", 1)[0]
+        if item:
+            deps.append(item)
+    return deps
+
+
+def macho_rpaths(path: Path) -> list[str]:
+    output = run_text(["otool", "-l", str(path)])
+    rpaths = []
+    pending = False
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("cmd ") and "LC_RPATH" in stripped:
+            pending = True
+            continue
+        if pending and stripped.startswith("path "):
+            rpaths.append(stripped.split(" ", 1)[1].split(" (")[0])
+            pending = False
+    return rpaths
+
+
+def elf_dependencies(path: Path) -> list[str]:
+    output = run_text(["ldd", str(path)])
+    deps = []
+    for line in output.splitlines():
+        if "=>" in line:
+            rhs = line.split("=>", 1)[1].strip()
+            lib = rhs.split(" ", 1)[0]
+            if lib and lib != "not":
+                deps.append(lib)
+        else:
+            parts = line.strip().split(" ", 1)
+            if parts and parts[0].startswith("/"):
+                deps.append(parts[0])
+    return deps
+
+
+def pe_dependencies(path: Path) -> list[str]:
+    dump = shutil.which("llvm-objdump") or shutil.which("objdump")
+    if dump:
+        output = run_text([dump, "-p", str(path)])
+        deps = []
+        for line in output.splitlines():
+            if "DLL Name:" in line:
+                deps.append(line.split(":", 1)[1].strip())
+        if deps:
+            return deps
+    return []
+
+
+def resolve_dependency(raw: str, owner: Path, search: list[Path]) -> Path | None:
+    if raw.startswith("@loader_path/"):
+        candidate = (owner.parent / raw[len("@loader_path/") :]).resolve()
+        return candidate if candidate.exists() else None
+    if raw.startswith("@rpath/"):
+        rest = raw[len("@rpath/") :]
+        for root in [owner.parent, *search]:
+            candidate = (root / rest).resolve()
+            if candidate.exists():
+                return candidate
+        return None
+    candidate = Path(raw)
+    if candidate.exists():
+        return candidate.resolve()
+    for root in search:
+        nested = (root / Path(raw).name)
+        if nested.exists():
+            return nested.resolve()
+    return None
+
+
+def collect_runtime(binaries: list[Path], search: list[Path]) -> list[Path]:
+    found: dict[Path, Path] = {}
+    queue = list(binaries)
+    seen: set[Path] = set()
+    while queue:
+        current = queue.pop()
+        resolved = current.resolve()
+        if resolved in seen or not resolved.exists():
+            continue
+        seen.add(resolved)
+        if is_qt_name(resolved.name):
+            continue
+        deps: list[str] = []
+        if is_macho(resolved):
+            deps = macho_dependencies(resolved)
+            search = [*search, resolved.parent, *[
+                Path(item.replace("@loader_path", str(resolved.parent)))
+                for item in macho_rpaths(resolved)
+                if not item.startswith("@")
+            ]]
+        elif is_elf(resolved):
+            deps = elf_dependencies(resolved)
+        elif is_pe(resolved):
+            deps = pe_dependencies(resolved)
+        for raw in deps:
+            if is_system_library(raw) or is_qt_name(Path(raw).name):
+                continue
+            located = resolve_dependency(raw, resolved, search)
+            if located is None or is_system_library(str(located)):
+                continue
+            if is_qt_name(located.name):
+                continue
+            found[located] = located
+            queue.append(located)
+    return sorted(found.values())
+
+
+def python_framework_for(library: Path) -> Path | None:
+    for parent in library.parents:
+        if parent.name == "Python.framework" or (
+                parent.suffix == ".framework" and "python" in parent.name.lower()):
+            return parent
+    return None
+
+
+def copy_python_runtime(destination_bin: Path, libraries: list[Path]) -> None:
+    for library in libraries:
+        text = str(library)
+        if not any(marker.lower() in text.lower() or marker.lower() in library.name.lower()
+                   for marker in PYTHON_MARKERS):
+            continue
+        framework = python_framework_for(library)
+        if framework and framework.is_dir():
+            dest = destination_bin / framework.name
+            if not dest.exists():
+                shutil.copytree(
+                    framework, dest, symlinks=True,
+                    ignore=shutil.ignore_patterns(
+                        "test", "tests", "idlelib", "tkinter", "turtledemo",
+                        "__pycache__", "*.pyc"))
+            continue
+        if library.suffix in {".dylib", ".so"} or "python" in library.name.lower():
+            target = destination_bin / library.name
+            if not target.exists():
+                shutil.copy2(library, target)
+
+
+def copy_sdk(prefix: Path, payload: Path) -> None:
+    for relative in (Path("bin") / "sdk", Path("sdk"), Path("share") / "neverd" / "sdk"):
+        source = prefix / relative
+        if source.is_dir():
+            target = payload / "bin" / "sdk" if relative.name == "sdk" else payload / relative
+            if not target.exists():
+                shutil.copytree(source, target, symlinks=True)
+            return
+
+
+def bundled_loader_path(binary: Path, dep: str, payload_bin: Path) -> str | None:
+    name = Path(dep).name
+    framework = python_framework_for(Path(dep))
+    if framework is not None:
+        relative = Path(dep).resolve().relative_to(framework.resolve())
+        candidate = payload_bin / framework.name / relative
+        if candidate.exists():
+            if binary.parent.resolve() == payload_bin.resolve():
+                return f"@loader_path/{framework.name}/{relative.as_posix()}"
+            return f"@rpath/{framework.name}/{relative.as_posix()}"
+    if (payload_bin / name).exists() and not dep.startswith("@loader_path/"):
+        return f"@loader_path/{name}"
+    return None
+
+
+def rewrite_macos(binary: Path, payload_bin: Path) -> None:
+    if not is_macho(binary):
+        return
+    for dep in macho_dependencies(binary):
+        replacement = bundled_loader_path(binary, dep, payload_bin)
+        if replacement and dep != replacement:
+            subprocess.run(
+                ["install_name_tool", "-change", dep, replacement, str(binary)],
+                check=False, capture_output=True)
+    if binary.suffix == ".dylib" or binary.name.endswith(".dylib") or binary.name == "Python":
+        ident = f"@loader_path/{binary.name}"
+        try:
+            relative = binary.resolve().relative_to(payload_bin.resolve())
+            if "Python.framework" in relative.parts:
+                ident = f"@rpath/{relative.as_posix()}"
+        except ValueError:
+            pass
+        subprocess.run(
+            ["install_name_tool", "-id", ident, str(binary)],
+            check=False, capture_output=True)
+    rpaths = macho_rpaths(binary)
+    if "@loader_path" not in rpaths:
+        subprocess.run(["install_name_tool", "-add_rpath", "@loader_path", str(binary)],
+                       check=False, capture_output=True)
+
+
+def sign_macos(path: Path) -> None:
+    if not is_macho(path) or not shutil.which("codesign"):
+        return
+    subprocess.run(["codesign", "--force", "--sign", "-", str(path)],
+                   check=False, capture_output=True)
+
+
+def rewrite_linux(binary: Path) -> None:
+    if not is_elf(binary) or not shutil.which("patchelf"):
+        return
+    subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(binary)],
+                   check=False, capture_output=True)
+
+
+def verify_standalone(payload: Path, platform_id: str) -> None:
+    binary = payload / "bin" / ("neverd.exe" if platform_id.startswith("windows-") else "neverd")
+    if not binary.is_file():
+        raise SystemExit(f"packaged CLI is missing {binary}")
+    if (payload / "signature").exists() or (payload / "bin" / "signature").exists():
+        raise SystemExit("CLI package must not include signature/")
+    for banned in ("neverd-gui", "neverd-gui.exe", "neverd-harness-gui",
+                   "neverd-harness-gui.exe", "NeverD.app"):
+        if (payload / banned).exists() or (payload / "bin" / banned).exists():
+            raise SystemExit(f"CLI package must not include {banned}")
+    for path in payload.rglob("*"):
+        if is_qt_name(path.name):
+            raise SystemExit(f"CLI package must not include Qt file {path}")
+    if is_macho(binary):
+        deps = macho_dependencies(binary)
+        for dep in deps:
+            if is_qt_name(Path(dep).name):
+                raise SystemExit(f"packaged neverd still links Qt: {dep}")
+            if dep.startswith("/") and not is_system_library(dep) and "Python.framework" not in dep:
+                located = payload / "bin" / Path(dep).name
+                if not located.exists() and not dep.startswith("/usr/lib") and not dep.startswith("/System"):
+                    # Absolute Homebrew paths must have been rewritten.
+                    if "libpython" in dep or dep.endswith("libneverd.dylib"):
+                        raise SystemExit(f"packaged neverd has an unresolved dependency: {dep}")
+        rpaths = macho_rpaths(binary)
+        if "@loader_path" not in rpaths and not any(dep.startswith("@loader_path/") for dep in deps):
+            # neverd itself may use @loader_path in LC_LOAD_DYLIB without LC_RPATH.
+            if not any("@loader_path" in dep or dep.startswith("@rpath/") for dep in deps):
+                pass
+    if platform_id.startswith(("macos-", "linux-")) and os.access(binary, os.X_OK):
+        env = os.environ.copy()
+        env.pop("DYLD_LIBRARY_PATH", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        result = subprocess.run([str(binary), "--help"], capture_output=True, text=True, env=env)
+        if result.returncode != 0:
+            raise SystemExit(
+                "packaged neverd failed to run standalone:\n"
+                + result.stdout + result.stderr)
+
+
+def stage_payload(prefix: Path, payload: Path, platform_id: str) -> None:
+    source_bin = bin_dir(prefix)
+    dest_bin = payload / "bin"
+    dest_bin.mkdir(parents=True)
+    cli_bins: list[Path] = []
+    search = [source_bin, prefix, prefix / "lib"]
+    if (prefix / "NeverD.app" / "Contents" / "Frameworks").is_dir():
+        search.append(prefix / "NeverD.app" / "Contents" / "Frameworks")
+        search.append(prefix / "NeverD.app" / "Contents" / "MacOS")
+
+    for entry in sorted(source_bin.iterdir()):
+        if entry.name in {"signature", "plugins"} or is_gui_name(entry.name) or is_qt_name(entry.name):
+            continue
+        if entry.is_dir() and entry.name in {"sdk", "licenses"}:
+            shutil.copytree(entry, dest_bin / entry.name, symlinks=True)
+            continue
+        if entry.is_dir():
+            continue
+        if is_cli_executable(entry) or entry.suffix.lower() in {".dylib", ".so", ".dll"}:
+            if is_qt_name(entry.name):
+                continue
+            target = dest_bin / entry.name
+            if entry.is_symlink():
+                target.symlink_to(os.readlink(entry))
+            else:
+                shutil.copy2(entry, target)
+            if is_cli_executable(entry) or is_macho(entry) or is_elf(entry) or is_pe(entry):
+                cli_bins.append(target if not entry.is_symlink() else entry)
+
+    runtime = collect_runtime(
+        [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()],
+        search)
+    bundled_names = {path.name for path in dest_bin.iterdir()}
+    for library in runtime:
+        if library.parent == dest_bin or library.name in bundled_names:
+            continue
+        if is_qt_name(library.name) or python_framework_for(library):
+            continue
+        shutil.copy2(library, dest_bin / library.name)
+        bundled_names.add(library.name)
+
+    python_libs = [path for path in runtime if any(
+        marker.lower() in str(path).lower() for marker in PYTHON_MARKERS)]
+    if python_libs:
+        copy_python_runtime(dest_bin, python_libs)
+        copy_sdk(prefix, payload)
+
+    licenses = prefix / "bin" / "licenses"
+    if licenses.is_dir() and not (dest_bin / "licenses").exists():
+        shutil.copytree(licenses, dest_bin / "licenses", symlinks=True)
+
+    repo = Path(__file__).resolve().parents[1]
+    for name in ("LICENSE", "README.md", "NOTICE"):
+        source = prefix / name
+        if not source.is_file():
+            source = repo / name
+        if source.is_file():
+            shutil.copy2(source, payload / name)
+
+    macho_files = [path for path in dest_bin.rglob("*")
+                   if path.is_file() and not path.is_symlink()]
+    for path in macho_files:
+        if platform_id.startswith("macos-"):
+            rewrite_macos(path, dest_bin)
+        elif platform_id.startswith("linux-"):
+            rewrite_linux(path)
+        if path.suffix == "" or path.suffix.lower() == ".exe":
+            path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    if platform_id.startswith("macos-"):
+        for path in macho_files:
+            sign_macos(path)
+
+
+def write_archive(payload: Path, archive: Path, platform_id: str) -> None:
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    if platform_id.startswith("windows-"):
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+            for path in payload.rglob("*"):
+                zipped.write(path, path.relative_to(payload.parent).as_posix())
+        return
+    with tarfile.open(archive, "w:xz") as tar:
+        tar.add(payload, arcname=payload.name)
+
+
+def package_cli(*, source: Path, release_id: str, output: Path,
+                platform_id: str | None = None, verify: bool = True) -> Path:
+    platform_id = platform_id or host_platform()
+    prefix = find_prefix(source)
+    root_name = payload_root_name(release_id, platform_id)
+    with tempfile.TemporaryDirectory(prefix="neverd-cli-package-") as directory:
+        payload = Path(directory) / root_name
+        payload.mkdir()
+        stage_payload(prefix, payload, platform_id)
+        if verify:
+            verify_standalone(payload, platform_id)
+        archive = output / archive_name(release_id, platform_id) if output.is_dir() or not output.suffix else output
+        if archive.is_dir():
+            archive = archive / archive_name(release_id, platform_id)
+        write_archive(payload, archive, platform_id)
+    digest = sha256_file(archive)
+    sums = archive.parent / "SHA256SUMS"
+    previous = sums.read_text() if sums.exists() else ""
+    kept = [row for row in previous.splitlines() if row and not row.endswith("  " + archive.name)]
+    sums.write_text("".join(row + "\n" for row in kept) + f"{digest}  {archive.name}\n")
+    print(archive)
+    print(digest)
+    return archive
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True,
+                        help="Build directory, install prefix, or staged desktop package")
+    parser.add_argument("--release-id", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--platform", dest="platform_id",
+                        choices=("linux-x86_64", "linux-arm64", "macos-arm64",
+                                 "windows-x64", "windows-arm64"))
+    parser.add_argument("--no-verify", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        package_cli(source=args.source, release_id=args.release_id, output=args.output,
+                    platform_id=args.platform_id, verify=not args.no_verify)
+    except (OSError, SystemExit, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

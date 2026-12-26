@@ -78,25 +78,8 @@ void MessageText::render(const QString &text, int zoom, bool growing) {
   const bool hc = Color.highContrast();
   const bool dark = Color.dark() && !hc;
   const auto ink = Color("CodeDefault");
-  const auto foreground = Color.foreground();
   const auto prose = dark ? mix(ink, Color("TabActiveText"), 0.48f) : ink;
-  const auto token = [&](const char *name) {
-    return mix(Color(name), foreground, hc ? 0.34f : dark ? 0.13f : 0.17f);
-  };
-  const auto constant = token("CodeConstant");
-  const QVariantMap syntax{
-      {"inlineCode", hc ? constant : mix(constant, ink, dark ? 0.36f : 0.45f)},
-      {"keyword", token("CodeKeyword")},
-      {"control", token("CodeControl")},
-      {"type", token("CodeType")},
-      {"function", token("CodeFunction")},
-      {"variable", token("CodeVariable")},
-      {"constant", constant},
-      {"number", token("CodeNumber")},
-      {"string", token("CodeString")},
-      {"comment", token("CodeComment")},
-      {"added", token("DiffAdded")},
-      {"removed", token("DiffRemoved")}};
+  const auto syntax = Color.readingPalette();
   if (!growing || !Renderer.extendStream(text, ink, syntax)) {
     QFont body = font();
     const auto size = std::max(8.0, QFontInfo(body).pointSizeF() + zoom);

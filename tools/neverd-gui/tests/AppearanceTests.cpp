@@ -4796,6 +4796,40 @@ private slots:
     QCOMPARE(jumps.at(1), jumps.at(2));
   }
 
+  void navigationHoverPreviewsWithoutMovingTheCursor() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    space.reset({QJsonObject{
+        {"start", "0x1000"}, {"end", "0x2000"}, {"name", ".text"}}});
+    NavigationBand band(session, space);
+    band.setCurrent(0x1100);
+    band.resize(1500, band.sizeHint().height());
+    band.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&band));
+    QSignalSpy jumps(&band, &NavigationBand::navigateRequested);
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      band.setLayoutDirection(direction);
+      const auto before = band.grab().toImage();
+      const QPointF at(band.width() / 2, 12);
+      QMouseEvent hover(QEvent::MouseMove, at, band.mapToGlobal(at),
+                        Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &hover);
+      const auto preview = band.grab().toImage();
+      const int w = preview.width(), h = preview.height();
+      const int y = qRound(24 * band.devicePixelRatioF());
+      const QRect readout(direction == Qt::RightToLeft ? 0 : w * 3 / 4, y,
+                          w / 4, h - y);
+      QVERIFY2(preview.copy(readout) != before.copy(readout),
+               direction == Qt::RightToLeft ? "RTL" : "LTR");
+      const QRect current(0, 0, w / 5, y);
+      QCOMPARE(preview.copy(current), before.copy(current));
+      QCOMPARE(jumps.size(), 0);
+      QEvent leave(QEvent::Leave);
+      QApplication::sendEvent(&band, &leave);
+      QCOMPARE(band.grab().toImage(), before);
+    }
+  }
+
   void foldSummariesStayQuieterThanTheCurrentLine() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();

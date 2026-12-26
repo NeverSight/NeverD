@@ -925,7 +925,6 @@ int runOperands(neverd_session_t Sess);
 // NeverDCmdSearch.cpp — byte/string search and signature matching.
 int runSearch(neverd_session_t Sess);
 int runSigs(neverd_session_t Sess, const char *Argv0);
-int runSigFetch();
 
 // NeverDCmdExport.cpp — file export and two-binary diff.
 int runExport(neverd_session_t Sess);

@@ -499,6 +499,9 @@ judge each change in the real window.
   font; the same cells govern height, paint and hover. Only elide a key
   wider than a row, and reveal that name on hover. Mirror the legend in
   RTL without reversing address order or giving the keys drag targets.
+  Preview a location with a small tick and the matching swatch, not
+  another current-position arrow. Show an inline address only in unused
+  space. Moving over the legend must neither navigate nor resize the band.
 - The workbench draws its own title bar, after Visual Studio Code's custom
   title bar (`TitleBar`, `WindowFrame`): the menus sit in a 36-pixel title bar
   on the menu bar's surface, a command center names the open file and opens
@@ -1927,6 +1930,22 @@ replacement and deletion with Cancel as the default.
   address should be hidden. Check the actual headers and copy the same
   row before and after its address column disappears.
 
+### Downloads in a framed window
+
+- Inspect the real frame with its title, not a stock progress dialog whose
+  internal geometry may put the status underneath the title bar. Keep the
+  destination visible before the first request, elide the middle of long
+  paths and retain the full path for assistive technology and hover.
+- Use the same surface for consent, transfer and retry. Reserve the track
+  when hidden, use a quiet Cancel and keep the stage separate from numbers.
+  Only show a percentage when the total is known. At extraction, remove byte
+  counters and tell the user whether it can be cancelled or only backgrounded.
+  Exercise these states with a local server and real layout passes.
+- For updates, checking is not an offer. Do not show empty release notes or
+  an inert Download button. A current installation has Close, not Later.
+  Fit long commands above the actions and reserve the wider of Copy and
+  Copied. Check narrow windows, large text, RTL and reopening after close.
+
 ### Confirmation dialogs and their child windows
 
 - Keep a standard `QMessageBox` status glyph on the same 16 logical pixel
@@ -2372,6 +2391,11 @@ the workbench.
   Agent's button follows the workbench's size, would meet a view already
   gone. That gap crashed the workbench when a file opened while its window
   was still taking its size.
+- A citation in compact chat opens one read-only shelf above the composer.
+  Mark only the clicked link. Keep the excerpt and the draft visible without
+  resizing or moving a detached window. Test a second link, Esc, a saved
+  conversation and a stale live session. Only explicit, verified navigation
+  hands focus to the workbench; reuse the launcher for the return trip.
 - The workbench's **Ask Harness** launcher has one surface. In the
   everyday themes mix the neutral menu and text roles. Reserve navigation
   ink for the same 16-unit Microsoft `comment` as the standalone chat.

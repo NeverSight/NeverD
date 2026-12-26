@@ -14,6 +14,7 @@
 #include "neverd/support/FilePath.h"
 #include "neverd/support/SHA256.h"
 
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -63,12 +64,21 @@ std::string discoverSignatureReleases(const std::filesystem::path &Work) {
 
 } // namespace
 
-int runSigFetch() { return fetchSignatureLibrary(); }
+neverd::sigs::SignatureTreeQuery cliSignatureTreeQuery(const char *Argv0) {
+  static int Anchor;
+  const auto Executable =
+      neverd::pathFromUTF8(llvm::sys::fs::getMainExecutable(Argv0, &Anchor));
+  auto Query =
+      neverd::sigs::SignatureTreeQuery::forExecutable(Executable.parent_path());
+  Query.LegacyCliPaths = true;
+  return Query;
+}
 
-int fetchSignatureLibrary() {
-  const auto Destination = neverd::sigs::signatureInstallDirectory();
+int runSigFetch(const char *Argv0) {
+  const auto Destination =
+      neverd::sigs::signatureInstallDirectory(cliSignatureTreeQuery(Argv0));
   if (Destination.empty()) {
-    llvm::WithColor::error() << "cannot resolve the user signature directory\n";
+    llvm::WithColor::error() << "cannot resolve the signature directory\n";
     return 1;
   }
   std::error_code EC;

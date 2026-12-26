@@ -112,6 +112,11 @@ class UpdateCli(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("Release ID:", result.stdout)
                 self.assertIn("Install mode:", result.stdout)
+                gui_name = "neverd-gui.exe" if sys.platform == "win32" else "neverd-gui"
+                if not (CLI.parent / gui_name).exists() and "NeverD.app" not in str(CLI):
+                    expected = {"darwin": "MacOSCliTar", "win32": "WindowsCliZip"}.get(
+                        sys.platform, "LinuxCliTar")
+                    self.assertIn(f"Install mode: {expected}", result.stdout)
                 self.assertIn("Channel: stable", result.stdout)
                 self.assertIn("Update available: yes", result.stdout)
                 self.assertIn("Available: 3389.9.9", result.stdout)
@@ -156,21 +161,39 @@ class UpdateCli(unittest.TestCase):
             digest = hashlib.sha256(payload).hexdigest()
             machine = platform.machine().lower()
             arm = machine in ("arm64", "aarch64")
-            names = {
-                "darwin": ("neverd-macos-arm64.tar.xz" if arm
-                           else "neverd-macos-x86_64.tar.xz"),
-                "win32": ("neverd-windows-arm64.zip" if arm
-                          else "neverd-windows-x64.zip"),
-            }
-            archive = names.get(
-                sys.platform,
-                "neverd-linux-arm64.tar.xz" if arm
-                else "neverd-linux-x86_64.tar.xz")
-            modes = {
-                "darwin": "MacOSPortableTar",
-                "win32": "WindowsPortableZip",
-            }
-            mode = modes.get(sys.platform, "LinuxPortableTar")
+            gui_name = "neverd-gui.exe" if sys.platform == "win32" else "neverd-gui"
+            cli_only = not (CLI.parent / gui_name).exists()
+            if cli_only:
+                names = {
+                    "darwin": "neverd-3389.9.7-cli-macos-arm64.tar.xz",
+                    "win32": ("neverd-3389.9.7-cli-windows-arm64.zip" if arm
+                              else "neverd-3389.9.7-cli-windows-x64.zip"),
+                }
+                archive = names.get(
+                    sys.platform,
+                    "neverd-3389.9.7-cli-linux-arm64.tar.xz" if arm
+                    else "neverd-3389.9.7-cli-linux-x86_64.tar.xz")
+                modes = {
+                    "darwin": "MacOSCliTar",
+                    "win32": "WindowsCliZip",
+                }
+                mode = modes.get(sys.platform, "LinuxCliTar")
+            else:
+                names = {
+                    "darwin": ("neverd-macos-arm64.tar.xz" if arm
+                               else "neverd-macos-x86_64.tar.xz"),
+                    "win32": ("neverd-windows-arm64.zip" if arm
+                              else "neverd-windows-x64.zip"),
+                }
+                archive = names.get(
+                    sys.platform,
+                    "neverd-linux-arm64.tar.xz" if arm
+                    else "neverd-linux-x86_64.tar.xz")
+                modes = {
+                    "darwin": "MacOSPortableTar",
+                    "win32": "WindowsPortableZip",
+                }
+                mode = modes.get(sys.platform, "LinuxPortableTar")
             manifest = {
                 "tag": "v3389.9.7",
                 "release_id": "3389.9.7",
@@ -185,7 +208,8 @@ class UpdateCli(unittest.TestCase):
                     "install_modes": [mode, "MacOSSignedPkg", "LinuxDeb",
                                       "LinuxArch", "LinuxPortableTar",
                                       "MacOSPortableTar",
-                                      "WindowsPortableZip"],
+                                      "WindowsPortableZip", "LinuxCliTar",
+                                      "MacOSCliTar", "WindowsCliZip"],
                 }],
             }
 

@@ -8,6 +8,7 @@ set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-harness")
 set(chat_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/neverd-harness-gui/app")
 add_library(neverd-harness-ui MODULE
   HarnessUiPlugin.cpp
+  ChatEvidence.cpp
   ChatExecution.cpp
   ChatFind.cpp
   ChatModelField.cpp

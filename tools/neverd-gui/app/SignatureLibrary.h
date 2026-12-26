@@ -3,42 +3,43 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
-/// \file
-/// When the workbench finds no local signature tree, ask whether to download
-/// the library into the user data directory, then apply it if a file is open.
-//===----------------------------------------------------------------------===//
 
 #pragma once
 
-#include <QObject>
-#include <QPointer>
+#include "WrappingDialog.h"
 
+class QLabel;
 class QNetworkAccessManager;
-class QProgressDialog;
-class QWidget;
+class QProgressBar;
+class QPushButton;
 
 namespace neverd::gui {
+class ElidedLabel;
 class Session;
 class SignatureDownload;
 
-class SignatureLibrary final : public QObject {
+/// Keep the destination visible from confirmation through installation.
+class SignatureLibrary final : public WrappingDialog {
   Q_OBJECT
 public:
   SignatureLibrary(Session &session, QWidget *window,
                    QNetworkAccessManager *network = nullptr);
-  /// Ask to download when no tree is present. \p applyAfter installs and then
-  /// applies the tree to the open file.
-  void offerDownload(bool applyAfter);
-  void cancel();
+  void offerDownload(const QString &destination);
+  void reject() override;
 
 private:
-  void startDownload(bool applyAfter);
+  void progress(qint64 received, qint64 total);
+  void ask(const QString &message, const QString &action);
 
   Session &session_;
-  QWidget *window_;
   SignatureDownload *download_;
-  QPointer<QProgressDialog> progress_;
-  bool applyAfter_ = false;
+  QLabel *status_, *percent_, *amount_;
+  ElidedLabel *path_;
+  QProgressBar *bar_;
+  QPushButton *cancel_, *primary_;
+  QString destination_;
+  quint64 epoch_ = 0;
+  bool confirming_ = false;
 };
 
 } // namespace neverd::gui

@@ -438,8 +438,7 @@ public:
   void undo();
   void redo();
   void loadSignatures(const QString &path, bool tree);
-  /// The signature tree the workbench applies: first beside the executable,
-  /// then NEVERD_SIGNATURE_DIR and the user data directory.
+  /// The selected signature tree, or where to offer to install it.
   static QString bundledSignatureTree();
   /// Applies bundledSignatureTree() now. Without it, says where it looked and
   /// sends nothing.

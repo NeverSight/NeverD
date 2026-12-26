@@ -724,6 +724,19 @@ set_tests_properties(NeverDInstructionReferenceData PROPERTIES
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 
+add_test(
+  NAME NeverDCliPackageScripts
+  COMMAND "${Python3_EXECUTABLE}" -m unittest
+          scripts.tests.test_package_cli
+          scripts.tests.test_generate_update_manifest
+          scripts.tests.test_install_sh -v
+)
+set_tests_properties(NeverDCliPackageScripts PROPERTIES
+  LABELS NeverDCliPackageScripts
+  TIMEOUT 120
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+
 # The built-in IR reference's data: what every LowIR and MedIR operation does
 # in every language, and the examples its evaluator reproduces.
 add_test(

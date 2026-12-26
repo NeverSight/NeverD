@@ -143,7 +143,7 @@ static int realMain(int Argc, char *Argv[]) {
   if (X87CapabilitiesCmd)
     return runX87Capabilities();
   if (SigsCmd && SigFetch)
-    return runSigFetch();
+    return runSigFetch(Argv[0]);
   if (SigsCmd) {
     if (SigsInput.empty()) {
       WithColor::error() << "sigs requires a binary, or --fetch to download "

@@ -20,18 +20,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QtConcurrent/QtConcurrentRun>
+#include <utility>
 
 namespace neverd::gui {
-namespace {
-
-QString fromPath(const std::filesystem::path &Path) {
-  return QString::fromStdString(neverd::pathToUTF8(Path));
-}
-
-} // namespace
 
 SignatureDownload::SignatureDownload(QNetworkAccessManager *network,
                                      QObject *parent)
@@ -54,19 +50,25 @@ QNetworkRequest SignatureDownload::githubRequest(const QUrl &url,
   return Request;
 }
 
-void SignatureDownload::start() {
-  cancel();
-  destination_ = fromPath(neverd::sigs::signatureInstallDirectory());
-  if (destination_.isEmpty()) {
-    emit failed(tr("Cannot resolve the user signature directory."));
+void SignatureDownload::setStage(Stage stage) {
+  stage_ = stage;
+  emit stageChanged(stage);
+}
+
+void SignatureDownload::start(const QString &destination) {
+  if (running())
+    return;
+  const QFileInfo dest(destination);
+  if (destination.isEmpty()) {
+    emit failed(tr("Cannot resolve the signature directory."));
     return;
   }
-  const QFileInfo Dest(destination_);
-  if (!QDir().mkpath(Dest.absolutePath())) {
-    emit failed(tr("Cannot create %1").arg(Dest.absolutePath()));
+  if (!QDir().mkpath(dest.absolutePath())) {
+    emit failed(tr("Cannot create %1").arg(dest.absolutePath()));
     return;
   }
-  running_ = true;
+  destination_ = destination;
+  sums_.clear();
   if (neverd::sigs::signatureDownloadNeedsReleaseQuery())
     fetchReleases();
   else
@@ -74,6 +76,10 @@ void SignatureDownload::start() {
 }
 
 void SignatureDownload::cancel() {
+  // Once unpacking starts an atomic install runs to completion, even
+  // when the user chooses to leave it in the background.
+  if (stage_ == Stage::Installing)
+    return;
   if (reply_) {
     reply_->disconnect(this);
     reply_->abort();
@@ -83,9 +89,12 @@ void SignatureDownload::cancel() {
   if (file_) {
     file_->abort();
     file_.reset();
+  } else if (!archivePath_.isEmpty()) {
+    // A finished writer has handed us the file for verification.
+    QFile::remove(archivePath_);
   }
-  running_ = false;
-  fetchingSums_ = false;
+  archivePath_.clear();
+  stage_ = Stage::Idle;
 }
 
 void SignatureDownload::fetchReleases() {
@@ -94,6 +103,7 @@ void SignatureDownload::fetchReleases() {
       true));
   connect(reply_, &QNetworkReply::finished, this,
           &SignatureDownload::finishReleases);
+  setStage(Stage::Discovering);
 }
 
 void SignatureDownload::finishReleases() {
@@ -102,7 +112,7 @@ void SignatureDownload::finishReleases() {
   if (!Reply)
     return;
   Reply->deleteLater();
-  if (!running_)
+  if (!running())
     return;
   std::string JSON;
   if (Reply->error() == QNetworkReply::NoError)
@@ -117,16 +127,13 @@ void SignatureDownload::beginResolvedDownload(const std::string &releasesJSON) {
 }
 
 void SignatureDownload::fetchSums() {
-  fetchingSums_ = true;
-  if (source_.SumsURL.empty()) {
-    fetchingSums_ = false;
-    fetchArchive();
-    return;
-  }
+  if (source_.SumsURL.empty())
+    return fetchArchive();
   reply_ = network_->get(
       githubRequest(QUrl(QString::fromStdString(source_.SumsURL)), false));
   connect(reply_, &QNetworkReply::finished, this,
           &SignatureDownload::finishSums);
+  setStage(Stage::Checksums);
 }
 
 void SignatureDownload::finishSums() {
@@ -135,11 +142,10 @@ void SignatureDownload::finishSums() {
   if (!Reply)
     return;
   Reply->deleteLater();
-  if (!running_)
+  if (!running())
     return;
   if (Reply->error() == QNetworkReply::NoError)
     sums_ = QString::fromUtf8(Reply->readAll());
-  fetchingSums_ = false;
   fetchArchive();
 }
 
@@ -175,6 +181,7 @@ void SignatureDownload::fetchArchive() {
           });
   connect(reply_, &QNetworkReply::finished, this,
           &SignatureDownload::finishArchive);
+  setStage(Stage::Downloading);
 }
 
 void SignatureDownload::consume() {
@@ -191,51 +198,61 @@ void SignatureDownload::finishArchive() {
   if (!Reply)
     return;
   Reply->deleteLater();
-  if (!running_)
+  if (!running())
     return;
   std::string Actual;
   if (file_)
     Actual = file_->finishHex();
   file_.reset();
-  if (Reply->error() != QNetworkReply::NoError) {
-    fail(Reply->errorString());
-    return;
-  }
   const auto Status =
       Reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-  if (Status && Status != 200) {
-    fail(tr("The signature download failed with HTTP %1.").arg(Status));
+  if (Reply->error() != QNetworkReply::NoError || (Status && Status != 200)) {
+    fail(tr("Could not download signatures: %1")
+             .arg(downloadErrorDetail(*Reply)));
     return;
   }
   const auto Expected = neverd::sigs::expectedSignatureDigest(
       sums_.toStdString(), source_.ArchiveName);
-  if (!Expected.empty()) {
-    if (Actual != Expected) {
-      fail(tr("The signature archive SHA-256 does not match."));
-      return;
-    }
-  }
-  std::string Error;
-  const auto Archive =
-      std::filesystem::u8path(archivePath_.toUtf8().constData());
-  const auto Destination =
-      std::filesystem::u8path(destination_.toUtf8().constData());
-  if (!neverd::sigs::installSignatureArchive(Archive, Destination, Error)) {
-    fail(QString::fromStdString(Error));
+  if (Actual.empty()) {
+    fail(tr("Cannot write %1").arg(archivePath_));
     return;
   }
-  QFile::remove(archivePath_);
-  running_ = false;
-  emit installed(destination_);
+  if (!Expected.empty() && Actual != Expected) {
+    fail(tr("The signature archive SHA-256 does not match."));
+    return;
+  }
+  // Unpacking a full signature tree can take much longer than the final
+  // network chunk. Do not block painting or retain the dialog in the job.
+  using Result = std::pair<bool, std::string>;
+  auto *install = new QFutureWatcher<Result>(this);
+  connect(install, &QFutureWatcher<Result>::finished, this, [this, install] {
+    const auto [ok, error] = install->result();
+    install->deleteLater();
+    stage_ = Stage::Idle;
+    if (ok) {
+      emit installed(destination_);
+      return;
+    }
+    auto message = tr("Cannot install signatures in %1.").arg(destination_);
+    if (!error.empty())
+      message += QLatin1Char('\n') + QString::fromStdString(error);
+    emit failed(message);
+  });
+  setStage(Stage::Installing);
+  install->setFuture(QtConcurrent::run(
+      [archive = std::exchange(archivePath_, {}), destination = destination_] {
+        std::string error;
+        const bool installed = neverd::sigs::installSignatureArchive(
+            neverd::pathFromUTF8(archive.toStdString()),
+            neverd::pathFromUTF8(destination.toStdString()), error);
+        QFile::remove(archive);
+        return Result{installed, std::move(error)};
+      }));
 }
 
 void SignatureDownload::fail(const QString &message) {
-  const bool WasRunning = running_;
   cancel();
-  if (!archivePath_.isEmpty())
-    QFile::remove(archivePath_);
-  if (WasRunning)
-    emit failed(message);
+  emit failed(message);
 }
 
 } // namespace neverd::gui

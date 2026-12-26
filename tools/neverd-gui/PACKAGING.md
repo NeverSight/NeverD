@@ -21,6 +21,15 @@ Pass `--bundle-signatures` to `package_macos.py`, or
 in-bundle layout. Automatic application on open is opt-in under
 **Options → General**.
 
+Initialize `signatures` in **each worktree** that should stage its own data.
+After initialization, build `copy_sigs` via `scripts/build.py`. The build
+tree's `bin/signature/` is a real directory; a local `.app` links to it as
+`Contents/MacOS/signature -> ../../../signature`. Without the submodule,
+a local download repairs the target, not the link. A local ad-hoc signature
+uses the same layout. A certificate-signed macOS build without bundled data
+downloads into `~/Library/Application Support/NeverD/signature/` instead.
+See [signature lookup](../../docs/signature-selection.md).
+
 Harness-enabled installs include `bin/neverd-harness`, which serves both the
 standalone Harness window and the native chat plugin. On Windows and Linux the
 plugin module and `plugin.json` are in `bin/plugins/neverd-harness-ui/`. The
@@ -121,6 +130,10 @@ The archive target writes `dist/neverd-<version>-windows-<arch>.zip` on Windows
 and `dist/neverd-<version>-linux-<arch>.tar.xz` on Linux. Extract the whole
 directory. Run `bin/neverd` or `bin/neverd-harness` in a terminal, or open
 `bin/neverd-gui` or `bin/neverd-harness-gui` for the corresponding window.
+A standalone CLI archive without Qt, Harness GUI or `signature/` is
+`python3 scripts/package_cli.py --source build-release --release-id <version> --output dist`,
+or the `neverd-cli-archive` target. Those archives are named
+`neverd-<release_id>-cli-<platform>.tar.xz` or `.zip`.
 Windows executables have the `.exe` extension. Harness entries are included when
 Harness is enabled. The archive includes the deployed runtime, file icons and
 the dependency audit. To inspect just that payload before compression, run
