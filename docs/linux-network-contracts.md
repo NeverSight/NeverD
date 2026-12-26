@@ -56,6 +56,12 @@ success. A failed connection cannot carry stream data, and its socket must be
 closed before retry. There are at most 4,096 stored TCP/UDP entries and 1 MiB of
 payload bytes combined. Counted failures use separate finite counters.
 
+When a decoded connection fails semantic validation, the diagnostic includes
+its protocol and zero-based index in `connections` or `datagram_connections`.
+For example, `(TCP connection index 1)` identifies the second stored TCP entry,
+even if a run of counted failures precedes it. Wire decoding errors and errors
+in the counted failure contract itself do not refer to a connection row.
+
 `connect` looks up the FD first and returns EBADF for a missing descriptor.
 For an open descriptor it imports the socket address before checking the file
 type or connection state. An oversized or negative address length returns
