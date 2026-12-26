@@ -263,20 +263,20 @@ TEST(UpdateInstallMode, DetectsStandaloneCliLayoutsWithoutGui) {
     return std::string("no path found");
   };
 #ifdef __APPLE__
-  Probe.ExecutablePath = "/Users/me/.neverd/bin/neverd";
+  Probe.ExecutablePath = "/opt/neverd/bin/neverd";
   Probe.BundlePath.clear();
   Probe.Exists = [](std::string_view Path) {
-    return Path == "/Users/me/.neverd/bin/neverd";
+    return Path == "/opt/neverd/bin/neverd";
   };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::MacOSCliTar);
   Probe.Exists = [](std::string_view Path) {
-    return Path == "/Users/me/.neverd/bin/neverd" ||
-           Path == "/Users/me/.neverd/bin/neverd-gui" ||
-           Path == "/Users/me/.neverd/NeverD.app";
+    return Path == "/opt/neverd/bin/neverd" ||
+           Path == "/opt/neverd/bin/neverd-gui" ||
+           Path == "/opt/neverd/NeverD.app";
   };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::MacOSPortableTar);
 #elif defined(_WIN32)
-  Probe.ExecutablePath = "C:/Users/me/.neverd/bin/neverd.exe";
+  Probe.ExecutablePath = "C:/opt/neverd/bin/neverd.exe";
   Probe.Exists = [](std::string_view Path) {
     return Path.find("neverd.exe") != std::string_view::npos &&
            Path.find("neverd-gui") == std::string_view::npos;
@@ -285,14 +285,14 @@ TEST(UpdateInstallMode, DetectsStandaloneCliLayoutsWithoutGui) {
   Probe.Exists = [](std::string_view) { return true; };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::WindowsPortableZip);
 #else
-  Probe.ExecutablePath = "/home/me/.neverd/bin/neverd";
+  Probe.ExecutablePath = "/opt/neverd/bin/neverd";
   Probe.Exists = [](std::string_view Path) {
-    return Path == "/home/me/.neverd/bin/neverd";
+    return Path == "/opt/neverd/bin/neverd";
   };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::LinuxCliTar);
   Probe.Exists = [](std::string_view Path) {
-    return Path == "/home/me/.neverd/bin/neverd" ||
-           Path == "/home/me/.neverd/bin/neverd-gui";
+    return Path == "/opt/neverd/bin/neverd" ||
+           Path == "/opt/neverd/bin/neverd-gui";
   };
   EXPECT_EQ(detectInstallMode(Probe), InstallMode::LinuxPortableTar);
 #endif

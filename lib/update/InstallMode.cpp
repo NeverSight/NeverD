@@ -252,8 +252,7 @@ InstallMode detectInstallMode(const InstallProbe &Probe) {
         Deb.find("dpkg-query:") == std::string::npos)
       return InstallMode::LinuxDeb;
     const auto Arch = Run({"pacman", "-Qo", Exe});
-    if (!Arch.empty() && Arch.find("No package owns") == std::string::npos &&
-        Arch.find("error:") == std::string::npos)
+    if (contains(Arch, " is owned by "))
       return InstallMode::LinuxArch;
     if (hasDesktopGui(Probe, Exe))
       return InstallMode::LinuxPortableTar;
