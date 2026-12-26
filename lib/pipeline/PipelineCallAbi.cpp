@@ -826,7 +826,11 @@ public:
   /// Whether this reader's reads are the memo's: their conversions are kept.
   bool keeps() const { return Memo != nullptr; }
   bool incomingStackCandidate(va_t Target) {
-    return mayReadIncomingStackLeaf(Img, Target, Dec);
+    // The candidate gate should not build a new index before any lift needs
+    // it. Reuse the image metadata index across candidates when it exists.
+    const auto *Index =
+        Memo ? Memo->existingCodeOwners() : (Owners ? &*Owners : nullptr);
+    return mayReadIncomingStackLeaf(Img, Target, Dec, Index);
   }
   /// Whether \p Target is a callee the read takes: a function of this image.
   bool reads(va_t Target) const {

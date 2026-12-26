@@ -162,6 +162,12 @@ public:
       return true;
     return Index != Unread && (WrittenIn[Block] >> Index) & 1;
   }
+  /// Whether a call left \p Cell undefined, with nothing written to it
+  /// since, on every path to where \p Block starts.
+  bool lostOnEntry(uint32_t Block, uint32_t Cell) const {
+    const uint8_t Index = CellIndex[Cell];
+    return Index < 64 && (LostIn[Block] >> Index) & 1;
+  }
   /// The cells, as a mask of tracked ones, \p V reads as they stand where
   /// its block starts.
   uint64_t leaves(Value V) const { return Leaves[V]; }
@@ -521,13 +527,11 @@ private:
   /// object at its first integer argument points to, as a virtual call does.
   bool passesItsObject(const Statement &S) const;
   /// arguments() where nothing says what \p S passes and each argument
-  /// position has one register of either kind. The masks number the cells as
-  /// a statement's ArgumentsWritten does: \p Set are set for it, \p Passed
-  /// besides hold what the function itself was passed, \p Left what its
-  /// caller left there, and \p Carried were set before its block and read
-  /// by nothing since. \p Shape has what the callee is known to take.
-  void countPositions(const Statement &S, uint16_t Set, uint16_t Passed,
-                      uint16_t Left, uint16_t Carried,
+  /// position has one register of either kind. \p Passed are the cells,
+  /// numbered as a statement's ArgumentsWritten numbers them, that hold what
+  /// the function itself was passed. \p Shape has what the callee is known
+  /// to take.
+  void countPositions(const Statement &S, uint16_t Passed,
                       ArgumentShape &Shape) const;
   /// Fills what laterFrom() and the first pass's parameters() read.
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
@@ -598,6 +602,9 @@ private:
   std::vector<uint8_t> Last;
   std::vector<uint64_t> WrittenOut;
   std::vector<uint64_t> WrittenIn;
+  /// What lostOnEntry() answers, and the same where a block ends.
+  std::vector<uint64_t> LostIn;
+  std::vector<uint64_t> LostOut;
   /// By block, where it ends: whether on some path the integer result cell
   /// holds what an instruction wrote and nothing read since, and whether
   /// on some or all paths the floating one does. The latter distinguishes
@@ -614,6 +621,16 @@ private:
   /// Of those, the positions nothing read since the write on any path.
   std::vector<uint16_t> UnreadIn;
   std::vector<uint16_t> UnreadOut;
+  /// The argument positions whose cell no path to where the block starts,
+  /// and to where it ends, wrote or lost to a call.
+  std::vector<uint16_t> InheritedIn;
+  std::vector<uint16_t> InheritedOut;
+  /// By block, where it starts and where it ends, for a convention whose
+  /// positions are one register of either kind: what the paths there did
+  /// with the argument positions since the last call. All of them set what
+  /// is Set, and one of them read what is Used or Tested.
+  std::vector<ArgumentHistory> HistoryIn;
+  std::vector<ArgumentHistory> HistoryOut;
   std::vector<uint64_t> Reads;
   std::vector<uint64_t> Writes;
   std::vector<uint64_t> CallWrites;

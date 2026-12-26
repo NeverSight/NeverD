@@ -147,12 +147,15 @@ def replay(probe, fixture, backend, directory):
         sent = stream(mode, connections, "")
         check_prefix(pending, sent, "syscall" if mode & 1 else "send", 2)
 
-    def send_poll(mode, expected, words, diagnostic="", **schedule):
+    def send_poll(mode, expected, words, diagnostic="", *, retry=None, errno=73, **schedule):
         connection = dict(peers[0], max_send=2, expected_send_hex=expected, **schedule)
+        connections = [connection]
+        if retry is not None:
+            connections.append(dict(peers[0], **retry))
         clock = {"advance_on_idle": True,
                  "clocks": [{"id": 1, "seconds": 10, "nanoseconds": 999_500_000}]}
-        return run("network_send_poll", mode, {"connections": [connection]}, words, diagnostic,
-                   errno=73, returned=0, clock=clock)
+        return run("network_send_poll", mode, {"connections": connections}, words, diagnostic,
+                   errno=errno, returned=0, clock=clock)
 
     for mode in (0, 1):
         # The first send is capped at two bytes. write on a duplicate must
@@ -175,12 +178,27 @@ def replay(probe, fixture, backend, directory):
         short = send_poll(mode, sent, [2, 2], missing + ", receive quiet through 999999 ns elapsed",
                           receive_quiet_after_connect_ns=999_999)
         check_prefix(waiting, short, "poll", None)
-        timeout = send_poll(mode, sent, [2, 2, 0, 0, 11, 500_000],
-                            receive_quiet_after_connect_ns=1_000_000)
+        timeout_words = [2, 2, 0, 0, 11, 500_000]
+        quiet = {"receive_quiet_after_connect_ns": 1_000_000}
+        timeout = send_poll(mode, sent, timeout_words, missing_peer(2, 1, peers[0]), **quiet)
         check_prefix(short, timeout, "poll", 0)
         event = {"after_send": 4, "ready_at_ns": 1_000_000, "receive_hex": "5a"}
         ready = send_poll(mode, sent, [2, 2, 1, 1, 11, 500_000, 0x5a], receive_events=[event])
         check_prefix(waiting, ready, "poll", 1)
+
+        # Both descriptors are closed on timeout. The same peer and FD at
+        # the same virtual instant must not inherit the old quiet interval.
+        operation = "syscall" if mode else "connect"
+        failed = send_poll(mode, sent, timeout_words + [-1, 101], retry={"connect_errno": 101},
+                           errno=101, **quiet)
+        check_prefix(timeout, failed, operation, -1)
+        fresh = send_poll(mode, sent, timeout_words + [0, 73],
+                          "socket readiness has no offline observation "
+                          "(TCP connection index 1, read readiness)", retry={}, **quiet)
+        check_prefix(timeout, fresh, operation, 0)
+        immediate = send_poll(mode, sent, timeout_words + [0, 73, 0],
+                              retry={"receive_quiet_after_connect_ns": 0}, **quiet)
+        check_prefix(fresh, immediate, "poll", 0)
 
 
 def main():

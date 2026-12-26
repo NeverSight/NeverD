@@ -1,0 +1,125 @@
+"""Check the desktop language matrix and switch a running conversation in place."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from terminal_session import CTRL_L, F5, REPO, Workspace, run_fixture, stream, terminal
+
+F1, F9 = b"\x1bOP", b"\x1b[20~"
+
+
+def catalog(code):
+    path = REPO / "tools/neverd-harness-tui/i18n" / f"neverd-harness-tui_{code.replace('-', '_')}.ts"
+    return {message.findtext("source"): message.findtext("translation")
+            for message in ET.parse(path).iter("message")}
+
+
+def help_text(tui, directory, *options):
+    result = subprocess.run([tui, "--data-dir", directory, *options, "--help"],
+                            check=True, capture_output=True, timeout=10)
+    return " ".join(result.stdout.decode("utf-8").split())
+
+
+def exercise(tui, cli, root, server):
+    languages = (REPO / "tools/neverd-gui/app/Languages.def").read_text(encoding="utf-8")
+    codes = re.findall(r'^NEVERD_LANGUAGE\("([^"]+)"', languages, re.MULTILINE)
+    assert codes and codes[0] == "en"
+    home = root / "home"
+    home.mkdir()
+    preferences = home / "appearance.json"
+    description = "Open an existing Harness project."
+    for code in codes:
+        labels = catalog(code)
+        settings = json.dumps({"language": code, "theme": "light", "interfacePx": 15})
+        preferences.write_text(settings, encoding="utf-8")
+        assert code == "en" or labels[description] != description, code
+        help_output = help_text(tui, home)
+        assert labels[description] in help_output, code
+        assert labels["Displays version information."] in help_output, code
+        assert labels["[options]"] in help_output, code
+        invalid = subprocess.run([tui, "--data-dir", home, "--not-an-option"],
+                                 capture_output=True, timeout=10)
+        assert invalid.returncode
+        assert labels["Unknown option '%1'."].replace("%1", "not-an-option") in (
+            invalid.stderr.decode("utf-8")), code
+        with terminal(tui, root, columns=42, rows=12, language=None, project=None) as view:
+            view.expect("F9", labels["Set API URL and model"], labels["Workspace"], "Ctrl-L")
+            view.write(CTRL_L)
+            view.expect(labels["Language for this session"], f"·  {code}", "Esc")
+            view.write(b"\x1b")
+            view.expect(labels["Workspace"], "Ctrl-L")
+            view.write(F9)
+            view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
+                        "https://api.openai.com/v1", "F5", "Esc")
+            view.write(b"\x15" + F5)
+            view.expect(labels["Enter the API URL and model ID."])
+            view.write(b"\tfixture" + F5)
+            view.expect(labels["Enter the API URL."])
+            view.write(F1)
+            view.expect(labels["Keyboard"], "F2")
+            view.quit()
+        assert preferences.read_text(encoding="utf-8") == settings
+
+    # Switch without having to read or type the current interface language.
+    with terminal(tui, root, language="en", project=None) as view:
+        view.expect("Workspace", "Ctrl-L")
+        for code in codes[1:] + codes[:1]:
+            view.write(CTRL_L)
+            view.expect("English", "日本語", "العربية")
+            view.write(code.encode() + b"\r")
+            labels = catalog(code)
+            view.expect(labels["Workspace"], labels["Interface language…"], "Ctrl-L")
+        view.quit()
+    assert preferences.read_text(encoding="utf-8") == settings
+
+    if sys.platform.startswith("linux"):
+        # Test the two inherited choices with isolated Qt and XDG preferences.
+        workbench = root / "config/NeverSight/NeverD.conf"
+        workbench.parent.mkdir(parents=True, exist_ok=True)
+        workbench.write_text("[ui]\nlanguage=de\n", encoding="utf-8")
+        with patch.dict(os.environ, LANGUAGE="zh_Hant_HK", LC_ALL="C.UTF-8"):
+            preferences.write_text('{"language":"workbench"}', encoding="utf-8")
+            assert catalog("de")[description] in help_text(tui, home)
+            preferences.write_text('{"language":"system"}', encoding="utf-8")
+            assert catalog("zh-TW")[description] in help_text(tui, home)
+            preferences.write_text('{"language":"ja","theme":"invalid"}', encoding="utf-8")
+            assert catalog("de")[description] in help_text(tui, home)
+
+    # The command line and the interactive picker are temporary overrides.
+    preferences.write_text('{"language":"fr"}', encoding="utf-8")
+    assert catalog("zh-TW")[description] in help_text(tui, home, "--language", "zh-TW")
+    server.plan, server.requests, server.times = [stream("Earlier reply."), stream("Next reply.")], [], []
+    workspace = Workspace(cli, server, root)
+    try:
+        workspace.create({})
+        assert workspace.invoke("updateToolAccess", "chat-only")
+        workspace.ask("First question")
+        workspace.invoke("setDraft", "Keep this draft")
+    finally:
+        workspace.close()
+    with terminal(tui, root, language="en") as view:
+        view.expect("Earlier reply.", "You", "Keep this draft")
+        view.write(b"\x10interface language\r")
+        view.expect("Language for this session", "日本語", "العربية")
+        view.write(b"ja\r")
+        output = view.expect("Earlier reply.", "あなた", "Keep this draft", "NeverD")
+        assert "You" not in output and len(server.requests) == 1
+        view.write(F5)
+        view.expect("Next reply.", catalog("ja")["READY"])
+        assert "Japanese" in server.requests[-1]["messages"][0]["content"]
+        view.quit()
+    with terminal(tui, root, language=None) as view:
+        view.expect("Next reply.", "Vous", "NeverD")
+        view.quit()
+    assert preferences.read_text(encoding="utf-8") == '{"language":"fr"}'
+
+
+if __name__ == "__main__":
+    run_fixture(exercise, __doc__)

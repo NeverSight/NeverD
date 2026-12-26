@@ -10,6 +10,7 @@ on:
       - 'tools/neverd-harness/**'
       - 'tools/neverd-harness-gui/**'
       - 'tools/neverd-harness-tui/**'
+      - 'third_party/FTXUI'
       - 'cmake/NeverD*Harness*.cmake'
       - 'plugins/neverd-harness-ui/**'
       - 'pluginsdk/gui/GuiPluginUi.h'

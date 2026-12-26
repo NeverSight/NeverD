@@ -50,6 +50,22 @@
 using namespace neverd;
 using namespace neverd::sdk;
 
+/// Read the text-mode filebuf directly, like istreambuf_iterator, but transfer
+/// whole blocks instead of appending one character at a time. No seek or
+/// file-size assumption: short reads, text translation and EOF remain the
+/// filebuf's responsibility.
+static std::string readSidecarText(std::ifstream &In) {
+  constexpr size_t ChunkBytes = limits::support::kProjectStreamBytes;
+  // SDK clients can call us on threads with small stacks. Keep the bounded
+  // scratch space off the caller's stack and avoid initializing unused bytes.
+  auto Buffer = std::make_unique_for_overwrite<char[]>(ChunkBytes);
+  std::string Content;
+  auto *Source = In.rdbuf();
+  while (const auto Count = Source->sgetn(Buffer.get(), ChunkBytes))
+    Content.append(Buffer.get(), static_cast<size_t>(Count));
+  return Content;
+}
+
 // ===--------------------------------------------------------------------===//
 // Annotations
 // ===--------------------------------------------------------------------===//
@@ -170,8 +186,7 @@ int neverd_annotations_load(neverd_session_t Sess) {
     S->setError("cannot read annotations");
     return 1;
   }
-  std::string Content((std::istreambuf_iterator<char>(In)),
-                      std::istreambuf_iterator<char>());
+  std::string Content = readSidecarText(In);
   auto Parsed = llvm::json::parse(Content);
   if (!Parsed) {
     llvm::consumeError(Parsed.takeError());
@@ -604,8 +619,7 @@ int neverd_renames_load(neverd_session_t Sess) {
     S->setError("cannot read renames");
     return -1;
   }
-  std::string Content((std::istreambuf_iterator<char>(In)),
-                      std::istreambuf_iterator<char>());
+  std::string Content = readSidecarText(In);
   auto Parsed = llvm::json::parse(Content);
   if (!Parsed) {
     llvm::consumeError(Parsed.takeError());
@@ -894,8 +908,7 @@ int neverd_functions_load(neverd_session_t Sess) {
       S->setError("cannot read function edits");
       return -1;
     }
-    const std::string Content((std::istreambuf_iterator<char>(In)),
-                              std::istreambuf_iterator<char>());
+    const std::string Content = readSidecarText(In);
     auto Parsed = llvm::json::parse(Content);
     if (!Parsed) {
       llvm::consumeError(Parsed.takeError());
@@ -1688,8 +1701,7 @@ int neverd_operand_formats_load(neverd_session_t Sess) {
       S->setError("cannot read operand formats");
       return -1;
     }
-    const std::string Content((std::istreambuf_iterator<char>(In)),
-                              std::istreambuf_iterator<char>());
+    const std::string Content = readSidecarText(In);
     auto Parsed = llvm::json::parse(Content);
     if (!Parsed) {
       llvm::consumeError(Parsed.takeError());
@@ -1797,8 +1809,7 @@ int neverd_items_load(neverd_session_t Sess) {
       S->setError("cannot read data items");
       return -1;
     }
-    const std::string Content((std::istreambuf_iterator<char>(In)),
-                              std::istreambuf_iterator<char>());
+    const std::string Content = readSidecarText(In);
     auto Parsed = llvm::json::parse(Content);
     if (!Parsed) {
       llvm::consumeError(Parsed.takeError());

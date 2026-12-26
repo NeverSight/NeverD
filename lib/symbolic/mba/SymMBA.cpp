@@ -2175,10 +2175,24 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                           ? MBAEvidence::Samples
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;
-    const bool Verified =
-        (CompleteProduct && Ctx.width(E) > 64 && Opts.VerifySamples &&
-         proveSplitProductIdentity(Ctx, E, Result.Expr, Opts)) ||
-        agreesWithRoot(Result.Expr);
+    const bool Verified = [&] {
+      if (!CompleteProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
+        return agreesWithRoot(Result.Expr);
+      if (proveSplitProductIdentity(Ctx, E, Result.Expr, Opts))
+        return true;
+      // A wrapped column can survive on both sides at different
+      // scales. A single comparison plan evaluates its product once
+      // per assignment. Only use an unmodified pair: even an exact
+      // cancellation could change which variables advance the stream.
+      if (Ctx.op(E) == SymOp::Add && Ctx.op(Result.Expr) == SymOp::Add) {
+        auto Pair = Ctx.mkEq(E, Result.Expr);
+        if (Ctx.op(Pair) == SymOp::Eq &&
+            Ctx.operand(Pair, 0) == std::min(E, Result.Expr) &&
+            Ctx.operand(Pair, 1) == std::max(E, Result.Expr))
+          return agreeOnSamples(Ctx, Pair, Ctx.mkTrue(), Opts.VerifySamples);
+      }
+      return agreesWithRoot(Result.Expr);
+    }();
     assert(Verified && "word derivation disagreed with its source");
     if (!Verified)
       return MBAResult{.Expr = E,

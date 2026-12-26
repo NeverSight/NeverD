@@ -76,7 +76,8 @@ bool supportsIncomingStackSources(const BinaryImage &Image) {
 }
 
 bool mayReadIncomingStackLeaf(const BinaryImage &Image, va_t Entry,
-                              Decoder &Dec) {
+                              Decoder &Dec,
+                              const ExecutableCodeOwnerIndex *Owners) {
   if (!supportsIncomingStackSources(Image))
     return false;
   if (const auto *Exception = Image.ExceptionMetadata.findFunction(Entry);
@@ -91,7 +92,7 @@ bool mayReadIncomingStackLeaf(const BinaryImage &Image, va_t Entry,
   const auto &TRI = getTargetRegInfo(Image.Arch);
   size_t Offset = Entry - Segment->VA;
   size_t Work = 0;
-  const auto End = Image.getFunctionMetadataEnd(Entry);
+  const auto End = Image.getFunctionMetadataEnd(Entry, Owners);
   for (size_t Step = 0; Step < limits::pipeline::kIncomingStackLeafOperations;
        ++Step) {
     if (Offset >= Segment->Data.size() ||

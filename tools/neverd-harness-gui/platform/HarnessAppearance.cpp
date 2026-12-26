@@ -14,15 +14,13 @@
 
 #include "DesktopContrast.h"
 #include "DesktopFonts.h"
+#include "platform/AppearanceSettings.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
 
-#include <QDir>
-#include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLocale>
 #include <QSaveFile>
 #include <QScreen>
 #include <QStyleHints>
@@ -31,35 +29,8 @@ namespace neverd::harness {
 namespace {
 namespace platform = ::neverd::gui::platform;
 
-// Zero keeps the desktop-derived reading size for that role. Persist the
-// choice, never the result of resolving a system or workbench preference.
-constexpr int FirstPixelSize = 11;
-constexpr int LastPixelSize = 28;
-const QVariantMap DefaultPreferences{{"language", "workbench"},
-                                     {"theme", "workbench"},
-                                     {"interfacePx", 0},
-                                     {"conversationPx", 0},
-                                     {"codePx", 0}};
-
-bool validPreferences(const QJsonObject &values) {
-  for (const auto *key : {"sidebarWidth", "detailsWidth"})
-    if (values.contains(key) && values[key].toInt(-1) < 0)
-      return false;
-  const auto language = values["language"].toString();
-  if (language != "workbench" && language != "system" &&
-      !interfaceLanguages().contains(language))
-    return false;
-  const auto theme = values["theme"].toString();
-  if (theme != "workbench" && theme != "system" && theme != "dark" &&
-      theme != "light" && theme != "hc-dark" && theme != "hc-light")
-    return false;
-  for (const auto *key : {"interfacePx", "conversationPx", "codePx"}) {
-    const int size = values[key].toInt(-1);
-    if (size != 0 && (size < FirstPixelSize || size > LastPixelSize))
-      return false;
-  }
-  return true;
-}
+using appearance::FirstPixelSize;
+using appearance::LastPixelSize;
 
 struct ColorEntry {
   const char *Name;
@@ -95,27 +66,11 @@ QColor lookup(const ColorEntry (&table)[Size], const QString &name, int mode,
 
 HarnessAppearance::HarnessAppearance(const QString &directory,
                                      const QFont &desktopFont, QObject *parent)
-    : QObject(parent), Path(QDir(directory).filePath("appearance.json")),
+    : QObject(parent), Path(appearance::filePath(directory)),
       DesktopFont(desktopFont),
       PointsPerPixel(72.0 /
                      QGuiApplication::primaryScreen()->logicalDotsPerInchY()),
-      Preferences(DefaultPreferences) {
-  QFile file(Path);
-  if (file.exists()) {
-    if (!file.open(QIODevice::ReadOnly)) {
-      qWarning("Cannot read Harness appearance: %s",
-               qPrintable(file.errorString()));
-    } else {
-      const auto json = QJsonDocument::fromJson(file.readAll());
-      auto values = DefaultPreferences;
-      values.insert(json.object().toVariantMap());
-      if (json.isObject() &&
-          validPreferences(QJsonObject::fromVariantMap(values)))
-        Preferences = values;
-      else
-        qWarning("Invalid Harness appearance settings in %s", qPrintable(Path));
-    }
-  }
+      Preferences(appearance::read(Path)) {
   connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
           [this] {
             if (Choice == QLatin1String("system"))
@@ -137,19 +92,6 @@ QVariantList HarnessAppearance::sizes() const {
   for (int px = FirstPixelSize; px <= LastPixelSize; ++px)
     result.append(px);
   return result;
-}
-
-QString HarnessAppearance::systemLanguage(const QStringList &preferred) {
-  for (const auto &tag : preferred) {
-    const QLocale locale(tag);
-    if (locale.language() == QLocale::Chinese)
-      return locale.script() == QLocale::TraditionalHanScript ? "zh-TW"
-                                                              : "zh-CN";
-    const auto code = locale.name().section('_', 0, 0);
-    if (interfaceLanguages().contains(code))
-      return code;
-  }
-  return "en";
 }
 
 // Keep controls at the workbench size, but preserve the reading column's
@@ -219,7 +161,7 @@ void HarnessAppearance::updateFonts() {
 
 QString HarnessAppearance::save(const QVariantMap &values) {
   const auto object = QJsonObject::fromVariantMap(values);
-  if (!validPreferences(object))
+  if (!appearance::valid(object))
     return tr("Invalid appearance settings.");
   if (object == QJsonObject::fromVariantMap(Preferences))
     return {};
@@ -247,11 +189,7 @@ QString HarnessAppearance::save(const QVariantMap &values) {
 }
 
 void HarnessAppearance::refresh() {
-  auto language = Preferences.value("language").toString();
-  if (language == "workbench")
-    language = workbenchLanguage();
-  else if (language == "system")
-    language = systemLanguage(QLocale::system().uiLanguages());
+  const auto language = appearance::language(Preferences);
   if (language != Language) {
     Language = installTranslations(language);
     updateFonts();

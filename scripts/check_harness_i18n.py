@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate the NeverD Harness catalogs: the desktop Harness and its CLI
-(tools/neverd-harness/i18n) and the workbench conversation plugin
+(tools/neverd-harness/i18n), terminal (tools/neverd-harness-tui/i18n)
+and the workbench conversation plugin
 (plugins/neverd-harness-ui/i18n). Each ships the workbench's locales with
 complete coverage, matching placeholders and line breaks, and an English
 catalog equal to its sources."""
@@ -20,14 +21,15 @@ from check_gui_i18n import messages, validate_entries
 REPOSITORY = Path(__file__).resolve().parents[1]
 AGENT = REPOSITORY / "tools" / "neverd-harness"
 HARNESS_GUI = REPOSITORY / "tools" / "neverd-harness-gui"
+HARNESS_TUI = REPOSITORY / "tools" / "neverd-harness-tui"
 PLUGIN = REPOSITORY / "plugins" / "neverd-harness-ui"
 
 
-def harness_sources():
-    """The Harness's QML and C++: the window, its client and the CLI runtime."""
+def translation_sources(*roots):
+    """The clients' and CLI runtime's translatable QML and C++."""
     # Include gateway and new runtime directories without maintaining a second
     # list of targets. Node client probes are not Qt JavaScript.
-    return [str(path) for root in (AGENT, HARNESS_GUI)
+    return [str(path) for root in roots
             for path in sorted(root.rglob("*"))
             if "tests" not in path.relative_to(root).parts
             and (path.suffix in {".cpp", ".h", ".mm", ".qml"}
@@ -43,7 +45,9 @@ def plugin_sources():
 
 
 CATALOGS = (
-    ("Harness", AGENT / "i18n", "neverd-harness", harness_sources),
+    ("Harness", AGENT / "i18n", "neverd-harness", lambda: translation_sources(AGENT, HARNESS_GUI)),
+    ("Harness terminal", HARNESS_TUI / "i18n", "neverd-harness-tui",
+     lambda: translation_sources(HARNESS_TUI)),
     ("Harness plugin", PLUGIN / "i18n", "neverd-harness-ui", plugin_sources),
 )
 

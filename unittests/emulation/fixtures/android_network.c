@@ -409,7 +409,25 @@ u64 network_send_poll(u64 *out, u64 raw) {
       return 5;
     out[6] = byte;
   }
-  return close(alias) || close(fd);
+  if (close(alias) || close(fd))
+    return 6;
+  if (out[2] != 0)
+    return 0;
+
+  // Reopen at the inclusive deadline, without clearing the caller's errno.
+  int retry = socket(2, 1, 6);
+  if (retry < 0 || retry != fd)
+    return 7;
+  out[6] = raw ? syscall(203, retry, peer, sizeof(peer))
+               : connect(retry, peer, sizeof(peer));
+  out[7] = *__errno();
+  if (out[6] == 0) {
+    struct poll_fd again = {retry, 1, 0xa5a5};
+    out[8] = poll(&again, 1, 0);
+    if (again.revents)
+      return 8;
+  }
+  return close(retry);
 }
 
 u64 network_dynamic(u64 *out) {

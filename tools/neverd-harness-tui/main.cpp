@@ -8,13 +8,12 @@
 #include "TerminalText.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppPaths.h"
-#include "platform/Translation.h"
+#include "platform/AppearanceSettings.h"
 #include "platform/WorkbenchSettings.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QTextStream>
-#include <QTranslator>
 #include <cstdio>
 #ifdef Q_OS_WIN
 #include <QScopeGuard>
@@ -25,6 +24,23 @@
 #endif
 
 namespace {
+// Standalone installations may lack Qt's optional qtbase translations.
+// Keep the parser's own help and diagnostics in the embedded catalogs.
+[[maybe_unused]] constexpr const char *ParserMessages[] = {
+    QT_TRANSLATE_NOOP("QCommandLineParser",
+                      "Displays help on commandline options."),
+    QT_TRANSLATE_NOOP("QCommandLineParser",
+                      "Displays help, including generic Qt options."),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "Displays version information."),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "[options]"),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "Usage: %1"),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "Options:"),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "Unknown option '%1'."),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "Unknown options: %1."),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "Missing value after '%1'."),
+    QT_TRANSLATE_NOOP("QCommandLineParser", "Unexpected value after '%1'."),
+};
+
 bool terminal(FILE *stream) {
 #ifdef Q_OS_WIN
   return ::_isatty(::_fileno(stream));
@@ -40,12 +56,14 @@ void configureOptions(QCommandLineParser &parser) {
   parser.addVersionOption();
   parser.addOption({"project",
                     TerminalText::tr("Open an existing Harness project."),
-                    "directory"});
+                    TerminalText::tr("directory")});
   parser.addOption({"data-dir",
                     TerminalText::tr("Use this Harness data directory."),
-                    "directory"});
-  parser.addOption(
-      {"language", TerminalText::tr("Select the interface language."), "code"});
+                    TerminalText::tr("directory")});
+  parser.addOption({"language",
+                    TerminalText::tr("Select the interface language.") + " (" +
+                        neverd::harness::interfaceLanguages().join(", ") + ")",
+                    TerminalText::tr("code")});
 }
 } // namespace
 
@@ -59,15 +77,32 @@ int main(int argc, char **argv) {
   QCommandLineParser languageOptions;
   configureOptions(languageOptions);
   languageOptions.parse(app.arguments());
-  const auto language = installTranslations(
-      languageOptions.isSet("language") ? languageOptions.value("language")
-                                        : workbenchLanguage());
-  QTranslator terminalTranslator;
-  if (language == "zh-CN" &&
-      terminalTranslator.load(":/i18n/neverd-harness-tui_zh_CN.qm"))
-    app.installTranslator(&terminalTranslator);
+  const auto directory = harnessHome(languageOptions.value("data-dir"));
+  TerminalText::installLanguage(languageOptions.isSet("language")
+                                    ? languageOptions.value("language")
+                                    : appearance::language(appearance::read(
+                                          appearance::filePath(directory))));
   QCommandLineParser parser;
   configureOptions(parser);
+#ifdef Q_OS_WIN
+  // Qt prints help and parse errors before the FTXUI screen exists. Its
+  // parser calls exit(), so the restoration guard needs static lifetime.
+  static const auto inputCodePage = terminal(stdin) ? GetConsoleCP() : 0u;
+  static const auto outputCodePage =
+      terminal(stdout) || terminal(stderr) ? GetConsoleOutputCP() : 0u;
+  if (inputCodePage && inputCodePage != CP_UTF8)
+    SetConsoleCP(CP_UTF8);
+  if (outputCodePage && outputCodePage != CP_UTF8)
+    SetConsoleOutputCP(CP_UTF8);
+  static const auto restoreCodePages = qScopeGuard([] {
+    std::fflush(stdout);
+    std::fflush(stderr);
+    if (inputCodePage && inputCodePage != CP_UTF8)
+      SetConsoleCP(inputCodePage);
+    if (outputCodePage && outputCodePage != CP_UTF8)
+      SetConsoleOutputCP(outputCodePage);
+  });
+#endif
   parser.process(app);
   if (!parser.positionalArguments().isEmpty())
     parser.showHelp(2);
@@ -77,23 +112,6 @@ int main(int argc, char **argv) {
         "Use neverd-harness run for headless prompts.\n");
     return 2;
   }
-#ifdef Q_OS_WIN
-  // Startup diagnostics and the lock retry prompt precede FTXUI's screen.
-  // FTXUI also sets both console code pages while drawing the conversation.
-  const auto inputCodePage = GetConsoleCP();
-  const auto outputCodePage = GetConsoleOutputCP();
-  if (inputCodePage && inputCodePage != CP_UTF8)
-    SetConsoleCP(CP_UTF8);
-  if (outputCodePage && outputCodePage != CP_UTF8)
-    SetConsoleOutputCP(CP_UTF8);
-  const auto restoreCodePages = qScopeGuard([=] {
-    if (inputCodePage && inputCodePage != CP_UTF8)
-      SetConsoleCP(inputCodePage);
-    if (outputCodePage && outputCodePage != CP_UTF8)
-      SetConsoleOutputCP(outputCodePage);
-  });
-#endif
-  const QString directory = harnessHome(parser.value("data-dir"));
   QTextStream input(stdin);
   QTextStream errors(stderr);
   TerminalState state;

@@ -298,6 +298,12 @@ inline constexpr unsigned kMaxGatheredNodes = 256;
 /// written at the outer level under a label instead.
 inline constexpr unsigned kMaxNesting = 64;
 
+/// Argument positions, from the first, at which a value that was set before
+/// the block of a call and that only a comparison read since is taken to be
+/// passed where nothing is known of the function called. The last register
+/// more often holds a loop's bound or a flag there.
+inline constexpr unsigned kTestedArgumentPositions = 3;
+
 /// Words of stack arguments a call lists, where the convention passes
 /// arguments on the stack. A callee that reads further up its caller's
 /// frame than that is written as taking a variable number.

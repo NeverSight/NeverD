@@ -14,6 +14,7 @@
 #include "app/QuickMarkdownDocument.h"
 #include "app/SourceSyntax.h"
 #include "client/WorkspaceClient.h"
+#include "platform/AppearanceSettings.h"
 #include "platform/HarnessAppearance.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
@@ -14202,10 +14203,10 @@ FormScrollView {
   }
 
   void systemLanguages() {
-    QCOMPARE(HarnessAppearance::systemLanguage({"zh-Hant-HK"}), "zh-TW");
-    QCOMPARE(HarnessAppearance::systemLanguage({"zh-Hans-SG"}), "zh-CN");
-    QCOMPARE(HarnessAppearance::systemLanguage({"nl-NL", "de-AT"}), "de");
-    QCOMPARE(HarnessAppearance::systemLanguage({"nl-NL"}), "en");
+    QCOMPARE(appearance::systemLanguage({"zh-Hant-HK"}), "zh-TW");
+    QCOMPARE(appearance::systemLanguage({"zh-Hans-SG"}), "zh-CN");
+    QCOMPARE(appearance::systemLanguage({"nl-NL", "de-AT"}), "de");
+    QCOMPARE(appearance::systemLanguage({"nl-NL"}), "en");
   }
 
   void restoreInheritedChoices() {
@@ -14220,8 +14221,8 @@ FormScrollView {
     values["theme"] = "system";
     values["interfacePx"] = 20;
     QVERIFY(appearance.save(values).isEmpty());
-    QCOMPARE(appearance.language(), HarnessAppearance::systemLanguage(
-                                        QLocale::system().uiLanguages()));
+    QCOMPARE(appearance.language(),
+             appearance::systemLanguage(QLocale::system().uiLanguages()));
     for (const auto &entry : QList<QPair<QString, int>>{
              {"dark", HarnessAppearance::Dark},
              {"light", HarnessAppearance::Light},

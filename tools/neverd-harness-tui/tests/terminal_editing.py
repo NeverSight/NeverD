@@ -49,7 +49,7 @@ def exercise(tui, cli, root, server):
         paste(view, b"\t")
         view.expect("丁⇥戊⇥己")
         view.write(F5)
-        view.expect("Editing complete.")
+        view.expect("Editing complete.", "READY")
         view.quit()
     try:
         store.open()

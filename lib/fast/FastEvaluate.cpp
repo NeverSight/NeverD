@@ -443,6 +443,9 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
     return;
   const uint16_t Bit = uint16_t(1) << (Position - 1);
   ArgumentsTouched |= Bit;
+  if (Registers.SharesArgumentPositions &&
+      !((SinceCall.Set & Bit) && WrittenBy[Position - 1] == Instruction))
+    (onlyTests() ? SinceCall.Tested : SinceCall.Used) |= Bit;
   // The instruction that writes a register may read it back to finish the
   // write.
   if (Cells[Cell].Stamp > lostTick(Cell) &&
@@ -494,9 +497,27 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteWrite(uint32_t Cell) {
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
     return;
-  ArgumentsTouched |= uint16_t(1) << (Position - 1);
+  const uint16_t Bit = uint16_t(1) << (Position - 1);
+  ArgumentsTouched |= Bit;
   WrittenBy[Position - 1] = Instruction;
-  ReadSinceWritten &= ~(uint16_t(1) << (Position - 1));
+  ReadSinceWritten &= ~Bit;
+  SinceCall = ArgumentHistory{static_cast<uint8_t>(Bit), 0, 0}.after(SinceCall);
+}
+
+bool BlockEvaluator::onlyTests() {
+  if (TestsAsked == Instruction)
+    return OnlyTests;
+  TestsAsked = Instruction;
+  OnlyTests = llvm::none_of(CurrentOps, [&](const WalkOp &Op) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    return Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::CALL ||
+           Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC ||
+           (Op.Output.isReg() &&
+            !(Registers.locate(Op.Output.Offset, Cell, Within) &&
+              Registers.TruthValued[Cell]));
+  });
+  return OnlyTests;
 }
 
 LLVM_ATTRIBUTE_ALWAYS_INLINE Value BlockEvaluator::read(const NdVar &Var) {
@@ -1191,6 +1212,8 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   // above which the remaining arguments lie.
   S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
   S.ArgumentsUntouched = static_cast<uint16_t>(~ArgumentsTouched);
+  S.SinceCall = SinceCall;
+  S.AfterCall = LastCall != NoStatement;
   unsigned Position = 0;
   // Where the convention leaves the rest of a narrower argument's register
   // unspecified, low bytes written over what the register merely still held
@@ -2155,6 +2178,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
     }
   }
   const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
+  CurrentOps = Ops;
   const size_t First = Function->Ops.offset(Insn);
   for (size_t Index = 0; Index < Ops.size(); ++Index) {
     if (const uint8_t Skip = Unseen[First + Index]) {
@@ -2591,6 +2615,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
             Registers.ModuleRegister < 64)
           Written &= ~(uint64_t(1) << Registers.ModuleRegister);
+        SinceCall = {};
         const uint32_t Now = ++Tick;
         LostCells |= Written;
         for (uint64_t Left = Written; Left; Left &= Left - 1) {
@@ -2768,6 +2793,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Tick = 0;
   ReadSinceWritten = 0;
   ArgumentsTouched = 0;
+  SinceCall = {};
   BeforeRead = {};
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
@@ -3003,6 +3029,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   // What the calls left, less what the block wrote after them.
   Out.Lost = LostCells;
   Out.WideLost = WideLostTick != 0;
+  Out.SinceCall = SinceCall;
   Out.ArgumentsSet = Out.ArgumentsLost = 0;
   unsigned Position = 0;
   auto Passes = [&](uint32_t Cell) {

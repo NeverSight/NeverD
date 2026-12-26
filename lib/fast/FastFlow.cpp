@@ -116,6 +116,10 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   const uint16_t Left = Numbered(leftAlone(S));
   const uint16_t Passed = Left & Numbered(MayBePassed);
   const uint16_t Holds = Set | Left;
+  if (Registers.SharesArgumentPositions && !Later) {
+    countPositions(S, Passed, Shape);
+    return Shape;
+  }
   // The padding before an argument of two registers: an odd integer cell
   // that was not set, below two that were. Where it still holds what the
   // function was passed it may be an argument passed on instead, which it
@@ -137,10 +141,6 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
       S.A != NoValue && S.Block < UnreadIn.size()
           ? S.ArgumentsInherited & S.ArgumentsUntouched & UnreadIn[S.Block]
           : 0;
-  if (Registers.SharesArgumentPositions && !Later) {
-    countPositions(S, Set, Passed, Left, Carried, Shape);
-    return Shape;
-  }
   auto Count = [&](unsigned First, unsigned Cells) {
     unsigned Leading = 0, Proven = 0;
     while (Leading < Cells && (S.ArgumentsWritten >> (First + Leading)) & 1)
@@ -205,9 +205,7 @@ bool FunctionFlow::passesItsObject(const Statement &S) const {
   return Object != NoValue && Object == Analyzing->operands(S)[0];
 }
 
-void FunctionFlow::countPositions(const Statement &S, uint16_t Set,
-                                  uint16_t Passed, uint16_t Left,
-                                  uint16_t Carried,
+void FunctionFlow::countPositions(const Statement &S, uint16_t Passed,
                                   ArgumentShape &Shape) const {
   const unsigned Integers = Registers.IntegerArguments.size();
   const unsigned Positions =
@@ -217,41 +215,64 @@ void FunctionFlow::countPositions(const Statement &S, uint16_t Set,
     uint32_t Integer, Floating;
     uint32_t either() const { return Integer | Floating; }
   };
-  const auto Split = [&](uint16_t Mask) {
+  const auto Split = [&](unsigned Mask) {
     return ByPosition{Mask & lowWords(Positions),
-                      (uint32_t(Mask) >> Integers) & lowWords(Positions)};
+                      (Mask >> Integers) & lowWords(Positions)};
   };
-  const ByPosition Written = Split(S.ArgumentsWritten),
-                   Unread = Split(S.ArgumentsUnread),
-                   Ready = Split(S.ArgumentsUnread | Carried),
-                   Given = Split(Set), Own = Split(Passed),
-                   Holds = Split(Set | Left);
+  // What was set since the last call, by this block or on every way to it.
+  const ArgumentHistory &Here = S.SinceCall;
+  const ArgumentHistory Since =
+      S.AfterCall ? Here : Here.after(HistoryIn[S.Block]);
+  const unsigned Unread = Since.Set & ~(Since.Used | Since.Tested);
+  const ByPosition Own = Split(Passed & ~Since.Set),
+                   Fresh = Split(Unread & Here.Set),
+                   Ready = Split(Unread & ~Here.Set),
+                   Again = Split(Since.Used & Here.Set),
+                   Tested = Split(Since.Set & Since.Tested & ~Since.Used &
+                                  ~Here.Set),
+                   Used = Split(Since.Set & Since.Used & ~Here.Set),
+                   Holds = Split(Since.Set | Passed);
   const bool Object = passesItsObject(S);
-  // A position is passed where it and each before it was set for the call;
-  // where nothing read what was set at it, and each before it holds
-  // something; or where the callee is known to take it.
-  const auto Leading = [](uint32_t Mask) { return llvm::countr_one(Mask); };
+  // What the block set and nothing read is there for the call, and the
+  // convention fills the positions in order: every one before it is passed,
+  // if with nothing in it, as an empty object is. The next one is passed as
+  // well where it was set on every way to the block and read by nothing;
+  // where what the block set was read too, as a value both kept and passed;
+  // or where a comparison is all that read it, as a compiler tests a value it
+  // is about to pass. A register whose value was put to use before the block
+  // was mostly set for that use.
   const unsigned Named = std::max(Shape.Integers, Shape.Floats);
-  const unsigned Count = std::max<unsigned>(
-      {Named, unsigned(Object), unsigned(Leading(Written.Integer)),
-       unsigned(Leading(Written.Floating)), unsigned(Leading(Ready.either())),
-       unsigned(llvm::bit_width(Unread.either() &
-                                lowWords(Leading(Holds.either()))))});
+  unsigned Count = std::max(Named, unsigned(Object));
+  for (unsigned P = 0; P < Positions; ++P) {
+    const uint32_t Bit = uint32_t(1) << P;
+    const bool Next =
+        (Again.Integer | Ready.either() |
+         (P < limits::kTestedArgumentPositions ? Tested.Integer : 0) |
+         (P == 0 ? Own.Integer : 0)) &
+        Bit;
+    if ((Fresh.either() & Bit) || (P == Count && Next))
+      Count = std::max(Count, P + 1);
+  }
   uint32_t Integer = lowWords(Shape.Integers) & ~uint32_t(Shape.Skipped);
   uint32_t Floating =
       lowWords(Shape.Floats) & ~uint32_t(floatingSkips(Registers, Shape));
-  // Which of its two registers has the argument: the one set for the call
-  // that nothing else read; the object of a virtual call; and before one
-  // that merely holds what the function was passed one that was set.
+  // Which of its two registers has the argument.
   for (unsigned P = Named; P < Count; ++P) {
     const uint32_t Bit = uint32_t(1) << P;
-    if ((Unread.Integer & Bit) ||
-        (!(Unread.Floating & Bit) &&
-         ((P == 0 && Object) || (Given.Integer & Bit) ||
-          (!(Given.Floating & Bit) && (Own.Integer & Bit)))))
-      Integer |= Bit;
-    else if ((Unread.Floating | Given.Floating | Own.Floating) & Bit)
-      Floating |= Bit;
+    if (!(Holds.either() & Bit))
+      continue;
+    bool Float;
+    if ((P == 0 && Object) || (Fresh.Integer & Bit))
+      Float = false;
+    else if (Fresh.Floating & Bit)
+      Float = true;
+    else if (Ready.either() & Bit)
+      Float = !(Ready.Integer & Bit);
+    else if (Holds.Integer & ~Used.Integer & Bit)
+      Float = false;
+    else
+      Float = (Own.Floating & Bit) || !(Used.Integer & Bit);
+    (Float ? Floating : Integer) |= Bit;
   }
   Shape.Integers = llvm::bit_width(Integer);
   Shape.Skipped = static_cast<uint8_t>(~Integer & lowWords(Shape.Integers));
@@ -514,9 +535,9 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
 }
 
 uint16_t FunctionFlow::leftAlone(const Statement &S) const {
-  // A cell the block neither wrote nor lost to a call before the transfer,
-  // and that nothing on any path to the block wrote, still holds what the
-  // function was passed.
+  // A cell neither the block before the transfer nor any path to the block
+  // wrote or lost to a call still holds what the function was passed.
+  const uint16_t Inherited = S.ArgumentsInherited & InheritedIn[S.Block];
   uint16_t Mask = 0;
   const unsigned Integers = Registers.IntegerArguments.size();
   const unsigned Floats = Registers.positionalFloats();
@@ -526,11 +547,10 @@ uint16_t FunctionFlow::leftAlone(const Statement &S) const {
            (Index != Untracked && !((WrittenIn[S.Block] >> Index) & 1));
   };
   for (unsigned I = 0; I < Integers; ++I)
-    if (((S.ArgumentsInherited >> I) & 1) &&
-        Unwritten(Registers.IntegerArguments[I]))
+    if (((Inherited >> I) & 1) && Unwritten(Registers.IntegerArguments[I]))
       Mask |= uint16_t(1) << I;
   for (unsigned I = 0; I < Floats; ++I)
-    if (((S.ArgumentsInherited >> (Integers + I)) & 1) &&
+    if (((Inherited >> (Integers + I)) & 1) &&
         Unwritten(Registers.FloatArguments[I]))
       Mask |= uint16_t(1) << (8 + I);
   return Mask;
@@ -2258,6 +2278,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   }
   WrittenOut.assign(Blocks, 0);
   WrittenIn.assign(Blocks, 0);
+  LostIn.assign(Blocks, ~uint64_t(0));
+  LostOut.assign(Blocks, ~uint64_t(0));
   KeptIn.assign(Blocks, 0);
   KeptOut.assign(Blocks, 0);
   // Written on some path: forward, to a fixed point. A call writes the
@@ -2307,26 +2329,43 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   SetOut.assign(Blocks, 0xffff);
   UnreadIn.assign(Blocks, 0xffff);
   UnreadOut.assign(Blocks, 0xffff);
+  InheritedIn.assign(Blocks, 0xffff);
+  InheritedOut.assign(Blocks, 0xffff);
+  const bool Shares = Registers.SharesArgumentPositions;
+  HistoryIn.assign(Shares ? Blocks : 0, {0xff, 0, 0});
+  HistoryOut.assign(Shares ? Blocks : 0, {0xff, 0, 0});
   propagate</*Forward=*/true>(Graph, [&](uint32_t Id) {
     const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
     const bool Root = Id == Graph.Entry || Preds.empty();
-    uint64_t In = 0, Lost = 0, Kept = 0;
+    uint64_t In = 0, Touched = 0, Kept = 0;
+    uint64_t Lost = Root ? 0 : ~uint64_t(0);
     bool Integer = false, AnyFloat = false, EveryFloat = !Root;
-    uint16_t Set = Root ? 0 : 0xffff, Untouched = Set;
+    uint16_t Set = Root ? 0 : 0xffff, Untouched = Set, Inherited = 0xffff;
+    ArgumentHistory Since{static_cast<uint8_t>(Set), 0, 0};
     for (uint32_t Pred : Preds) {
       In |= WrittenOut[Pred];
+      Lost &= LostOut[Pred];
       Kept |= KeptOut[Pred];
       if (Later)
-        Lost |= ChangedOut[Pred];
+        Touched |= ChangedOut[Pred];
       Integer |= IntegerUnread[Pred] != 0;
       AnyFloat |= (FloatUnread[Pred] & SomePath) != 0;
       EveryFloat &= (FloatUnread[Pred] & AllPaths) != 0;
       Set &= SetOut[Pred];
       Untouched &= UnreadOut[Pred];
+      Inherited &= InheritedOut[Pred];
+      if (Shares) {
+        const ArgumentHistory &Before = HistoryOut[Pred];
+        Since.Set &= Before.Set;
+        Since.Used |= Before.Used;
+        Since.Tested |= Before.Tested;
+      }
     }
     WrittenIn[Id] = In;
+    LostIn[Id] = Lost;
     SetIn[Id] = Set;
     UnreadIn[Id] = Untouched;
+    InheritedIn[Id] = Inherited;
     // What the block the function starts with leaves is what the others
     // are asked about: it leaves every cell as that.
     const uint64_t Stays =
@@ -2336,6 +2375,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     // Only the outputs can affect a successor.
     const BlockBody &B = Body.Blocks[Id];
     const uint64_t Out = In | Writes[Id] | (CallWrites[Id] & Results);
+    const uint64_t Left = (Lost & ~Writes[Id]) | (CallWrites[Id] & ~Results);
     const uint8_t IntResult = StillUnread(B.ResultUses[0], Integer);
     const uint8_t FloatResult =
         (StillUnread(B.ResultUses[1], AnyFloat) ? SomePath : 0) |
@@ -2343,18 +2383,30 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     const uint16_t Assigned = (Set & ~B.ArgumentsLost) | B.ArgumentsSet;
     const uint16_t Fresh =
         (Untouched & B.ArgumentsUntouched) | B.ArgumentsUnreadOut;
-    bool Changed = Out != WrittenOut[Id] || IntResult != IntegerUnread[Id] ||
+    const uint16_t Stay = Inherited & ~(B.ArgumentsSet | B.ArgumentsLost);
+    bool Changed = Out != WrittenOut[Id] || Left != LostOut[Id] ||
+                   IntResult != IntegerUnread[Id] ||
                    FloatResult != FloatUnread[Id] || Assigned != SetOut[Id] ||
-                   Fresh != UnreadOut[Id] || Stays != KeptOut[Id];
+                   Fresh != UnreadOut[Id] || Stay != InheritedOut[Id] ||
+                   Stays != KeptOut[Id];
+    if (Shares) {
+      HistoryIn[Id] = Since;
+      const ArgumentHistory Now =
+          B.LastCall != NoStatement ? B.SinceCall : B.SinceCall.after(Since);
+      Changed |= Now != HistoryOut[Id];
+      HistoryOut[Id] = Now;
+    }
     WrittenOut[Id] = Out;
+    LostOut[Id] = Left;
     KeptOut[Id] = Stays;
     IntegerUnread[Id] = IntResult;
     FloatUnread[Id] = FloatResult;
     SetOut[Id] = Assigned;
     UnreadOut[Id] = Fresh;
+    InheritedOut[Id] = Stay;
     if (Later) {
-      ChangedIn[Id] = Lost;
-      const uint64_t Gone = Lost | Writes[Id] | CallWrites[Id];
+      ChangedIn[Id] = Touched;
+      const uint64_t Gone = Touched | Writes[Id] | CallWrites[Id];
       Changed |= Gone != ChangedOut[Id];
       ChangedOut[Id] = Gone;
     }

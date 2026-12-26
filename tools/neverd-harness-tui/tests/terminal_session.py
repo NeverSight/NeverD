@@ -27,11 +27,13 @@ if os.name != "nt":
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools/neverd-harness/tests"))
 sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatReplay import Handler, Workspace, stream, tool_reply
 from prepare_source_dialect_corpus import native_elf
+from terminal_screen import TerminalScreen
 
 F4, F5, F10 = b"\x1bOS", b"\x1b[15~", b"\x1b[21~"
-CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
+CTRL_L = b"\x0c"
 SAMPLE_INSTRUCTION = re.compile(r"\bmov\s+eax,\s*(?:0x0*7|7)\b", re.IGNORECASE)
 
 
@@ -59,11 +61,14 @@ class PosixPty:
 
 
 class Terminal:
-    def __init__(self, transport):
+    def __init__(self, transport, columns, rows):
         self.transport = transport
         self.process = transport.process
-        self.output = b""
-        self.paste_query = False
+        self.screen = TerminalScreen(columns, rows)
+
+    @property
+    def paste_query(self):
+        return self.screen.paste_query
 
     @property
     def master(self):
@@ -75,22 +80,22 @@ class Terminal:
 
     def resize(self, columns, rows=40):
         self.transport.resize(columns, rows)
+        self.screen.resize(columns, rows)
 
     def expect(self, *texts):
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
-            screen = CSI.sub(b"", self.output).decode("utf-8", errors="replace")
-            if all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
-                   for text in texts):
-                self.output = b""
-                return screen
             data = self.transport.read(max(0, deadline - time.monotonic()))
             if not data:
                 break
-            self.output += data
-            if b"\x1b[?2004$p" in self.output:
-                self.paste_query = True
-        raise AssertionError(f"Expected {texts!r} in the terminal. Last output:\n{screen[-6000:]}")
+            self.screen.feed(data)
+            if self.screen.synchronized:
+                continue
+            screen = self.screen.text()
+            if all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
+                   for text in texts):
+                return screen
+        raise AssertionError(f"Expected {texts!r} in the terminal. Last screen:\n{self.screen.text()}")
 
     def submit(self, text):
         self.write(b"\x1b[200~" + text.encode() + b"\x1b[201~" + F5)
@@ -100,22 +105,25 @@ class Terminal:
         # Drain the last redraws so a full PTY buffer cannot block shutdown.
         deadline = time.monotonic() + 15
         while self.process.poll() is None and time.monotonic() < deadline:
-            self.transport.read(0.1)
-        assert self.process.poll() == 0, "TUI did not close cleanly"
+            data = self.transport.read(0.1)
+            if data:
+                self.screen.feed(data)
+        status = self.process.poll()
+        assert status == 0, f"TUI did not close cleanly ({status}). Last screen:\n{self.screen.text()}"
 
 
 @contextmanager
 def terminal(tui, root, columns=125, language="en", rows=40, *, project="book"):
-    command = [tui, "--language", language, "--data-dir", root / "home"]
+    command = [tui, "--data-dir", root / "home"]
+    if language is not None:
+        command.extend(["--language", language])
     if project is not None:
         command.extend(["--project", root / project])
     if os.name == "nt":
-        # Python's isolated mode omits the script directory from sys.path.
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         from windows_terminal import windows_terminal
 
         with windows_terminal(command, root, columns, rows) as transport:
-            yield Terminal(transport)
+            yield Terminal(transport, columns, rows)
         return
 
     master, slave = pty.openpty()
@@ -126,7 +134,7 @@ def terminal(tui, root, columns=125, language="en", rows=40, *, project="book"):
             command, stdin=slave, stdout=slave, stderr=slave, cwd=root
         ) as process:
             try:
-                yield Terminal(PosixPty(master, process))
+                yield Terminal(PosixPty(master, process), columns, rows)
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -206,7 +214,7 @@ def exercise(tui, cli, root, server):
             view.write(b"\x1b[?2004;1$y")
             view.expect("Enter Send/Queue")
             view.submit(question)
-        view.expect("Record ready.")
+        view.expect(reply, "READY")
         resumed_messages = server.requests[1]["messages"]
         assert any(row["role"] == "user" and "Remember that our prefix is COPPER." in row["content"]
                    for row in resumed_messages), resumed_messages
@@ -237,13 +245,22 @@ def exercise(tui, cli, root, server):
         view.expect("Read only")
         view.write(b"read only\r")
         view.expect("read-only")
+        # Switch immediately, before the draft's delayed save. The selected
+        # evidence and first line must stay with this same conversation.
+        first_line, second_line = followup.split("\n")
+        view.write(first_line.encode() + CTRL_L + b"ja\r")
+        view.expect(first_line, "添付 1 件", "準備完了")
+        assert len(server.requests) == 2, "Changing language submitted a draft"
         submit = F5 if os.name == "nt" else b"\r"
-        view.write(followup.encode().replace(b"\n", b"\x0e") + submit)
-        view.expect(answer)
+        view.write(b"\x0e" + second_line.encode() + submit)
+        # The text can arrive before the runtime finishes saving this turn.
+        # F10 intentionally asks for confirmation while work is still active.
+        view.expect(answer, "準備完了")
         view.quit()
 
     assert len(server.requests) == 4, len(server.requests)
     followup_messages = server.requests[2]["messages"]
+    assert "Japanese" in followup_messages[0]["content"]
     turns = "\n".join(
         row["content"] for row in followup_messages if row["role"] in ("user", "assistant")
     )
@@ -313,6 +330,7 @@ def run_fixture(exercise_scenario, description):
         root = Path(temp)
         env = dict(
             TERM="xterm-256color", XDG_CONFIG_HOME=str(root / "config"),
+            NEVERD_TUI_BIDI="logical",
             XDG_DATA_HOME=str(root / "xdg-data"),
             PATH=os.pathsep.join((str(args.cli.parent), os.environ["PATH"])),
         )

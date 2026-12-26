@@ -8,9 +8,11 @@
 
 #include "Terminal.h"
 
+#include "TerminalLine.h"
 #include "TerminalText.h"
 #include "client/WorkspaceClient.h"
 #include "models/ModelProfile.h"
+#include "platform/Translation.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -20,15 +22,16 @@
 #include <QSet>
 #include <QTextBoundaryFinder>
 #include <QTimer>
+#include <QTranslator>
 #include <QVariantMap>
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <ftxui/component/app.hpp>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_options.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/component/loop.hpp>
-#include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
@@ -129,7 +132,11 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
   }
 }
 
-Element label(const QString &value) { return text(plain(value).toStdString()); }
+Element label(const QString &value) {
+  return terminalLine(plain(value).toStdString());
+}
+
+int columns(const QString &value) { return string_width(value.toStdString()); }
 
 // Follow the graphite reading palette in Harness GUI's Theme.qml. Keep
 // separate gray steps when FTXUI rounds them to the xterm 256-color ramp.
@@ -180,6 +187,16 @@ Element wordmark(bool full) {
 
 Element editStyle(InputState state) { return state.element; }
 
+// FTXUI posts on_change after other keys from the same read. Apply edits
+// synchronously so a following F5 can validate or submit the current value.
+// A typed character may also overwrite one of the same byte length.
+bool editInput(const Component &input, const std::string &value, Event event) {
+  const auto length = value.size();
+  const bool typed = event.is_character();
+  input->OnEvent(std::move(event));
+  return typed || length != value.size();
+}
+
 Element inputView(const Component &input, const std::string &value,
                   const QString &placeholder = {}) {
   if (!value.empty())
@@ -207,7 +224,7 @@ Element shortcuts(const QString &hint, int width) {
   for (const auto &part : hint.split("  ", Qt::SkipEmptyParts)) {
     const auto entry = part.trimmed();
     const int gap = keys.empty() ? 0 : 2 + part.startsWith(' ');
-    used += gap + string_width(entry.toStdString());
+    used += gap + columns(entry);
     if (used > width && !keys.empty())
       break;
     const auto split = entry.indexOf(' ');
@@ -251,14 +268,13 @@ QString accessLabel(const QString &mode) {
 
 class WorkspaceScreen : public QObject {
 public:
-  WorkspaceScreen(WorkspaceClient &client, ScreenInteractive &screen,
-                  TerminalState &state)
+  WorkspaceScreen(WorkspaceClient &client, App &screen, TerminalState &state)
       : Client(client), Screen(screen), State(state) {
     InputOption editor;
     editor.transform = editStyle;
     editor.cursor_position = &DraftCursor;
     editor.multiline = true;
-    editor.on_change = [this] { SaveDraft.start(); };
+    editor.on_change = {};
     Composer = Input(&Draft, "", editor);
 
     InputOption dialog;
@@ -274,11 +290,7 @@ public:
       option.password = i == 3;
       option.cursor_position = &ProviderCursors[i];
       option.transform = editStyle;
-      option.on_change = [this, i] {
-        Feedback.clear();
-        if (i != 3)
-          PickedModel.clear();
-      };
+      option.on_change = {};
       ProviderInputs[i] = Input(&ProviderValues[i], "", option);
       providerFields.push_back(ProviderInputs[i]);
     }
@@ -391,7 +403,7 @@ public:
 
 private:
   WorkspaceClient &Client;
-  ScreenInteractive &Screen;
+  App &Screen;
   TerminalState &State;
   Page Current = Page::Chat;
   Component Composer, Entry, ProviderForm;
@@ -431,6 +443,10 @@ private:
       Draft = saved;
       DraftCursor = static_cast<int>(Draft.size());
     }
+  }
+  void editDraft(Event event) {
+    if (editInput(Composer, Draft, std::move(event)))
+      SaveDraft.start();
   }
   void saveDraft() {
     SaveDraft.stop();
@@ -531,6 +547,7 @@ private:
   void wrapReader(int width);
   void approvals();
   void actions();
+  void languages();
   void reconnect() {
     State.directory = field(Client.activeProject(), "directory");
     State.project = ProjectId;
@@ -644,6 +661,8 @@ void WorkspaceScreen::workspace() {
         });
   });
   choose(TerminalText::tr("Configure model provider…"), [this] { provider(); });
+  choose(TerminalText::tr("Interface language…") + "  ·  Ctrl-L",
+         [this] { languages(); });
   if (!active.isEmpty() && Client.modelConfigured())
     choose(TerminalText::tr("Change model for this conversation…"), [this] {
       const auto state = Client.sessionModel();
@@ -705,13 +724,10 @@ void WorkspaceScreen::editProvider(Event event) {
       (replace && (event.is_character() || event == Event::Backspace ||
                    event == Event::Delete))) {
     setProviderValue(index, {});
-    if (index != 3)
-      PickedModel.clear();
-    Feedback.clear();
-    if (!event.is_character())
-      return;
-  }
-  if (index == 0 && (event == Event::ArrowLeft || event == Event::ArrowRight)) {
+    if (event.is_character())
+      ProviderForm->OnEvent(event);
+  } else if (index == 0 &&
+             (event == Event::ArrowLeft || event == Event::ArrowRight)) {
     static const QStringList protocols{"responses", "chat-completions",
                                        "messages"};
     const auto current =
@@ -719,11 +735,13 @@ void WorkspaceScreen::editProvider(Event event) {
     const auto step = event == Event::ArrowRight ? 1 : -1;
     setProviderValue(
         0, protocols[(current + step + protocols.size()) % protocols.size()]);
-    PickedModel.clear();
-    Feedback.clear();
+  } else if (!editInput(ProviderForm, ProviderValues[index],
+                        std::move(event))) {
     return;
   }
-  ProviderForm->OnEvent(event);
+  if (index != 3)
+    PickedModel.clear();
+  Feedback.clear();
 }
 
 void WorkspaceScreen::browseModels() {
@@ -1020,6 +1038,27 @@ void WorkspaceScreen::approvals() {
   }
 }
 
+void WorkspaceScreen::languages() {
+  picker(TerminalText::tr("Language for this session"));
+  const auto current = interfaceLanguage();
+  const auto add = [this, &current](const QString &code, const QString &name) {
+    if (code == current)
+      Selected = static_cast<int>(Choices.size());
+    const auto caption =
+        (code == current ? "• " : "  ") + name + "  ·  " + code;
+    choose(caption, [this, code] {
+      TerminalText::installLanguage(code);
+      Client.setLanguage(interfaceLanguage());
+      TranscriptWidth = 0; // Rewrap the translated speaker and status labels.
+      Feedback.clear();
+      chat();
+    });
+  };
+#define NEVERD_LANGUAGE(Code, SelfName)                                        \
+  add(QStringLiteral(Code), QStringLiteral(SelfName));
+#include "Languages.def"
+}
+
 void WorkspaceScreen::actions() {
   picker(TerminalText::tr("Commands"));
   const auto key = qMakePair(ProjectId, SessionId);
@@ -1120,6 +1159,8 @@ void WorkspaceScreen::actions() {
                  chat();
              });
   });
+  choose("Ctrl-L  " + TerminalText::tr("Interface language…"),
+         [this] { languages(); });
   choose(TerminalText::tr("F1   Keyboard help"), [this] { help(); });
   choose(TerminalText::tr("F10  Quit"), [this] { quit(); });
 }
@@ -1142,11 +1183,12 @@ void WorkspaceScreen::help() {
              "F9       Set the API URL, model and key\n"
              "F10      Quit\n\n") +
              enter + TerminalText::tr("Ctrl-F   Find in conversation\n") +
+             "Ctrl-L   " + TerminalText::tr("Interface language…") + "\n" +
              TerminalText::tr(
                  "Ctrl-N   New line in chat\n"
                  "PgUp / PgDn   Scroll the transcript or detail view\n"
                  "Ctrl-P   Commands, including resume paused queue\n"
-                 "Esc      Return to chat"));
+                 "Esc      Go back"));
 }
 
 void WorkspaceScreen::send(bool steer) {
@@ -1404,20 +1446,16 @@ Element WorkspaceScreen::transcript(int width, int rows) {
   for (int i = Top; i < static_cast<int>(Transcript.size()) && i < Top + rows;
        ++i) {
     const auto &line = Transcript[i];
-    auto row = text(line.Text);
+    qsizetype begin = 0, end = 0;
     if (Located && static_cast<size_t>(i) >= locatedBegin &&
         static_cast<size_t>(i) < locatedEnd && line.isBody() &&
         line.SourceOffset >= 0) {
       const auto length = static_cast<qsizetype>(line.Text.size());
-      const auto begin =
+      begin =
           std::clamp(Located->Begin - line.SourceOffset, qsizetype{0}, length);
-      const auto end =
-          std::clamp(Located->End - line.SourceOffset, qsizetype{0}, length);
-      if (begin < end)
-        row = hbox({text(line.Text.substr(0, begin)),
-                    text(line.Text.substr(begin, end - begin)) | inverted,
-                    text(line.Text.substr(end))});
+      end = std::clamp(Located->End - line.SourceOffset, qsizetype{0}, length);
     }
+    auto row = terminalLine(line.Text, begin, end);
     if (line.Kind == LineKind::ReplyHeading)
       row |= bold | color(Accent);
     else if (line.Kind == LineKind::UserHeading)
@@ -1435,12 +1473,12 @@ Element WorkspaceScreen::setupHint(int width) const {
   const auto settings = Client.modelSettings();
   QString hint;
   if (field(settings, "model").trimmed().isEmpty()) {
-    if (width < 44)
-      hint = TerminalText::tr("Set API URL and model");
-    else if (field(settings, "url").trimmed().isEmpty())
+    if (field(settings, "url").trimmed().isEmpty())
       hint = TerminalText::tr("Enter the API URL and model ID.");
     else
       hint = TerminalText::tr("Check the API URL and choose a model");
+    if (width < 44 || columns(hint) + 3 > width)
+      hint = TerminalText::tr("Set API URL and model");
   } else {
     hint = TerminalText::tr("Enter the API URL.");
   }
@@ -1460,8 +1498,10 @@ Element WorkspaceScreen::home(int width, int height) {
     if (large)
       items.push_back(text(""));
   }
-  const auto filter = Filter.isEmpty() ? TerminalText::tr("Type to filter")
-                                       : TerminalText::tr("Filter  ") + Filter;
+  auto filter = Filter.isEmpty() ? TerminalText::tr("Type to filter")
+                                 : TerminalText::tr("Filter  ") + Filter;
+  if (Filter.isEmpty() && columns(Title) + 2 + columns(filter) > column)
+    filter = TerminalText::tr("Filter  ").trimmed();
   items.push_back(hbox({label(Title) | bold, text("  "),
                         label(filter) | color(Muted) | align_right | xflex}));
   if (height >= 9)
@@ -1484,10 +1524,9 @@ Element WorkspaceScreen::home(int width, int height) {
                           label(field(Client.modelSettings(), "model"))}));
   if (!Feedback.isEmpty())
     items.push_back(label(Feedback) | color(Gold));
-  const auto keys =
-      width < 48
-          ? TerminalText::tr("↑↓ Choose  Enter Select  F10 Quit")
-          : TerminalText::tr("↑↓ Choose   Enter Select   F1 Help   F10 Quit");
+  auto keys = TerminalText::tr("↑↓ Choose   Enter Select   F1 Help   F10 Quit");
+  if (columns(keys) > width)
+    keys = TerminalText::tr("↑↓ Choose  Enter Select  F10 Quit");
   return vbox(
       {vbox(std::move(items)) | size(WIDTH, EQUAL, column) | center | flex,
        shortcuts(keys, width) | hcenter});
@@ -1495,21 +1534,40 @@ Element WorkspaceScreen::home(int width, int height) {
 
 Element WorkspaceScreen::providerView(int width, int height) {
   const int column = std::clamp(width - 4, 1, 66);
-  const bool spacious = height >= 15;
+  const bool spacious = height >= 10;
   const std::array names{
       TerminalText::tr("Protocol"), TerminalText::tr("API URL"),
       TerminalText::tr("Model ID"), TerminalText::tr("API key")};
-  const std::array hints{
+  // The compact layout shares a column across translated field names.
+  // Leave room for the focus marker, one space and at least "https://".
+  int captionWidth = 0;
+  if (!spacious) {
+    for (const auto &name : names)
+      captionWidth = std::max(captionWidth, columns(name) + 4);
+    captionWidth = std::min(captionWidth, std::max(1, column - 8));
+  }
+  // Let a long field name push the suggested URL onto its own line.
+  // Keep this decision stable while the user edits the address.
+  static const int suggestedWidth = columns(ModelProfile{}.BaseUrl);
+  const bool stackUrl =
+      !spacious && height >= 6 && column - captionWidth < suggestedWidth;
+  const bool savedKey = Client.modelSettings().value("hasKey").toBool();
+  std::array hints{
       TerminalText::tr("← → Switch"), QString("https://…/v1"),
       TerminalText::tr("Type an ID or press F3 to browse"),
-      Client.modelSettings().value("hasKey").toBool()
-          ? TerminalText::tr("Leave blank to keep the saved key")
-          : TerminalText::tr("Only if your provider requires one")};
+      savedKey ? TerminalText::tr("Leave blank to keep the saved key")
+               : TerminalText::tr("Only if your provider requires one")};
+  const int hintWidth = column - (spacious ? 3 : captionWidth) - 1;
+  if (columns(hints[2]) > hintWidth)
+    hints[2] = TerminalText::tr("ID or F3");
+  if (columns(hints[3]) > hintWidth)
+    hints[3] = savedKey ? TerminalText::tr("Blank keeps key")
+                        : TerminalText::tr("If required");
   const auto editHint = ReplaceDefaultUrl && ProviderInputs[1]->Active()
                             ? TerminalText::tr("Type to replace")
                             : TerminalText::tr("Ctrl-U Clear");
   Elements form{label(TerminalText::tr("Model provider")) | bold};
-  if (height >= 8)
+  if (height >= 6 + stackUrl)
     form.push_back(separator() | color(Rule));
   for (size_t i = 0; i < names.size(); ++i) {
     const bool active = ProviderInputs[i]->Active();
@@ -1525,19 +1583,22 @@ Element WorkspaceScreen::providerView(int width, int height) {
     input |= xflex;
     if (active)
       input |= bgcolor(Panel);
-    if (spacious) {
-      if (height >= 19)
+    if (spacious || (i == 1 && stackUrl)) {
+      if (height >= 14)
         form.push_back(text(""));
       auto detail = i == 0   ? TerminalText::tr("← → Switch")
                     : active ? editHint
                              : QString{};
+      if (columns(names[i]) + columns(detail) + 4 > column)
+        detail.clear();
       form.push_back(hbox({caption, filler(), label(detail) | color(Muted)}));
       form.push_back(hbox({text("   "), input}));
     } else {
-      form.push_back(hbox({caption | size(WIDTH, EQUAL, 12), input}));
+      form.push_back(hbox({caption | size(WIDTH, EQUAL, captionWidth), input}));
     }
   }
-  if (height >= 11 && !spacious)
+  if (!spacious && height >= 7 + stackUrl &&
+      !(stackUrl && ProviderInputs[1]->Active()))
     form.push_back(label(ProviderInputs[0]->Active()
                              ? TerminalText::tr("← → Switch")
                              : editHint) |
@@ -1606,12 +1667,14 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
   view.push_back(editor | bgcolor(Panel));
   if (setup)
     view.push_back(hbox({text(inset), setupHint(column)}));
-  if (needsReadAccess)
-    view.push_back(hbox(
-        {text(inset), text("Ctrl-P ") | bold | color(Gold),
-         label(column < 64 ? TerminalText::tr("Read-only access for evidence")
-                           : TerminalText::tr("Read-only access lets the model "
-                                              "read attached evidence"))}));
+  if (needsReadAccess) {
+    auto hint = TerminalText::tr(
+        "Read-only access lets the model read attached evidence");
+    if (columns(hint) + 7 + string_width(inset) > column)
+      hint = TerminalText::tr("Read-only access for evidence");
+    view.push_back(
+        hbox({text(inset), text("Ctrl-P ") | bold | color(Gold), label(hint)}));
+  }
   view.push_back(status);
   auto panel = vbox(std::move(view));
   if (welcome)
@@ -1688,7 +1751,8 @@ Element WorkspaceScreen::readerView(int width, int height) {
   for (int i = ReaderTop;
        i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
        ++i) {
-    auto row = text(ReaderLines[i].Text);
+    auto row = evidence ? text(ReaderLines[i].Text)
+                        : terminalLine(ReaderLines[i].Text);
     if (evidence && i == 0)
       row |= bold;
     rows.push_back(std::move(row));
@@ -1729,13 +1793,13 @@ Element WorkspaceScreen::render() {
                                                         : Ready;
   Elements view{hbox({text(width < 54 ? " ND  " : "  NeverD Harness  ") | bold,
                       label(heading) | xflex, text(" ● ") | color(statusColor),
-                      label(state + " ") | bold}),
+                      label(state) | bold, text(" ")}),
                 separator() | color(Rule)};
   const int height = dims.dimy - 4 - !Feedback.isEmpty();
   if (Current == Page::Chat) {
     view.push_back(conversation(width, height, setup));
   } else if (Current == Page::Provider) {
-    view.push_back(providerView(width, dims.dimy));
+    view.push_back(providerView(width, height));
   } else if (Current == Page::Field) {
     const int column = std::clamp(width - 4, 1, 72);
     auto input = hbox({text(" › ") | color(Accent) | bold,
@@ -1759,7 +1823,7 @@ Element WorkspaceScreen::render() {
     view.push_back(
         hbox({text(width >= 60 ? "  " : ""), label(Feedback) | color(Gold)}));
   view.push_back(separator() | color(Rule));
-  QString hint = TerminalText::tr("Esc Chat   PgUp/PgDn Scroll");
+  QString hint = TerminalText::tr("Esc Back   PgUp/PgDn Scroll");
   switch (Current) {
   case Page::Home:
     break;
@@ -1792,7 +1856,7 @@ Element WorkspaceScreen::render() {
     break;
   case Page::Workspace:
   case Page::Picker:
-    hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Chat");
+    hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Back");
     break;
   case Page::ProviderModels:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Model settings");
@@ -1810,11 +1874,12 @@ Element WorkspaceScreen::render() {
                : TerminalText::tr("Ctrl-R Reconnect   Y Quit   Esc Back");
     break;
   case Page::Provider:
-    hint =
-        width < 64
-            ? TerminalText::tr("F3 Models  F5 Save  Tab Next  Esc Back")
-            : TerminalText::tr(
-                  "Tab Next field   F3 Browse models   F5 Save   Esc Cancel");
+    hint = TerminalText::tr(
+        "Tab Next field   F3 Browse models   F5 Save   Esc Cancel");
+    if (columns(hint) > width)
+      hint = TerminalText::tr("F3 Models  F5 Save  Tab Next  Esc Back");
+    if (columns(hint) > width)
+      hint = TerminalText::tr("F3 Models  F5 Save  Esc Back");
     break;
   case Page::Activity:
     break;
@@ -1924,23 +1989,20 @@ bool WorkspaceScreen::handle(Event event) {
       Selected = 0;
       return true;
     }
-    if (Current == Page::Provider && Client.connected() &&
-        event.is_character()) {
-      editProvider(event);
+    if (!Client.connected())
       return true;
+    if (Current == Page::Provider && event.is_character()) {
+      editProvider(event);
+    } else if (Current == Page::Field && event.is_character()) {
+      Entry->OnEvent(event);
+    } else if (Current == Page::Chat && !Ticket && !ProjectId.isEmpty()) {
+      if (event.is_character())
+        editDraft(std::move(event));
+      else if (carriageReturn || event == Event::Return)
+        editDraft(Event::Return);
+      else if (event == Event::Tab)
+        editDraft(Event::Character("\t"));
     }
-    Component target =
-        !Client.connected()                                        ? nullptr
-        : Current == Page::Chat && !Ticket && !ProjectId.isEmpty() ? Composer
-        : Current == Page::Field                                   ? Entry
-                                                                   : nullptr;
-    if (target && event.is_character())
-      target->OnEvent(event);
-    else if (target && target == Composer &&
-             (carriageReturn || event == Event::Return))
-      Composer->OnEvent(Event::Return);
-    else if (target && target == Composer && event == Event::Tab)
-      Composer->OnEvent(Event::Character("\t"));
     return true;
   }
   if (!Client.connected() && event == Event::CtrlR) {
@@ -2002,6 +2064,12 @@ bool WorkspaceScreen::handle(Event event) {
   if (event == Event::F2) {
     chat();
     workspace();
+    return true;
+  }
+  if (event == Event::CtrlL && Current != Page::Provider &&
+      Current != Page::ProviderModels && Current != Page::Field) {
+    chat();
+    languages();
     return true;
   }
   if (event == Event::F9 && Current != Page::Provider &&
@@ -2097,15 +2165,24 @@ bool WorkspaceScreen::handle(Event event) {
              (BracketedPasteConfirmed && event == Event::Return)) {
     send(event == Event::F6);
   } else if (!Ticket && !ProjectId.isEmpty()) {
-    Composer->OnEvent(event == Event::CtrlN ? Event::Return : event);
+    editDraft(event == Event::CtrlN ? Event::Return : event);
   }
   return true;
 }
 
 } // namespace
 
+void TerminalText::installLanguage(const QString &code) {
+  static QTranslator translator;
+  QCoreApplication::removeTranslator(&translator);
+  auto language = installTranslations(code);
+  if (language != "en" && translator.load(":/i18n/neverd-harness-tui_" +
+                                          language.replace('-', '_') + ".qm"))
+    QCoreApplication::installTranslator(&translator);
+}
+
 int runTerminal(WorkspaceClient &client, TerminalState &state) {
-  auto screen = ftxui::ScreenInteractive::FullscreenAlternateScreen();
+  auto screen = ftxui::App::FullscreenAlternateScreen();
   screen.TrackMouse(false);
   screen.ForceHandleCtrlC(false);
   WorkspaceScreen workspace(client, screen, state);

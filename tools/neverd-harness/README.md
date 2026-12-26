@@ -400,7 +400,10 @@ must provide an unlocked Secret Service, such as GNOME Keyring or a compatible
 KDE service. macOS uses the SDK's Security and CoreFoundation frameworks.
 
 The repository's build entry point refreshes its dependency snapshots for both
-standalone targets.
+standalone targets. Desktop builds also include the
+[terminal workspace](../neverd-harness-tui/README.md#build). Initialize its
+source with `git submodule update --init third_party/FTXUI` from the repository
+root before configuring the desktop.
 `NEVERD_BUILD_HARNESS` defaults to `AUTO` for desktop builds: the Harness is built
 with the workbench when its dependencies are present, and configuration names
 the missing one otherwise (on Linux, the libsecret development files). `ON`
@@ -442,9 +445,13 @@ the model, approval and workbench path options. **Memory** controls recall,
 organization and sharing. Use the back arrow or **Esc** to leave without saving
 preference edits. Archive actions take effect immediately.
 
-The desktop app passes its language to the running CLI for progress and errors,
-including Tool Center and approval messages. Its `--help` uses the appearance
-settings in the selected data directory. For standalone CLI help and diagnostics,
+The desktop app and [terminal workspace](../neverd-harness-tui/README.md#interface-language)
+pass their language to the running CLI for progress and errors, including Tool
+Center and approval messages. Both use the appearance settings in the selected
+data directory for `--help`. The terminal also accepts `--language` at launch.
+Press **Ctrl-L** or choose **Ctrl-P → Interface language** to change the
+language for the current terminal session.
+For standalone CLI help and diagnostics,
 use e.g. `neverd-harness --language zh-CN --help` or
 `neverd-harness tools --language fr doctor`. Arguments after the provider's
 `--` separator pass through unchanged. Command names, JSON keys, provider

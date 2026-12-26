@@ -72,7 +72,7 @@ def exercise(tui, cli, root, server):
         view.write(b"\x1b")
         view.expect("F4 Evidence for this turn", "1 attached")
         view.submit("What does the attached sample show?")
-        view.expect("Source received.")
+        view.expect("Source received.", "READY")
         view.write(F4)
         view.expect("[1] · sample.elf", evidence_id)
         view.quit()

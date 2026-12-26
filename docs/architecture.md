@@ -19939,27 +19939,42 @@ a callee, the call lists the leading argument registers its block wrote and
 any register the block wrote that nothing read before the call. A call or a
 jump through a pointer also lists the leading registers that every path to
 its block set since the last call and nothing read since, as compilers set
-them before a branch to the call. The Windows x64 convention gives each
-position one register of either kind, so there the two are counted together
-(`FunctionFlow::countPositions`): a position is passed where it and each
-before it was set for the call, or where nothing read what was set at it and
-each before it holds something, and the register set for the call that nothing
-else read has the argument. A call through a table that an object points to,
-as a virtual call goes, passes that object first. On 32-bit
-RISC-V a variable argument of two registers starts at an even one, so such a
-call may leave the odd register before it unset: where a call set the two
-registers after an odd one it did not set, the odd one is left out of its
-arguments and the argument after it is marked with its register's name.
-Reading the unset register instead would make it a parameter of the caller,
-and of that function's callers in turn. An odd register that still holds
-what the function was passed is listed after all when the function reads
-that parameter elsewhere. Arguments
-passed on the stack are shown as the stores that precede the call. Where the
-convention keeps a register for the address of a result, a function that
-reads it as passed names it first among its parameters, a call of such a
-function passes it first, and a call of anything else passes it when its
-block set the register and nothing else read it; that call marks the
-argument with the register's name.
+them before a branch to the call.
+
+The Windows x64 convention gives each position one register of either kind, so
+there the two are counted together (`FunctionFlow::countPositions`), by what
+was done with each since the last call, in the call's block and on the ways to
+it (`ArgumentHistory`). A register the block set and nothing read is there for
+the call, and every position before it is passed too. After those the next
+position is passed where every way to the block set it and nothing read it;
+where the block set it and also read it, as a value it both keeps and passes;
+where a comparison is all that read it, but for the last position, whose
+register more often holds a loop's bound; and, for the first, where it still
+holds what the function was passed. A value put to use before the block was
+mostly set for that use, and what was set before an earlier call was set for
+that one. The rules were fitted to a large program whose PDB states what its
+functions take: they find the stated registers of 96.6% of its 200,000 direct
+calls. A call through a table that an object points to, as a virtual call goes,
+passes that object first.
+
+Under every convention a register holds what the function was passed only
+where no way to the call wrote it or passed a call that may have changed it.
+A register such a call left on every way, which the text still has to name
+because the function called reads it, is written `__left_by_call(name)`.
+
+On 32-bit RISC-V a variable argument of two registers starts at an even one, so
+such a call may leave the odd register before it unset: where a call set the
+two registers after an odd one it did not set, the odd one is left out of its
+arguments and the argument after it is marked with its register's name. Reading
+the unset register instead would make it a parameter of the caller, and of that
+function's callers in turn. An odd register that still holds what the function
+was passed is listed after all when the function reads that parameter
+elsewhere. Arguments passed on the stack are shown as the stores that precede
+the call. Where the convention keeps a register for the address of a result, a
+function that reads it as passed names it first among its parameters, a call of
+such a function passes it first, and a call of anything else passes it when its
+block set the register and nothing else read it; that call marks the argument
+with the register's name.
 
 ## IR representations and routes
 
@@ -26280,31 +26295,35 @@ wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 
-For a split word `Y = L + 2^a M + 2^b H` with an unsigned middle
-digit, the simplifier can reconstruct `K Y^2` from the low square and
-the square of the upper field. After removing the same multiset of
-factors from each product, the weights of `M^2`, `M H` and `H^2` must
-be `K << (2a)`, `K << (a+b+1)` and `K << (2b)` modulo the word width.
-An absent term has weight zero. The upper products may use either
-right shift because their scales discard sign fill. For a signed
-middle digit the omitted borrow contributes to both adjacent suffixes;
-the higher one is still live when more than two bits remain.
+For a split word `Y = L + S`, let `S = 2^a M + 2^b H` with an unsigned
+middle digit. After removing the same multiset of factors from each
+product, the two squares `K L^2` and `J S^2` may have different weights.
+The coefficient `D` of `M^2` must be divisible by `2^(2a)`. It fixes
+`J` modulo `2^(width-2a)`, enough to check the weights of `M H` and
+`H^2` against `D << (b-a+1)` and `D << (2(b-a))`. An absent term has
+weight zero. Either right shift gives the same aligned high digit.
+A signed middle digit keeps the equal-weight check and its separate
+borrow correction.
 
 The row check reads the weights together, one limb at a time. It checks
 every bit of a reused low mask and carries two independent borrows when
-subtracting the expected weights from the `L M` and `L H` coefficients.
-The corrections combine into one upper field only if the first is
-divisible by `2^a` and shifting it by `b-a` gives the second. When a row is incomplete,
-the simplifier checks whether the remaining work can cover expansion.
-It can still share factors without assuming the missing products.
+subtracting the contributions of `K Y^2` to `L M` and `L H`. These
+corrections combine into `r L S` only if the first is divisible by
+`2^a` and shifting it by `b-a` gives the second. With `d = J - K`,
+the remainder `d S^2 + r L S` is `r Y S` when `r = d` and
+`d (Y^2 - L^2)` when `r = 2d`. The comparisons use the surviving
+precision of the diagonal. Without an `L M` term the simplifier can
+keep the squares separate and preserve the exact `L H` term.
 
-For small sums of wide products, a separate check expands the word
-in both the source and the result into disjoint digits. It represents
-the difference between logical and arithmetic right shifts explicitly
-and compares the resulting modular polynomials. A complete identity
-covers every assignment. If substitution or normalization cannot prove
-the identity within the verification allowance, the original sample
-check runs in full.
+For small sums of wide products, a separate check distributes both
+expressions into a bounded table of products of independent digits.
+It accumulates the difference modulo the full width, preserving factor
+multiplicities and the sign fill of unaligned shifts. The expanded
+polynomials never enter the expression graph. Only a zero coefficient
+for every product replaces the requested sample check. Otherwise the
+check runs in full. When an equality node retains both original sums,
+one evaluation plan shares common subexpressions across them without
+changing which variables consume the assignment stream.
 
 When twice the common cut reaches the native word width, only one high
 digit at a time can contribute to a product of low fields. Each repeated

@@ -37,22 +37,43 @@ Existing installations use their saved model and tool access settings.
 | F2 | Find a conversation, switch projects or objects, or configure a provider. You can filter the list while a send is pending. Press Enter to switch once Harness acknowledges the input. |
 | Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
 | Ctrl-F | Search the current conversation, including long replies. Type a phrase, choose an occurrence with the arrow keys and press Enter to jump to the highlighted passage. F4 opens evidence from that turn. Esc from the passage returns to the latest messages. |
+| Ctrl-L | Choose the interface language for this session. |
 | Ctrl-N | Insert a newline in the draft. |
 | F5 | Send the draft, or queue it when a turn is running. Bracketed paste preserves tabs and empty lines, and normalizes CRLF to one newline. Pasted text stays in the editor until submitted. |
 | F6 / F7 | Add the draft to the running turn / stop that turn. |
 | F3 | Read current activity and the input queue. |
 | F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range, P the previous range and R the first. Press A to attach it to the next question or Esc to return. |
-| Ctrl-P | Open the command list, including tool access for all chats. |
+| Ctrl-P | Open the command list, including the interface language and tool access for all chats. |
 | Ctrl-R | After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
 | F8 | Review pending analysis objects. |
 | F9 | Configure the API URL, protocol, model and optional API key. |
 | PgUp / PgDn | Scroll through the conversation or the open evidence. |
 | F10 | Save and close the workspace. |
 
-`--data-dir` selects the Harness store. `--language`
-selects the interface language. Terminal menus support English and Simplified
-Chinese (`--language zh-CN`) and default to the workbench language. Other
-workbench languages use English terminal menus with localized runtime messages.
+## Interface language
+
+The terminal starts in the language saved by the Harness GUI for the selected
+`--data-dir`, including the GUI's choices to follow the workbench or system.
+A new store follows the workbench. Use `ndh-tui --language ja` to override the
+language for one launch, including help and startup messages.
+
+Press **Ctrl-L** on the welcome screen or in a conversation. You can also
+choose **Interface language** from **Ctrl-P** or **F2**. Select a language by
+its own name or filter by code. The change applies to the open terminal and
+its Harness session, leaving saved preferences, messages and drafts intact.
+
+The [same 11 languages as the GUI](../neverd-gui/app/Languages.def) are
+available. Codes are `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `it`,
+`ru` and `ar`. Use a terminal and font that support the chosen script.
+
+Terminals that handle bidirectional text receive logical Unicode. When
+pkg-config finds FriBidi 1.0 or later at build time, the VS Code terminal
+also gets Arabic shaping for read-only text. Set `NEVERD_TUI_BIDI=visual`
+to use this rendering on another cell-based terminal, or
+`NEVERD_TUI_BIDI=logical` to leave ordering to the terminal. The editor,
+evidence bytes, search queries and saved messages keep their original text.
+
+## Conversation and evidence
 
 Evidence attachments retain the exact ID of the saved record. To let the model
 read its contents during a follow-up, select **Ctrl-P → Tool access for all
@@ -66,34 +87,50 @@ restores the saved conversation. Shell scripts can continue using `ndh run`.
 ## Build
 
 Harness-enabled repository builds and desktop builds include the target.
-The terminal client also builds independently against Qt 6.12 Core and
-LinguistTools with CMake 3.24 or later and a C++20 compiler. CMake fetches
-the pinned FTXUI source. For a standalone build, make the matching Harness
-CLI and its runtime helpers available from the installation or on `PATH`.
+All three build paths compile the [NeverSight FTXUI fork](https://github.com/NeverSight/FTXUI)
+directly from `third_party/FTXUI`. Initialize the recorded revision from the
+NeverD repository root before configuring. The standalone terminal needs Qt
+6.12 Core and LinguistTools, CMake 3.24 or later and a C++20 compiler. Make
+the matching Harness CLI and its runtime helpers available from the installation
+or on `PATH`.
 
 ```sh
+git submodule update --init third_party/FTXUI
 cmake -S tools/neverd-harness-tui -B build-harness-tui -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-harness-tui --target neverd-harness-tui
 build-harness-tui/bin/ndh-tui --project /path/to/project
 ```
 
+For local terminal work, edit the files in `third_party/FTXUI` and rerun the
+build command. CMake picks up local changes without downloading a second copy
+or generating patched sources. When sharing a change, push the tested commit
+to the fork's `main` branch first, then stage `third_party/FTXUI` in NeverD to
+record that revision. See [third-party sources](../../third_party/README.md).
+
 For a standalone test build, set
 `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness` (or `neverd-harness.exe`
 on Windows). Keep the matching worker and runtime libraries in their installed
-layout. To test first use and saved conversations, run
+layout. To test first use, languages and saved conversations, run
 
 ```sh
-ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal(Startup|Session)$' --no-tests=error -V
+ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal(Startup|Languages|Bidi|Session)$' --no-tests=error -V
 ```
 
 The startup test configures a provider before and after project creation,
 checks missing URL and model prompts, and verifies that saving settings
 keeps the draft without sending it.
 
+The language test checks translated help, setup and error messages in every
+GUI language. It also switches languages during a saved chat and verifies the
+draft, the language of the next model request and the original GUI preference.
+Builds with FriBidi additionally check Arabic display and search.
+
 The session test restores a temporary project through a macOS or Linux PTY or a
-Windows ConPTY. It checks that the first question includes the old conversation,
-F4 displays the real worker's disassembly, and the loopback model reads that
-same evidence before citing it in the follow-up. Reopening the project checks
-the session ID, citation, attachments and unsent draft.
+Windows ConPTY. It checks that the first question includes the old conversation
+and F4 displays the real worker's disassembly. The test starts a follow-up
+in English, switches the interface to Japanese and verifies that the draft
+and attached evidence survive. The loopback model reads and cites that record.
+Reopening in Simplified Chinese checks the session ID, citation, attachments
+and unsent draft.
 The `terminal_only` input of the Desktop GUI workflow builds the current TUI and
 runs the session test on macOS and Windows against pinned official runtime packages.

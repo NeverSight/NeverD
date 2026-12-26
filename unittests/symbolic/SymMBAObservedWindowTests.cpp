@@ -868,7 +868,13 @@ TEST(SymMBAObservedWindow, ChecksSplitProductsIndependentlyOfTheReading) {
   };
   MBAOptions Opts;
   auto Source = Row(Low);
+  // All digit coordinates already exist. The independent check must
+  // not intern either distributed polynomial in the caller's DAG.
+  C.mkAnd(Y, C.mkConst(~LowBits));
+  C.mkAShr(Y, C.mkConst(W, W - 1));
+  auto Count = C.numNodes();
   EXPECT_TRUE(detail::proveSplitProductIdentity(C, Source, Square, Opts));
+  EXPECT_EQ(C.numNodes(), Count);
   auto WithSign = C.mkAdd(Square, C.mkMul({X, Low, Signed}));
   auto WithZero = C.mkAdd(Source, C.mkMul({X, Low, High}));
   EXPECT_FALSE(detail::proveSplitProductIdentity(C, WithZero, WithSign, Opts));
@@ -893,6 +899,96 @@ TEST(SymMBAObservedWindow, ChecksSplitProductsIndependentlyOfTheReading) {
   Opts.VerifySamples = 64;
   Opts.MaxTableBytes = 0;
   EXPECT_FALSE(detail::proveSplitProductIdentity(C, Source, Square, Opts));
+}
+
+TEST(SymMBAObservedWindow, ReconstructsUnequallyWeightedSquares) {
+  for (unsigned W : {129u, 257u, 513u, 2049u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto Word = C.mkXor(Y, Z);
+    const unsigned A = W / 6, B = W / 3;
+    auto Low = C.mkAnd(Word, C.mkConst(llvm::APInt::getLowBitsSet(W, A)));
+    auto Upper =
+        C.mkAnd(Word, C.mkConst(llvm::APInt::getHighBitsSet(W, W - A)));
+    auto Mid = C.mkZExt(C.mkExtract(Word, A, B - A), W);
+    auto High = C.mkAShr(Word, C.mkConst(W, B));
+    auto Zero = C.mkLShr(Word, C.mkConst(W, B));
+    auto Scale = [&](unsigned K, unsigned S = 0) {
+      return C.mkConst(llvm::APInt(W, K).shl(S));
+    };
+    auto Cell = [&](unsigned K, unsigned S, SymRef F, SymRef G) {
+      return C.mkMul({Scale(K, S), X, X, Z, F, G});
+    };
+    auto Tail = C.mkMul({Scale(3), Mid, C.mkAShr(Z, X)});
+    // K L^2 + D L S + J S^2, where S = 2^A M + 2^B H.
+    // The last two cells use different extensions of the same high digit.
+    auto Row = [&](unsigned D) {
+      return C.mkAdd({Cell(3, 0, Low, Low), Cell(D, A, Low, Mid),
+                      Cell(D, B, Low, High), Cell(11, 2 * A, Mid, Mid),
+                      Cell(11, A + B + 1, Mid, Zero),
+                      Cell(11, 2 * B, High, Zero), Tail});
+    };
+    auto Sq = [&](unsigned K, SymRef F) { return C.mkMul({Scale(K), F, F}); };
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    auto Check = [&](unsigned D, SymRef Body) {
+      SCOPED_TRACE(D);
+      auto Root = Row(D), Expected = C.mkAdd(C.mkMul({X, X, Z, Body}), Tail);
+      for (unsigned Samples : {0u, 64u}) {
+        Opts.VerifySamples = Samples;
+        auto R = simplifyMBADeep(C, Root, Opts);
+        EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+        EXPECT_EQ(R.Expr, Expected);
+        EXPECT_LT(R.Work, Opts.MaxWork);
+      }
+      EXPECT_TRUE(detail::proveSplitProductIdentity(C, Root, Expected, Opts));
+    };
+    Check(0, C.mkAdd(Sq(3, Low), Sq(11, Upper)));
+    Check(6, C.mkAdd(Sq(3, Word), Sq(8, Upper)));
+    Check(14, C.mkMul(Word, C.mkAdd(C.mkMul(Scale(3), Word),
+                                    C.mkMul(Scale(8), Upper))));
+    Check(22, C.mkSub(Sq(11, Word), Sq(8, Low)));
+  }
+}
+
+TEST(SymMBAObservedWindow, ChecksLiveRemaindersOnUnequalSquares) {
+  constexpr unsigned W = 11, A = 2, B = 5;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto L = C.mkAnd(Y, C.mkConst(W, 3));
+  auto M = C.mkZExt(C.mkExtract(Y, A, B - A), W);
+  auto H = C.mkAShr(Y, C.mkConst(W, B)), U = C.mkLShr(Y, C.mkConst(W, B));
+  auto Cell = [&](unsigned N, SymRef F, SymRef G) {
+    return C.mkMul({C.mkConst(W, N), X, X, F, G});
+  };
+  auto Build = [&](unsigned Diagonal, unsigned Cross, unsigned Upper,
+                   SymRef Top) {
+    return C.mkAdd({Cell(3, L, L), Cell(Diagonal, M, M), Cell(Cross, M, H),
+                    Cell(Upper, U, H), Cell(5, L, Top)});
+  };
+  // No L*M column. An unaligned L*H still observes the sign bits.
+  auto Good = Build(112, 1792, 1024, H);
+  MBAOptions Opts;
+  Opts.MaxWork = 128;
+  Opts.VerifySamples = 0;
+  auto R = simplifyMBADeep(C, Good, Opts);
+  EXPECT_LT(R.SizeAfter, R.SizeBefore);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  SymEvalPlan Reference(C, R.Expr);
+  for (auto Source : {Good, Build(114, 1792, 1024, H), Build(112, 768, 1024, H),
+                      Build(112, 1792, 0, H), Build(112, 1792, 1024, U)}) {
+    auto S = simplifyMBADeep(C, Source, Opts);
+    SymEvalPlan Plan(C, S.Expr), Original(C, Source);
+    bool Differs = false;
+    for (unsigned V = 0; V < 1u << W; ++V) {
+      llvm::APInt Inputs[] = {llvm::APInt(W, 3), llvm::APInt(W, V)};
+      auto Value = Original.eval(Inputs);
+      ASSERT_EQ(Plan.eval(Inputs), Value) << V;
+      Differs |= Value != Reference.eval(Inputs);
+    }
+    EXPECT_EQ(Differs, Source != Good);
+  }
 }
 
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
