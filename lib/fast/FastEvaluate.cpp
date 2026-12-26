@@ -1273,10 +1273,11 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   unsigned Position = 0;
   // Where the convention leaves the rest of a narrower argument's register
   // unspecified, low bytes written over what the register merely still held
-  // are the whole argument, but where the callee is stated to take more.
+  // are the whole argument, but where the callee is stated to take more. The
+  // bytes written for the call before this one are gone.
   const auto Passed = [&](uint32_t Cell) {
     const CellState &State = Cells[Cell];
-    const bool Pending = State.Low != NoValue;
+    const bool Pending = State.Low != NoValue && State.Stamp > lostTick(Cell);
     Value Low = NoValue;
     if (Pending)
       Low = State.Rest == ValueGraph::LowOnly ? State.Low : NoValue;
