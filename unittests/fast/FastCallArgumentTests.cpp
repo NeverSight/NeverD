@@ -90,6 +90,34 @@ const std::vector<std::pair<va_t, std::string>> WindowsFunctions = {
     {Base + 0xc0, "starts_over"},     {Base + 0xe0, "sets_a_byte"},
     {Base + 0x100, "reads_two"}};
 
+// The same, where the eighth instruction of the first two is the only one that
+// reads an argument register, for a store in one and for a jump in the other.
+// The largest function is read first:
+//
+//   stores_two:       mov $1, %eax; imul $3, %eax, %eax, and by 5, 7, 9, 11
+//                     and 13; mov %rdx, (%rcx); add $0x1234567, %eax, three
+//                     times; ret
+//   jumps_by_table:   sub $0x28, %rsp; call finds; test %rax, %rax;
+//                     je none; mov (%rax), %rdx; mov %rax, %rcx;
+//                     add $0x28, %rsp; jmp *0x18(%rdx);
+//                     none: xor %eax, %eax; add $0x28, %rsp; ret
+//   finds:            mov (%rcx), %rax; ret
+constexpr uint8_t InTurnCode[] = {
+    0xb8, 0x01, 0x00, 0x00, 0x00, 0x6b, 0xc0, 0x03, 0x6b, 0xc0, 0x05, 0x6b,
+    0xc0, 0x07, 0x6b, 0xc0, 0x09, 0x6b, 0xc0, 0x0b, 0x6b, 0xc0, 0x0d, 0x48,
+    0x89, 0x11, 0x05, 0x67, 0x45, 0x23, 0x01, 0x05, 0x67, 0x45, 0x23, 0x01,
+    0x05, 0x67, 0x45, 0x23, 0x01, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0x48, 0x83, 0xec, 0x28, 0xe8, 0x27, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc0,
+    0x74, 0x0d, 0x48, 0x8b, 0x10, 0x48, 0x89, 0xc1, 0x48, 0x83, 0xc4, 0x28,
+    0xff, 0x62, 0x18, 0x31, 0xc0, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0x48, 0x8b, 0x01, 0xc3};
+
+const std::vector<std::pair<va_t, std::string>> InTurnFunctions = {
+    {Base + 0x0, "stores_two"},
+    {Base + 0x30, "jumps_by_table"},
+    {Base + 0x60, "finds"}};
+
 // System V x86-64 functions, laid out alike:
 //
 //   calls_twice:      push %rbx; mov %rdi, %rbx; call *8(%rdi);
@@ -188,6 +216,15 @@ TEST(FastCallArguments, WhatACallMayHaveChangedIsNotPassedOn) {
   expectHas(Text, "calls_and_jumps",
             {"calls_and_jumps(void *rdi)",
              "takes_two(*(uint64_t *)(rbx + 0x10), __left_by_call(rsi))"});
+}
+
+// What a function passes does not depend on the one read before it: the table
+// of the object it calls through is no argument of the call, whatever the
+// instruction in the same place of the last function did.
+TEST(FastCallArguments, NothingIsLeftOfTheFunctionReadBefore) {
+  const std::string Text =
+      decompile(BinaryFormat::COFF, InTurnCode, InTurnFunctions);
+  expectHas(Text, "jumps_by_table", {"0x18))(rax); // jumps there"});
 }
 
 // Nor does the low byte the code set for that call, which was all of a

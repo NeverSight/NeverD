@@ -3415,6 +3415,8 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   Facts = Known;
   Body = &B;
   Refusal.clear();
+  // Instructions are numbered from the start of each function.
+  TestsAsked = UINT32_MAX;
   AssumeStackPointer = AssumeFramePointer = AssumeModule = true;
   ExceptionGivenUp.clear();
   GivenCells = Given ? Given->Cells : 0;
