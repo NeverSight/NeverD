@@ -447,6 +447,7 @@ def prune_unreachable_linux_libraries(dest_bin: Path, search: list[Path]) -> Non
              if path.is_file() and not path.is_symlink() and is_cli_executable(path)]
     reachable = {Path(os.path.abspath(path)) for path in collect_runtime(roots, search)}
     reachable_names = {path.name for path in reachable}
+    resolved_reachable: set[Path] | None = None
     for path in sorted(dest_bin.iterdir()):
         if path.is_dir() or not is_linux_shared_library(path):
             continue
@@ -454,7 +455,9 @@ def prune_unreachable_linux_libraries(dest_bin: Path, search: list[Path]) -> Non
             continue
         if Path(os.path.abspath(path)) in reachable or path.name in reachable_names:
             continue
-        if path.resolve() in {item.resolve() for item in reachable}:
+        if resolved_reachable is None:
+            resolved_reachable = {item.resolve() for item in reachable}
+        if path.resolve() in resolved_reachable:
             continue
         path.unlink()
 
