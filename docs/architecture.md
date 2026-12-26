@@ -26280,31 +26280,35 @@ wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 
-For a split word `Y = L + 2^a M + 2^b H` with an unsigned middle
-digit, the simplifier can reconstruct `K Y^2` from the low square and
-the square of the upper field. After removing the same multiset of
-factors from each product, the weights of `M^2`, `M H` and `H^2` must
-be `K << (2a)`, `K << (a+b+1)` and `K << (2b)` modulo the word width.
-An absent term has weight zero. The upper products may use either
-right shift because their scales discard sign fill. For a signed
-middle digit the omitted borrow contributes to both adjacent suffixes;
-the higher one is still live when more than two bits remain.
+For a split word `Y = L + S`, let `S = 2^a M + 2^b H` with an unsigned
+middle digit. After removing the same multiset of factors from each
+product, the two squares `K L^2` and `J S^2` may have different weights.
+The coefficient `D` of `M^2` must be divisible by `2^(2a)`. It fixes
+`J` modulo `2^(width-2a)`, enough to check the weights of `M H` and
+`H^2` against `D << (b-a+1)` and `D << (2(b-a))`. An absent term has
+weight zero. Either right shift gives the same aligned high digit.
+A signed middle digit keeps the equal-weight check and its separate
+borrow correction.
 
 The row check reads the weights together, one limb at a time. It checks
 every bit of a reused low mask and carries two independent borrows when
-subtracting the expected weights from the `L M` and `L H` coefficients.
-The corrections combine into one upper field only if the first is
-divisible by `2^a` and shifting it by `b-a` gives the second. When a row is incomplete,
-the simplifier checks whether the remaining work can cover expansion.
-It can still share factors without assuming the missing products.
+subtracting the contributions of `K Y^2` to `L M` and `L H`. These
+corrections combine into `r L S` only if the first is divisible by
+`2^a` and shifting it by `b-a` gives the second. With `d = J - K`,
+the remainder `d S^2 + r L S` is `r Y S` when `r = d` and
+`d (Y^2 - L^2)` when `r = 2d`. The comparisons use the surviving
+precision of the diagonal. Without an `L M` term the simplifier can
+keep the squares separate and preserve the exact `L H` term.
 
-For small sums of wide products, a separate check expands the word
-in both the source and the result into disjoint digits. It represents
-the difference between logical and arithmetic right shifts explicitly
-and compares the resulting modular polynomials. A complete identity
-covers every assignment. If substitution or normalization cannot prove
-the identity within the verification allowance, the original sample
-check runs in full.
+For small sums of wide products, a separate check distributes both
+expressions into a bounded table of products of independent digits.
+It accumulates the difference modulo the full width, preserving factor
+multiplicities and the sign fill of unaligned shifts. The expanded
+polynomials never enter the expression graph. Only a zero coefficient
+for every product replaces the requested sample check. Otherwise the
+check runs in full. When an equality node retains both original sums,
+one evaluation plan shares common subexpressions across them without
+changing which variables consume the assignment stream.
 
 When twice the common cut reaches the native word width, only one high
 digit at a time can contribute to a product of low fields. Each repeated
