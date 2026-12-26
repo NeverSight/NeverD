@@ -2454,6 +2454,13 @@ void Worker::resultEvidence(Summary &Out) {
       const unsigned P = Positions[Q];
       if (P >= Operands.size())
         continue;
+      // Where a register before it has what a call left there too, the
+      // code set none of them for this call.
+      if (llvm::any_of(Operands.take_front(P), [&](fast::Value Before) {
+            return Before != NoValue &&
+                   Values.node(Before).Kind == ValueKind::Clobbered;
+          }))
+        continue;
       const auto Passed = [&](const Statement &From, bool Second) {
         if (From.Kind == StatementKind::Call && From.A == NoValue)
           Out.ResultPassed.push_back({From.Target, S.Target, From.ThroughSlot,
