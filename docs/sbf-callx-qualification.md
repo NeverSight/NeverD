@@ -79,8 +79,8 @@ checker.
 
 | Proof | Count | Evidence and scope |
 | --- | ---: | --- |
-| `selected_route` | 2,930 | Search backwards for producers, then replay from unknown inputs with the frame pointer. Verify branches with known outcomes, exact guest entries and matched returns. A passed-over call must return normally. |
-| `formatter_binding` | 3,529 | Select a constructed argument and installed writer, follow actual data/table loads, moves, spills, constructors and method offsets. The binding itself is a premise. |
+| `selected_route` | 2,945 | Search backwards for producers, then replay from unknown inputs with the frame pointer. Verify branches with known outcomes, exact guest entries and matched returns. A passed-over call must return normally. |
+| `formatter_binding` | 3,514 | Select a constructed argument and installed writer, follow actual data/table loads, moves, spills, constructors and method offsets. The binding itself is a premise. |
 | `formatting_receiver` | 174 | Bind a materialized receiver to a writer layout established by two paired method uses. No incoming edge to the method is inferred. |
 | `payload_binding` | 51 | Recheck a producer's drop route, borrow the pre-drop table, then require the matching representation, tag test, data argument and method load in a decoder. |
 | `relocated_closure`, `entry_closure` | 420, 32 | Use the existing closed inventories, in that order. Open entry transfers do not authorize entry exclusions. |
@@ -109,6 +109,22 @@ carry the check to the caller and a widened copy to the constructor. A mask
 preserves this identity only if it keeps every bit of the original field.
 This checks the chosen return, not all possible returns from the helper.
 
+Two constructors can share a continuation that checks a saved caller
+argument. A short route starting at one constructor can miss the guard
+that selected it. For a tagged result, search can replay a longer route
+from the caller's function entry and check that the continuation reads
+the same private stack word. Matching immediates alone are not enough.
+If a skipped guest call hides the value, search can open its direct calls
+and check the returns. A branch contradicted by replay inside an opened
+call can be retried on its other edge. Unknown calls, possible overwrites
+or a path that cannot return do not justify this preference. The reported
+target must also follow from ordinary route replay, without the separate
+saved-word check. A later invocation of the same bump allocator can try
+the initialized-cursor arm after an earlier successful commit. This is a
+search preference, not an assumed heap value: both replays must accept
+the revised path and the sequence of allocation commits must be unchanged.
+Neither preference proves the target for every invocation.
+
 To pass over a call to a known indirect method, that method must have a
 control-flow path to an EXIT in the same invocation. This is necessary,
 not sufficient, for a normal return. A diverging method can still be the
@@ -120,7 +136,7 @@ Unknown comparisons and opaque returns remain conditions on the witness.
 The route search avoids calls already ruled out by the guard checks,
 including on return paths through helpers. If a later proof rules out
 an intermediate call, the conflicting route is withdrawn, not counted as
-an exclusion. In the 72 images, none of the 2,930 selected routes crosses
+an exclusion. In the 72 images, none of the 2,945 selected routes crosses
 an excluded CALLX. This consistency check does not establish that every
 route is executable from the loader entry.
 
@@ -180,6 +196,8 @@ break down as follows:
 | Orca Whirlpool | 6 | 4 |
 | Other private routes, vector, box and parts guards | 3 | 6 |
 
+### Earlier cross-check (validator-prefix repair)
+
 Independent saved register traces were used only for a post-run check.
 Across 5,893 traces (37,691,431 rows), 74,891 CALLX observations covered
 2,301 distinct sites. None was excluded. All 379 events with an identical
@@ -190,9 +208,9 @@ again with no target mismatch. Counting only the final edge, the selected
 target occurred at 2,175 observed sites in this **fixed** trace set; at
 the other 126 it did not.
 
-Of the original 129 gaps, 126 retained their targets. Two targets changed
-in the same Moonit caller: slot 20054 now selects 9173 instead
-of 8923, and 20064 selects 9276 instead of 8940. The old routes required
+In that revision, 126 of the original 129 gaps retained their targets. Two targets changed
+in the same Moonit caller: slot 20054 selected 9173 instead
+of 8923, and 20064 selected 9276 instead of 8940. The old routes required
 incompatible unsigned cursor guards. In addition, the second assumed a
 normal return through a method without an exit path. An entry replay
 observed both revised calls in order, including the intervening return.
@@ -212,3 +230,19 @@ showing that an entry path connects them. A matching target through a
 different arm corroborates the edge, not the selected sequence. Neither
 these checks nor absence from the fixed trace set changes the premises
 of a qualification result.
+
+### Rechecking the original 129 observations
+
+On the pinned 72 images, the worker made 6,684 conditional target decisions
+and 890 conditional exclusions. The original gap set comprised 129 sites
+where the previously selected target had not appeared in the fixed traces:
+104 kept the same evidence and target, 15 kept the target with revised
+evidence, and 10 changed target. Saved inputs were used **after** qualification.
+
+For these 129 decisions, loader-entry executions corroborated
+54 selected edges (31 with a successful execution; 23 before a later guest
+error). The other 75 had uninterrupted local execution, not loader-entry
+evidence. For the 63 selected routes, 60 complete sequences matched recorded
+execution after folding only guest calls with observed, matched returns.
+For the other 3, the target appeared on a different route. Formatter binding
+locations are not an instruction sequence and are not included in these counts.

@@ -70,6 +70,16 @@ public:
   /// A repeated range check with an alternative to a conflicting equality.
   std::optional<size_t> Bypass;
   llvm::SmallVector<size_t, 16> Choices;
+  /// An optional, separate replay can establish that a tested caller
+  /// argument really was read back from the same private stack word.
+  struct JoinedGuard {
+    size_t GuardStep, ReadStep;
+    unsigned Register;
+    std::optional<RegisterValue> Word;
+    bool Reloaded = false;
+    std::optional<size_t> OpaqueStep;
+  };
+  std::optional<JoinedGuard> Guard;
   const Graph &G;
   CallXProof &Proof;
 

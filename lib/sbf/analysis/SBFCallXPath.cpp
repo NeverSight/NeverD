@@ -87,6 +87,15 @@ class PathConditions {
   // is needed: even an unknown store ends this interval.
   llvm::SmallDenseMap<int, View, 4> Loads;
 
+  // Only the optional guarded-join replay follows a saved argument.
+  // Its route must already have proved the same target without this fact.
+  callx::RouteFacts::JoinedGuard *Probe;
+  struct Spill {
+    RegisterValue Address;
+    View Value;
+  };
+  std::optional<Spill> LastSpill;
+
   // A validator can return a narrow field via a caller spill. Its
   // consumer may reload the same field through a displaced copy of the
   // input pointer instead of using that spill. Track one input identity
@@ -269,6 +278,8 @@ class PathConditions {
         F(V);
     };
     llvm::for_each(Views, Apply);
+    if (LastSpill)
+      Apply(LastSpill->Value);
     if (Field)
       Apply(Field->Scalar);
     for (auto &Frame : Callers)
@@ -335,7 +346,8 @@ class PathConditions {
   }
 
 public:
-  explicit PathConditions(size_t PrivateBytes) : PrivateBytes(PrivateBytes) {}
+  PathConditions(size_t PrivateBytes, callx::RouteFacts::JoinedGuard *Probe)
+      : Probe(Probe), PrivateBytes(PrivateBytes) {}
 
   std::optional<size_t> Reconsider;
   std::optional<size_t> Bypass;
@@ -360,8 +372,38 @@ public:
 
   void forgetField() { Field.reset(); }
 
-  void store(const MedInstruction &I, const MachineState &Before) {
+  void observeStore(const MedInstruction &I, const MachineState &M,
+                    size_t Step) {
+    if (!Probe)
+      return;
+    const auto A = memoryAddress(M[I.Dst], I.Offset);
+    const unsigned Bytes = I.Semantics.MemoryWidth / kBitsPerByte;
+    // Before the guard, keep a saved unknown across disjoint stores only
+    // when their complete addresses use the same frame coordinates.
+    const bool Frame = A && A->ValueKind == Kind::StackAddress;
+    auto overlaps = [&](const RegisterValue &Word) {
+      return A->Value < Word.Value ? Word.Value - A->Value < Bytes
+                                   : A->Value - Word.Value < sizeof(uint64_t);
+    };
+    if (LastSpill && (!Frame || overlaps(LastSpill->Address)))
+      LastSpill.reset();
+    // After binding, ordinary replay invalidates the concrete scratch
+    // word on any may-alias write. An exact rewrite, even with the same
+    // contents, must not establish provenance for the later reload.
+    if (Probe->Word && (!A || (Frame && overlaps(*Probe->Word))))
+      Probe->Word.reset();
+    if (Step >= Probe->GuardStep || !Frame || !Callers.empty() ||
+        I.Form != OperandForm::StoreReg || Bytes != sizeof(uint64_t) ||
+        M[I.Src].ValueKind != Kind::Unknown || A->Value < kStackStart ||
+        PrivateBytes < Bytes || A->Value - kStackStart > PrivateBytes - Bytes ||
+        !view(I.Src).sameValue(view(Probe->Register)))
+      return;
+    LastSpill = Spill{*A, view(I.Src)};
+  }
+
+  void store(const MedInstruction &I, const MachineState &Before, size_t Step) {
     Loads.clear();
+    observeStore(I, Before, Step);
     if (!Field)
       return;
     auto A = memoryAddress(Before[I.Dst], I.Offset);
@@ -421,6 +463,7 @@ public:
 
   void forgetLoads() {
     Loads.clear();
+    LastSpill.reset();
     Scaled.reset();
   }
   void forget(unsigned Reg) { Views[Reg] = {}; }
@@ -454,9 +497,14 @@ public:
       rememberWord(Reg, Allowed, Step);
       if (!constrain(Reg, Allowed, Step))
         return false;
-      // Only an explicit full-width equality supplies a register value.
+      // Only an explicit full-width equality supplies an exact value.
       if (Pred == Cmp::ICMP_EQ && Left.ValueKind == Kind::Unknown) {
         const View &A = Views[Reg];
+        if (Probe && Step == Probe->GuardStep && LastSpill &&
+            LastSpill->Value.sameValue(A)) {
+          State.Scratch.Values.writeValues(LastSpill->Address, Right);
+          Probe->Word = LastSpill->Address;
+        }
         for (unsigned R = 0; R < kRegisterCount; ++R) {
           if (!A.Offset && !Right.Value && Views[R].ZeroIf == A.Origin &&
               !constrain(R, Range(bits(0)), Step))
@@ -786,8 +834,9 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       (Slots.empty() || *AssumedCallbackStep >= Slots.size() - 1))
     return llvm::createStringError(
         "callback step must precede the final CALLX");
-  PathConditions Predicates(Conditions ? callx::privateFrameSize(Conditions->G)
-                                       : 0);
+  auto *Probe = Conditions && Conditions->Guard ? &*Conditions->Guard : nullptr;
+  PathConditions Predicates(
+      Conditions ? callx::privateFrameSize(Conditions->G) : 0, Probe);
   std::optional<FrameDiscipline> Frames;
   if (AssumeFrameDiscipline) {
     // The premise is checked on traces of programs whose automatic frames
@@ -904,6 +953,10 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
                      : std::nullopt;
       }
       if (Next == Fallthrough) {
+        if (Probe && Probe->Word && Step < Probe->ReadStep) {
+          Probe->OpaqueStep = Step;
+          Probe->Word.reset();
+        }
         Predicates.forgetField();
         if (Conditions)
           Conditions->skip(Step, *It, Target, State);
@@ -1014,8 +1067,13 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       return llvm::createStringError(
           "inconsistent path successor after slot %zu", Slot);
     }
+    if (Probe && Step == Probe->ReadStep && Probe->Word)
+      Probe->Reloaded =
+          Probe->Word == memoryAddress(State[It->Src], It->Offset) &&
+          State.Scratch.Values.readValues(*Probe->Word).singleton().ValueKind ==
+              Kind::Constant;
     if (It->Op == Operation::Store)
-      Predicates.store(*It, State);
+      Predicates.store(*It, State, Step);
     if (Frames) {
       Frames->transfer(*It, State);
       if (It->Op == Operation::Store &&

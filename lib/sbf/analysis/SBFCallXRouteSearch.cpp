@@ -116,7 +116,7 @@ class Search {
   bool join(size_t PC, Route R);
   const Route &viaOutput(size_t Seed);
   size_t Evidence = 0;
-  using Cost = std::tuple<bool, size_t, size_t, size_t>;
+  using Cost = std::tuple<bool, bool, size_t, size_t, size_t>;
   std::optional<Cost> Best;
   size_t Verified = 0;
   size_t Attempts = 0;
@@ -354,9 +354,12 @@ class Search {
   }
   void separateMatches(Route &R, CallXProof &P, const RouteFacts &Facts,
                        size_t Target, size_t &Choices);
+  bool includeJoinedGuard(Route &R, CallXProof &P, const RouteFacts &Facts,
+                          size_t Target, size_t &Choices);
   void prepare(Route &R, size_t Start);
-  bool check(Route R);
-  bool propose(size_t Start, const Route &Interior, bool Arguments = false);
+  bool check(Route R, bool Forwarded = false);
+  bool propose(size_t Start, const Route &Interior, bool Arguments = false,
+               bool Forwarded = false);
   bool nested(size_t Start, Slots &Steps, unsigned Depth);
 
 public:
@@ -520,36 +523,92 @@ bool Search::avoidStore(Route &R, const RouteFacts &Facts,
   return false;
 }
 
-/// A second allocation inside the consumer can overwrite a literal
-/// heap address on the empty-cursor arm. Try the initialized cursor arm
-/// instead. This only changes the proposal; no heap cell or comparison
-/// outcome is supplied to replay.
+// Recognize a direct read of the bump cursor and the empty arm of its test.
+// This suggests a path to replay, not a fact about the contents of memory.
+template <typename Try>
+static bool tryEmptyCursorTest(const Graph &G, llvm::ArrayRef<unsigned> R,
+                               size_t J, Try &&Accept) {
+  if (J + 2 >= R.size())
+    return false;
+  const auto &Base = *G.Index.find(R[J]);
+  if (Base.Op != Operation::LoadImm || Base.Immediate != kHeapStart)
+    return false;
+  const auto &Read = *G.Index.find(R[J + 1]);
+  if (Read.Op != Operation::Load || Read.Src != Base.Dst || Read.Offset ||
+      Read.Semantics.MemoryWidth != kDoubleWordBitWidth)
+    return false;
+  for (size_t K = J + 2; K + 1 < R.size(); ++K) {
+    const auto &I = *G.Index.find(R[K]);
+    if (I.Call != CallKind::None || I.Op == Operation::Exit ||
+        (I.Semantics.WritesDestination && I.Dst == Read.Dst))
+      break;
+    if (I.Form == OperandForm::BranchImm && I.Dst == Read.Dst && !I.Immediate &&
+        (I.Op == Operation::Eq || I.Op == Operation::Ne) &&
+        (I.Op == Operation::Eq) == (R[K + 1] == I.BranchTarget) && Accept(K))
+      return true;
+  }
+  return false;
+}
+
+// A second allocation inside the consumer can overwrite a literal
+// heap address on the empty-cursor arm. Try the initialized cursor arm
+// instead. This only changes the proposal; no heap cell or comparison
+// outcome is supplied to replay.
 bool Search::cursorPath(Route &R, const CallXProof &P,
                         llvm::SmallDenseSet<size_t, 16> &Tried) {
   auto It = llvm::find(R, P.Allocations.back());
   if (It == R.end())
     return false;
-  for (size_t J = It - R.begin() + 1; J + 2 < R.size(); ++J) {
-    const auto &Base = *G.Index.find(R[J]);
-    if (Base.Op != Operation::LoadImm || Base.Immediate != kHeapStart)
-      continue;
-    const auto &Read = *G.Index.find(R[J + 1]);
-    if (Read.Op != Operation::Load || Read.Src != Base.Dst || Read.Offset ||
-        Read.Semantics.MemoryWidth != kDoubleWordBitWidth)
-      continue;
-    for (size_t K = J + 2; K + 1 < R.size(); ++K) {
-      const auto &I = *G.Index.find(R[K]);
-      if (I.Call != CallKind::None || I.Op == Operation::Exit ||
-          (I.Semantics.WritesDestination && I.Dst == Read.Dst))
-        break;
-      if (I.Form == OperandForm::BranchImm && I.Dst == Read.Dst &&
-          !I.Immediate && (I.Op == Operation::Eq || I.Op == Operation::Ne) &&
-          (I.Op == Operation::Eq) == (R[K + 1] == I.BranchTarget) &&
-          Tried.insert(I.Slot).second && fix(R, K))
-        return true;
-    }
-  }
+  for (size_t J = It - R.begin() + 1; J + 2 < R.size(); ++J)
+    if (tryEmptyCursorTest(G, R, J, [&](size_t K) {
+          return Tried.insert(R[K]).second && fix(R, K);
+        }))
+      return true;
   return false;
+}
+
+// Opening skipped calls can expose repeated invocations of one allocator.
+// Consider its initialized arm only after a certified earlier commit in
+// that same allocator. Ambiguous occurrences of its store do not count.
+static std::optional<std::pair<size_t, size_t>>
+repeatedCursor(const Graph &G, llvm::ArrayRef<unsigned> R,
+               llvm::ArrayRef<size_t> Commits, size_t From, size_t Read) {
+  if (Commits.size() < 2)
+    return std::nullopt;
+  llvm::SmallDenseMap<size_t, int, 4> Credit;
+  for (size_t PC : Commits)
+    ++Credit[PC];
+  for (size_t PC : R)
+    if (auto It = Credit.find(PC); It != Credit.end())
+      --It->second;
+  llvm::SmallDenseMap<std::pair<size_t, size_t>, size_t, 4> FirstCommit;
+  std::optional<size_t> Entry;
+  for (size_t K = From; K < Read; ++K) {
+    const auto &I = *G.Index.find(R[K]);
+    if (I.Call != CallKind::None || I.Op == Operation::Exit) {
+      Entry.reset();
+      if (G.guest(I) && *I.CallTarget == R[K + 1])
+        Entry = K + 1;
+      continue;
+    }
+    auto It = Credit.find(I.Slot);
+    if (!Entry || It == Credit.end() || It->second)
+      continue;
+    // A loop can commit twice in one activation, both after its entry.
+    auto First =
+        FirstCommit.try_emplace(std::pair{size_t(R[*Entry]), I.Slot}, K);
+    if (First.first->second >= *Entry)
+      continue;
+    size_t Branch;
+    if (tryEmptyCursorTest(G, R.take_front(K + 1), *Entry, [&](size_t Step) {
+          Branch = Step;
+          const auto &Test = *G.Index.find(R[Step]);
+          return Test.Width == kDoubleWordBitWidth &&
+                 Test.BranchTarget != after(Test);
+        }))
+      return std::pair{Branch, K};
+  }
+  return std::nullopt;
 }
 
 bool Search::expand(Route &R, const RouteFacts &Facts) {
@@ -747,6 +806,215 @@ void Search::separateMatches(Route &R, CallXProof &P, const RouteFacts &Facts,
   }
 }
 
+// Open only the skipped calls between a lost saved word and its reload.
+// ExitNext supplies the already indexed shortest normal continuation. A
+// nested call must be directly known too; no opaque effect is ignored.
+// Replay later validates the branch choices, stores and actual returns.
+static bool openGuardCalls(const Graph &G, Route &R, size_t From, size_t Read,
+                           llvm::ArrayRef<size_t> Conflicts) {
+  Route Closed(R.begin(), R.begin() + From);
+  Slots Pending;
+  size_t Added = 0;
+  auto enter = [&](const MedInstruction &I) {
+    if (!G.guest(I) || !G.canReturn(*I.CallTarget) ||
+        Pending.size() >= G.P.Config.MaxCallDepth)
+      return false;
+    Pending.push_back(*I.CallTarget);
+    return true;
+  };
+  for (size_t K = From; K < Read; ++K) {
+    const auto &Call = *G.Index.find(R[K]);
+    Closed.push_back(R[K]);
+    if (Call.Call == CallKind::None || after(Call) != R[K + 1])
+      continue;
+    if (!enter(Call))
+      return false;
+    while (!Pending.empty()) {
+      if (Added == kCallXQualificationRouteSteps - R.size() || !G.charge())
+        return false;
+      const auto PC = Pending.pop_back_val();
+      const auto &I = *G.Index.find(PC);
+      Closed.push_back(PC);
+      ++Added;
+      if (I.Op == Operation::Exit)
+        continue;
+      size_t Next = G.ExitNext[PC];
+      // Replay rejected this particular occurrence of a branch. Do not
+      // change other invocations of the same helper or any caller edge.
+      if (!Conflicts.empty() && Conflicts.front() == Closed.size() - 1) {
+        if (I.Semantics.Terminator != TerminatorKind::ConditionalJump)
+          return false;
+        Next = Next == *I.BranchTarget ? after(I) : *I.BranchTarget;
+        if (!G.canReturn(Next))
+          return false;
+        Conflicts = Conflicts.drop_front();
+      }
+      Pending.push_back(Next);
+      if (I.Call != CallKind::None && !enter(I))
+        return false;
+    }
+  }
+  if (!Added || !Conflicts.empty())
+    return false;
+  Closed.append(R.begin() + Read, R.end());
+  R = std::move(Closed);
+  return true;
+}
+
+// If two producers share a continuation, the shortest route can start
+// *after* the choice between them. Prefer an entry prefix only if replay
+// demonstrates it removes an independent decision in the continuation.
+bool Search::includeJoinedGuard(Route &R, CallXProof &P,
+                                const RouteFacts &Facts, size_t Target,
+                                size_t &Choices) {
+  if (!privateFrameSize(G) || Facts.Choices.empty() || G.entry(R.front()) ||
+      G.Pred[R.front()].size() < 2)
+    return false;
+  const auto Call =
+      llvm::find_if(R, [&](unsigned PC) { return G.guest(*G.Index.find(PC)); });
+  if (Call == R.end())
+    return false;
+  const auto Join = llvm::find(llvm::make_range(Call + 1, R.end()),
+                               after(*G.Index.find(*Call)));
+  if (Join == R.end() || G.Pred[*Join].size() < 2)
+    return false;
+
+  const auto Begin = static_cast<size_t>(Join - R.begin());
+  const auto Tail =
+      llvm::ArrayRef(R).drop_front(Begin).take_front(kCallXQualificationPrefix);
+  const auto Boundary = llvm::find_if(Tail, [&](unsigned PC) {
+    const auto &I = *G.Index.find(PC);
+    return I.Call != CallKind::None || I.Op == Operation::Exit;
+  });
+  const size_t End = Begin + (Boundary - Tail.begin());
+  const auto Tests = llvm::make_range(llvm::lower_bound(Facts.Choices, Begin),
+                                      llvm::lower_bound(Facts.Choices, End));
+  if (Tests.empty())
+    return false;
+  for (auto PC : G.Pred[R.front()]) {
+    if (!G.charge())
+      break;
+    const auto &Guard = *G.Index.find(PC);
+    if (Guard.Op != Operation::Eq || Guard.Form != OperandForm::BranchImm ||
+        Guard.Width != kDoubleWordBitWidth || Guard.BranchTarget != R.front())
+      continue;
+    const auto Match = llvm::find_if(Tests, [&](size_t K) {
+      const auto &Test = *G.Index.find(R[K]);
+      return Test.Op == Guard.Op && Test.Form == Guard.Form &&
+             Test.Width == Guard.Width && Test.Immediate == Guard.Immediate &&
+             Test.BranchTarget == R[K + 1];
+    });
+    if (Match == Tests.end())
+      continue;
+    const auto Reg = G.Index.find(R[*Match])->Dst;
+    size_t Read = *Match;
+    while (Read > Begin) {
+      --Read;
+      const auto &I = *G.Index.find(R[Read]);
+      if (I.Semantics.WritesDestination && I.Dst == Reg)
+        break;
+    }
+    const auto &Load = *G.Index.find(R[Read]);
+    if (Load.Op != Operation::Load || Load.Dst != Reg ||
+        Load.Semantics.MemoryWidth != Guard.Width)
+      continue;
+    const auto Prefix = G.prefix(PC, kCallXQualificationPrefix);
+    if (!G.entry(Prefix.empty() ? PC : Prefix.front()))
+      continue;
+    Route Q(Prefix.begin(), Prefix.end());
+    Q.push_back(PC);
+    const size_t Start = Q.size();
+    llvm::append_range(Q, R);
+    size_t ReadStep = Start + Read, TestStep = Start + *Match;
+    std::optional<size_t> OpenFrom;
+    llvm::SmallVector<size_t, 4> Conflicts;
+    auto open = [&] {
+      // Rebuild from the same caller route after correcting a newly
+      // opened branch. Its successors still have to return normally.
+      Q.resize(Start);
+      llvm::append_range(Q, R);
+      const auto Size = Q.size();
+      if (!openGuardCalls(G, Q, *OpenFrom, Start + Read, Conflicts))
+        return false;
+      ReadStep = Start + Read + (Q.size() - Size);
+      TestStep = Start + *Match + (Q.size() - Size);
+      return true;
+    };
+    bool Kept = false;
+    while (beginReplay(Q)) {
+      CallXProof Other;
+      RouteFacts Checked(G, Other);
+      auto M = G.initial();
+      auto T = verifyRoute(G.P, Q, M, Checked);
+      if (!T) {
+        llvm::consumeError(T.takeError());
+        if (Kept || !OpenFrom || !Checked.Conflict ||
+            *Checked.Conflict <= *OpenFrom || *Checked.Conflict >= ReadStep ||
+            (!Conflicts.empty() && *Checked.Conflict <= Conflicts.back()))
+          break;
+        Conflicts.push_back(*Checked.Conflict);
+        if (open())
+          continue;
+        break;
+      }
+      if (*T != Target || !beginReplay(Q))
+        break;
+      // Ordinary replay supplies the complete published proof. This
+      // separate check can rank it but cannot supply its target.
+      CallXProof Scratch;
+      RouteFacts Compare(G, Scratch);
+      Compare.Guard = RouteFacts::JoinedGuard{
+          Prefix.size(), ReadStep, Guard.Dst, {}, false, {}};
+      M = G.initial();
+      T = verifyRoute(G.P, Q, M, Compare);
+      if (!T) {
+        llvm::consumeError(T.takeError());
+        break;
+      }
+      if (*T != Target)
+        break;
+      if (Compare.Guard->OpaqueStep) {
+        if (OpenFrom)
+          break;
+        OpenFrom = Compare.Guard->OpaqueStep;
+        if (open())
+          continue;
+        break;
+      }
+      if (!Compare.Guard->Reloaded ||
+          llvm::is_contained(Compare.Choices, TestStep))
+        break;
+      if (Kept && Other.Allocations != P.Allocations)
+        break;
+      if (!Kept && OpenFrom) {
+        if (auto Arm =
+                repeatedCursor(G, Q, Other.Allocations, *OpenFrom, ReadStep)) {
+          Route Trial = Q;
+          if (fix(Trial, Arm->first, Arm->second)) {
+            // Keep the checked route if either replay of the proposed arm
+            // fails or the search budget ends. Do not inject a cursor value.
+            ReadStep = Trial.size() - (Q.size() - ReadStep);
+            TestStep = Trial.size() - (Q.size() - TestStep);
+            R = std::move(Q);
+            P = std::move(Other);
+            Choices = Checked.Choices.size();
+            Kept = true;
+            Q = std::move(Trial);
+            continue;
+          }
+        }
+      }
+      R = std::move(Q);
+      P = std::move(Other);
+      Choices = Checked.Choices.size();
+      return true;
+    }
+    if (Kept)
+      return true;
+  }
+  return false;
+}
+
 void Search::prepare(Route &R, size_t Start) {
   Route Linear(R.begin(), R.begin() + Start);
   // Prefer the non-overflow arm of a lowered flag select. The skip
@@ -799,7 +1067,7 @@ void Search::prepare(Route &R, size_t Start) {
   R = std::move(Linear);
 }
 
-bool Search::check(Route R) {
+bool Search::check(Route R, bool Forwarded) {
   // A branch can select one of two tables by skipping a single
   // definition. If that definition is the start of a proposed route
   // and has no other entry, include its selecting guard. Otherwise a
@@ -991,7 +1259,11 @@ bool Search::check(Route R) {
         !G.Index.find(**T) || !G.Reachable[**T])
       return false;
     size_t Choices = Facts.Choices.size();
-    if (Choices >= 3)
+    const bool Joined =
+        Want.Tagged && includeJoinedGuard(R, P, Facts, **T, Choices);
+    if (Forwarded && !Joined)
+      return false;
+    if (!Joined && Choices >= 3)
       separateMatches(R, P, Facts, **T, Choices);
     ++Verified;
     // An independently checked indirect edge can supply a caller to
@@ -1006,10 +1278,11 @@ bool Search::check(Route R) {
     }
     // A shorter constructor arm can bind a diverging method. If the
     // caller has a continuation to EXIT, prefer a checked binding that
-    // permits it. Diverging methods remain valid final targets. Otherwise
-    // prefer shorter routes, fewer opaque effects, then fewer choices.
-    const Cost C{G.canReturn(Result->Slot) && !G.canReturn(**T), R.size(),
-                 P.PrivateEffects.size(), Choices};
+    // permits it. Next prefer a producer whose entry fixes a formerly
+    // independent decision after the join. Otherwise prefer shorter
+    // routes, fewer opaque effects and fewer choices.
+    const Cost C{G.canReturn(Result->Slot) && !G.canReturn(**T), !Joined,
+                 R.size(), P.PrivateEffects.size(), Choices};
     if (Best && *Best <= C)
       return false;
     if (Best)
@@ -1315,7 +1588,8 @@ void Search::includeValidator(llvm::ArrayRef<size_t> Setup, size_t Begin,
   }
 }
 
-bool Search::propose(size_t Start, const Route &Interior, bool Arguments) {
+bool Search::propose(size_t Start, const Route &Interior, bool Arguments,
+                     bool Forwarded) {
   Route R;
   if (Initialize) {
     R = setup(Start);
@@ -1339,7 +1613,7 @@ bool Search::propose(size_t Start, const Route &Interior, bool Arguments) {
     Start = Towards.lookup(Start);
     R.push_back(Start);
   }
-  return Start == Result->Slot && check(std::move(R));
+  return Start == Result->Slot && check(std::move(R), Forwarded);
 }
 
 // Some callers package a returned trait object in a second dispatch
@@ -1389,14 +1663,27 @@ bool Search::nested(size_t Start, Slots &Steps, unsigned Depth) {
       break;
     if (!interested(Seed))
       continue;
-    size_t S = after(*G.Index.find(Seed));
+    const auto &Literal = *G.Index.find(Seed);
+    size_t S = after(Literal);
     const auto *Next = G.Index.find(S);
+    // A caller may forward the table to another argument before calling
+    // the constructor. Keep the copies in the proposed path.
+    const auto BeginArguments = S;
+    while (Want.Tagged && Next && Next->Op == Operation::Mov &&
+           Next->Form == OperandForm::DstSrc &&
+           Next->Width == kDoubleWordBitWidth && Next->Src == Literal.Dst &&
+           Next->Dst >= kFirstArgumentRegister &&
+           Next->Dst < kFirstCalleeSavedRegister && Next->Dst != Literal.Dst &&
+           S - BeginArguments < kCallXQualificationPrefix && G.charge()) {
+      S = after(*Next);
+      Next = G.Index.find(S);
+    }
     const Route *Box =
         Next && G.guest(*Next) ? &ctor(*Next->CallTarget) : nullptr;
     const bool Inline = Next && Next->Op == Operation::Store &&
                         Next->Form == OperandForm::StoreReg &&
                         Next->Offset == 8 && Next->Dst == kReturnRegister &&
-                        Next->Src == G.Index.find(Seed)->Dst;
+                        Next->Src == Literal.Dst;
     if (Want.Tagged && !Inline && (!Box || Box->empty()))
       continue;
     Route R;
@@ -1406,6 +1693,9 @@ bool Search::nested(size_t Start, Slots &Steps, unsigned Depth) {
       size_t PC = J + 1 < Steps.size() ? Steps[J + 1] : Seed;
       pathTo(R, Entry, PC, Prev);
     }
+    for (auto PC = BeginArguments; PC < S; PC = after(*G.Index.find(PC)))
+      R.push_back(PC);
+    const bool Forwarded = S != BeginArguments;
     if (Inline) {
       for (size_t K = R.size(); K; --K) {
         const auto &I = *G.Index.find(R[K - 1]);
@@ -1441,7 +1731,7 @@ bool Search::nested(size_t Start, Slots &Steps, unsigned Depth) {
       }
       for (size_t J = Steps.size(); J > 1; --J)
         returns(after(*G.Index.find(Steps[J - 1])), Copy);
-      return propose(Start, Copy);
+      return propose(Start, Copy, /*Arguments=*/false, Forwarded);
     };
     Route Tail;
     returns(S, Tail);

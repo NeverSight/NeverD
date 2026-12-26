@@ -36,7 +36,8 @@ static void check(const Text &Code, size_t Site, CallXProofKind Expected,
                   const CallXQualificationOptions &Options = {},
                   llvm::ArrayRef<uint8_t> Data = {},
                   std::optional<size_t> Target = std::nullopt,
-                  llvm::ArrayRef<size_t> Witness = {}) {
+                  llvm::ArrayRef<size_t> Witness = {},
+                  llvm::ArrayRef<std::pair<size_t, unsigned>> Visits = {}) {
   SCOPED_TRACE(Site);
   auto Image = test::makeImage(Code, Data);
   if (!Data.empty()) {
@@ -56,6 +57,8 @@ static void check(const Text &Code, size_t Site, CallXProofKind Expected,
   EXPECT_EQ(It->TargetSlot, Target);
   if (!Witness.empty())
     EXPECT_EQ(llvm::ArrayRef<size_t>(It->Witness), Witness);
+  for (auto [Slot, Count] : Visits)
+    EXPECT_EQ(llvm::count(It->Witness, Slot), Count) << Slot;
 }
 
 TEST(SBFCallXQualification, ReserveRequiresEveryGuardAndCaller) {
@@ -233,6 +236,174 @@ TEST(SBFCallXQualification, CommittedAllocationReturnsTaggedBox) {
   check(Broken, 4, CallXProofKind::Unresolved, {}, Data);
   Code[14] = encode(Opcode::ST_DW_REG, 0, 7, 16);
   check(Code, 4, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, PreferTheGuardedTaggedResultAtAJoin) {
+  // The shorter constructor is selected only for other input lengths.
+  // The continuation checks the original length in a caller spill.
+  Text Code{encode(Opcode::ST_DW_REG, 10, 5, -80),
+            encode(Opcode::JEQ64_IMM, 5, 0, 4, 17), // -> 6
+            encode(Opcode::JEQ64_IMM, 5, 0, 3, 18),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 11), // -> 15
+            encode(Opcode::JA, 0, 0, 2),
+            encode(Opcode::EXIT),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 12), // -> 19
+            encode(Opcode::MOV64_REG, 7, 0),
+            encode(Opcode::LD_DW_REG, 1, 10, -80),
+            encode(Opcode::JEQ64_IMM, 1, 0, 1, 17),
+            encode(Opcode::EXIT),
+            encode(Opcode::LD_DW_REG, 3, 7, 7),
+            encode(Opcode::LD_DW_REG, 2, 3),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::EXIT)};
+  llvm::append_range(Code, test::loadImm64(3, 0x19280));
+  Code.push_back(encode(Opcode::CALL_IMM, 0, 1, 0, 6)); // -> 24
+  Code.push_back(encode(Opcode::EXIT));
+  llvm::append_range(Code, test::loadImm64(3, 0x192a0));
+  Code.push_back(encode(Opcode::MOV64_REG, 5, 3));
+  Code.push_back(encode(Opcode::CALL_IMM, 0, 1, 0, 1)); // -> 24
+  Code.push_back(encode(Opcode::EXIT));
+  const auto Box = taggedConstructor();
+  llvm::append_range(Code, llvm::ArrayRef(Box).drop_front(10));
+  llvm::SmallVector<uint8_t, 64> Data;
+  llvm::append_range(Data, table(31, 38));
+  llvm::append_range(Data, table(38, 31));
+  check(Code, 13, CallXProofKind::SelectedRoute, {}, Data, 38,
+        {0,  1,  6,  19, 21, 22, 24, 25, 26, 27, 32, 34, 35,
+         36, 37, 28, 29, 30, 23, 7,  8,  9,  11, 12, 13});
+
+  // Neither a different frame word nor a different length should
+  // promote this constructor. A missing allocation is not a proof.
+  auto Other = Code;
+  Other[8] = encode(Opcode::LD_DW_REG, 1, 10, -72);
+  check(Other, 13, CallXProofKind::SelectedRoute, {}, Data, 31);
+  Other = Code;
+  Other[9] = encode(Opcode::JEQ64_IMM, 1, 0, 1, 16);
+  check(Other, 13, CallXProofKind::SelectedRoute, {}, Data, 31);
+  Other = Code;
+  Other[0] = encode(Opcode::ST_DW_REG, 10, 4, -80);
+  check(Other, 13, CallXProofKind::SelectedRoute, {}, Data, 31);
+
+  // An overlapping store in the caller invalidates the saved scalar.
+  // Read the object through r0 directly; moving it to r7 is unnecessary.
+  Other = Code;
+  Other[7] = encode(Opcode::ST_B_REG, 10, 6, -75);
+  Other[11] = encode(Opcode::LD_DW_REG, 3, 0, 7);
+  check(Other, 13, CallXProofKind::SelectedRoute, {}, Data, 31);
+
+  // Different register, constant and displacement; the chosen producer
+  // still depends on precisely the value reloaded at the join.
+  Other = Code;
+  Other[0] = encode(Opcode::ST_DW_REG, 10, 4, -56);
+  Other[1] = encode(Opcode::JEQ64_IMM, 4, 0, 4, 23);
+  Other[8] = encode(Opcode::LD_DW_REG, 1, 10, -56);
+  Other[9] = encode(Opcode::JEQ64_IMM, 1, 0, 1, 23);
+  check(Other, 13, CallXProofKind::SelectedRoute, {}, Data, 38);
+
+  // The caller saves another argument before its test. Distinct full
+  // frame coordinates do not alias, but a byte written inside the
+  // saved argument, even at a different displacement, kills its value.
+  Other = Code;
+  Other.insert(Other.begin() + 1, encode(Opcode::ST_DW_REG, 10, 4, -72));
+  llvm::SmallVector<uint8_t, 64> Shifted;
+  llvm::append_range(Shifted, table(32, 39));
+  llvm::append_range(Shifted, table(39, 32));
+  check(Other, 14, CallXProofKind::SelectedRoute, {}, Shifted, 39);
+  Other[1] = encode(Opcode::ST_B_REG, 10, 4, -77);
+  check(Other, 14, CallXProofKind::SelectedRoute, {}, Shifted, 32);
+
+  // Store through a displaced frame-pointer copy. Equal immediates do
+  // not relate two different effective addresses.
+  Other = Code;
+  Other[0] = encode(Opcode::ST_DW_REG, 6, 5, -16);
+  Other.insert(Other.begin(), {encode(Opcode::MOV64_REG, 6, 10),
+                               encode(Opcode::ADD64_IMM, 6, 0, 0, -64)});
+  Shifted.clear();
+  llvm::append_range(Shifted, table(33, 40));
+  llvm::append_range(Shifted, table(40, 33));
+  check(Other, 15, CallXProofKind::SelectedRoute, {}, Shifted, 40);
+  Other[1] = encode(Opcode::ADD64_IMM, 6, 0, 0, -56);
+  check(Other, 15, CallXProofKind::SelectedRoute, {}, Shifted, 33);
+
+  // The guarded constructor alone calls a helper with two paths to its
+  // return. Skipping it is not a proof that the caller's word survived.
+  // Replaying one complete normal return permits a store in its own frame.
+  Other = Code;
+  const size_t Constructor = Other.size();
+  Other[22] = encode(Opcode::CALL_IMM, 0, 1, 0, Constructor - 23);
+  const size_t Helper = Constructor + 8;
+  Other.push_back(Code[24]); // retain the original table argument
+  Other.push_back(
+      encode(Opcode::CALL_IMM, 0, 1, 0, Helper - (Constructor + 2)));
+  Other.push_back(Code[25]);
+  Other.push_back(Code[26]);
+  Other.push_back(encode(Opcode::CALL_IMM, 0, 1, 0, 32 - int(Constructor + 5)));
+  llvm::append_range(Other, llvm::ArrayRef(Code).slice(28, 3));
+  llvm::append_range(Other, Text{encode(Opcode::JEQ64_IMM, 4, 0, 1, 23),
+                                 encode(Opcode::MOV64_REG, 5, 4),
+                                 encode(Opcode::ST_B_IMM, 10, 0, -75, 2),
+                                 encode(Opcode::EXIT)});
+  Other.insert(Other.begin(), encode(Opcode::MOV64_REG, 6, 10));
+  Shifted.clear();
+  llvm::append_range(Shifted, table(32, 39));
+  llvm::append_range(Shifted, table(39, 32));
+  check(Other, 14, CallXProofKind::SelectedRoute, {}, Shifted, 39);
+  // The shorter edge to the return contradicts the table address in r7.
+  // Use the longer returning arm, and check the writes on that arm too.
+  auto Longer = Other;
+  Longer[Helper + 1] = encode(Opcode::JEQ64_IMM, 7, 0, 1, 0);
+  check(Longer, 14, CallXProofKind::SelectedRoute, {}, Shifted, 39);
+  Longer[Helper + 2] = encode(Opcode::ST_B_IMM, 6, 0, -75, 2);
+  check(Longer, 14, CallXProofKind::SelectedRoute, {}, Shifted, 32);
+
+  // Two guarded calls use the same bump allocator. Keep the empty cursor
+  // for the first call; prefer reusing it only after the earlier commit.
+  auto Repeated = Other;
+  const size_t Bump = Repeated.size();
+  Repeated[Helper + 1] =
+      encode(Opcode::CALL_IMM, 0, 1, 0, int(Bump - Helper - 2));
+  Repeated[Helper + 2] =
+      encode(Opcode::CALL_IMM, 0, 1, 0, int(Bump - Helper - 3));
+  llvm::append_range(Repeated, test::loadImm64(3, kHeapStart));
+  Repeated.push_back(encode(Opcode::LD_DW_REG, 2, 3));
+  llvm::append_range(Repeated, test::loadImm64(0, kHeapStart + 1024));
+  llvm::append_range(Repeated, Text{encode(Opcode::JEQ64_IMM, 2, 0, 1),
+                                    encode(Opcode::MOV64_REG, 0, 2),
+                                    encode(Opcode::SUB64_IMM, 0, 0, 0, 8),
+                                    encode(Opcode::ST_DW_REG, 3, 0),
+                                    encode(Opcode::EXIT)});
+  check(Repeated, 14, CallXProofKind::SelectedRoute, {}, Shifted, 39, {},
+        {{Bump + 6, 1}, {Bump + 8, 2}});
+  // Two certified stores in one activation cannot justify changing the
+  // cursor check at that activation's entry: both commits follow the test.
+  auto Loop = Repeated;
+  Loop[Helper + 1] = encode(Opcode::MOV64_IMM, 4, 0, 0, 2);
+  Loop[Bump + 9] = encode(Opcode::SUB64_IMM, 4, 0, 0, 1);
+  Loop.push_back(encode(Opcode::JNE64_IMM, 4, 0, -3));
+  Loop.push_back(encode(Opcode::EXIT));
+  check(Loop, 14, CallXProofKind::SelectedRoute, {}, Shifted, 39, {},
+        {{Bump + 6, 0}, {Bump + 8, 2}});
+
+  // A different header word is not initialized by the previous commit.
+  Repeated[Bump + 2] = encode(Opcode::LD_DW_REG, 2, 3, 8);
+  check(Repeated, 14, CallXProofKind::SelectedRoute, {}, Shifted, 39, {},
+        {{Bump + 6, 0}, {Bump + 8, 2}});
+
+  // Same store through the root frame, unproved nested call, and a body
+  // with no normal return. None can establish the guarded constructor.
+  Other[Helper + 3] = encode(Opcode::ST_B_IMM, 6, 0, -75, 2);
+  check(Other, 14, CallXProofKind::SelectedRoute, {}, Shifted, 32);
+  Other[Helper + 3] = encode(Opcode::CALL_REG, 4);
+  check(Other, 14, CallXProofKind::SelectedRoute, {}, Shifted, 32);
+  Other[Helper + 1] = encode(Opcode::JA, 0, 0, -1);
+  check(Other, 14, CallXProofKind::SelectedRoute, {}, Shifted, 32);
+
+  CallXQualificationOptions Options;
+  Options.PrivateFrames = false;
+  check(Code, 13, CallXProofKind::SelectedRoute, Options, Data, 31);
+  Options.PrivateFrames = true;
+  Options.FreshAllocations = false;
+  check(Code, 13, CallXProofKind::Unresolved, Options, Data);
 }
 
 TEST(SBFCallXQualification, BorrowedWriterTracksActualPairAndSlot) {
