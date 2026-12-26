@@ -202,6 +202,16 @@ struct CalleeFacts {
   /// What is stated of the function (FastPrototype.h), where its code bears
   /// that out: Arguments is then what it states.
   const StatedFunction *Stated = nullptr;
+  /// The bytes a prototype says it takes in the integer argument register at
+  /// \p Position, of \p Width bytes, or zero where none says.
+  unsigned declaredBytes(unsigned Position, unsigned Width) const {
+    if (!Declared || Position >= Arguments.RegisterBytes.size())
+      return 0;
+    if (const unsigned Bytes = Arguments.RegisterBytes[Position])
+      return Bytes;
+    // What is stated names every argument that leaves some unspecified.
+    return Stated ? Width : 0;
+  }
   /// Where the convention passes arguments on the stack: Arguments.Stack
   /// counts its arguments, as a catalog does, and one of them may take
   /// more than a word, so a call passes at least that many words.

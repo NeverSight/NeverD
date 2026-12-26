@@ -19749,12 +19749,30 @@ slice exposes a value of that width. For example, after `setne al` and
 Reading AX also consumes the previous AH. Both operands share one
 `kMaxByteSliceNodes` budget per slice. Once it is spent, a `SUBBYTES`
 node keeps the remaining operand, offset and width.
-A function every return of which leaves the integer result register's other
-bytes as its caller handed them returns only the bytes it wrote, as the main
-pipeline types such a result: `return *(uint64_t *)rdi != 0;`, not the
-caller's bytes merged with it (`FunctionPrinter::narrowResult`). Where one
-way returns the whole register, or a jump hands back what another function
-returns, the whole register is the result.
+What an instruction writes to a register's low bytes says nothing of the
+others, and a compiler that means a narrow value leaves in them whatever the
+register held. So the graph tells two such writes apart (a piece's `Aux`).
+Over what the register merely still held, the value the block was entered
+with, what a call left there or a value another instruction has read
+already, the bytes written are the whole value (`ValueGraph::LowOnly`): a
+call or a return reads them alone, `f(rdi, *(uint8_t *)rsi)`. Over a value
+the block wrote and nothing has read yet, or by an AND, OR, XOR or NOT of
+those same bytes in place, which compilers narrow on wide registers, the
+write is a merge of the two (`ValueGraph::Whole`) and is written as one.
+Neither is a guess about the other bytes: where anything the text shows
+reads them, it shows them merged. A convention that makes a caller extend a
+narrow argument, as System V's does to four bytes, makes the extension part
+of the value (`RegisterModel::ExtendedArgumentBytes`), and a callee known to
+take more bytes than were written is passed the register.
+What a block leaves in a register for later blocks is read the same way.
+The flow finds which bytes of it any of them can read, through the values
+made of it and what every call and jump takes (`FunctionFlow::demandedBytes`),
+and where those are only bytes the block wrote, it is written as leaving
+that many (`FunctionFlow::narrowWrites`). A function returns only the low
+bytes of its integer result register where on some way to a return they are
+all it wrote there (`FunctionFlow::resultBytes`), as the main pipeline types
+such a result: `return *(uint64_t *)rdi != 0;`, headed `uint8_t`, on every
+way, also where another returns a register written whole or what a call left.
 
 What a function takes and returns can be stated: `StatedFunctions` has, for
 an entry, each argument's bytes and whether it is a number of a floating

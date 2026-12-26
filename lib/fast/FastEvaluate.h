@@ -280,6 +280,9 @@ struct BlockBody {
   /// What the block did last to the integer result cell, to the floating
   /// one and to the integer one's second half: ResultUse bits.
   uint8_t ResultUses[3] = {0, 0, 0};
+  /// Where the block last wrote only the low bytes of the integer result
+  /// cell, over what it merely still held (ValueGraph::LowOnly): how many.
+  uint8_t ResultLowBytes = 0;
   /// The memory order where it ends.
   uint32_t OrderOut = 0;
   /// Of the words above the address the function's caller is returned to
@@ -609,6 +612,8 @@ private:
     uint8_t Part = 0;
     uint8_t LowSize = 0;
     bool Touched = false;
+    /// Low is all of the value: ValueGraph::LowOnly, or Whole.
+    uint8_t Rest = ValueGraph::Whole;
   };
 
   /// One pass over the blocks. False with Refusal set on an operation the
@@ -774,6 +779,10 @@ private:
   std::vector<uint8_t> ResultPlace;
   /// By argument position: the instruction that last wrote the cell.
   uint32_t WrittenBy[16] = {};
+  /// By argument position, and of the integer result cell: the instruction
+  /// that read it first since it was written.
+  uint32_t FirstReader[16] = {};
+  uint32_t ResultReader = 0;
   /// Argument positions the block wrote and then read from another
   /// instruction, and those it read or wrote at all.
   uint16_t ReadSinceWritten = 0;
@@ -784,6 +793,16 @@ private:
   void level(const WalkOp &Op, Value &A, Value &B);
   void noteRead(uint32_t Cell);
   void noteWrite(uint32_t Cell);
+  /// What the other bytes of \p Cell are to an instruction about to write
+  /// its low bytes alone: part of the value (ValueGraph::Whole) where the
+  /// block wrote the register for this write to complete, which is where
+  /// nothing else read it since; and otherwise what the register happened
+  /// to hold (LowOnly).
+  uint8_t restOf(uint32_t Cell) const;
+  /// Whether \p New, about to replace the low bytes of \p Cell, is those
+  /// with some bits changed, as `or $1, %cl` tags a pointer: the register's
+  /// value is then all of it, but where those were a value of their own.
+  bool changesInPlace(uint32_t Cell, Value New);
   /// The integer result cell, the floating one and the integer one's
   /// second half: ResultUse bits of the block so far, and the instruction
   /// that last wrote each.

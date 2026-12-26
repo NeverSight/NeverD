@@ -61,7 +61,9 @@ enum class ValueKind : uint8_t {
   /// LowIR operation Opcode applied to A, B and C, in the order of its
   /// inputs.
   Operation,
-  /// A with the bytes from byte offset C on replaced by B.
+  /// A with the bytes from byte offset C on replaced by B. Aux says whether
+  /// A's other bytes are any part of the value, as ValueGraph::Whole and
+  /// LowOnly.
   Piece,
 };
 
@@ -140,8 +142,23 @@ public:
   Value bytes(Value V, unsigned Offset, unsigned Size);
   /// \p V widened with zeros to \p Size bytes.
   Value zeroExtended(Value V, unsigned Size);
+  /// Whether the bytes a write of a register's low ones left there are part
+  /// of the value: they are where the code put them there for that write to
+  /// complete, and are not where the register merely still held them, as
+  /// where `mov dl, 1` passes a truth value.
+  enum : uint8_t { Whole = 0, LowOnly = 1 };
   /// \p Old with \p New's bytes written from byte \p Offset on.
-  Value piece(Value Old, Value New, unsigned Offset);
+  Value piece(Value Old, Value New, unsigned Offset, uint8_t Rest = Whole);
+  /// Whether \p V is \p Old with its low bytes replaced by \p New: a piece
+  /// of it, or the read-modify-write x86's setcc lifts to,
+  /// `old & ~mask | zext(new)`, whose mask clears exactly those bytes.
+  bool lowBytesWritten(Value V, Value &Old, Value &New) const;
+  /// Every piece, in the order they were made.
+  llvm::ArrayRef<Value> pieces() const { return Pieces; }
+  /// The low bytes that are all of the value a register holds, where a
+  /// write of only those made it, or a copy of such a register: the value
+  /// written, or NoValue where the whole register is the value.
+  Value lowOnly(Value V) const;
   /// The value whose low bytes are \p Low and whose remaining bytes are
   /// \p High, \p Size bytes together.
   Value joined(Value High, Value Low);
@@ -265,6 +282,7 @@ private:
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
   std::vector<Value> LowEntryReads;
+  std::vector<Value> Pieces;
   /// By value: a constant inside the watched range that only counter()
   /// has made.
   std::vector<uint8_t> OnlyCounted;

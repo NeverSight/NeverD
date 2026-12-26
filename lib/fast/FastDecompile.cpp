@@ -451,6 +451,10 @@ public:
   void analyzeReturns(const CallFacts &Facts, bool Nothing) {
     Flow.setReturns(Nothing, Facts.stated(Function.Entry));
     Flow.analyze(Graph, Body, &Facts);
+    // What a block writes of a register for later ones is read as narrow as
+    // they read it.
+    if (Flow.narrowWrites(Graph, Body, Values))
+      Flow.analyze(Graph, Body, &Facts);
   }
   /// The argument cells the function last analyzed reads as passed.
   ArgumentShape takes() const { return Flow.parameters(Graph); }

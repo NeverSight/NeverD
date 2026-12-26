@@ -17524,12 +17524,26 @@ conflicting native service signatures, missing types and indirect results.
 `FastDecompile.Kernel*` checks the headings and calls that use those
 declarations, including unused stack arguments, partial register writes,
 an adjacent local and a callee with a truncated instruction.
+`FastPartialWriteTests.cpp` covers x86-64's writes of a register's low
+bytes, the same code read as a Windows and as a System V image: a byte set
+for an argument over what the register held or over an address another
+instruction has read, passed as that byte, also where each way to the call
+sets one; a byte written over a value nothing has read yet and an OR in
+place, passed as the merge they are; System V's narrow argument, which the
+caller extends, passed with what the register held; a result only the low
+byte of which was written on one way, returned as that byte on all; and
+what a block leaves for later ones, which is the byte where they read the
+byte and the whole value where a loop shifts it up. The `FastDecompile.Kernel*`
+tests cover a callee declared to take the whole register.
 `FastPrototypeTests.cpp` states what functions take and return: a heading
 with an argument the code never reads, a call that passes what is stated and
 no more, a result stated as nothing, as a number and as four bytes, a
 statement the convention has no place for, code that reads more than is
 stated, an image with nothing stated, and the same text whole, by pages and
-through a reader.
+through a reader. When a heading's width changes, run
+`fast_text_check.py --run` on optimized and unoptimized ELF code of both GCC
+and Clang: a heading narrower than its callers read passes every test of
+that function's own text.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add read as C's operations, and a conversion that rounds toward

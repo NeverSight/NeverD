@@ -2478,9 +2478,10 @@ TEST(FastDecompile, ARegisterSavedAgainPastItsRestoreIsSavedNotStored) {
 
 // x86's setcc writes the low byte of a register and keeps the others. A
 // function that returns so returns that byte, as the main pipeline types
-// it: its caller's own bytes are none of its result. A register a block
-// writes the low byte of is written so, without reading what the others
-// held. Where one way returns the whole register, all of it is the result.
+// it: its caller's own bytes are none of its result. Where only the byte is
+// read of a register a block writes the low byte of, the register is written
+// as the byte. Where one way returns the whole register and another only the
+// byte, no more than the byte is known of every result.
 TEST(FastDecompile, ASetccResultIsTheByteItSets) {
   constexpr uint8_t First[] = {
       0x48, 0x83, 0x3f, 0x00, // 0x401000 f: cmp qword [rdi], 0
@@ -2533,14 +2534,16 @@ TEST(FastDecompile, ASetccResultIsTheByteItSets) {
   const std::string F = fasttest::functionText(Out, "f");
   EXPECT_NE(F.find("return *(uint64_t *)rdi != 0;"), std::string::npos) << Out;
   const std::string F2 = fasttest::functionText(Out, "f2");
-  EXPECT_NE(F2.find("*(uint8_t *)&rcx = rdi != rsi;"), std::string::npos)
-      << Out;
+  EXPECT_NE(F2.find(" rcx = rdi != rsi;"), std::string::npos) << Out;
+  EXPECT_NE(F2.find("return (uint8_t)rcx;"), std::string::npos) << Out;
   EXPECT_EQ(F2.find("0xffffffffffffff00"), std::string::npos) << Out;
-  const std::string F3 = fasttest::functionText(Out, "f3");
-  EXPECT_NE(F3.find("0xffffffffffffff00"), std::string::npos) << Out;
-  const std::string F4 = fasttest::functionText(Out, "f4");
-  EXPECT_NE(F4.find("0xffffffffffffff00"), std::string::npos) << Out;
-  EXPECT_EQ(F4.find("(uint8_t)"), std::string::npos) << Out;
+  for (const char *Name : {"f3", "f4"}) {
+    const std::string Mixed = fasttest::functionText(Out, Name);
+    EXPECT_TRUE(Mixed.starts_with("uint8_t ")) << Out;
+    EXPECT_NE(Mixed.find("return rsi;"), std::string::npos) << Out;
+    EXPECT_NE(Mixed.find("return (int64_t)rsi < 5;"), std::string::npos) << Out;
+    EXPECT_EQ(Mixed.find("0xffffffffffffff00"), std::string::npos) << Out;
+  }
 }
 
 // libstdc++ combines two partial register writes with a wider OR and then

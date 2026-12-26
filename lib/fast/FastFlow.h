@@ -256,6 +256,8 @@ public:
     ReturnsNothing = Nothing;
     StatedResult =
         Known && Known->Stated ? Known->Stated->Returns : Result::Unknown;
+    StatedBytes =
+        StatedResult == Result::Integer ? Known->Stated->ResultBytes : 0;
     ReturnsArgument = false;
     if (StatedResult == Result::Integer)
       ReturnsArgument =
@@ -268,6 +270,20 @@ public:
           Registers.FloatArguments.front() == Registers.FloatResult;
   }
   bool returnsNothing() const { return ReturnsNothing; }
+  /// The low bytes of the integer result cell that are the function's
+  /// result, as is stated of it; or where some way to a return writes only
+  /// the low bytes of the cell, over what it merely still held, as
+  /// `mov al, 1` does to return a truth value: as many as the widest such
+  /// write leaves. Zero for the whole cell.
+  unsigned resultBytes() const { return ResultBytes; }
+  /// Rewrites, among the cells the blocks of \p Body leave for later ones,
+  /// each write of a cell's low bytes that keeps the others where nothing
+  /// reads those: what the cell then holds is the bytes written, widened
+  /// with zeros. True where it rewrote one, after which \p Body is to be
+  /// analyzed again. For the body analyze() was given, whose values are
+  /// \p Values.
+  bool narrowWrites(const FunctionGraph &Graph, FunctionBody &Body,
+                    ValueGraph &Values) const;
 
   /// The argument positions, numbered as a statement's ArgumentsWritten
   /// numbers them, whose cells the transfer \p S reads. Where the callee's
@@ -454,11 +470,28 @@ private:
   /// too, and the address a call of the next instruction pushes is no
   /// value the function was passed.
   bool findUnreadStores(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Which bytes of each value something reads: a statement all of what it
+  /// names but a store nothing reads, what a callee takes and what the
+  /// function returns; a later block what it reads of a register; and a
+  /// value as much of each operand as its own bytes read take. By block and
+  /// tracked cell, \p Out gets the bytes later blocks read of what it holds
+  /// where the block ends, and \p In those the block reads of what it holds
+  /// where it starts. With \p AnyResult the function is taken to return
+  /// what every return finds in the result cells, whether or not it does.
+  void demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
+                     bool AnyResult, std::vector<uint64_t> &In,
+                     std::vector<uint64_t> &Out) const;
+  /// Above the bytes something reads of a cell of at most eight: those that
+  /// only a call reads, of what it is passed in the register.
+  static constexpr unsigned PassedShift = 8;
   /// The argument cells, by index, whose incoming value the function reads
   /// no byte of, though the liveness has it read where a write of some of
   /// a cell's bytes keeps the others (RegisterModel::WritesArgumentBytes).
   uint64_t undemandedArguments(const FunctionGraph &Graph,
                                const FunctionBody &Body) const;
+  /// What resultBytes() answers where nothing is stated of the result.
+  unsigned lowResult(const FunctionGraph &Graph,
+                     const FunctionBody &Body) const;
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
@@ -471,6 +504,8 @@ private:
   bool ReturnsNothing = false;
   /// What setReturns() was told.
   Result StatedResult = Result::Unknown;
+  unsigned StatedBytes = 0;
+  unsigned ResultBytes = 0;
   bool ReturnsArgument = false;
   bool ForwardInteger = false;
   bool ForwardFloat = false;

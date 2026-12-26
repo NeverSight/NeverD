@@ -331,11 +331,12 @@ Value BlockEvaluator::cell(uint32_t Cell) {
                     ? S.V
                     : Values.bytes(S.V, S.Part * Width, Width);
   if (S.Low != NoValue) {
-    Whole = Values.piece(Whole, S.Low, 0);
+    Whole = Values.piece(Whole, S.Low, 0, S.Rest);
     S.V = Whole;
     S.Part = 0;
     S.Low = NoValue;
     S.LowSize = 0;
+    S.Rest = ValueGraph::Whole;
   }
   return Whole;
 }
@@ -351,7 +352,49 @@ BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
   S.Part = static_cast<uint8_t>(Part);
   S.Low = NoValue;
   S.LowSize = 0;
+  S.Rest = ValueGraph::Whole;
   S.Stamp = ++Tick;
+}
+
+uint8_t BlockEvaluator::restOf(uint32_t Cell) const {
+  const CellState &S = Cells[Cell];
+  if (S.Stamp <= lostTick(Cell))
+    return ValueGraph::LowOnly;
+  // An earlier write of the low bytes says it of this one too.
+  if (S.Low != NoValue)
+    return S.Rest;
+  if (const ValueNode &N = Values.node(S.V);
+      S.Part == 0 && N.Kind == ValueKind::Piece)
+    return N.Aux;
+  bool Read = false;
+  if (ResultPlace[Cell] == 0)
+    Read = (ResultUses[0] & ResultReadSince) && ResultReader != Instruction;
+  if (const uint8_t Position = ArgumentPosition[Cell]; Position != 0)
+    Read |= ((ReadSinceWritten >> (Position - 1)) & 1) &&
+            FirstReader[Position - 1] != Instruction;
+  return Read ? ValueGraph::LowOnly : ValueGraph::Whole;
+}
+
+bool BlockEvaluator::changesInPlace(uint32_t Cell, Value New) {
+  const ValueNode N = Values.node(New);
+  if (N.Kind != ValueKind::Operation)
+    return false;
+  // A compiler works on the low byte of a wider value where the operation
+  // leaves the rest alone; a sum would lose its carry.
+  switch (N.Opcode) {
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+  case NdOp::INT_NOT:
+    break;
+  default:
+    return false;
+  }
+  const Value Held = cell(Cell);
+  if (Values.lowOnly(Held) != NoValue)
+    return false;
+  const Value Old = Values.bytes(Held, 0, N.Size);
+  return !Values.isConstant(Old) && (N.A == Old || N.B == Old);
 }
 
 bool BlockEvaluator::startsAnother(va_t Address) const {
@@ -368,10 +411,13 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
     AddressRead = true;
   if (const uint8_t K = ResultPlace[Cell]; K != NoResult) {
     uint8_t &Use = ResultUses[K];
-    if (!(Use & (ResultWritten | ResultLeftByCall)))
+    if (!(Use & (ResultWritten | ResultLeftByCall))) {
       Use |= ResultReadFirst;
-    else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction)
+    } else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction) {
+      if (K == 0 && !(Use & ResultReadSince))
+        ResultReader = Instruction;
       Use |= ResultReadSince;
+    }
     // An instruction reads an integer result a call left.
     if (K != 1)
       if (const uint32_t Lost = lostTick(Cell);
@@ -388,8 +434,11 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
   // The instruction that writes a register may read it back to finish the
   // write.
   if (Cells[Cell].Stamp > lostTick(Cell) &&
-      WrittenBy[Position - 1] != Instruction)
+      WrittenBy[Position - 1] != Instruction) {
+    if (!(ReadSinceWritten & Bit))
+      FirstReader[Position - 1] = Instruction;
     ReadSinceWritten |= Bit;
+  }
 }
 
 LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteWrite(uint32_t Cell) {
@@ -510,6 +559,25 @@ bool BlockEvaluator::writeRegister(const NdVar &Var, Value V) {
   if (!Registers.locate(Var.Offset, Cell, Within))
     return fail("a register outside the register file is written");
   const unsigned Width = Registers.cellBytes(Cell);
+  // A setcc of a register's low byte writes the whole register back, the
+  // rest of it as it read it.
+  Value Low = NoValue;
+  uint8_t Rest = ValueGraph::Whole;
+  if (Within == 0 && Var.Size < Width) {
+    Rest = restOf(Cell);
+    if (Rest == ValueGraph::LowOnly && Cells[Cell].Low == NoValue &&
+        changesInPlace(Cell, V))
+      Rest = ValueGraph::Whole;
+  } else if (Within == 0 && Var.Size == Width &&
+             Values.isOperation(V, NdOp::INT_OR)) {
+    const CellState &S = Cells[Cell];
+    Value Old = NoValue;
+    if (S.V != NoValue && S.Part == 0 && S.Low == NoValue &&
+        Values.lowBytesWritten(V, Old, Low) && Old == S.V)
+      Rest = restOf(Cell);
+    if (Rest == ValueGraph::LowOnly)
+      V = Values.piece(Old, Low, 0, Rest);
+  }
   if (Within + Var.Size <= Width && Var.Size)
     noteWrite(Cell);
   else
@@ -546,6 +614,7 @@ bool BlockEvaluator::writeRegister(const NdVar &Var, Value V) {
       settle(Cell);
     S.Low = V;
     S.LowSize = static_cast<uint8_t>(Var.Size);
+    S.Rest = Rest;
     S.Stamp = ++Tick;
     return true;
   }
@@ -1079,6 +1148,29 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
   S.ArgumentsUntouched = static_cast<uint16_t>(~ArgumentsTouched);
   unsigned Position = 0;
+  // Where the convention leaves the rest of a narrower argument's register
+  // unspecified, low bytes written over what the register merely still held
+  // are the whole argument, but where the callee is stated to take more.
+  const auto Passed = [&](uint32_t Cell) {
+    const CellState &State = Cells[Cell];
+    const bool Pending = State.Low != NoValue;
+    Value Low = NoValue;
+    if (Pending)
+      Low = State.Rest == ValueGraph::LowOnly ? State.Low : NoValue;
+    else if (const Value V = cell(Cell); (Low = Values.lowOnly(V)) == NoValue)
+      return V;
+    const unsigned Width = Registers.cellBytes(Cell);
+    if (Low == NoValue)
+      return cell(Cell);
+    if (const CalleeFacts *Callee =
+            Facts && S.A == NoValue && isAddressKey(S.Target)
+                ? Facts->find(S.Target, S.ThroughSlot)
+                : nullptr;
+        Callee &&
+        Callee->declaredBytes(Position, Width) > Values.node(Low).Size)
+      return cell(Cell);
+    return Values.zeroExtended(Low, Width);
+  };
   auto Take = [&](uint32_t Cell) {
     const CellState &State = Cells[Cell];
     const uint32_t Lost = lostTick(Cell);
@@ -1089,8 +1181,10 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
     } else if (Lost == 0 && State.Stamp == 0) {
       S.ArgumentsInherited |= Bit;
     }
+    const bool Narrows = Position < Registers.IntegerArguments.size() &&
+                         Registers.ExtendedArgumentBytes == 0;
+    Body->Operands.push_back(Narrows ? Passed(Cell) : cell(Cell));
     ++Position;
-    Body->Operands.push_back(cell(Cell));
   };
   for (uint32_t Cell : Registers.IntegerArguments)
     Take(Cell);
@@ -1315,6 +1409,17 @@ void BlockEvaluator::snapshotResults(Statement &S) {
   for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
                         Registers.FloatResult})
     Body->Operands.push_back(Cell == UINT32_MAX ? NoValue : cell(Cell));
+  // Low bytes written over what the result register merely still held are
+  // the whole result, but where the function is stated to return more.
+  if (Registers.IntegerResult != UINT32_MAX && !ReturnsPair) {
+    Value &Integer = Body->Operands[S.FirstOperand];
+    if (const Value Low = Values.lowOnly(Integer); Low != NoValue) {
+      const CalleeFacts *Own = Facts ? Facts->stated(Function->Entry) : nullptr;
+      if (!Own || Own->Stated->Returns != StatedFunction::Result::Integer ||
+          Own->Stated->ResultBytes <= Values.node(Low).Size)
+        Integer = Values.zeroExtended(Low, Values.node(Integer).Size);
+    }
+  }
   // A function that returns a value of two registers gives back both
   // halves as its integer result.
   if (ReturnsPair) {
@@ -2822,6 +2927,15 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Out.LastCall = LastCall;
   Out.OrderOut = Order;
   ResidueOut[Id] = Residue;
+  if (const uint32_t Cell = Registers.IntegerResult; Cell != UINT32_MAX)
+    if (const CellState &S = Cells[Cell]; S.Stamp > lostTick(Cell)) {
+      const Value Low = S.Low != NoValue
+                            ? (S.Rest == ValueGraph::LowOnly ? S.Low : NoValue)
+                        : S.Part == 0 ? Values.lowOnly(S.V)
+                                      : NoValue;
+      if (Low != NoValue)
+        Out.ResultLowBytes = Values.node(Low).Size;
+    }
   Out.ResultUses[0] = ResultUses[0];
   Out.ResultUses[1] = ResultUses[1];
   Out.ResultUses[2] = ResultUses[2];
