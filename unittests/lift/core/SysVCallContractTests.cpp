@@ -4492,6 +4492,37 @@ int main(void) {
   }
 }
 
+TEST(SysVCallContract, ADeclaredIntegerResultIsNoFloat) {
+  // count(text) returns atoi(text) + 1 and passes take({flag, value}) a pair
+  // with no value: XMM0 holds what atoi left there, which C declares to be
+  // nothing.  The integer is atoi's result all the same.
+  constexpr va_t Count = Text, Take = Text + 0x20, Atoi = Text + 0x30,
+                 Last = Text + 0x40;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  put(Code, Count, {0x53,                         // push rbx
+                    0xE8, 0x2A, 0x00, 0x00, 0x00, // call atoi
+                    0x89, 0xC3,                   // mov ebx, eax
+                    0x31, 0xFF,                   // xor edi, edi
+                    0xE8, 0x11, 0x00, 0x00, 0x00, // call take
+                    0x8D, 0x43, 0x01,             // lea eax, [rbx+1]
+                    0x5B,                         // pop rbx
+                    0xC3});                       // ret
+  put(Code, Take,
+      {0x85, 0xFF,                                     // test edi, edi
+       0x74, 0x08,                                     // je +8
+       0xF2, 0x0F, 0x11, 0x05, 0x14, 0x00, 0x00, 0x00, // movsd [last], xmm0
+       0xC3});                                         // ret
+  put(Code, Last, {0, 0, 0, 0, 0, 0, 0, 0});
+  const BinaryImage Img = makeImportImage(
+      std::move(Code), {{Count, "count"}, {Take, "take"}}, {{Atoi, "atoi"}});
+  const std::set<va_t> Entries = {Count, Take};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_NE(High.find("\nint32_t count("), std::string::npos) << High;
+  EXPECT_NE(High.find("= (uint32_t)(atoi("), std::string::npos) << High;
+  const std::string Optimized = liftLLVMCEntries(Img, Entries);
+  EXPECT_NE(Optimized.find("= atoi("), std::string::npos) << Optimized;
+}
+
 TEST(SysVCallContract, AnUpperLaneACallLeavesIsNoFloatResult) {
   // scaled(text): `call atoi; cvtsi2sd xmm0, eax; addsd xmm0, xmm0`.  The
   // conversion writes the low lane and keeps what the call left above it,

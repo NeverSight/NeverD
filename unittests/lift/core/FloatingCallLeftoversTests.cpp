@@ -14,6 +14,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -25,6 +26,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -256,6 +258,47 @@ TEST(FloatingCallLeftovers, AProgramsOwnErrCallStaysAReturningCall) {
             EXPECT_FALSE(Site->doesNotReturn());
           }
   EXPECT_EQ(Calls, 1u);
+}
+
+TEST(FloatingCallLeftovers, ADeclarationSaysWhetherAnImportReturnsAFloat) {
+  // What a routine declared to return an integer leaves in the vector result
+  // register is no result; a long double may be one, as MSVC's and Darwin's
+  // are doubles there, unless the ABI returns it on the x87 stack.
+  struct Case {
+    const char *Routine;
+    Arch Architecture;
+    BinaryFormat Format;
+    std::optional<bool> Float;
+  };
+  constexpr va_t Slot = 0x2000;
+  for (const Case &C : {
+           Case{"atoi", Arch::X64, BinaryFormat::ELF, false},
+           Case{"free", Arch::X64, BinaryFormat::ELF, false},
+           Case{"getenv", Arch::AArch64, BinaryFormat::ELF, false},
+           Case{"atof", Arch::X64, BinaryFormat::ELF, true},
+           Case{"pow", Arch::X64, BinaryFormat::COFF, true},
+           Case{"strtold", Arch::X64, BinaryFormat::ELF, false},
+           Case{"_strtold", Arch::X64, BinaryFormat::MachO, false},
+           Case{"strtold", Arch::X64, BinaryFormat::COFF, std::nullopt},
+           Case{"strtold", Arch::AArch64, BinaryFormat::ELF, std::nullopt},
+           Case{"_strtold", Arch::AArch64, BinaryFormat::MachO, std::nullopt},
+           Case{"csqrt", Arch::X64, BinaryFormat::ELF, std::nullopt},
+           Case{"undescribed", Arch::X64, BinaryFormat::ELF, std::nullopt},
+       }) {
+    SCOPED_TRACE(testing::Message()
+                 << C.Routine << " " << getArchName(C.Architecture) << " "
+                 << static_cast<int>(C.Format));
+    BinaryImage Image;
+    Image.Arch = C.Architecture;
+    Image.Format = C.Format;
+    Image.Bits = Bitness::Bits64;
+    Import Routine;
+    Routine.Name = C.Routine;
+    Routine.IATAddr = Slot;
+    Image.Imports.push_back(Routine);
+    EXPECT_EQ(importReturnsFloat(Image, Slot), C.Float);
+    EXPECT_EQ(importReturnsFloat(Image, Slot + 8), std::nullopt);
+  }
 }
 
 TEST(FloatingCallLeftovers, KnownFloatingConsumersRetainUnavailableInputs) {

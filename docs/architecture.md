@@ -7298,6 +7298,12 @@ A scalar operation keeps the lanes above its own, so `cvtsi2sd xmm0, eax` after
 `call atoi` reads the upper lane the call left. That makes no float of the
 call's result unless something depends on the lane and nothing reads the
 integer (`KeptVectorBytes`).
+A callee whose C declaration returns an integer, a pointer or nothing leaves no
+float either, whatever a join or a later call takes from the register
+(`importReturnsFloat`): a record whose float field is unset is passed after
+`atoi` with what `atoi` left there. A `long double` result decides nothing
+outside the System V x86 ABIs, which return it on the x87 stack; MSVC's is a
+double in XMM0, and AArch64's comes back in V0.
 An inferred integer result is as wide as the widest value some return path
 is seen to leave (`inferReturnType`). The write in the return's own block,
 the writes that reach a return without one from the blocks before it, and the

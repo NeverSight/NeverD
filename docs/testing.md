@@ -14292,6 +14292,9 @@ nothing its callers set in XMM0, and
 register behind masks and joins.
 `AFloatMadeFromTheIntegerLeavesNoRecord` leaves in XMM0 what the function used
 itself, which no caller may take for a field.
+`ADeclaredIntegerResultIsNoFloat` passes on the XMM0 that `atoi` left, and
+`FloatingCallLeftovers.ADeclarationSaysWhetherAnImportReturnsAFloat` lists what
+declarations say on each platform, `strtold`'s among them.
 `X86_64_StructReturn.*` in `NeverDLiftTests` compiles such callers at `-O0`,
 `-O1`, `-O2` and `-Os` and runs the C of both routes against the source.
 

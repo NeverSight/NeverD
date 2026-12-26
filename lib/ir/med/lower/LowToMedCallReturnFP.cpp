@@ -13,6 +13,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallClobber.h"
@@ -437,6 +438,15 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
            (fpRetReadInDominatedSucc(Blk.Id, Op) ||
             (succHasFPRetPhi(Blk.Id) && fpRetPhiLiveInSucc(Blk.Id, Op))));
       if (!Consumed)
+        continue;
+
+      // A routine C declares to return an integer, a pointer or nothing leaves
+      // no result there: what a join or a later call takes from the register is
+      // left over from the routine's own work, and its result stays in the
+      // integer one.
+      if (Image && Op.Opcode == NdOp::CALL && Op.NumInputs &&
+          Op.Inputs[0].isConst() &&
+          !importReturnsFloat(*Image, Op.Inputs[0].ConstVal).value_or(true))
         continue;
 
       // An ordinary Win64 call has one result carrier. Keep the existing
