@@ -5016,7 +5016,10 @@ differs from run to run, so nothing may depend on which object holds a type.
 types that meet at a join, the casts the C writer leaves out and the duplicate
 declarations of one global or register are compared with it.
 `equalSourceTypes` does not answer that question: it describes values a call
-passes, and gives no answer for pointers of a 32-bit target.
+passes, and gives no answer for pointers of a 32-bit target. A local that
+points before a member of the record it is declared to point to, as the
+`container_of` idiom leaves it, reads members of that record; only without
+such a declaration does it read those of the member's record.
 
 A debug file loaded into an open session (`neverd_session_load_pdb_ex`,
 `neverd_session_load_dwarf`, `neverd_session_load_map`) reads the image again

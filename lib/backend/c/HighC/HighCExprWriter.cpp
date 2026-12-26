@@ -66,6 +66,7 @@
 #include "neverd/backend/c/render/X86/X87GuardedValueRender.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/DeclaredType.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -4906,19 +4907,6 @@ HighPointerTypeFacts HighCWriter::pointerTypeFacts(
   return Types;
 }
 
-const HighPointerLocation *
-HighCWriter::recordPointerLocation(const HighExpr &Value) const {
-  if (const auto Use = RecordPointerUses.find(&Value);
-      Use != RecordPointerUses.end())
-    return &Use->second;
-  if (Value.Kind == ExprKind::Var || Value.Kind == ExprKind::Phi)
-    if (const auto Whole =
-            RecordPointerLocations.find(highSourceLocalIdentity(Value.Var));
-        Whole != RecordPointerLocations.end())
-      return &Whole->second;
-  return nullptr;
-}
-
 TypeRef HighCWriter::printedPointerType(const HighExpr &Value) const {
   if (const TypeRef Local = callResultPointerType(Value))
     return Local;
@@ -7308,7 +7296,58 @@ bool readsWholeRecord(const NdType &Record, uint64_t Offset,
                                    /*ArrayElements=*/true, Class);
 }
 
+/// Whether a record of the type \p Inner declares lies \p Offset bytes into
+/// \p Record, as a member or inside one.
+bool holdsRecordAt(const TypeRef &Record, uint64_t Offset, const TypeRef &Inner,
+                   int Depth = 0) {
+  if (!Record || Record->Kind != NdTypeKind::Struct ||
+      Record->FieldDisplayTypes.size() != Record->FieldDisplayOffsets.size() ||
+      Depth > limits::ir::kNdTypesLayoutDepthLimit)
+    return false;
+  for (size_t I = 0; I < Record->FieldDisplayTypes.size(); ++I) {
+    const TypeRef &Member = Record->FieldDisplayTypes[I];
+    const uint64_t Start = Record->FieldDisplayOffsets[I];
+    if (!Member || Member->Kind != NdTypeKind::Struct || Offset < Start ||
+        Offset - Start >= Member->Size)
+      continue;
+    if ((Offset == Start && sameDeclaredType(Member, Inner)) ||
+        holdsRecordAt(Member, Offset - Start, Inner, Depth + 1))
+      return true;
+  }
+  return false;
+}
+
 } // namespace
+
+const HighPointerLocation *
+HighCWriter::recordPointerLocation(const HighExpr &Value) const {
+  const bool Local = Value.Kind == ExprKind::Var || Value.Kind == ExprKind::Phi;
+  const HighPointerLocation *Location = nullptr;
+  if (const auto Use = RecordPointerUses.find(&Value);
+      Use != RecordPointerUses.end())
+    Location = &Use->second;
+  else if (Local)
+    if (const auto Whole =
+            RecordPointerLocations.find(highSourceLocalIdentity(Value.Var));
+        Whole != RecordPointerLocations.end())
+      Location = &Whole->second;
+  // Stepping back from a member to the record around it, as container_of
+  // does, leaves a pointer that lies before the member's record. Where the
+  // unit declares the local a pointer to a record with that member there,
+  // the declaration names every member, the location only the member's own.
+  if (Local && Location && Location->ByteOffset < 0 && Location->Type)
+    if (const auto Declared =
+            DeclaredCTypes.find(copyForwardName(rawVarName(Value.Var)));
+        Declared != DeclaredCTypes.end() && Declared->second &&
+        Declared->second->Kind == NdTypeKind::Ptr) {
+      const TypeRef &Around = Declared->second->Pointee;
+      completeDisplayRecord(Dbg, Around);
+      if (holdsRecordAt(Around, uint64_t(0) - uint64_t(Location->ByteOffset),
+                        Location->Type->Pointee))
+        return nullptr;
+    }
+  return Location;
+}
 
 TypeRef HighCWriter::declaredRecordPointee(const HighExpr &Base) const {
   auto RecordFrom = [](const TypeRef &Ty) -> TypeRef {
