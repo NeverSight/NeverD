@@ -445,9 +445,12 @@ the model, approval and workbench path options. **Memory** controls recall,
 organization and sharing. Use the back arrow or **Esc** to leave without saving
 preference edits. Archive actions take effect immediately.
 
-The desktop app passes its language to the running CLI for progress and errors,
-including Tool Center and approval messages. Its `--help` uses the appearance
-settings in the selected data directory. For standalone CLI help and diagnostics,
+The desktop app and [terminal workspace](../neverd-harness-tui/README.md#interface-language)
+pass their language to the running CLI for progress and errors, including Tool
+Center and approval messages. Both use the appearance settings in the selected
+data directory for `--help`. The terminal also accepts `--language` at launch
+and offers **Ctrl-P → Interface language** for the current session.
+For standalone CLI help and diagnostics,
 use e.g. `neverd-harness --language zh-CN --help` or
 `neverd-harness tools --language fr doctor`. Arguments after the provider's
 `--` separator pass through unchanged. Command names, JSON keys, provider

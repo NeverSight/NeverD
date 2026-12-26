@@ -30,6 +30,7 @@ set(harness_document_sources
 set(harness_editor_sources app/PathDirectory.cpp app/ProjectDocument.cpp app/ProjectGit.cpp)
 set(harness_desktop_fonts "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app/DesktopFonts.cpp")
 set(harness_client_sources
+  "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp")

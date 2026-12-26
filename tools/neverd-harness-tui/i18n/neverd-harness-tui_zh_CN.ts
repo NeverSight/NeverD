@@ -729,5 +729,80 @@ F10      退出
       <source>↑↓ Choose  Enter Select  F10 Quit</source>
       <translation>↑↓ 移动  Enter 选择  F10 退出</translation>
     </message>
+    <message>
+      <source>Interface language…</source>
+      <translation>界面语言…</translation>
+    </message>
+    <message>
+      <source>Language for this session</source>
+      <translation>本次使用的界面语言</translation>
+    </message>
+    <message>
+      <source>directory</source>
+      <translation>目录</translation>
+    </message>
+    <message>
+      <source>code</source>
+      <translation>语言代码</translation>
+    </message>
+    <message>
+      <source>ID or F3</source>
+      <translation>输入 ID 或按 F3</translation>
+    </message>
+    <message>
+      <source>Blank keeps key</source>
+      <translation>留空保留密钥</translation>
+    </message>
+    <message>
+      <source>If required</source>
+      <translation>按需填写</translation>
+    </message>
+    <message>
+      <source>F3 Models  F5 Save  Esc Back</source>
+      <translation>F3 模型  F5 保存  Esc 返回</translation>
+    </message>
+  </context>
+  <context>
+    <name>QCommandLineParser</name>
+    <message>
+      <source>Displays help on commandline options.</source>
+      <translation>显示命令行选项帮助。</translation>
+    </message>
+    <message>
+      <source>Displays help, including generic Qt options.</source>
+      <translation>显示完整帮助，包括 Qt 通用选项。</translation>
+    </message>
+    <message>
+      <source>Displays version information.</source>
+      <translation>显示版本信息。</translation>
+    </message>
+    <message>
+      <source>[options]</source>
+      <translation>[选项]</translation>
+    </message>
+    <message>
+      <source>Usage: %1</source>
+      <translation>用法：%1</translation>
+    </message>
+    <message>
+      <source>Options:</source>
+      <translation>选项：</translation>
+    </message>
+    <message>
+      <source>Unknown option '%1'.</source>
+      <translation>未知选项“%1”。</translation>
+    </message>
+    <message>
+      <source>Unknown options: %1.</source>
+      <translation>以下选项无法识别：%1。</translation>
+    </message>
+    <message>
+      <source>Missing value after '%1'.</source>
+      <translation>“%1”后缺少参数值。</translation>
+    </message>
+    <message>
+      <source>Unexpected value after '%1'.</source>
+      <translation>“%1”后不应指定参数值。</translation>
+    </message>
   </context>
 </TS>

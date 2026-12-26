@@ -110,7 +110,9 @@ class Terminal:
 
 @contextmanager
 def terminal(tui, root, columns=125, language="en", rows=40, *, project="book"):
-    command = [tui, "--language", language, "--data-dir", root / "home"]
+    command = [tui, "--data-dir", root / "home"]
+    if language is not None:
+        command.extend(["--language", language])
     if project is not None:
         command.extend(["--project", root / project])
     if os.name == "nt":

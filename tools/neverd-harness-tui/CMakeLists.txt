@@ -27,6 +27,7 @@ qt_standard_project_setup(REQUIRES 6.12)
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
 qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp"
+  "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp")
 set_target_properties(neverd-harness-tui PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
@@ -34,7 +35,8 @@ target_compile_features(neverd-harness-tui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
 target_link_libraries(neverd-harness-tui PRIVATE Qt6::Core ftxui::component)
-qt_add_lrelease(TS_FILES "${CMAKE_CURRENT_SOURCE_DIR}/i18n/neverd-harness-tui_zh_CN.ts"
+file(GLOB terminal_catalogs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")
+qt_add_lrelease(TS_FILES ${terminal_catalogs}
   LRELEASE_TARGET neverd-harness-tui-ui-lrelease QM_FILES_OUTPUT_VARIABLE terminal_qm)
 qt_add_resources(neverd-harness-tui terminal_translations PREFIX "/i18n"
   BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${terminal_qm})
@@ -98,6 +100,7 @@ if(BUILD_TESTING)
       endfunction()
       neverd_terminal_test(Session terminal_session.py 180)
       neverd_terminal_test(Startup terminal_startup.py 90)
+      neverd_terminal_test(Languages terminal_languages.py 180)
       if(UNIX)
         neverd_terminal_test(History historical_evidence.py 90)
         neverd_terminal_test(Recovery terminal_recovery.py 90)

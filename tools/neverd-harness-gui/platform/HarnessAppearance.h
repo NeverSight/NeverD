@@ -56,7 +56,6 @@ public:
   QFont interfaceFont() const { return InterfaceFont; }
   qreal conversationPoints() const;
   qreal codePoints() const;
-  static QString systemLanguage(const QStringList &preferred);
 
   QString language() const { return Language; }
   bool rightToLeft() const;

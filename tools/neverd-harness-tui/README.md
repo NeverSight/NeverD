@@ -42,17 +42,30 @@ Existing installations use their saved model and tool access settings.
 | F6 / F7 | Add the draft to the running turn / stop that turn. |
 | F3 | Read current activity and the input queue. |
 | F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range, P the previous range and R the first. Press A to attach it to the next question or Esc to return. |
-| Ctrl-P | Open the command list, including tool access for all chats. |
+| Ctrl-P | Open the command list, including the interface language and tool access for all chats. |
 | Ctrl-R | After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
 | F8 | Review pending analysis objects. |
 | F9 | Configure the API URL, protocol, model and optional API key. |
 | PgUp / PgDn | Scroll through the conversation or the open evidence. |
 | F10 | Save and close the workspace. |
 
-`--data-dir` selects the Harness store. `--language`
-selects the interface language. Terminal menus support English and Simplified
-Chinese (`--language zh-CN`) and default to the workbench language. Other
-workbench languages use English terminal menus with localized runtime messages.
+## Interface language
+
+The terminal starts in the language saved by the Harness GUI for the selected
+`--data-dir`, including the GUI's choices to follow the workbench or system.
+A new store follows the workbench. Use `ndh-tui --language ja` to override the
+language for one launch, including help and startup messages.
+
+Choose **Interface language** on the welcome screen or open it with **Ctrl-P**
+or **F2** in a conversation. Select a language by its own name or filter by
+code. The change applies to the open terminal and its Harness session, leaving
+saved preferences, messages and drafts intact.
+
+The [same 11 languages as the GUI](../neverd-gui/app/Languages.def) are
+available. Codes are `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `it`,
+`ru` and `ar`. Use a terminal and font that support the chosen script.
+
+## Conversation and evidence
 
 Evidence attachments retain the exact ID of the saved record. To let the model
 read its contents during a follow-up, select **Ctrl-P → Tool access for all
