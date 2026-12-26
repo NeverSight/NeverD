@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: c3f0c988850ed2d2afdd846da3a145590bb50e9f53bfb17540e7cb22c009716e -->
+<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
 
 <div align="center">
 
@@ -137,6 +137,26 @@ cmake --build build
 ./build/bin/neverd funcs binary
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
+
+<!-- i18n-section: cli-install -->
+
+## CLI のインストールと更新
+
+Linux または macOS でスタンドアロン CLI をインストールまたは更新します。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+Windows PowerShell でスタンドアロン CLI をインストールまたは更新します。
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+既定のチャネルは nightly です。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` でチャネルや公開タグを固定できます。インストール後は `neverd update` がこのインストール向けの CLI アーカイブを取得します。
+
+macOS の CLI パッケージは現在署名されていません。Gatekeeper が `neverd` の実行を止める場合は、`xattr -dr com.apple.quarantine ~/.neverd` で隔離属性を解除するか、展開したディレクトリのパスを指定してください。`xattr` がある macOS では `install.sh` も同じ `xattr` コマンドを実行します。
 
 <!-- i18n-section: building -->
 

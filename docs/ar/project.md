@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: c3f0c988850ed2d2afdd846da3a145590bb50e9f53bfb17540e7cb22c009716e -->
+<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
 
 <div align="center" dir="rtl">
 
@@ -137,6 +137,26 @@ cmake --build build
 ./build/bin/neverd funcs binary
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
+
+<!-- i18n-section: cli-install -->
+
+## تثبيت CLI وتحديثه
+
+ثبّت واجهة CLI المستقلة أو حدّثها على Linux أو macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+ثبّت واجهة CLI المستقلة أو حدّثها في Windows PowerShell:
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+القناة الافتراضية هي nightly. ثبّت القناة أو وسمًا منشورًا عبر `NEVERD_CHANNEL=stable` أو `NEVERD_VERSION=v3389.0.1`. بعد التثبيت ينزّل `neverd update` أرشيف CLI المطابق لهذا التثبيت.
+
+حزمة CLI لنظام macOS غير موقّعة حاليًا. إذا منع Gatekeeper تشغيل `neverd`، فامسح سمة الحجر بالأمر `xattr -dr com.apple.quarantine ~/.neverd` أو استخدم مسار المجلد المستخرج. يشغّل `install.sh` أمر `xattr` نفسه على macOS عندما يتوفر `xattr`.
 
 <!-- i18n-section: building -->
 

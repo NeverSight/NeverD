@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: c3f0c988850ed2d2afdd846da3a145590bb50e9f53bfb17540e7cb22c009716e -->
+<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
 
 <div align="center">
 
@@ -137,6 +137,26 @@ cmake --build build
 ./build/bin/neverd funcs binary
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
+
+<!-- i18n-section: cli-install -->
+
+## CLI 安裝與更新
+
+在 Linux 或 macOS 上安裝或更新獨立 CLI：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+在 Windows PowerShell 上安裝或更新獨立 CLI：
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+預設通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已發佈標籤。安裝後，`neverd update` 會下載適用於此安裝的 CLI 封存。
+
+macOS CLI 套件目前未簽署。如果 Gatekeeper 阻止執行 `neverd`，請用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔離屬性，或改用解壓目錄路徑。當系統提供 `xattr` 時，`install.sh` 也會在 macOS 上執行該 `xattr` 命令。
 
 <!-- i18n-section: building -->
 

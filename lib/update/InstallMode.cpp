@@ -113,6 +113,33 @@ std::string signedMacBundle(std::string_view Bundle) {
   return std::string(Bundle.substr(0, Slash + 1)) + "NeverD.app";
 }
 
+std::string siblingPath(std::string_view Executable, std::string_view Name) {
+  const fs::path Exe = pathFromUTF8(Executable);
+  if (Exe.empty())
+    return {};
+  return pathToUTF8(Exe.parent_path() / pathFromUTF8(Name));
+}
+
+bool hasDesktopGui(const InstallProbe &Probe, std::string_view Executable) {
+  const auto Exists = Probe.Exists ? Probe.Exists : defaultExists;
+  if (!Probe.BundlePath.empty() || !macBundleFrom(Executable).empty())
+    return true;
+#ifdef _WIN32
+  if (Exists(siblingPath(Executable, "neverd-gui.exe")))
+    return true;
+#else
+  if (Exists(siblingPath(Executable, "neverd-gui")))
+    return true;
+#endif
+#ifdef __APPLE__
+  const fs::path Exe = pathFromUTF8(Executable);
+  if (Exe.parent_path().filename() == "bin" &&
+      Exists(pathToUTF8(Exe.parent_path().parent_path() / "NeverD.app")))
+    return true;
+#endif
+  return false;
+}
+
 } // namespace
 
 std::string_view installModeName(InstallMode Mode) {
@@ -121,10 +148,16 @@ std::string_view installModeName(InstallMode Mode) {
     return "MacOSSignedPkg";
   case InstallMode::MacOSPortableTar:
     return "MacOSPortableTar";
+  case InstallMode::MacOSCliTar:
+    return "MacOSCliTar";
   case InstallMode::WindowsPortableZip:
     return "WindowsPortableZip";
+  case InstallMode::WindowsCliZip:
+    return "WindowsCliZip";
   case InstallMode::LinuxPortableTar:
     return "LinuxPortableTar";
+  case InstallMode::LinuxCliTar:
+    return "LinuxCliTar";
   case InstallMode::LinuxDeb:
     return "LinuxDeb";
   case InstallMode::LinuxArch:
@@ -147,10 +180,15 @@ bool installModeIsSystemPackage(InstallMode Mode) {
   return Mode == InstallMode::LinuxDeb || Mode == InstallMode::LinuxArch;
 }
 
+bool installModeIsCli(InstallMode Mode) {
+  return Mode == InstallMode::MacOSCliTar ||
+         Mode == InstallMode::WindowsCliZip || Mode == InstallMode::LinuxCliTar;
+}
+
 bool installModeIsPortable(InstallMode Mode) {
   return Mode == InstallMode::MacOSPortableTar ||
          Mode == InstallMode::WindowsPortableZip ||
-         Mode == InstallMode::LinuxPortableTar;
+         Mode == InstallMode::LinuxPortableTar || installModeIsCli(Mode);
 }
 
 std::string_view macTeamId() { return neverd::MacTeamId; }
@@ -195,15 +233,18 @@ InstallMode detectInstallMode(const InstallProbe &Probe) {
     if (DeveloperId || Receipt)
       return InstallMode::MacOSSignedPkg;
   }
-  if (!Bundle.empty() || Exists(Exe))
+  if (!Bundle.empty() || hasDesktopGui(Probe, Exe))
     return InstallMode::MacOSPortableTar;
+  if (Exists(Exe) || !Exe.empty())
+    return InstallMode::MacOSCliTar;
   return InstallMode::Unknown;
 #elif defined(_WIN32)
-  (void)Exists;
   (void)Run;
-  if (!Exe.empty())
+  if (Exe.empty())
+    return InstallMode::Unknown;
+  if (hasDesktopGui(Probe, Exe))
     return InstallMode::WindowsPortableZip;
-  return InstallMode::Unknown;
+  return InstallMode::WindowsCliZip;
 #else
   if (!Exe.empty()) {
     const auto Deb = Run({"dpkg", "-S", Exe});
@@ -214,7 +255,9 @@ InstallMode detectInstallMode(const InstallProbe &Probe) {
     if (!Arch.empty() && Arch.find("No package owns") == std::string::npos &&
         Arch.find("error:") == std::string::npos)
       return InstallMode::LinuxArch;
-    return InstallMode::LinuxPortableTar;
+    if (hasDesktopGui(Probe, Exe))
+      return InstallMode::LinuxPortableTar;
+    return InstallMode::LinuxCliTar;
   }
   return InstallMode::Unknown;
 #endif

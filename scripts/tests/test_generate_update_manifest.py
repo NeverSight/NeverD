@@ -88,6 +88,32 @@ class GenerateUpdateManifestTests(unittest.TestCase):
             gen.infer_modes("neverd-linux-x86_64.tar.xz"),
             ["LinuxPortableTar"])
 
+    def test_infer_modes_distinguishes_cli_archives(self):
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-cli-linux-x86_64.tar.xz"),
+            ["LinuxCliTar"])
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-cli-linux-arm64.tar.xz"),
+            ["LinuxCliTar"])
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-cli-macos-arm64.tar.xz"),
+            ["MacOSCliTar"])
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-cli-windows-x64.zip"),
+            ["WindowsCliZip"])
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-cli-windows-arm64.zip"),
+            ["WindowsCliZip"])
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-linux-x86_64.tar.xz"),
+            ["LinuxPortableTar"])
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-macos-arm64.tar.xz"),
+            ["MacOSPortableTar"])
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-windows-x64.zip"),
+            ["WindowsPortableZip"])
+
 
 if __name__ == "__main__":
     unittest.main()

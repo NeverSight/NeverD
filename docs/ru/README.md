@@ -1,12 +1,14 @@
 **Языки**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 61ad149cdcd4a94b1fcdaa480ee6b3e9c73eab98de805c1a5000bcda904cfda7 -->
+<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
 
 [← Проект NeverD](project.md)
 
 # Документация NeverD
 
 Обзор проекта, сборка и CLI — в README репозитория. Ссылки по архитектуре и тестированию для участников собраны здесь.
+
+Установите или обновите автономный CLI в Linux или macOS командой `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. В Windows PowerShell используйте `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Закрепите `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`, затем выполните `neverd update`. Пакет CLI для macOS не подписан; если Gatekeeper блокирует `neverd`, выполните `xattr -dr com.apple.quarantine ~/.neverd`.
 
 **Мобильные платформы (экспериментальная CLI):** `neverd mobile` восстанавливает Java из APK, DEX и smali [Android](android.md), а также нативный C и поддерживаемый Objective-C/Swift из IPA, `.app` и Mach-O [iOS](ios.md). JSON-отчёты описывают результаты и покрытие. Начните с [мобильного обзора](mobile.md), затем изучите команды и ограничения в руководствах платформ.
 

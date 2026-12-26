@@ -7857,17 +7857,23 @@ the shared releases JSON parser: drafts are skipped, prereleases are kept,
 and a release without a signatures asset is ignored. `NeverDUpdateTests`
 covers version order, SHA256SUMS lookup, including Debian `~nightly` and
 `.nightly` names, architecture-aware asset selection, exclusion of
-standalone `*-signatures.tar.xz` archives, portable path checks, helper
-script generation, a local tar swap with rollback, and channel defaults:
+standalone `*-signatures.tar.xz` archives, CLI versus portable archive
+selection, standalone CLI install-mode detection, portable path checks, helper
+script generation, a local tar swap with rollback, a CLI swap that keeps
+user data, and channel defaults:
 only a `stable` stamp or request selects Stable. `NeverDGuiUpdate` covers the Software Update
 dialog against local HTTP fixtures, including Debian Open Package / Copy
 Install Command and a portable archive download. `NeverDUpdateCLI` checks
 `neverd --check-update` and `neverd update` against the same kind of local
-HTTP fixture. `NeverDHarness.Update` covers the Harness update bridge and
+HTTP fixture, including CLI archive names when the running binary is a
+standalone CLI install. `NeverDHarness.Update` covers the Harness update bridge and
 resolves its status messages against the compiled translation catalog.
 `NeverDHarness.Appearance` checks the update sheet and copy action with a
 large interface font. Close and reopen Software Update in the workbench:
 a closed dialog must not be reused.
+`NeverDCliPackageScripts` checks `scripts/package_cli.py`, CLI install-mode
+inference in `scripts/generate_update_manifest.py`, and a local HTTP fixture
+run of `install.sh`.
 
 `NeverDHarness.Handoff` uses a local test conversation to check that
 preview and explicit open are separate, session-scoped operations, including

@@ -33,6 +33,8 @@ using neverd::update::HostArch;
 using neverd::update::InstallMode;
 using neverd::update::installModeCanApply;
 using neverd::update::installModeCanDownload;
+using neverd::update::installModeIsCli;
+using neverd::update::installModeIsPortable;
 using neverd::update::installModeIsSystemPackage;
 using neverd::update::InstallProbe;
 using neverd::update::isNewerRelease;
@@ -255,6 +257,47 @@ TEST(UpdateInstallMode, DetectsPackageAndPortableLayouts) {
 #endif
 }
 
+TEST(UpdateInstallMode, DetectsStandaloneCliLayoutsWithoutGui) {
+  InstallProbe Probe;
+  Probe.Run = [](const std::vector<std::string> &) {
+    return std::string("no path found");
+  };
+#ifdef __APPLE__
+  Probe.ExecutablePath = "/Users/me/.neverd/bin/neverd";
+  Probe.BundlePath.clear();
+  Probe.Exists = [](std::string_view Path) {
+    return Path == "/Users/me/.neverd/bin/neverd";
+  };
+  EXPECT_EQ(detectInstallMode(Probe), InstallMode::MacOSCliTar);
+  Probe.Exists = [](std::string_view Path) {
+    return Path == "/Users/me/.neverd/bin/neverd" ||
+           Path == "/Users/me/.neverd/bin/neverd-gui" ||
+           Path == "/Users/me/.neverd/NeverD.app";
+  };
+  EXPECT_EQ(detectInstallMode(Probe), InstallMode::MacOSPortableTar);
+#elif defined(_WIN32)
+  Probe.ExecutablePath = "C:/Users/me/.neverd/bin/neverd.exe";
+  Probe.Exists = [](std::string_view Path) {
+    return Path.find("neverd.exe") != std::string_view::npos &&
+           Path.find("neverd-gui") == std::string_view::npos;
+  };
+  EXPECT_EQ(detectInstallMode(Probe), InstallMode::WindowsCliZip);
+  Probe.Exists = [](std::string_view) { return true; };
+  EXPECT_EQ(detectInstallMode(Probe), InstallMode::WindowsPortableZip);
+#else
+  Probe.ExecutablePath = "/home/me/.neverd/bin/neverd";
+  Probe.Exists = [](std::string_view Path) {
+    return Path == "/home/me/.neverd/bin/neverd";
+  };
+  EXPECT_EQ(detectInstallMode(Probe), InstallMode::LinuxCliTar);
+  Probe.Exists = [](std::string_view Path) {
+    return Path == "/home/me/.neverd/bin/neverd" ||
+           Path == "/home/me/.neverd/bin/neverd-gui";
+  };
+  EXPECT_EQ(detectInstallMode(Probe), InstallMode::LinuxPortableTar);
+#endif
+}
+
 TEST(UpdateMacPackage, PinsConfiguredTeamIdAndSkipsWhenUnset) {
   constexpr std::string_view Placeholder = "TEAMID1234";
   EXPECT_TRUE(macPackageSignatureAccepted(
@@ -340,6 +383,49 @@ TEST(UpdateAssets, SelectsTheArchiveForEachInstallMode) {
               "neverd_1-1_amd64.deb");
   expectAsset(Release, InstallMode::LinuxArch, HostArch::X86_64,
               "neverd-1-1-x86_64.pkg.tar.zst");
+}
+
+TEST(UpdateAssets, CliModesSelectOnlyCliArchives) {
+  const auto Release = makeRelease({
+      makeAsset("neverd-macos-arm64.tar.xz"),
+      makeAsset("neverd-3389.0.1-cli-macos-arm64.tar.xz"),
+      makeAsset("neverd-windows-x64.zip"),
+      makeAsset("neverd-3389.0.1-cli-windows-x64.zip"),
+      makeAsset("neverd-linux-x86_64.tar.xz"),
+      makeAsset("neverd-3389.0.1-cli-linux-x86_64.tar.xz"),
+      makeAsset("neverd-3389.0.1-cli-linux-arm64.tar.xz"),
+  });
+  expectAsset(Release, InstallMode::MacOSCliTar, HostArch::Arm64,
+              "neverd-3389.0.1-cli-macos-arm64.tar.xz");
+  expectAsset(Release, InstallMode::MacOSPortableTar, HostArch::Arm64,
+              "neverd-macos-arm64.tar.xz");
+  expectAsset(Release, InstallMode::WindowsCliZip, HostArch::X86_64,
+              "neverd-3389.0.1-cli-windows-x64.zip");
+  expectAsset(Release, InstallMode::WindowsPortableZip, HostArch::X86_64,
+              "neverd-windows-x64.zip");
+  expectAsset(Release, InstallMode::LinuxCliTar, HostArch::X86_64,
+              "neverd-3389.0.1-cli-linux-x86_64.tar.xz");
+  expectAsset(Release, InstallMode::LinuxCliTar, HostArch::Arm64,
+              "neverd-3389.0.1-cli-linux-arm64.tar.xz");
+  expectAsset(Release, InstallMode::LinuxPortableTar, HostArch::X86_64,
+              "neverd-linux-x86_64.tar.xz");
+  expectNoAsset(makeRelease({makeAsset("neverd-linux-x86_64.tar.xz")}),
+                InstallMode::LinuxCliTar, HostArch::X86_64);
+  expectNoAsset(
+      makeRelease({makeAsset("neverd-3389.0.1-cli-linux-x86_64.tar.xz")}),
+      InstallMode::LinuxPortableTar, HostArch::X86_64);
+
+  const auto Manifest = makeRelease({
+      makeAsset("neverd-3389.0.1-cli-linux-x86_64.tar.xz", {"LinuxCliTar"}),
+      makeAsset("neverd-linux-x86_64.tar.xz", {"LinuxPortableTar"}),
+      makeAsset("neverd-3389.0.1-cli-macos-arm64.tar.xz", {"MacOSCliTar"}),
+      makeAsset("neverd-macos-arm64.tar.xz", {"MacOSPortableTar"}),
+  });
+  expectAsset(Manifest, InstallMode::LinuxCliTar, HostArch::X86_64,
+              "neverd-3389.0.1-cli-linux-x86_64.tar.xz");
+  expectAsset(Manifest, InstallMode::LinuxPortableTar, HostArch::X86_64,
+              "neverd-linux-x86_64.tar.xz");
+  expectNoAsset(Manifest, InstallMode::LinuxPortableTar, HostArch::Arm64);
 }
 
 TEST(UpdateAssets, DefaultSelectionUsesTheCompiledHostArchitecture) {
@@ -501,6 +587,12 @@ TEST(UpdateInstallMode, PortableModesCanApplyAndPackagesDownload) {
   EXPECT_TRUE(installModeCanApply(InstallMode::WindowsPortableZip));
   EXPECT_TRUE(installModeCanApply(InstallMode::LinuxPortableTar));
   EXPECT_TRUE(installModeCanApply(InstallMode::MacOSPortableTar));
+  EXPECT_TRUE(installModeCanApply(InstallMode::LinuxCliTar));
+  EXPECT_TRUE(installModeCanApply(InstallMode::MacOSCliTar));
+  EXPECT_TRUE(installModeCanApply(InstallMode::WindowsCliZip));
+  EXPECT_TRUE(installModeIsPortable(InstallMode::LinuxCliTar));
+  EXPECT_TRUE(installModeIsCli(InstallMode::WindowsCliZip));
+  EXPECT_FALSE(installModeIsCli(InstallMode::LinuxPortableTar));
   EXPECT_FALSE(installModeCanApply(InstallMode::LinuxDeb));
   EXPECT_TRUE(installModeCanDownload(InstallMode::LinuxDeb));
   EXPECT_TRUE(installModeIsSystemPackage(InstallMode::LinuxArch));
@@ -638,6 +730,39 @@ TEST(UpdatePortableApply, ExtractsTarAndReplacesThePortableRoot) {
   std::string Text;
   In >> Text;
   EXPECT_EQ(Text, "new-gui");
+}
+
+TEST(UpdatePortableApply, CliSwapPreservesUserDataAndUsesCliMode) {
+  const auto Root = makeTempDir("cli-apply");
+  const auto Install = Root / "install";
+  const auto Payload = Root / "payload" / "neverd-cli";
+  const auto Archive = Root / "update.tar.xz";
+  writeFile(Install / "bin" / "neverd", "old-cli");
+  writeFile(Install / "plugins" / "keep.txt", "user-plugin");
+  writeFile(Payload / "bin" / "neverd", "new-cli");
+  const auto Tar = std::string("tar -cJf ") + Archive.string() + " -C " +
+                   (Root / "payload").string() + " neverd-cli";
+  ASSERT_EQ(std::system(Tar.c_str()), 0);
+  PortableApplyRequest Request;
+#ifdef __APPLE__
+  Request.Mode = InstallMode::MacOSCliTar;
+#else
+  Request.Mode = InstallMode::LinuxCliTar;
+#endif
+  Request.ArchivePath = Archive.string();
+  Request.ArchiveSha256 = *sha256File(Archive.string());
+  Request.InstallRoot = Install.string();
+  Request.HelperDirectory = (Root / "cache").string();
+  Request.Relaunch = false;
+  std::string Error;
+  ASSERT_TRUE(applyPortableArchive(Request, &Error)) << Error;
+  std::ifstream In(Install / "bin" / "neverd");
+  std::string Text;
+  In >> Text;
+  EXPECT_EQ(Text, "new-cli");
+  std::ifstream Plugin(Install / "plugins" / "keep.txt");
+  Plugin >> Text;
+  EXPECT_EQ(Text, "user-plugin");
 }
 #endif
 
