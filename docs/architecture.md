@@ -26454,8 +26454,9 @@ match across all observable coefficient bits. Each low zero left in place
 by a mask removes one bit of coefficient precision from the high end.
 A dead cell may be ignored only if its actual coefficient and the low
 zeros in its fields suffice to put the entire term outside the word.
-Equal intervals expand by the binomial rule. A residual count at a corner is harmless only if its trailing zeros,
-the endpoint positions and the scale already reach the result width.
+Equal intervals expand by the binomial rule. A residual count at a corner is
+harmless only if its trailing zeros, the endpoint positions and the scale
+already reach the result width.
 The work budget covers the operand index, streamed blocks of coefficients
 and masks, and each live corner. The table limit bounds the corner map and
 the optional shared scratch row. A bounded, per-sum table of checked
@@ -26466,6 +26467,9 @@ inputs rejects an incomplete grid early. Neither check accepts a result.
 
 For this direct reading only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.
+After undoing the shifts, the check groups consecutive identical unsigned
+intervals with multi-limb weights. It scales each distinct endpoint choice
+once at full precision, without using the proposed cell multiplicities.
 The general suffix solver cannot certify its own answers this way.
 An incomplete check keeps the entire requested assignment stream.
 

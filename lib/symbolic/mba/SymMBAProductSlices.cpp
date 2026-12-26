@@ -133,6 +133,15 @@ struct Weight {
     }
     const unsigned Base = std::min(Shift, Power);
     const unsigned Bits = Units.getBitWidth();
+    // For two full-width values at the same offset, overflow is
+    // discarded anyway. Avoid two shifted copies and a third sum.
+    if (Bits == Width && K.getBitWidth() == Width && Shift == Power) {
+      if (Negative)
+        Units -= K;
+      else
+        Units += K;
+      return true;
+    }
     if (Bits == K.getBitWidth() &&
         (Shift == Power || (Shift - Base <= Bits - Units.getSignificantBits() &&
                             Power - Base <= Bits - K.getSignificantBits()))) {
@@ -201,6 +210,7 @@ struct SliceSum {
   };
   llvm::SmallVector<Correction, 2> Corrections;
   llvm::SmallVector<Part, 4> Parts;
+  bool CheckingBands = false;
   bool Track = false; // Record a single product, not a sum inside a wrap.
 
   bool align(SymRef Term, unsigned Distance) {
@@ -1713,7 +1723,8 @@ struct SliceSum {
   }
 
   bool expand(llvm::ArrayRef<Slice> Fields, const llvm::APInt &Scale,
-              unsigned Power, unsigned Zeros, bool Negative) {
+              unsigned Power, unsigned Zeros, bool Negative,
+              unsigned Copies = 1) {
     if (Zeros >= Width)
       return true;
     if (!Budget.consume())
@@ -1740,30 +1751,59 @@ struct SliceSum {
         Bytes -= sizeof(Part);
         Parts.push_back({&It->second, Power, Negative});
       }
+      if (Copies != 1) {
+        // Only full-width scales are grouped. Modular wrap is exact here.
+        if (Words * sizeof(uint64_t) > Bytes || !Budget.consume(Words))
+          return false;
+        auto Total = Scale;
+        Total *= uint64_t(Copies);
+        return It->second.accumulate(Total, Power, Negative, Width, Budget);
+      }
       return It->second.accumulate(Scale, Power, Negative, Width, Budget);
     }
     const auto &F = Fields.front();
-    auto Rest = Fields.drop_front();
-    Key.emplace_back(F.Word, F.Begin);
-    if (!expand(Rest, Scale, Power, Zeros, Negative))
+    // The independent check has already removed every right shift.
+    // Equal unsigned fields then give the same suffix product for every
+    // choice of I upper endpoints. Visit that key once instead of doing
+    // a wide integer addition for each permutation. Keep the individual
+    // contributions when building corrections in the simplifier.
+    unsigned Run = 1;
+    if (CheckingBands && !F.Signed && Scale.getBitWidth() > 64)
+      for (const auto &Next : Fields.drop_front()) {
+        if (Next.Word != F.Word || Next.Begin != F.Begin || Next.End != F.End ||
+            Next.Signed)
+          break;
+        ++Run;
+      }
+    auto Rest = Fields.drop_front(Run);
+    if (Run == 1)
+      Key.emplace_back(F.Word, F.Begin);
+    else
+      Key.append(Run, {F.Word, F.Begin});
+    if (!expand(Rest, Scale, Power, Zeros, Negative, Copies))
       return false;
     const unsigned Size = F.End - F.Begin;
-    if (Size < Width - Zeros) {
-      // Signed [i,j) is H(i) + H(j) - 2 H(j-1). The last two
-      // contributions both have j guaranteed zero low bits.
-      if (F.End < Ctx.width(F.Word)) {
-        Key.back().second = F.End;
-        if (!expand(Rest, Scale, Power, Zeros + Size,
-                    F.Signed ? Negative : !Negative))
-          return false;
-      }
-      if (F.Signed) {
-        Key.back().second = F.End - 1;
-        if (!expand(Rest, Scale, Power + 1, Zeros + Size, !Negative))
+    if (F.End < Ctx.width(F.Word)) {
+      unsigned Offset = Zeros, Count = Copies;
+      for (unsigned I = 1; I <= Run && Size < Width - Offset; ++I) {
+        Key[Key.size() - I].second = F.End;
+        Offset += Size;
+        // Each factor contributes at most two choices across all runs.
+        // Even before division the count is bounded by 8 * 2^8.
+        Count = Count * (Run + 1 - I) / I;
+        if (!expand(Rest, Scale, Power, Offset,
+                    F.Signed || I % 2 == 0 ? Negative : !Negative, Count))
           return false;
       }
     }
-    Key.pop_back();
+    // Signed [i,j) is H(i) + H(j) - 2 H(j-1). The last two
+    // contributions both have j guaranteed zero low bits.
+    if (F.Signed && Size < Width - Zeros) {
+      Key.back().second = F.End - 1;
+      if (!expand(Rest, Scale, Power + 1, Zeros + Size, !Negative, Copies))
+        return false;
+    }
+    Key.pop_back_n(Run);
     return true;
   }
 
@@ -2168,6 +2208,7 @@ bool proveBandProduct(SymContext &Ctx, SymRef Before, SymRef After,
     return false;
   SliceSum Check{Ctx, Proof, Opts.MaxTableBytes - Storage, Width, Words,
                  {},  {}};
+  Check.CheckingBands = true;
   auto Factors = Check.unscaled(After);
   if (Factors.size() > limits::kMaxSliceProductFactors)
     return false;

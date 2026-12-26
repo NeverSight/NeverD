@@ -1107,6 +1107,35 @@ TEST(SymMBAObservedWindow, ReassemblesRepeatedProductBands) {
   }
 }
 
+TEST(SymMBAObservedWindow, ChecksWidePowersWithinTheProofBudget) {
+  constexpr unsigned W = 257;
+  SymContext C;
+  auto X = C.mkVar("x", W);
+  auto Mask = llvm::APInt::getLowBitsSet(W, 21);
+  auto Low = C.mkAnd(X, C.mkConst(Mask));
+  auto High = C.mkAnd(X, C.mkConst(~Mask));
+  auto K = llvm::APInt::getOneBitSet(W, 128) + 11;
+  auto Expected = C.mkMul({C.mkConst(K), X, X, X, X, X, X, X, X});
+  // Write the multiplicities independently of either expansion. The first
+  // term alone would otherwise visit 256 permutations of just nine keys.
+  const unsigned Counts[] = {1, 8, 28, 56, 70, 56, 28, 8, 1};
+  llvm::SmallVector<SymRef, 9> Terms;
+  for (unsigned I = 0; I <= 8; ++I) {
+    llvm::SmallVector<SymRef, 9> Factors(I, High);
+    Factors.append(8 - I, Low);
+    Factors.push_back(C.mkConst(K * Counts[I]));
+    Terms.push_back(C.mkMul(Factors));
+  }
+  MBAOptions Opts;
+  Opts.VerifySamples = 2;
+  auto Source = C.mkAdd(Terms);
+  ASSERT_TRUE(detail::proveBandProduct(C, Source, Expected, Opts));
+  // A coefficient defect above the low limb is still observable.
+  auto Wrong = C.mkConst(K + llvm::APInt::getOneBitSet(W, 190));
+  EXPECT_FALSE(detail::proveBandProduct(
+      C, Source, C.mkMul({Wrong, X, X, X, X, X, X, X, X}), Opts));
+}
+
 TEST(SymMBAObservedWindow, ChecksRepeatedProductBands) {
   // At width 11, four copies of the term starting at bit 9 disappear.
   constexpr unsigned W = 11;
