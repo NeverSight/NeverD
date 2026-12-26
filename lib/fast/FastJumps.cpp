@@ -105,6 +105,23 @@ private:
   /// Does every path into the jump rule out this case?
   bool excluded(Value Index, uint64_t Case, uint32_t Block);
   llvm::SmallVector<std::pair<uint32_t, Value>, 4> Selectors;
+  /// The cases of the table read last, where they say nothing of the jump
+  /// they were read for. An interpreter ends each operation with a copy of
+  /// its dispatch, and all of them go by one table.
+  struct {
+    JumpTableShape Shape;
+    uint64_t First = 0;
+    uint64_t Count = 0;
+    bool MayEnd = false;
+    ResolvedJump Cases;
+    bool readBy(const JumpTableShape &By, uint64_t From, uint64_t Entries,
+                bool Open) const {
+      return !Cases.Targets.empty() && Shape.Table == By.Table &&
+             Shape.EntryBytes == By.EntryBytes && Shape.Entries == By.Entries &&
+             Shape.Base == By.Base && Shape.Shift == By.Shift &&
+             First == From && Count == Entries && MayEnd == Open;
+    }
+  } LastTable;
   /// Enumerate the values of a masked offset, carrying each through the
   /// arithmetic that turns it into a byte offset into a run of code.
   bool offsets(Value V, llvm::SmallVectorImpl<uint64_t> &Out, unsigned Depth);
@@ -1676,8 +1693,20 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
                  std::to_string(J - 1);
       return true;
     };
-    Jump.Targets.reserve(Count);
-    for (uint64_t J = 0; J < Count; ++J) {
+    const bool OfTheTable =
+        Cases.empty() && Intervals.empty() && Indices.Index == NoValue;
+    const bool Unguarded = MayEnd;
+    bool ReadBefore =
+        OfTheTable && LastTable.readBy(Shape, First, Count, Unguarded);
+    if (ReadBefore) {
+      Jump.Targets = LastTable.Cases.Targets;
+      Jump.Describe = LastTable.Cases.Describe;
+      Jump.Why = LastTable.Cases.Why;
+    } else {
+      Jump.Targets.reserve(Count);
+    }
+    bool LeftOut = false;
+    for (uint64_t J = ReadBefore ? Count : 0; J < Count; ++J) {
       const uint64_t I = Cases.empty() ? First + J : Cases[J];
       if (!Intervals.empty() &&
           llvm::none_of(Intervals, [I](const auto &Range) {
@@ -1780,10 +1809,14 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       // for itself in an address of code, as ARM's mark of Thumb code.
       if (Shape.Entries == JumpTableShape::Entry::Address)
         *Target &= ~Registers.JumpClears;
-      if (!Image.isCodeRange(*Target, 1) && excluded(Selector, I, S.Block))
+      if (!Image.isCodeRange(*Target, 1) && excluded(Selector, I, S.Block)) {
+        LeftOut = true;
         continue;
+      }
       Jump.Targets.push_back({*Target, static_cast<uint32_t>(I)});
     }
+    if (OfTheTable && !ReadBefore && !LeftOut)
+      LastTable = {Shape, First, Count, Unguarded, Jump};
     if (Jump.Targets.empty()) {
       Jump.Why = "no reachable entry of its jump table";
       return;

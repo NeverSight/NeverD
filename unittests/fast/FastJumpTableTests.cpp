@@ -8,7 +8,8 @@
 /// Where the fast decompile route takes a jump table to end whose index no
 /// test bounds, as an interpreter's by the operation field of the
 /// instruction it read: the field can hold more values than the table has
-/// entries, and what lies past the table is no case of the function.
+/// entries, and what lies past the table is no case of the function. And
+/// what it makes of a table several jumps go by.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -132,4 +133,83 @@ TEST(FastJumpTables, OneCaseIsNoTable) {
         << Whole;
 }
 
+// Functions that go by one table at more than one place:
+//
+//   0x00 two_ways: movzbl (%rdi), %eax; test %rsi, %rsi; je 1f;
+//                  andl $1, %eax; jmpq *Four(,%rax,8);
+//                  1: andl $3, %eax; jmpq *Four(,%rax,8);
+//                  movl $10, %eax; ret; and so with 20, 30 and 40
+//   0x40 runs:     xorl %edx, %edx; movzbl (%rdi), %eax; andl $3, %eax;
+//                  movq Ops(,%rax,8), %rax; jmp 9f;
+//                  op 0: addl $1, %edx; incq %rdi; movzbl (%rdi), %eax;
+//                        andl $3, %eax; movq Ops(,%rax,8), %rax; jmp 9f;
+//                  op 1: addl $2, %edx; the same;
+//                  op 2: shll $1, %edx; the same without the jump;
+//                  9: jmpq *%rax; op 3: movl %edx, %eax; ret
+//   0xa0 strays:   xorl %edx, %edx; movzbl (%rdi), %eax; andl $1, %eax;
+//                  movq Odd(,%rax,8), %rax; jmp 9f;
+//                  op 0: addl $1, %edx; movq 8(%rdi), %rax;
+//                  9: jmpq *%rax; op 1: movl %edx, %eax; ret
+constexpr uint8_t SharedCode[] = {
+    0x0f, 0xb6, 0x07, 0x48, 0x85, 0xf6, 0x74, 0x0a, 0x83, 0xe0, 0x01, 0xff,
+    0x24, 0xc5, 0x00, 0x20, 0x40, 0x00, 0x83, 0xe0, 0x03, 0xff, 0x24, 0xc5,
+    0x00, 0x20, 0x40, 0x00, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14,
+    0x00, 0x00, 0x00, 0xc3, 0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x28,
+    0x00, 0x00, 0x00, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x31, 0xd2, 0x0f, 0xb6, 0x07, 0x83, 0xe0, 0x03,
+    0x48, 0x8b, 0x04, 0xc5, 0x20, 0x20, 0x40, 0x00, 0xeb, 0x3f, 0x83, 0xc2,
+    0x01, 0x48, 0xff, 0xc7, 0x0f, 0xb6, 0x07, 0x83, 0xe0, 0x03, 0x48, 0x8b,
+    0x04, 0xc5, 0x20, 0x20, 0x40, 0x00, 0xeb, 0x29, 0x83, 0xc2, 0x02, 0x48,
+    0xff, 0xc7, 0x0f, 0xb6, 0x07, 0x83, 0xe0, 0x03, 0x48, 0x8b, 0x04, 0xc5,
+    0x20, 0x20, 0x40, 0x00, 0xeb, 0x13, 0xd1, 0xe2, 0x48, 0xff, 0xc7, 0x0f,
+    0xb6, 0x07, 0x83, 0xe0, 0x03, 0x48, 0x8b, 0x04, 0xc5, 0x20, 0x20, 0x40,
+    0x00, 0xff, 0xe0, 0x89, 0xd0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x31, 0xd2, 0x0f, 0xb6, 0x07, 0x83, 0xe0, 0x01,
+    0x48, 0x8b, 0x04, 0xc5, 0x40, 0x20, 0x40, 0x00, 0xeb, 0x07, 0x83, 0xc2,
+    0x01, 0x48, 0x8b, 0x47, 0x08, 0xff, 0xe0, 0x89, 0xd0, 0xc3};
+/// The tables Four, Ops and Odd, one after the other.
+constexpr uint64_t SharedTables[] = {
+    Text + 0x1c, Text + 0x22, Text + 0x28, Text + 0x2e, Text + 0x52,
+    Text + 0x68, Text + 0x7e, Text + 0x93, Text + 0xb2, Text + 0xbb};
+
+std::string sharedText() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.LoadsAtLinkAddress = true;
+  Image.Base = 0x400000;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SharedCode), std::end(SharedCode));
+  uint8_t Bytes[sizeof(SharedTables)];
+  for (size_t I = 0; I < std::size(SharedTables); ++I)
+    llvm::support::endian::write64le(Bytes + I * sizeof(uint64_t),
+                                     SharedTables[I]);
+  fasttest::mapBytes(Image, ".rodata", Table, SegmentFlags::Readable,
+                     std::begin(Bytes), std::end(Bytes));
+  return fasttest::decompile(
+      Image,
+      {{Text, "two_ways"}, {Text + 0x40, "runs"}, {Text + 0xa0, "strays"}});
+}
+
+// Each jump has the cases its own index can name.
+TEST(FastJumpTables, JumpsByOneTableEachHaveTheirOwnCases) {
+  const std::string Whole = sharedText();
+  const std::string Ways = functionText(Whole, "two_ways");
+  const size_t Wide = Ways.find("switch ((uint32_t)rax & 3) {");
+  const size_t Narrow = Ways.find("switch ((uint32_t)rax & 1) {");
+  ASSERT_NE(Wide, std::string::npos) << Whole;
+  ASSERT_NE(Narrow, std::string::npos) << Whole;
+  const auto Cases = [&](size_t From) {
+    unsigned Count = 0;
+    const size_t End = Ways.find("    }\n    }\n", From);
+    for (size_t At = From;
+         (At = Ways.find("case ", At + 1)) != std::string::npos && At < End;)
+      ++Count;
+    return Count;
+  };
+  EXPECT_EQ(Cases(Wide), 4u) << Ways;
+  EXPECT_EQ(Cases(Narrow), 2u) << Ways;
+}
 } // namespace
