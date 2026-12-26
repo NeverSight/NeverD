@@ -228,6 +228,9 @@ inline constexpr unsigned kMaxAssumedOperations = 16;
 /// Operations looked through to find which truth value one bit of a word
 /// is: a flag shifted into a word of flags, and back out of it.
 inline constexpr unsigned kMaxTruthBitDepth = 8;
+/// Sums, products, shifts and widenings looked through for the low part of
+/// a register that was written last, where only low bytes are read.
+inline constexpr unsigned kMaxLowWrittenDepth = 4;
 /// Bits of a mask tested together as truth values: a word of flags is
 /// tested for a few of them, as x87's condition codes are.
 inline constexpr unsigned kMaxTruthBits = 8;

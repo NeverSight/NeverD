@@ -438,6 +438,29 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
     case NdOp::SUBBYTES:
       return bytes(N.A, static_cast<unsigned>(constantBits(N.B)) + Offset, Size,
                    Exposed, Budget);
+    // The low bytes of a sum or a product are made of the low bytes of its
+    // operands alone: where one of those is the part of a register that was
+    // written last, what stood above it does not count.
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_MULT:
+      if (Offset == 0 && N.B != NoValue && N.Size <= 8 && Inner == N.Size &&
+          Nodes[N.B].Size == N.Size &&
+          readsLowWritten(V, Size, fast::limits::kMaxLowWrittenDepth)) {
+        const Value Left = bytes(N.A, 0, Size, Exposed, Budget);
+        const Value Right = bytes(N.B, 0, Size, Exposed, Budget);
+        return operation(N.Opcode, Size, Left, Right);
+      }
+      break;
+    case NdOp::INT_LEFT:
+      if (Offset == 0 && N.Size <= 8 && Inner == N.Size &&
+          readsLowWritten(V, Size, fast::limits::kMaxLowWrittenDepth))
+        if (const std::optional<uint64_t> By = asConstant(N.B);
+            By && *By < Size * 8)
+          return operation(NdOp::INT_LEFT, Size,
+                           bytes(N.A, 0, Size, Exposed, Budget),
+                           constant(*By, Size));
+      break;
     // A choice between two numbers chooses between their bytes.
     case NdOp::SELECT:
       if (N.B != NoValue && N.C != NoValue && asConstant(N.B) &&
@@ -568,6 +591,45 @@ bool ValueGraph::lowBytesWritten(Value V, Value &Old, Value &New) const {
     return true;
   };
   return Replaced(N.A, N.B) || Replaced(N.B, N.A);
+}
+
+Value ValueGraph::lowWritten(Value V, unsigned Bytes) const {
+  const ValueNode *N = &Nodes[V];
+  while (N->Kind == ValueKind::Operation &&
+         (N->Opcode == NdOp::INT_ZEXT || N->Opcode == NdOp::INT_SEXT ||
+          (N->Opcode == NdOp::SUBBYTES && constantBits(N->B) == 0)) &&
+         Nodes[N->A].Size >= Bytes)
+    N = &Nodes[N->A];
+  return N->Kind == ValueKind::Piece && N->C == 0 && Nodes[N->B].Size >= Bytes
+             ? N->B
+             : NoValue;
+}
+
+bool ValueGraph::readsLowWritten(Value V, unsigned Bytes,
+                                 unsigned Depth) const {
+  if (lowWritten(V, Bytes) != NoValue)
+    return true;
+  const ValueNode &N = Nodes[V];
+  if (Depth == 0 || N.Kind != ValueKind::Operation || N.Size > 8)
+    return false;
+  switch (N.Opcode) {
+  case NdOp::SUBBYTES:
+    if (constantBits(N.B) != 0)
+      return false;
+    [[fallthrough]];
+  case NdOp::INT_ZEXT:
+  case NdOp::INT_SEXT:
+    return Nodes[N.A].Size >= Bytes && readsLowWritten(N.A, Bytes, Depth - 1);
+  case NdOp::INT_LEFT:
+    return isConstant(N.B) && readsLowWritten(N.A, Bytes, Depth - 1);
+  case NdOp::INT_ADD:
+  case NdOp::INT_SUB:
+  case NdOp::INT_MULT:
+    return N.B != NoValue && (readsLowWritten(N.A, Bytes, Depth - 1) ||
+                              readsLowWritten(N.B, Bytes, Depth - 1));
+  default:
+    return false;
+  }
 }
 
 Value ValueGraph::lowOnly(Value V) const {
@@ -1233,11 +1295,26 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
           return zeroExtended(Bit, Size);
       if (*KB == Ones && Opcode != NdOp::INT_XOR)
         return Opcode == NdOp::INT_AND ? A : B;
+      // A mask that keeps nothing above the part of a register written last
+      // masks that part, or what is computed from it: what the register held
+      // above it does not count.
+      if (Opcode == NdOp::INT_AND && Nodes[B].Aux == NotAddress)
+        if (const unsigned Bytes =
+                llvm::bit_ceil(unsigned(llvm::bit_width(*KB) + 7) / 8);
+            Bytes < Size &&
+            !(isOperation(A, NdOp::INT_ZEXT) &&
+              Nodes[Nodes[A].A].Size <= Bytes) &&
+            readsLowWritten(A, Bytes, fast::limits::kMaxLowWrittenDepth))
+          return operation(Opcode, Size, zeroExtended(bytes(A, 0, Bytes), Size),
+                           B);
       // A mask that keeps every bit a zero-extended value can have set
       // keeps the value; one that keeps exactly the bits of a value widened
       // with its sign makes it the value widened with zeros.
       if (Opcode == NdOp::INT_AND && isOperation(A, NdOp::INT_ZEXT)) {
-        const uint64_t Inner = maskOf(Nodes[Nodes[A].A].Size);
+        const Value Widened = Nodes[A].A;
+        uint64_t Inner = maskOf(Nodes[Widened].Size);
+        if (isOperation(Widened, NdOp::INT_AND))
+          Inner = asConstant(Nodes[Widened].B).value_or(Inner);
         if ((*KB & Inner) == Inner)
           return A;
       }

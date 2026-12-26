@@ -76,6 +76,59 @@ constexpr uint8_t Code[] = {
     0x75, 0xf4, 0xc3, 0xcc, 0x48, 0x89, 0x11, 0x4c, 0x89, 0x41, 0x08, 0xc3,
 };
 
+// System V functions that set the low byte of a register nothing passes
+// them, and read more of it than that byte or no more:
+//
+//   0x00 masks_low:  movb (%rdi), %dl; test %rsi, %rsi; je 1f; movb $3, %dl;
+//                    1: movl %edx, %eax; shll $6, %eax; andl $0xfc0, %eax;
+//                    ret
+//   0x20 adds_low:   movb (%rdi), %dl; movb 1(%rdi), %cl; test %rsi, %rsi;
+//                    je 1f; movb $3, %dl; 1: addl %edx, %ecx;
+//                    shll $2, %ecx; movb %cl, 2(%rdi); ret
+//   0x40 masks_here: movb (%rdi), %dl; leal (%rdx,%rdx,4), %eax;
+//                    andl $0x7f, %eax; ret
+//   0x50 masks_more: movb (%rdi), %dl; movl %edx, %eax; andl $0x17f, %eax;
+//                    ret
+//   0x60 tests_byte: pushq %rbx; movq %rdi, %rbx; cmpq $7, (%rdi);
+//                    sete %cl; test %rsi, %rsi; je 1f; call marks;
+//                    xorl %ecx, %ecx; 1: movzbl %cl, %eax;
+//                    imull $3, %eax, %eax, and so by 5, 7, 9, 11 and 13;
+//                    popq %rbx; ret
+//   0x90 marks:      movl $1, (%rdi); ret
+constexpr uint8_t LowCode[] = {
+    0x8a, 0x17, 0x48, 0x85, 0xf6, 0x74, 0x02, 0xb2, 0x03, 0x89, 0xd0, 0xc1,
+    0xe0, 0x06, 0x25, 0xc0, 0x0f, 0x00, 0x00, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x8a, 0x17, 0x8a, 0x4f,
+    0x01, 0x48, 0x85, 0xf6, 0x74, 0x02, 0xb2, 0x03, 0x01, 0xd1, 0xc1, 0xe1,
+    0x02, 0x88, 0x4f, 0x02, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x8a, 0x17, 0x8d, 0x04, 0x92, 0x83, 0xe0, 0x7f,
+    0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x8a, 0x17, 0x89, 0xd0,
+    0x25, 0x7f, 0x01, 0x00, 0x00, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0x53, 0x48, 0x89, 0xfb, 0x48, 0x83, 0x3f, 0x07, 0x0f, 0x94, 0xc1, 0x48,
+    0x85, 0xf6, 0x74, 0x07, 0xe8, 0x1b, 0x00, 0x00, 0x00, 0x31, 0xc9, 0x0f,
+    0xb6, 0xc1, 0x6b, 0xc0, 0x03, 0x6b, 0xc0, 0x05, 0x6b, 0xc0, 0x07, 0x6b,
+    0xc0, 0x09, 0x6b, 0xc0, 0x0b, 0x6b, 0xc0, 0x0d, 0x5b, 0xc3, 0xcc, 0xcc,
+    0xc7, 0x07, 0x01, 0x00, 0x00, 0x00, 0xc3,
+};
+
+std::string lowText() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Base;
+  Image.Entry = Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(LowCode), std::end(LowCode));
+  return fasttest::decompile(Image, {{Base + 0x1000, "masks_low"},
+                                     {Base + 0x1020, "adds_low"},
+                                     {Base + 0x1040, "masks_here"},
+                                     {Base + 0x1050, "masks_more"},
+                                     {Base + 0x1060, "tests_byte"},
+                                     {Base + 0x1090, "marks"}});
+}
+
 std::string text(BinaryFormat Format) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
@@ -194,4 +247,16 @@ TEST(FastPartialWrite, ABlockLeavesTheBytesLaterOnesRead) {
             {"rax = ((uint32_t)rax << 8 & 0xffffffffffffff00) | *rcx;"});
 }
 
+// The low bytes of a sum are made of the low bytes of what it adds: what a
+// register whose low byte alone was set held above it is no part of them.
+TEST(FastPartialWrite, WhatStandsAboveTheByteIsNoPartOfASumsLowBytes) {
+  const std::string Text = lowText();
+  expectHas(Text, "masks_here",
+            {"uint32_t masks_here(uint8_t *rdi)\n", "& 0x7f;"});
+  expectHasNo(Text, "masks_here", {"rdx", "0xffffffffffffff00"});
+  // The ninth bit is of the byte above.
+  expectHas(
+      Text, "masks_more",
+      {"masks_more(uint8_t *rdi, uint64_t rsi, uint64_t rdx)\n", "& 0x17f;"});
+}
 } // namespace

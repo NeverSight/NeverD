@@ -169,6 +169,14 @@ public:
   /// write of only those made it, or a copy of such a register: the value
   /// written, or NoValue where the whole register is the value.
   Value lowOnly(Value V) const;
+  /// What the last write of the low bytes of a register put there, where
+  /// \p V is that register, widened or cut, and that write covers the low
+  /// \p Bytes bytes; NoValue otherwise.
+  Value lowWritten(Value V, unsigned Bytes) const;
+  /// Whether the low \p Bytes of \p V are computed from such a part, through
+  /// at most \p Depth sums, products, shifts and widenings, none of which
+  /// carries anything down from above them.
+  bool readsLowWritten(Value V, unsigned Bytes, unsigned Depth) const;
   /// The value whose low bytes are \p Low and whose remaining bytes are
   /// \p High, \p Size bytes together.
   Value joined(Value High, Value Low);
