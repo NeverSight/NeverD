@@ -253,22 +253,22 @@ void pdb_loader_detail::FunctionNameRegistry::observe(va_t Address,
                                                       llvm::StringRef Name) {
   // The public address map is already in linked order.
   Record &Entry = Records.try_emplace(Records.end(), Address)->second;
-  if (Entry.State == FunctionNameState::Ambiguous)
-    return;
-  if (Name.empty()) {
-    Entry.State = FunctionNameState::Ambiguous;
-    Entry.Name.clear();
-    return;
-  }
-  if (Entry.State == FunctionNameState::Absent) {
+  if (Entry.State == FunctionNameState::Absent && !Name.empty()) {
     Entry.State = FunctionNameState::Unique;
     Entry.Name = Name.str();
     return;
   }
-  if (Entry.Name != Name) {
-    Entry.State = FunctionNameState::Ambiguous;
-    Entry.Name.clear();
-  }
+  if (Entry.State == FunctionNameState::Unique && Entry.Name == Name)
+    return;
+  Entry.State = FunctionNameState::Ambiguous;
+  if (Entry.Name.empty() || (!Name.empty() && Name < Entry.Name))
+    Entry.Name = Name.str();
+}
+
+void pdb_loader_detail::FunctionNameRegistry::adopt(
+    FunctionNameRegistry &&Other) {
+  Records.merge(Other.Records);
+  Other.Records.clear();
 }
 
 void pdb_loader_detail::FunctionNameRegistry::consumeUnique(
@@ -276,6 +276,13 @@ void pdb_loader_detail::FunctionNameRegistry::consumeUnique(
   for (auto &[Address, Entry] : Records)
     if (Entry.State == FunctionNameState::Unique)
       Emit(Address, std::move(Entry.Name));
+  Records.clear();
+}
+
+void pdb_loader_detail::FunctionNameRegistry::consume(
+    llvm::function_ref<void(va_t, FunctionNameState, std::string &&)> Emit) && {
+  for (auto &[Address, Entry] : Records)
+    Emit(Address, Entry.State, std::move(Entry.Name));
   Records.clear();
 }
 
@@ -694,9 +701,11 @@ struct PDBDebugContext::Impl {
   mutable std::map<va_t, FunctionSym> Functions;
   mutable std::map<va_t, DataObjectSym> DataObjects;
   mutable std::set<va_t> AbsentPublics;
-  /// The functions only a procedure read for its locals has named.  Reading it
-  /// comes when a run first asks, so no name a run reads ahead of that comes
-  /// from it (functionName).
+  /// The functions only a procedure read for its locals has named, and those
+  /// whose code several functions share.  Reading a procedure comes when a run
+  /// first asks, so no name a run reads ahead of that comes from it, and a
+  /// name shared code is shown as says not which function a caller means
+  /// (functionName).
   mutable std::set<va_t> ProcedureNamedFunctions;
   mutable std::map<va_t, std::map<int64_t, VariableSym>> Locals;
   mutable std::map<va_t, std::map<int64_t, VariableSym>> StackPointerLocals;
@@ -862,9 +871,10 @@ struct PDBDebugContext::Impl {
     return std::nullopt;
   }
 
-  /// Publish the unique public names at \p Addr.  A conflicting pair of
-  /// names is not a semantic identity source, matching the full-scan
-  /// FunctionNameRegistry policy.
+  /// Publish what the publics at \p Addr say.  A conflicting pair of names
+  /// is not a semantic identity source, matching the full-scan
+  /// FunctionNameRegistry policy: code of several functions is shown by one
+  /// of their names, which functionName() does not answer with.
   llvm::Error ingestPublicAt(va_t Addr, bool Strict) const {
     std::lock_guard<std::mutex> Guard(PublicMutex);
     if (Addr == 0 || !hasLazyPublics())
@@ -919,11 +929,19 @@ struct PDBDebugContext::Impl {
         DataNames.observe(Addr, Pub.Name);
     }
 
-    if (const std::optional<std::string> Name = FunctionNames.name(Addr)) {
-      FunctionSym &FS = Functions[Addr];
-      FS.Addr = Addr;
-      FS.Name = *Name;
-    }
+    std::move(FunctionNames)
+        .consume([&](va_t, pdb_loader_detail::FunctionNameState State,
+                     std::string &&Name) {
+          if (Name.empty())
+            return;
+          FunctionSym &FS = Functions[Addr];
+          FS.Addr = Addr;
+          FS.Name = std::move(Name);
+          if (State == pdb_loader_detail::FunctionNameState::Unique)
+            return;
+          FS.Origin = NameOrigin::Analysis;
+          ProcedureNamedFunctions.insert(Addr);
+        });
     if (const std::optional<std::string> Name = DataNames.name(Addr)) {
       DataObjectSym &Obj = DataObjects[Addr];
       Obj.Name = *Name;
@@ -1888,6 +1906,20 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
 
   pdb_loader_detail::FunctionNameRegistry FunctionNames;
   pdb_loader_detail::FunctionNameRegistry DataNames;
+  // The procedures of the module whose copy the linker kept at each address
+  // the publics do not name alone, by the first record there: what code that
+  // several functions share is shown as.  ensureLocalsForAddress() reads the
+  // same record for its prototype.
+  std::map<va_t, std::pair<uint32_t, std::string>> KeptProcedures;
+  const auto ObserveProcedure = [&](uint32_t ModuleIndex, va_t VA,
+                                    uint32_t Record, llvm::StringRef Name) {
+    if (Ctx->PImpl->moduleForVA(VA) != ModuleIndex)
+      return;
+    const auto [It, New] =
+        KeptProcedures.try_emplace(VA, Record, std::string());
+    if (New || Record < It->second.first)
+      It->second = {Record, Name.str()};
+  };
   const bool RestrictPublics = !Image.LoadOnlyFunctionEntries.empty();
   if (PDB.hasPDBPublicsStream()) {
     auto PubOr = PDB.getPDBPublicsStream();
@@ -2039,15 +2071,15 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
                 continue;
               // Publics name the linked functions as callers spell them; a
               // procedure's own, undecorated name only fills in the rest.
-              if (FunctionNames.state(VA) ==
-                  pdb_loader_detail::FunctionNameState::Absent)
+              const auto Public = FunctionNames.state(VA);
+              if (Public == pdb_loader_detail::FunctionNameState::Unique)
+                continue;
+              if (Public == pdb_loader_detail::FunctionNameState::Absent)
                 ProcedureNames.observe(VA, Ref.Name);
+              ObserveProcedure(ModuleIndex, VA, Ref.Offset, Ref.Name);
             }
           }
-          std::move(ProcedureNames)
-              .consumeUnique([&](va_t VA, std::string &&Name) {
-                FunctionNames.observe(VA, Name);
-              });
+          FunctionNames.adopt(std::move(ProcedureNames));
         }
       }
     }
@@ -2086,6 +2118,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
                           .str();
       return;
     }
+    uint32_t Record = 0;
     llvm::Error ScanErr = forEachProcedureSymbol(
         ModuleOr->getSymbolArray(), [&](const llvm::codeview::ProcSym &Proc) {
           const va_t VA = Ctx->PImpl->resolveVA(Proc.Segment, Proc.CodeOffset);
@@ -2093,6 +2126,7 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
             return llvm::Error::success();
           std::lock_guard<std::mutex> Guard(NamesMutex);
           FunctionNames.observe(VA, Proc.Name);
+          ObserveProcedure(ModuleIndex, VA, Record++, Proc.Name);
           return llvm::Error::success();
         });
     if (ScanErr) {
@@ -2127,12 +2161,29 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
 
   // Each registry already owns an ordered index. Publish directly into
   // the new context without a second set of keys or a lookup per name.
-  std::move(FunctionNames).consumeUnique([&](va_t VA, std::string &&Name) {
-    auto &Functions = Ctx->PImpl->Functions;
-    FunctionSym &FS = Functions.try_emplace(Functions.end(), VA)->second;
-    FS.Addr = VA;
-    FS.Name = std::move(Name);
-  });
+  // Code several functions share still begins a function. What it is shown
+  // as identifies none of them, so functionName() does not answer with it.
+  std::move(FunctionNames)
+      .consume([&](va_t VA, pdb_loader_detail::FunctionNameState State,
+                   std::string &&Name) {
+        const bool Shared =
+            State == pdb_loader_detail::FunctionNameState::Ambiguous;
+        if (Shared)
+          if (const auto Kept = KeptProcedures.find(VA);
+              Kept != KeptProcedures.end())
+            Name = std::move(Kept->second.second);
+        if (Name.empty())
+          return;
+        auto &Functions = Ctx->PImpl->Functions;
+        FunctionSym &FS = Functions.try_emplace(Functions.end(), VA)->second;
+        FS.Addr = VA;
+        FS.Name = std::move(Name);
+        if (!Shared)
+          return;
+        FS.Origin = NameOrigin::Analysis;
+        auto &Unidentified = Ctx->PImpl->ProcedureNamedFunctions;
+        Unidentified.insert(Unidentified.end(), VA);
+      });
   std::move(DataNames).consumeUnique([&](va_t VA, std::string &&Name) {
     auto &Data = Ctx->PImpl->DataObjects;
     DataObjectSym &Obj = Data.try_emplace(Data.end(), VA)->second;
@@ -2144,6 +2195,15 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   Ctx->PImpl->Loaded =
       !Ctx->PImpl->Functions.empty() || Ctx->PImpl->hasLazyPublics();
   Ctx->PImpl->Session = std::move(Session);
+  // The procedure of a selected function that no public names alone names
+  // it, as a load of the whole image does.  A run reads its prototype from
+  // the same record.
+  if (RestrictPublics && Ctx->PImpl->Loaded && Policy != LoadPolicy::Inspect)
+    for (va_t VA : Image.LoadOnlyFunctionEntries)
+      if (const auto Named = Ctx->PImpl->Functions.find(VA);
+          Named == Ctx->PImpl->Functions.end() ||
+          Named->second.Origin == NameOrigin::Analysis)
+        Ctx->ensureLocalsForAddress(VA);
   // A selected function can overlap the type read with analysis. A full
   // image can serve names alone for its entire lifetime. Let ensureGraph
   // open its type streams on demand under TypeMutex.
@@ -2370,8 +2430,12 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
         std::lock_guard<std::mutex> Publics(PImpl->PublicMutex);
         FunctionSym &FS = PImpl->Functions[Next.VA];
         FS.Addr = Next.VA;
-        if (FS.Name.empty()) {
+        // Code no public names alone is shown by the procedure whose
+        // prototype is read here.  Its own module may not be the only one
+        // with a function there.
+        if (FS.Name.empty() || FS.Origin == NameOrigin::Analysis) {
           FS.Name = ProcOr->Name.str();
+          FS.Origin = NameOrigin::Analysis;
           PImpl->ProcedureNamedFunctions.insert(Next.VA);
         }
       }

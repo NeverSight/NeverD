@@ -107,6 +107,8 @@ parseReferencedProcedure(llvm::ArrayRef<uint8_t> Record, llvm::StringRef Name);
 /// Sticky, order-independent policy for names supplied by independent PDB
 /// symbol streams.  A conflicting name at the same address is not a semantic
 /// identity source, regardless of which stream LLVM happens to visit first.
+/// It still says that a function begins there: a linker that folds functions
+/// of the same code into one keeps the names of all of them.
 enum class FunctionNameState : uint8_t {
   Absent,
   Unique,
@@ -121,8 +123,16 @@ public:
 
   /// Conflicts still count as observations when choosing a symbol stream.
   bool empty() const { return Records.empty(); }
+  /// Take what \p Other observed at the addresses this registry has not
+  /// observed.
+  void adopt(FunctionNameRegistry &&Other);
   /// Transfer unambiguous names in address order after the last observation.
   void consumeUnique(llvm::function_ref<void(va_t, std::string &&)> Emit) &&;
+  /// Transfer every observed address in order, Unique with its name or
+  /// Ambiguous with the first in order of the names seen there, which
+  /// identifies nothing.
+  void consume(llvm::function_ref<void(va_t, FunctionNameState, std::string &&)>
+                   Emit) &&;
 
 private:
   struct Record {

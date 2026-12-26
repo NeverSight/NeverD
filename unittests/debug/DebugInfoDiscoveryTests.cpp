@@ -1767,6 +1767,43 @@ TEST(ApplyDebugSymbolsTest, ImageNameOutranksDebugName) {
   EXPECT_EQ(S->Size, 32u);
 }
 
+// Debug info gives code several functions share the name of one of them. That
+// name ranks with an analysis: it replaces a placeholder, and nothing that
+// the image or an earlier analysis said.
+TEST(ApplyDebugSymbolsTest, SharedCodeNameRanksWithAnAnalysis) {
+  FunctionSym Shared = makeDebugFunc(0x1000, "one_of_several", 64);
+  Shared.Origin = NameOrigin::Analysis;
+  const auto Named = [&](NameOrigin Origin, std::string Name) {
+    BinaryImage Img;
+    Symbol Existing = Symbol::makeFunc(0x1000);
+    if (!Name.empty())
+      Existing.Name = std::move(Name);
+    Existing.Origin = Origin;
+    Img.Symbols.push_back(std::move(Existing));
+    applyDebugSymbols(Img, FakeDebugContext({Shared}));
+    EXPECT_EQ(Img.Symbols.size(), 1u);
+    return Img.Symbols.front();
+  };
+  const Symbol Placeholder = Named(NameOrigin::Synthesized, "");
+  EXPECT_EQ(Placeholder.Name, "one_of_several");
+  EXPECT_EQ(Placeholder.Origin, NameOrigin::Analysis);
+  EXPECT_EQ(Named(NameOrigin::Analysis, "recognized").Name, "recognized");
+  EXPECT_EQ(Named(NameOrigin::Stated, "shipped_name").Name, "shipped_name");
+
+  // An address the image does not describe gains the name with its rank, and
+  // a name debug info states for the address alone replaces it later.
+  BinaryImage Img;
+  EXPECT_EQ(applyDebugSymbols(Img, FakeDebugContext({Shared})), 1u);
+  ASSERT_EQ(Img.Symbols.size(), 1u);
+  EXPECT_EQ(Img.Symbols.front().Origin, NameOrigin::Analysis);
+  EXPECT_TRUE(Img.statedFunctionNameAt(0x1000).empty());
+  EXPECT_EQ(applyDebugSymbols(
+                Img, FakeDebugContext({makeDebugFunc(0x1000, "alone", 64)})),
+            1u);
+  EXPECT_EQ(Img.Symbols.front().Name, "alone");
+  EXPECT_EQ(Img.Symbols.front().Origin, NameOrigin::Stated);
+}
+
 TEST(ApplyDebugSymbolsTest, StatedHexPlaceholderNameRemainsAuthoritative) {
   BinaryImage Img;
   Img.Symbols.push_back(makeNamedFunc(0x1000, "sub_1000", 32));

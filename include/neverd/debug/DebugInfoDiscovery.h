@@ -194,7 +194,10 @@ DebugInfoResult loadDebugInfo(const std::filesystem::path &BinaryPath,
 /// Debug info is a NameOrigin::Stated source, which puts it level with the
 /// image's own symbol table, so an address the image already names keeps that
 /// name and only placeholders are replaced.  An address the image does not
-/// describe at all gains a function symbol.  Publishing into BinaryImage —
+/// describe at all gains a function symbol.  A name the debug info only shows
+/// code as (FunctionSym::Origin) is published as Analysis, which a stated one
+/// replaces, which replaces no name an analysis already gave, and which
+/// identifies no routine.  Publishing into BinaryImage —
 /// rather than keeping the names inside the DebugContext — is what lets every
 /// consumer (function list, detector, disassembler, emitters) see them without
 /// each having to consult the debug context separately.

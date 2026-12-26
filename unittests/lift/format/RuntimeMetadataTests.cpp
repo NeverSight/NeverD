@@ -1018,6 +1018,29 @@ TEST(RuntimeMetadata, NumbersANameLowerFunctionsTakeAsIDANumbersIt) {
             "recognized");
 }
 
+TEST(RuntimeMetadata, NumbersANameTheProgramGivesAfterNoAnalysis) {
+  // An analysis shows the function at the lowest address as `clear`, as a
+  // PDB does the code several functions share. The program names two others
+  // so itself, and theirs is the name without a number.
+  BinaryImage Img;
+  for (const auto &[Addr, Origin] : {std::pair{0x1000, NameOrigin::Analysis},
+                                     std::pair{0x2000, NameOrigin::Stated},
+                                     std::pair{0x3000, NameOrigin::Analysis},
+                                     std::pair{0x4000, NameOrigin::Stated}}) {
+    Symbol Function;
+    Function.Name = "clear";
+    Function.Addr = Addr;
+    Function.IsFunc = true;
+    Function.Origin = Origin;
+    Img.Symbols.push_back(Function);
+  }
+  Img.numberSharedFunctionNames();
+  EXPECT_EQ(Img.getFunctionNameAt(0x2000), "clear");
+  EXPECT_EQ(Img.getFunctionNameAt(0x4000), "clear_0");
+  EXPECT_EQ(Img.getFunctionNameAt(0x1000), "clear_1");
+  EXPECT_EQ(Img.getFunctionNameAt(0x3000), "clear_2");
+}
+
 TEST(RuntimeMetadata, ManyAddressesTakeTheNamesEachTakesAlone) {
   // functionNamesAt answers in one pass what getFunctionNameAt answers per
   // address: the first export when it has a name, else the best symbol by

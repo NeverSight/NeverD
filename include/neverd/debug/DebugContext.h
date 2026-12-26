@@ -51,6 +51,11 @@ enum class DebugCallConv : uint8_t {
 
 struct FunctionSym {
   std::string Name;
+  /// Stated where the information gives the address this name, Analysis where
+  /// it gives several, as to code a linker folded for functions of the same
+  /// body: Name is then the one the code is shown as, and says not which of
+  /// those functions a caller means.
+  NameOrigin Origin = NameOrigin::Stated;
   va_t Addr = 0;
   uint64_t Size = 0;
   SourceLoc DeclLoc;

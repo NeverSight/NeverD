@@ -459,8 +459,8 @@ struct BinaryImage {
   std::vector<Section> Sections;
   std::vector<Import> Imports;
   std::vector<Export> Exports;
-  /// The functions listed under a number because functions at lower
-  /// addresses share their names (numberSharedFunctionNames()), by entry:
+  /// The functions listed under a number because functions before them
+  /// share their names (numberSharedFunctionNames()), by entry:
   /// the name their symbol gives them, and the name they are listed under.
   std::map<va_t, std::pair<std::string, std::string>> SharedFunctionNames;
   /// What the user states of the function at an entry, as IDA's Edit
@@ -2162,8 +2162,8 @@ struct BinaryImage {
 
   /// The name the function at \p Addr is listed and called under when its
   /// symbol names it \p Name: the name itself, or the number
-  /// numberSharedFunctionNames() gave it where functions at lower addresses
-  /// take that name already.
+  /// numberSharedFunctionNames() gave it where functions before it take that
+  /// name already.
   std::string functionListName(va_t Addr, llvm::StringRef Name) const {
     if (auto It = SharedFunctionNames.find(Addr);
         It != SharedFunctionNames.end() && It->second.first == Name)
@@ -2175,7 +2175,9 @@ struct BinaryImage {
   /// the lowest address keeps the name, a program's second static `helper`
   /// is `helper_0` and its third `helper_1`, each number another symbol
   /// holds as its name skipped.  Distinct functions so keep distinct names
-  /// in the listing and in C.  A function an export names is listed by it.
+  /// in the listing and in C.  A function the program names itself comes
+  /// before one an analysis names, wherever they lie: the name is its own.
+  /// A function an export names is listed by it.
   /// Loading calls this, and so does a change to the symbols that can name
   /// functions (applyDebugSymbols).
   void numberSharedFunctionNames() {
@@ -2195,9 +2197,12 @@ struct BinaryImage {
     for (const auto &[Addr, Sym] : Named)
       Entries[Sym->Name].push_back(Addr);
     std::set<std::string> Held;
-    for (const auto &[Name, Addrs] : Entries) {
+    for (auto &[Name, Addrs] : Entries) {
       if (Addrs.size() < 2)
         continue;
+      std::stable_partition(Addrs.begin(), Addrs.end(), [&](va_t Addr) {
+        return Named.find(Addr)->second->Origin >= NameOrigin::Stated;
+      });
       if (Held.empty()) {
         for (const Symbol &Sym : Symbols)
           Held.insert(Sym.Name);

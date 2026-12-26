@@ -756,6 +756,7 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
     if (It == ByAddr.end()) {
       Symbol New;
       New.Name = FS.Name;
+      New.Origin = FS.Origin;
       New.Addr = FS.Addr;
       New.Size = FS.Size;
       New.IsFunc = true;
@@ -765,11 +766,13 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
       continue;
     }
 
+    // The first of two names of the same rank stays: a name the debug info
+    // only shows shared code as replaces none an analysis gave the address.
     Symbol &Existing = Img.Symbols[It->second];
-    if (Existing.Origin >= NameOrigin::Stated && !Existing.Name.empty())
+    if (Existing.Origin >= FS.Origin && !Existing.Name.empty())
       continue;
     Existing.Name = FS.Name;
-    Existing.Origin = NameOrigin::Stated;
+    Existing.Origin = FS.Origin;
     if (Existing.Size == 0)
       Existing.Size = FS.Size;
     ++Applied;

@@ -30,6 +30,7 @@
 #include "llvm/DebugInfo/PDB/Native/DbiModuleDescriptorBuilder.h"
 #include "llvm/DebugInfo/PDB/Native/DbiStream.h"
 #include "llvm/DebugInfo/PDB/Native/DbiStreamBuilder.h"
+#include "llvm/DebugInfo/PDB/Native/GSIStreamBuilder.h"
 #include "llvm/DebugInfo/PDB/Native/InfoStreamBuilder.h"
 #include "llvm/DebugInfo/PDB/Native/NativeSession.h"
 #include "llvm/DebugInfo/PDB/Native/PDBFile.h"
@@ -57,6 +58,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -591,6 +593,35 @@ TEST(PDBFunctionNameRegistry, PublishesOnlyUniqueNamesInAddressOrder) {
   const std::vector<Entry> Expected = {{8, "fixture_lower"},
                                        {16, "fixture_upper"}};
   EXPECT_EQ(Published, Expected);
+}
+
+TEST(PDBFunctionNameRegistry, EveryObservedAddressIsHandedOverInOrder) {
+  for (const bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    pdb_loader_detail::FunctionNameRegistry Registry, Procedures;
+    Registry.observe(8, Reverse ? "fixture_b" : "fixture_a");
+    Registry.observe(8, Reverse ? "fixture_a" : "fixture_b");
+    Registry.observe(16, Reverse ? "" : "fixture_c");
+    Registry.observe(16, Reverse ? "fixture_c" : "");
+    Procedures.observe(4, "fixture_static");
+    Procedures.observe(8, "fixture_other");
+    Procedures.observe(12, Reverse ? "fixture_e" : "fixture_d");
+    Procedures.observe(12, Reverse ? "fixture_d" : "fixture_e");
+    Registry.adopt(std::move(Procedures));
+
+    using State = pdb_loader_detail::FunctionNameState;
+    std::vector<std::tuple<va_t, State, std::string>> Seen;
+    std::move(Registry).consume(
+        [&](va_t Address, State Kind, std::string &&Name) {
+          Seen.emplace_back(Address, Kind, std::move(Name));
+        });
+    const std::vector<std::tuple<va_t, State, std::string>> Expected = {
+        {4, State::Unique, "fixture_static"},
+        {8, State::Ambiguous, "fixture_a"},
+        {12, State::Ambiguous, "fixture_d"},
+        {16, State::Ambiguous, "fixture_c"}};
+    EXPECT_EQ(Seen, Expected);
+  }
 }
 
 TEST(PDBNamedOffset, LocalWinsIncomingParamHomeInEitherOrder) {
@@ -2341,6 +2372,241 @@ loadTypedPdb(ScratchDir &Dir, const std::vector<std::vector<uint8_t>> &Records,
   BinaryImage Image = makeX86PeImage(Signature, Age, Chars);
   Image.DynInfo.CodeViewPDBIdentity = Identity;
   return PDBDebugContext::load(Path, Image);
+}
+
+/// A procedure of one module of a PDB whose publics name \p Publics, at an
+/// offset in `.text`.
+struct LinkedProcedure {
+  uint32_t Module = 0;
+  uint32_t Offset = 0;
+  const char *Name = "";
+};
+
+/// Load a PDB of two modules, the first of which owns `.text`'s first half
+/// and the second the rest, for the image makeX86PeImage() describes.
+static llvm::Expected<std::unique_ptr<PDBDebugContext>>
+loadLinkedPdb(ScratchDir &Dir, llvm::ArrayRef<LinkedProcedure> Procedures,
+              llvm::ArrayRef<std::pair<uint32_t, const char *>> Publics,
+              std::set<va_t> Selected = {}) {
+  constexpr uint32_t Signature = 0x11223344, Age = 1, Chars = 0x60000020;
+  constexpr uint32_t Half = 0x800;
+  const auto Sections =
+      makeLegacySectionHdr(".text", 0x1000, 0x1000, 0x200, 0x400, Chars);
+  const auto Path = Dir.path("linked.pdb");
+  llvm::BumpPtrAllocator Allocator;
+  llvm::pdb::PDBFileBuilder Builder(Allocator);
+  if (auto Error = Builder.initialize(4096))
+    return Error;
+  for (unsigned I = 0; I < llvm::pdb::kSpecialStreamCount; ++I) {
+    auto Stream = Builder.getMsfBuilder().addStream(0);
+    if (!Stream)
+      return Stream.takeError();
+  }
+  auto Identity = makeIdentity(17, Age);
+  llvm::codeview::GUID Guid;
+  std::copy(Identity.Guid.begin(), Identity.Guid.end(), Guid.Guid);
+  auto &Info = Builder.getInfoBuilder();
+  Info.setVersion(llvm::pdb::PdbImplVC70);
+  Info.setGuid(Guid);
+  Info.setAge(Age);
+  auto &Dbi = Builder.getDbiBuilder();
+  Dbi.setVersionHeader(llvm::pdb::PdbDbiV70);
+  Dbi.setMachineType(llvm::pdb::PDB_Machine::x86);
+  Dbi.setAge(Age);
+  if (auto Error =
+          Dbi.addDbgStream(llvm::pdb::DbgHeaderType::SectionHdr, Sections))
+    return Error;
+
+  using namespace llvm::codeview;
+  for (uint32_t Index : {0u, 1u}) {
+    const char *Object = Index ? "second.obj" : "first.obj";
+    auto Module = Dbi.addModuleInfo(Object);
+    if (!Module)
+      return Module.takeError();
+    Module->setObjFileName(Object);
+    llvm::pdb::SectionContrib Contribution{};
+    Contribution.ISect = 1;
+    Contribution.Off = Index * Half;
+    Contribution.Size = Half;
+    Contribution.Characteristics = Chars;
+    Contribution.Imod = Module->getModuleIndex();
+    Module->setFirstSectionContrib(Contribution);
+    Dbi.addSectionContrib(Contribution);
+    auto Serialize = [&](auto &Symbol) {
+      return SymbolSerializer::writeOneSymbol(Symbol, Allocator,
+                                              CodeViewContainer::Pdb);
+    };
+    ScopeEndSym End(SymbolRecordKind::ScopeEndSym);
+    for (const LinkedProcedure &Linked : Procedures) {
+      if (Linked.Module != Index)
+        continue;
+      ProcSym Proc(SymbolRecordKind::ProcSym);
+      Proc.Segment = 1;
+      Proc.CodeOffset = Linked.Offset;
+      Proc.CodeSize = 0x20;
+      Proc.Name = Linked.Name;
+      ProcRefSym Ref(SymbolRecordKind::ProcRefSym);
+      Ref.SymOffset = Module->getNextSymbolOffset();
+      Ref.Module = Module->getModuleIndex() + 1;
+      Ref.Name = Linked.Name;
+      Proc.End = Module->getNextSymbolOffset() + Serialize(Proc).length();
+      Module->addSymbol(Serialize(Proc));
+      Module->addSymbol(Serialize(End));
+      Builder.getGsiBuilder().addGlobalSymbol(Ref);
+    }
+  }
+  std::vector<llvm::pdb::BulkPublic> Named;
+  for (const auto &[Offset, Name] : Publics) {
+    auto &Public = Named.emplace_back();
+    Public.Name = Name;
+    Public.NameLen = static_cast<uint32_t>(std::strlen(Name));
+    Public.Segment = 1;
+    Public.Offset = Offset;
+    Public.setFlags(PublicSymFlags::Function);
+  }
+  if (Named.empty()) {
+    // One of data, since LLVM refuses the empty table it writes for none.
+    auto &Data = Named.emplace_back();
+    Data.Name = "table";
+    Data.NameLen = 5;
+    Data.Segment = 1;
+    Data.Offset = 0xf00;
+  }
+  Builder.getGsiBuilder().addPublicSymbols(std::move(Named));
+  Builder.getTpiBuilder().setVersionHeader(llvm::pdb::PdbTpiV80);
+  if (auto Error = Builder.commit(Path.string(), &Guid))
+    return Error;
+  BinaryImage Image = makeX86PeImage(Signature, Age, Chars);
+  Image.DynInfo.CodeViewPDBIdentity = Identity;
+  Image.LoadOnlyFunctionEntries = std::move(Selected);
+  return PDBDebugContext::load(Path, Image);
+}
+
+// A linker that folds functions of the same code keeps one copy and every
+// name. The code begins one function, shown by the name its own module gives
+// it, which identifies none of those a caller may mean.
+TEST(PDBIdentityIntegration, FoldedCodeIsListedByTheKeptModulesProcedure) {
+  ScratchDir Dir;
+  auto Loaded =
+      loadLinkedPdb(Dir,
+                    {// The second module's copy at 0x100, which its symbols
+                     // begin with, was dropped for the first's.
+                     {1, 0x100, "Second::clear"},
+                     {0, 0x140, "First::only"},
+                     {0, 0x100, "First::reset"},
+                     {0, 0x100, "First::clear"},
+                     // Static functions, which no public names.
+                     {1, 0x900, "second_helper"},
+                     {1, 0x900, "another_helper"},
+                     {1, 0x940, "lone_helper"}},
+                    {{0x100, "?clear@Second@@QEAAXXZ"},
+                     {0x100, "?reset@First@@QEAAXXZ"},
+                     {0x100, "?clear@First@@QEAAXXZ"},
+                     {0x140, "?only@First@@QEAAXXZ"},
+                     // Assembly code of two labels and no procedure.
+                     {0x180, "raw_move"},
+                     {0x180, "raw_copy"}});
+  ASSERT_TRUE(static_cast<bool>(Loaded)) << llvm::toString(Loaded.takeError());
+  const PDBDebugContext &Context = **Loaded;
+
+  using Row = std::tuple<va_t, std::string, NameOrigin>;
+  std::vector<Row> Rows;
+  for (const FunctionSym &Function : Context.allFunctions())
+    Rows.emplace_back(Function.Addr, Function.Name, Function.Origin);
+  const std::vector<Row> Expected = {
+      {0x401100, "First::reset", NameOrigin::Analysis},
+      {0x401140, "?only@First@@QEAAXXZ", NameOrigin::Stated},
+      {0x401180, "raw_copy", NameOrigin::Analysis},
+      {0x401900, "second_helper", NameOrigin::Analysis},
+      {0x401940, "lone_helper", NameOrigin::Stated}};
+  EXPECT_EQ(Rows, Expected);
+
+  // The name shown is the one the prototype is read by, and is no identity.
+  const auto Folded = Context.resolveFunction(0x401100);
+  ASSERT_TRUE(Folded.has_value());
+  EXPECT_EQ(Folded->Name, "First::reset");
+  for (const va_t Shared : {0x401100, 0x401180, 0x401900})
+    EXPECT_EQ(Context.functionName(Shared), std::nullopt) << Shared;
+  EXPECT_EQ(Context.functionName(0x401140), "?only@First@@QEAAXXZ");
+
+  // The image lists the start and shows the name; nothing states it.
+  BinaryImage Image = makeX86PeImage(0x11223344, 1, 0x60000020);
+  Symbol Placeholder;
+  Placeholder.Name = "sub_401900";
+  Placeholder.Addr = 0x401900;
+  Placeholder.IsFunc = true;
+  Placeholder.Origin = NameOrigin::Synthesized;
+  Image.Symbols.push_back(Placeholder);
+  EXPECT_EQ(applyDebugSymbols(Image, Context), 5u);
+  for (const Row &Listed : Expected) {
+    const auto &[Address, Name, Origin] = Listed;
+    SCOPED_TRACE(Address);
+    EXPECT_EQ(Image.getFunctionNameAt(Address), Name);
+    EXPECT_EQ(Image.statedFunctionNameAt(Address),
+              Origin == NameOrigin::Stated ? Name : "");
+  }
+}
+
+// A load of selected functions reads the publics at their addresses alone. It
+// shows each as a load of the whole image does.
+TEST(PDBIdentityIntegration, SelectedFoldedCodeIsShownAlike) {
+  const LinkedProcedure Procedures[] = {
+      {1, 0x100, "Second::clear"}, {0, 0x100, "First::reset"},
+      {0, 0x100, "First::clear"},  {0, 0x140, "First::only"},
+      {1, 0x900, "second_helper"}, {1, 0x940, "lone_helper"}};
+  const std::pair<uint32_t, const char *> Publics[] = {
+      {0x100, "?clear@Second@@QEAAXXZ"},
+      {0x100, "?reset@First@@QEAAXXZ"},
+      {0x140, "?only@First@@QEAAXXZ"},
+      {0x180, "raw_move"},
+      {0x180, "raw_copy"}};
+  for (const auto &[Address, Name, Origin] :
+       std::vector<std::tuple<va_t, std::string, NameOrigin>>{
+           {0x401100, "First::reset", NameOrigin::Analysis},
+           {0x401140, "?only@First@@QEAAXXZ", NameOrigin::Stated},
+           {0x401180, "raw_copy", NameOrigin::Analysis},
+           // Whether another module's helper shares this code, only a read
+           // of every module's names could say.
+           {0x401940, "lone_helper", NameOrigin::Analysis}}) {
+    SCOPED_TRACE(Name);
+    ScratchDir Dir;
+    auto Loaded = loadLinkedPdb(Dir, Procedures, Publics, {Address});
+    ASSERT_TRUE(static_cast<bool>(Loaded))
+        << llvm::toString(Loaded.takeError());
+    const auto Functions = (*Loaded)->allFunctions();
+    ASSERT_EQ(Functions.size(), 1u);
+    EXPECT_EQ(Functions[0].Addr, Address);
+    EXPECT_EQ(Functions[0].Name, Name);
+    EXPECT_EQ(Functions[0].Origin, Origin);
+    EXPECT_EQ((*Loaded)->functionName(Address).has_value(),
+              Origin == NameOrigin::Stated);
+    // A callee it reaches is no function the load selected. Its name comes
+    // with what is read of it, and is no identity either.
+    EXPECT_EQ((*Loaded)->functionName(0x401100), std::nullopt);
+    const auto Callee = (*Loaded)->resolveFunction(0x401100);
+    ASSERT_TRUE(Callee.has_value());
+    EXPECT_EQ(Callee->Name, "First::reset");
+    EXPECT_EQ((*Loaded)->functionName(0x401100), std::nullopt);
+  }
+}
+
+// Where no public names a function, every module's procedures are read, and the
+// kept copy's still names folded code.
+TEST(PDBIdentityIntegration, FoldedCodeKeepsItsNameWithoutPublics) {
+  ScratchDir Dir;
+  auto Loaded = loadLinkedPdb(Dir,
+                              {{1, 0x100, "Another::clear"},
+                               {0, 0x100, "First::reset"},
+                               {0, 0x100, "First::clear"},
+                               {1, 0x900, "lone_helper"}},
+                              {});
+  ASSERT_TRUE(static_cast<bool>(Loaded)) << llvm::toString(Loaded.takeError());
+  const std::vector<FunctionSym> Functions = (*Loaded)->allFunctions();
+  ASSERT_EQ(Functions.size(), 2u);
+  EXPECT_EQ(Functions[0].Name, "First::reset");
+  EXPECT_EQ(Functions[0].Origin, NameOrigin::Analysis);
+  EXPECT_EQ(Functions[1].Name, "lone_helper");
+  EXPECT_EQ(Functions[1].Origin, NameOrigin::Stated);
 }
 
 TEST(PDBIdentityIntegration, CallbackSignaturesKeepEllipsisAndRejectBadLists) {
