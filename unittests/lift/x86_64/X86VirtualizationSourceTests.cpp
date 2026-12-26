@@ -40,6 +40,7 @@
 #include "neverd/backend/llvm/X86/X86SgxNative.h"
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -16371,6 +16372,176 @@ TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
       });
       if (K == Match)
         EXPECT_TRUE(SawInitializer);
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
+  enum Case {
+    Match,
+    Push,
+    Register,
+    Missing,
+    WrongOwner,
+    WrongWidth,
+    WrongAddend,
+    OtherField,
+    Duplicate,
+    PerCPU
+  };
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    const bool Wide = A == Arch::X64;
+    for (Case K : {Match, Push, Register, Missing, WrongOwner, WrongWidth,
+                   WrongAddend, OtherField, Duplicate, PerCPU}) {
+      if (!Wide && K == WrongAddend)
+        continue;
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(K);
+      // Initialize a local cursor and pass its address. The second
+      // argument has the same bits. Give only one field a relocation.
+      std::vector<uint8_t> Code =
+          Wide ? std::vector<uint8_t>{0x48, 0x83, 0xec, 8, 0x48, 0xc7, 4, 0x24}
+               : std::vector<uint8_t>{0x83, 0xec, 4, 0xc7, 4, 0x24};
+      if (K == Push)
+        Code = {0x68};
+      const auto Field = Entry + Code.size();
+      Code.insert(Code.end(), {0x10, 0x20, 0, 0});
+      if (Wide)
+        Code.insert(Code.end(), {0x48, 0x89, 0xe7, 0x48, 0xbe});
+      else
+        Code.insert(Code.end(), {0x89, 0xe0, 0xba});
+      const auto Argument = Entry + Code.size();
+      Code.insert(Code.end(), {0x10, 0x20, 0, 0});
+      if (Wide)
+        Code.insert(Code.end(), 4, 0); // movabs rsi, imm64
+      Code.insert(Code.end(), {0xe8, uint8_t(Wide ? 5 : 4), 0, 0, 0});
+      if (Wide)
+        Code.insert(Code.end(), {0x48, 0x83, 0xc4, 8, 0xc3});
+      else
+        Code.insert(Code.end(), {0x83, 0xc4, 4, 0xc3});
+      const auto Callee = Code.size();
+      if (Wide)
+        Code.insert(Code.end(), {0x48, 0x8b, 7, 0x48, 0x31, 0xf0, 0xc3});
+      else
+        Code.insert(Code.end(), {0x8b, 0, 0x31, 0xd0, 0xc3});
+      auto I = linkedSiteImage(
+          A, std::move(Code), K == PerCPU ? ".data..percpu" : ".init.data", 64);
+      I.LoadsAtLinkAddress = true;
+      I.Symbols.front().Size = Callee;
+      I.addSymbol("cursor_data", SiteTable + 16, 16).Origin =
+          NameOrigin::Stated;
+      I.addSymbol("consume", Entry + Callee, Wide ? 7 : 5, true).Origin =
+          NameOrigin::Stated;
+      if (K != Missing) {
+        RelocationEntry R;
+        R.SectionName = Wide ? ".rela.text" : ".rel.text";
+        R.HasExplicitAddend = Wide;
+        R.Address = K == Register ? Argument : Field + (K == OtherField);
+        R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
+                      : unsigned(llvm::ELF::R_386_32);
+        if (K == WrongWidth || (K == Register && Wide))
+          R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_64)
+                        : unsigned(llvm::ELF::R_386_16);
+        R.Addend = Wide ? 16 + (K == WrongAddend) : 0;
+        auto &Sym = R.ELF.emplace().Symbol.emplace();
+        Sym.Type = K == Push ? llvm::ELF::STT_OBJECT : llvm::ELF::STT_SECTION;
+        if (K == Push)
+          Sym.Size = 32;
+        Sym.SectionIndex = 2;
+        Sym.Value = K == WrongOwner ? SiteData : SiteTable;
+        if (K == Duplicate) {
+          I.Relocations.push_back(R);
+          R.ELF->Ordinal = 1;
+        }
+        I.Relocations.push_back(std::move(R));
+      }
+      readX86LinuxPatchSites(I);
+      Decoder D;
+      ASSERT_TRUE(D.init(I));
+      DecodedInsn DI;
+      const auto Move = Argument - (Wide ? 2 : 1);
+      const unsigned Size = Wide ? 10 : 5;
+      ASSERT_EQ(D.decodeOne(I.readVA(Move, Size), Size, Move, DI), Size);
+      const auto Fields = instructionRelocations(I, DI);
+      ASSERT_EQ(Fields.Addresses.size(), unsigned(K == Register));
+      if (K == Register) {
+        EXPECT_EQ(Fields.Addresses.front().FieldVA, Argument);
+        EXPECT_EQ(Fields.Addresses.front().TargetOwnerVA, SiteTable);
+      }
+
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        bool Found = false;
+        const bool Cursor = K == Match || K == Push;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops) {
+            if (Op.Dead)
+              continue;
+            if (Op.Opcode != NdOp::STORE || Op.Addr < Field - 4 ||
+                Op.Addr >= Field)
+              continue;
+            const auto &Value = Op.Inputs[1];
+            if (!Value.isConst() || Value.ConstVal != SiteTable + 16)
+              continue;
+            Found = true;
+            EXPECT_EQ(Value.Provenance ==
+                          ConstantAddressProvenance::DataAddress,
+                      Cursor)
+                << C.str();
+            if (Cursor)
+              EXPECT_EQ(Value.AddressOwnerVA, SiteTable);
+          }
+        EXPECT_TRUE(Found) << C.str();
+        if (Cursor)
+          EXPECT_FALSE(C.contains("= 0x2010;")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, RetainedPointerComparedInPlaceUsesObjectExtent) {
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    const bool Wide = A == Arch::X64;
+    for (bool Fits : {false, true}) {
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(Fits);
+      // cmp [arg0], &object; sete al; movzx eax, al; ret
+      std::vector<uint8_t> Code = Wide ? std::vector<uint8_t>{0x48, 0x81, 0x3f}
+                                       : std::vector<uint8_t>{0x81, 0x38};
+      const auto Field = Entry + Code.size();
+      Code.insert(Code.end(),
+                  {0x10, 0x20, 0, 0, 0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), ".rodata", 32);
+      I.LoadsAtLinkAddress = true;
+      RelocationEntry R;
+      R.SectionName = Wide ? ".rela.text" : ".rel.text";
+      R.Address = Field;
+      R.HasExplicitAddend = Wide;
+      R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
+                    : unsigned(llvm::ELF::R_386_32);
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.SectionIndex = 2;
+      Sym.Type = llvm::ELF::STT_OBJECT;
+      Sym.Value = SiteTable + 16;
+      Sym.Size = Fits ? 16 : 17;
+      I.Relocations.push_back(std::move(R));
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        bool Seen = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+                Op.Inputs[1].ConstVal == SiteTable + 16 &&
+                (Op.Opcode == NdOp::INT_SUB || Op.Opcode == NdOp::INT_EQUAL ||
+                 Op.Opcode == NdOp::INT_NOTEQUAL)) {
+              Seen = true;
+              EXPECT_EQ(Op.Inputs[1].Provenance ==
+                            ConstantAddressProvenance::DataAddress,
+                        Fits)
+                  << C.str();
+            }
+        EXPECT_TRUE(Seen) << C.str();
+      });
     }
   }
 }

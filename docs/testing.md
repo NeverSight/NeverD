@@ -9331,6 +9331,17 @@ Move unrelated argument setup after the select. A mismatched destination
 invalidates the store proof only; a mismatched callee extent invalidates
 both. A scalar argument with the same bits must remain numeric throughout.
 
+For a retained absolute relocation, initialize a stack cursor and pass its
+address alongside a second immediate with identical bits. Move the record
+between the two fields. Check the STORE and CALL inputs independently in
+HighC, LLVMC and LLVMC-O0. Cover missing, duplicate, wrong-width, displaced,
+wrong-owner and mismatched-addend records, and a nonzero per-CPU template.
+For an in-memory comparison, vary whether the referenced object fits its
+section. Exercise both the direct write and the conditional helper call.
+In execution checks, move the data and run the tokenizer on empty and
+multi-token buffers. Check cursor advancement, delimiter restoration and
+subsequent calls, not just the first delimiter string.
+
 On i386, compare EAX/EDX plus two stacked words with
 the corresponding live-ECX case. Check both the wrapper definition and
 the omitted callee declaration; errors on both sides can cancel. With a
