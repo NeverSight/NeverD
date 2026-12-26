@@ -12,6 +12,11 @@
 
 namespace neverd {
 
+// fastcall passes the first word in ECX. With exactly one word there
+// are no stack arguments for the callee to pop.
+inline constexpr llvm::StringLiteral I386ECXConvention =
+    "__attribute__((fastcall)) ";
+
 inline llvm::StringRef i386RegparmAttribute(unsigned Prefix) {
   switch (Prefix) {
   case 0:

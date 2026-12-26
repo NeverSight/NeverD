@@ -219,6 +219,11 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 /// is a status word, independent of the width of the incoming accumulator.
 bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
 
+/// A single word in ECX is expressible as a one-parameter fastcall,
+/// not the first register of the kernel's regparm(3) convention.
+bool i386LinuxECXArgument(const BinaryImage *Image, const MedOp &Op,
+                          size_t Count);
+
 /// Register prefix for a fixed i386 Linux call projected as words.
 /// Only needed when the stack starts before the third register is used.
 /// Without a fixed signature, a direct forwarder needs the actual call

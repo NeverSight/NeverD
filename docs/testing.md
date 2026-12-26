@@ -9348,6 +9348,17 @@ In execution checks, move the data and run the tokenizer on empty and
 multi-token buffers. Check cursor advancement, delimiter restoration and
 subsequent calls, not just the first delimiter string.
 
+For a linked array of pointers to unnamed strings, move both targets
+and dereference each element. Check i386 REL and amd64 RELA separately.
+Gaps, duplicate fields, patched bytes, wrong owners or relocation types
+and conflicting addends must not publish the array.
+
+Compile i386 callers with `-mregparm=3`. Execute the original atomic64
+read helper with distinct EAX and ECX inputs, without a register shim;
+compare both return words. For a selected variadic logger, compare
+the actual format and anonymous words at the register consumer.
+Include a negative case with the cursor advanced by one word.
+
 On i386, compare EAX/EDX plus two stacked words with
 the corresponding live-ECX case. Check both the wrapper definition and
 the omitted callee declaration; errors on both sides can cancel. With a

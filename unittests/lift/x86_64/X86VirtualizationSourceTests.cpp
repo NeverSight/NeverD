@@ -12684,6 +12684,28 @@ TEST(X86LinuxKernelSource, RetpolineReadsTheEncodedTargetBeforeSSA) {
     }
 }
 
+TEST(X86LinuxKernelSource, OneECXWordIsNotTheRegparmPrefix) {
+  // mov ecx,[eax]; call helper; ret. The helper returns EDX:EAX.
+  for (const char *Name : {"atomic64_read_cx8", "atomic64_read_386"}) {
+    SCOPED_TRACE(Name);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x8b, 0x08, 0xe8, 1, 0, 0, 0, 0xc3, 0x89, 0xd8, 0x89, 0xca,
+                    0xf0, 0x0f, 0xc7, 0x09, 0xc3});
+    I.Symbols.front().Size = 8;
+    I.addSymbol(Name, Entry + 8, 9, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      ASSERT_EQ(F.CallInfos.front().Args.size(), 1u);
+      const auto Decl = C.split(Name);
+      ASSERT_FALSE(Decl.second.empty()) << C.str();
+      EXPECT_TRUE(Decl.first.rsplit('\n').second.contains("fastcall"))
+          << C.str();
+      EXPECT_TRUE(Decl.second.starts_with("(uint32_t)")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386ReadAndReleaseHaveDifferentCarriers) {
   auto I = image(Arch::X86, BinaryFormat::ELF, {0xc3, 0xc3, 0xc3});
   markLinkedKernel(I);
@@ -13582,6 +13604,44 @@ TEST(X86LinuxKernelSource, I386LinkedDescriptorRelocatesOnlyThePointer) {
     EXPECT_TRUE(C.contains("descriptor") || C.contains("(uintptr_t)(unk_"))
         << C.str();
   });
+}
+
+TEST(X86LinuxKernelSource, I386VariadicLoggerForwardsTwoRegisterWords) {
+  for (bool Exact : {false, true}) {
+    SCOPED_TRACE(Exact);
+    // push 17; push format; call logger; add esp,8; ret
+    // logger: va_start at ebp+12, format at ebp+8. Unlike vprintk,
+    // this consumer takes the format in EAX and the list in EDX.
+    const uint8_t Cursor = Exact ? 12 : 16;
+    auto I = linkedSiteImage(
+        Arch::X86, {0x6a, 17,   0x68, 0,      0x20, 0,    0,    0xe8, 4,
+                    0,    0,    0,    0x83,   0xc4, 8,    0xc3, 0x55, 0x89,
+                    0xe5, 0x8d, 0x55, Cursor, 0x8b, 0x45, 8,    0xe8, 2,
+                    0,    0,    0,    0xc9,   0xc3, 0x89, 0x02, 0xc3},
+        ".rodata", 16);
+    I.Symbols.front().Size = 16;
+    I.addSymbol("acpi_os_printf", Entry + 16, 16, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("acpi_os_vprintf", Entry + 32, 3, true).Origin =
+        NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
+    llvm::copy(llvm::StringRef("%u"), I.Segments.back().Data.begin());
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_EQ(C.contains("__builtin_va_start("), Exact) << C.str();
+          EXPECT_EQ(C.contains("__builtin_va_end("), Exact) << C.str();
+          if (!Exact)
+            return;
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          EXPECT_EQ(F.CallInfos.front().Args.size(), 2u);
+          EXPECT_TRUE(C.contains("...")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap"));
+        },
+        Entry + 16);
+  }
 }
 
 TEST(X86LinuxKernelSource, I386SelectedLoggerKeepsStackCursorAndWideTail) {
@@ -16531,6 +16591,88 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
           EXPECT_FALSE(C.contains("= 0x2010;")) << C.str();
         EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
       });
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
+  enum Case {
+    Valid,
+    Missing,
+    Duplicate,
+    WrongOwner,
+    WrongKind,
+    Patched,
+    WrongAddend,
+    Sparse
+  };
+  for (bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    const unsigned WordBytes = Wide ? 8 : 4;
+    for (auto K : {Valid, Missing, Duplicate, WrongOwner, WrongKind, Patched,
+                   WrongAddend, Sparse}) {
+      SCOPED_TRACE(K);
+      if (K == WrongAddend && !Wide)
+        continue;
+      // mov rax,[names + 8*rdi] or mov eax,[names + 4*eax]; ret
+      auto I =
+          Wide ? linkedSiteImage(Arch::X64,
+                                 {0x48, 0x8b, 0x04, 0xfd, 0, 0x20, 0, 0, 0xc3},
+                                 ".rodata", 96)
+               : linkedSiteImage(Arch::X86,
+                                 {0x8b, 0x04, 0x85, 0, 0x20, 0, 0, 0xc3},
+                                 ".rodata", 96);
+      I.LoadsAtLinkAddress = true;
+      I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
+      I.addSymbol("names", SiteTable, (K == Sparse ? 3 : 2) * WordBytes)
+          .Origin = NameOrigin::Stated;
+      auto *Bytes = I.Segments.back().Data.data();
+      for (unsigned J = 0; J != 2; ++J) {
+        const unsigned Offset = 32 + 16 * J;
+        if (Wide)
+          llvm::support::endian::write64le(Bytes + J * 8, SiteTable + Offset);
+        else
+          llvm::support::endian::write32le(Bytes + J * 4, SiteTable + Offset);
+        const llvm::StringRef Word = J ? "selected" : "alternate";
+        std::copy(Word.begin(), Word.end(), Bytes + Offset);
+        if (K == Missing && J)
+          continue;
+        RelocationEntry R;
+        R.Address = SiteTable + J * WordBytes;
+        R.SectionName = Wide ? ".rela.rodata" : ".rel.rodata";
+        if (K == WrongOwner && J)
+          R.SectionName = Wide ? ".rela.data" : ".rel.data";
+        R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_64)
+                      : unsigned(llvm::ELF::R_386_32);
+        if (K == WrongKind && J)
+          R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_PC32)
+                        : unsigned(llvm::ELF::R_386_PC32);
+        if (Wide) {
+          R.HasExplicitAddend = true;
+          R.Addend = Offset + (K == WrongAddend && J);
+        }
+        R.ELF.emplace().Ordinal = J;
+        auto &Sym = R.ELF->Symbol.emplace();
+        Sym.Type = llvm::ELF::STT_SECTION;
+        Sym.SectionIndex = 2;
+        Sym.Value = SiteTable;
+        I.Relocations.push_back(R);
+        if (K == Duplicate && J)
+          I.Relocations.push_back(R);
+      }
+      if (K == Patched)
+        I.BytePatchRanges.emplace_back(SiteTable + 5, 1);
+      readX86LinuxPatchSites(I);
+      for (unsigned Offset : {0u, WordBytes})
+        EXPECT_EQ(I.DataPtrRelocSlots.count(SiteTable + Offset), K == Valid);
+      if (K == Valid)
+        checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          if (C.contains("neverd.entry:")) {
+            EXPECT_FALSE(C.contains("unsigned char names[")) << C.str();
+            EXPECT_TRUE(C.contains("names_words")) << C.str();
+          }
+        });
     }
   }
 }

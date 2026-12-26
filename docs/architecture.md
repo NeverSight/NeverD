@@ -20669,6 +20669,11 @@ not a C scalar return followed by an independent register read.
 The i386 Linux atomic64 set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
 accumulator pair without returning it. Exchange and the wide arithmetic
 helpers return EDX:EAX; the conditional increment returns EAX alone.
+The read helpers instead take just ECX and return EDX:EAX. A one-word
+regparm prefix would place the pointer in EAX. When the fixed MedIR
+signature proves this single ECX carrier on a direct call, both C views
+declare the external helper with one 32-bit fastcall parameter. This
+does not change the kernel's default calling convention.
 A synthetic continuation to an inner i386 register jump forwards the
 physical jump register without moving the caller's regparm arguments.
 Some assembly entries cannot use a C prologue at all. In the source
@@ -20799,6 +20804,10 @@ The ACPICA table operations `acpi_tb_resize_root_table_list`,
 `acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
 status without reading arguments, even after a logging call.
 On i386 the variadic prefix is stack-based even for a regparm kernel.
+For a selected ACPICA logger, the fixed consumer `acpi_os_vprintf`
+takes the format in EAX and the list value in EDX. Recover a native
+list only when the format is the named parameter and the value points
+exactly past the named stack words. A nearby spill is not a list.
 A complete immutable format requiring only single-word arguments can
 exclude contiguous caller locals beyond the last argument. A wide
 conversion alone does not establish that bound.
@@ -21026,6 +21035,13 @@ displacement, store width and order, even for an idempotent write.
 When the linked kernel lacks relocation records, HighC's own storage must
 initialize both links to that same object. LLVMC uses the relocated image
 view for both the load and the comparison.
+
+For a named, aligned array in linked x86 kernel `.rodata`, the
+individual string targets need not have symbols. Publish the slots as
+absolute data pointers only when the retained section relocation run
+covers every word exactly once and each word points back into that
+section. Require the linked target to agree with the explicit addend
+on amd64. Do not infer missing fields from adjacent addresses.
 
 For the i386 inline fallback in `padata_do_parallel`, the work object's
 parallel method receives the object in EAX. Require the method load from

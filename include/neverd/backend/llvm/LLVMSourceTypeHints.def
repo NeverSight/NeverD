@@ -13,4 +13,6 @@ NEVERD_LLVM_SOURCE_TYPE_TEXT(LLVMWin64WordPairCall,
                              "neverd.win64.word_pair_call")
 NEVERD_LLVM_SOURCE_TYPE_TEXT(LLVMSourceI386Regparm,
                              "neverd.source.i386_regparm")
+NEVERD_LLVM_SOURCE_TYPE_TEXT(LLVMSourceI386ECXArgument,
+                             "neverd.source.i386_ecx_argument")
 #undef NEVERD_LLVM_SOURCE_TYPE_TEXT

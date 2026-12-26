@@ -2372,6 +2372,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     bool IntegerCallsOnly = true;
     bool Win64WordPairCallsOnly = true;
     std::optional<uint8_t> I386Regparm;
+    bool I386ECXArgument = false;
     bool Win32MathCallsOnly = true;
   };
   std::map<std::string, CallUse> CallUses;
@@ -2479,8 +2480,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             }
           auto [UseIt, First] = CallUses.try_emplace(Name);
           CallUse &Use = UseIt->second;
-          if (First)
+          if (First) {
+            Use.I386ECXArgument = E.I386ECXArgument;
             Use.I386Regparm = E.I386Regparm;
+          } else if (Use.I386ECXArgument != E.I386ECXArgument)
+            Disagree("HighC calls disagree on the ECX argument: " + Name);
           else if (Use.I386Regparm != E.I386Regparm)
             Use.I386Regparm.reset();
           Use.Win64WordPairCallsOnly &= E.Win64WordPairCall;
@@ -3300,11 +3304,15 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         // keeps no value in a register across the call then.
         const bool ReturnsTwice =
             !ImportSlot && libc::isReturnsTwiceFunction(Symbol);
+        const bool ECX = Read != CallUses.end() && Read->second.I386ECXArgument;
         OS << "extern " << (Stdcall ? "__attribute__((stdcall)) " : "")
+           << (ECX ? llvm::StringRef(I386ECXConvention) : llvm::StringRef{})
            << (ReturnsTwice ? "__attribute__((returns_twice)) " : "") << Return
            << " " << Declared << "(";
-        if (const auto Signature = RegisterRecordSignatures.find(Name);
-            Signature != RegisterRecordSignatures.end()) {
+        if (ECX)
+          OS << "uint32_t";
+        else if (const auto Signature = RegisterRecordSignatures.find(Name);
+                 Signature != RegisterRecordSignatures.end()) {
           const auto Types =
               floatingCallTypes(Opts.TheArch, Opts.Format, Signature->second);
           if (!Types)

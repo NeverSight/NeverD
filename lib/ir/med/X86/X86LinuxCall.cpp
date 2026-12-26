@@ -179,7 +179,8 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
         {Kind::Stack, 0, 4, 4},
         {Kind::Stack, 0, 8, 4},
         {Kind::Stack, 0, 12, 4}};
-    if (Name == "trace_seq_puts")
+    // drivers/acpi/osl.c passes the format in EAX and va_list in EDX.
+    if (Name == "trace_seq_puts" || Name == "acpi_os_vprintf")
       return llvm::ArrayRef(Words).take_front(2);
     if (Timer || Name == "on_each_cpu_cond_mask")
       return llvm::ArrayRef(Words).take_front(5);
@@ -2246,6 +2247,19 @@ llvm::StringRef x86LinuxXenTarget(const BinaryImage &Image, const Symbol &S) {
       Name == "xen_hypercall_amd" || Name == "xen_hypercall_intel")
     return Name;
   return {};
+}
+
+bool i386LinuxECXArgument(const BinaryImage *Image, const MedOp &Op,
+                          size_t Count) {
+  if (!Image || Image->Arch != Arch::X86 || Count != 1 ||
+      !Op.IntegerCallSignature || Op.SourceCallHint ||
+      Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+    return false;
+  const auto &Params = Op.IntegerCallSignature->Parameters;
+  return Params.size() == 1 &&
+         Params.front().Kind == SourceABICarrierKind::IntegerRegister &&
+         Params.front().Register == x86reg::RCX && Params.front().Bytes == 4 &&
+         isLinuxKernelTypeImage(*Image);
 }
 
 std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
