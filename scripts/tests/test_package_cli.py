@@ -182,10 +182,6 @@ class PackageCliTests(unittest.TestCase):
                 pack.verify_standalone(payload, "linux-x86_64")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def write_elf(path: Path, machine: int = 62) -> None:
     """Write a minimal ELF64 little-endian header with the given e_machine."""
     header = bytearray(64)
@@ -298,6 +294,22 @@ class LinuxDependencyTests(unittest.TestCase):
                 runtime = pack.collect_runtime([root / "bin" / "libneverd.so"], [])
             self.assertEqual(runtime, [system_python])
 
+    def test_pruning_resolves_reachable_paths_at_most_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reachable = {root / f"libused{i}.so" for i in range(12)}
+            unused = {root / f"libunused{i}.so" for i in range(24)}
+            for path in reachable | unused:
+                write_elf(path)
+            original_resolve = Path.resolve
+            with mock.patch.object(pack, "collect_runtime", return_value=sorted(reachable)), \
+                    mock.patch.object(Path, "resolve", autospec=True,
+                                      side_effect=original_resolve) as resolve:
+                pack.prune_unreachable_linux_libraries(root, [])
+            self.assertEqual(set(root.iterdir()), reachable)
+            for path in reachable:
+                self.assertEqual(sum(call.args[0] == path for call in resolve.call_args_list), 1)
+
     def test_linux_staging_drops_unused_icu_and_harness_but_keeps_libpython(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -341,3 +353,7 @@ class LinuxDependencyTests(unittest.TestCase):
             self.assertIn("libpython3.12.so.1.0", names)
             self.assertFalse({n for n in names if "icu" in n}, names)
             self.assertFalse(names & {"neverd-harness", "ndh"}, names)
+
+
+if __name__ == "__main__":
+    unittest.main()
