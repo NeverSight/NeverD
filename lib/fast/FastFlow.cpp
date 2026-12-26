@@ -869,6 +869,8 @@ bool FunctionFlow::returnsInteger(const Statement &S) const {
   if (ReturnsNothing || StatedResult == Result::Floating ||
       Registers.IntegerResult == UINT32_MAX)
     return false;
+  if (clearedResults(S.Block) & IntegerResultLeftOver)
+    return false;
   return (ForwardInteger || ReturnsArgument ||
           writtenBefore(S.Block, Registers.IntegerResult)) &&
          !returnsFloat(S);
@@ -1606,9 +1608,25 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
   // transfer lists as well: the block's last store of each word before
   // the transfer, of the value listed. The text passes the value there.
   const unsigned Word = Registers.stackWord();
+  // Whether a call may take words of the stack nothing says it takes: its
+  // registers all have arguments, and what is known of the function called
+  // does not say how many words follow them. Of a later function that is
+  // still to come: the text shows what it takes, and callers are told then.
+  const auto MayTakeWords = [&](const Statement &S) {
+    if (Registers.ArgumentsOnStack || later(S))
+      return false;
+    if (const CalleeFacts *Callee = Facts && S.A == NoValue
+                                        ? Facts->find(S.Target, S.ThroughSlot)
+                                        : nullptr;
+        Callee && Callee->ArgumentsKnown && !Callee->Variadic)
+      return false;
+    const unsigned All = lowWords(Registers.IntegerArguments.size());
+    return All && (listed(S) & All) == All;
+  };
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     uint32_t SinceCall = B.FirstStatement;
+    size_t PushedSinceCall = Candidates.size();
     for (uint32_t I = B.FirstStatement;
          I != B.FirstStatement + B.StatementCount; ++I) {
       const Statement &S = Body.Statements[I];
@@ -1647,8 +1665,17 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
           }
         }
       }
-      if (S.Kind == StatementKind::Call)
+      if (S.Kind == StatementKind::Call) {
         SinceCall = I + 1;
+        // An argument pushed for a call that may take it is one it passes on.
+        if (PushedSinceCall != Candidates.size() && MayTakeWords(S))
+          Candidates.erase(
+              std::remove_if(Candidates.begin() + PushedSinceCall,
+                             Candidates.end(),
+                             [](const Candidate &C) { return C.Argument; }),
+              Candidates.end());
+        PushedSinceCall = Candidates.size();
+      }
       if (S.Kind != StatementKind::Store || S.Space != 0 ||
           !Values.isStack(S.A))
         continue;
@@ -1661,11 +1688,24 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       // there to take: the text has the address where that code uses it.
       if (S.PushesNextAddress)
         Candidates.push_back({At, S.Size, I, Holds::Nothing});
-      if (!Registers.PushesUnreadArguments)
+      const ValueNode *Stored = &Values.node(S.B);
+      // Only a push is there for the room: code no compiler improved also
+      // moves each argument to its place in the frame. What a landing pad
+      // starts with is no argument, however it is stored.
+      if (!S.Pushes && !(Stored->Kind == ValueKind::Entry && PadValue(*Stored)))
         continue;
+      // What a call left undefined, and a register no call keeps as the
+      // function was entered with it, are nobody's values.
+      if (Stored->Kind == ValueKind::Clobbered ||
+          (Stored->Kind == ValueKind::Entry && Stored->B == Graph.Entry &&
+           Id == Graph.Entry && !IsArgument(Stored->A) &&
+           Stored->A != Registers.StackPointer &&
+           !Registers.CallPreserved[Stored->A])) {
+        Candidates.push_back({At, S.Size, I, Holds::Nothing});
+        continue;
+      }
       // The incoming value whole, or bytes of it, as the AVR pushes the
       // bytes of a register pair one at a time.
-      const ValueNode *Stored = &Values.node(S.B);
       bool Whole = true;
       if (Stored->Kind == ValueKind::Operation &&
           Stored->Opcode == NdOp::SUBBYTES && Values.isConstant(Stored->B))
@@ -1676,10 +1716,13 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
           Stored = &Of;
           Whole = false;
         }
+      // Where a pop can take back any room, so can a push make it with
+      // whatever an argument register holds.
       if (Stored->Kind == ValueKind::Entry &&
           (Stored->B == Id || PadValue(*Stored)) &&
           (!Whole || S.Size == Registers.cellBytes(Stored->A)) &&
-          IsArgument(Stored->A) && !writtenOnEntry(Id, Stored->A))
+          IsArgument(Stored->A) &&
+          (Registers.PopsRoom || !writtenOnEntry(Id, Stored->A)))
         Candidates.push_back({At, S.Size, I, Holds::Nothing, true});
     }
   }
@@ -1708,10 +1751,11 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     const uint64_t Bit = uint64_t(Offset) - uint64_t(Base);
     return Bit < Width ? byteMask(Size) << Bit : 0;
   };
-  uint64_t Read = 0;
+  uint64_t Read = 0, Reached = 0;
+  llvm::SmallVector<ValueNode, 8> Loads;
   const auto Spoil = [&](int64_t Offset, unsigned Size) {
     if (Compact) {
-      Read |= Bytes(Offset, Size);
+      Reached |= Bytes(Offset, Size);
       return;
     }
     llvm::erase_if(Candidates, [&](const Candidate &C) {
@@ -1724,17 +1768,59 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     if (!Used[V])
       continue;
     const ValueNode &N = Values.node(V);
-    if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A))
-      Spoil(Values.stackOffset(N.A), N.Size);
+    if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
+      const int64_t At = Values.stackOffset(N.A);
+      if (const uint64_t Of = Compact ? Bytes(At, N.Size) : 0) {
+        Read |= Of;
+        Loads.push_back(N);
+      } else if (!Compact) {
+        Spoil(At, N.Size);
+      }
+    }
     if ((Used[V] & 1) && Values.isStack(V)) {
       const int64_t At = Values.stackOffset(V);
       Spoil(At, 1);
       Lowest = Lowest ? std::min(*Lowest, At) : At;
     }
   }
+  // A word pushed for the room can also be where a variable lives: each
+  // load of its bytes is then of what a store that every path to it passes
+  // after the push put there.
+  const auto StoredSince = [&](const ValueNode &Load, const Candidate &C) {
+    // The block the load's memory is of, or one it goes on unchanged from.
+    uint32_t In = NoBlock;
+    for (uint32_t Id : Graph.evaluationOrder())
+      if (const uint32_t Ends = Body.Blocks[Id].OrderOut;
+          Ends >= Load.B && (In == NoBlock || Ends < Body.Blocks[In].OrderOut))
+        In = Id;
+    if (In == NoBlock)
+      return false;
+    const uint32_t Pushed = Body.Statements[C.Statement].Block;
+    const int64_t At = Values.stackOffset(Load.A);
+    for (uint32_t I = 0; I < Body.Statements.size(); ++I) {
+      const Statement &S = Body.Statements[I];
+      if (S.Kind != StatementKind::Store || S.Space != 0 || I == C.Statement ||
+          !Values.isStack(S.A) || Values.stackOffset(S.A) > At ||
+          Values.stackOffset(S.A) + int64_t(S.Size) < At + int64_t(Load.Size))
+        continue;
+      if ((S.Block == Pushed ? I > C.Statement
+                             : Graph.dominates(Pushed, S.Block)) &&
+          (S.Block == In ? S.Order < Load.B : Graph.dominates(S.Block, In)))
+        return true;
+    }
+    return false;
+  };
   if (Lowest || Read)
     llvm::erase_if(Candidates, [&](const Candidate &C) {
-      if (Read & Bytes(C.Offset, C.Size))
+      const uint64_t Own = Bytes(C.Offset, C.Size);
+      if (Reached & Own)
+        return true;
+      if ((Read & Own) &&
+          (C.What != Holds::Nothing ||
+           llvm::any_of(Loads, [&](const ValueNode &Load) {
+             return (Bytes(Values.stackOffset(Load.A), Load.Size) & Own) &&
+                    !StoredSince(Load, C);
+           })))
         return true;
       if (!Lowest)
         return false;
@@ -2420,7 +2506,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // both facts for it: a join can mix a fresh result and a pass-through.
   auto StillUnread = [](uint8_t Use, bool In) {
     if (Use & ResultWritten)
-      return !(Use & ResultReadSince);
+      return !(Use & (ResultReadSince | ResultLeftOver));
     return !(Use & ResultLeftByCall) && In && !(Use & ResultReadFirst);
   };
   IntegerUnread.assign(Blocks, 0);
@@ -2429,6 +2515,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // own then reads cleared them, and the result cells it leaves zero in
   // with them.
   ClearedResults.assign(Blocks, 0);
+  bool TakesRoomBack = false;
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     const llvm::ArrayRef<Statement> Statements = Body.statements(B);
@@ -2448,7 +2535,26 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     }
     if (Arguments >= limits::kMinScrubbedArguments)
       ClearedResults[Id] = Zero;
+    if (B.ResultUses[0] & ResultLeftOver) {
+      ClearedResults[Id] |= IntegerResultLeftOver;
+      TakesRoomBack = true;
+    }
   }
+  // Where a caller reads a result no way out hands back, what the pops left
+  // is all there is.
+  if (TakesRoomBack && ResultIsRead &&
+      llvm::none_of(Graph.Order, [&](uint32_t Id) {
+        const llvm::ArrayRef<Statement> Statements =
+            Body.statements(Body.Blocks[Id]);
+        if (!Last[Id] || Statements.empty())
+          return false;
+        const Statement &Way = Statements.back();
+        return Way.Kind == StatementKind::Return
+                   ? !(ClearedResults[Id] & IntegerResultLeftOver)
+                   : Way.Kind != StatementKind::Stop;
+      }))
+    for (uint8_t &Cleared : ClearedResults)
+      Cleared &= static_cast<uint8_t>(~IntegerResultLeftOver);
   SetIn.assign(Blocks, 0xffff);
   SetOut.assign(Blocks, 0xffff);
   UnreadIn.assign(Blocks, 0xffff);

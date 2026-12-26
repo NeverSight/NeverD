@@ -155,6 +155,9 @@ struct Statement {
   /// instruction that only takes that address: a call of the next
   /// instruction pushes it for the code there to pick up.
   bool PushesNextAddress : 1 = false;
+  /// A store into the frame by an instruction that moves the stack pointer
+  /// too: a push, which may be there only for the room.
+  bool Pushes : 1 = false;
   /// A call that does not come back.
   bool NeverReturns : 1 = false;
   /// A call: an instruction of the function reads an integer result it
@@ -275,6 +278,10 @@ enum ResultUse : uint8_t {
   ResultReadSince = 4,
   /// The block read it before giving it anything.
   ResultReadFirst = 8,
+  /// The instruction that wrote it last took back room of the frame with it
+  /// (RegisterModel::PopsRoom), or left something else there it was not run
+  /// for.
+  ResultLeftOver = 16,
 };
 
 struct BlockBody {
@@ -754,6 +761,9 @@ private:
   void memoryChanged(bool StackOnly);
   uint32_t addStatement(StatementKind Kind, va_t At);
   void snapshotArguments(Statement &S);
+  /// Whether argument register \p Cell holds only low bytes of the block's
+  /// own, fewer than the convention widens an argument to: no argument then.
+  bool worksInArgument(uint32_t Cell) const;
   /// Sets FormatIntegers and FormatFloats of \p S, a call whose arguments
   /// were snapshot, where its callee is of the printf family and the format
   /// it is passed says what further arguments it is passed.
@@ -862,6 +872,31 @@ private:
   /// instruction, and those it read or wrote at all.
   uint16_t ReadSinceWritten = 0;
   uint16_t ArgumentsTouched = 0;
+  /// Those that hold what an instruction left over there: what it was not run
+  /// for, as the room of the frame a pop took back.
+  uint16_t LeftOver = 0;
+  /// The last instruction that leaves something over, and the register whose
+  /// own value it puts back instead, or UINT32_MAX.
+  uint32_t LeavesOver = 0;
+  uint32_t PutsBack = UINT32_MAX;
+  /// The function's pushes so far, where RegisterModel::PopsRoom asks: where
+  /// each goes, its statement, and the register it stores as the function
+  /// was entered with it or a call left it, or UINT32_MAX for a value.
+  struct Push {
+    int64_t Offset;
+    uint32_t Statement;
+    uint32_t Leftover;
+  };
+  llvm::SmallVector<Push, 8> Pushed;
+  void notePush(int64_t Offset, Value V);
+  /// Notes that the current instruction pops the word of the frame at \p
+  /// Offset: whether what it leaves in a register is only the room.
+  void notePop(int64_t Offset);
+  /// Whether what the current instruction, which leaves something over,
+  /// writes to \p Cell is that.
+  bool leavesOver(uint32_t Cell) const;
+  /// Whether the current instruction moves the stack pointer.
+  bool movesStack() const;
   ArgumentHistory SinceCall;
   uint32_t Instruction = 0;
   /// The operations of the current instruction, and the last instruction

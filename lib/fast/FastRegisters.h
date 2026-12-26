@@ -224,6 +224,11 @@ struct RegisterModel {
   /// in EAX and EDX: the text takes the number whole, as C's function for
   /// the instruction returns it. Null where the architecture has none.
   bool (*GivesOneNumber)(uint64_t Intrinsic) = nullptr;
+  /// Says of a lifter intrinsic, by its number, that what it leaves in the
+  /// registers that carry arguments is only how far it came, as x86's
+  /// repeated string instructions leave their count and their addresses:
+  /// nothing set for a call. Null where the architecture has none.
+  bool (*LeavesProgress)(uint64_t Intrinsic) = nullptr;
   /// Says of a lifter intrinsic, by its number, that it changes memory at
   /// its first operand, as many bytes as its second has, which its name
   /// leaves open: the text gives the address as a pointer to a number of
@@ -261,13 +266,17 @@ struct RegisterModel {
   /// function may then read more of the register than the argument has. Zero
   /// where the register's other bytes are unspecified.
   unsigned ExtendedArgumentBytes = 8;
-  /// Compilers store an argument register they have no use for in the
-  /// frame, to keep the stack aligned or to make room there, or to save it
-  /// where the convention also keeps it across calls, as the AVR's r8-r17.
-  /// A store of an argument as it was passed, or of bytes of it, into a
-  /// slot of the frame nothing reads, is then no read of the argument, and
-  /// is not written.
+  /// Compilers push an argument register they have no use for, to keep the
+  /// stack aligned or to make room there, or to save it where the convention
+  /// also keeps it across calls, as the AVR's r8-r17. A push of an argument
+  /// as it was passed, or of bytes of it, into a slot of the frame nothing
+  /// reads, is then no read of the argument, and is not written; nor is one
+  /// of a register that holds nothing.
   bool PushesUnreadArguments = false;
+  /// Compilers take room they pushed, or made with a smaller stack pointer,
+  /// back by popping it into any register a call may change: what such a pop
+  /// leaves there is neither set for a call nor returned.
+  bool PopsRoom = false;
   /// Code writes bytes of the registers that carry arguments one at a time,
   /// as the AVR's do a register pair's: a write of some of a cell's bytes
   /// keeps the others, and a cell whose incoming bytes nothing reads is no

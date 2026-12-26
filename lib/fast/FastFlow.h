@@ -244,8 +244,14 @@ public:
   /// What a compiler told to clear the registers a call may change before
   /// each return cleared in \p Block, which returns, rather than wrote to
   /// return: a result cell the block leaves zero in beside zeros in
-  /// limits::kMinScrubbedArguments or more of the argument registers.
-  enum : uint8_t { IntegerResultCleared = 1, FloatResultCleared = 2 };
+  /// limits::kMinScrubbedArguments or more of the argument registers. And
+  /// whether the integer one only has room of the frame the block took back
+  /// (ResultLeftOver).
+  enum : uint8_t {
+    IntegerResultCleared = 1,
+    FloatResultCleared = 2,
+    IntegerResultLeftOver = 4
+  };
   uint8_t clearedResults(uint32_t Block) const {
     return Block < ClearedResults.size() ? ClearedResults[Block] : 0;
   }
@@ -259,9 +265,12 @@ public:
   /// which of the two result cells it returns its value in, whether that
   /// cell carries its first argument too, which it may return as it is, and
   /// which cells it is passed its arguments in: it passes nothing on in
-  /// another one it leaves alone.
-  void setReturns(bool Nothing, const CalleeFacts *Known = nullptr) {
+  /// another one it leaves alone. \p Read says that a caller reads what a
+  /// function that does not return nothing leaves there, whatever that is.
+  void setReturns(bool Nothing, const CalleeFacts *Known = nullptr,
+                  bool Read = false) {
     ReturnsNothing = Nothing;
+    ResultIsRead = Read && !Nothing;
     StatedResult =
         Known && Known->Stated ? Known->Stated->Returns : Result::Unknown;
     StatedBytes =
@@ -549,6 +558,7 @@ private:
   using Result = StatedFunction::Result;
   int8_t StackResult = -1;
   bool ReturnsNothing = false;
+  bool ResultIsRead = false;
   /// What setReturns() was told.
   Result StatedResult = Result::Unknown;
   unsigned StatedBytes = 0;

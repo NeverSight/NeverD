@@ -17,6 +17,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -46,6 +47,8 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   // pointer.
   if (Wide) {
     Model.listStackArgumentsByLayout();
+    Model.PushesUnreadArguments = !Model.CallerHomesArguments;
+    Model.PopsRoom = Model.PushesUnreadArguments;
     // A Windows program's imports take what the Windows user-mode headers
     // declare.
     if (Model.CallerHomesArguments && windowsUserImage(Image))
@@ -110,6 +113,9 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
     default:
       return false;
     }
+  };
+  Model.LeavesProgress = [](uint64_t Which) {
+    return isX86RepStateIntrinsic(static_cast<Intrinsic>(Which));
   };
   Model.ChangesAsWide = [](uint64_t Which) {
     switch (x86SystemStateContract(static_cast<Intrinsic>(Which)).Kind) {

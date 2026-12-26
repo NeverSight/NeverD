@@ -491,8 +491,10 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteWrite(uint32_t Cell) {
     AddressWriter = Instruction;
     AddressRead = false;
   }
+  const bool Over = LeavesOver == Instruction && leavesOver(Cell);
   if (const uint8_t K = ResultPlace[Cell]; K != NoResult) {
-    ResultUses[K] = (ResultUses[K] & ResultReadFirst) | ResultWritten;
+    ResultUses[K] = (ResultUses[K] & ResultReadFirst) | ResultWritten |
+                    (Over ? ResultLeftOver : 0);
     ResultWriter[K] = Instruction;
   }
   const uint8_t Position = ArgumentPosition[Cell];
@@ -502,7 +504,63 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteWrite(uint32_t Cell) {
   ArgumentsTouched |= Bit;
   WrittenBy[Position - 1] = Instruction;
   ReadSinceWritten &= ~Bit;
+  LeftOver = Over ? LeftOver | Bit : LeftOver & ~Bit;
   SinceCall = ArgumentHistory{static_cast<uint8_t>(Bit), 0, 0}.after(SinceCall);
+  // As if something had read it: nothing was set there.
+  if (Over)
+    SinceCall.Used |= static_cast<uint8_t>(Bit);
+}
+
+bool BlockEvaluator::movesStack() const {
+  return llvm::any_of(CurrentOps, [&](const WalkOp &Op) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    return Op.Output.isReg() && Op.Output.Size &&
+           Registers.locate(Op.Output.Offset, Cell, Within) &&
+           Cell == Registers.StackPointer;
+  });
+}
+
+void BlockEvaluator::notePush(int64_t Offset, Value V) {
+  const ValueNode &N = Values.node(V);
+  uint32_t Leftover = UINT32_MAX;
+  if (N.Kind == ValueKind::Clobbered)
+    Leftover = N.B;
+  else if (N.Kind == ValueKind::Entry && N.A < 64 &&
+           !Registers.CallPreserved[N.A] &&
+           (N.B == Graph->Entry ||
+            (N.B == Current && !((writtenBefore(Current) >> N.A) & 1))))
+    Leftover = N.A;
+  Pushed.push_back(
+      {Offset, static_cast<uint32_t>(Body->Statements.size() - 1), Leftover});
+}
+
+void BlockEvaluator::notePop(int64_t Offset) {
+  // The room is the function's own, below what it was entered with.
+  if (Offset >= 0)
+    return;
+  const auto Last = llvm::find_if(
+      llvm::reverse(Pushed), [&](const Push &P) { return P.Offset == Offset; });
+  uint32_t From = UINT32_MAX;
+  if (Last != Pushed.rend()) {
+    // A value it pushed is taken back as that, and so is a register pushed
+    // only to be popped into another, with no call between the two.
+    if (Last->Leftover == UINT32_MAX ||
+        (Body->Statements[Last->Statement].Block == Current &&
+         (LastCall == NoStatement || LastCall < Last->Statement)))
+      return;
+    From = Last->Leftover;
+  }
+  LeavesOver = Instruction;
+  PutsBack = From;
+}
+
+bool BlockEvaluator::leavesOver(uint32_t Cell) const {
+  // The register's own value again; or the first argument, which code
+  // written by hand keeps so to return it.
+  return Cell != PutsBack && !(Cell == Registers.IntegerResult &&
+                               !Registers.IntegerArguments.empty() &&
+                               PutsBack == Registers.IntegerArguments.front());
 }
 
 bool BlockEvaluator::onlyTests() {
@@ -1258,6 +1316,26 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
   memoryChanged(InFrame);
 }
 
+bool BlockEvaluator::worksInArgument(uint32_t Cell) const {
+  if (const uint8_t Position = ArgumentPosition[Cell];
+      LeftOver && Position && ((LeftOver >> (Position - 1)) & 1))
+    return true;
+  // Where the convention widens a narrower argument, a register that got
+  // fewer bytes, over what it merely still held, was not set for a call:
+  // the compiler kept a condition or a byte of its own there.
+  const CellState &State = Cells[Cell];
+  if (Registers.ExtendedArgumentBytes == 0 || State.Stamp <= lostTick(Cell))
+    return false;
+  Value Low = NoValue;
+  if (State.Low != NoValue)
+    Low = State.Rest == ValueGraph::LowOnly ? State.Low : NoValue;
+  else if (State.Part == 0)
+    Low = Values.lowOnly(State.V);
+  return Low != NoValue &&
+         Values.node(Low).Size < std::min(Registers.ExtendedArgumentBytes,
+                                          Registers.cellBytes(Cell));
+}
+
 void BlockEvaluator::snapshotArguments(Statement &S) {
   // Evaluation can resolve an indirect target the floating stack pass
   // could not name. An opaque bank cannot supply that callee's ST0.
@@ -1299,14 +1377,16 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
     const CellState &State = Cells[Cell];
     const uint32_t Lost = lostTick(Cell);
     const uint16_t Bit = uint16_t(1) << Position;
-    if (State.Stamp > Lost) {
+    const bool Integer = Position < Registers.IntegerArguments.size();
+    if (Integer && worksInArgument(Cell)) {
+      // Nothing says the call is passed it.
+    } else if (State.Stamp > Lost) {
       S.ArgumentsWritten |= Bit;
       S.ArgumentsUnread |= Bit & ~ReadSinceWritten;
     } else if (Lost == 0 && State.Stamp == 0) {
       S.ArgumentsInherited |= Bit;
     }
-    const bool Narrows = Position < Registers.IntegerArguments.size() &&
-                         Registers.ExtendedArgumentBytes == 0;
+    const bool Narrows = Integer && Registers.ExtendedArgumentBytes == 0;
     Body->Operands.push_back(Narrows ? Passed(Cell) : cell(Cell));
     ++Position;
   };
@@ -2309,6 +2389,9 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         return fail("a memory read at " + hex(Insn.Address) +
                     " has an unexpected shape");
       const Value Address = address(read(Op.Inputs[0]));
+      if (Registers.PopsRoom && Address != NoValue && Values.isStack(Address) &&
+          movesStack())
+        notePop(Values.stackOffset(Address));
       if (Address == NoValue ||
           !write(Op.Output,
                  loadAt(Address, Op.Output.Size,
@@ -2327,14 +2410,21 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       const size_t Before = Body->Statements.size();
       storeAt(Address, V, static_cast<uint8_t>(Op.MemoryAddressSpace),
               Insn.Address);
+      if (Body->Statements.size() != Before + 1)
+        break;
       // The address of the next instruction, which the walk marked an
       // address of the image where the instruction only takes it.
       if (const ValueNode &Stored = Values.node(V);
-          Body->Statements.size() == Before + 1 &&
           Stored.Kind == ValueKind::Constant &&
           Stored.Aux == ValueGraph::IsAddress &&
           Values.asConstant(V) == Insn.Address + Insn.Size)
         Body->Statements.back().PushesNextAddress = true;
+      if (Registers.PushesUnreadArguments && Values.isStackRelative(Address) &&
+          movesStack()) {
+        Body->Statements.back().Pushes = true;
+        if (Registers.PopsRoom && Values.isStack(Address))
+          notePush(Values.stackOffset(Address), V);
+      }
       break;
     }
     case NdOp::ATOMIC_XCHG:
@@ -2368,6 +2458,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           Registers.LeavesOutCheck(Op.Inputs[0].Offset)) {
         Body->LeavesOutChecks = true;
         break;
+      }
+      // The accumulator is what it was run for, where it leaves anything
+      // there.
+      if (Registers.LeavesProgress &&
+          Registers.LeavesProgress(Op.Inputs[0].Offset)) {
+        LeavesOver = Instruction;
+        PutsBack = Registers.IntegerResult;
       }
       llvm::SmallVector<Value, 8> Read;
       for (uint8_t I = 1; I < Op.NumInputs; ++I) {
@@ -2901,6 +2998,8 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Tick = 0;
   ReadSinceWritten = 0;
   ArgumentsTouched = 0;
+  LeftOver = 0;
+  LeavesOver = 0;
   SinceCall = {};
   BeforeRead = {};
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
@@ -3142,7 +3241,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   unsigned Position = 0;
   auto Passes = [&](uint32_t Cell) {
     const uint32_t Lost = lostTick(Cell);
-    if (Cells[Cell].Stamp > Lost)
+    const bool Integer = Position < Registers.IntegerArguments.size();
+    if (Integer && worksInArgument(Cell))
+      Out.ArgumentsLost |= uint16_t(1) << Position;
+    else if (Cells[Cell].Stamp > Lost)
       Out.ArgumentsSet |= uint16_t(1) << Position;
     else if (Lost != 0)
       Out.ArgumentsLost |= uint16_t(1) << Position;
@@ -3305,6 +3407,7 @@ bool BlockEvaluator::evaluateOnce() {
   NextOrder = 0;
   AssumedWhy.clear();
   GivenConstants.clear();
+  Pushed.clear();
   ThrowingCalls.clear();
   ThrowingCallsSorted = true;
   KeptValues.clear();

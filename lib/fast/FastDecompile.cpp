@@ -509,7 +509,7 @@ public:
              FastViewPages::ShortMap *Map);
   /// Analyze the final argument reads with the proposed return convention.
   void analyzeReturns(const CallFacts &Facts, bool Nothing) {
-    Flow.setReturns(Nothing, Facts.stated(Function.Entry));
+    Flow.setReturns(Nothing, Facts.stated(Function.Entry), /*Read=*/true);
     Flow.analyze(Graph, Body, &Facts);
     // What a block writes of a register for later ones is read as narrow as
     // they read it.
@@ -2653,8 +2653,10 @@ void Worker::resultEvidence(Summary &Out) {
       // the function wrote to return; nor is a value the block wrote that
       // it or a later block read, which was written for that read; nor the
       // zero a compiler told to clear the registers a call may change left
-      // there with the argument registers.
-      if (Way == ReadLater || (B.ResultUses[0] & ResultReadSince) ||
+      // there with the argument registers; nor the room of the frame a pop
+      // took back.
+      if (Way == ReadLater ||
+          (B.ResultUses[0] & (ResultReadSince | ResultLeftOver)) ||
           Registers.isProtectorCheck(
               Values, Left->V,
               [&](va_t Slot) { return Names.importAt(Slot); }) ||

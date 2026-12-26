@@ -271,4 +271,13 @@ TEST(FastPartialWrite, WhatTheRegisterHeldAboveTheByteIsNoParameter) {
             {"void adds_low(uint8_t *rdi, uint64_t rsi)\n",
              "rdi[2] = (uint8_t)((uint32_t)rcx + (uint32_t)rdx << 2);"});
 }
+
+// Nor is it one a function takes that is called while the byte is set.
+TEST(FastPartialWrite, AByteKeptOverACallIsNoArgumentOfIt) {
+  const std::string Text = lowText();
+  expectHas(Text, "tests_byte",
+            {"uint32_t tests_byte(void *rdi, uint64_t rsi)\n", "marks(rdi);"});
+  expectHas(Text, "marks", {"void marks(void *rdi)\n"});
+}
+
 } // namespace
