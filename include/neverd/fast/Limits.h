@@ -123,6 +123,9 @@ inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
 /// Entries a jump table may have. A guard that allows more is taken for
 /// something other than a table's bound.
 inline constexpr uint64_t kMaxJumpTableEntries = 4096;
+/// Entries that have to be cases before a table whose index nothing checks
+/// may end at a slot that holds no case.
+inline constexpr uint64_t kMinUnguardedTableEntries = 2;
 /// The work the loader may spend proving one entry of a jump table, in its
 /// own measure of lookups.
 inline constexpr size_t kMaxTableEntryReadWork = size_t{1} << 16;

@@ -55,11 +55,12 @@ std::vector<va_t> relativeAddresses(const BinaryImage &Image);
 
 /// The address that the slot of \p Bytes bytes at \p At of a linked ELF
 /// image holds once the image is loaded, where nothing changes it after.
-/// The slot lies in memory that is read-only by then. And the loader
-/// either writes nothing over it, so that the file's bytes are the
-/// address, as in an executable linked for fixed addresses; or starts it
-/// at an address of the image by a relative relocation, which the loaded
-/// image holds. \p RelocatedAt is every address the loader writes at and
+/// The slot lies in memory that is read-only by then, or that the linker
+/// declares so (PT_GNU_RELRO). And the loader either writes nothing over it, so
+/// that the file's bytes are the address, as in an executable linked for fixed
+/// addresses; or starts it at an address of the image by a relative relocation,
+/// which the loaded image holds. \p RelocatedAt is every address the loader
+/// writes at and
 /// \p RelativeAt what relativeAddresses() gives. Nothing where that does
 /// not hold, and nothing for any other image.
 std::optional<uint64_t> settledAddress(const BinaryImage &Image,

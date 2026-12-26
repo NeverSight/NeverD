@@ -124,8 +124,10 @@ private:
   Value storedBy(uint32_t Block, int64_t Offset, unsigned Size,
                  uint32_t Order) const;
   /// The largest value \p Index, a value of \p Block, can have where the
-  /// block's end is reached.
-  std::optional<uint64_t> boundOf(Value Index, uint32_t Block);
+  /// block's end is reached. \p ByFormOnly is set where no guard lets through
+  /// less than the index's form does.
+  std::optional<uint64_t> boundOf(Value Index, uint32_t Block,
+                                  bool &ByFormOnly);
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
   /// The largest value \p Index can be where every value it is carried
   /// from is a constant or what a function returns that only returns
@@ -967,7 +969,8 @@ void Resolver::leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves,
   }
 }
 
-std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
+std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block,
+                                          bool &ByFormOnly) {
   // The guards on the ways in may let through less than the index's form
   // does, as a test of a masked value does, and the table holds no more
   // than both let through. The form alone bounds a table no guard search
@@ -978,11 +981,13 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
   llvm::SmallVector<Passed, 8> Path;
   const std::optional<uint64_t> ByGuards =
       guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
-  if (!ByGuards && ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
+  ByFormOnly = ByForm && (!ByGuards || *ByGuards == *ByForm);
+  if (ByGuards)
+    return ByGuards;
+  if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
     return ByForm;
-  if (!ByGuards)
-    return boundBySources(Index);
-  return ByGuards;
+  ByFormOnly = false;
+  return boundBySources(Index);
 }
 
 std::optional<uint64_t> Resolver::boundBySources(Value Index) {
@@ -1577,8 +1582,9 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   }
   if (Matched) {
     uint64_t First = 0;
+    bool ByFormOnly = false;
     const auto FindBound = [&](Value Index) {
-      auto Bound = boundOf(Index, S.Block);
+      auto Bound = boundOf(Index, S.Block, ByFormOnly);
       if (!Bound && Image.Arch == Arch::X64)
         Bound = guardedRange(Index, S.Block, First);
       return Bound;
@@ -1654,6 +1660,22 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
               (Last.Address == S.Address &&
                hasRelocatedX86TableBase(Image, Last, Shape)));
     };
+    // An interpreter jumps by a field of the instruction it read and checks
+    // nothing: the field can hold more values than the table has entries.
+    // Each entry is the address of a case for good, so the table ends before
+    // the first slot that holds something else: no address of code, or,
+    // after cases that are not, the entry of a function.
+    bool MayEnd = ByFormOnly && Indices.Index == NoValue &&
+                  Shape.Entries == JumpTableShape::Entry::Address;
+    const auto TableEnds = [&](uint64_t J) {
+      if (!MayEnd || J < fast::limits::kMinUnguardedTableEntries ||
+          Jump.Targets.size() != J)
+        return false;
+      Jump.Describe = true;
+      Jump.Why = "nothing bounds the index; its table ends after " +
+                 std::to_string(J - 1);
+      return true;
+    };
     Jump.Targets.reserve(Count);
     for (uint64_t J = 0; J < Count; ++J) {
       const uint64_t I = Cases.empty() ? First + J : Cases[J];
@@ -1715,6 +1737,8 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
           // The loader's reader takes no ELF image: the entry is the
           // address its slot holds for good, which has to be one of code.
           if (!Image.isCodeRange(*Settled, 1)) {
+            if (TableEnds(J))
+              break;
             Jump.Targets.clear();
             Jump.Why = "the entry of its jump table at 0x" +
                        llvm::utohexstr(At) + " is no address of code";
@@ -1732,7 +1756,15 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         Target = (Shape.Base + (Offset << Shape.Shift)) &
                  llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
       }
+      if (MayEnd && Target && Names.functionAt(*Target)) {
+        if (TableEnds(J))
+          break;
+        // A table of functions, not of cases.
+        MayEnd = false;
+      }
       if (!Target) {
+        if (TableEnds(J))
+          break;
         Jump.Targets.clear();
         Jump.OpenTarget = CanKeepRuntimeSlot(At, Shape.EntryBytes);
         if (Jump.OpenTarget) {

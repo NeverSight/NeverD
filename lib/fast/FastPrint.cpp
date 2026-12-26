@@ -5424,6 +5424,17 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
   Falls |= Around.back().BreakUsed;
   Around.pop_back();
   if (!Dry) {
+    // The values the table has no entry for, where nothing keeps them out:
+    // what the machine reads for one is no address of code.
+    if (const auto Note = Function->RuntimeNotes.find(End.Address);
+        End.Jump == JumpKind::Table && Note != Function->RuntimeNotes.end()) {
+      indent();
+      Out->append("default:\n");
+      indent();
+      Out->append("    __builtin_trap(); // ");
+      Out->append(Note->second);
+      Out->push_back('\n');
+    }
     indent();
     Out->append("}\n");
   }

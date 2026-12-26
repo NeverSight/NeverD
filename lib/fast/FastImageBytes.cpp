@@ -18,6 +18,7 @@
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
 #include <utility>
@@ -102,11 +103,32 @@ std::vector<va_t> neverd::fast::relativeAddresses(const BinaryImage &Image) {
   return At;
 }
 
+namespace {
+
+/// Whether the linker declares the \p Bytes at \p At memory the program only
+/// reads once it is loaded. How much of the last page a loader protects then
+/// depends on the system's pages; what the program does there does not.
+bool declaredReadOnly(const BinaryImage &Image, va_t At, unsigned Bytes) {
+  return Image.ELFMetadata &&
+         llvm::any_of(Image.ELFMetadata->ProgramHeaders,
+                      [&](const ELFProgramHeader &Header) {
+                        const va_t Into = At - Header.VirtualAddress;
+                        return Header.Type == llvm::ELF::PT_GNU_RELRO &&
+                               At >= Header.VirtualAddress &&
+                               Into < Header.MemorySize &&
+                               Bytes <= Header.MemorySize - Into;
+                      });
+}
+
+} // namespace
+
 std::optional<uint64_t> neverd::fast::settledAddress(
     const BinaryImage &Image, llvm::ArrayRef<va_t> RelocatedAt,
     llvm::ArrayRef<va_t> RelativeAt, va_t At, unsigned Bytes) {
   if (Image.Format != BinaryFormat::ELF || Image.IsRelocatable || Bytes == 0 ||
-      Bytes > sizeof(uint64_t) || !Image.readOnlyAfterRelocations(At, Bytes))
+      Bytes > sizeof(uint64_t) ||
+      (!Image.readOnlyAfterRelocations(At, Bytes) &&
+       !declaredReadOnly(Image, At, Bytes)))
     return std::nullopt;
   // What the loader writes in or over the slot: nothing, or one relative
   // relocation of the whole slot. A relative relocation writes an address
