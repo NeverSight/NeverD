@@ -1738,7 +1738,9 @@ private slots:
     QCOMPARE(input, theme.chrome("TextField"));
     QCOMPARE(color(editable, 3), input);
     QCOMPARE(color(spin, 3), input);
-    QCOMPARE(color(notes, 3), input);
+    const auto idlePaper = color(notes, 3);
+    const auto idleRim = color(notes, 0);
+    const auto writingArea = notes->viewport()->geometry();
     const auto option = color(choice, 3);
     if (theme.highContrast()) {
       // Preserve the desktop's black or white canvas. The arrow and the
@@ -1767,16 +1769,38 @@ private slots:
     QTRY_VERIFY(field->hasFocus());
     QCOMPARE(color(field, 0), theme.chrome("FieldFocus"));
     QVERIFY(color(field, 0) != hoverEdge && color(field, 0) != restingEdge);
-    // Focus moves the edge. It must not tint a path or a whole editor.
+    // A path keeps its fill. A large writing area lifts the paper instead
+    // of tracing the whole perimeter on Tab or initial focus.
     QCOMPARE(color(field, 3), input);
     notes->setFocus(Qt::TabFocusReason);
     QTRY_VERIFY(notes->hasFocus());
-    QCOMPARE(color(notes, 0), theme.chrome("FieldFocus"));
     QCOMPARE(color(notes, 3), input);
+    const auto rim = color(notes, 0);
+    if (theme.highContrast()) {
+      QCOMPARE(rim, theme.chrome("FieldFocus"));
+      QCOMPARE(idleRim, theme.chrome("InputBorder"));
+    } else {
+      if (theme.dark()) {
+        QCOMPARE(rim, input);
+        QCOMPARE(idleRim, idlePaper);
+      } else {
+        QCOMPARE(rim, idleRim);
+        QVERIFY(contrast(rim, input) < 1.3);
+      }
+      QVERIFY(luminance(idlePaper) > luminance(surface));
+      QVERIFY(luminance(idlePaper) < luminance(input));
+      QVERIFY(contrast(theme.chrome("PlaceholderText"), idlePaper) >= 4.5);
+    }
+    QCOMPARE(notes->viewport()->geometry(), writingArea);
     field->setFocus(Qt::MouseFocusReason);
     QTRY_VERIFY(field->hasFocus());
     QCOMPARE(color(field, 0),
              theme.highContrast() ? theme.chrome("FieldFocus") : hoverEdge);
+    QCOMPARE(color(notes, 3), idlePaper);
+    notes->setFocus(Qt::MouseFocusReason);
+    QTRY_VERIFY(notes->hasFocus());
+    QCOMPARE(color(notes, 0), rim);
+    QCOMPARE(color(notes, 3), input);
     search->setFocus(Qt::ShortcutFocusReason);
     QTRY_VERIFY(search->hasFocus());
     QCOMPARE(color(search, 0),

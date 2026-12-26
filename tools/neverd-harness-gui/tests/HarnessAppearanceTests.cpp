@@ -78,6 +78,17 @@ class HarnessAppearanceTests : public QObject {
     return nullptr;
   }
 
+  static void checkNoteSelection(QQmlEngine &engine, QQuickItem *note) {
+    QVERIFY(note);
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    QCOMPARE(note->property("selectionColor"),
+             theme->property("passageSelection"));
+    QCOMPARE(note->property("selectedTextColor"),
+             theme->property("passageSelectionText"));
+  }
+
   static bool waitForFrame(QQuickWindow &window) {
     QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
     window.update();
@@ -742,6 +753,7 @@ ExpertTeam {
     auto *submit = item("submitExpert");
     QVERIFY(submit && !submit->isEnabled());
     item("expertAssignment")->setProperty("text", "Prepare rows");
+    checkNoteSelection(engine, item("expertAssignment"));
     QVERIFY(item("expertAttempts") && item("expertTokens"));
     QVERIFY(!item("batchRepairReserve"));
     for (auto bad : {"-1", "3.5", "9007199254740992"}) {
@@ -921,6 +933,8 @@ GoalEditor {
     QCOMPARE(tokens->property("text").toString(), "");
     QCOMPARE(tokens->property("placeholderText").toString(), "Unlimited");
     QCOMPARE(rounds->property("text").toString(), "256");
+    checkNoteSelection(engine,
+                       editor->findChild<QQuickItem *>("goalObjective"));
     for (const auto &bad : {"0", "-1", "1.5", "9007199254740992"}) {
       tokens->setProperty("text", bad);
       QVERIFY(!submit->isEnabled());
@@ -5478,6 +5492,9 @@ private:
       QInputMethodEvent preedit("mo", {});
       QCoreApplication::sendEvent(editor, &preedit);
       QVERIFY(!find("memorySave")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+      QVERIFY(find("memoryEditor"));
+      QVERIFY(workspace.projectMemory().isEmpty());
       QInputMethodEvent finished;
       QCoreApplication::sendEvent(editor, &finished);
       editor->setProperty("text", note);
@@ -5498,6 +5515,24 @@ private:
       QCOMPARE(workspace.projectMemory().size(), 1);
       QCOMPARE(workspace.projectMemory().first().toMap()["text"].toString(),
                note);
+
+      // Return still adds a line. Only modified Return confirms an enabled
+      // Save, and it must not reach the composer behind the sheet.
+      click(find("memoryEdit"));
+      QTRY_VERIFY(find("memoryEditor") && editor->hasActiveFocus());
+      editor->setProperty("text", "");
+      QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+      QVERIFY(find("memoryEditor"));
+      QCOMPARE(editor->property("text").toString(), QString{});
+      QTest::keyClick(window, Qt::Key_A);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTest::keyClick(window, Qt::Key_B);
+      QCOMPARE(editor->property("text").toString(), "a\nb");
+      QTest::keyClick(window, Qt::Key_Enter,
+                      Qt::ControlModifier | Qt::KeypadModifier);
+      QTRY_VERIFY(!find("memoryEditor"));
+      QCOMPARE(workspace.projectMemory().first().toMap()["text"].toString(),
+               "a\nb");
       QCOMPARE(composer->property("text").toString(), "Keep this draft");
       return;
     }
@@ -9619,6 +9654,7 @@ import QtQuick
 Column {
     Field { objectName: "name"; width: 240 }
     ChoiceField { objectName: "picker"; width: 240; model: ["One", "Two"] }
+    NoteField { objectName: "note"; width: 240; height: 56 }
     Row {
         ActionButton { objectName: "cancel"; compactFace: true; text: "Cancel" }
         ActionButton { objectName: "save"; compactFace: true; primary: true; text: "Save" }
@@ -9630,7 +9666,7 @@ Column {
 )",
         QUrl::fromLocalFile(path).resolved(QUrl("FormFocus.qml")));
     QQuickWindow window;
-    window.resize(280, 200);
+    window.resize(280, 260);
     std::unique_ptr<QObject> root(component.create());
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *panel = qobject_cast<QQuickItem *>(root.get());
@@ -9642,7 +9678,7 @@ Column {
     for (const auto *mode : {"dark", "light", "hc-dark", "hc-light"}) {
       prefs["theme"] = mode;
       QVERIFY(appearance.save(prefs).isEmpty());
-      for (const auto *name : {"name", "picker"}) {
+      for (const auto *name : {"name", "picker", "note"}) {
         auto *input = panel->findChild<QQuickItem *>(name);
         QVERIFY(input);
         auto *face = input->property("background").value<QQuickItem *>();

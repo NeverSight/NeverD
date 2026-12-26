@@ -210,6 +210,8 @@ NEVERD_CHROME_COLOR(ChatInput, "#FFFFFF", "#3C3C3C", "#FFFFFF", "#000000")
 // themes. In high contrast only the chevron and outline distinguish them.
 NEVERD_CHROME_COLOR(ChoiceField, "#ECEDEF", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TextField, "#FFFFFF", "#353536", "#FFFFFF", "#000000")
+// Multiline editors lift to TextField on focus, without lighting the rim.
+NEVERD_CHROME_COLOR(EditorRest, "#F9F9FA", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#414143", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(FieldHover, "#A1A5AA", "#515154", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(FieldFocus, "#797B7E", "#838384", "#006BBD", "#F38518")

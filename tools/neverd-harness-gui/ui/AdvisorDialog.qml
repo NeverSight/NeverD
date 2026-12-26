@@ -246,21 +246,11 @@ SheetDialog {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(136, Theme.baseMetrics.height * 8)
                 clip: true
-                TextArea {
+                NoteField {
                     id: body
                     objectName: "advisorText"
-                    ContextMenu.menu: EditMenu { editor: body }
-                    textFormat: TextEdit.PlainText
-                    wrapMode: TextEdit.Wrap
-                    padding: 10
                     readOnly: dialog.waiting || dialog.answered
-                    selectByMouse: true
                     placeholderText: qsTr("Only this text will be sent. Your chat stays unchanged.")
-                    placeholderTextColor: Theme.quiet
-                    color: Theme.text
-                    selectionColor: Theme.passageSelection
-                    selectedTextColor: Theme.passageSelectionText
-                    background: InputSurface { focused: body.activeFocus; hovered: body.enabled && body.hovered }
                 }
             }
             Label {

@@ -67,15 +67,11 @@ SheetDialog {
             ScrollPane {
                 wheelInput.outerWheel: form.wheelInput
                 Layout.fillWidth: true; Layout.preferredHeight: Math.max(104, 5 * Theme.baseMetrics.height); clip: true
-                TextArea {
+                NoteField {
                     id: objective
                     objectName: "goalObjective"
-                    ContextMenu.menu: EditMenu { editor: objective }
                     enabled: !editor.backend.running
                     placeholderText: qsTr("Describe the expected outcome and when it is complete…")
-                    placeholderTextColor: Theme.quiet; color: Theme.text
-                    wrapMode: TextEdit.Wrap; selectByMouse: true; padding: 12
-                    background: InputSurface { focused: objective.activeFocus; hovered: objective.enabled && objective.hovered }
                 }
             }
             GridLayout {

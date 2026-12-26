@@ -79,7 +79,7 @@ qt_add_qml_module(neverd-harness-gui
   QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Seti.js ui/Surface.qml
     ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/SettingsSwitch.qml ui/PromptSettings.qml
     ui/PromptTarget.qml ui/ConversationTitles.js
-    ui/ToolCenter.qml ui/InputSurface.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ConversationHistory.js ui/ChatComposer.qml ui/ComposerSurface.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
+    ui/ToolCenter.qml ui/InputSurface.qml ui/Field.qml ui/NoteField.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ConversationHistory.js ui/ChatComposer.qml ui/ComposerSurface.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
     ui/CaptionButton.qml ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/SessionModelDialog.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
     ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/CostReport.qml ui/CompactSelection.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml

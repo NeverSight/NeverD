@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.136"
+  version: "1.137"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Match caption faces to adjacent tools. Test reopened chat, its anchored history menu and model picker. Check syntax on active and linked lines."
+  changelog: "Use the writing surface for multiline focus. Compare real comment, declaration and Harness note editors, including selection and high contrast."
 ---
 # Qt UI Design
 
@@ -150,6 +150,11 @@ hover the third. Compare the file glyph with the sidebar. Open both
 assignment forms: the heading identifies the current mode and the switch
 identifies its destination. Check staged and unstaged changes side by side.
 Measure workbench shortcut text against its own key, not the panel.
+
+Open [Edit comment](references/neverd-desktop.md#rename-and-comment-editors)
+from the listing. Check the empty field on first focus, then type, select
+text and return from Cancel. A keyboard ring that works on a short field
+is too bright around a full page. Keep the outline in high contrast.
 
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
 for the same Dark+ or Light+ paper and rails, with quieter chat controls.

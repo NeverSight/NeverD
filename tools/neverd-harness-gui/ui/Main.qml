@@ -1573,30 +1573,23 @@ ApplicationWindow {
             ScrollPane {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 220
-                TextArea {
+                NoteField {
                     id: memoryText
                     objectName: "memoryEditor"
                     Accessible.name: memoryDialog.title
-                    textFormat: TextEdit.PlainText
-                    padding: Theme.spaceSmall + Theme.spaceTiny
-                    selectionColor: Theme.passageSelection
-                    selectedTextColor: Theme.passageSelectionText
-                    ContextMenu.menu: EditMenu { editor: memoryText }
-                    color: Theme.text
-                    placeholderTextColor: Theme.quiet
+                    saveAction: memorySave
                     placeholderText: qsTr("e.g. key functions, call relationships, addresses and how they were verified…")
-                    selectByMouse: true
-                    wrapMode: TextEdit.Wrap
-                    background: InputSurface { focused: memoryText.activeFocus; hovered: memoryText.enabled && memoryText.hovered }
                 }
             }
             RowLayout {
                 Item { Layout.fillWidth: true }
                 ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: memoryDialog.close() }
                 ActionButton {
-                    compactFace: true
+                    id: memorySave
                     objectName: "memorySave"
+                    compactFace: true
                     text: qsTr("Save memory")
+                    hint: text + " · " + memoryText.saveHint
                     primary: true
                     enabled: !memoryText.inputMethodComposing && memoryText.text.trim().length > 0
                     onClicked: {

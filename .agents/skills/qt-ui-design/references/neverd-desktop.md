@@ -58,7 +58,8 @@ states").
 | `Input` | `#303031` | `#FFFFFF` | Resting Output command line and progress track |
 | `CommandInputActive` | `#363638` | `#FFFFFF` | Focused Output command line and search fields; use `InputBorder` for the edge |
 | `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
-| `TextField` | `#353536` | `#FFFFFF` | Typing surface, unchanged under focus |
+| `TextField` | `#353536` | `#FFFFFF` | Short typing fields and focused multiline editors |
+| `EditorRest` | `#303031` | `#F9F9FA` | Unfocused multiline editors |
 | `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#515154`, `#838384` | `#C4C9CE`, `#A1A5AA`, `#797B7E` | Form edges at rest, under the pointer and on keyboard entry |
 | `PlaceholderText` | `#A0A6AC` | `#656C73` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
@@ -103,7 +104,7 @@ In logical pixels, which Qt scales for the screen.
 | A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
 | Corners | 3 for push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for fields, cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14, 4 by 9 on flat commands, 4 by 4 in the inspector and comparison pair strips; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
-| Field | Padding 3 by 4 | `theme.qss` |
+| Field | Padding 3 by 4; 8 on all sides for writable multiline dialog fields | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
 | Title bar | 36 high; window controls 36 wide; the command center 24 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
@@ -134,7 +135,7 @@ In logical pixels, which Qt scales for the screen.
   mode stay away as a group; single commands disable in place
   ("Control states", "Judging a look").
 - Every state reads: hover shows on every enabled control and never on a
-  disabled one; keyboard focus frames the visible face of the control,
+  disabled one; keyboard focus frames the visible face of a short control,
   and focus given by the pointer draws none; every control the style
   sheet colors has a `:disabled` rule ("Control states").
 - Command rows: commands grouped by what they act on, in the order of use, at
@@ -843,7 +844,7 @@ rules below do, not from taste.
   must activate the focused command once, not the default job.
 - Reserve selected-row gray for rows. Give the control its role before
   picking a color. In a form the editable combo and spin box take the
-  typing surface once, on the outer control. Only the field edge changes
+  typing surface once, on the outer control. Only a short field's edge changes
   on hover or focus; focus wins. A toolbar's frameless selector is not a
   form field. Check the same controls in the following states:
 
@@ -1014,7 +1015,7 @@ rules below do, not from taste.
   control never reacts to the pointer. In a render test, send a mouse move
   over the button as well as setting `WA_UnderMouse`; see
   `AppearanceTests::secondaryButtonsRestOnTheWindow`.
-- Frame keyboard focus around the whole control in the `Focus` color. Input
+- Frame keyboard focus around the whole control in the `Focus` color. Short
   fields in forms use `FieldFocus` on Tab, Backtab and shortcut entry.
   Keep the softer `FieldHover` on pointer focus. Search fields use their
   lens as a cue. Verify 3:1 against the input for keyboard entry in forms.
@@ -1680,6 +1681,14 @@ replacement and deletion with Cancel as the default.
 
 ### Rename and comment editors
 
+- Compare Edit comment with Declare types and the assessment note, not
+  just Rename. In standard themes let the caret and the change from
+  `EditorRest` to `TextField` show where typing goes. No dark-theme rim;
+  keep the faint Light+ page edge still. In high contrast outline the
+  idle page with `InputBorder` and the active one with `FieldFocus`. Check
+  all four edges on first show and on keyboard and pointer reentry. Keep
+  padding, wrapping and caret position stable. Leave read-only previews
+  and short form controls alone.
 - Put the editing target beside the field label and keep it visible as the
   draft changes. Use the name tag for Rename and the discussion glyph for
   Edit comment. Show the address actually being edited, not the cursor of
@@ -2617,12 +2626,10 @@ the workbench.
   `QPlainTextEdit` scrolls unless a pixel is left below its bottom margin.
 - To put a text field inside a box of your own, let the field paint the
   box's fill over its whole frame when its paint event arrives. The
-  workbench paints a box, with its focus outline, on every text field that
-  takes typing (`fieldFace`) just before the field paints, whatever its
-  style sheet says, and the field's page and scroll bar are transparent, so
-  that outline showed inside the box's. No style sheet reaches the box;
-  rules for the field's page (Qt leaves a scroll area's viewport unstyled)
-  or its scroll bar painted nothing either.
+  workbench paints a face on editable fields (`fieldFace`) just before
+  the field paints, regardless of its style sheet. A transparent viewport
+  and scroll bar would show that face inside the chat composer, even the
+  second outline in high contrast. Keep one surface and one focus cue.
 - Distinguish a chip from the input with one more step of neutral fill.
   Reserve outlines for keyboard focus and high contrast. Use a bookmark
   to set text aside in memory and a disk to save it locally. They are not
@@ -3721,7 +3728,12 @@ dense tool window; a window that holds a conversation takes these instead
   to the resting `fieldPaper`, not to the surrounding rail. Compare the
   object picker and query together: the paper must separate from the panel
   without two bright rectangles. Leave the outside edge still on focus.
-  Reuse `InputSurface` for multiline forms, pickers and search. In both
+  Use `NoteField` for form drafts: goal, assignment, memory, advisor and
+  queued message. Check selection against the chat's passage colors, not
+  the toolkit's default blue. Only local saves opt into modified Return.
+  Try a newline, composition, an empty note and a disabled save; editing
+  a goal or assignment must not dispatch it. Keep the existing scroll
+  gutter and use `InputSurface` for the paper, pickers and search. In both
   high-contrast themes keep a full two-pixel ink outline without moving
   text. Sample opposite edges at actual scale. Check both chats, a
   selection, project name, model picker and settings search. Focus beats

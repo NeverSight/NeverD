@@ -413,14 +413,10 @@ ActionButton {
                         Layout.preferredHeight: Math.max(90, 4 * Theme.baseMetrics.height)
                         wheelInput.outerWheel: form.wheelInput
                         clip: true
-                        TextArea {
+                        NoteField {
                             id: task
                             objectName: "expertAssignment"
-                            ContextMenu.menu: EditMenu { editor: task }
-                            color: Theme.text; placeholderTextColor: Theme.quiet
-                            wrapMode: TextEdit.Wrap; selectByMouse: true; padding: 12
                             placeholderText: qsTr("Describe the assignment and the expected file…")
-                            background: InputSurface { focused: task.activeFocus; hovered: task.hovered }
                         }
                     }
                     FormLabel { id: targetLabel; visible: !sheet.batchMode; text: qsTr("Deliver to · UTF-8 path relative to the project") }

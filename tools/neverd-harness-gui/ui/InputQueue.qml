@@ -290,29 +290,14 @@ Rectangle {
                 Layout.preferredHeight: Math.min(180, queue.Window.height * 0.25)
                 clip: true
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                TextArea {
+                NoteField {
                     id: body
                     objectName: "queuedInputEditor"
                     Accessible.name: qsTr("Edit queued message")
-                    ContextMenu.menu: EditMenu { editor: body }
-                    textFormat: TextEdit.PlainText
-                    selectByMouse: true
-                    wrapMode: TextEdit.Wrap
+                    saveAction: saveButton
                     font.pointSize: Theme.bodyPointSize
                     padding: Theme.spaceMedium
-                    color: Theme.text
-                    selectionColor: Theme.passageSelection
-                    selectedTextColor: Theme.passageSelectionText
-                    background: InputSurface { focused: body.activeFocus; hovered: body.enabled && body.hovered }
                     onTextChanged: editor.failed = false
-                    Keys.onPressed: event => {
-                        if (inputMethodComposing) return
-                        if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
-                                && event.modifiers === Qt.ControlModifier) {
-                            event.accepted = true
-                            if (!event.isAutoRepeat) editor.save()
-                        }
-                    }
                 }
             }
             ContextChips {
@@ -350,7 +335,7 @@ Rectangle {
                     font.pointSize: Theme.smallPointSize
                     Layout.preferredWidth: parent.buttonWidth
                     text: qsTranslate("FunctionModesEditor", "Save")
-                    hint: text + " · " + (Qt.platform.os === "osx" ? "⌘↵" : "Ctrl+↵")
+                    hint: text + " · " + body.saveHint
                     enabled: !body.inputMethodComposing && body.text.trim().length > 0 && body.text !== editor.entry?.text
                     onClicked: editor.save()
                 }

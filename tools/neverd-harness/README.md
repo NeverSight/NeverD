@@ -911,8 +911,10 @@ can move below the category. The quote and task identifier are selectable.
 A reference from a different project remains read-only here.
 Untitled manual notes start with your text. The caption below identifies
 them as manual entries. Adding or editing a memory puts the cursor in
-the note. **Esc** closes the editor without saving or changing the
-conversation draft.
+the note. **Return** inserts a line break. **Ctrl+Return** (**Command+Return**
+on macOS) saves the note when **Save memory** is available, just as in the
+queued message editor. **Esc** closes the editor without saving or changing
+the conversation draft.
 
 In the **Evidence** sidebar, the controls and saved text scroll together.
 If several workbench projects match, the choices scroll into view. You

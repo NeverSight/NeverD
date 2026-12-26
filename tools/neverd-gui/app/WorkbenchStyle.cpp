@@ -434,9 +434,8 @@ DeviceBox disabledFace() {
   return face;
 }
 
-/// Distinguish typing from choosing in a form. An editor or the Output
-/// command line takes an edge only on focus. A disabled editor shows
-/// no frame; other disabled fields keep a faint plate (disabledFace).
+/// Distinguish writing areas from short fields and selectors. A disabled
+/// editor shows no frame; other disabled fields keep a faint plate.
 DeviceBox fieldFace(const QWidget &field) {
   DeviceBox face;
   face.radius = ::neverd::limits::gui_config::kWorkbenchStyleCardRadius;
@@ -472,8 +471,22 @@ DeviceBox fieldFace(const QWidget &field) {
     return face;
   }
   const bool focus = field.hasFocus();
-  // Direct single-line prompts only, not a combo's internal editor or a
-  // multi-line comment. Match the prompt padding in theme.qss.
+  if (editor) {
+    // A form's keyboard ring overwhelms a whole page of text. Lift the
+    // paper instead and keep the white page's hairline still. In high
+    // contrast the outline identifies the editor even before entry.
+    const auto &theme = Theme::instance();
+    face.fill = chrome(focus ? "TextField" : "EditorRest");
+    if (theme.highContrast())
+      face.border = chrome(focus ? "FieldFocus" : "InputBorder");
+    else if (theme.dark())
+      face.borderWidth = 0;
+    else
+      face.border = chrome("Border");
+    return face;
+  }
+  // Direct single-line prompts only, not a combo's internal editor.
+  // Match the prompt padding in theme.qss.
   const bool command =
       field.objectName() == QLatin1String("outputCommand") ||
       field.objectName() == QLatin1String("bookmarkDescription") ||
@@ -499,10 +512,9 @@ DeviceBox fieldFace(const QWidget &field) {
     const bool ring = Theme::instance().highContrast() ||
                       field.property(KeyboardEntry).toBool();
     face.border = chrome(ring ? "FieldFocus" : "FieldHover");
-  } else if (editor)
-    face.borderWidth = 0;
-  else
+  } else {
     face.border = chrome(field.underMouse() ? "FieldHover" : "InputBorder");
+  }
   return face;
 }
 

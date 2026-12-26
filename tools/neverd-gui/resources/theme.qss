@@ -102,13 +102,13 @@ QHeaderView { background: ${HeaderBackground}; }
 QHeaderView::section { background: ${HeaderBackground}; color: ${HeaderText}; border-style: native; border-width: 0 1px 1px 0; padding: 3px 6px; -qt-style-features: background-color; }
 QHeaderView::up-arrow { image: url(:/neverd/icons/chevron_up-${Mode}.svg); width: 10px; height: 10px; }
 QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); width: 10px; height: 10px; }
-/* The style paints a field's box: the input fill and outline, the focus
-   color's outline while it has focus, and a faint plate while it cannot take
-   input, as Windows 11 keeps one under a disabled text box or combo box.  A
-   text edit that only shows text keeps the rule's fill and its corners. */
+/* WorkbenchStyle paints editable fields. Multiline focus changes the
+   paper, not the outline, except in high contrast. Read-only text keeps
+   the rule's fill and its corners. */
 QLineEdit#outputCommand { padding: 3px 8px; }
 QInputDialog > QLineEdit, QLineEdit#bookmarkDescription,
 QLineEdit#findInViewText { padding: 5px 8px; }
+QDialog QPlainTextEdit[readOnly="false"] { padding: 8px; }
 QLineEdit#chooserFilter { padding: 4px; }
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; placeholder-text-color: ${PlaceholderText}; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base}; border: none; }

@@ -1407,12 +1407,13 @@ IR reference, **Reload** in x87 support and **Refresh** in Unwind information
 also use this style. In Binary comparison's source view, **Reload source**
 acts on both panes; each **Show instruction** belongs to the pane above it.
 
-In Dark+, boxes you can type in are darker than the panel and drop-downs
-that only offer a choice are lighter. In Light+, the typing surface is white
-and the choices slightly shaded. Moving the pointer changes the edge of a
-field, not the value or the fill. The focused field keeps its own edge.
-Both high contrast themes keep the black or white background and mark
-controls with outlines. **System** follows the desktop.
+In Dark+, typing fields are lighter than the panel and drop-downs sit
+between the two. In Light+, typing fields are white and choices lightly
+shaded. Short form fields change their edge on hover and keyboard focus.
+In **Edit comment** and other multiline editors, the writing surface
+lightens behind the caret instead. Both high contrast themes keep a black
+or white surface and change the outline on focus. **System** follows the
+desktop.
 
 To choose a file, use the icon at the end of the path or press Tab from
 the field and then Return. This opens the file chooser, not the primary
