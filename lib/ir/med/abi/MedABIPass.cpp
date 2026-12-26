@@ -39,6 +39,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
@@ -4987,6 +4988,19 @@ void recoverCallAbi(
                                     !OpenVariadicArity && !PatchedCallee &&
                                     !Op.IsTailCall;
 
+      // For an indirect call the callee signature is unknown, so an argument
+      // that happens to live in a callee-saved register (a loop-carried local
+      // clang parked there) must NOT be filtered out as a register save.
+      // Its incoming value, which a prologue saves (`stp x29, x30`,
+      // `push {r11, lr}`), is no argument, and neither is the undefined
+      // incoming value of a scratch register (an alignment `push rax`), nor
+      // the word that code pushed to read its own address.
+      const auto NoIndirectArgument = [&](const MedVar &Value) {
+        return CI.IsIndirect &&
+               (isIncomingRegisterSave(TRI, Value, &Func) ||
+                holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Value) ||
+                (Img && i386GetPcCall(*Img, Value)));
+      };
       for (int J = static_cast<int>(OI) - 1; J >= StoreScanStart; --J) {
         auto &Prev = Blk.Ops[J];
         if (endsCallStackSetup(Prev))
@@ -5026,15 +5040,7 @@ void recoverCallAbi(
         const int SlotIdx =
             StackArgBase + static_cast<int>(SlotOff / StackSlotBytes);
 
-        // For an indirect call the callee signature is unknown, so an argument
-        // that happens to live in a callee-saved register (a loop-carried local
-        // clang parked there) must NOT be filtered out as a register save.
-        // Its incoming value, which a prologue saves (`stp x29, x30`,
-        // `push {r11, lr}`), is no argument, and neither is the undefined
-        // incoming value of a scratch register (an alignment `push rax`).
-        if (CI.IsIndirect &&
-            (isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func) ||
-             holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Prev.Inputs[1])))
+        if (NoIndirectArgument(Prev.Inputs[1]))
           continue;
         // A cold continuation inherits the parent's nonvolatile GPRs.
         // A word pushed for a proved stack parameter is an argument,
@@ -5173,11 +5179,7 @@ void recoverCallAbi(
         if (Slot < 0 || Slot >= MaxArgs || FoundMask[Slot] ||
             InsideWholeValue(static_cast<int>(Slot)))
           continue;
-        // As in the block's own scan: a saved or undefined incoming register
-        // is no argument of an indirect call.
-        if (CI.IsIndirect &&
-            (isIncomingRegisterSave(TRI, Value, &Func) ||
-             holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Value)))
+        if (NoIndirectArgument(Value))
           continue;
         Found[Slot] = Value;
         FoundMask[Slot] = true;

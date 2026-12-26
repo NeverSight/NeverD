@@ -20,6 +20,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -392,22 +393,12 @@ void MedToHighConverter::collectI386PcRootedValues(const MedFunc &Med) {
           !I386PcRootedValues.count(varKey(Op.Output)) &&
           !GotBaseAddends.count(varKey(Op.Output)))
         ReadSlots.insert(varKey(Op.Inputs[0]));
-  constexpr uint8_t CallNext[] = {0xE8, 0, 0, 0, 0};
-  constexpr uint8_t PopOpcode = 0x58, PopRegisterMask = 0x07;
   for (const MedBlock &Block : Med.Blocks)
-    for (const MedOp &Op : Block.Ops) {
-      if (Op.Opcode != NdOp::STORE || Op.NumInputs < 2 ||
-          Op.Inputs[0].isConst() || ReadSlots.count(varKey(Op.Inputs[0])) ||
-          !Op.Inputs[1].isConst() || Op.Inputs[1].Size != 4 ||
-          Op.Addr == InvalidVA ||
-          Op.Inputs[1].ConstVal != Op.Addr + sizeof(CallNext) || !Image)
-        continue;
-      const uint8_t *Bytes = Image->readVA(Op.Addr, sizeof(CallNext) + 1);
-      if (Bytes &&
-          std::equal(std::begin(CallNext), std::end(CallNext), Bytes) &&
-          (Bytes[sizeof(CallNext)] & ~PopRegisterMask) == PopOpcode)
+    for (const MedOp &Op : Block.Ops)
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          !Op.Inputs[0].isConst() && !ReadSlots.count(varKey(Op.Inputs[0])) &&
+          Image && i386GetPcCall(*Image, Op.Inputs[1]) == Op.Addr)
         I386PcRootedStores.insert({Op.Addr, Op.OriginSeq});
-    }
   for (const MedI386GetPcModel &Model : Med.I386GetPcModels) {
     if (!I386PcRootedValues.count(varKey(Model.Value)))
       continue;

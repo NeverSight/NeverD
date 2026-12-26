@@ -7,14 +7,36 @@
 #define NEVERD_IR_MED_X86_I386PICADDRESS_H
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/loader/BinaryImage.h"
 
+#include <algorithm>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <tuple>
 #include <vector>
 
 namespace neverd {
+/// The address of the `call 1f; 1: pop reg` whose return address \p Value is,
+/// by which position-independent code reads its own address.  The pop is all
+/// that reads the word the call pushes, which lies below the stack pointer
+/// from then on.
+inline std::optional<va_t> i386GetPcCall(const BinaryImage &Image,
+                                         const MedVar &Value) {
+  constexpr uint8_t CallNext[] = {0xE8, 0, 0, 0, 0};
+  constexpr uint8_t PopOpcode = 0x58, PopRegisterMask = 0x07;
+  if (Image.Arch != Arch::X86 || !Value.isConst() || Value.Size != 4 ||
+      Value.ConstVal < sizeof(CallNext))
+    return std::nullopt;
+  const va_t Call = Value.ConstVal - sizeof(CallNext);
+  const uint8_t *Bytes = Image.readVA(Call, sizeof(CallNext) + 1);
+  if (!Bytes || !std::equal(std::begin(CallNext), std::end(CallNext), Bytes) ||
+      (Bytes[sizeof(CallNext)] & ~PopRegisterMask) != PopOpcode)
+    return std::nullopt;
+  return Call;
+}
+
 /// Folds only COPY/ADD/zero-extension expressions rooted at exactly one
 /// authenticated call-next/POP occurrence, and reloads of what such an
 /// expression stored: \p Reloads lists every value a LOAD may read, as the
