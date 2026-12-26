@@ -118,6 +118,8 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Belege aus der Frage (standardmäßig aus).** [`--anchor-read-study`](../../tools/neverd-harness/README.md#building-a-citation-from-the-query) übernimmt beide Feldnamen und den unveränderten Suchschlüssel aus der Frage. Das Modell ermittelt Datensatznummer und Wert. Harness prüft alle fünf Angaben und den Antworttext. Ein ungültiger Beleg genügt auch bei richtiger Antwort nicht den strengen Kriterien. Nur ein nachgewiesener Widerspruch erlaubt eine erneute Prüfung.
 
+**Neue Aufgaben, 4 Runden (sequenzielles Lesen → Vorlage).** Bei 128 Paaren stieg die Zahl richtiger Antworten von 109 auf 111, jeweils 106 bestanden die strenge Prüfung. P90 stieg von 9,726 auf 10,013 s, der Verbrauch von 355.694 auf 361.934 Token. Bei 32 direkten Abfragen sank die Zahl der bestandenen Prüfungen von 26 auf 25. Zwei richtige Antworten nannten die falsche Datensatznummer. Die fünf früheren Fehler wurden nicht erneut getestet.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

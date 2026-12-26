@@ -8550,6 +8550,25 @@ instructions changed on the old file panel. The new panel was kept out
 of calibration; expected answers, read chains and the balanced schedule
 were checked before billing.
 
+**Four live rounds on new tasks.** All 256 turns on
+`morph-dsv41flash-1214` were metered, with no replacements. Compared with
+serial reads on the same 128 pairs, exact answers rose from 109 to 111.
+Strict passes stayed at 106, with 13 gains and 13 losses. End-to-end
+P90 rose from 9.726 to 10.013 s and input plus output from 355,694 to
+361,934 tokens. Both P90 observations came from text controls without
+the template. These totals cannot isolate the cost of the template.
+
+All 32 direct lookups per arm had verified read chains. Exact answers
+rose from 26 to 27, but strict passes fell from 26 to 25. The trial
+verified 24 cited claims; one still missed the required exact answer.
+Two plain answers passed. Five references failed (three record numbers,
+two malformed frames) and one could not be proved. Two correct public
+answers lost strict credit because of the record number. All six failed
+or unsupported references involved overlapping roles, where strict
+passes fell from 16 to 13 out of 20. No contradiction was proved and
+no recheck ran. The previous five losses came from a different panel,
+not a paired control. The experiment remains off by default.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
