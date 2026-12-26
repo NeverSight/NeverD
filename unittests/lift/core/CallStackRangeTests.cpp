@@ -408,6 +408,29 @@ TEST(CallStackRange, ALocalInAHomeSlotIsNoVaList) {
   }
 }
 
+TEST(CallStackRange, AnArgumentTheBodyUsesInItsRegisterIsNamed) {
+  // A routine of four arguments keeps the last in RBX and passes the address
+  // of its home slot on.  va_arg finds an argument in its slot alone.  After
+  // a write, R9 holds something else.
+  for (const bool Written : {false, true}) {
+    SCOPED_TRACE(Written);
+    auto Function = indexedLoad(0x10);
+    auto &Block = Function.Blocks.front();
+    const auto R9 = NdVar::reg(x86reg::R9, 8);
+    Block.Ops.clear();
+    append(Block, NdOp::INT_ADD, Address, {SP, NdVar::cst(0x20, 8)});
+    append(Block, NdOp::STORE, {}, {Address, R9});
+    if (Written)
+      append(Block, NdOp::COPY, R9, {NdVar::cst(1, 8)});
+    append(Block, NdOp::COPY, NdVar::reg(x86reg::RBX, 8), {R9});
+    append(Block, NdOp::INT_ADD, Index, {SP, NdVar::cst(0x20, 8)});
+    append(Block, NdOp::CALL, {}, {NdVar::cst(0x2000, 8)});
+    append(Block, NdOp::RETURN, {}, {NdVar::reg(x86reg::RAX, 8)});
+    EXPECT_EQ(localRegisterEffect(image(), Function).VariadicFrom,
+              Written ? 3 : -1);
+  }
+}
+
 TEST(CallStackRange, ReturningAnIncomingAddressKeepsItsObservedInputs) {
   for (const auto Format :
        {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})

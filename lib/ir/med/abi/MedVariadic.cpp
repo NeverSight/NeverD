@@ -297,6 +297,11 @@ void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
   Func.VaStartNamedGPRs = -1;
   switch (TargetArch) {
   case Arch::X64: {
+    // A Win64 va_list is one pointer into the home slots, and the summary of
+    // the routine's stores there tells where it starts (VariadicFrom).  Its
+    // code saves RDI and RSI, in which System V passes arguments.
+    if (Fmt == BinaryFormat::COFF)
+      break;
     uint64_t VaStartWord = 0;
     Marked = hasX64VariadicPrologue(S, VaStartWord);
     // fp_offset, past the integer save slots, steps over each named vector

@@ -280,6 +280,22 @@ TEST(MedVariadic, X64NamedRegistersComeOnlyFromAStoredGpOffset) {
             -1);
 }
 
+// Code that tests bit 38 and saves RDI holds a va_start word and a stored
+// argument register of System V.  On Windows RDI is the caller's.
+TEST(MedVariadic, AWin64FunctionHasNoRegisterSaveArea) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  for (const BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    MedFunc F = homeFunction(Arch::X64);
+    auto &Ops = F.Blocks[0].Ops;
+    Ops.push_back(op(NdOp::STORE, {},
+                     {Ops[1].Output, reg(20, 0, 8, TRI.IntParamRegs[0])}));
+    Ops.push_back(op(NdOp::INT_AND, temp(4),
+                     {temp(3), MedVar::makeConst(uint64_t{1} << 38, 8)}));
+    detectVariadic(F, TRI, Arch::X64, Format);
+    EXPECT_EQ(F.IsVariadic, Format == BinaryFormat::ELF);
+  }
+}
+
 TEST(MedVariadic, I386RequiresAHomedPointerAndAReloadOrAdvancedRead) {
   for (int Mode = 0; Mode < 10; ++Mode) {
     SCOPED_TRACE(Mode);

@@ -1289,20 +1289,33 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   // those slots on as the va_list.  A caller passes only the variadic
   // arguments it sets, so those spills read none.  The pointer may be a
   // local's instead, for which the body took over the slot
-  // (x64HoldsOwnValues).  Any other spill that no load reads back, with no
-  // pointer to the incoming area escaping, reads nothing either: only this
-  // function could observe its home slots.
+  // (x64HoldsOwnValues), or that of an argument the body also uses in its
+  // register, where va_arg looks for none.  Any other spill that no load
+  // reads back, with no pointer to the incoming area escaping, reads nothing
+  // either: only this function could observe its home slots.
   int VariadicFrom = -1;
   if (HomeSlots && !ReturnsIncomingAddress && LowestEscape &&
       *LowestEscape >= HomeSlot(1) &&
       (*LowestEscape - HomeSlot(0)) % Layout.SlotBytes == 0) {
     const size_t First =
         static_cast<size_t>((*LowestEscape - HomeSlot(0)) / Layout.SlotBytes);
+    const std::vector<LowOp> &EntryOps = F.Blocks.front().Ops;
+    const auto UsesRegister = [&](size_t K) {
+      for (size_t I = 0; I < EntryOps.size(); ++I)
+        if (I != *HomeSpill[K] && !((EntryWrittenBefore[I] >> K) & 1) &&
+            llvm::any_of(
+                llvm::ArrayRef(EntryOps[I].Inputs, EntryOps[I].NumInputs),
+                [&](const NdVar &In) {
+                  return In.isReg() && In.Offset / 8 == Layout.Registers[K] / 8;
+                }))
+          return true;
+      return false;
+    };
     bool Spilled = First < NumArgRegs;
     for (size_t K = First; Spilled && K < NumArgRegs; ++K)
-      Spilled =
-          HomeSpill[K] && F.Blocks.front().Ops[*HomeSpill[K]].Inputs[1].Size ==
-                              Layout.SlotBytes;
+      Spilled = HomeSpill[K] &&
+                EntryOps[*HomeSpill[K]].Inputs[1].Size == Layout.SlotBytes &&
+                !UsesRegister(K);
     if (Spilled && !x64HoldsOwnValues(Img, F, First))
       VariadicFrom = static_cast<int>(First);
   }
