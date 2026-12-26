@@ -9341,8 +9341,9 @@ address alongside a second immediate with identical bits. Move the record
 between the two fields. Check the STORE and the register field independently in
 HighC, LLVMC and LLVMC-O0. Cover missing, duplicate, wrong-width, displaced,
 wrong-owner and mismatched-addend records, and a nonzero per-CPU template.
-For an in-memory comparison, vary whether the referenced object fits its
-section. Exercise both the direct write and the conditional helper call.
+Remove the symbol from the cursor target and verify that an unnamed
+address still moves. For an in-memory comparison, vary the target
+extent, the slot width, its initial value and both relocation records. Exercise both the direct write and the conditional helper call.
 In execution checks, move the data and run the tokenizer on empty and
 multi-token buffers. Check cursor advancement, delimiter restoration and
 subsequent calls, not just the first delimiter string.

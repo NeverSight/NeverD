@@ -102,8 +102,8 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
   for (const auto &S : Image.Symbols) {
     if (headSymbol(S, Word) && circularLinks(Image, S.Addr, Word))
       Heads.insert(S.Addr);
-    if (Wide && S.Size == Word && !S.Name.empty() && !S.IsFunc &&
-        !S.IsSection && !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated)
+    if (S.Size == Word && !S.Name.empty() && !S.IsFunc && !S.IsSection &&
+        !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated)
       Words.insert(S.Addr);
   }
   llvm::DenseMap<va_t, llvm::SmallVector<va_t, 2>> Initializers;
@@ -143,13 +143,14 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
       First = std::min(First, S.VA);
   const unsigned Type =
       Wide ? unsigned(llvm::ELF::R_X86_64_32S) : unsigned(llvm::ELF::R_386_32);
+  const unsigned PointerType =
+      Wide ? unsigned(llvm::ELF::R_X86_64_64) : unsigned(llvm::ELF::R_386_32);
   for (const auto &[I, R] : llvm::enumerate(Image.Relocations)) {
     if (R.Address < First)
       continue;
     if (R.ELF && !R.ELF->Ordinal)
       indexCodeRun(Image, I, Sites);
-    const bool Slot =
-        Wide && R.Type == llvm::ELF::R_X86_64_64 && Words.contains(R.Address);
+    const bool Slot = R.Type == PointerType && Words.contains(R.Address);
     if ((!Slot && R.Type != Type) || R.HasExplicitAddend != Wide || !R.ELF ||
         R.ELF->Source != ELFRelocationSource::SectionTable || !R.ELF->Symbol ||
         !R.ELF->Symbol->isDefined())
@@ -161,12 +162,13 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
     // constant (e.g. a page offset). Require independent evidence of
     // pointer identity, not just a symbol with a nonzero size.
     const bool Code = Sym.Type == llvm::ELF::STT_FUNC;
-    if (Wide && (Code || (Sym.Type == llvm::ELF::STT_OBJECT &&
-                          !Heads.contains(Sym.Value)))) {
+    if ((Wide && Code) ||
+        (Sym.Type == llvm::ELF::STT_OBJECT && !Heads.contains(Sym.Value))) {
       const unsigned Width = Slot ? Word : 4;
       const auto *Storage = Image.getSectionFor(R.Address);
       auto Name = llvm::StringRef(R.SectionName);
-      if (!Sym.Size || R.Addend || !Storage || !Name.consume_front(".rela") ||
+      if (!Sym.Size || (Wide && R.Addend) || !Storage ||
+          !Name.consume_front(Wide ? ".rela" : ".rel") ||
           Storage->Name != Name ||
           Width > Storage->Size - (R.Address - Storage->VA) ||
           Image.hasBytePatchIn(R.Address, Width))
@@ -175,21 +177,28 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
       if (!Owner || !Owner->isReadable() || Code != Owner->isExecutable() ||
           Sym.Size > Owner->Size - (Sym.Value - Owner->VA) ||
           (Code ? !Image.isCodeRange(Sym.Value, Sym.Size)
-                : isLinkedPerCpuOffset(Image, Sym.Value)))
+                : (Owner->Name == ".data..percpu" ||
+                   isLinkedPerCpuOffset(Image, Sym.Value))))
         continue;
       const auto *Bytes = Image.readVA(R.Address, Width);
       if (!Bytes)
         continue;
+      // REL stores the addend in the word. Only pair an exact object
+      // address; an interior pointer does not initialize this sentinel.
+      const va_t Linked = Width == 8 ? readLE<uint64_t>(Bytes)
+                          : Wide
+                              ? llvm::SignExtend64<32>(readLE<uint32_t>(Bytes))
+                              : va_t(readLE<uint32_t>(Bytes));
+      if (Linked != Sym.Value)
+        continue;
       if (Slot) {
-        if (Storage->isWritable() && !Storage->isExecutable() &&
-            readLE<uint64_t>(Bytes) == Sym.Value)
+        if (Storage->isWritable() && !Storage->isExecutable())
           Initializers[Sym.Value].push_back(R.Address);
-      } else if (Image.isCodeRange(R.Address, Width) &&
-                 llvm::SignExtend64<32>(readLE<uint32_t>(Bytes)) == Sym.Value)
+      } else if (Image.isCodeRange(R.Address, Width))
         Literals.emplace_back(R.Address, Sym.Value);
       continue;
     }
-    if (Slot)
+    if (Wide && Slot)
       continue;
     const auto *Table = Sym.Type == llvm::ELF::STT_NOTYPE
                             ? Tables.lookup(Sym.SectionIndex)

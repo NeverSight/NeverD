@@ -16419,6 +16419,7 @@ TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
 TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
   enum Case {
     Match,
+    Unnamed,
     Push,
     Register,
     Missing,
@@ -16431,8 +16432,8 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
   };
   for (Arch A : {Arch::X64, Arch::X86}) {
     const bool Wide = A == Arch::X64;
-    for (Case K : {Match, Push, Register, Missing, WrongOwner, WrongWidth,
-                   WrongAddend, OtherField, Duplicate, PerCPU}) {
+    for (Case K : {Match, Unnamed, Push, Register, Missing, WrongOwner,
+                   WrongWidth, WrongAddend, OtherField, Duplicate, PerCPU}) {
       if (!Wide && K == WrongAddend)
         continue;
       SCOPED_TRACE(Wide);
@@ -16466,8 +16467,9 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
           A, std::move(Code), K == PerCPU ? ".data..percpu" : ".init.data", 64);
       I.LoadsAtLinkAddress = true;
       I.Symbols.front().Size = Callee;
-      I.addSymbol("cursor_data", SiteTable + 16, 16).Origin =
-          NameOrigin::Stated;
+      if (K != Unnamed)
+        I.addSymbol("cursor_data", SiteTable + 16, 16).Origin =
+            NameOrigin::Stated;
       I.addSymbol("consume", Entry + Callee, Wide ? 7 : 5, true).Origin =
           NameOrigin::Stated;
       if (K != Missing) {
@@ -16505,7 +16507,7 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
       EXPECT_TRUE(Fields.Addresses.empty());
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
         bool Found = false;
-        const bool Cursor = K == Match || K == Push;
+        const bool Cursor = K == Match || K == Push || K == Unnamed;
         for (const auto &B : F.Blocks)
           for (const auto &Op : B.Ops) {
             if (Op.Dead)
@@ -16530,6 +16532,49 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
         EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
       });
     }
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedDataSlotMatchesItsI386Comparison) {
+  enum Case { Match, NoSlot, NoField, WrongValue, WrongOwner, ShortSlot };
+  for (auto K : {Match, NoSlot, NoField, WrongValue, WrongOwner, ShortSlot}) {
+    SCOPED_TRACE(K);
+    // cmp dword ptr [cursor], sentinel; setne al; movzx eax, al; ret
+    auto I = linkedSiteImage(Arch::X86,
+                             {0x81, 0x3d, 0, 0x21, 0, 0, 0x10, 0x20, 0, 0, 0x0f,
+                              0x95, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3},
+                             ".data.rel", 32);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("cursor", SiteData, K == ShortSlot ? 2 : 4).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("sentinel", SiteTable + 16, 16).Origin = NameOrigin::Stated;
+    llvm::support::endian::write32le(I.Segments.back().Data.data() +
+                                         (SiteData - SiteTable),
+                                     SiteTable + (K == WrongValue ? 17 : 16));
+    auto Add = [&](va_t At, const char *Name) {
+      RelocationEntry R;
+      R.Address = At;
+      R.SectionName = Name;
+      R.Type = llvm::ELF::R_386_32;
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.Type = llvm::ELF::STT_OBJECT;
+      Sym.SectionIndex = 2;
+      Sym.Value = SiteTable + 16;
+      Sym.Size = 16;
+      I.Relocations.push_back(std::move(R));
+    };
+    if (K != NoField)
+      Add(Entry + 6, ".rel.text");
+    if (K != NoSlot)
+      Add(SiteData, K == WrongOwner ? ".rel.text" : ".rel.data");
+    readX86LinuxPatchSites(I);
+    EXPECT_EQ(I.DataPtrRelocSlots.count(SiteData), K == Match);
+    if (K == Match)
+      checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("= 0x2010;")) << C.str();
+        EXPECT_FALSE(C.contains("= 8208;")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
   }
 }
 
