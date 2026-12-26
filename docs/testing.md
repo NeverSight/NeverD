@@ -7718,6 +7718,42 @@ a background prompt doesn't switch chats, and a saved draft survives a
 restart without restoring a selection. Do not use a real model or the
 user's chat data.
 
+In `workbenchModelPicker`, open the model editor without issuing a
+request. Use the arrow and the keyboard with a held loopback catalog.
+Check filtering by family name, navigation during refresh, failed and
+canceled requests, manual IDs, staged effort limits, and the unchanged
+draft. `SessionModels` also changes the saved profile during a lookup
+and checks that the old IDs are not returned. In
+`chatDecisionsFollowTheFloatingWindow`, sample the caption and confirmation
+close controls at rest, hover, press and leave. Check the full title
+rather than just the glyph to catch a second toolbar background.
+Close under the pointer and reopen from the launcher. Right-click an
+inactive chat, dismiss one menu level, and check the draft and current
+chat. Try both press- and release-time context events.
+In `harnessComposerFitsTheWorkbench`, sample the corners of the hint,
+the checked prompt scope and the disabled Save button. They should
+show the parent surface, not a second, squarer button underneath.
+Run `menuColumnsStayTogether` with non-default logical DPI too. Its
+16-pixel icon matches the toolbar; only the device pixels should scale.
+
+In `compactWindowAndToolFaces` and `compactFacesKeepTheWindowAndProjectTargets`,
+compare the 24-pixel faces inside the 36-pixel caption targets. Check
+their edges with `windowFrameResizesFromEdgesAndCorners` too.
+`analysisTextKeepsContrastOnCurrentAndLinkedRows` checks the actual
+composited surfaces in both ordinary and both high contrast themes.
+Pair `typeEvidenceReadsOnRowsAndPreviews` with the Local types, Structure
+offset and Set type tests in `NeverDGuiController`. Switch themes after
+the results arrive. Check the expanded rows, selection, declaration and
+preview as well as the member, parameter and fit colors. Zoom the code
+font with a nested record open and check its bit offset and byte size.
+Use `welcomeActionsGiveUpKeysBeforeLabels` to check the two native key hints,
+a stacked narrow layout, a mirrored layout and opening the first project.
+Check the title and actions at maximum text size in German, French,
+Russian and Chinese. In a short pane only the introduction may scroll.
+Run `sidebarCommandsStayReadableAtLargeSizes` for the paired project
+verbs and settings across all UI languages. The accessible labels must
+not shorten with the captions.
+
 In `workbenchUpdatesFollowTheirTurn`, use a wider, shorter chat and
 the local streaming server. Check the title stays under the pointer
 through a host layout, the reserved footer and detachment. Check the
@@ -8288,6 +8324,14 @@ statements visible, and leave warnings expanded. The workbench frame-record
 test exercises default folding, search expansion, refresh state and member
 navigation in both themes. Run it on Cocoa and offscreen; optional captures
 use `NEVERD_SHORTCUT_CAPTURES` with the existing fractional-scale runs.
+`askHarnessFollowsFocusMode` opens chat while a jump is pending, waits for
+the automatic pseudocode preview, then checks the keyboard focus in the
+workspace and the detached chat. It compares the launcher and the chat with
+the current command row before and after the window resizes. Run this with
+`-mousedelay 5 -keydelay 5` as well as normal input timing.
+`leavingFocusModeDiscardsItsPendingPreview` exits before that same jump lands;
+the preview must not reopen a dock in the restored layout.
+
 `focusFunctionsSidebarTogglesAndNavigates` checks the initially folded function
 list, triangle clicks, unchanged analysis geometry, single-click navigation in
 both analysis panes, filtering, popup ownership, and cleanup. Hovering and moving

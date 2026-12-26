@@ -217,6 +217,7 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
     : ReportDialog(Parent) {
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle(tr("Inspect JVM classes and JARs"));
+  setWindowIcon(icon(QStringLiteral("bytes")));
   Form = new QFormLayout;
   Form->setRowWrapPolicy(QFormLayout::WrapLongRows);
   const auto Prompt = tr("Open JVM artifact");

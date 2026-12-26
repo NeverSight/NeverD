@@ -3157,6 +3157,13 @@ private slots:
     QCOMPARE(at(200, 5), Qt::Edges(Qt::TopEdge));
     QCOMPARE(at(200, 292), Qt::Edges(Qt::BottomEdge));
     QCOMPARE(at(5, 5), Qt::TopEdge | Qt::LeftEdge);
+    // A 24 px face centered in a 36 px title slot starts at pixel 6.
+    // Both trailing corners (LTR and RTL) must click, not start a resize.
+    QCOMPARE(at(16, 28), Qt::Edges());
+    QCOMPARE(at(383, 28), Qt::Edges());
+    QCOMPARE(at(372, 16), Qt::Edges());
+    QCOMPARE(at(372, 15), Qt::Edges(Qt::TopEdge));
+    QCOMPARE(at(384, 28), Qt::Edges(Qt::RightEdge));
     // Within a corner's reach an edge resizes both ways.
     QCOMPARE(at(12, 20), Qt::TopEdge | Qt::LeftEdge);
     QCOMPARE(at(380, 292), Qt::BottomEdge | Qt::RightEdge);

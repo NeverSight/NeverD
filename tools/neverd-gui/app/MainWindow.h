@@ -348,9 +348,8 @@ private:
   void showLocalReferences(CodeView *origin, const QJsonObject &target);
   void showReferencesDialog(std::optional<Address> address, bool to,
                             QWidget *origin);
-  enum class CodeOpen { Reuse, Generate, Switch };
-  void showPseudocode(const QString &representation,
-                      CodeOpen mode = CodeOpen::Reuse);
+  enum class CodeOpen { FocusPreview, Generate, Switch };
+  void showPseudocode(const QString &representation, CodeOpen mode);
   void toggleGraph();
   void searchBinary(const QString &kind, bool again);
   void queryRegister(const QString &kind);

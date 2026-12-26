@@ -51,8 +51,10 @@ public:
       return palette.color(QPalette::AlternateBase);
     if (is("Button"))
       return palette.color(QPalette::Button);
-    if (is("ButtonHover") || is("ToolBarHover"))
+    if (is("ButtonHover") || is("ToolBarHover") || is("WindowCloseHover"))
       return palette.color(QPalette::Midlight);
+    if (is("WindowClosePressed"))
+      return palette.color(QPalette::Mid);
     if (is("ButtonText"))
       return palette.color(QPalette::ButtonText);
     if (is("SecondaryText"))

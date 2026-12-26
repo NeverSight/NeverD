@@ -1498,12 +1498,12 @@
         <translation>Il tuo prossimo progetto di ricerca inizia qui</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>Aggiungi programmi, librerie o driver correlati e conserva domande, note e memoria degli oggetti in un unico progetto.</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>Aggiungi al progetto programmi, librerie o driver correlati.</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>Un progetto, una directory di lavoro. Tieni insieme gli oggetti di analisi correlati e lascia un registro di ricerca su cui costruire.</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>Ogni progetto ha una directory di lavoro e le proprie chat.</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Revisione dell’analisi %3 · %4</translation>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>Nuovo</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Apri</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Opzioni</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>Progetti</translation>
     </message>
@@ -2916,8 +2928,8 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Ancora nessun oggetto di analisi</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>Crea un progetto per ogni filone di ricerca, poi aggiungi i file da analizzare insieme.</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>Qui trovi i progetti che crei o apri.</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

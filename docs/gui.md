@@ -6,7 +6,7 @@ The desktop workbench is a Qt Widgets application with separate
 `neverd-worker` processes for browsing and expensive analysis views. It starts
 in the classic interactive disassembler layout and keeps that layout's window
 names, menus and default shortcuts, so
-existing muscle memory carries over; colors follow the Visual Studio Code Dark+
+existing muscle memory carries over. Colors build on Visual Studio Code Dark+
 (default), Light+ and high contrast themes, and most icons are Codicons, the
 Visual Studio Code icons (CC BY 4.0, credited in *About NeverD*), each painted
 in one solid color for its kind of command that suits the theme; operand
@@ -1260,6 +1260,9 @@ With the optional [Harness plugin](../tools/neverd-harness/README.md#chat-in-nev
 chat has focus, **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists
 shortcuts, **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
 instead of saving the analysis. Focus a workbench view for its shortcuts.
+Entering focus mode during a jump loads the destination's pseudocode without
+interrupting typing in chat or the command line. Leaving focus mode cancels
+that pending preview.
 
 The chat opens at **560 × 640** logical pixels or fits the available
 workbench. Drag any edge to resize. The chat keeps that size as the
@@ -1272,6 +1275,12 @@ current window. For chat and draft confirmations, the question is the
 title. **Cancel**, **Esc**, the **×** in the corner and closing the chat
 all dismiss the question without discarding your draft.
 
+Click the model name and choose **Set model for this chat…**. Type an ID
+or press **Down** to search the configured provider's models. Choose an
+effort beside the ID and click **✓** to apply both to this chat only.
+**Esc** closes the list first, then cancels the edit. Type `/effort`
+and a space to see the available levels without opening the editor.
+
 During a reply, **Alt+Enter** sends a live update. You see the message
 immediately. The model interprets it in context; receipt is not a reply.
 Use **Stop** or `/stop` to cancel directly and pause queued questions.
@@ -1279,7 +1288,9 @@ Use **Stop** or `/stop` to cancel directly and pause queued questions.
 
 Use **⋯ → Drafts → Save draft locally…** to keep a text-only copy for
 this chat after closing the workbench. **Ctrl+S** only swaps in memory.
-Right-click a chat in history to edit its system prompt without switching.
+Right-click a chat in history to edit its system prompt, rename, pin,
+archive or delete it without switching. Its actions open beside the list.
+**Esc** closes just the actions, leaving the current chat checked.
 Use **⋯ → Navigate chat** to jump to a question, heading, execution or
 evidence. **Back to reading** returns to the original passage.
 
@@ -1476,7 +1487,9 @@ and any skipped types. Hover for the first available import diagnostic.
 Toggle the **Type sources and data model** info button to see where the
 program's types came from. These source counts describe the program,
 even when the filter limits the results. Expanding the details leaves
-the selected type and preview alone.
+the selected type and preview alone. In the layout, offset and size
+columns refit when you change the code font. Switching colors alone
+keeps the column widths and your selection.
 C++ member pointers are shown as explicitly identified
 ABI storage, with their owner and target retained in the layout response.
 
@@ -2202,6 +2215,8 @@ search matches type names and their typedefs as an editor's quick open does
 (`kthr`, `PKAPC`), member paths after a dot (`irp.curstack`) and `.member` in
 every type. The preview shows what the operand becomes and where each access
 lands, marked when it lands inside a member, on padding or outside the type.
+Green marks an exact fit, amber a partial fit or padding, and red an access
+outside the record. The marks and member paths follow theme changes in place.
 Here and in **Convert to struct `*`**, Apply waits for the current search.
 If nothing matches, clear the filter to return to the previous type and its
 preview.
@@ -2444,7 +2459,7 @@ rewritten.
 **Options → General** groups the theme and listing columns under **Appearance**.
 **Pseudocode** and **Opening files** group the defaults for those tasks.
 
-**Theme** chooses Visual Studio Code's Dark+, Light+, Dark
+**Theme** chooses NeverD's Dark+, Light+, Dark
 High Contrast or Light High Contrast colors, or **System**, which follows the
 desktop's light or dark mode and switches to the high contrast theme of the
 same brightness while Windows runs a High Contrast theme or macOS has Increase
@@ -2453,6 +2468,14 @@ Contrast on, as Visual Studio Code's `window.autoDetectColorScheme` and
 selected or hovered item where the others fill it. Dialog headings,
 jump targets and export status icons follow theme changes while the
 window stays open.
+
+In Dark+ and Light+, blue identifies instructions and keywords, plum
+marks control flow, and warm gold picks out function names. Comments use
+a quieter green. Addresses, line numbers and separator rules sit back
+from the code. The same distinctions carry into the code blocks in both
+Harness chats. A window caption uses the icon of the command that opened
+it when there is room. Hovering Close shows a muted red face, not a
+persistent change to the icon.
 
 **Options → Colors** and **Options → General** preview the chosen palette
 on a short example listing, even with no file open. With the theme list

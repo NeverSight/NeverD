@@ -104,6 +104,16 @@ HarnessWorkbench::HarnessWorkbench(
     : Controller(home, this), Publish(std::move(publish)) {
   connect(&Controller, &HarnessController::credentialChanged, this,
           [this] { finishPreparation(); });
+  connect(&Controller, &HarnessController::modelListResolved, this,
+          [this](int requestId, const QJsonArray &, const QString &error) {
+            const auto models = error.isEmpty()
+                                    ? Controller.workbenchModelChoices()
+                                    : QJsonArray{};
+            Publish({{"type", "chat_models"},
+                     {"requestId", requestId},
+                     {"models", models},
+                     {"failed", models.isEmpty()}});
+          });
   connect(&Controller, &HarnessController::operationError, this,
           [this](const QString &error) { fail(error); });
   connect(&Controller, &HarnessController::messagesChanged, this,
@@ -137,6 +147,7 @@ void HarnessWorkbench::announceReady() {
       {"type", "ready"},
       {"protocol", wire::kVersion},
       {"modelControls", true},
+      {"chatModelList", true},
       {"chatControls", true},
       {"historyControls", true},
       {"chatRowControls", true},
@@ -675,6 +686,21 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
       (method == "editMessage" && args.size() == 3 && args.at(0).isString() &&
        args.at(1).isString() && args.at(2).isString())) {
     manageChat(method, args);
+    return QJsonValue{};
+  }
+  if (method == "listChatModels" && args.size() == 2 && args.at(0).isString() &&
+      args.at(1).toInt() > 0) {
+    Controller.requestWorkbenchModelList(Preview ? &*Preview : nullptr,
+                                         args.at(0).toString(),
+                                         args.at(1).toInt());
+    return QJsonValue{};
+  }
+  if (method == "cancelChatModels" && args.isEmpty()) {
+    Controller.cancelModelList();
+    return QJsonValue{};
+  }
+  if (method == "cancelChatModelRefresh" && args.isEmpty()) {
+    Controller.cancelModelLookup();
     return QJsonValue{};
   }
   if ((method == "modelOptions" && args.isEmpty()) ||

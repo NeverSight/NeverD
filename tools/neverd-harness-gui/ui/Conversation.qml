@@ -301,51 +301,123 @@ Surface {
             visible: conversation.backend.previewTitle.length === 0 && conversation.backend.messages.length === 0
             Layout.fillWidth: true
             Layout.fillHeight: true
-            // What the window is for, in its one large line, in the middle
-            // of the pane and a little above it.
+            // Keep the actions in view. Give up the optical lift before
+            // letting long translations scroll, never the window caption.
             ColumnLayout {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.verticalCenterOffset: -parent.height / 12
+                anchors.verticalCenterOffset: -Math.min(parent.height / 12, (parent.height - height) / 2)
                 width: Math.min(parent.width, 600)
+                height: Math.min(parent.height, implicitHeight)
                 spacing: Theme.spaceMedium - Theme.spaceTiny
-                Label {
-                    textFormat: Text.PlainText
-                    text: conversation.backend.activeId ? qsTr("Bring your leads together here") : qsTr("Your next research project starts here")
-                    color: Theme.text
-                    font.pointSize: Theme.heroPointSize
-                    font.weight: Font.Medium
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
+                ScrollPane {
+                    id: introduction
+                    objectName: "welcomeIntroduction"
                     Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 0
+                    Layout.preferredHeight: introText.implicitHeight
+                    Layout.leftMargin: -bar.width
+                    Layout.rightMargin: -bar.width
+                    leftPadding: bar.width
+                    rightPadding: bar.width
+                    contentWidth: availableWidth
+                    contentHeight: introText.implicitHeight
+                    focusPolicy: contentHeight > availableHeight ? Qt.StrongFocus : Qt.NoFocus
+                    ColumnLayout {
+                        id: introText
+                        width: parent.width
+                        spacing: Theme.spaceMedium - Theme.spaceTiny
+                        // Only balance a line that would already wrap. Leave
+                        // some room for a word to fall on either side.
+                        function measure(natural, limit) {
+                            return natural <= width ? width : Math.min(limit, Math.ceil(natural * 0.6))
+                        }
+                        Label {
+                            objectName: "welcomeTitle"
+                            textFormat: Text.PlainText
+                            text: conversation.backend.activeId ? qsTr("Bring your leads together here") : qsTr("Your next research project starts here")
+                            color: Theme.text
+                            font.pointSize: Theme.heroPointSize
+                            font.weight: Font.Medium
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: introText.measure(implicitWidth, introText.width)
+                            Layout.alignment: Qt.AlignHCenter
+                        }
+                        Label {
+                            objectName: "welcomeNote"
+                            textFormat: Text.PlainText
+                            text: conversation.backend.activeId
+                                  ? qsTr("Add related programs, libraries or drivers to this project.")
+                                  : qsTr("Each project has a working directory and its own chats.")
+                            color: Theme.secondary
+                            font.pointSize: Theme.basePointSize
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: introText.measure(implicitWidth, 480)
+                            Layout.alignment: Qt.AlignHCenter
+                        }
+                    }
                 }
-                Label {
-                    textFormat: Text.PlainText
-                    text: conversation.backend.activeId
-                          ? qsTr("Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.")
-                          : qsTr("One project, one working directory. Keep related analysis objects together and leave a research log you can build on.")
-                    color: Theme.secondary
-                    font.pointSize: Theme.bodyPointSize
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    Layout.fillWidth: true
-                    // Let a short translation fit on one line. Keep the
-                    // narrower measure for text that needs to wrap.
-                    Layout.maximumWidth: implicitWidth <= parent.width ? parent.width : 480
-                    Layout.alignment: Qt.AlignHCenter
-                }
-                RowLayout {
-                    spacing: Theme.spaceSmall
+                GridLayout {
+                    id: start
+                    readonly property real labelsWidth: create.bareWidth + columnSpacing + open.bareWidth
+                    readonly property bool withKeys: !conversation.backend.activeId
+                        && labelsWidth + create.hintWidth + open.hintWidth <= parent.width
+                    columns: labelsWidth <= parent.width ? 2 : 1
+                    columnSpacing: Theme.spaceSmall
+                    rowSpacing: columnSpacing
+                    Layout.fillWidth: false
+                    Layout.maximumWidth: parent.width
+                    Layout.minimumHeight: implicitHeight
                     Layout.topMargin: Theme.spaceSmall
                     Layout.alignment: Qt.AlignHCenter
-                    ActionButton {
+                    // Keep both labels whole before showing keyboard hints.
+                    // Project-specific actions don't have these bindings.
+                    component WelcomeAction: ActionButton {
+                        id: action
+                        required property string keyHint
+                        required property bool showKey
+                        wrapLabel: true
+                        readonly property real bareWidth: Math.ceil(implicitContentWidth) + 2 * Theme.spaceMedium
+                        readonly property real hintWidth: Math.ceil(key.implicitWidth) + Theme.spaceMedium
+                        leftPadding: Theme.spaceMedium + (showKey && LayoutMirroring.enabled ? hintWidth : 0)
+                        rightPadding: Theme.spaceMedium + (showKey && !LayoutMirroring.enabled ? hintWidth : 0)
+                        Layout.fillWidth: true
+                        Accessible.description: keyHint
+                        Text {
+                            id: key
+                            objectName: "welcomeKey"
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.spaceMedium
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: action.showKey
+                            text: action.keyHint
+                            textFormat: Text.PlainText
+                            font.pointSize: Theme.smallPointSize
+                            color: action.foreground
+                            opacity: Theme.highContrast ? 1 : 0.78
+                        }
+                    }
+                    WelcomeAction {
+                        id: create
+                        objectName: "welcomeCreate"
+                        showKey: start.withKeys
+                        keyHint: conversation.backend.activeId ? "" : conversation.backend.shortcutText("Ctrl+N")
                         // The window's main button until it has something
                         // to send: then the composer's is.
                         primary: !conversation.backend.activeId || (conversation.backend.activeProject.objects || []).length === 0
                         text: conversation.backend.activeId ? qsTr("Add analysis object…") : qsTr("New project")
                         onClicked: conversation.backend.activeId ? conversation.addObjectRequested() : conversation.createRequested()
                     }
-                    ActionButton {
+                    WelcomeAction {
+                        id: open
+                        objectName: "welcomeOpen"
+                        showKey: start.withKeys
+                        keyHint: conversation.backend.activeId ? "" : conversation.backend.shortcutText("Ctrl+O")
                         text: conversation.backend.activeId ? qsTr("Project files") : qsTr("Open project…")
                         onClicked: conversation.backend.activeId ? conversation.filesRequested() : conversation.openRequested()
                     }

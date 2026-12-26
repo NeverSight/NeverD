@@ -1498,12 +1498,12 @@
         <translation>Su próximo proyecto de investigación empieza aquí</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>Añada programas, bibliotecas o controladores relacionados, y conserve preguntas, notas y la memoria de los objetos en un solo proyecto.</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>Añada al proyecto programas, bibliotecas o controladores relacionados.</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>Un proyecto, un directorio de trabajo. Mantenga juntos los objetos de análisis relacionados y deje un registro de investigación sobre el que seguir avanzando.</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>Cada proyecto tiene su directorio de trabajo y sus propios chats.</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Revisión del análisis %3 · %4</translation>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>Nuevo</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Abrir</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Ajustes</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>Proyectos</translation>
     </message>
@@ -2916,8 +2928,8 @@ Revisión del análisis %3 · %4</translation>
         <translation>Aún no hay objetos de análisis</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>Cree un proyecto para una línea de investigación y añada después los archivos que quiera analizar juntos.</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>Aquí aparecen los proyectos que crea o abre.</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

@@ -371,9 +371,12 @@ judge each change in the real window.
   caption hint inside the shadow margin, including longer translations.
 - Keep a menu icon close to its label: NeverD's 16-pixel icon column uses
   about 8 logical pixels of separation, with text aligned across icon,
-  checkable and plain items. The icon identifies the command. Switching it
-  on must not box, tint, replace or move that icon. Put the check mark at
-  the trailing end, after the shortcut and before any submenu chevron.
+  checkable and plain items. Use the workbench's menu metric, not the
+  platform's DPI-adjusted small icon size. Check the physical bounds at
+  non-default logical DPI as well as at 2×. The icon identifies the command.
+  Switching it on must not box, tint, replace or move that icon. Put the
+  check mark at the trailing end, after the shortcut and before any
+  submenu chevron.
   Reserve the same space while off. Mirror the whole row right to left. Check
   actual renders with shortcuts and submenus in both themes. This follows
   [Fluent's proximity and spacing guidance](https://fluent2.microsoft.design/layout)
@@ -475,6 +478,14 @@ judge each change in the real window.
   file dialogs and their tool buttons take its icons through
   `WorkbenchStyle::standardIcon` and `fileIcons()`, not the platform icon
   theme's.
+- Check the text on real analysis rows, not just a swatch on the page.
+  On the stock palettes keep addresses, byte values, numbers and syntax
+  at 4.5:1 on the page, the current row and the linked source row where
+  used. Composite translucent fills first. In ordinary themes, use blue
+  for operations, plum for control flow, warm gold for names and softer
+  greens for notes. Let long rules and repeated addresses recede. Keep
+  disassembly, source and both chat renderers in the same syntax family;
+  do not borrow an icon color for a keyword.
 - Keep categorical colors related. The navigation band's dark colors were
   harmonized in OKLCH: each category keeps its hue while lightness and chroma
   stay within one band. Use a quieter blue for regular functions, which can
@@ -499,12 +510,13 @@ judge each change in the real window.
   In Light+ and Dark+ keep the fill below 2:1 against the title bar and the
   cross at least 4.5:1 against either fill. In high contrast, distinguish the
   face and keep the cross at least 7:1. Use the full 36 × 36 target;
-  center a 20 × 20 highlight with a 4-pixel radius and the 14-pixel Close
-  Codicon inside it. Keep a 24 × 24 face with a 5-pixel radius for ordinary
-  icon-only tools. Don't inset split buttons, labelled commands or tab
-  scrollers. A floating caption
-  draws its face once, without a toolbar fill under it. Check hover, press,
-  keyboard focus and leave at integer and fractional scales. The bar dims
+  center a 24 × 24 highlight with a 5-pixel radius, like the neighboring
+  icon tools. Keep the window glyph 14 pixels. Don't inset split buttons,
+  labelled commands or tab scrollers. A floating caption draws its face
+  once, without a toolbar fill under it. Round both edges after mapping
+  the face to the device, including the child widget's offset. At 125%
+  and 175% an unaligned edge loses a pixel to blending. Check hover,
+  press, keyboard focus and leave at integer and fractional scales. The bar dims
   while the window is inactive.
   Dialogs take a title bar of their own, with the title in the middle and only
   the buttons their window flags ask for (`WindowFrame::frameDialogs`). Draw
@@ -1719,7 +1731,13 @@ replacement and deletion with Cancel as the default.
   is back and Apply is usable again. In Arabic, check a partially matched
   identifier such as `_LIST_ENTRY`: paint its runs in one left-to-right
   direction, and keep the signs of offsets and pointer stars on the
-  correct side in the evidence table.
+  correct side in the evidence table. Check the fit marks over Base,
+  Hover and Window. Keep member offsets and padding in the metadata ink.
+  In Local types, Structure offset and Set type, switch palettes with a
+  result already shown. Store color roles, not resolved brushes. Do not
+  rebuild or re-query the tree to recolor it. Check bit offsets and byte
+  sizes after zooming the code font. Allow a cell of space so the high
+  contrast outline never costs a digit.
 - In Plugin manager, the selected item must be visible. With zero results
   forget the current item and hide its details, but remember the stable ID
   for restoration. When nothing is installed, omit the item commands,
@@ -2404,6 +2422,28 @@ the workbench.
   returning to the workbench is not resetting placement. Leave the transfer
   arrow in the composer next to its context. Test opening the menu twice:
   no orphan submenus, stale state or changes to the draft.
+- Use the workbench's caption Close on the card and its confirmation
+  sheets, embedded or floating. Mark custom caption tools as
+  `windowControl` to avoid a second toolbar wash. Only a window's Close
+  gets the rose hover and press roles; inline cancel and remove stay
+  neutral. A hidden window need not receive Leave. Click Close, reopen
+  using Ask Harness and verify the cross is idle both in and out of the
+  workbench. Keep New blue, History muted gold, the prompt quote jade and
+  settings in the settings role. Leave the ellipsis and keyboard neutral.
+  Keep the 36 px Close target; at the shortest height, leave room for a
+  round Stop and a scrolling draft while the queue actions are visible.
+  Let the workbench draw menu rows so check marks do not replace icons.
+- A push button with a complete local fill, focus stroke and radius can
+  set `customButtonFace` to omit the workbench plate below it. Check
+  the first-use hint and both prompt scopes. A flat button alone can
+  still show the host's smaller corners when checked or in high contrast.
+- Keep the model ID editable. Fetch only on explicit disclosure. Search
+  IDs and family names without borrowing the message draft. Track the
+  highlighted ID as results arrive; keep the trailing check on the staged
+  value. Escape closes the list before the editor. Preview compatible
+  effort choices before applying the pair, keeping Auto distinct from
+  inheritance. Test cancellation, failed refresh, narrow RTL and a detached
+  window. Match `/effort` options to the same levels and translated labels.
 - Use the same titles, shortcut spellings and rendered Markdown as the
   full chat. Keep history, queue and private settings in their own scope.
   The command picker floats above the composer, which stays put. Hide an
@@ -2516,6 +2556,11 @@ the workbench.
   returns them before the old layout is restored; a workspace that goes away
   by any other path returns them from its `destroyed()` signal. A view placed
   as a share of its parent places itself again on `QEvent::ParentChange`.
+  Treat the workspace's initial code preview as content, not a request to
+  activate a window: it can arrive after someone started typing in chat or
+  even after the layout was restored. Exercise both cases during a pending
+  jump. A maximized window can still have its old size; measure the command
+  row and the chat in the same layout pass, not across a resize.
   Known limit: in a right-to-left language the button sits at the bottom-left
   corner, where the focus workspace's Functions sidebar also opens.
 - Show a view's mark once. The empty conversation's welcome carries the
@@ -2594,10 +2639,11 @@ the workbench.
   Keep the project brand, conversation title, tools and both pages' window
   controls on one center line. In Quick start with a 36 px strip, not a
   54 px strip with individually shifted icons. Grow it as a unit for larger
-  fonts. A 36 px caption target centers a 20 px face clear of the 8 px resize
-  band. Inset the **background**, not the hit area. Center the glyph, hover,
-  press and keyboard ring together. Keep 24 px faces for regular icon tools
-  such as Project files. Don't shrink list rows, chips, Send or Jump to latest.
+  fonts. A 36 px caption target centers the same 24 px face as Project files.
+  Inset the **background**, not the hit area. Keep the resize band outside
+  the painted face (6 px at the caption, 8 px elsewhere) in both Widgets and
+  Quick. Center the glyph, hover, press and keyboard ring together. Don't
+  shrink list rows, chips, Send or Jump to latest.
   Check dragging bare title space, edge resizing, both contrast themes and RTL.
 - Fit the compact side panel beside the conversation before floating it.
   Count the divider and the projects pane only while visible. Never use
@@ -3147,9 +3193,13 @@ the workbench.
   form. Check the model actually sent in two chats, a side chat and a queued
   turn after switching. Verify restarts, failed writes and large RTL text.
 - In workbench history, right-clicking an inactive chat must not activate
-  it. Confirm the named target or the full visible set including pinned
-  chats, with Cancel as the default. Verify that cancel preserves drafts,
-  clearing leaves one empty chat, and other files are unchanged.
+  it. Attach a temporary submenu to that row. Keep the list and check
+  visible beside it, let Escape retreat one level and give a normal click
+  its original meaning again. Test mouse press and release context events,
+  the keyboard menu key and both screen edges. Confirm the named target
+  or the full visible set including pinned chats, with Cancel as the
+  default. Verify that cancel preserves drafts, clearing leaves one empty
+  chat, and other files are unchanged.
   Use a single column of localized names. Reserve a trailing check for
   the selected value, mirrored in RTL. Separate **Default** from explicit
   levels with an inset rule. Fit the longest translation, not a second
@@ -3751,6 +3801,16 @@ dense tool window; a window that holds a conversation takes these instead
   a twelfth of its height above the middle. If the translation fits on one
   line in that column, let it. Limit longer, wrapping copy to 480 logical
   pixels. Check Chinese for a few characters stranded on a line by themselves.
+  Show the native New and Open shortcuts on the empty workspace only. Let
+  both hints go before wrapping the two actions. Keep the buttons at their
+  natural widths, not two long bars. Verify mirrored key placement.
+  Test the smallest window with both text sizes at 28 px. The welcome
+  copy is interface text, not a chat message. Balance an almost-fitting
+  line before leaving a few characters on their own. Give up the upward
+  offset first; if the copy must scroll, keep both actions visible and
+  the title clear of the window controls. At 200 and 232 px, check the
+  sidebar too: shorten New and Open as a pair, retain full tooltips and
+  accessible names, and restore the captions when the panel widens.
 - Show who spoke by where a message stands. The person's words are in a
   bubble at the trailing edge, as wide as they are within four fifths of the
   column, in `Theme.userBubble` without an outline except in high contrast;
@@ -3979,8 +4039,10 @@ instead of locking the whole dialog with `setFixedSize`.
   Try a wide-to-narrow resize as well as a narrow start: a stretched column
   can retain its old width once the other columns alone exceed the viewport.
   Keep localized headings readable and scroll rather than hiding data.
-  Use one comparison symbol in the window header, not a second one on a
-  primary fill. Label both graphs and keep Fit with the other flat commands.
+  Use one comparison symbol and title in the window header. Align the
+  input hint with the form instead of repeating the caption. Give the
+  package review and recovery windows their own menu marks too. Label both
+  graphs and keep Fit with the other flat commands.
   At minimum size, wrap command groups before wrapping individual commands.
   Keep the inventory still while scrolling the detail pane. Check both
   source columns down to the last control: a six-line editor can still

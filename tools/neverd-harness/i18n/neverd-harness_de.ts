@@ -1498,12 +1498,12 @@
         <translation>Ihr nächstes Rechercheprojekt beginnt hier</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>Fügen Sie zusammengehörige Programme, Bibliotheken oder Treiber hinzu und bewahren Sie Fragen, Notizen und Objektgedächtnis in einem Projekt auf.</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>Fügen Sie diesem Projekt zusammengehörige Programme, Bibliotheken oder Treiber hinzu.</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>Ein Projekt, ein Arbeitsverzeichnis. Halten Sie zusammengehörige Analyseobjekte beisammen und hinterlassen Sie ein Rechercheprotokoll, auf dem Sie aufbauen können.</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>Jedes Projekt hat ein Arbeitsverzeichnis und eigene Chats.</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analyserevision %3 · %4</translation>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>Neu</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Öffnen</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Optionen</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>Projekte</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analyserevision %3 · %4</translation>
         <translation>Noch keine Analyseobjekte</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>Erstellen Sie ein Projekt für eine Fragestellung und fügen Sie dann die Dateien hinzu, die gemeinsam analysiert werden sollen.</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>Hier sehen Sie neu erstellte und geöffnete Projekte.</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

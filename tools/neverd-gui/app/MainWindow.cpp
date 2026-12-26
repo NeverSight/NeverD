@@ -4792,6 +4792,11 @@ void MainWindow::showReferencesDialog(std::optional<Address> address, bool to,
 }
 
 void MainWindow::showPseudocode(const QString &representation, CodeOpen mode) {
+  // Focus mode already placed its pane. A pending jump may finish after
+  // the user has moved on to chat, the command line, or another layout.
+  const bool preview = mode == CodeOpen::FocusPreview;
+  if (preview && focusLayout_.isEmpty())
+    return;
   auto *origin = mode == CodeOpen::Generate ? focusedCodeView() : nullptr;
   // A jump still loading decides the function, as it does for the graph:
   // decompile once it lands, not the function the cursor is leaving.
@@ -4826,13 +4831,8 @@ void MainWindow::showPseudocode(const QString &representation, CodeOpen mode) {
                        tabCodeView_->representation() == representation
                    ? tabCodeView_.data()
                    : codeView(representation, mode == CodeOpen::Generate);
-  Dock *dock = nullptr;
-  for (auto *candidate : std::as_const(codeDocks_))
-    if (candidate->widget() == view) {
-      dock = candidate;
-      break;
-    }
-  openCodeDock(dock);
+  if (!preview)
+    openCodeDock(dockForView(view));
   if (!refreshOrigin)
     view->setRepresentation(representation);
   // Reusing the loaded function keeps its cursor and folding state. Tab is
@@ -4843,8 +4843,10 @@ void MainWindow::showPseudocode(const QString &representation, CodeOpen mode) {
   if (selectAssemblyAddress)
     if (const auto address = disassembly_->currentAddress())
       view->text()->selectAddress(*address);
-  view->window()->activateWindow();
-  view->text()->setFocus();
+  if (!preview) {
+    view->window()->activateWindow();
+    view->text()->setFocus();
+  }
   emit codeDocumentOpened(view);
 }
 
@@ -7538,7 +7540,7 @@ void MainWindow::toggleFocusMode() {
   assembly->setAsCurrentTab();
   codeDock->setAsCurrentTab();
   output->setAsCurrentTab();
-  showPseudocode(code->representation());
+  showPseudocode(code->representation(), CodeOpen::FocusPreview);
   floating->showMaximized();
   focusToolbar_ = actions_.buildFocusToolbar(floating);
   addHistoryLists(*focusToolbar_);

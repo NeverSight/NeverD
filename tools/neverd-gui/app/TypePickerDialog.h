@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include "Theme.h"
+
 #include <QDialog>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -69,6 +71,7 @@ private:
   void failed(const QString &message, bool first);
   void showEmpty(const QString &message);
   void preview();
+  void refreshMemberInk();
   /// Where the operand's own access is among the accesses judged.
   int ownAccess() const;
 
@@ -81,6 +84,7 @@ private:
   QListWidget *list_ = nullptr;
   QString previousType_;
   QLabel *member_ = nullptr;
+  ColorRole memberInk_ = ColorRole::ListingStructOffset;
   QLabel *memberType_ = nullptr;
   QLabel *expression_ = nullptr;
   QLabel *note_ = nullptr;

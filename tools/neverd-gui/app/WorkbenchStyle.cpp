@@ -635,7 +635,10 @@ std::optional<DeviceBox> faceOf(const QWidget &widget, QRect &bounds) {
   if (isField(widget))
     return fieldFace(widget);
   if (const auto *button = qobject_cast<const QPushButton *>(&widget)) {
-    if (button->objectName() == QLatin1String(QuickStartAction))
+    // A local sheet can own both the fill and the outline. A workbench
+    // plate underneath it shows through the corners of a larger arc.
+    if (button->objectName() == QLatin1String(QuickStartAction) ||
+        button->property("customButtonFace").toBool())
       return std::nullopt;
     return pushButtonFace(*button);
   }
@@ -938,6 +941,12 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
           ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
       return button->isFlat() ? side - 2 : side;
     }
+    break;
+  case PM_SmallIconSize:
+    // Menus share the toolbar's logical grid. Fusion can otherwise scale
+    // the icon a second time for the screen's logical DPI.
+    if (qobject_cast<const QMenu *>(widget))
+      return ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
     break;
   // Keep list rows and one-line prompts on the same grid as Functions.
   // A message box uses the standard glyph beside the text, not as artwork.
@@ -1679,6 +1688,13 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
     }
     break;
   case QEvent::Hide:
+    // A native window can disappear under a caption click without ever
+    // sending Leave. Do not carry that hover into its next presentation.
+    if (watched->isWidgetType()) {
+      auto *widget = static_cast<QWidget *>(watched);
+      if (widget->underMouse() && widget->property("windowControl").toBool())
+        widget->setAttribute(Qt::WA_UnderMouse, false);
+    }
     // The popup list changes after the menu hides.
     if (heldByMenu_ && qobject_cast<QMenu *>(watched))
       QTimer::singleShot(0, this, &WorkbenchStyle::releaseAfterMenu);

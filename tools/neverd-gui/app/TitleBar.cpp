@@ -108,7 +108,9 @@ class WindowButton final : public HoverButton {
 public:
   using Kind = TitleBar::WindowControl;
   WindowButton(Kind kind, QWidget &window, QWidget *parent)
-      : HoverButton(window, parent), kind_(kind) {}
+      : HoverButton(window, parent), kind_(kind) {
+    setProperty("windowControl", true);
+  }
   QSize sizeHint() const override {
     return {::neverd::limits::gui_config::kTitleBarButtonWidth,
             ::neverd::limits::gui_config::kTitleBarHeight};
@@ -255,7 +257,7 @@ void TitleBar::paintWindowControlFace(QPainter &painter,
   if (!button.isDown() && !button.underMouse())
     return;
   DeviceBox face;
-  face.radius = ::neverd::limits::gui_config::kTitleBarButtonFaceRadius;
+  face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
   if (button.isDown())
     face.fill = chrome(close ? "WindowClosePressed" : "WindowControlPressed");
   else
@@ -264,7 +266,7 @@ void TitleBar::paintWindowControlFace(QPainter &painter,
     face.border = chrome("ToolBarHoverBorder");
   else
     face.borderWidth = 0;
-  constexpr int side = ::neverd::limits::gui_config::kTitleBarButtonFaceSize;
+  constexpr int side = ::neverd::limits::gui_config::kIconButtonFaceSize;
   paintDeviceBox(painter, iconButtonFaceRect(button.rect(), side), face);
 }
 

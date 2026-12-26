@@ -20,6 +20,13 @@ In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-acce
 
 Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
 
+The workbench can show saved model choices without contacting a provider.
+Opening the model list explicitly asks the runtime to read the saved
+connection and fetch its catalog. The plugin gets IDs, local family labels
+and supported effort choices, not credentials or raw responses. A catalog
+request does not prepare analysis or acquire a project writer. The editor
+stages both choices until the user applies them.
+
 The [workbench chat](../tools/neverd-harness/README.md#chat-in-neverd-gui)
 and standalone chat share a Qt text document for Markdown, not a QML
 workspace or a session. Detaching reuses the panel and its process. The

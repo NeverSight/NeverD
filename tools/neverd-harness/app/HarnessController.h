@@ -69,6 +69,9 @@ public:
   void addWorkbenchModels(QJsonObject &result,
                           const WorkbenchConversation *preview,
                           bool readSettings = false) const;
+  void requestWorkbenchModelList(const WorkbenchConversation *preview,
+                                 const QString &id, int requestId);
+  QJsonArray workbenchModelChoices() const;
   bool updateWorkbenchModel(const WorkbenchConversation *preview,
                             const QString &id, const QJsonObject &overrides,
                             QString &error);
@@ -241,6 +244,7 @@ public:
   void requestModelList(int requestId, const QVariantMap &settings,
                         const QString &key, bool clearKey);
   void cancelModelList();
+  void cancelModelLookup();
   bool sendRequest(const QString &objectId);
   bool compactSession(bool side);
   bool compactSelected(bool side, const QVariantMap &selection);
@@ -434,6 +438,7 @@ private:
                                                 QString &key, bool clearKey,
                                                 QString &error,
                                                 bool requireModel = true) const;
+  ModelMetadataLookup *createModelList(int requestId, const QString &source);
   void refreshModelContext();
   void startModelContext(int requestId, const ModelProfile &profile,
                          const QString &key);

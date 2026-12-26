@@ -7,6 +7,7 @@
 #include "Icons.h"
 #include "Session.h"
 #include "Theme.h"
+#include "TypeTreeItem.h"
 #include "WorkbenchStyle.h"
 
 #include <QAbstractItemView>
@@ -374,10 +375,9 @@ void SetTypeDialog::showProblem(const QString &message, int column) {
 }
 
 void SetTypeDialog::showParameters(const QJsonArray &parameters) {
-  const auto &theme = Theme::instance();
   for (int index = 0; index < parameters.size(); ++index) {
     const QJsonObject parameter = parameters.at(index).toObject();
-    auto *row = new QTreeWidgetItem(parameters_);
+    auto *row = new TypeTreeItem(parameters_);
     row->setText(0, QString::number(index + 1));
     row->setText(1, parameter.value(QStringLiteral("name")).toString());
     row->setText(
@@ -386,9 +386,9 @@ void SetTypeDialog::showParameters(const QJsonArray &parameters) {
         parameter.value(QStringLiteral("location")).toString();
     row->setText(3, where.isEmpty() ? QStringLiteral("—") : where);
     row->setTextAlignment(0, Qt::AlignCenter);
-    row->setForeground(0, theme.chrome(QStringLiteral("SecondaryText")));
-    row->setForeground(2, theme.color(ColorRole::CodeType));
-    row->setForeground(3, theme.color(ColorRole::ListingRegister));
+    row->setInk(0, ColorRole::ChooserMetadata);
+    row->setInk(2, ColorRole::CodeType);
+    row->setInk(3, ColorRole::ListingRegister);
     for (const int column : {1, 2})
       row->setToolTip(column, Qt::convertFromPlainText(row->text(column)));
     if (parameter_ && index == *parameter_) {

@@ -1495,15 +1495,15 @@
     </message>
     <message>
         <source>Your next research project starts here</source>
-        <translation>你的下一项研究，从这里开始</translation>
+        <translation>开始新的研究项目</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>添加相关的程序、库或驱动，在同一项目中保存问题、笔记和对象记忆。</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>把相关的程序、库或驱动添加到这个项目。</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>一个项目，一处工作目录。把相关分析对象放在一起，留下可以继续推进的研究记录。</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>每个项目都有自己的工作目录和会话。</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>新建</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>打开</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>设置</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>项目</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analysis revision %3 · %4</source>
         <translation>还没有分析对象</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>为一项研究建立项目，再添加需要一起分析的文件。</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>已打开的项目将在此列出。</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

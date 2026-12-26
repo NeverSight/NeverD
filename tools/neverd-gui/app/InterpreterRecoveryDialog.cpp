@@ -46,6 +46,7 @@ InterpreterRecoveryDialog::InterpreterRecoveryDialog(const QJsonObject &Current,
       Options(Current.isEmpty() ? defaults() : Current) {
   setObjectName(QStringLiteral("interpreterRecoveryOptions"));
   setWindowTitle(tr("Recover interpreter function"));
+  setWindowIcon(icon(QStringLiteral("options")));
   setSizeGripEnabled(true);
   resize(limits::gui::kInterpreterRecoveryDialogWidth,
          limits::gui::kInterpreterRecoveryDialogHeight);
@@ -206,6 +207,7 @@ void InterpreterRecoveryDialog::showReport(const QJsonObject &Report,
   QDialog Dialog(Parent);
   Dialog.setObjectName(QStringLiteral("interpreterRecoveryReport"));
   Dialog.setWindowTitle(tr("Interpreter recovery report"));
+  Dialog.setWindowIcon(icon(QStringLiteral("extensions_tasks")));
   Dialog.setSizeGripEnabled(true);
   Dialog.resize(limits::gui::kInterpreterRecoveryReportWidth,
                 limits::gui::kInterpreterRecoveryReportHeight);

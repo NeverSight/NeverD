@@ -16,6 +16,7 @@
 #include <QList>
 #include <functional>
 
+class QAction;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -32,6 +33,14 @@ public:
     QString Key, Shortcut, Detail;
     bool Argument = false;
     bool Enabled = true;
+    // A fixed option, not a free-text argument. Tab uses the canonical
+    // token; the localized title and any aliases also select this row.
+    QStringList Tokens = {};
+    QString Alias = {};
+    bool matchesKey(const QString &term) const {
+      return !term.isEmpty() && (term.compare(Key, Qt::CaseInsensitive) == 0 ||
+                                 term.compare(Alias, Qt::CaseInsensitive) == 0);
+    }
   };
   using Options = QList<Item>;
   using Provider = std::function<Options(bool consumesInput)>;
@@ -43,6 +52,10 @@ public:
   void refreshIcons();
   bool complete();
   void browse(Options options, const QString &hint, const QString &query = {});
+  // Keep a field's text intact while searching an asynchronous list.
+  void suggest(QLineEdit *field, Options options, const QString &hint,
+               const QString &notice, QAction *refresh);
+  bool suggesting() const { return Field != nullptr; }
   static bool isCommand(const QString &text);
   bool completing() const { return Inline && !isHidden(); }
   void dismiss(bool focus = true);
@@ -59,6 +72,9 @@ private:
   QPlainTextEdit *Editor;
   QWidget *Anchor;
   QLineEdit *Search;
+  QLineEdit *Field = nullptr;
+  QAction *Refresh = nullptr;
+  QString Notice;
   QListWidget *Rows;
   QLabel *Empty;
   Options Entries;

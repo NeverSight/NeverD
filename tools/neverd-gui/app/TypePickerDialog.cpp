@@ -9,6 +9,7 @@
 #include "ItemViewActivation.h"
 #include "Session.h"
 #include "Theme.h"
+#include "TypeTreeItem.h"
 #include "WorkbenchStyle.h"
 
 #include <QApplication>
@@ -73,13 +74,12 @@ QString offsetText(qint64 offset) {
 }
 
 /// The color that says how well a landing fits.
-QColor fitColor(const QString &fit) {
-  const Theme &theme = Theme::instance();
+ColorRole fitInk(const QString &fit) {
   if (fit == QLatin1String("exact"))
-    return theme.color(ColorRole::FitExact);
+    return ColorRole::FitExact;
   if (fit == QLatin1String("outside"))
-    return theme.color(ColorRole::FitOutside);
-  return theme.color(ColorRole::FitPartial);
+    return ColorRole::FitOutside;
+  return ColorRole::FitPartial;
 }
 
 /// The mark a landing shows: exact, in part, or not at all.
@@ -232,7 +232,8 @@ public:
       QFont bold = font;
       bold.setBold(true);
       rightText(QStringLiteral("%1/%2").arg(exact).arg(accesses_), bold,
-                selected ? text : fitColor(fit), 14, rect.width() / 3);
+                selected ? text : theme.color(fitInk(fit)), 14,
+                rect.width() / 3);
       if (candidate.contains(QStringLiteral("shift")))
         rightText(QStringLiteral("→ ") +
                       candidate.value(QStringLiteral("shiftPath")).toString(),
@@ -343,6 +344,8 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   previewLayout->setContentsMargins(0, 0, 0, 0);
   member_ = new QLabel(preview);
   member_->setObjectName(QStringLiteral("typePickerMember"));
+  connect(&Theme::instance(), &Theme::changed, this,
+          &TypePickerDialog::refreshMemberInk);
   QFont code = Theme::instance().codeFont();
   QFont large = code;
   large.setPointSizeF(QFontInfo(code).pointSizeF() + 2);
@@ -646,6 +649,11 @@ int TypePickerDialog::ownAccess() const {
   return accesses_.isEmpty() ? -1 : 0;
 }
 
+void TypePickerDialog::refreshMemberInk() {
+  member_->setStyleSheet(QStringLiteral("color: %1")
+                             .arg(Theme::instance().color(memberInk_).name()));
+}
+
 void TypePickerDialog::preview() {
   evidence_->clear();
   note_->hide();
@@ -665,14 +673,11 @@ void TypePickerDialog::preview() {
           ? candidate.value(QStringLiteral("record")).toString()
           : candidate.value(QStringLiteral("name")).toString();
   const QJsonArray fits = candidate.value(QStringLiteral("fits")).toArray();
-  const Theme &theme = Theme::instance();
+  memberInk_ = ColorRole::ListingStructOffset;
 
   // What the parameter becomes: a pointer to the type.
   if (parameter_) {
     member_->setText(QStringLiteral("%1 *%2").arg(record, parameterName()));
-    member_->setStyleSheet(
-        QStringLiteral("color: %1")
-            .arg(theme.color(ColorRole::ListingStructOffset).name()));
     memberType_->setText(
         tr("A pointer to %1, a record of %n bytes", "",
            int(candidate.value(QStringLiteral("recordSize"))
@@ -698,15 +703,11 @@ void TypePickerDialog::preview() {
     if (kind == QLatin1String("outside") ||
         (kind == QLatin1String("padding") && path.isEmpty())) {
       member_->setText(tr("No member holds this byte"));
-      member_->setStyleSheet(
-          QStringLiteral("color: %1").arg(fitColor(kind).name()));
+      memberInk_ = fitInk(kind);
       memberType_->setText(tr("The operand keeps its number."));
       expression_->clear();
     } else {
       member_->setText(shown);
-      member_->setStyleSheet(
-          QStringLiteral("color: %1")
-              .arg(theme.color(ColorRole::ListingStructOffset).name()));
       const QString type = fit.value(QStringLiteral("type")).toString();
       memberType_->setText(
           QStringLiteral("%1  ·  %2  ·  %3")
@@ -751,6 +752,7 @@ void TypePickerDialog::preview() {
       }
     }
   }
+  refreshMemberInk();
   if (candidate.contains(QStringLiteral("shift"))) {
     note_->setText(
         tr("The register points %1 bytes into %2, at %3: the accesses before "
@@ -793,9 +795,9 @@ void TypePickerDialog::preview() {
   for (const auto &[key, row] : rows) {
     const QString kind = row.fit.value(QStringLiteral("fit")).toString();
     exact += kind == QLatin1String("exact");
-    auto *line = new QTreeWidgetItem(evidence_);
+    auto *line = new TypeTreeItem(evidence_);
     line->setText(0, fitMark(kind));
-    line->setForeground(0, fitColor(kind));
+    line->setInk(0, fitInk(kind));
     line->setText(1, leftToRight(offsetText(row.offset)));
     line->setText(2, row.bytes ? QString::number(row.bytes)
                                : QStringLiteral("\u2014"));
@@ -810,7 +812,7 @@ void TypePickerDialog::preview() {
     line->setText(
         5, leftToRight(row.fit.value(QStringLiteral("type")).toString()));
     if (kind != QLatin1String("exact"))
-      line->setForeground(4, fitColor(kind));
+      line->setInk(4, fitInk(kind));
     if (!row.at.isEmpty())
       line->setToolTip(4, tr("At %1").arg(row.at.join(QStringLiteral(", "))));
     line->setToolTip(5, Qt::convertFromPlainText(line->text(5)));

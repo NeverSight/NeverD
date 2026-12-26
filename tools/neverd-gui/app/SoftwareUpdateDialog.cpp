@@ -10,6 +10,7 @@
 #include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
 #include "HashingDownload.h"
+#include "Icons.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
 #include "UpdateSettings.h"
@@ -67,6 +68,7 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
     beginInstallModeDetect();
   setObjectName(QStringLiteral("softwareUpdateDialog"));
   setWindowTitle(tr("Software Update"));
+  setWindowIcon(icon(QStringLiteral("sync")));
   setFixedWidth(config::kPdbPromptDialogDialogWidth + 80);
 
   auto *layout = new QVBoxLayout(this);

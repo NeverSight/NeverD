@@ -15,7 +15,9 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../tools/neverd-gui/Config.h"
 #include "ChatFind.h"
+#include "ChatModelField.h"
 #include "ChatPicker.h"
 #include "ChatPrompts.h"
 #include "ChatQueue.h"
@@ -42,6 +44,7 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFocusEvent>
 #include <QFontDatabase>
 #include <QFontInfo>
@@ -96,6 +99,8 @@
 
 namespace neverd::gui::pluginui {
 namespace {
+namespace desktop = ::neverd::limits::gui_config;
+
 constexpr QSize ChatSize{560, 640};
 constexpr QSize ChatMinimumSize{340, 300};
 // The band inside the conversation's outline where a drag resizes it.
@@ -256,6 +261,11 @@ QListWidget#NeverDHarnessChoices {
   background: transparent; border: none; outline: none; padding: 0;
 }
 QLabel#NeverDHarnessNoMatches { color: %4; }
+QToolButton#NeverDHarnessModelList {
+  background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0;
+}
+QToolButton#NeverDHarnessModelList:hover { background: %7; }
+QToolButton#NeverDHarnessModelList:focus { border-color: %15; }
 QToolButton#NeverDHarnessBackToReading,
 QToolButton#NeverDHarnessLatest, QToolButton#NeverDHarnessCopyCode {
   background: transparent; border: 1px solid transparent; padding: 0; border-radius: 7px;
@@ -268,7 +278,7 @@ QToolButton#NeverDHarnessLatest:hover, QToolButton#NeverDHarnessCopyCode:hover {
 QToolButton#NeverDHarnessBackToReading:focus,
 QToolButton#NeverDHarnessLatest:focus, QToolButton#NeverDHarnessCopyCode:focus { border-color: %4; }
 QLineEdit#NeverDHarnessFilter, QLineEdit#NeverDHarnessFind, QLineEdit#NeverDHarnessChatName, QLineEdit#NeverDHarnessModelId {
-  background: %5; border: 1px solid %9; border-radius: 8px; padding: 5px 9px;
+  background: transparent; border: 1px solid transparent; padding: 5px 9px;
   font: %10;
 }
 QDialog#NeverDHarnessConfirmDraft, QDialog#NeverDHarnessConfirmThread, QDialog#NeverDHarnessConfirmRemoval {
@@ -339,18 +349,11 @@ QWidget#NeverDHarnessFollowUps QToolButton#NeverDHarnessEnqueue:hover {
   background: %14; color: %17;
 }
 QWidget#NeverDHarnessFollowUps QToolButton:focus { border-color: %15; }
-QLineEdit#NeverDHarnessFilter:focus, QLineEdit#NeverDHarnessFind:focus,
-QLineEdit#NeverDHarnessChatName:focus, QLineEdit#NeverDHarnessModelId:focus {
-  border-color: %15;
-}
+/* Keep the shell local; WorkbenchStyle owns glyphs, checks and shortcuts. */
 QMenu {
-  background: %16; color: %13; border: 1px solid %2; border-radius: 11px;
-  padding: 5px 9px;
+  background-color: %16; color: %13; border: 1px solid %2; border-radius: 11px;
+  padding: 4px; -qt-style-features: background-color;
 }
-QMenu::item { padding: 6px 20px 6px 4px; background: transparent; border-radius: 7px; }
-QMenu::item:selected { background: %14; color: %17; }
-QMenu::item:disabled { color: %18; }
-QMenu::separator { height: 1px; background: %2; margin: 4px 8px; }
 QPlainTextEdit#NeverDHarnessInstructions, QPlainTextEdit#NeverDHarnessPrompt { font: %10; }
 QPlainTextEdit#NeverDHarnessInstructions,
 QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
@@ -368,13 +371,15 @@ QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
            hex("DisabledText"), hex("IconError"), reading);
 }
 
-// The same 16-unit Microsoft Codicon as the standalone chat command. Keep
-// the path at vector resolution; only a change of ink needs a new renderer.
-class ConversationIcon {
+// Keep the 16-unit Codicons at vector resolution even at fractional scales.
+class VectorMark {
 public:
+  explicit VectorMark(const QString &name)
+      : Path(":/neverd-harness-ui/icons/" + name + ".svg") {}
+
   void paint(QPainter &painter, const QRectF &box, const QColor &ink) {
     if (Ink != ink) {
-      QFile file(":/neverd-harness-ui/icons/comment.svg");
+      QFile file(Path);
       if (!file.open(QIODevice::ReadOnly) ||
           !Renderer.load(
               file.readAll().replace("currentColor", ink.name().toLatin1())))
@@ -385,6 +390,7 @@ public:
   }
 
 private:
+  QString Path;
   QSvgRenderer Renderer;
   QColor Ink;
 };
@@ -538,7 +544,7 @@ protected:
 private:
   static constexpr int MarkSize = 16;
   static constexpr int MarkGap = 7;
-  ConversationIcon Icon;
+  VectorMark Icon{"comment"};
 
   QFont labelFont() const {
     auto result = font();
@@ -583,6 +589,59 @@ QColor chipOutline(const QWidget &chip, const Colors &color) {
   return Qt::transparent;
 }
 
+// Match the workbench caption's whole device-pixel edges. The chat is
+// painted as a plugin, so the origin can be fractional even at the same DPI.
+QRectF captionFace(const QPainter &painter, const QRectF &target) {
+  constexpr int side = desktop::kIconButtonFaceSize;
+  QRectF face(0, 0, side, side);
+  face.moveCenter(target.center());
+  const auto device = painter.deviceTransform();
+  return device.inverted().mapRect(QRectF(device.mapRect(face).toRect()));
+}
+
+// The same caption control in a mounted chat, a floating chat and a
+// confirmation sheet. Inline cancel/remove marks are ordinary tools.
+class CaptionClose final : public QToolButton {
+public:
+  CaptionClose(const AppearanceContext *appearance, QWidget *parent)
+      : QToolButton(parent), Color(appearance) {
+    // The host must not paint a second tool-button wash underneath.
+    setProperty("windowControl", true);
+    setAttribute(Qt::WA_Hover);
+    setFocusPolicy(Qt::TabFocus);
+    setCursor(Qt::PointingHandCursor);
+    setFixedSize(desktop::kTitleBarButtonWidth, desktop::kTitleBarHeight);
+  }
+
+protected:
+  void paintEvent(QPaintEvent *) override {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const auto centered = [this](int side) {
+      return QRectF((width() - side) / 2., (height() - side) / 2., side, side);
+    };
+    const bool hot = isEnabled() && (underMouse() || isDown());
+    if (hot || hasFocus()) {
+      const auto face = captionFace(painter, rect());
+      constexpr auto radius = desktop::kIconButtonFaceRadius;
+      painter.setPen(hasFocus() ? QPen(chipOutline(*this, Color))
+                                : QPen(Qt::NoPen));
+      if (hot)
+        painter.setBrush(
+            Color(isDown() ? "WindowClosePressed" : "WindowCloseHover"));
+      painter.drawRoundedRect(face, radius, radius);
+    }
+    const auto ink = !isEnabled() ? Color("DisabledText")
+                     : hot        ? Color("WindowCloseText")
+                                  : Color.foreground();
+    Mark.paint(painter, centered(desktop::kTitleBarCloseIconSize), ink);
+  }
+
+private:
+  Colors Color;
+  VectorMark Mark{"chrome_close"};
+};
+
 class GlyphButton final : public QToolButton {
 public:
   enum class Glyph {
@@ -605,6 +664,8 @@ public:
   };
   GlyphButton(Glyph glyph, const AppearanceContext *appearance, QWidget *parent)
       : QToolButton(parent), Shape(glyph), Color(appearance) {
+    if (captionTool())
+      setProperty("windowControl", true);
     setAutoRaise(true);
     setFocusPolicy(Qt::TabFocus);
     setCursor(Qt::PointingHandCursor);
@@ -614,6 +675,13 @@ public:
   }
   void setGlyph(Glyph glyph) {
     Shape = glyph;
+    update();
+  }
+  void setDropdown(bool enabled) {
+    if (Dropdown == enabled)
+      return;
+    Dropdown = enabled;
+    updateGeometry();
     update();
   }
   void setCompactText(const QString &text) {
@@ -638,12 +706,12 @@ public:
   }
   QSize sizeHint() const override {
     const int side = minimumSizeHint().height();
-    return {
-        side +
-            (hasLabel()
-                 ? qCeil(QFontMetricsF(font()).horizontalAdvance(text())) + Gap
-                 : 0),
-        side};
+    return {side +
+                (hasLabel()
+                     ? qCeil(QFontMetricsF(font()).horizontalAdvance(text())) +
+                           Gap + (Dropdown ? ChevronSpace : 0)
+                     : 0),
+            side};
   }
 
 protected:
@@ -652,20 +720,27 @@ protected:
     if (const auto *composer = dynamic_cast<ComposerBox *>(parentWidget()))
       painter.fillRect(rect(), composer->surface());
     painter.setRenderHint(QPainter::Antialiasing);
-    const QRectF face = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    const QRectF face = captionTool()
+                            ? captionFace(painter, rect())
+                            : QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     const bool hover = isEnabled() && (underMouse() || isDown());
     painter.setPen(QPen(chipOutline(*this, Color)));
     const auto fill =
         Color.highContrast() ? Color("ToolBarHover") : Color.layer(0.14f);
     painter.setBrush(hover ? fill : QColor(Qt::transparent));
-    painter.drawRoundedRect(face, ToolRadius, ToolRadius);
+    const auto radius =
+        captionTool() ? desktop::kIconButtonFaceRadius : ToolRadius;
+    painter.drawRoundedRect(face, radius, radius);
 
     const auto ink = !isEnabled()          ? Color("DisabledText")
                      : hover || hasFocus() ? Color.foreground()
                                            : Color.secondary();
     const auto side = minimumSizeHint().height();
     const bool effort = Shape == Glyph::Effort;
-    const auto space = width() - side - Gap;
+    const bool chevron =
+        Dropdown && width() - side - Gap - ChevronSpace >=
+                        fontMetrics().horizontalAdvance("…abc");
+    const auto space = width() - side - Gap - (chevron ? ChevronSpace : 0);
     const auto label =
         effort && !CompactText.isEmpty() &&
                 space < qCeil(QFontMetricsF(font()).horizontalAdvance(text()))
@@ -687,6 +762,17 @@ protected:
           fontMetrics().elidedText(
               label, effort ? Qt::ElideRight : Qt::ElideMiddle, space));
     }
+    if (chevron) {
+      const auto arrow = QStyle::visualRect(
+          layoutDirection(), rect(),
+          QRect(width() - Gap - ChevronSpace, 0, ChevronSpace, height()));
+      painter.save();
+      painter.translate(QRectF(arrow).center());
+      painter.setPen(QPen(isEnabled() ? Color.secondary() : ink, 1.25,
+                          Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      painter.drawPolyline(QPolygonF{{-4, -2}, {0, 2}, {4, -2}});
+      painter.restore();
+    }
     const int x = !caption ? (width() - side) / 2 : effort ? width() - side : 0;
     const auto mark = QStyle::visualRect(layoutDirection(), rect(),
                                          QRect(x, 0, side, height()));
@@ -695,6 +781,7 @@ protected:
     // their neutral ink while the surface, not the mark, reacts to hover.
     const auto markInk = !isEnabled()               ? ink
                          : Shape == Glyph::Add      ? Color("IconNavigation")
+                         : Shape == Glyph::Chats    ? Color("RowIconTransform")
                          : Shape == Glyph::Settings ? Color("IconSettings")
                          : Shape == Glyph::Transfer ? Color("RowIconLibrary")
                          : Shape == Glyph::Draft    ? Color("RowIconTransform")
@@ -790,11 +877,16 @@ protected:
   }
 
 private:
+  bool captionTool() const {
+    return Shape == Glyph::Add || Shape == Glyph::Chats || Shape == Glyph::More;
+  }
   bool hasLabel() const {
     return Shape == Glyph::Settings || Shape == Glyph::Effort ||
            Shape == Glyph::Draft;
   }
   static constexpr int Gap = 7;
+  static constexpr int ChevronSpace = 18;
+  bool Dropdown = false;
   Glyph Shape;
   Colors Color;
   QString CompactText;
@@ -1126,7 +1218,7 @@ protected:
   }
 
 private:
-  ConversationIcon Icon;
+  VectorMark Icon{"comment"};
   Colors Color;
 };
 
@@ -1550,7 +1642,6 @@ public:
     Heading->setWordWrap(true);
     Heading->setAttribute(Qt::WA_TransparentForMouseEvents);
     close->setObjectName("NeverDHarnessDecisionClose");
-    close->setProperty("windowControl", true);
     connect(close, &QToolButton::clicked, this, &QDialog::reject);
     auto *row = new QHBoxLayout;
     row->addWidget(Heading, 1);
@@ -1687,8 +1778,10 @@ private:
     panel->setMinimumSize(ChatMinimumSize);
     panel->setChosenSize(ChatSize);
     auto *layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(16, 12, 12, 16);
-    layout->setSpacing(12);
+    layout->setContentsMargins(16, 8, 12, 16);
+    // The full caption target already leaves space around its face. Keep
+    // the gaps even so a queued update still leaves room for Stop at 300px.
+    layout->setSpacing(8);
     layout->setSizeConstraint(QLayout::SetNoConstraint);
     // The title row moves the window, as a window's title bar does.
     auto *title = new QWidget(panel);
@@ -1728,7 +1821,7 @@ private:
     MoreMenu->setObjectName("NeverDHarnessMoreMenu");
     connect(MoreButton, &QToolButton::clicked, this, [this] { showMore(); });
     heading->addWidget(MoreButton);
-    CloseButton = new GlyphButton(GlyphButton::Glyph::Close, Appearance, title);
+    CloseButton = new CaptionClose(Appearance, title);
     CloseButton->setObjectName("NeverDHarnessClose");
     connect(CloseButton, &QToolButton::clicked, this, [this] { hidePanel(); });
     heading->addWidget(CloseButton);
@@ -1743,7 +1836,7 @@ private:
     Body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     auto *body = new QVBoxLayout(Body);
     body->setContentsMargins(0, 0, 4, 0);
-    body->setSpacing(10);
+    body->setSpacing(8);
     body->addWidget(makeCommandBar(Body));
     // An empty conversation says what the Harness does in the middle of the
     // window and offers first questions just above the composer, as VS
@@ -1945,20 +2038,8 @@ private:
         requestOptions();
       }
     });
-    connect(EffortMenu, &QMenu::triggered, this, [this](QAction *action) {
-      if (SessionModelControls) {
-        auto overrides = SessionModel["overrides"].toObject();
-        if (action->data().isValid())
-          overrides["effort"] = action->data().toString();
-        else
-          overrides.remove("effort");
-        requestChat("setSessionModel", {ActiveChat, overrides});
-      } else {
-        SelectedEffort = action->data().toString();
-        updateModelLabels();
-      }
-      Prompt->setFocus(Qt::OtherFocusReason);
-    });
+    connect(EffortMenu, &QMenu::triggered, this,
+            [this](QAction *action) { pickEffort(action->data()); });
     commands->addWidget(Effort);
     commands->addStretch();
     Meter = new ChatUsage(Appearance, composer);
@@ -1987,6 +2068,7 @@ private:
                [this] { Preferences->save(); });
     keys->bind(Find, QKeySequence("Alt+Down"),
                [this] { Search->showOptions(); });
+    ModelId->bind(*Picker, *keys);
     Picker->bind(*keys, [this](bool consumesInput) {
       return chatCommands(consumesInput);
     });
@@ -2018,6 +2100,7 @@ private:
       Preferences->refreshIcons();
       Queue->retranslate();
       Search->updateOptions();
+      ModelId->refreshIcons();
       Picker->refreshIcons();
       History->refreshAppearance();
     });
@@ -2033,16 +2116,36 @@ private:
     Find = Search->field();
     ChatName = new QLineEdit(row);
     ChatName->setObjectName("NeverDHarnessChatName");
+    ChatName->setProperty("neverdSearchField", true);
     layout->addWidget(Search, 1);
     layout->addWidget(ChatName, 1);
-    ModelId = new QLineEdit(row);
-    ModelId->setObjectName("NeverDHarnessModelId");
+    ModelId = new ChatModelField(Appearance, row);
+    connect(ModelId, &ChatModelField::requestList, this, [this](int request) {
+      if (!invoke("listChatModels", {ActiveChat, request}))
+        ModelId->receive({{"requestId", request}, {"failed", true}});
+    });
+    connect(
+        ModelId, &ChatModelField::cancelList, this, [this](bool keepChoices) {
+          if (Ready && ChatModelList)
+            invoke(keepChoices ? "cancelChatModelRefresh" : "cancelChatModels");
+        });
     layout->addWidget(ModelId, 1);
     const auto add = [&](GlyphButton::Glyph shape) {
       auto *button = new GlyphButton(shape, Appearance, row);
       layout->addWidget(button);
       return button;
     };
+    ModelEffort = add(GlyphButton::Glyph::Effort);
+    ModelEffort->setObjectName("NeverDHarnessModelEffort");
+    ModelEffortMenu = new QMenu(ModelEffort);
+    connect(ModelEffort, &QToolButton::clicked, this,
+            [this] { showEffortMenu(/*draft=*/true); });
+    connect(ModelEffortMenu, &QMenu::triggered, this, [this](QAction *choice) {
+      ModelId->setEffort(choice->data());
+      ModelId->setFocus(Qt::ShortcutFocusReason);
+    });
+    connect(ModelId, &ChatModelField::choicesChanged, this,
+            &FloatingChat::updateModelEffort);
     Previous = add(GlyphButton::Glyph::Previous);
     Next = add(GlyphButton::Glyph::Next);
     ApplyName = add(GlyphButton::Glyph::Check);
@@ -2060,11 +2163,13 @@ private:
     connect(ChatName, &QLineEdit::textChanged, this,
             [this] { updateControls(); });
     connect(ModelId, &QLineEdit::returnPressed, ApplyName, &QToolButton::click);
-    connect(ModelId, &QLineEdit::textChanged, this,
-            [this] { updateControls(); });
+    connect(ModelId, &QLineEdit::textChanged, this, [this] {
+      updateModelEffort();
+      updateControls();
+    });
     connect(ApplyName, &QToolButton::clicked, this, [this] {
       if (ModelId->isVisible())
-        setChatModel(ModelId->text().trimmed());
+        requestChat("setSessionModel", {ActiveChat, ModelId->overrides()});
       else
         requestRow("renameChat", RenameTarget,
                    {ActiveChat, ChatName->text().trimmed()});
@@ -2100,11 +2205,12 @@ private:
     ApplyName->setVisible(!search);
     ChatName->setVisible(command == Command::Rename);
     ModelId->setVisible(model);
+    ModelEffort->setVisible(model && ChatModelList);
     hint(ApplyName, model ? tr("Use for this chat") : tr("Rename chat"));
     if (!search) {
       Search->reset();
       if (model)
-        ModelId->setText(ModelOptions["model"].toString());
+        ModelId->begin(ModelOptions, SessionModel, ChatModelList);
       else {
         RenameTarget = ActiveChat;
         ChatName->setText(ActiveTitle);
@@ -2114,7 +2220,7 @@ private:
     }
     CommandBar->show();
     updateControls();
-    auto *field = search ? Find : model ? ModelId : ChatName;
+    QLineEdit *field = search ? Find : model ? ModelId : ChatName;
     field->setFocus(Qt::ShortcutFocusReason);
     field->selectAll();
   }
@@ -2135,6 +2241,8 @@ private:
     if (PendingChat == "renameChat" || PendingChat == "setSessionModel")
       return;
     Search->reset();
+    if (!ModelId->isHidden())
+      ModelId->finish();
     CommandBar->hide();
     updateControls();
     Prompt->setFocus(Qt::ShortcutFocusReason);
@@ -2282,6 +2390,7 @@ private:
     layout->addWidget(TeachingText);
     TeachingDone = new QPushButton(card);
     TeachingDone->setObjectName("NeverDHarnessTeachingDone");
+    TeachingDone->setProperty("customButtonFace", true);
     TeachingDone->setAutoDefault(false);
     TeachingDone->setFocusPolicy(Qt::TabFocus);
     TeachingDone->setCursor(Qt::PointingHandCursor);
@@ -2393,25 +2502,28 @@ private:
       WelcomeContent->setVisible(event->type() == QEvent::Hide);
     }
     if (object == ChatMenu && HistoryControls && ChatMenu->isVisible()) {
-      // QMenu can activate the row on a right release. Consume the whole
-      // gesture so deleting another chat never switches away from this one.
+      // The platform can send ContextMenu on either press or release.
+      // Complete one gesture on the same row, without activating that chat.
       if (event->type() == QEvent::MouseButtonPress ||
           event->type() == QEvent::MouseButtonRelease) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
         if (mouse->button() == Qt::RightButton) {
-          if (event->type() == QEvent::MouseButtonRelease)
-            showChatActions(ChatMenu->actionAt(mouse->pos()),
-                            mouse->globalPosition().toPoint());
+          auto *row = ChatMenu->actionAt(mouse->pos());
+          if (event->type() == QEvent::MouseButtonPress) {
+            PressedChat = row;
+            ChatMenu->setActiveAction(row);
+          } else if (row == std::exchange(PressedChat, nullptr)) {
+            showChatActions(row);
+          }
           return true;
         }
       }
       if (event->type() == QEvent::ContextMenu) {
         const auto *menu = static_cast<QContextMenuEvent *>(event);
-        if (menu->reason() == QContextMenuEvent::Mouse)
-          showChatActions(ChatMenu->actionAt(menu->pos()), menu->globalPos());
-        else if (auto *item = ChatMenu->activeAction())
-          showChatActions(item, ChatMenu->mapToGlobal(
-                                    ChatMenu->actionGeometry(item).center()));
+        if (menu->reason() != QContextMenuEvent::Mouse)
+          showChatActions(ChatMenu->activeAction());
+        else if (!PressedChat)
+          showChatActions(ChatMenu->actionAt(menu->pos()));
         return true;
       }
     }
@@ -2922,8 +3034,7 @@ private:
     auto *layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(24, 16, 24, 20);
     layout->setSpacing(10);
-    auto *close =
-        new GlyphButton(GlyphButton::Glyph::Close, Appearance, dialog);
+    auto *close = new CaptionClose(Appearance, dialog);
     hint(close, tr("Close (Esc)"));
     layout->addLayout(dialog->header(title, close));
     auto label = [&](const char *name, const QString &text) {
@@ -3053,36 +3164,39 @@ private:
     requestRow("chatPrompts", id, {ActiveChat});
   }
 
-  void showChatActions(QAction *row, const QPoint &where) {
-    if (!row || !row->objectName().startsWith("NeverDHarnessSession:"))
+  void showChatActions(QAction *row) {
+    if (!row || row->menu() ||
+        !row->objectName().startsWith("NeverDHarnessSession:"))
       return;
     const auto id = row->data().toString();
     const auto name = row->property("chatName").toString();
     const bool pinned = row->property("pinned").toBool();
-    ChatMenu->close();
-    auto *menu = new QMenu(ChatsButton);
+    // Make a real submenu only for this gesture. Qt can anchor it to
+    // either side of the row, keep history open on Escape, and dismiss
+    // the whole chain before an action opens a question.
+    auto *menu = new QMenu(ChatMenu);
     menu->setObjectName("NeverDHarnessChatActions");
+    connect(menu, &QMenu::aboutToHide, row, [row] { row->setMenu(nullptr); });
     connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
     if (ChatRowControls) {
       const Colors color(Appearance);
       auto *pin = menu->addAction(
-          chatIcon("pin", color("IconList")),
+          chatIcon("pin", color("IconNavigation")),
           pinned ? tr("Unpin chat") : tr("Pin chat"), this, [this, id, pinned] {
             requestRow("pinChat", id, {ActiveChat, !pinned});
           });
       pin->setObjectName("NeverDHarnessPinChat");
-      auto *rename =
-          menu->addAction(chatIcon("rename", color("IconNavigation")),
-                          tr("Rename chat"), this, [this, id, name] {
-                            showCommand(Command::Rename);
-                            RenameTarget = id;
-                            ChatName->setText(name);
-                            ChatName->selectAll();
-                          });
+      auto *rename = menu->addAction(chatIcon("rename", color("IconEdit")),
+                                     tr("Rename chat"), this, [this, id, name] {
+                                       showCommand(Command::Rename);
+                                       RenameTarget = id;
+                                       ChatName->setText(name);
+                                       ChatName->selectAll();
+                                     });
       rename->setObjectName("NeverDHarnessRenameChat");
       if (PromptControls) {
         auto *settings = menu->addAction(
-            chatIcon("comment", color("IconList")),
+            chatIcon("string_references", color("RowIconList")),
             QCoreApplication::translate("WorkspaceSettings", "System prompt"),
             this, [this, id, name] { showPrompts(id, name); });
         settings->setObjectName("NeverDHarnessRowPrompt");
@@ -3101,7 +3215,8 @@ private:
         tr("Delete chat…"), this,
         [this, id, name] { confirmRemoval({id}, name); });
     remove->setObjectName("NeverDHarnessDeleteChat");
-    menu->popup(where);
+    row->setMenu(menu);
+    ChatMenu->setActiveAction(row);
   }
 
   // Keep the desktop composer's bindings local to this mounted view. Never
@@ -3127,10 +3242,10 @@ private:
                    argument,
                    enabled});
     };
-    add("new", tr("New chat"), "start_new", "IconEdit", "Ctrl+N", sessions,
-        [this](const QString &) { NewButton->click(); });
-    add("model", tr("Model for this chat"), "options", "SecondaryText", {},
-        idle, [this](const QString &) { SettingsButton->click(); });
+    add("new", tr("New chat"), "start_new", "IconNavigation", "Ctrl+N",
+        sessions, [this](const QString &) { NewButton->click(); });
+    add("model", tr("Model for this chat"), "options", "IconSettings", {}, idle,
+        [this](const QString &) { SettingsButton->click(); });
 #ifdef Q_OS_MACOS
     const QString physical = "Meta+";
 #else
@@ -3140,15 +3255,49 @@ private:
         physical + "Shift+M",
         idle && ModelState != Options::Unavailable && HasProject,
         [this](const QString &) { Effort->click(); });
+    if (idle && HasProject && ModelState == Options::Loaded) {
+      // Same choices as the menu. The empty wire value is explicit Auto,
+      // not "Follow global" (which removes just the effort override).
+      for (const auto &entry : ModelOptions["levels"].toArray()) {
+        const auto level = entry.toString();
+        QStringList tokens{level};
+        if (level.isEmpty())
+          tokens = {"auto", "default",
+                    QCoreApplication::translate("ModelSettings", "Default")};
+        rows.append({effortLabel(level),
+                     level == currentEffort() ? "check" : "",
+                     "IconEdit",
+                     [this, level](const QString &) { pickEffort(level); },
+                     "effort",
+                     {},
+                     {},
+                     false,
+                     true,
+                     std::move(tokens)});
+      }
+      if (hasPinnedEffort())
+        rows.append(
+            {QCoreApplication::translate("SessionModelDialog", "Follow global"),
+             {},
+             "SecondaryText",
+             [this](const QString &) { pickEffort({}); },
+             "effort",
+             {},
+             {},
+             false,
+             true,
+             {"global"}});
+    }
     add(
         "history",
         QCoreApplication::translate("PromptHistory",
                                     "Search prompts in this chat"),
-        "start_previous", "IconList", "Ctrl+R", reading && idle,
+        "start_previous", "RowIconTransform", "Ctrl+R", reading && idle,
         [this](const QString &arg) {
           History->browseQuestions(*Picker, arg, false);
         },
         true);
+    rows.last().Alias = "prompts";
     const bool saved = Stashed.contains(ActiveChat);
     add("stash", draftLabel(consumesInput), saved ? "undo" : "bookmark",
         "SecondaryText", "Ctrl+S", writing && (saved || !consumesInput),
@@ -3238,6 +3387,7 @@ private:
           History->browseThreads(*Picker, Tool::Rewind, arg);
         },
         true);
+    rows.last().Alias = "undo";
     add(
         "runs", ChatTranscript::tr("Tool execution records"), "view_details",
         "RowIconList", {}, reading && History->hasRuns(),
@@ -3273,13 +3423,14 @@ private:
       add("usage", QCoreApplication::translate("ContextMeter", "Chat usage"),
           "calculator", "RowIconList", {}, reading && Ready && !UsageRequest,
           [this](const QString &) { showUsage(); });
-    add("export", tr("Export chat…"), "file_produce", "IconNavigation", {},
-        reading, [this](const QString &) { exportChat(); });
+    add(
+        "export", tr("Export chat…"), "file_produce", "IconFile", {}, reading,
+        [this](const QString &name) { exportChat(name); }, true);
     add("context", tr("Attach current selection"), "link", "RowIconLibrary", {},
         idle && HasProject,
         [this](const QString &) { IncludeContext->click(); });
     add(
-        "rename", tr("Rename chat"), "rename", "SecondaryText", "Ctrl+Alt+R",
+        "rename", tr("Rename chat"), "rename", "IconEdit", "Ctrl+Alt+R",
         sessions,
         [this](const QString &arg) {
           showCommand(Command::Rename);
@@ -3287,15 +3438,15 @@ private:
             ChatName->setText(arg);
         },
         true);
-    add("pin", Pinned ? tr("Unpin chat") : tr("Pin chat"), "pin", "IconList",
-        "Ctrl+Alt+P", sessions, [this](const QString &) {
+    add("pin", Pinned ? tr("Unpin chat") : tr("Pin chat"), "pin",
+        "IconNavigation", "Ctrl+Alt+P", sessions, [this](const QString &) {
           requestChat("pinChat", {ActiveChat, !Pinned});
         });
     add("larger", QCoreApplication::translate("ShortcutGuide", "Larger text"),
-        "font", "SecondaryText", "Ctrl++", true,
+        "font", "RowIconSearch", "Ctrl++", true,
         [this](const QString &) { History->zoom(1); });
     add("smaller", QCoreApplication::translate("ShortcutGuide", "Smaller text"),
-        "font", "SecondaryText", "Ctrl+-", true,
+        "font", "RowIconSearch", "Ctrl+-", true,
         [this](const QString &) { History->zoom(-1); });
     add("resetzoom",
         QCoreApplication::translate("ShortcutGuide", "Reset text size"),
@@ -3303,7 +3454,7 @@ private:
         [this](const QString &) { History->zoom(0); });
     add("prompt",
         QCoreApplication::translate("WorkspaceSettings", "System prompt"),
-        "comment", "IconList", {}, sessions && PromptControls,
+        "string_references", "RowIconList", {}, sessions && PromptControls,
         [this](const QString &) { showPrompts(ActiveChat); });
     add("archive", tr("Archive chat"), "package", "IconTransform", {},
         sessions && ArchiveControls, [this](const QString &) {
@@ -3312,12 +3463,14 @@ private:
     add("archived", tr("Archived chats"), "package", "IconTransform", {},
         sessions && ArchiveControls,
         [this](const QString &) { requestChat("listArchivedChats"); });
-    add("settings", tr("Global model settings…"), "options", "SecondaryText",
+    add("settings", tr("Global model settings…"), "options", "IconSettings",
         "Ctrl+,", idle, [this](const QString &) { openGlobalSettings(); });
+    rows.last().Alias = "config";
     add("help",
         QCoreApplication::translate("ShortcutGuide", "Keyboard shortcuts"),
         "keyboard", "SecondaryText", "Ctrl+/", writing,
         [this](const QString &) { showShortcuts(); });
+    rows.last().Alias = "shortcuts";
     add("queue", tr("View queued messages"), "view_list", "SecondaryText", {},
         writing && !Queue->empty(),
         [this](const QString &) { Queue->openMenu(); });
@@ -3500,7 +3653,9 @@ private:
                    id == ActiveChat ? "check"
                    : pinned         ? "pin"
                                     : "comment",
-                   id == ActiveChat ? "IconNavigation" : "SecondaryText",
+                   id == ActiveChat ? "IconList"
+                   : pinned         ? "IconNavigation"
+                                    : "RowIconNavigation",
                    [this, id](const QString &) {
                      if (ActiveChat != id)
                        requestChat("switchChat", {ActiveChat, id});
@@ -3510,31 +3665,39 @@ private:
                    archive ? tr("Archived chats") : tr("Search chats"), query);
   }
 
-  void exportChat() {
+  // A workbench chat has no project export folder. Accept the filename
+  // as a suggestion only; the user chooses the destination in this window.
+  void saveMarkdown(const QString &suggestion) {
+    auto *dialog = new QFileDialog(Panel, tr("Save as Markdown…"), "Chat.md",
+                                   QStringLiteral("Markdown (*.md)"));
+    dialog->setObjectName("NeverDHarnessSaveMarkdown");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setAcceptMode(QFileDialog::AcceptSave);
+    dialog->setDefaultSuffix("md");
+    const auto name = QFileInfo(suggestion).fileName();
+    if (!name.isEmpty() && name != "." && name != "..")
+      dialog->selectFile(name);
+    connect(
+        dialog, &QFileDialog::fileSelected, this,
+        [this, contents = History->markdown().toUtf8()](const QString &path) {
+          QSaveFile file(path);
+          if (!file.open(QIODevice::WriteOnly) ||
+              file.write(contents) != contents.size() || !file.commit())
+            setStatus(file.errorString());
+        });
+    dialog->open();
+  }
+
+  void exportChat(const QString &name) {
+    if (!name.isEmpty())
+      return saveMarkdown(name);
     ChatPicker::Options rows;
     rows.append({tr("Copy chat as Markdown"), "copy", "SecondaryText",
                  [this](const QString &) {
                    messageCommand(Tool::Copy, {}, History->markdown());
                  }});
-    rows.append({tr("Save as Markdown…"), "file_produce", "IconNavigation",
-                 [this](const QString &) {
-                   auto *dialog = new QFileDialog(
-                       Panel, tr("Save as Markdown…"), "Chat.md",
-                       QStringLiteral("Markdown (*.md)"));
-                   dialog->setAttribute(Qt::WA_DeleteOnClose);
-                   dialog->setAcceptMode(QFileDialog::AcceptSave);
-                   dialog->setDefaultSuffix("md");
-                   connect(dialog, &QFileDialog::fileSelected, this,
-                           [this, contents = History->markdown().toUtf8()](
-                               const QString &path) {
-                             QSaveFile file(path);
-                             if (!file.open(QIODevice::WriteOnly) ||
-                                 file.write(contents) != contents.size() ||
-                                 !file.commit())
-                               setStatus(file.errorString());
-                           });
-                   dialog->open();
-                 }});
+    rows.append({tr("Save as Markdown…"), "file_produce", "IconFile",
+                 [this](const QString &) { saveMarkdown({}); }});
     Picker->browse(std::move(rows), tr("Export chat…"));
   }
 
@@ -3617,7 +3780,7 @@ private:
     }
     if (!History->empty() || showDraft || local)
       MoreMenu->addSeparator();
-    auto *sizes = MoreMenu->addMenu(chatIcon("font", color("SecondaryText")),
+    auto *sizes = MoreMenu->addMenu(chatIcon("font", color("RowIconSearch")),
                                     tr("Text size"));
     action("larger", sizes);
     action("smaller", sizes);
@@ -3629,7 +3792,7 @@ private:
     MoreMenu->addSeparator();
     const bool detached = Panel->isWindow();
     auto *toggle = MoreMenu->addAction(
-        chatIcon(detached ? "dock_back" : "float", color("SecondaryText")),
+        chatIcon(detached ? "dock_back" : "float", color("RowIconLibrary")),
         detached ? tr("Return chat to the workbench")
                  : tr("Open chat in a separate window"),
         this, [this] {
@@ -3685,13 +3848,13 @@ private:
     }
     if (!items.isEmpty()) {
       ChatMenu->addSeparator();
-      auto *rename = ChatMenu->addAction(
-          chatIcon("rename", color("IconNavigation")), tr("Rename chat"));
+      auto *rename = ChatMenu->addAction(chatIcon("rename", color("IconEdit")),
+                                         tr("Rename chat"));
       rename->setObjectName("NeverDHarnessRenameChat");
       connect(rename, &QAction::triggered, this,
               [this] { showCommand(Command::Rename); });
       auto *pin =
-          ChatMenu->addAction(chatIcon("pin", color("IconList")),
+          ChatMenu->addAction(chatIcon("pin", color("IconNavigation")),
                               pinned ? tr("Unpin chat") : tr("Pin chat"));
       pin->setObjectName("NeverDHarnessPinChat");
       connect(pin, &QAction::triggered, this, [this, pinned] {
@@ -3875,6 +4038,8 @@ private:
   void updateModelLabels() {
     const auto model = ModelOptions.value("model").toString();
     SettingsButton->setText(model.isEmpty() ? tr("Model settings…") : model);
+    SettingsButton->setDropdown(SessionModelControls && HasProject &&
+                                !model.isEmpty());
     const auto hint = model.isEmpty() ? tr("Model settings…")
                                       : tr("Model settings… · %1").arg(model);
     SettingsButton->setAccessibleName(hint);
@@ -3954,13 +4119,15 @@ private:
       pick->setCheckable(true);
       pick->setChecked(!inherited && current == id);
     }
-    auto *choose =
-        ModelMenu->addAction(tr("Set model for this chat…"), this,
-                             [this] { showCommand(Command::Model); });
+    auto *choose = ModelMenu->addAction(
+        chatIcon("rename", Colors(Appearance)("RowIconEdit")),
+        tr("Set model for this chat…"), this,
+        [this] { showCommand(Command::Model); });
     choose->setObjectName("NeverDHarnessSetChatModel");
     ModelMenu->addSeparator();
-    ModelMenu->addAction(tr("Global model settings…"), this,
-                         &FloatingChat::openGlobalSettings);
+    ModelMenu->addAction(
+        chatIcon("options", Colors(Appearance)("IconSettings")),
+        tr("Global model settings…"), this, &FloatingChat::openGlobalSettings);
     const auto box = ModelMenu->sizeHint();
     const int x = SettingsButton->layoutDirection() == Qt::RightToLeft
                       ? SettingsButton->width() - box.width()
@@ -3968,36 +4135,83 @@ private:
     ModelMenu->popup(SettingsButton->mapToGlobal(QPoint(x, -box.height() - 4)));
   }
 
-  void showEffortMenu() {
-    if (!Effort->isVisible() || !Effort->isEnabled())
+  bool hasPinnedEffort() const {
+    return SessionModelControls &&
+           SessionModel["overrides"].toObject().contains("effort");
+  }
+
+  void pickEffort(const QVariant &level) {
+    if (SessionModelControls) {
+      auto overrides = SessionModel["overrides"].toObject();
+      if (level.isValid())
+        overrides["effort"] = level.toString();
+      else
+        overrides.remove("effort");
+      requestChat("setSessionModel", {ActiveChat, overrides});
+    } else {
+      SelectedEffort = level.toString();
+      updateModelLabels();
+    }
+    Prompt->setFocus(Qt::OtherFocusReason);
+  }
+
+  // Advertise the effective inherited level for this ID, not a global
+  // value that the runtime would have to replace with Auto.
+  QString inheritedEffort(const QJsonArray &levels) const {
+    const auto level = SessionModel["globalEffort"].toString();
+    return levels.contains(level) ? level : QString{};
+  }
+
+  void updateModelEffort() {
+    if (!ChatModelList)
       return;
-    EffortMenu->clear();
-    for (const auto &entry : ModelOptions.value("levels").toArray()) {
+    const auto pick = ModelId->effort();
+    const auto label = effortLabel(
+        pick.isValid() ? pick.toString() : inheritedEffort(ModelId->levels()));
+    ModelEffort->setCompactText(label);
+    ModelEffort->setText(tr("Effort: %1").arg(label));
+    const auto description =
+        pick.isValid() ? label : tr("Follow global · %1").arg(label);
+    hint(ModelEffort, tr("Reasoning effort") + " · " + description);
+  }
+
+  void showEffortMenu(bool draft = false) {
+    auto *anchor = draft ? ModelEffort : Effort;
+    if (!anchor->isVisible() || !anchor->isEnabled())
+      return;
+    auto *menu = draft ? ModelEffortMenu : EffortMenu;
+    const auto levels =
+        draft ? ModelId->levels() : ModelOptions["levels"].toArray();
+    const QVariant current =
+        draft ? ModelId->effort() : QVariant(currentEffort());
+    menu->clear();
+    for (const auto &entry : levels) {
       const auto level = entry.toString();
-      auto *choice = EffortMenu->addAction(effortLabel(level));
+      auto *choice = menu->addAction(effortLabel(level));
       choice->setData(level);
       choice->setCheckable(true);
-      choice->setChecked(level == currentEffort());
+      choice->setChecked(current.isValid() && level == current.toString());
     }
-    if (SessionModelControls &&
-        SessionModel["overrides"].toObject().contains("effort")) {
-      EffortMenu->addSeparator();
-      auto *follow = EffortMenu->addAction(
-          tr("Follow global · %1")
-              .arg(effortLabel(SessionModel["globalEffort"].toString())));
-      follow->setObjectName("NeverDHarnessFollowEffort");
+    if (draft || hasPinnedEffort()) {
+      menu->addSeparator();
+      auto *follow = menu->addAction(
+          tr("Follow global · %1").arg(effortLabel(inheritedEffort(levels))));
+      if (draft) {
+        follow->setCheckable(true);
+        follow->setChecked(!current.isValid());
+      } else
+        follow->setObjectName("NeverDHarnessFollowEffort");
     }
-    if (EffortMenu->isEmpty())
+    if (menu->isEmpty())
       return;
-    EffortMenu->setMinimumWidth(std::max(
-        Effort->width(),
-        EffortMenu->fontMetrics().horizontalAdvance(tr("Reasoning effort")) +
-            2 * EffortMenu->style()->pixelMetric(QStyle::PM_SmallIconSize)));
-    const auto box = EffortMenu->sizeHint();
-    const int x = Effort->layoutDirection() == Qt::RightToLeft
-                      ? Effort->width() - box.width()
-                      : 0;
-    EffortMenu->popup(Effort->mapToGlobal(QPoint(x, -box.height() - 4)));
+    menu->setMinimumWidth(
+        std::max(anchor->width(),
+                 menu->fontMetrics().horizontalAdvance(tr("Reasoning effort")) +
+                     2 * menu->style()->pixelMetric(QStyle::PM_SmallIconSize)));
+    const auto box = menu->sizeHint();
+    const int x = anchor->isRightToLeft() ? anchor->width() - box.width() : 0;
+    const int y = draft ? anchor->height() + 4 : -box.height() - 4;
+    menu->popup(anchor->mapToGlobal(QPoint(x, y)));
   }
 
   void receiveOptions(const QJsonObject &message) {
@@ -4024,6 +4238,8 @@ private:
     ModelState = Options::Loaded;
     updateModelLabels();
     updateControls();
+    if (Picker->completing())
+      Picker->complete();
     if (std::exchange(OpenModel, false) && SettingsButton->isVisible())
       showModelMenu();
     if (std::exchange(OpenEffort, false))
@@ -4042,7 +4258,7 @@ private:
         body && !Running && !pending && !editing && !renaming && Queue->empty();
     MoreButton->setEnabled(body && !pending);
     CommandsButton->setEnabled(!editing && !renaming && !pending);
-    if (!CommandsButton->isEnabled())
+    if (!CommandsButton->isEnabled() && !Picker->suggesting())
       Picker->dismiss(false);
     for (auto *suggestion : Suggestions) {
       suggestion->setVisible(HasProject);
@@ -4054,6 +4270,7 @@ private:
     }
     ChatName->setReadOnly(pending);
     ModelId->setReadOnly(pending);
+    ModelEffort->setEnabled(!pending && !ModelId->text().trimmed().isEmpty());
     ApplyName->setEnabled(!pending &&
                           !(ModelId->isHidden() ? ChatName : ModelId)
                                ->text()
@@ -4383,6 +4600,7 @@ private:
       Pinned = message.value("pinned").toBool();
       HistoryControls = message.value("historyControls").toBool();
       SessionModelControls = message.value("sessionModelControls").toBool();
+      ChatModelList = message.value("chatModelList").toBool();
       ActiveChat = message.value("session").toString();
       MultipleChats = message.value("multipleChats").toBool();
       ActiveTitle = message.value("title").toString().simplified();
@@ -4423,6 +4641,8 @@ private:
       queueReply(message);
     } else if (type == "chat_prompts") {
       receivePrompts(message);
+    } else if (type == "chat_models") {
+      ModelId->receive(message);
     } else if (type == "model_options") {
       receiveOptions(message);
     } else if (type == "analysis_ready") {
@@ -4502,7 +4722,8 @@ private:
     Process.close();
     const bool wasRunning = Running;
     Running = Ready = AnalysisReady = false;
-    ChatControls = HistoryControls = SessionModelControls = false;
+    ChatControls = HistoryControls = SessionModelControls = ChatModelList =
+        false;
     DraftControls = HasSavedDraft = false;
     ChatRowControls = ArchiveControls = PromptControls = QueueControls =
         SteeringControls = false;
@@ -4526,6 +4747,10 @@ private:
     if (Panel) {
       History->setThreadControls(false);
       Picker->dismiss(false);
+      if (!ModelId->isHidden()) {
+        ModelId->finish();
+        CommandBar->hide();
+      }
       MoreMenu->close();
       Preferences->hide();
       Body->show();
@@ -4571,7 +4796,10 @@ private:
   QPushButton *TeachingDone = nullptr;
   GlyphButton *SettingsButton = nullptr;
   QMenu *ModelMenu = nullptr;
-  QLineEdit *ModelId = nullptr;
+  ChatModelField *ModelId = nullptr;
+  GlyphButton *ModelEffort = nullptr;
+  QMenu *ModelEffortMenu = nullptr;
+  bool ChatModelList = false;
   QJsonObject SessionModel;
   bool SessionModelControls = false;
   bool OpenModel = false;
@@ -4583,6 +4811,7 @@ private:
   GlyphButton *NewButton = nullptr;
   GlyphButton *ChatsButton = nullptr;
   QMenu *ChatMenu = nullptr;
+  QPointer<QAction> PressedChat;
   QWidget *CommandBar = nullptr;
   ChatFind *Search = nullptr;
   QLineEdit *Find = nullptr;
@@ -4593,7 +4822,7 @@ private:
   GlyphButton *CloseCommand = nullptr;
   GlyphButton *MoreButton = nullptr;
   QMenu *MoreMenu = nullptr;
-  GlyphButton *CloseButton = nullptr;
+  CaptionClose *CloseButton = nullptr;
   ChatTranscript *History = nullptr;
   QWidget *Body = nullptr;
   ChatPrompts *Preferences = nullptr;

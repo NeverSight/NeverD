@@ -28,18 +28,22 @@
 #include "IconLabel.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
+#include "InterpreterRecoveryDialog.h"
 #include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
 #include "Language.h"
 #include "LoadQuestionDialog.h"
+#include "ModelScanDialog.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
+#include "RewriteFunctionDialog.h"
 #include "ScriptRecoveryDialog.h"
 #include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "SetTypeDialog.h"
 #include "SettingsKeys.h"
+#include "SoftwareUpdateDialog.h"
 #include "Theme.h"
 #include "TitleBar.h"
 #include "WindowFrame.h"
@@ -264,8 +268,15 @@ private slots:
     QVERIFY(close && close->isVisible());
     QCOMPARE(close->size(), QSize(36, 36));
     QCOMPARE(close->geometry().right(), bar.width() - 1);
+    auto *minimize = bar.findChild<QAbstractButton *>("minimizeButton");
+    auto *maximize = bar.findChild<QAbstractButton *>("maximizeButton");
+    QVERIFY(minimize && maximize && minimize->isVisible() &&
+            maximize->isVisible());
     const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
-    for (auto *button : {static_cast<QAbstractButton *>(&tool), close}) {
+    for (auto *button :
+         {static_cast<QAbstractButton *>(&tool), minimize, maximize, close}) {
+      if (button != &tool)
+        QCOMPARE(button->size(), close->size());
       button->setAttribute(Qt::WA_UnderMouse, false);
       const QImage idle = button->grab().toImage();
       button->setAttribute(Qt::WA_UnderMouse);
@@ -276,12 +287,21 @@ private slots:
       if (!captures.isEmpty()) {
         QDir().mkpath(captures);
         const auto prefix = captures + '/' + QTest::currentDataTag();
-        QVERIFY(window.grab().save(
-            prefix + (button == close ? "-close.png" : "-tool.png")));
+        const auto name = button == &tool   ? "tool"
+                          : button == close ? "close"
+                                            : button->objectName();
+        QVERIFY(window.grab().save(prefix + "-" + name + ".png"));
       }
-      button->setAttribute(Qt::WA_UnderMouse, false);
+      if (button == &tool)
+        button->setAttribute(Qt::WA_UnderMouse, false);
+      else {
+        // A hidden native window need not send a matching Leave.
+        button->hide();
+        QVERIFY(!button->underMouse());
+        button->show();
+      }
       // The margin belongs to the button but stays unpainted.
-      const int side = button == close ? 20 : 24;
+      constexpr int side = 24;
       const int margin = (button->width() - side) / 2;
       const auto pixel = [&](const QImage &image, int x) {
         return image.pixelColor(QPoint(x, button->height() / 2) *
@@ -294,8 +314,10 @@ private slots:
                  pixel(idle, button->width() - margin + 1));
       }
       if (button == close || !theme.highContrast())
-        QVERIFY(pixel(hover, margin + 2) != pixel(idle, margin + 2));
+        QVERIFY(pixel(hover, margin + 1) != pixel(idle, margin + 1));
       QCOMPARE(button->grab().toImage(), idle);
+      if (button == minimize || button == maximize)
+        continue;
       QSignalSpy clicks(button, &QAbstractButton::clicked);
       QTest::mouseClick(button, Qt::LeftButton, {}, edge);
       QCOMPARE(clicks.size(), 1);
@@ -417,6 +439,30 @@ private slots:
       if (normal)
         QVERIFY(contrast(down, bar) > contrast(hover, bar));
     }
+  }
+
+  void dialogCaptionsMatchTheirCommands() {
+    ActionRegistry actions;
+    const auto check = [&](const QDialog &dialog, ActionId id) {
+      const auto *action = actions.action(id);
+      QVERIFY2(dialog.testAttribute(Qt::WA_SetWindowIcon),
+               qPrintable(action->objectName()));
+      QVERIFY(!dialog.windowIcon().isNull());
+      QCOMPARE(dialog.windowIcon().pixmap(16).toImage(),
+               action->icon().pixmap(16).toImage());
+    };
+    check(SoftwareUpdateDialog{}, ActionId::HelpCheckUpdates);
+    check(ModelScanDialog(QString{}, nullptr), ActionId::OptionsModelScan);
+    check(JVMRecoveryDialog(QString{}), ActionId::FileJVMRecovery);
+    check(ScriptRecoveryDialog(QString{}), ActionId::FileLuaRecovery);
+    check(ScriptRecoveryDialog(QString{}, nullptr, ScriptLanguage::Python),
+          ActionId::FilePythonRecovery);
+    Session session(QStringLiteral("unused-worker"));
+    check(RewriteFunctionDialog(session, 0, nullptr),
+          ActionId::EditPatchRewriteFunction);
+    const InterpreterRecoveryDialog options({});
+    QCOMPARE(options.windowIcon().pixmap(16).toImage(),
+             icon(QStringLiteral("options")).pixmap(16).toImage());
   }
 
   void artifactPathKeepsItsOwnPicker_data() {
@@ -1066,6 +1112,8 @@ private slots:
     option.initFrom(&menu);
     const int iconExtent =
         menu.style()->pixelMetric(QStyle::PM_SmallIconSize, &option, &menu);
+    QCOMPARE(iconExtent,
+             ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize);
     QPixmap marker(iconExtent, iconExtent);
     marker.fill(Qt::magenta);
     auto *withIcon = menu.addAction(QIcon(marker), "Menu entry");
@@ -2060,20 +2108,8 @@ private slots:
     view(ColorRole::HexByte, ColorRole::HexBackground, 7.0);
     view(ColorRole::ListingSelectionText, ColorRole::ListingSelection, 7.0);
     view(ColorRole::HexCurrentText, ColorRole::HexCurrent, 7.0);
-    for (const auto role :
-         {ColorRole::ListingMnemonic, ColorRole::ListingRegister,
-          ColorRole::ListingNumber, ColorRole::ListingCodeName,
-          ColorRole::ListingDataName, ColorRole::ListingString,
-          ColorRole::ListingComment, ColorRole::ListingLibraryName,
-          ColorRole::ListingImportName, ColorRole::ListingError,
-          ColorRole::ListingAutoComment})
-      view(role, ColorRole::ListingBackground, 4.5);
-    for (const auto role :
-         {ColorRole::CodeKeyword, ColorRole::CodeControl, ColorRole::CodeType,
-          ColorRole::CodeNumber, ColorRole::CodeString, ColorRole::CodeComment,
-          ColorRole::CodeFunction, ColorRole::CodeVariable,
-          ColorRole::CodeConstant, ColorRole::CodeLineNumber})
-      view(role, ColorRole::CodeBackground, 4.5);
+    // The same syntax and metadata checks run across all four palettes
+    // in analysisTextKeepsContrastOnCurrentAndLinkedRows.
     view(ColorRole::ListingCurrentLineBorder, ColorRole::ListingBackground,
          3.0);
     view(ColorRole::ListingHighlightBorder, ColorRole::ListingBackground, 3.0);
@@ -4605,6 +4641,84 @@ private slots:
       QSignalSpy jumps(&band, &NavigationBand::navigateRequested);
       QTest::mouseClick(&band, Qt::LeftButton, {}, QPoint(x, height - 4));
       QCOMPARE(jumps.size(), 0);
+    }
+  }
+
+  void analysisTextKeepsContrastOnCurrentAndLinkedRows_data() {
+    addControlThemes();
+  }
+
+  void analysisTextKeepsContrastOnCurrentAndLinkedRows() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    // An outlined high-contrast row leaves the page visible. In ordinary
+    // themes the row fill can otherwise wash out small digits and comments.
+    const auto check = [&](ColorRole ink, QColor paper) {
+      const auto color = theme.color(ink);
+      const auto ratio = contrast(color, paper);
+      QVERIFY2(ratio >= 4.5, qPrintable(QStringLiteral("%1 on %2: %3:1")
+                                            .arg(color.name(), paper.name())
+                                            .arg(ratio, 0, 'f', 2)));
+    };
+    const auto current = theme.color(ColorRole::ListingCurrentLine);
+    const auto listing = theme.color(ColorRole::ListingBackground);
+    for (const auto role : {ColorRole::PrefixRegularFunction,
+                            ColorRole::PrefixLibraryFunction,
+                            ColorRole::PrefixData,
+                            ColorRole::PrefixInstruction,
+                            ColorRole::PrefixUnexplored,
+                            ColorRole::PrefixExternal,
+                            ColorRole::ListingMnemonic,
+                            ColorRole::ListingFlowMnemonic,
+                            ColorRole::ListingRegister,
+                            ColorRole::ListingNumber,
+                            ColorRole::ListingCodeName,
+                            ColorRole::ListingDataName,
+                            ColorRole::ListingString,
+                            ColorRole::ListingLibraryName,
+                            ColorRole::ListingImportName,
+                            ColorRole::ListingError,
+                            ColorRole::ListingComment,
+                            ColorRole::ListingAutoComment,
+                            ColorRole::ListingXref,
+                            ColorRole::ListingOpcodeBytes}) {
+      check(role, listing);
+      check(role, over(current, listing));
+    }
+    const auto code = theme.color(ColorRole::CodeBackground);
+    const auto linked = theme.color(ColorRole::CodeLinkedLine);
+    for (const auto role :
+         {ColorRole::CodeKeyword, ColorRole::CodeControl, ColorRole::CodeType,
+          ColorRole::CodeNumber, ColorRole::CodeString, ColorRole::CodeComment,
+          ColorRole::CodeFunction, ColorRole::CodeVariable,
+          ColorRole::CodeConstant, ColorRole::CodeLineNumber,
+          ColorRole::CodePreprocessor}) {
+      check(role, code);
+      check(role, over(current, code));
+      check(role, over(linked, code));
+    }
+  }
+
+  void typeEvidenceReadsOnRowsAndPreviews_data() { addControlThemes(); }
+
+  void typeEvidenceReadsOnRowsAndPreviews() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    const auto base = theme.chrome("Base");
+    for (const auto role :
+         {ColorRole::FitExact, ColorRole::FitPartial, ColorRole::FitOutside,
+          ColorRole::ChooserMetadata, ColorRole::ListingStructOffset}) {
+      const auto ink = theme.color(role);
+      for (const auto &paper :
+           {base, over(theme.chrome("Hover"), base), theme.chrome("Window")})
+        QVERIFY2(contrast(ink, paper) >= 4.5,
+                 qPrintable(ink.name() + " on " + paper.name()));
     }
   }
 

@@ -13,6 +13,7 @@
 #include "ShrinkableRow.h"
 #include "Theme.h"
 #include "TypeSourceHighlighter.h"
+#include "TypeTreeItem.h"
 #include "WorkbenchStyle.h"
 
 #include <QAction>
@@ -685,7 +686,12 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   connect(&session_, &Session::revisionChanged, this, &LocalTypesView::reload);
   connect(&session_, &Session::unloaded, this, &LocalTypesView::reload);
   connect(&Theme::instance(), &Theme::changed, this, [this] {
+    const auto previous = layout_->font();
     layout_->setFont(Theme::instance().codeFont());
+    // Zoom changes the space the numbers need. A palette change alone
+    // must not undo a column width the reader chose.
+    if (layout_->font() != previous)
+      fitLayoutColumns();
     source_->setFont(Theme::instance().codeFont());
     highlighter_->rehighlight();
     highlightSourceLine();
@@ -1323,7 +1329,7 @@ void LocalTypesView::showPath() {
   for (QTreeWidgetItem *at = item; at; at = at->parent())
     chain.insert(chain.begin(), at);
   const QString separator = QStringLiteral(" › ");
-  const QColor muted = Theme::instance().color(ColorRole::PrefixUnmapped);
+  const QColor muted = Theme::instance().color(ColorRole::ChooserMetadata);
   QString text = QStringLiteral("<a href=\"\" style=\"text-decoration:none\">"
                                 "%1</a>")
                      .arg(type_.value("name").toString().toHtmlEscaped());
@@ -1430,31 +1436,30 @@ QString LocalTypesView::typeAt(const QPoint &position) const {
 }
 
 void LocalTypesView::fitLayoutColumns() {
-  for (int column : {OffsetColumn, SizeOfColumn, MemberColumn})
+  // Give offsets, sizes and member names a cell of breathing room. The
+  // high contrast outline must not cost a hex digit. Only long names can
+  // give up space to keep the type in sight.
+  const int gap = layout_->fontMetrics().horizontalAdvance(QLatin1Char('M'));
+  const int widest =
+      layout_->isVisible() ? layout_->viewport()->width() * 2 / 5 : 0;
+  for (int column : {OffsetColumn, SizeOfColumn, MemberColumn}) {
+    if (layout_->isColumnHidden(column))
+      continue;
     layout_->resizeColumnToContents(column);
-  // Long nested names may not push the types out of sight, measured where
-  // the layout shows: hidden behind a source tab, it has no width to share.
-  if (!layout_->isVisible())
-    return;
-  const int widest = layout_->viewport()->width() * 2 / 5;
-  // Leave a code cell between a member and its type, even when the
-  // longest name is also the one in the first visible row.
-  if (widest > 0) {
-    const int name = layout_->columnWidth(MemberColumn);
-    const int gap = layout_->fontMetrics().horizontalAdvance(QLatin1Char('M'));
-    layout_->setColumnWidth(MemberColumn, std::min(name + gap, widest));
+    const int width = layout_->columnWidth(column) + gap;
+    layout_->setColumnWidth(column, column == MemberColumn && widest > 0
+                                        ? std::min(width, widest)
+                                        : width);
   }
 }
 
 void LocalTypesView::addMembers(QTreeWidgetItem *parent,
                                 const QJsonArray &members,
                                 const QString &path) {
-  const auto &theme = Theme::instance();
   for (const QJsonValue &value : members) {
     const QJsonObject member = value.toObject();
     const QString kind = member.value("kind").toString();
-    auto *item =
-        parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(layout_);
+    auto *item = parent ? new TypeTreeItem(parent) : new TypeTreeItem(layout_);
     const qint64 offset = member.value("offset").toInteger();
     const qint64 size = member.value("size").toInteger();
     if (kind == QLatin1String("bitfield")) {
@@ -1474,7 +1479,7 @@ void LocalTypesView::addMembers(QTreeWidgetItem *parent,
     if (kind == QLatin1String("padding")) {
       item->setText(MemberColumn, tr("(padding)"));
       for (int column = 0; column < LayoutColumns; ++column)
-        item->setForeground(column, theme.color(ColorRole::PrefixUnmapped));
+        item->setInk(column, ColorRole::ChooserMetadata);
       continue;
     }
     // Where the member lies and what it is, as C reaches it: through the
@@ -1507,13 +1512,12 @@ void LocalTypesView::addMembers(QTreeWidgetItem *parent,
       // An anonymous record reads as the keyword that opens it in source.
       if (name.isEmpty()) {
         item->setText(MemberColumn, kind);
-        item->setForeground(MemberColumn,
-                            theme.color(ColorRole::ListingKeyword));
+        item->setInk(MemberColumn, ColorRole::ListingKeyword);
       } else {
         item->setText(MemberColumn, name);
         item->setData(0, DeclaredRole, name);
         item->setText(TypeColumn, member.value("type").toString());
-        item->setForeground(TypeColumn, theme.color(ColorRole::ListingKeyword));
+        item->setInk(TypeColumn, ColorRole::ListingKeyword);
       }
       card();
       addMembers(item, member.value("members").toArray(), reached);
@@ -1527,8 +1531,7 @@ void LocalTypesView::addMembers(QTreeWidgetItem *parent,
         !refers.isEmpty()) {
       names_.insert(refers);
       item->setData(0, RefersRole, refers);
-      item->setForeground(TypeColumn,
-                          theme.color(ColorRole::ListingLibraryName));
+      item->setInk(TypeColumn, ColorRole::ListingLibraryName);
       item->setToolTip(TypeColumn,
                        tr("Double-click or %2click to open %1")
                            .arg(refers, QKeySequence(Qt::CTRL).toString(

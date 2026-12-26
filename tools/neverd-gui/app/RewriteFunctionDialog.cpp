@@ -11,6 +11,7 @@
 
 #include "../ResourceLimits.h"
 #include "DiagnosticText.h"
+#include "Icons.h"
 #include "Session.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
@@ -33,6 +34,7 @@ RewriteFunctionDialog::RewriteFunctionDialog(Session &session, Address function,
     : QDialog(parent), session_(session), function_(function),
       epoch_(session.epoch()), revision_(session.revision()) {
   setWindowTitle(tr("Rewrite function in C"));
+  setWindowIcon(icon(QStringLiteral("patch_assemble")));
   setObjectName(QStringLiteral("rewriteFunctionDialog"));
   setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(this);
