@@ -31,6 +31,14 @@ def exercise(tui, cli, root, server):
         try:
             view.submit(draft)
             view.expect("SENDING")
+            # F2 must work in the interval between a queue update and its
+            # receipt. Browsing is safe, switching chats is not yet safe.
+            view.write(b"\x1bOQ")
+            view.expect("Workspace", "New conversation", "Waiting for the submitted input")
+            view.write(b"new conversation\r")
+            view.expect("Filter  new conversation", "SENDING")
+            view.write(b"\x1b")
+            view.expect(draft, "SENDING")
         finally:
             os.kill(backend, signal.SIGKILL)
         view.expect("Ctrl-R Reconnect")

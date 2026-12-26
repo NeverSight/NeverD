@@ -6,6 +6,11 @@ the welcome screen lets you open or create a project. Type to filter the menu,
 move with the arrow keys and press Enter to select. The long command is
 `neverd-harness-tui`.
 
+The full-screen workspace uses the Harness GUI's graphite reading colors.
+The welcome mark collapses in small windows. At 100 columns or more, opening
+an evidence record shows it beside the conversation. Narrower terminals give
+the record the full width. Press Esc to return to the same conversation.
+
 ## First question
 
 If the API URL or model needs attention, press **F9** on the welcome screen
@@ -29,7 +34,7 @@ Existing installations use their saved model and tool access settings.
 
 | Key | Action |
 | --- | --- |
-| F2 | Find a conversation, switch projects or objects, or configure a provider. Type in the picker to filter. |
+| F2 | Find a conversation, switch projects or objects, or configure a provider. You can filter the list while a send is pending. Press Enter to switch once Harness acknowledges the input. |
 | Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
 | Ctrl-F | Search the current conversation, including long replies. Type a phrase, choose an occurrence with the arrow keys and press Enter to jump to the highlighted passage. F4 opens evidence from that turn. Esc from the passage returns to the latest messages. |
 | Ctrl-N | Insert a newline in the draft. |

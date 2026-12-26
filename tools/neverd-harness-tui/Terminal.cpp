@@ -45,6 +45,7 @@ using namespace ftxui;
 enum class Page {
   Home,
   Chat,
+  Workspace,
   Picker,
   Search,
   ProviderModels,
@@ -72,12 +73,15 @@ struct LocatedPassage {
   bool Jump;
 };
 
-enum class LineKind { Text, User, Reply };
+enum class LineKind { Text, Question, UserHeading, ReplyHeading };
 
 struct Line {
   std::string Text;
   LineKind Kind = LineKind::Text;
   qsizetype SourceOffset = -1;
+  bool isBody() const {
+    return Kind == LineKind::Text || Kind == LineKind::Question;
+  }
 };
 
 QString field(const QVariantMap &row, const char *key) {
@@ -127,10 +131,20 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
 
 Element label(const QString &value) { return text(plain(value).toStdString()); }
 
-// Keep ordinary text and the background in the terminal's own theme. The
-// crescent and blade use the colors of docs/assets/neverd-logo-dark.svg.
-const Color Accent = Color::RGB(36, 173, 196);
-const Color Gold = Color::RGB(223, 155, 43);
+// Follow the graphite reading palette in Harness GUI's Theme.qml. Keep
+// separate gray steps when FTXUI rounds them to the xterm 256-color ramp.
+const Color Background = Color::RGB(24, 24, 24);
+const Color Question = Color::RGB(41, 41, 41);
+const Color Panel = Color::RGB(48, 48, 48);
+const Color Selection = Color::RGB(58, 58, 58);
+const Color Rule = Color::RGB(68, 68, 68);
+const Color Muted = Color::RGB(171, 171, 171);
+const Color Ink = Color::RGB(233, 233, 233);
+const Color Accent = Color::RGB(222, 186, 137);
+const Color Gold = Terminal::ColorSupport() == Terminal::Color::Palette16
+                       ? Color(Color::YellowLight)
+                       : Color::RGB(236, 182, 85);
+const Color Ready = Color::RGB(154, 197, 156);
 
 constexpr int WordmarkWidth = 60;
 constexpr int WordmarkHeight = 7;
@@ -141,15 +155,13 @@ Element wordmark(bool full) {
         {text("NeverD") | bold | color(Accent), text(" Harness") | bold});
 
   auto moon = vbox({
-      text("    ⠠⠤⠤⣦⣤⣤⣀") | color(Color::RGB(61, 123, 245)),
-      text("        ⠉⠻⣿⣷⣄") | color(Color::RGB(55, 142, 238)),
-      text("          ⢹⣿⣿⡆") | color(Color::RGB(48, 161, 230)),
-      text("          ⢸⣿⣿⡇") | color(Accent),
-      hbox({text(" ⢀     ") | color(Accent), text("⡄ ") | color(Gold),
-            text("⢀⣾⣿⣿⠃") | color(Accent)}),
-      hbox({text("  ⠳⣦⣄⣀⣠") | color(Accent), text("⣜⢶⣝⡻") | color(Gold),
-            text("⠿⠃") | color(Accent)}),
-      hbox({text("    ⠉⠙⠛⠛⠓") | color(Accent), text("⠉⠛⠓⠒") | color(Gold)}),
+      text("    ⠠⠤⠤⣦⣤⣤⣀") | color(Muted),
+      text("        ⠉⠻⣿⣷⣄") | color(Color::RGB(208, 208, 208)),
+      text("          ⢹⣿⣿⡆"),
+      text("          ⢸⣿⣿⡇"),
+      hbox({text(" ⢀     "), text("⡄ ") | color(Gold), text("⢀⣾⣿⣿⠃")}),
+      hbox({text("  ⠳⣦⣄⣀⣠"), text("⣜⢶⣝⡻") | color(Gold), text("⠿⠃")}),
+      hbox({text("    ⠉⠙⠛⠛⠓"), text("⠉⠛⠓⠒") | color(Gold)}),
   });
   auto name = vbox({
       text("██▄  ██"),
@@ -163,7 +175,7 @@ Element wordmark(bool full) {
                 color(Accent);
   return hbox({moon, text("   "),
                vbox({hbox({name, text(" "), suffix}), text(""),
-                     text("H A R N E S S") | dim})});
+                     text("H A R N E S S") | color(Muted)})});
 }
 
 Element editStyle(InputState state) { return state.element; }
@@ -172,17 +184,18 @@ Element inputView(const Component &input, const std::string &value,
                   const QString &placeholder = {}) {
   if (!value.empty())
     return input->Render();
-  auto hint = label(placeholder) | dim;
+  auto hint = label(placeholder) | color(Muted);
   if (!input->Focused())
     return hint;
-  // FTXUI puts a focused placeholder's cursor at the far end of its box.
-  // Anchor the caret (and any IME popup) to the first editable cell.
-  return dbox({hbox({text(" ") | focusCursorBarBlinking, filler()}), hint});
+  // Anchor IME popups to the first cell. The narrow mark stays visible
+  // even when a light terminal supplies a dark cursor. It is never input.
+  return hbox({text("▎") | color(Accent) | focusCursorBarBlinking, hint});
 }
 
 Element menuRow(const QString &value, bool selected) {
   if (selected)
-    return hbox({text(" › ") | bold | color(Accent), label(value) | bold});
+    return hbox({text(" › ") | bold | color(Accent), label(value) | bold}) |
+           bgcolor(Selection);
   return hbox({text("   "), label(value)});
 }
 
@@ -199,9 +212,9 @@ Element shortcuts(const QString &hint, int width) {
       break;
     const auto split = entry.indexOf(' ');
     keys.push_back(text(std::string(gap, ' ')));
-    keys.push_back(label(entry.left(split)) | color(Accent) | bold);
+    keys.push_back(label(entry.left(split)) | bold);
     if (split >= 0)
-      keys.push_back(label(entry.mid(split)) | dim);
+      keys.push_back(label(entry.mid(split)) | color(Muted));
   }
   return hbox(std::move(keys));
 }
@@ -371,7 +384,8 @@ public:
   Component component() {
     // Forward events only to the input visible on the current page. This
     // keeps project paths and credentials out of the chat draft.
-    auto view = Renderer([this] { return render(); });
+    auto view = Renderer(
+        [this] { return render() | color(Ink) | bgcolor(Background); });
     return CatchEvent(view, [this](Event event) { return handle(event); });
   }
 
@@ -492,8 +506,9 @@ private:
   }
 
   bool listPage() const {
-    return Current == Page::Home || Current == Page::Picker ||
-           Current == Page::ProviderModels || Current == Page::Search;
+    return Current == Page::Home || Current == Page::Workspace ||
+           Current == Page::Picker || Current == Page::ProviderModels ||
+           Current == Page::Search;
   }
   std::vector<size_t> matches() const;
   void search();
@@ -503,6 +518,8 @@ private:
   Element transcript(int width, int rows);
   Element home(int width, int height);
   Element conversation(int width, int height, bool setup);
+  Element pickerView(int width, int height);
+  Element readerView(int width, int height);
   Element providerView(int width, int height);
   Element setupHint(int width) const;
   bool needsSetup() const;
@@ -542,14 +559,11 @@ private:
 };
 
 void WorkspaceScreen::workspace() {
-  if (Ticket)
-    return;
   saveDraft();
   picker(TerminalText::tr("Workspace"));
   const auto project = Client.activeProject();
   const auto active = Client.activeId();
-  if (active.isEmpty())
-    Current = Page::Home;
+  Current = active.isEmpty() ? Page::Home : Page::Workspace;
   const auto projects = Client.projects();
   QVariantList sessions;
   for (const auto &item : projects) {
@@ -948,8 +962,12 @@ void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
     EvidenceOffsets.removeLast();
   EvidenceOffsets.append(start);
   EvidenceId = opened;
-  QStringList metadata{EvidenceId, field(record, "objectName"),
-                       field(record, "address"), field(record, "revision"),
+  QStringList source{field(record, "objectName"), field(record, "address")};
+  const auto revision = field(record, "revision");
+  if (!revision.isEmpty())
+    source << TerminalText::tr("Revision %1").arg(revision);
+  source.removeAll({});
+  QStringList metadata{source.join("  ·  "), "ID  " + EvidenceId,
                        field(record, "issue")};
   metadata.removeAll({});
   const QString page = field(record, "text");
@@ -961,7 +979,7 @@ void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
   if (EvidenceNext < 0)
     range = TerminalText::tr("Last page") + " · " + range;
   reader(TerminalText::tr("Evidence") + " · " + range,
-         metadata.join("  ") + "\n\n" + page);
+         metadata.join('\n') + "\n\n" + page);
 }
 
 void WorkspaceScreen::wrapReader(int width) {
@@ -1333,9 +1351,11 @@ Element WorkspaceScreen::transcript(int width, int rows) {
       auto by = speakerLabel(role);
       if (!state.isEmpty())
         by += "  ·  " + statusLabel(state);
+      const bool user = role == "user";
       appendLines(Transcript, by, width,
-                  role == "user" ? LineKind::User : LineKind::Reply);
-      appendLines(Transcript, field(row, "text"), width);
+                  user ? LineKind::UserHeading : LineKind::ReplyHeading);
+      appendLines(Transcript, field(row, "text"), width,
+                  user ? LineKind::Question : LineKind::Text);
       Transcript.push_back({});
     }
     if (anchorMessage >= 0 && anchorMessage < Messages.size() &&
@@ -1371,7 +1391,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
         Located->Jump = false;
         for (auto i = locatedBegin; i < locatedEnd; ++i) {
           const auto &line = Transcript[i];
-          if (line.Kind == LineKind::Text && line.SourceOffset >= 0 &&
+          if (line.isBody() && line.SourceOffset >= 0 &&
               line.SourceOffset <= Located->Begin)
             Top = static_cast<int>(i);
         }
@@ -1386,7 +1406,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
     const auto &line = Transcript[i];
     auto row = text(line.Text);
     if (Located && static_cast<size_t>(i) >= locatedBegin &&
-        static_cast<size_t>(i) < locatedEnd && line.Kind == LineKind::Text &&
+        static_cast<size_t>(i) < locatedEnd && line.isBody() &&
         line.SourceOffset >= 0) {
       const auto length = static_cast<qsizetype>(line.Text.size());
       const auto begin =
@@ -1398,14 +1418,17 @@ Element WorkspaceScreen::transcript(int width, int rows) {
                     text(line.Text.substr(begin, end - begin)) | inverted,
                     text(line.Text.substr(end))});
     }
-    if (line.Kind == LineKind::Reply)
+    if (line.Kind == LineKind::ReplyHeading)
       row |= bold | color(Accent);
-    else if (line.Kind == LineKind::User)
-      row |= bold;
+    else if (line.Kind == LineKind::UserHeading)
+      row |= bold | color(Muted);
+    if (margin)
+      row = hbox({text("  "), row | xflex, text("  ")});
+    if (line.Kind == LineKind::UserHeading || line.Kind == LineKind::Question)
+      row |= bgcolor(Question);
     body.push_back(std::move(row));
   }
-  return hbox({text(std::string(margin, ' ')), vbox(std::move(body)) | flex}) |
-         flex;
+  return vbox(std::move(body)) | flex;
 }
 
 Element WorkspaceScreen::setupHint(int width) const {
@@ -1440,15 +1463,15 @@ Element WorkspaceScreen::home(int width, int height) {
   const auto filter = Filter.isEmpty() ? TerminalText::tr("Type to filter")
                                        : TerminalText::tr("Filter  ") + Filter;
   items.push_back(hbox({label(Title) | bold, text("  "),
-                        label(filter) | dim | align_right | xflex}));
+                        label(filter) | color(Muted) | align_right | xflex}));
   if (height >= 9)
-    items.push_back(separator() | dim);
+    items.push_back(separator() | color(Rule));
   const int above =
       static_cast<int>(items.size()) + (large ? WordmarkHeight - 1 : 0);
   const int below = 2 + (height >= 11) + !Feedback.isEmpty();
   PageRows = std::max(1, height - above - below);
   if (matching.empty())
-    items.push_back(label(TerminalText::tr("No matches.")) | dim);
+    items.push_back(label(TerminalText::tr("No matches.")) | color(Muted));
   const int start = std::max(0, Selected - PageRows + 1);
   for (int i = start; i < count && i < start + PageRows; ++i)
     items.push_back(menuRow(Choices[matching[i]].Label, i == Selected));
@@ -1487,7 +1510,7 @@ Element WorkspaceScreen::providerView(int width, int height) {
                             : TerminalText::tr("Ctrl-U Clear");
   Elements form{label(TerminalText::tr("Model provider")) | bold};
   if (height >= 8)
-    form.push_back(separator() | dim);
+    form.push_back(separator() | color(Rule));
   for (size_t i = 0; i < names.size(); ++i) {
     const bool active = ProviderInputs[i]->Active();
     auto caption = hbox({text(active ? " › " : "   "), label(names[i])});
@@ -1495,16 +1518,20 @@ Element WorkspaceScreen::providerView(int width, int height) {
       caption |= color(Accent) | bold;
     auto input =
         i == 1 && active && ReplaceDefaultUrl
-            ? hbox({text(ProviderValues[i]) | inverted, filler()})
+            ? hbox({text(ProviderValues[i]) | bgcolor(Color::RGB(88, 88, 88)) |
+                        bold,
+                    filler()})
             : inputView(ProviderInputs[i], ProviderValues[i], hints[i]);
     input |= xflex;
+    if (active)
+      input |= bgcolor(Panel);
     if (spacious) {
       if (height >= 19)
         form.push_back(text(""));
       auto detail = i == 0   ? TerminalText::tr("← → Switch")
                     : active ? editHint
                              : QString{};
-      form.push_back(hbox({caption, filler(), label(detail) | dim}));
+      form.push_back(hbox({caption, filler(), label(detail) | color(Muted)}));
       form.push_back(hbox({text("   "), input}));
     } else {
       form.push_back(hbox({caption | size(WIDTH, EQUAL, 12), input}));
@@ -1514,7 +1541,7 @@ Element WorkspaceScreen::providerView(int width, int height) {
     form.push_back(label(ProviderInputs[0]->Active()
                              ? TerminalText::tr("← → Switch")
                              : editHint) |
-                   dim);
+                   color(Muted));
   return vbox(std::move(form)) | size(WIDTH, EQUAL, column) | yframe | center |
          flex;
 }
@@ -1556,10 +1583,10 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
     badges << TerminalText::tr("queue paused");
   const auto inset = !welcome && width >= 60 ? "  " : "";
   auto status =
-      hbox({text(inset), label(scope.join("  ·  ")) | dim | xflex,
+      hbox({text(inset), label(scope.join("  ·  ")) | color(Muted) | xflex,
             label(badges.isEmpty() ? QString{} : "  " + badges.join("  ·  ")) |
                 color(Accent),
-            label("  " + accessLabel(access)) | dim, text(inset)});
+            label("  " + accessLabel(access)) | color(Muted), text(inset)});
 
   Elements view;
   if (welcome) {
@@ -1568,18 +1595,20 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
       view.push_back(wordmark(true) | hcenter);
       view.push_back(text(""));
     }
-    editor |= borderStyled(ROUNDED, Accent);
   } else {
-    PageRows = std::max(1, height - editorRows - 2 - setup - needsReadAccess);
+    const int padding = height >= 15 ? 2 : 0;
+    PageRows = std::max(1, height - editorRows - padding - 1 - setup -
+                               needsReadAccess);
     view.push_back(transcript(width, PageRows));
-    view.push_back(separator() | dim);
   }
-  view.push_back(editor);
+  if (welcome || height >= 15)
+    editor |= borderEmpty;
+  view.push_back(editor | bgcolor(Panel));
   if (setup)
-    view.push_back(setupHint(column));
+    view.push_back(hbox({text(inset), setupHint(column)}));
   if (needsReadAccess)
     view.push_back(hbox(
-        {text("Ctrl-P ") | bold | color(Gold),
+        {text(inset), text("Ctrl-P ") | bold | color(Gold),
          label(column < 64 ? TerminalText::tr("Read-only access for evidence")
                            : TerminalText::tr("Read-only access lets the model "
                                               "read attached evidence"))}));
@@ -1588,6 +1617,93 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
   if (welcome)
     panel |= size(WIDTH, EQUAL, column) | center;
   return panel | flex;
+}
+
+Element WorkspaceScreen::pickerView(int width, int height) {
+  const bool finding = Current == Page::Search;
+  if (finding)
+    updateSearch();
+  QString prompt;
+  if (finding) {
+    if (Filter.isEmpty())
+      prompt = TerminalText::tr("Type a word or phrase");
+    else if (SearchHits.size() == 1)
+      prompt = TerminalText::tr("1 match  ·  %1").arg(Filter);
+    else
+      prompt = TerminalText::tr("%1 matches  ·  %2")
+                   .arg(SearchHits.size())
+                   .arg(Filter);
+  } else {
+    prompt = Filter.isEmpty() ? TerminalText::tr("Type to filter")
+                              : TerminalText::tr("Filter  ") + Filter;
+  }
+  // Keep workspace controls near the center. Long evidence IDs and search
+  // excerpts can use the entire terminal.
+  const bool compact =
+      Current == Page::Workspace || Current == Page::ProviderModels;
+  const int available = width >= 60 ? width - 4 : width;
+  const int column = compact ? std::min(available, 88) : available;
+  Elements rows;
+  const auto title = label(Title) | bold | color(Accent);
+  auto filter = label(prompt) | color(Muted);
+  if (string_width((Title + "  " + prompt).toStdString()) <= column) {
+    rows.push_back(hbox({title, filler(), filter}));
+    rows.push_back(separator() | color(Rule));
+  } else {
+    rows.push_back(title);
+    rows.push_back(filter);
+  }
+  PageRows = std::max(1, height - 2);
+  const auto matching = finding ? std::vector<size_t>{} : matches();
+  const int count =
+      static_cast<int>(finding ? SearchHits.size() : matching.size());
+  if (count == 0 && (!finding || !Filter.isEmpty()))
+    rows.push_back(
+        label(FetchingModels ? TerminalText::tr("Fetching models…")
+              : finding || Current == Page::ProviderModels || !Choices.empty()
+                  ? TerminalText::tr("No matches.")
+                  : TerminalText::tr("No pending items.")) |
+        color(Muted));
+  const int start = std::max(0, Selected - PageRows + 1);
+  for (int i = start; i < count && i < start + PageRows; ++i) {
+    rows.push_back(
+        menuRow(finding ? searchLabel(i, width) : Choices[matching[i]].Label,
+                Selected == i));
+  }
+  auto list = vbox(std::move(rows)) | size(WIDTH, EQUAL, column);
+  return compact ? list | center | flex : list | hcenter | flex;
+}
+
+Element WorkspaceScreen::readerView(int width, int height) {
+  const bool evidence = Current == Page::Reader && !EvidenceId.isEmpty();
+  const bool split = evidence && width >= 100;
+  const int margin = width >= 60 ? 2 : 0;
+  const int bodyWidth = (split ? width - width / 2 - 1 : width) - 2 * margin;
+  PageRows = std::max(1, height - 2);
+  wrapReader(bodyWidth);
+  ReaderTop =
+      std::clamp(ReaderTop, 0,
+                 std::max(0, static_cast<int>(ReaderLines.size()) - PageRows));
+  Elements rows{label(Title) | bold | color(Accent), text("")};
+  for (int i = ReaderTop;
+       i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
+       ++i) {
+    auto row = text(ReaderLines[i].Text);
+    if (evidence && i == 0)
+      row |= bold;
+    rows.push_back(std::move(row));
+  }
+  const std::string gutter(margin, ' ');
+  auto pane =
+      hbox({text(gutter), vbox(std::move(rows)) | flex, text(gutter)}) | flex;
+  if (!split)
+    return pane;
+  auto heading = label(TerminalText::tr("Conversation")) | bold | color(Accent);
+  auto history = vbox({hbox({text(gutter), heading}), text(""),
+                       transcript(width / 2, PageRows)});
+  return hbox({history | size(WIDTH, EQUAL, width / 2),
+               separator() | color(Rule), pane}) |
+         flex;
 }
 
 Element WorkspaceScreen::render() {
@@ -1608,15 +1724,16 @@ Element WorkspaceScreen::render() {
     state = TerminalText::tr("SENDING");
   if (!Client.analysisObjectApprovals().isEmpty())
     state += TerminalText::tr("  F8 APPROVAL");
-  const auto statusColor = setup || !Client.connected() ? Gold : Accent;
-  Elements view{hbox({text(width < 54 ? " ND  " : " NeverD Harness  ") | bold |
-                          color(Accent),
+  const auto statusColor = setup || !Client.connected() ? Gold
+                           : Client.running() || Ticket ? Accent
+                                                        : Ready;
+  Elements view{hbox({text(width < 54 ? " ND  " : "  NeverD Harness  ") | bold,
                       label(heading) | xflex, text(" ● ") | color(statusColor),
                       label(state + " ") | bold}),
-                separator() | dim};
+                separator() | color(Rule)};
+  const int height = dims.dimy - 4 - !Feedback.isEmpty();
   if (Current == Page::Chat) {
-    view.push_back(
-        conversation(width, dims.dimy - 4 - !Feedback.isEmpty(), setup));
+    view.push_back(conversation(width, height, setup));
   } else if (Current == Page::Provider) {
     view.push_back(providerView(width, dims.dimy));
   } else if (Current == Page::Field) {
@@ -1624,7 +1741,8 @@ Element WorkspaceScreen::render() {
     auto input = hbox({text(" › ") | color(Accent) | bold,
                        inputView(Entry, FieldValue) | xflex});
     if (dims.dimy >= 10)
-      input |= borderStyled(ROUNDED, Accent);
+      input |= borderEmpty;
+    input |= bgcolor(Panel);
     view.push_back(vbox({label(Title) | bold, input}) |
                    size(WIDTH, EQUAL, column) | center | flex);
   } else if (Current == Page::Quit) {
@@ -1632,72 +1750,15 @@ Element WorkspaceScreen::render() {
     if (!Body.isEmpty())
       view.push_back(label(Body));
     view.push_back(filler());
+  } else if (listPage()) {
+    view.push_back(pickerView(width, height));
   } else {
-    view.push_back(label(Title) | bold | color(Accent));
-    PageRows = std::max(1, dims.dimy - 6 - (!Feedback.isEmpty()));
-    Elements rows;
-    if (listPage()) {
-      const bool finding = Current == Page::Search;
-      if (finding)
-        updateSearch();
-      QString prompt;
-      if (finding) {
-        if (Filter.isEmpty())
-          prompt = TerminalText::tr("Type a word or phrase");
-        else if (SearchHits.size() == 1)
-          prompt = TerminalText::tr("1 match  ·  %1").arg(Filter);
-        else
-          prompt = TerminalText::tr("%1 matches  ·  %2")
-                       .arg(SearchHits.size())
-                       .arg(Filter);
-      } else {
-        prompt = Filter.isEmpty() ? TerminalText::tr("Type to filter")
-                                  : TerminalText::tr("Filter  ") + Filter;
-      }
-      view.push_back(label(prompt) | dim);
-      PageRows = std::max(1, PageRows - 1);
-      const auto matching = finding ? std::vector<size_t>{} : matches();
-      const int count =
-          static_cast<int>(finding ? SearchHits.size() : matching.size());
-      if (count == 0 && (!finding || !Filter.isEmpty()))
-        rows.push_back(label(FetchingModels
-                                 ? TerminalText::tr("Fetching models…")
-                             : finding || Current == Page::ProviderModels ||
-                                     !Choices.empty()
-                                 ? TerminalText::tr("No matches.")
-                                 : TerminalText::tr("No pending items.")) |
-                       dim);
-      const int start = std::max(0, Selected - PageRows + 1);
-      for (int i = start; i < count && i < start + PageRows; ++i) {
-        rows.push_back(menuRow(finding ? searchLabel(i, width)
-                                       : Choices[matching[i]].Label,
-                               Selected == i));
-      }
-    } else {
-      const bool split =
-          Current == Page::Reader && !EvidenceId.isEmpty() && width >= 100;
-      const int bodyWidth = split ? width - width / 2 - 1 : width;
-      wrapReader(bodyWidth);
-      ReaderTop = std::clamp(
-          ReaderTop, 0,
-          std::max(0, static_cast<int>(ReaderLines.size()) - PageRows));
-      for (int i = ReaderTop;
-           i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
-           ++i)
-        rows.push_back(text(ReaderLines[i].Text));
-      if (split) {
-        auto evidencePane = vbox(std::move(rows));
-        rows = {hbox({transcript(width / 2, PageRows) |
-                          size(WIDTH, EQUAL, width / 2),
-                      separator(), evidencePane | flex}) |
-                flex};
-      }
-    }
-    view.push_back(vbox(std::move(rows)) | flex);
+    view.push_back(readerView(width, height));
   }
   if (!Feedback.isEmpty())
-    view.push_back(label(Feedback) | color(Gold));
-  view.push_back(separator() | dim);
+    view.push_back(
+        hbox({text(width >= 60 ? "  " : ""), label(Feedback) | color(Gold)}));
+  view.push_back(separator() | color(Rule));
   QString hint = TerminalText::tr("Esc Chat   PgUp/PgDn Scroll");
   switch (Current) {
   case Page::Home:
@@ -1729,6 +1790,7 @@ Element WorkspaceScreen::render() {
                ? TerminalText::tr("↑↓ Choose  Enter Jump  Esc Back")
                : TerminalText::tr("↑↓ Choose   Enter Go to match   Esc Chat");
     break;
+  case Page::Workspace:
   case Page::Picker:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Chat");
     break;
@@ -1773,6 +1835,10 @@ Element WorkspaceScreen::render() {
     break;
   }
   view.push_back(shortcuts(hint, width) | hcenter);
+  if (Current == Page::Workspace && Ticket)
+    view.back() = label(TerminalText::tr(
+                      "Waiting for the submitted input to be acknowledged.")) |
+                  color(Muted) | hcenter;
   if (!Client.connected() && Current != Page::Quit && Current != Page::Search)
     view.back() = label(TerminalText::tr(
                       "Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit")) |
@@ -1816,6 +1882,10 @@ bool WorkspaceScreen::handleList(Event event) {
   else if (event == Event::End)
     Selected = count - 1;
   else if (event == Event::Return) {
+    // A queue update can reach the screen before its receipt. Let F2 open
+    // and filter immediately, but settle the draft in its original chat.
+    if (Current == Page::Workspace && Ticket)
+      return true;
     if (finding)
       locate(Selected);
     else {

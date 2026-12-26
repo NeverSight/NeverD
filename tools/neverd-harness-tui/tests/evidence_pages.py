@@ -41,7 +41,8 @@ def exercise(tui, cli, root, server):
         view.write(b"open evidence by id\r")
         view.expect("Evidence ID or nd-evidence URL")
         view.write(evidence_id.encode() + b"\r")
-        view.expect(f"Bytes 1–{len(first)}", "FIRST 0001", "N Next   A Attach")
+        view.expect("Conversation", "sample.elf", "Revision 1", "ID  " + evidence_id,
+                    f"Bytes 1–{len(first)}", "FIRST 0001", "N Next   A Attach")
         view.write(b"n")
         view.expect(middle_range, "MIDDLE 0001", "P Previous   R First   N Next")
         view.write(b"\x1b[6~")

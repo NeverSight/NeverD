@@ -98,6 +98,10 @@ From     </source>
       <translation>连接中断，尚未收到提交回执。重连后请先核对已保存的会话。</translation>
     </message>
     <message>
+      <source>Conversation</source>
+      <translation>会话</translation>
+    </message>
+    <message>
       <source>Conversation </source>
       <translation>会话 </translation>
     </message>
@@ -604,6 +608,10 @@ F10      退出
     <message>
       <source>Find in conversation</source>
       <translation>在会话中查找</translation>
+    </message>
+    <message>
+      <source>Revision %1</source>
+      <translation>修订版 %1</translation>
     </message>
     <message>
       <source>Last page</source>
