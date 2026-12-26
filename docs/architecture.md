@@ -913,6 +913,15 @@ contract from these source seeds. The x87 control word a function reads before
 writing it is not unavailable: it is the one the function entered with, which
 source LLVM reads at entry with the FNSTCW that X87ReadControl lowers to, as
 HighC reads it through its control-word helper.
+
+In LLVM C, an unknown entry register saved into a private 32-bit frame
+need not be materialized if no reachable load observes any of its bytes.
+For a constant-step byte counter, the proof follows each reachable block
+with its counter value. It takes both edges of unproved conditions and
+does not treat indexed writes as overwrites. A frame escape, an unsupported
+read, a partial overlap or an exhausted work budget keeps the unknown
+value check. This does not make the frame eligible for typed promotion.
+
 Deferred payload assignments use the same declared C carrier conversions as
 ordinary assignments; availability does not turn a library pointer result into
 an implicitly assignable integer.

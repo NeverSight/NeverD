@@ -19,6 +19,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -94,23 +95,36 @@ const llvm::Value *borrowAddress(const llvm::Value *V,
   return V;
 }
 
+// A source-only proof for a private frame read as base + byte counter +
+// constant. Keep indexed reads separate from exact slots; an indexed store
+// must never serve as evidence of a complete overwrite.
+struct IndexedFrameReads {
+  const llvm::PHINode *Counter = nullptr;
+  llvm::SmallPtrSet<const llvm::Instruction *, 8> Indexed;
+};
+
 /// Follow every use of a private frame, including the copies of its cleanup
 /// on normal and exceptional paths. Raw LLVM C can carry ESP in i64 and
 /// truncate it back to i32, but may never lose a pointer bit. Reject any
 /// escape or unaccounted-for use.
 bool privateFrameAccesses(
     const llvm::AllocaInst &Frame, FrameAccesses &Accesses, size_t &Work,
-    const llvm::SmallPtrSetImpl<const llvm::Use *> *Borrows = nullptr) {
+    const llvm::SmallPtrSetImpl<const llvm::Use *> *Borrows = nullptr,
+    IndexedFrameReads *Reads = nullptr) {
   const auto &DL = Frame.getDataLayout();
   const auto Bytes = Frame.getAllocationSize(DL);
   if (!Frame.isStaticAlloca() || Frame.getAddressSpace() || !Bytes ||
       Bytes->isScalable() || !llvm::isInt<32>(Bytes->getFixedValue()))
     return false;
   const int64_t Size = Bytes->getFixedValue();
-  llvm::SmallVector<std::pair<const llvm::Value *, int64_t>> Pending;
-  Pending.emplace_back(&Frame, 0);
+  struct Address {
+    const llvm::Value *Base;
+    int64_t Offset;
+    const llvm::Value *Index;
+  };
+  llvm::SmallVector<Address> Pending{{&Frame, 0, nullptr}};
   while (!Pending.empty()) {
-    const auto [Base, Offset] = Pending.pop_back_val();
+    const auto [Base, Offset, Index] = Pending.pop_back_val();
     for (const auto &Use : Base->uses()) {
       if (!Work)
         return false;
@@ -121,9 +135,18 @@ bool privateFrameAccesses(
       if (!I)
         return false;
       if (llvm::isa<llvm::LoadInst, llvm::StoreInst>(I)) {
-        if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(I))
+        if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(I)) {
           if (Store->getValueOperand() == Base)
             return false;
+          if (Index)
+            continue;
+        } else if (Index) {
+          const auto *Phi = llvm::dyn_cast<llvm::PHINode>(Index);
+          if (!Phi || (Reads->Counter && Reads->Counter != Phi))
+            return false;
+          Reads->Counter = Phi;
+          Reads->Indexed.insert(I);
+        }
         const auto Width = DL.getTypeStoreSize(llvm::getLoadStoreType(I));
         if (Width.isScalable() ||
             Width.getFixedValue() > uint64_t(Size - Offset))
@@ -132,6 +155,7 @@ bool privateFrameAccesses(
         continue;
       }
       int64_t Next = Offset;
+      const llvm::Value *NextIndex = Index;
       if (const auto *GEP = llvm::dyn_cast<llvm::GetElementPtrInst>(I)) {
         llvm::APInt Delta(DL.getIndexSizeInBits(GEP->getPointerAddressSpace()),
                           0);
@@ -157,17 +181,24 @@ bool privateFrameAccesses(
       } else if (I->getOpcode() == llvm::Instruction::Add ||
                  I->getOpcode() == llvm::Instruction::Sub) {
         const auto *Delta = llvm::dyn_cast<llvm::ConstantInt>(I->getOperand(1));
-        if (!Delta || !Delta->getValue().isSignedIntN(32))
+        if (Delta && Delta->getValue().isSignedIntN(32)) {
+          Next += I->getOpcode() == llvm::Instruction::Add
+                      ? Delta->getSExtValue()
+                      : -Delta->getSExtValue();
+        } else if (Reads && I->getOpcode() == llvm::Instruction::Add &&
+                   I->getType()->isIntegerTy(32) && Use.getOperandNo() == 0) {
+          // A second variable term is only admissible for a destination
+          // that is never read or used as a value.
+          NextIndex = Index ? I : I->getOperand(1);
+        } else {
           return false;
-        Next += I->getOpcode() == llvm::Instruction::Add
-                    ? Delta->getSExtValue()
-                    : -Delta->getSExtValue();
+        }
       } else {
         return false;
       }
       if (Next < 0 || Next > Size)
         return false;
-      Pending.emplace_back(I, Next);
+      Pending.push_back({I, Next, NextIndex});
     }
   }
   return true;
@@ -221,12 +252,114 @@ bool isEntrySpill(const llvm::StoreInst &Store) {
          Call->getParent() == &Store.getFunction()->getEntryBlock();
 }
 
+// Partial unrolling can leave reads of saved registers behind mutually
+// exclusive exit tests. Walk the actual CFG with one exact counter value
+// per visit, following both edges for every test we cannot decide. This is
+// a may-read proof only: no write, including one through the index, kills a
+// byte. If the recurrence or any frame use is unknown, retain the spill.
+bool collectCounterReads(
+    const FrameAccesses &Accesses, const IndexedFrameReads &Reads, int64_t Size,
+    llvm::SmallVectorImpl<std::pair<int64_t, uint64_t>> &Ranges, size_t &Work) {
+  const auto *Phi = Reads.Counter;
+  if (Phi->getNumIncomingValues() != 2)
+    return false;
+  const unsigned First =
+      llvm::isa<llvm::ConstantInt>(Phi->getIncomingValue(0)) ? 0 : 1;
+  const auto *Start =
+      llvm::dyn_cast<llvm::ConstantInt>(Phi->getIncomingValue(First));
+  const auto *Step =
+      llvm::dyn_cast<llvm::BinaryOperator>(Phi->getIncomingValue(1 - First));
+  if (!Start || !Step || Step->getOpcode() != llvm::Instruction::Add ||
+      Step->getOperand(0) != Phi)
+    return false;
+  const auto *Stride = llvm::dyn_cast<llvm::ConstantInt>(Step->getOperand(1));
+  if (!Stride)
+    return false;
+
+  const auto &DL = Phi->getDataLayout();
+  constexpr uint64_t BeforeHeader = uint64_t{1} << 32;
+  using Visit = std::pair<const llvm::BasicBlock *, uint64_t>;
+  llvm::SmallVector<Visit> Pending{
+      {&Phi->getFunction()->getEntryBlock(), BeforeHeader}};
+  llvm::DenseSet<Visit> Seen;
+  while (!Pending.empty()) {
+    const auto [Block, Index] = Pending.pop_back_val();
+    if (!Seen.insert({Block, Index}).second)
+      continue;
+    for (const auto &I : *Block) {
+      if (!Work)
+        return false;
+      --Work;
+      if (!llvm::isa<llvm::LoadInst>(I))
+        continue;
+      auto It = Accesses.find(&I);
+      if (It == Accesses.end())
+        continue;
+      int64_t At = It->second;
+      if (Reads.Indexed.contains(&I)) {
+        if (Index == BeforeHeader)
+          return false;
+        At += Index;
+      }
+      const uint64_t Bytes = DL.getTypeStoreSize(I.getType()).getFixedValue();
+      if (At > Size || Bytes > uint64_t(Size - At))
+        return false;
+      Ranges.emplace_back(At, Bytes);
+    }
+    const uint64_t Sum = Index + Stride->getZExtValue();
+    const uint32_t Next = uint32_t(Sum);
+    // Do not prune a path using a poison-producing counter update.
+    if (Index != BeforeHeader && Block == Step->getParent() &&
+        ((Step->hasNoUnsignedWrap() && Sum > UINT32_MAX) ||
+         (Step->hasNoSignedWrap() &&
+          !llvm::isInt<32>(int64_t(int32_t(Index)) + Stride->getSExtValue()))))
+      return false;
+    const auto *Term = Block->getTerminator();
+    const auto *Branch = llvm::dyn_cast<llvm::CondBrInst>(Term);
+    const llvm::BasicBlock *Taken = nullptr;
+    if (Branch && Index != BeforeHeader) {
+      const auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(Branch->getCondition());
+      if (Cmp && !Cmp->hasSameSign() &&
+          (Cmp->getOperand(0) == Phi || Cmp->getOperand(0) == Step)) {
+        if (const auto *K =
+                llvm::dyn_cast<llvm::ConstantInt>(Cmp->getOperand(1))) {
+          const llvm::APInt Value(32, Cmp->getOperand(0) == Phi ? Index : Next);
+          const bool Result = llvm::ICmpInst::compare(Value, K->getValue(),
+                                                      Cmp->getPredicate());
+          Taken = Branch->getSuccessor(Result ? 0 : 1);
+        }
+      }
+    }
+    for (auto *Succ : llvm::successors(Block)) {
+      if (!Work)
+        return false;
+      --Work;
+      if (Taken && Succ != Taken)
+        continue;
+      uint64_t Value = Index;
+      if (Succ == Phi->getParent()) {
+        if (Block == Phi->getIncomingBlock(First))
+          Value = Start->getZExtValue();
+        else if (Block == Phi->getIncomingBlock(1 - First) &&
+                 Index != BeforeHeader)
+          Value = Next;
+        else
+          return false;
+      }
+      Pending.emplace_back(Succ, Value);
+    }
+  }
+  return true;
+}
+
 void findUnreadEntrySpills(LLVMCAnalysisState &State, llvm::Function &Fn,
                            llvm::ArrayRef<const llvm::StoreInst *> Seeds) {
   const auto &Target = Fn.getParent()->getTargetTriple();
   const auto &DL = Fn.getDataLayout();
-  if (Target.getArch() != llvm::Triple::x86 || !Target.isOSWindows() ||
-      DL.getPointerSizeInBits() != 32 || DL.getIndexSizeInBits(0) != 32)
+  const bool Win32 =
+      Target.getArch() == llvm::Triple::x86 && Target.isOSWindows();
+  if (DL.getPointerSizeInBits() != 32 || DL.getIndexSizeInBits(0) != 32 ||
+      (!Win32 && State.RawFrameAllocas.empty()))
     return;
   size_t Work = limits::ir::kSourceEntrySpillWork;
   for (const auto &Inst : Fn.getEntryBlock()) {
@@ -235,8 +368,22 @@ void findUnreadEntrySpills(LLVMCAnalysisState &State, llvm::Function &Fn,
     const auto *Frame = llvm::dyn_cast<llvm::AllocaInst>(&Inst);
     if (!isSyntheticFrameAlloca(Frame))
       continue;
+    const bool Raw = State.RawFrameAllocas.count(Frame);
+    if (!Win32 && !Raw)
+      continue;
     FrameAccesses Accesses;
-    if (!privateFrameAccesses(*Frame, Accesses, Work))
+    IndexedFrameReads Reads;
+    if (!privateFrameAccesses(*Frame, Accesses, Work, nullptr,
+                              Raw ? &Reads : nullptr))
+      continue;
+    const bool Indexed = Reads.Counter != nullptr;
+    if (!Win32 && !Indexed)
+      continue;
+    llvm::SmallVector<std::pair<int64_t, uint64_t>> Ranges;
+    if (Indexed &&
+        !collectCounterReads(Accesses, Reads,
+                             Frame->getAllocationSize(DL)->getFixedValue(),
+                             Ranges, Work))
       continue;
     // Use instruction order so exhaustion of the shared budget cannot
     // make output depend on the allocator's order of addresses.
@@ -245,9 +392,23 @@ void findUnreadEntrySpills(LLVMCAnalysisState &State, llvm::Function &Fn,
         return;
       --Work;
       const auto It = Accesses.find(Store);
-      if (It != Accesses.end() && !State.DeadFrameStores.count(Store) &&
-          unreadBeforeOverwrite(*Store, It->second, Accesses, Work))
-        State.DeadFrameStores.insert(Store);
+      if (It == Accesses.end() || State.DeadFrameStores.count(Store))
+        continue;
+      if (Indexed) {
+        if (Ranges.size() > Work)
+          return;
+        Work -= Ranges.size();
+        const auto Width =
+            DL.getTypeStoreSize(Store->getValueOperand()->getType());
+        if (llvm::any_of(Ranges, [&](const auto &Read) {
+              return frameRangesOverlap(Read.first, Read.second, It->second,
+                                        Width.getFixedValue());
+            }))
+          continue;
+      } else if (!unreadBeforeOverwrite(*Store, It->second, Accesses, Work)) {
+        continue;
+      }
+      State.DeadFrameStores.insert(Store);
     }
   }
 }
