@@ -14,6 +14,7 @@
 #define NEVERD_DEBUG_PDBLOADER_H
 
 #include "neverd/debug/DebugContext.h"
+#include "neverd/debug/ProcedureSignature.h"
 #include "neverd/loader/BinaryImageDynamic.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -230,6 +231,11 @@ public:
 
   std::optional<AuthenticatedRecordParameter>
   resolveAuthenticatedRecordReturn(va_t Addr) const override;
+
+  /// The signatures the PDB states of its procedures, all read at once and
+  /// not kept: empty for one that is no evidence for analysis, and for a PDB
+  /// 2.00 file, whose functions resolveFunction() describes whole.
+  ProcedureSignatures procedureSignatures() const;
 
   /// Runs \p Use on the open PDB with its type streams to itself, for a
   /// reader that walks them whole, such as the local type import.  An error

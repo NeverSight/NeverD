@@ -63,6 +63,13 @@ inline constexpr int
 inline constexpr int
     kPDBLoaderPDBDebugContextImplLoadRecordParametersAtSizeLimit = 64;
 
+// lib/debug/PDBProcedureSignatures.cpp
+/// Records one worker reads at a time, neighbours in their stream.
+inline constexpr size_t kPDBSignatureRunRecords = 256;
+/// How far apart the places are that a search of the type records starts
+/// from, where the file does not list its own.
+inline constexpr uint32_t kPDBTypeRunBytes = 8192;
+
 // lib/debug/SymbolStore.cpp
 inline constexpr int kSymbolStorePdbSymbolRequestNameSizeLimit = 240;
 

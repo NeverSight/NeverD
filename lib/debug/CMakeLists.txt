@@ -8,7 +8,9 @@ add_neverd_component_library(NeverDDebugInfo
   InteropNames.cpp
   PDBFunctionNameHint.cpp
   PDBLoader.cpp
+  PDBProcedureSignatures.cpp
   PDB20Loader.cpp
+  ProcedureSignature.cpp
   SymbolStore.cpp
   map/COFFLLDMapParser.cpp
   map/ELFMapParser.cpp

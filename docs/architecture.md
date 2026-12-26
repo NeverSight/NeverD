@@ -5015,6 +5015,24 @@ named the file gives: a PDB loaded after a MAP replaces the MAP's names. User
 names, comments and edits are kept, and the session is left as it was when the
 input changed or a file fails to load.
 
+`PDBDebugContext::procedureSignatures` (`debug/PDBProcedureSignatures`) reads
+what a PDB states every procedure takes and returns, all at once, for a
+reader of the whole program. Its workers share out the modules' symbol
+streams; the procedure types those name, the lists of arguments these name
+and the types in the lists are then each read once, in the order of the type
+stream. Of a type it keeps what places a value: its kind, its size and, for
+a record, how a call passes it. A `ProcedureSignature` is what the source
+declares. `microsoftCallSignature` gives what the code is called with: the
+object of an instance method, the address of room for the result where the
+options of the procedure's type or the record's size say it is returned
+through memory, the declared parameters, and the integer that tells a
+constructor whether to construct the virtual bases. A constructor, whose
+declared result is `void`, and a procedure given room for its result return
+that address. An assembler gives every procedure of a module one placeholder
+type, so its modules state nothing. A procedure whose records leave a type of
+its signature undescribed is counted and left out. Procedures the linker
+found identical share one entry, which has the signature of each.
+
 ## IDA databases
 
 `loader/IDA/IDADatabase` reads an IDA 9 database (`.i64`, header version 910)

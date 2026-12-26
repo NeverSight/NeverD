@@ -13,6 +13,7 @@
 
 #include "PDBDataContributions.h"
 #include "PDBIdentity.h"
+#include "PDBProcedureSignatures.h"
 #include "PDBSectionIdentity.h"
 
 #include "neverd/Common.h"
@@ -382,11 +383,20 @@ TypeRef namedPrimitive(uint16_t Size, bool Signed, llvm::StringRef Spelling) {
   return Ty;
 }
 
-TypeRef primitiveType(llvm::codeview::TypeIndex Index, uint16_t PtrSize) {
+} // namespace
+
+TypeRef pdb_loader_detail::primitiveType(llvm::codeview::TypeIndex Index,
+                                         uint16_t PtrSize) {
   using llvm::codeview::SimpleTypeKind;
   using llvm::codeview::SimpleTypeMode;
   if (!Index.isSimple() || Index.isNoneType())
     return {};
+  // The type of nullptr takes the index of a 16-bit pointer to void.
+  if (Index == llvm::codeview::TypeIndex::NullptrT()) {
+    TypeRef Null = NdType::makePtr();
+    Null->Size = PtrSize;
+    return Null;
+  }
   TypeRef Base;
   switch (Index.getSimpleKind()) {
   case SimpleTypeKind::Void:
@@ -484,6 +494,8 @@ TypeRef primitiveType(llvm::codeview::TypeIndex Index, uint16_t PtrSize) {
   Ptr->Size = Size;
   return Ptr;
 }
+
+namespace {
 
 std::string udtSpelling(llvm::StringRef Name, llvm::StringRef UniqueName) {
   if (const std::string FromUnique = msvcRttiTypeSpelling(UniqueName);
@@ -1125,7 +1137,7 @@ TypeRef PDBDebugContext::Impl::resolveIndex(TypeGraph &Graph,
       TI.isNoneType())
     return {};
   if (TI.isSimple())
-    return primitiveType(TI, PtrSize);
+    return pdb_loader_detail::primitiveType(TI, PtrSize);
 
   llvm::codeview::CVType CV;
   TypeRef Cached;
@@ -1576,7 +1588,8 @@ TypeRef PDBDebugContext::Impl::resolveIpi(llvm::codeview::TypeIndex TI,
   return resolveIndex(Ipi, TI, /*UseIpi=*/true, Depth, Walk);
 }
 
-DebugCallConv debugCallConv(llvm::codeview::CallingConvention Call) {
+DebugCallConv
+pdb_loader_detail::debugCallConv(llvm::codeview::CallingConvention Call) {
   using CC = llvm::codeview::CallingConvention;
   switch (Call) {
   case CC::NearC:
@@ -2244,7 +2257,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
             if (!Function.ReturnType)
               Function.ReturnType = PImpl->resolveTpi(Return);
             if (Function.CallConv == DebugCallConv::Unknown)
-              Function.CallConv = debugCallConv(CC);
+              Function.CallConv = pdb_loader_detail::debugCallConv(CC);
             if (!This.isNoneType()) {
               ThisType = PImpl->resolveTpi(This);
               if (!ThisType || ThisType->Kind != NdTypeKind::Ptr) {
@@ -2971,6 +2984,18 @@ void PDBDebugContext::Impl::loadRecordParameters(uint32_t ModuleIndex) const {
   for (const auto &[VA, State] : Declarations)
     if (!Ambiguous.contains(VA))
       ProcedureReturns.emplace(VA, State);
+}
+
+ProcedureSignatures PDBDebugContext::procedureSignatures() const {
+  if (!PImpl || !PImpl->Native || !PImpl->hasAnalysisAuthority())
+    return {};
+  PImpl->joinTypePrefetch();
+  return pdb_loader_detail::readProcedureSignatures(
+      PImpl->Native->getPDBFile(),
+      [this](uint16_t Section, uint32_t Offset) {
+        return PImpl->resolveVA(Section, Offset);
+      },
+      PImpl->PtrSize);
 }
 
 std::vector<AuthenticatedRecordParameter>
