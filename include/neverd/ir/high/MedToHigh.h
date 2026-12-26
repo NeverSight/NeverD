@@ -502,10 +502,9 @@ private:
   ExprPtr i386GotRelativeAddress(const MedOp &Op, unsigned Displacement);
   VarKeySet I386GotBase;
   VarKeySet I386GotRooted;
-  /// The values the high register of an integer pair holds that nothing
-  /// computed for it (unknownValuesOf), where no caller reads that half on
-  /// the paths they reach (MedFunc::UnsetRecordFieldsUnread): they read as
-  /// zero.
+  /// The values the register of a record's second field holds that nothing
+  /// computed for it, where no caller reads the field on the paths they reach
+  /// (unreadUnsetValuesOf): they read as zero.
   VarKeySet UnsetHighValues;
   /// i386 PIC (I386PicAddresses.cpp): the values the CFG proved to be the
   /// return address a get-PC call pushed, outside unlinked ELF objects, and
@@ -528,6 +527,14 @@ private:
   void indexMedDefinitions();
   const MedOp *uniqueMedDefinition(const MedVar &V);
   const PhiNode *uniqueMedPhi(const MedVar &V);
+  /// The bytes a SUBBYTES takes of one member of a call's record of return
+  /// registers.  The record's bytes are its members packed in order, while C
+  /// pads `{uint32_t, double}` to align the second: the member is the one
+  /// packed there.  A floating member's bits come from its value, not from an
+  /// integer slice, which C has none of.  Nothing for another operation, for
+  /// bytes of two members, and for an integer member of a record C lays out
+  /// as it is packed, which a slice of the whole reads.
+  ExprPtr packedRecordMember(const MedOp &Op);
   ExprPtr sourceBitSlice(const ExprPtr &Value, uint64_t ByteOffset,
                          uint16_t Bytes, unsigned Depth = 0);
   ExprPtr sourceRecordFromWords(const SourceParameterTypeHint &Parameter,

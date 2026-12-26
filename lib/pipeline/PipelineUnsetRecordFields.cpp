@@ -5,23 +5,27 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// A function returning an integer pair whose high half some returns leave
-/// as the function was entered, where no parameter arrives, computes nothing
-/// there: Rust returns `Option<&[u8]>`'s `None` as a zero pointer and
-/// whatever RDX held.  Where those returns give the low half one constant,
-/// the function's address reaches nothing but direct calls the run converted,
-/// and each call reads the high half only past a test that finds the low half
-/// other than that constant, no caller reads what those returns leave, and
-/// they may return any value there (MedFunc::UnsetRecordFieldsUnread).
+/// A function returning an integer and a second field, whose register some
+/// returns leave as the function was entered, where no parameter arrives, or
+/// as a call left it, computes nothing there: Rust returns `Option<&[u8]>`'s
+/// `None` as a zero pointer and whatever RDX held, and `Option<f64>`'s as a
+/// zero tag and whatever XMM0 did.  Where those returns give the integer one
+/// constant, the function's address reaches nothing but direct calls the run
+/// converted, and each call reads the second field only past a test that
+/// finds the integer other than that constant, no caller reads what those
+/// returns leave, and they may return any value there
+/// (MedFunc::UnsetRecordFieldsUnread).
 ///
 //===----------------------------------------------------------------------===//
 
+#include "PipelineResultSources.h"
 #include "PipelineReturnModelingDetail.h"
 #include "X86/X64DirectBranchSites.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
@@ -49,13 +53,70 @@ using ValueKey = std::tuple<int, int, int>;
 
 ValueKey keyOf(const MedVar &V) { return {V.Kind, V.Id, V.SSAVer}; }
 
-/// The values holding bits of a pair's low half, by the mask of the bits
-/// each holds.
+/// The values holding bits of a record's integer, its low half, by the mask
+/// of the bits each holds.
 using LowBits = std::map<ValueKey, uint64_t>;
+
+/// Where a record's second field lies, its high half: the register, and the
+/// bytes of it the field has.  A vector register holds more than the field,
+/// and what lies above it belongs to no field.
+struct HighHalf {
+  uint64_t RegOff = 0;
+  uint16_t Bytes = 0;
+  bool Vector = false;
+
+  bool overlaps(const MedVar &Value) const {
+    return Value.Kind == MedVar::Reg && Value.Size &&
+           Value.RegOff < RegOff + Bytes && RegOff < Value.RegOff + Value.Size;
+  }
+};
+
+/// The high half of the record \p Func returns, where it returns an integer
+/// and a second field.
+std::optional<HighHalf> highHalfOf(const MedFunc &Func,
+                                   const TargetRegInfo &TRI) {
+  if (Func.MultiReturn.size() != 2 || Func.MultiReturn[0].IsFP ||
+      Func.MultiReturn[0].RegOff != TRI.IntReturnRegs[0])
+    return std::nullopt;
+  const MedReturnReg &Second = Func.MultiReturn[1];
+  if (!Second.IsFP && Second.RegOff == TRI.IntReturnRegs[1])
+    return HighHalf{Second.RegOff, uint16_t(TRI.PointerSize), false};
+  if (Second.IsFP && Second.Size && TRI.hasFPReturnReg() &&
+      Second.RegOff == TRI.FPReturnReg)
+    return HighHalf{Second.RegOff, Second.Size, true};
+  return std::nullopt;
+}
 
 /// The bits of a value \p Bytes wide.
 uint64_t bytesMask(unsigned Bytes) {
   return Bytes >= 8 ? ~uint64_t(0) : (uint64_t(1) << (8 * Bytes)) - 1;
+}
+
+/// Whether \p Func hands its caller what \p High's register holds at its
+/// returns.
+bool returnsRegister(const MedFunc &Func, const HighHalf &High) {
+  if (llvm::any_of(Func.MultiReturn, [&](const MedReturnReg &Field) {
+        return Field.RegOff == High.RegOff;
+      }))
+    return true;
+  return High.Vector && !Func.FPReturnViaX87 &&
+         (Func.ReturnsVectorRegister ||
+          (Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Float));
+}
+
+/// The functions of a run, by entry.
+using ModuleFunctions = std::map<va_t, const MedFunc *>;
+
+/// Whether \p Op is a call whose output lies in \p High's vector register
+/// although its callee, a function of \p Module, returns nothing there: the
+/// `vzeroupper` after it reads the register whatever the callee left in it.
+bool hasLeftoverOutput(const MedOp &Op, const HighHalf &High,
+                       const ModuleFunctions &Module) {
+  if (!High.Vector || Op.Opcode != NdOp::CALL || !Op.CallSiteId ||
+      !Op.NumInputs || !Op.Inputs[0].isConst() || !High.overlaps(Op.Output))
+    return false;
+  const auto Callee = Module.find(Op.Inputs[0].ConstVal);
+  return Callee != Module.end() && !returnsRegister(*Callee->second, High);
 }
 
 /// The operation defining each value of a function.
@@ -101,13 +162,40 @@ std::optional<uint64_t> constantOf(const Definitions &Defs, MedVar V) {
   return std::nullopt;
 }
 
-/// Whether the values the high register holds that nothing computed for it
-/// (unknownValuesOf) reach nothing but copies, views and joins of them, and
+/// Whether \p Func depends on no byte of \p Unknown, the values its vector
+/// register \p High holds that nothing computed for it, but to return them.
+/// A scalar operation keeps the lanes above its own from the register
+/// (`cvtsi2sd eax, xmm0`), which reads none of them for the field.
+bool unknownFloatOnlyReturned(const MedFunc &Func, const HighHalf &High,
+                              const std::vector<MedVar> &Unknown,
+                              const TargetRegInfo &TRI) {
+  MedByteDemand Demand(TRI, /*OtherRegistersRead=*/false);
+  for (const MedBlock &Block : Func.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      Demand.define(Phi);
+    for (const MedOp &Op : Block.Ops)
+      Demand.define(Op);
+  }
+  // No RETURN names the register: what the function computes for it is read.
+  for (const MedOp *Write : lastWrites(Func, High.RegOff, TRI).Ops)
+    if (!isMedCall(*Write) && isRegisterValue(Write->Output, High.RegOff))
+      Demand.need(Write->Output, (MedByteMask(1) << High.Bytes) - 1);
+  Demand.settle();
+  return llvm::none_of(
+      Unknown, [&](const MedVar &Value) { return Demand.reads(Value); });
+}
+
+/// Whether \p Unknown, the values the high register holds that nothing
+/// computed for it, reach nothing but copies, views and joins of them, and
 /// returns.
-bool unknownHighOnlyReturned(const MedFunc &Func, uint64_t High,
-                             uint16_t Word) {
+bool unknownHighOnlyReturned(const MedFunc &Func, const HighHalf &High,
+                             const std::vector<MedVar> &Unknown,
+                             const TargetRegInfo &TRI) {
+  if (High.Vector)
+    return Unknown.empty() ||
+           unknownFloatOnlyReturned(Func, High, Unknown, TRI);
   std::set<ValueKey> Carried;
-  for (const MedVar &Value : unknownValuesOf(Func, High, Word))
+  for (const MedVar &Value : Unknown)
     Carried.insert(keyOf(Value));
   // Rounds over the function until no copy or join of them is new.
   for (bool Changed = !Carried.empty(); Changed;) {
@@ -450,8 +538,8 @@ private:
 /// it.  A path the exception runtime enters answers false.
 bool unsetPathsGiveConstant(const MedFunc &Func, const Definitions &Defs,
                             const BranchFacts &Facts, const MedBlock &Block,
-                            size_t Before, const MedVar &Low, uint64_t High,
-                            uint16_t Word, const TargetRegInfo &TRI,
+                            size_t Before, const MedVar &Low,
+                            const HighHalf &High, const TargetRegInfo &TRI,
                             BinaryFormat Format,
                             const std::set<uint32_t> &ClobberingCalls,
                             bool EntryUnknown,
@@ -477,16 +565,18 @@ bool unsetPathsGiveConstant(const MedFunc &Func, const Definitions &Defs,
     for (size_t I = std::min(End, Current->Ops.size()); !Ends && I-- > 0;) {
       const MedOp &Op = Current->Ops[I];
       const MedVar &Out = Op.Output;
-      // The copy an entry seed makes of the incoming register is no write.
-      if (Out.Kind == MedVar::Reg && Out.Size && Out.RegOff < High + Word &&
-          High < Out.RegOff + Out.Size &&
-          !(Op.Opcode == NdOp::COPY && isEntryLiveInValue(Func, Out, High))) {
-        Ends = true;
-      } else if (Op.CallSiteId && ClobberingCalls.count(Op.CallSiteId)) {
+      if (Op.CallSiteId && ClobberingCalls.count(Op.CallSiteId)) {
         if (!Gives(Value))
           return false;
         Ends = true;
-      } else if (callClobbersRegister(Op, High, Word, TRI, Format)) {
+        // The copy an entry seed makes of the incoming register is no write.
+      } else if (High.overlaps(Out) &&
+                 !(Op.Opcode == NdOp::COPY &&
+                   isEntryLiveInValue(Func, Out, High.RegOff)) &&
+                 !(High.Vector && onlyViewsRegister(Op, High.RegOff))) {
+        Ends = true;
+      } else if (callClobbersRegister(Op, High.RegOff, High.Bytes, TRI,
+                                      Format)) {
         Ends = true;
       }
     }
@@ -558,25 +648,49 @@ std::vector<const MedOp *> reachingWrites(const BranchFacts &Facts,
   return Writes;
 }
 
-/// Whether \p Caller reads the high half of the pair the call at op
-/// \p CallIndex of \p Block returns only past an edge where its low half
-/// differs from \p Constant.
+/// What an operation does with input \p Input, which holds a high half at its
+/// start.
+enum class HalfUse : uint8_t {
+  /// Hands it on at the start of its output, or a view of it.
+  Carries,
+  /// Takes only bytes of a vector register that lie above it.
+  Misses,
+  /// Anything else.
+  Reads,
+};
+HalfUse useOfHalf(const MedOp &Op, uint8_t Input, const HighHalf &High) {
+  if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
+    return HalfUse::Carries;
+  if (Op.Opcode == NdOp::SUBBYTES && Input == 0 && Op.NumInputs == 2 &&
+      Op.Inputs[1].isConst()) {
+    if (!High.Vector || Op.Inputs[1].ConstVal == 0)
+      return HalfUse::Carries;
+    return Op.Inputs[1].ConstVal >= High.Bytes ? HalfUse::Misses
+                                               : HalfUse::Reads;
+  }
+  // The register whole again, with other lanes above the half.
+  if (High.Vector && ((Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1) ||
+                      (Op.Opcode == NdOp::CONCAT && Input == 1)))
+    return HalfUse::Carries;
+  return HalfUse::Reads;
+}
+
+/// Whether \p Caller reads the high half \p High of the record the call at op
+/// \p CallIndex of \p Block returns only past an edge where its low half,
+/// the integer at \p Low, differs from \p Constant.
 bool highHalfReadOnlyPast(const MedFunc &Caller, const BranchFacts &Facts,
                           const MedBlock &Block, size_t CallIndex,
-                          uint64_t Constant, uint64_t Low, uint64_t High,
-                          uint16_t Word, const TargetRegInfo &TRI,
-                          BinaryFormat Format) {
+                          uint64_t Constant, uint64_t Low, const HighHalf &High,
+                          const TargetRegInfo &TRI, BinaryFormat Format) {
   const MedOp &Call = Block.Ops[CallIndex];
-  const auto Overlaps = [&](const MedVar &V, uint64_t RegOff) {
-    return V.Kind == MedVar::Reg && V.RegOff < RegOff + Word &&
-           RegOff < V.RegOff + V.Size;
-  };
   LowBits Lows;
   std::set<ValueKey> Highs;
   // What the call leaves in the high register as a clobber is the half too.
   for (const MedCallClobber &Clobber : Caller.CallClobbers)
-    if (Clobber.CallSiteId == Call.CallSiteId && Overlaps(Clobber.Value, High))
+    if (Clobber.CallSiteId == Call.CallSiteId && High.overlaps(Clobber.Value))
       Highs.insert(keyOf(Clobber.Value));
+  if (High.overlaps(Call.Output))
+    Highs.insert(keyOf(Call.Output));
   // A call no record replaced returns the low half alone.
   if (Call.Output.Kind == MedVar::Reg && Call.Output.RegOff == Low)
     Lows.emplace(keyOf(Call.Output), bytesMask(Call.Output.Size));
@@ -592,7 +706,7 @@ bool highHalfReadOnlyPast(const MedFunc &Caller, const BranchFacts &Facts,
       const uint64_t Bytes = Field.Size ? Field.Size : 8;
       if (Field.RegOff == Low)
         LowField.emplace(At, Bytes);
-      if (Field.RegOff == High)
+      if (Field.RegOff == High.RegOff)
         HighField.emplace(At, Bytes);
       At += Bytes;
     }
@@ -652,10 +766,11 @@ bool highHalfReadOnlyPast(const MedFunc &Caller, const BranchFacts &Facts,
           if (!Carried.count(Value))
             continue;
           const bool ViaJoin = Joined.count(Value) != 0;
-          const bool Carries = (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) ||
-                               (Op.Opcode == NdOp::SUBBYTES && I == 0 &&
-                                Op.NumInputs == 2 && Op.Inputs[1].isConst());
-          if (Carries && Op.Output.Size && !Op.Output.isConst()) {
+          const HalfUse Use = useOfHalf(Op, I, High);
+          if (Use == HalfUse::Misses)
+            continue;
+          if (Use == HalfUse::Carries && Op.Output.Size &&
+              !Op.Output.isConst()) {
             Changed |= Carried.insert(keyOf(Op.Output)).second;
             if (ViaJoin)
               Changed |= Joined.insert(keyOf(Op.Output)).second;
@@ -668,17 +783,15 @@ bool highHalfReadOnlyPast(const MedFunc &Caller, const BranchFacts &Facts,
         }
     }
   }
-  // A return of a caller whose record holds the high register, which the
-  // half reaches from the call (left there by the call itself, or a copy),
-  // hands it on.
-  if (llvm::any_of(Caller.MultiReturn, [&](const MedReturnReg &Field) {
-        return Field.RegOff == High;
-      }))
+  // A return of a caller that hands the high register back, which the half
+  // reaches from the call (left there by the call itself, or a copy), hands
+  // it on.
+  if (returnsRegister(Caller, High))
     for (const MedBlock &B : Caller.Blocks)
       for (size_t I = 0; I < B.Ops.size(); ++I)
         if (B.Ops[I].Opcode == NdOp::RETURN)
-          for (const MedOp *Write :
-               reachingWrites(Facts, B, I, High, Word, TRI, Format)) {
+          for (const MedOp *Write : reachingWrites(Facts, B, I, High.RegOff,
+                                                   High.Bytes, TRI, Format)) {
             if (Write != &Call && !Carried.count(keyOf(Write->Output)))
               continue;
             if (Joined.count(keyOf(Write->Output)))
@@ -702,30 +815,42 @@ void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   if (!CallersComplete || Img.Arch != Arch::X64 || TRI.IntReturnRegs.size() < 2)
     return;
-  const uint64_t Low = TRI.IntReturnRegs[0], High = TRI.IntReturnRegs[1];
-  const uint16_t Word = TRI.PointerSize;
+  const uint64_t Low = TRI.IntReturnRegs[0];
   const BinaryFormat Format = Img.abiFormat();
-  // Each pair whose paths that leave the high half as entered give the low
-  // half one constant, by entry.  The high register's entry value may reach
-  // nothing but returns.
-  std::map<va_t, uint64_t> Unset;
+  // Each record whose paths that leave the high half unknown give the low
+  // half one constant, by entry.  Those unknown values may reach nothing but
+  // returns.
+  struct UnsetHalf {
+    HighHalf High;
+    uint64_t Constant = 0;
+  };
+  std::map<va_t, UnsetHalf> Unset;
+  ModuleFunctions Module;
+  for (const MedFunc &Func : Result.MedFuncs)
+    Module.emplace(Func.Entry, &Func);
   for (const MedFunc &Func : Result.MedFuncs) {
-    if (Func.MultiReturn.size() != 2 || Func.MultiReturn[0].IsFP ||
-        Func.MultiReturn[1].IsFP || Func.MultiReturn[0].RegOff != Low ||
-        Func.MultiReturn[1].RegOff != High ||
-        !unknownHighOnlyReturned(Func, High, Word))
+    const std::optional<HighHalf> High = highHalfOf(Func, TRI);
+    if (!High)
+      continue;
+    std::vector<MedVar> Unknown =
+        unknownValuesOf(Func, High->RegOff, High->Bytes);
+    std::set<uint32_t> ClobberingCalls;
+    for (const MedCallClobber &Clobber : Func.CallClobbers)
+      if (High->overlaps(Clobber.Value))
+        ClobberingCalls.insert(Clobber.CallSiteId);
+    for (const MedBlock &Block : Func.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (hasLeftoverOutput(Op, *High, Module)) {
+          Unknown.push_back(Op.Output);
+          ClobberingCalls.insert(Op.CallSiteId);
+        }
+    if (!unknownHighOnlyReturned(Func, *High, Unknown, TRI))
       continue;
     const Definitions Defs(Func);
     const BranchFacts Facts(Func);
-    std::set<uint32_t> ClobberingCalls;
-    for (const MedCallClobber &Clobber : Func.CallClobbers)
-      if (Clobber.Value.Kind == MedVar::Reg &&
-          Clobber.Value.RegOff < High + Word &&
-          High < Clobber.Value.RegOff + Clobber.Value.Size)
-        ClobberingCalls.insert(Clobber.CallSiteId);
     const bool EntryUnknown = llvm::none_of(Func.Params, [&](const MedVar &P) {
-      return P.RegOff != kNoParamReg && P.RegOff < High + Word &&
-             High < P.RegOff + std::max<uint16_t>(P.Size, 1);
+      return P.RegOff != kNoParamReg && P.RegOff < High->RegOff + High->Bytes &&
+             High->RegOff < P.RegOff + std::max<uint16_t>(P.Size, 1);
     });
     std::optional<uint64_t> Constant;
     bool Holds = true;
@@ -736,11 +861,11 @@ void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
           continue;
         Holds = Op.NumInputs &&
                 unsetPathsGiveConstant(Func, Defs, Facts, Block, I,
-                                       Op.Inputs[0], High, Word, TRI, Format,
+                                       Op.Inputs[0], *High, TRI, Format,
                                        ClobberingCalls, EntryUnknown, Constant);
       }
     if (Holds && Constant)
-      Unset.emplace(Func.Entry, *Constant);
+      Unset.emplace(Func.Entry, UnsetHalf{*High, *Constant});
   }
   if (Unset.empty())
     return;
@@ -768,8 +893,9 @@ void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
         Calls[Callee->first].insert(Op.Addr);
         if (!Facts)
           Facts.emplace(Caller);
-        if (!highHalfReadOnlyPast(Caller, *Facts, Block, I, Callee->second, Low,
-                                  High, Word, TRI, Format))
+        if (!highHalfReadOnlyPast(Caller, *Facts, Block, I,
+                                  Callee->second.Constant, Low,
+                                  Callee->second.High, TRI, Format))
           Unset.erase(Callee);
       }
   }
@@ -796,9 +922,19 @@ void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
     if (!Converted())
       Unset.erase(Site.Target);
   }
-  for (MedFunc &Func : Result.MedFuncs)
-    if (Unset.count(Func.Entry))
-      Func.UnsetRecordFieldsUnread = true;
+  for (MedFunc &Func : Result.MedFuncs) {
+    const auto Found = Unset.find(Func.Entry);
+    if (Found == Unset.end())
+      continue;
+    Func.UnsetRecordFieldsUnread = true;
+    // What a call left is its clobber, which both routes make zero.
+    for (MedBlock &Block : Func.Blocks)
+      for (MedOp &Op : Block.Ops)
+        if (hasLeftoverOutput(Op, Found->second.High, Module)) {
+          Func.CallClobbers.push_back({Op.Output, Op.CallSiteId});
+          Op.Output = {};
+        }
+  }
 }
 
 } // namespace neverd

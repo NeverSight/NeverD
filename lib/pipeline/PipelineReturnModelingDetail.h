@@ -55,11 +55,13 @@ bool forwardsRegisterResults(const MedOp &Call, const MedOp &Return);
 /// just before it, or a call an only-predecessor chain reaches with no other
 /// call between them and no write of a register of \p Fields but the one
 /// the RETURN reads, which it then reads from the call itself, as the stack
-/// protector's check between the call and the return of `return g(x);`.  Its
-/// block and operation indices, or none.
+/// protector's check between the call and the return of `return g(x);`.  A
+/// call that may change one of \p Fields at most, a scalar's result register,
+/// forwards no record.  Its block and operation indices, or none.
 std::optional<std::pair<size_t, size_t>>
 forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
-                     const std::vector<MedReturnReg> &Fields);
+                     const std::vector<MedReturnReg> &Fields,
+                     const TargetRegInfo &TRI);
 
 /// Widen every callee that returns a 64-bit integer in a register pair to an
 /// i64 return, and remodel the call sites (including loop-carried i64
@@ -90,6 +92,19 @@ void materializeGoStackResults(const BinaryImage &Img, PipelineResult &Result,
 /// Learn each callee's multi-register return shape from its direct callers'
 /// field-extract remodeling and re-type the callee to match.  64-bit targets.
 void recoverStructReturnFromCallers(const BinaryImage &Img,
+                                    PipelineResult &Result);
+
+/// Whether recoverMixedRecordsFromCallers settles the records of \p Img's
+/// functions, so that conversion leaves them to it
+/// (LowToMedConverter::setSettlesCalleeRecords).
+bool settlesMixedRecords(const BinaryImage &Img);
+
+/// Give a function of this module whose callers read both an integer and a
+/// floating result of it the record of the two (MedFunc::MultiReturn), where
+/// no one call shows both: a caller that hands a register back as the call
+/// left it passes on what its own callers read.  Only where a record's
+/// eightbytes come back in both register banks, System V x86-64.
+void recoverMixedRecordsFromCallers(const BinaryImage &Img,
                                     PipelineResult &Result);
 
 /// Type a callee that returns a whole vector in its FP return register, as
@@ -207,12 +222,13 @@ bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
                                          PipelineResult &Probe,
                                          const DebugContext *Dbg);
 
-/// Mark each function returning an integer pair whose returns that leave the
-/// high half as the function was entered give the low half one constant,
-/// whose address reaches only direct calls the run converted, and whose calls
-/// read the high half only past a test finding the low half other than that
-/// constant (MedFunc::UnsetRecordFieldsUnread).  Only on x86-64, and only
-/// where \p CallersComplete.
+/// Mark each function returning an integer and a second integer or float
+/// whose returns that leave the second as the function was entered, or as a
+/// call left it, give the first one constant, whose address reaches only
+/// direct calls the run converted, and whose calls read the second only past
+/// a test finding the first other than that constant
+/// (MedFunc::UnsetRecordFieldsUnread).  Only on x86-64, and only where
+/// \p CallersComplete.
 void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
                                   PipelineResult &Result, bool CallersComplete);
 

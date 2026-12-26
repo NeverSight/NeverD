@@ -20,7 +20,10 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedBoundCallStackArguments.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -258,6 +261,64 @@ TEST(MedCachedCallTarget, RejectsInterveningCallsAndMayAliasWrites) {
                   {MedVar::makeConst(0x2000, 8)})
              : op(NdOp::STORE, {}, {value(99), MedVar::makeConst(0, 8)}));
     EXPECT_FALSE(resolvePreSSAMedCallTarget(B, value(5), Arch::X64));
+  }
+}
+
+TEST(MedCachedCallTarget, ACallKeepsTheRegistersTheConventionHasItKeep) {
+  // `lea f(%rip), %rbx; call *%rbx; ...; call *%rbx`: the second call reaches
+  // f where the image's convention has the first keep the register.
+  struct Case {
+    Arch Architecture;
+    BinaryFormat Format;
+    uint64_t Register;
+    bool Kept;
+  };
+  for (const Case &C : {
+           Case{Arch::X64, BinaryFormat::ELF, x86reg::RBX, true},
+           Case{Arch::X64, BinaryFormat::ELF, x86reg::R11, false},
+           Case{Arch::X64, BinaryFormat::ELF, x86reg::RSI, false},
+           Case{Arch::X64, BinaryFormat::COFF, x86reg::RSI, true},
+           Case{Arch::X64, BinaryFormat::COFF, x86reg::R10, false},
+           Case{Arch::X86, BinaryFormat::ELF, x86reg::RSI, true},
+           Case{Arch::X86, BinaryFormat::ELF, x86reg::RDX, false},
+           Case{Arch::AArch64, BinaryFormat::ELF, a64reg::X19, true},
+           Case{Arch::AArch64, BinaryFormat::ELF, a64reg::X9, false},
+           Case{Arch::AArch64, BinaryFormat::ELF, a64reg::X30, false},
+           Case{Arch::ARM, BinaryFormat::ELF, armreg::R4, true},
+           Case{Arch::ARM, BinaryFormat::ELF, armreg::R12, false},
+       }) {
+    SCOPED_TRACE(testing::Message()
+                 << getArchName(C.Architecture) << " register " << C.Register);
+    const TargetRegInfo &TRI = getTargetRegInfo(C.Architecture);
+    const uint16_t Bytes = TRI.PointerSize;
+    BinaryImage Image;
+    Image.Arch = C.Architecture;
+    Image.Format = C.Format;
+    const MedVar Kept = reg(1, C.Register, Bytes);
+    MedBlock B;
+    B.Ops = {op(NdOp::COPY, Kept, {MedVar::makeConst(0x1234, Bytes)}),
+             op(NdOp::INDIR_CALL, {}, {Kept})};
+    const auto Target =
+        resolvePreSSAMedCallTarget(B, Kept, C.Architecture, nullptr, &Image);
+    ASSERT_EQ(Target.has_value(), C.Kept);
+    if (Target) {
+      // SSA renaming keeps no less, so both name the same value.
+      EXPECT_FALSE(
+          callClobbersRegister(B.Ops.back(), C.Register, Bytes, TRI, C.Format));
+      EXPECT_FALSE(Target->ThroughSlot);
+      EXPECT_EQ(Target->Address, 0x1234u);
+    }
+    // Nothing says so without an image, nor does Go's own convention.
+    EXPECT_FALSE(resolvePreSSAMedCallTarget(B, Kept, C.Architecture));
+    Image.ExceptionMetadata.GoModule.emplace();
+    EXPECT_FALSE(
+        resolvePreSSAMedCallTarget(B, Kept, C.Architecture, nullptr, &Image));
+    // A write of a part of it between the calls leaves another value.
+    Image.ExceptionMetadata.GoModule.reset();
+    B.Ops.push_back(
+        op(NdOp::COPY, reg(2, C.Register, 2), {MedVar::makeConst(0x5678, 2)}));
+    EXPECT_FALSE(
+        resolvePreSSAMedCallTarget(B, Kept, C.Architecture, nullptr, &Image));
   }
 }
 

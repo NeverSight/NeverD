@@ -481,8 +481,8 @@ ExprPtr MedToHighConverter::medvarToExpr(const MedVar &V) {
   // The proven GOT base of an unlinked i386 object is address zero.
   if (I386GotBase.count(varKey(V)))
     return HighExpr::makeConst(0, V.Size, ConstantAddressProvenance::Scalar);
-  // So is what nothing computed for a pair's high register where no caller
-  // reads it.
+  // So is what nothing computed for a record's second register where no
+  // caller reads it.
   if (!V.isConst() && UnsetHighValues.count(varKey(V)))
     return HighExpr::makeConst(0, V.Size, ConstantAddressProvenance::Scalar);
   // A proven get-PC value is the return address its call pushed, and a
@@ -977,6 +977,38 @@ ExprPtr MedToHighConverter::sourceBitSlice(const ExprPtr &Value,
   return Slice;
 }
 
+ExprPtr MedToHighConverter::packedRecordMember(const MedOp &Op) {
+  if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+      !Op.Inputs[1].isConst())
+    return {};
+  const auto Found = SourceRecordValues.find(varKey(Op.Inputs[0]));
+  if (Found == SourceRecordValues.end() || !Found->second->RegisterReturnRecord)
+    return {};
+  const TypeRef &Record = Found->second;
+  const uint64_t From = Op.Inputs[1].ConstVal;
+  uint64_t Packed = 0;
+  for (size_t I = 0; I < Record->Fields.size(); ++I) {
+    const TypeRef &Member = Record->Fields[I];
+    if (From < Packed)
+      return {};
+    if (From - Packed < Member->Size) {
+      const bool Floating = Member->Kind == NdTypeKind::Float;
+      if ((!Floating && Op.Inputs[0].Size == Record->Size) ||
+          Op.Output.Size > Member->Size - (From - Packed))
+        return {};
+      ExprPtr Value = HighExpr::makeRecordField(
+          HighExpr::makeVar(Op.Inputs[0], Record),
+          static_cast<uint16_t>(Record->FieldOffsets[I]), Member->Size);
+      if (Floating)
+        Value =
+            HighExpr::makeBitCast(Value, NdType::makeInt(Member->Size, false));
+      return sourceBitSlice(Value, From - Packed, Op.Output.Size);
+    }
+    Packed += Member->Size;
+  }
+  return {};
+}
+
 ExprPtr MedToHighConverter::sourceFloatValue(const MedVar &Value,
                                              uint16_t Bytes) {
   return sourceScalarValue(Value, NdType::makeFloat(Bytes));
@@ -1256,11 +1288,9 @@ void MedToHighConverter::buildExpressions(const MedFunc &Med) {
   collectI386GotBase(Med);
   collectI386PcRootedValues(Med);
   UnsetHighValues.clear();
-  if (const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
-      Med.UnsetRecordFieldsUnread && Registers.IntReturnRegs.size() >= 2)
-    for (const MedVar &Value : unknownValuesOf(Med, Registers.IntReturnRegs[1],
-                                               Registers.PointerSize))
-      UnsetHighValues.insert(varKey(Value));
+  for (const MedVar &Value :
+       unreadUnsetValuesOf(Med, getTargetRegInfo(TargetArch)))
+    UnsetHighValues.insert(varKey(Value));
   for (const auto &Block : Med.Blocks)
     for (const auto &Op : Block.Ops)
       if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&

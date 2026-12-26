@@ -99,52 +99,108 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   // A scalar floating return carried in a vector register is the register's
   // low lane.  A scalar operation merges its result into the register it
   // found (`cvtsi2sd`, `movsd xmm, xmm`), so the bytes above the lane can be
-  // the register's own value at entry, which no parameter supplies: unknown
-  // machine state, and no part of what the function returns.  The lane is
-  // read without them and the type's widening leaves them zero, as an unset
-  // register reads on the native route; reading the whole register would
-  // make source output fail on a value no caller observes.  Bytes the body
-  // computed stay: a caller that reads past the scalar makes the function
-  // return the whole register (recoverPackedScalarReturnFromCallers).
-  auto EntryStateFrom = [&](const MedVar &Value, uint64_t From) {
+  // the register's own value at entry, which no parameter supplies, or what a
+  // call left there: unknown machine state, and no part of what the function
+  // returns.  The lane is read without them and the type's widening leaves
+  // them zero, as an unset register reads on the native route; reading the
+  // whole register would make source output fail on a value no caller
+  // observes.  Bytes the body computed stay: a caller that reads past the
+  // scalar makes the function return the whole register
+  // (recoverPackedScalarReturnFromCallers).
+  // What a register copied whole from another holds: `movapd %xmm1, %xmm0`
+  // hands back what the lane was merged into.
+  auto CopiedFrom = [&](const MedVar &Value) -> const MedVar & {
     const MedVar *Whole = &Value;
     for (;;) {
-      if (Whole->isConst() || Whole->Kind != MedVar::Reg || lookupPhi(*Whole))
-        return false;
-      const MedOp *Def = lookupDef(*Whole);
+      const MedOp *Def =
+          Whole->isConst() || lookupPhi(*Whole) ? nullptr : lookupDef(*Whole);
+      if (!Def || Def->Opcode != NdOp::COPY || Def->NumInputs != 1 ||
+          Def->Inputs[0].isConst() || Def->Inputs[0] == Def->Output ||
+          Def->Inputs[0].Size != Whole->Size)
+        return *Whole;
+      Whole = &Def->Inputs[0];
+    }
+  };
+  // Whether the bytes of \p Value from \p From on are such unknown state on
+  // some way here.  No way's own bytes there are a result then, since the
+  // function would return garbage on the other.
+  auto UnknownFrom = [&](const MedVar &Value, uint64_t From) {
+    std::vector<const MedVar *> Work{&Value};
+    std::set<const PhiNode *> Joins;
+    while (!Work.empty()) {
+      const MedVar &Whole = CopiedFrom(*Work.back());
+      Work.pop_back();
+      if (Whole.isConst() || Whole.Kind != MedVar::Reg)
+        continue;
+      if (const PhiNode *Join = lookupPhi(Whole)) {
+        if (Joins.insert(Join).second)
+          for (const auto &Argument : Join->Args)
+            Work.push_back(&Argument.second);
+        continue;
+      }
+      const MedOp *Def = lookupDef(Whole);
       const bool EntryMarker = Def && Def->Opcode == NdOp::COPY &&
                                Def->NumInputs == 1 &&
                                Def->Inputs[0] == Def->Output;
-      if (!Def || EntryMarker)
-        return Whole->SSAVer == 0 &&
-               llvm::none_of(CurMedFunc->Params, [&](const MedVar &Parameter) {
-                 return Parameter.RegOff == Whole->RegOff;
-               });
+      if (!Def || EntryMarker) {
+        if (const MedCallClobber *Left = lookupCallClobber(Whole)) {
+          if (From >= Left->PreservedPrefixSize)
+            return true;
+          continue;
+        }
+        if (Whole.SSAVer == 0 &&
+            llvm::none_of(CurMedFunc->Params, [&](const MedVar &Parameter) {
+              return Parameter.RegOff == Whole.RegOff;
+            }))
+          return true;
+        continue;
+      }
+      // A mask over the whole register takes each byte from its own place: a
+      // sign flip of the scalar leaves the rest as unknown as it was.
+      if ((Def->Opcode == NdOp::INT_XOR || Def->Opcode == NdOp::INT_AND ||
+           Def->Opcode == NdOp::INT_OR) &&
+          Def->NumInputs == 2 && !(Def->Inputs[0] == Def->Inputs[1])) {
+        Work.push_back(&Def->Inputs[0]);
+        Work.push_back(&Def->Inputs[1]);
+        continue;
+      }
       // A later merge keeps the bytes above its own low part.
       if (Def->Opcode != NdOp::CONCAT || Def->NumInputs != 2 ||
           From < Def->Inputs[1].Size)
-        return false;
+        continue;
       const MedOp *High = lookupDef(Def->Inputs[0]);
-      if (!High || High->Opcode != NdOp::SUBBYTES || High->NumInputs != 2 ||
-          !High->Inputs[1].isConst() ||
-          High->Inputs[1].ConstVal != Def->Inputs[1].Size ||
-          High->Output.Size + Def->Inputs[1].Size != Whole->Size)
-        return false;
-      Whole = &High->Inputs[0];
+      if (High && High->Opcode == NdOp::SUBBYTES && High->NumInputs == 2 &&
+          High->Inputs[1].isConst() &&
+          High->Inputs[1].ConstVal == Def->Inputs[1].Size &&
+          High->Output.Size + Def->Inputs[1].Size == Whole.Size)
+        Work.push_back(&High->Inputs[0]);
     }
+    return false;
   };
   auto ReturnRegisterValue = [&](const MedVar &Register) -> llvm::Value * {
-    if (CurMedFunc && RetTy->isVectorTy() && CurMedFunc->ReturnType &&
-        CurMedFunc->ReturnType->Kind == NdTypeKind::Float &&
-        !CurMedFunc->ReturnsVectorRegister && !CurMedFunc->FPReturnViaX87)
-      if (const MedOp *Def = lookupDef(Register);
-          Def && Def->Opcode == NdOp::CONCAT && Def->NumInputs == 2 &&
-          !Def->Inputs[1].isConst() &&
-          Def->Inputs[1].Size == CurMedFunc->ReturnType->Size &&
-          Def->Inputs[1].Size < Register.Size &&
-          EntryStateFrom(Register, Def->Inputs[1].Size))
-        return GetReturnValue(Def->Inputs[1]);
-    return GetReturnValue(Register);
+    if (!CurMedFunc || !RetTy->isVectorTy() || !CurMedFunc->ReturnType ||
+        CurMedFunc->ReturnType->Kind != NdTypeKind::Float ||
+        CurMedFunc->ReturnsVectorRegister || CurMedFunc->FPReturnViaX87 ||
+        CurMedFunc->ReturnType->Size >= Register.Size ||
+        !UnknownFrom(Register, CurMedFunc->ReturnType->Size))
+      return GetReturnValue(Register);
+    const uint16_t Scalar = CurMedFunc->ReturnType->Size;
+    if (const MedOp *Def = lookupDef(CopiedFrom(Register));
+        Def && Def->Opcode == NdOp::CONCAT && Def->NumInputs == 2 &&
+        !Def->Inputs[1].isConst() && Def->Inputs[1].Size == Scalar)
+      return GetReturnValue(Def->Inputs[1]);
+    // A join or a mask holds the scalar in its low bytes.
+    llvm::Value *Whole = GetReturnValue(Register);
+    if (Whole && !Whole->getType()->isIntegerTy() &&
+        Whole->getType()->getPrimitiveSizeInBits().getFixedValue())
+      Whole = Builder.CreateBitCast(
+          Whole,
+          Builder.getIntNTy(static_cast<unsigned>(
+              Whole->getType()->getPrimitiveSizeInBits().getFixedValue())));
+    return Whole && Whole->getType()->isIntegerTy() &&
+                   Whole->getType()->getIntegerBitWidth() > Scalar * 8u
+               ? Builder.CreateTrunc(Whole, Builder.getIntNTy(Scalar * 8u))
+               : Whole;
   };
   llvm::Value *FilterResult = nullptr;
   if (AnalysisRecoveryForSource && TargetArch == Arch::X86 &&
@@ -238,24 +294,48 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           RetBlk = &Blk;
           break;
         }
-    auto findRegVar = [&](uint64_t RegOff) -> const MedVar * {
-      if (RetBlk) {
-        const MedVar *RV = nullptr;
-        for (auto RIt = RetBlk->Ops.rbegin(); RIt != RetBlk->Ops.rend();
-             ++RIt) {
-          if (&*RIt == &Op)
-            continue;
-          if (RIt->Output.Kind == MedVar::Reg && RIt->Output.Size > 0 &&
-              RIt->Output.RegOff == RegOff &&
-              (!RV || RIt->Output.Size > RV->Size))
-            RV = &RIt->Output;
-        }
-        if (!RV)
-          if (const PhiNode *Phi = aggregateReturnPhi(*RetBlk, RegOff))
-            RV = &Phi->Output;
-        if (RV)
-          return RV;
+    // What the last write in \p Block leaves in the \p Size bytes at
+    // \p RegOff, in its widest view, or what a call after that write does.
+    MedVar Unspecified;
+    auto lastValueIn = [&](const MedBlock &Block, uint64_t RegOff,
+                           uint16_t Size) -> const MedVar * {
+      const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
+      const BinaryFormat Format = Img ? Img->abiFormat() : TargetFormat;
+      const MedVar *Last = nullptr;
+      for (auto RIt = Block.Ops.rbegin(); RIt != Block.Ops.rend(); ++RIt) {
+        if (&*RIt == &Op)
+          continue;
+        const bool Writes = RIt->Output.Kind == MedVar::Reg &&
+                            RIt->Output.Size > 0 &&
+                            RIt->Output.RegOff == RegOff;
+        if (Writes && (!Last || RIt->Output.Size > Last->Size))
+          Last = &RIt->Output;
+        if (RIt->Opcode != NdOp::CALL && RIt->Opcode != NdOp::INDIR_CALL)
+          continue;
+        if (Writes)
+          return Last;
+        if (!callClobbersRegister(*RIt, RegOff, Size, Registers, Format))
+          continue;
+        if (Last)
+          return Last;
+        for (const MedCallClobber *Left : clobbersAtCall(RIt->CallSiteId))
+          if (Left->Value.Kind == MedVar::Reg && Left->Value.RegOff == RegOff &&
+              (!Last || Left->Value.Size > Last->Size))
+            Last = &Left->Value;
+        if (Last)
+          return Last;
+        Unspecified = MedVar::makeUnspecified(Size, TargetArch);
+        return &Unspecified;
       }
+      if (!Last)
+        if (const PhiNode *Phi = aggregateReturnPhi(Block, RegOff))
+          return &Phi->Output;
+      return Last;
+    };
+    auto findRegVar = [&](uint64_t RegOff, uint16_t Size) -> const MedVar * {
+      if (RetBlk)
+        if (const MedVar *RV = lastValueIn(*RetBlk, RegOff, Size))
+          return RV;
       // Predecessor walk (shared epilogue / value computed upstream).
       if (RetBlk) {
         std::set<int> Visited{RetBlk->Id};
@@ -267,16 +347,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               BId >= static_cast<int>(CurMedFunc->Blocks.size()))
             continue;
           auto &B = CurMedFunc->Blocks[BId];
-          const MedVar *RV = nullptr;
-          for (auto BIt = B.Ops.rbegin(); BIt != B.Ops.rend(); ++BIt)
-            if (BIt->Output.Kind == MedVar::Reg && BIt->Output.Size > 0 &&
-                BIt->Output.RegOff == RegOff &&
-                (!RV || BIt->Output.Size > RV->Size))
-              RV = &BIt->Output;
-          if (!RV)
-            if (const PhiNode *Phi = aggregateReturnPhi(B, RegOff))
-              RV = &Phi->Output;
-          if (RV)
+          if (const MedVar *RV = lastValueIn(B, RegOff, Size))
             return RV;
           for (int P : B.Preds)
             Work.push_back(P);
@@ -308,14 +379,14 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // function was entered (MedFunc::UnsetRecordFieldsUnread), as the native
     // route's return lowering decides.
     const auto UnsetFieldUnread = [&](const MedReturnReg &Field) {
-      const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
       return CurMedFunc->UnsetRecordFieldsUnread && RetBlk &&
-             Registers.IntReturnRegs.size() >= 2 &&
-             Field.RegOff == Registers.IntReturnRegs[1] &&
+             CurMedFunc->MultiReturn.size() == 2 &&
+             Field.RegOff == CurMedFunc->MultiReturn[1].RegOff &&
              returnLeavesEntryValue(
                  *CurMedFunc, *RetBlk,
                  static_cast<size_t>(&Op - RetBlk->Ops.data()), Field.RegOff,
-                 Field.Size, Registers, Img ? Img->abiFormat() : TargetFormat);
+                 Field.Size, getTargetRegInfo(TargetArch),
+                 Img ? Img->abiFormat() : TargetFormat);
     };
     llvm::Value *Agg = llvm::UndefValue::get(ST);
     for (unsigned I = 0;
@@ -324,7 +395,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       const bool Forwarded =
           I == 0 &&
           hasPropagatedFirstPairWord(Op, TargetArch, CurMedFunc->MultiReturn);
-      const MedVar *RV = Forwarded ? &Op.Inputs[0] : findRegVar(RR.RegOff);
+      const MedVar *RV =
+          Forwarded ? &Op.Inputs[0] : findRegVar(RR.RegOff, RR.Size);
       auto *FT = ST->getElementType(I);
       llvm::Value *V = nullptr;
       if (RV) {

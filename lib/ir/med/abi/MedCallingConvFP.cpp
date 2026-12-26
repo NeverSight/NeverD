@@ -363,8 +363,9 @@ void detectFPParams(
     llvm::SmallVector<ValueKey, 16> Work;
     // The values that hold the incoming bytes they carry in place: the
     // live-in itself, its widening from its own low bytes (`vzeroupper`),
-    // and a join only of such values and values that carry none.  Like a
-    // register the code leaves alone, they hand a caller back nothing new.
+    // and a join of such values with values that carry none, or only above a
+    // scalar the code wrote (FreshLow).  Like a register the code leaves
+    // alone, they hand a caller back nothing new.
     llvm::DenseSet<ValueKey> InPlace{valueKey(LiveIn)};
     auto carried = [&](const MedVar &V) -> uint64_t {
       if (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp)
@@ -419,6 +420,24 @@ void detectFPParams(
       record(Output, Mask & byteMask(Output.Size));
       return true;
     };
+    // Carries \p Mask into \p Output as carry does, the low \p Fresh bytes of
+    // which the code wrote itself.
+    auto carryBeside = [&](const MedVar &Output, uint64_t Mask,
+                           uint16_t Fresh) {
+      if (keepsLanesOnly(Output, Mask, Fresh))
+        return true;
+      if (Fresh && !(Mask & byteMask(Fresh)))
+        FreshLow[valueKey(Output)] = Fresh;
+      else if (FreshLow.erase(valueKey(Output)))
+        Work.push_back(valueKey(Output));
+      return carry(Output, Mask);
+    };
+    // The low bytes of \p V the code wrote itself, below the incoming bytes it
+    // carries.
+    auto freshLow = [&](const MedVar &V) -> uint16_t {
+      const auto It = FreshLow.find(valueKey(V));
+      return It == FreshLow.end() ? 0 : It->second;
+    };
     // Whether \p Op observes an incoming byte; otherwise carry them on.
     auto observes = [&](const MedOp &Op) {
       llvm::SmallVector<uint64_t, 4> In(Op.NumInputs, 0);
@@ -433,33 +452,31 @@ void detectFPParams(
         if (Op.NumInputs != 1 ||
             (Op.Opcode == NdOp::INT_ZEXT && Op.Output.Size < Op.Inputs[0].Size))
           return true;
-        if (isSelfCopy(Op)) {
-          if (InPlace.contains(valueKey(Op.Inputs[0])))
-            InPlace.insert(valueKey(Op.Output));
-          record(Op.Output, In[0] & byteMask(Op.Output.Size));
-          return false;
-        }
-        // A vector register widened from its own low bytes (`vzeroupper`,
-        // a VEX upper clear) keeps its value in place, which hands a caller
-        // back nothing new, as a register the code leaves alone does not.
-        // Only the incoming register's own bytes stay in place: bytes moved
-        // in from another register (`fmov d0, d1`, which widens d0) are
-        // handed back as any other write of a return register is.
-        if (Op.Opcode == NdOp::INT_ZEXT && Op.Output.Kind == MedVar::Reg &&
+        // A copy of the register onto itself, and a vector register widened
+        // from its own low bytes (`vzeroupper`, a VEX upper clear), keep a
+        // value that is in place there, which hands a caller back nothing
+        // new, as a register the code leaves alone does not.  Only the
+        // incoming register's own bytes are in place: bytes moved in from
+        // another register (`fmov d0, d1`, which widens d0) or changed on the
+        // way (`vxorpd xmm0, xmm0, [mask]`) are handed back as any other
+        // write of a return register is.
+        const bool Widens =
+            Op.Opcode == NdOp::INT_ZEXT && Op.Output.Kind == MedVar::Reg &&
             Op.Inputs[0].Kind == MedVar::Reg &&
             Op.Output.RegOff == Op.Inputs[0].RegOff &&
             Op.Output.RegOff == LiveIn.RegOff &&
-            TRI.isVectorReg(Op.Output.RegOff) && Op.Output.Size <= MaskBytes) {
-          if (InPlace.contains(valueKey(Op.Inputs[0])))
-            InPlace.insert(valueKey(Op.Output));
-          record(Op.Output, In[0] & byteMask(Op.Inputs[0].Size));
+            TRI.isVectorReg(Op.Output.RegOff) && Op.Output.Size <= MaskBytes;
+        if ((Widens || isSelfCopy(Op)) &&
+            InPlace.contains(valueKey(Op.Inputs[0]))) {
+          InPlace.insert(valueKey(Op.Output));
+          record(Op.Output, In[0] & byteMask(Op.Output.Size) &
+                                byteMask(Op.Inputs[0].Size));
           return false;
         }
-        const auto Fresh = FreshLow.find(valueKey(Op.Inputs[0]));
-        if (Fresh != FreshLow.end() &&
-            keepsLanesOnly(Op.Output, In[0], Fresh->second))
-          return false;
-        return !carry(Op.Output, In[0]);
+        // A join found to hold moved bytes after all is in place no longer.
+        if (InPlace.erase(valueKey(Op.Output)))
+          Work.push_back(valueKey(Op.Output));
+        return !carryBeside(Op.Output, In[0], freshLow(Op.Inputs[0]));
       }
       case NdOp::INT_SEXT: {
         const uint16_t InSize = Op.Inputs[0].Size;
@@ -483,41 +500,38 @@ void detectFPParams(
             (LowSize >= MaskBytes && In[0] != 0))
           return true;
         const uint64_t High = LowSize >= MaskBytes ? 0 : In[0] << LowSize;
-        const uint16_t Fresh = In[1] == 0 ? LowSize : 0;
-        if (Fresh)
-          FreshLow[valueKey(Op.Output)] = Fresh;
-        else
-          FreshLow.erase(valueKey(Op.Output));
-        if (keepsLanesOnly(Op.Output, High, Fresh))
-          return false;
-        return !carry(Op.Output, High | In[1]);
+        return !carryBeside(Op.Output, High | In[1], In[1] == 0 ? LowSize : 0);
       }
-      case NdOp::INT_XOR:
       case NdOp::INT_SUB:
-        // `x ^ x` / `x - x`: the value is discarded, not consumed.
+        // `x - x`: the value is discarded, not consumed.
         return Op.NumInputs != 2 || !(Op.Inputs[0] == Op.Inputs[1]);
+      case NdOp::INT_XOR:
+        // `x ^ x` discards the value too.
+        if (Op.NumInputs == 2 && Op.Inputs[0] == Op.Inputs[1])
+          return false;
+        [[fallthrough]];
       case NdOp::INT_AND:
       case NdOp::INT_OR: {
         if (Op.NumInputs != 2 || !Op.Output.Size ||
             Op.Inputs[0].Size != Op.Output.Size ||
-            Op.Inputs[1].Size != Op.Output.Size)
+            Op.Inputs[1].Size != Op.Output.Size || (In[0] && In[1]))
           return true;
-        for (unsigned I = 0; I != 2; ++I) {
-          if (In[I])
-            continue;
-          const auto Constant = constantBits(Op.Inputs[I], 0);
-          if (!Constant)
-            continue;
-          uint64_t Kept = 0;
+        // Each byte of the result takes the bytes at its own place alone, and
+        // none of an incoming one a constant decides: a sign flip of a scalar
+        // (`cvtsi2sd xmm0, rsi; xorpd xmm0, [mask]`) leaves the lanes above it
+        // beside it still.
+        const unsigned Carrier = In[0] ? 0 : 1;
+        uint64_t Kept = byteMask(Op.Output.Size);
+        if (const auto Constant = Op.Opcode == NdOp::INT_XOR
+                                      ? std::nullopt
+                                      : constantBits(Op.Inputs[1 - Carrier], 0))
           for (unsigned Byte = 0; Byte < Op.Output.Size && Byte < MaskBytes;
-               ++Byte) {
-            const auto Bits = Constant->extractBitsAsZExtValue(8, Byte * 8);
-            if (Op.Opcode == NdOp::INT_AND ? Bits != 0 : Bits != 0xff)
-              Kept |= uint64_t{1} << Byte;
-          }
-          return !carry(Op.Output, In[1 - I] & Kept);
-        }
-        return true;
+               ++Byte)
+            if (Constant->extractBitsAsZExtValue(8, Byte * 8) ==
+                (Op.Opcode == NdOp::INT_AND ? 0 : 0xff))
+              Kept &= ~(uint64_t{1} << Byte);
+        return !carryBeside(Op.Output, In[Carrier] & Kept,
+                            freshLow(Op.Inputs[Carrier]));
       }
       case NdOp::INT_LEFT:
       case NdOp::INT_RIGHT:
@@ -609,27 +623,46 @@ void detectFPParams(
           continue;
         }
         uint64_t Mask = 0;
-        bool AllInPlace = true;
+        bool AnyInPlace = false, HandsBackNothing = true;
+        uint16_t Fresh = MaskBytes;
         for (const auto &[Pred, Arg] : Use.Phi->Args) {
           (void)Pred;
           const uint64_t Bytes = carried(Arg);
+          if (!Bytes)
+            continue;
           Mask |= Bytes;
-          AllInPlace &= !Bytes || InPlace.contains(valueKey(Arg));
+          const uint16_t Written = freshLow(Arg);
+          Fresh = std::min(Fresh, Written);
+          if (InPlace.contains(valueKey(Arg)))
+            AnyInPlace = true;
+          else if (!Written || (Bytes & byteMask(Written)))
+            HandsBackNothing = false;
         }
         // A join of the live-in where the code left it alone and of values
         // the code wrote holds, on each way to it, either a value the code
         // computed or the register as the caller left it: no return reads
         // an incoming byte from it that the caller did not already hold.
         // `memeqbody` writes X0 on one way and only clears the upper lanes
-        // with `vzeroupper` on another; X0 is no argument.
-        if (AllInPlace && Use.Phi->Output.Kind == MedVar::Reg &&
+        // with `vzeroupper` on another; X0 is no argument.  Nor is it one
+        // where a way wrote a scalar into its low lane alone.
+        const ValueKey Joined = valueKey(Use.Phi->Output);
+        if (AnyInPlace && HandsBackNothing &&
+            Use.Phi->Output.Kind == MedVar::Reg &&
             Use.Phi->Output.RegOff == LiveIn.RegOff &&
             Use.Phi->Output.Size <= MaskBytes) {
-          InPlace.insert(valueKey(Use.Phi->Output));
+          InPlace.insert(Joined);
+          if (FreshLow.erase(Joined))
+            Work.push_back(Joined);
           record(Use.Phi->Output, Mask & byteMask(Use.Phi->Output.Size));
           continue;
         }
-        if (!carry(Use.Phi->Output, Mask))
+        // Another way moved incoming bytes into it: what was handed on from
+        // it as left in place has to be seen again.
+        if (InPlace.erase(Joined))
+          Work.push_back(Joined);
+        // Where the code wrote the low lane on every way that keeps incoming
+        // bytes above it, the join holds such a scalar itself.
+        if (!carryBeside(Use.Phi->Output, Mask, Fresh))
           return true;
       }
     }

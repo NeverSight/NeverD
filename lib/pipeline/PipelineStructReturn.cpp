@@ -18,6 +18,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedRegisterRecord.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCNames.h"
@@ -502,7 +503,11 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
               !Op.Inputs[0].isConst())
             continue;
           std::vector<MedReturnReg> Desc;
-          for (size_t J = I + 1; J < Blk.Ops.size(); ++J) {
+          const bool Named = Op.RegisterReturnFields &&
+                             hasVectorEightbyte(*Op.RegisterReturnFields, TRI);
+          if (Named)
+            Desc = *Op.RegisterReturnFields;
+          for (size_t J = I + 1; !Named && J < Blk.Ops.size(); ++J) {
             const auto &Ex = Blk.Ops[J];
             if (Ex.Opcode != NdOp::SUBBYTES || Ex.NumInputs < 1 ||
                 Ex.Inputs[0].Kind != MedVar::Temp ||
@@ -522,7 +527,7 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
           // `test eax, eax` after a call that returns a tag and a value.
           // The callee returns in each register what the widest reads of
           // it, whichever caller is met last; each call takes that record
-          // (widenRecordCarrier) and keeps its own views of it. Callers
+          // (resizeRecordCarrier) and keeps its own views of it. Callers
           // that read other registers leave the last one's, as before.
           const auto [Known, New] =
               StructRetCallees.try_emplace(Op.Inputs[0].ConstVal, Desc);
@@ -585,7 +590,8 @@ bool forwardsRegisterResults(const MedOp &Call, const MedOp &Return) {
 
 std::optional<std::pair<size_t, size_t>>
 forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
-                     const std::vector<MedReturnReg> &Fields) {
+                     const std::vector<MedReturnReg> &Fields,
+                     const TargetRegInfo &TRI) {
   const MedOp &Return = MF.Blocks[ReturnBlock].Ops[ReturnOp];
   if (Return.Opcode != NdOp::RETURN)
     return std::nullopt;
@@ -608,6 +614,25 @@ forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
                     Field.RegOff < Out.RegOff + Out.Size;
            });
   };
+  // Whether the callee may change two of the fields, or one that is no
+  // scalar's result register.  Otherwise it returns a scalar at most: the
+  // rest of the record is what this function left in registers the callee
+  // keeps, as GCC does for `t.d = x; t.a = count(p); return t;` where count
+  // touches no vector register.  A field the callee keeps does not rule its
+  // record out, since `{x, 2 * x}` returns an argument where it came.
+  const auto SuppliesRecord = [&](const MedOp &Call) {
+    const MedReturnReg *Only = nullptr;
+    for (const MedReturnReg &Field : Fields) {
+      if (callPreservesRegisterBytes(TRI.TheArch, Call.CallPreservedGPRs,
+                                     Field.RegOff, Field.Size ? Field.Size : 8))
+        continue;
+      if (Only)
+        return true;
+      Only = &Field;
+    }
+    return Only && Only->RegOff != TRI.IntReturnReg &&
+           Only->RegOff != TRI.FPReturnReg;
+  };
   size_t Block = ReturnBlock, Op = ReturnOp;
   for (int Steps = 0;;) {
     const MedBlock &Current = MF.Blocks[Block];
@@ -617,7 +642,7 @@ forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
         // Past the operation just before the RETURN, the call must leave the
         // very value the RETURN reads.
         const bool Adjacent = Block == ReturnBlock && Op + 1 == ReturnOp;
-        if (forwardsRegisterResults(Prior, Return) &&
+        if (forwardsRegisterResults(Prior, Return) && SuppliesRecord(Prior) &&
             (Adjacent || (Return.Inputs[0].Id == Prior.Output.Id &&
                           Return.Inputs[0].SSAVer == Prior.Output.SSAVer)))
           return std::pair{Block, Op};
@@ -718,7 +743,7 @@ void propagateStructReturnForwarderShapes(const BinaryImage &Img,
           bool Found = false;
           for (size_t R = 0; R < MF.Blocks[B].Ops.size(); ++R) {
             const auto Forwarded =
-                forwardingCallBefore(MF, B, R, MF.MultiReturn);
+                forwardingCallBefore(MF, B, R, MF.MultiReturn, TRI);
             if (!Forwarded)
               continue;
             const auto &Op = MF.Blocks[Forwarded->first].Ops[Forwarded->second];
@@ -1012,6 +1037,12 @@ void recoverPackedScalarReturnFromCallers(const BinaryImage &Img,
   std::map<va_t, MedFunc *> ByEntry;
   for (auto &MF : Result.MedFuncs)
     ByEntry.emplace(MF.Entry, &MF);
+  const auto TakesDoubles = [&](const MedOp &Call) {
+    return Call.Opcode == NdOp::CALL && Call.NumInputs &&
+           Call.Inputs[0].isConst() &&
+           !ByEntry.count(Call.Inputs[0].ConstVal) &&
+           importIsVariadic(Img, Call.Inputs[0].ConstVal);
+  };
   // Whether a byte of \p Result beyond \p Scalar reaches a read in
   // \p Caller.
   size_t Budget = ::neverd::limits::pipeline::kPipelineHighIRSourceWorkBudget;
@@ -1086,7 +1117,9 @@ void recoverPackedScalarReturnFromCallers(const BinaryImage &Img,
           bool Read = false;
           for (unsigned I = 0; I < Op.NumInputs && !Read; ++I)
             if (Is(I)) {
-              const uint16_t Width = Op.vectorArgumentWidth(I);
+              const uint16_t Width = I && TakesDoubles(Op)
+                                         ? uint16_t{sizeof(double)}
+                                         : Op.vectorArgumentWidth(I);
               Read = !Width || (Mask & Bytes(Width)) != 0;
             }
           if (Read)

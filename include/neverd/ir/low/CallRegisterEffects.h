@@ -199,6 +199,19 @@ struct RegisterStep {
   std::optional<std::pair<uint8_t, uint8_t>> VectorCopy;
   /// An indirect or import call that returns.
   bool UnknownCall = false;
+  /// A bitwise operation on a whole vector register: the family written and
+  /// the one or two (the same twice) read.  Each byte of the result takes the
+  /// bytes at its own place alone, so an operand is read as wide as the result
+  /// is, and whole where nothing says how wide that is: unless the function
+  /// wrote the operand's low lane itself, which makes the value that scalar
+  /// (`cvtsi2sd xmm0, rsi; xorpd xmm0, [mask]` flips a sign, and the lanes
+  /// the conversion kept are nobody's argument).
+  struct VectorBitwise {
+    uint8_t Output = 0;
+    uint8_t Left = 0;
+    uint8_t Right = 0;
+  };
+  std::optional<VectorBitwise> Bitwise;
   /// The address an import call or tail call names: an executable stub, or
   /// the slot the loader binds.  An import whose prototype fixes its entry
   /// reads (solveCallRegisterEffects) reads exactly those.

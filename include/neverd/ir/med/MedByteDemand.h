@@ -128,6 +128,10 @@ public:
   /// function computes, read whole, or only its low \p Bytes where the
   /// function defines no more of its result (MedFunc::DefinedReturnBytes).
   void handBack(const MedVar &Value, uint16_t Bytes = 0);
+  /// As handBack, of a vector register: a scalar operation on a lane
+  /// narrower than \p Bytes is read in that lane alone.  The bytes it keeps
+  /// above are another value's, which the return hands back as they came.
+  void handBackLane(const MedVar &Value, uint16_t Bytes);
   /// Reads whole each value nothing reads that something unseen may, then
   /// carries every need back to the values it rests on.
   void settle();
@@ -176,8 +180,15 @@ private:
   llvm::DenseMap<MedValueKey, unsigned> Index;
   std::vector<Node> Nodes;
   std::vector<unsigned> Pending;
+  /// A value a return hands back, and how much of it (handBack).
+  struct Return {
+    MedVar Value;
+    uint16_t Bytes = 0;
+    /// Only the lane a scalar operation computes (handBackLane).
+    bool Lane = false;
+  };
   /// The values returns hand back, until settle follows them.
-  std::vector<std::pair<MedVar, uint16_t>> Returns;
+  std::vector<Return> Returns;
 };
 
 } // namespace neverd

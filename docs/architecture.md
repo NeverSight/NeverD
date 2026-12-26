@@ -1398,6 +1398,9 @@ the return lowering gives a return no path writes it on zero
 the LLVM route's unwritten field. Without
 the proof, gimli's `build_id` and rustc-demangle's `basic_type` were
 refused, and the joined returns printed their unknown halves.
+The second field may also be a float in XMM0, as Rust returns `Option<f64>`:
+`None` leaves there what an earlier call did, and both routes read zero for it
+under the same proof (`unreadUnsetValuesOf`).
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or
@@ -6565,6 +6568,11 @@ call named no import, and a thunk no call of the image names, as the
 exception directory alone names `__C_specific_handler`'s, took no argument
 and passed the import unknown values. A bit an instruction both keeps and
 sets makes no such merge.
+Within a block, a register the image's convention has a call keep still holds
+the callee after it (`PreSSAMedCallTargets`), as in SSA renaming
+(`callClobbersRegister`): `lea f(%rip), %r13; call *%r13; ...; call *%r13`
+passes `f` its arguments twice. Go's own convention keeps none, so nothing is
+kept in an image that holds Go code.
 `CallPrototypeArguments` carries that declaration provenance through final
 call recovery for both selected and omitted callees. A narrower recovered
 gate body cannot truncate arguments already established by its entry summary;
@@ -7094,7 +7102,8 @@ an argument that a function of this image with fixed parameters reads, or
 an import with a fixed signature: one whose scalar floating parameters are
 its whole signature (`CallEntryFloatingArguments`: `sin`, which the C
 library tables leave to the math library), or a routine the C library
-declares with fixed parameters. Without the first kind, lua's
+declares with fixed parameters. A double a variadic call counts among its
+vector registers (`printf` with AL set) is one too. Without the first kind, lua's
 `luaL_checknumber` stayed void on the LLVM route, whose C then passed `sin`
 the zero it spells a void call's result as; a caller that
 hands the register back reads it where its own callers do. A caller that
@@ -7106,6 +7115,35 @@ platform convention are evidence. The exhaustive demand counts a register
 nothing names as read whole wherever the caller may leave a float itself,
 so it shows no read here. Wrappers such as `luaL_checknumber` follow in the
 rounds that bind calls to the promoted functions.
+System V x86-64 returns `struct { long n; double d; }` in RAX and XMM0, the
+registers of a lone integer and a lone double, and a RETURN names RAX
+whatever its function returns. `return f() + x;` in a double function and
+`t = f(); t.d += x; return t;` are the same instructions, so a caller does not
+show by itself which of the three its callee returns. Beside a floating field
+`modelCallStructReturn` therefore keeps only an integer some operation reads,
+where the run holds the callee (`setSettlesCalleeRecords`), and
+`recoverMixedRecordsFromCallers` asks all callers together. A register counts
+as read up to the last byte an operation depends on (`MedByteDemand`), and a
+caller that hands it back as the call left it counts what its own callers
+read, over any number of calls. A function returns the record when both of its
+registers are read. Some callers are not in the module, as an exported
+function's: there, an integer the function computes for nothing it does itself
+is read by whoever calls it (`leavesItsOwnInteger`), while one a call left in
+RAX shows nothing. What a return finds in XMM0 is a result by the same measure
+(`FloatSources`): a value the function has no other use for, or what a call
+returns there. A double whose bits become the integer (`movq rax, xmm0`) was
+the function's own, and so was a register it copies or clears memory through,
+which its LowIR still shows where copy propagation hid the read. A field of
+which only four bytes are read has eight where the function computes the upper
+half (`computesUpperHalf`), and a lone float follows a whole integer eightbyte,
+since C packs it into the integer register with anything shorter. A caller that
+reads EAX alone and hands RAX back keeps its upper half as what the call left
+until every caller is settled, and takes it from the record then
+(`registerRecordViews`). Nothing settles the callee of a call through a
+pointer, of another module or one the run leaves out: such a call returns both
+registers whole, so its reader finds either result where the callee leaves it.
+Go returns lists of values in registers of its own, which
+`materializeGoCallResults` types.
 What a stack protector check leaves in the return register is no result
 (`MedStackGuard`). A protected function keeps the thread's guard in its
 frame and compares the two before it returns; GCC loads the copy into RAX
@@ -7264,6 +7302,16 @@ values no PHI merges, the read stays as it was. This is x86-64's: on
 AArch64 and in Go's register ABI the return register is also the first
 argument's, and a callee that never writes it hands that argument back,
 which the return contracts settle.
+A scalar operation keeps the lanes above its own, so `cvtsi2sd xmm0, eax` after
+`call atoi` reads the upper lane the call left. That makes no float of the
+call's result unless something depends on the lane and nothing reads the
+integer (`KeptVectorBytes`).
+A callee whose C declaration returns an integer, a pointer or nothing leaves no
+float either, whatever a join or a later call takes from the register
+(`importReturnsFloat`): a record whose float field is unset is passed after
+`atoi` with what `atoi` left there. A `long double` result decides nothing
+outside the System V x86 ABIs, which return it on the x87 stack; MSVC's is a
+double in XMM0, and AArch64's comes back in V0.
 An inferred integer result is as wide as the widest value some return path
 is seen to leave (`inferReturnType`). The write in the return's own block,
 the writes that reach a return without one from the blocks before it, and the
@@ -10768,9 +10816,11 @@ routes when a direct caller lets a byte past the scalar reach an operation
 (`recoverPackedScalarReturnFromCallers`). Otherwise the LLVM route reads
 the scalar's lane alone where a scalar operation merged it into the
 register's value at entry, which no parameter supplies (`cvtsi2sd` into an
-XMM0 the routine never set): the bytes above the lane are no part of the
-return, so source output reads no unknown machine state for them and they
-pass zero, as an unset register reads on the native route. A temporary no statement assigns,
+XMM0 the routine never set), or into what a call left there, on some way to
+the return and also where the whole register was then copied (`movapd`): the
+bytes above the lane are no part of the return, so source output reads no
+unknown machine state for them and they pass zero, as an unset register reads
+on the native route. A temporary no statement assigns,
 the bytes a partial write keeps of a register nothing set, is an unknown leaf
 as such a register is. Demand reaches an unknown leaf only through bits a
 reader takes: a comparison whose lowest bit is not demanded demands nothing
@@ -28837,6 +28887,14 @@ upper lanes with `vzeroupper` on another; the join reached the return and made
 both registers arguments, which every call passed as unknown values. SQLite's
 `sqlite3Fts3SegReaderStep(p, pCsr)` took a third, `__int128` parameter the
 same way.
+A scalar the code writes into the low lane keeps the lanes above it in place
+as well, and a mask over the whole register moves no byte: the sign flip in
+`cvtsi2sd xmm0, edi; xorps xmm0, [sign]` hands back nothing the conversion
+alone does not, where it made the register a parameter that no caller sets.
+Each way into a join is judged by itself, beside the scalar that way wrote; one
+that moved bytes into the register makes the return read them. The summaries
+that tell callers which vector registers a function reads at its entry follow
+the same rule (`RegisterStep::VectorBitwise`, `entryLiveWidths`).
 ARM32's register owner describes the
 complete D0-D31 bank independently of its D0-D7 argument bank.
 

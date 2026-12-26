@@ -314,6 +314,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
                             Opts.SourceProjection && !Opts.PatchMode,
                             Opts.SourceProjection && !Opts.PatchMode);
   recoverStructReturnFromCallers(Img, Result);
+  recoverMixedRecordsFromCallers(Img, Result);
 
   propagateStructReturnForwarderShapes(Img, Result);
 

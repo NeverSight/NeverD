@@ -80,6 +80,18 @@ std::vector<MedVar> entryValuesOf(const MedFunc &Func, uint64_t RegOff,
 std::vector<MedVar> unknownValuesOf(const MedFunc &Func, uint64_t RegOff,
                                     uint16_t Size);
 
+/// The unknown values (unknownValuesOf) of the register that holds the second
+/// field of the record \p Func returns, where no caller reads any of them
+/// (MedFunc::UnsetRecordFieldsUnread): each may be anything, and both routes
+/// make it zero.  Empty for any other function.
+std::vector<MedVar> unreadUnsetValuesOf(const MedFunc &Func,
+                                        const TargetRegInfo &TRI);
+
+/// Whether \p Clobber, one of \p Func's (MedFunc::CallClobbers), is such a
+/// value.
+bool isUnreadUnsetClobber(const MedFunc &Func, const MedCallClobber &Clobber,
+                          const TargetRegInfo &TRI);
+
 /// Each call's clobber of a caller-saved register it may change whole
 /// (MedFunc::CallClobbers), and exact copies/joins of nothing else in the same
 /// carrier.  A clobber the struct-return recovery still holds as a possible

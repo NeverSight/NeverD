@@ -2030,6 +2030,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // lazy range index across workers and reconversions; the byte reader
   // still validates every overlap, including partial and duplicate records.
   const ReadOnlyBytesIndex Fixups(Img);
+  const bool SettlesRecords = settlesMixedRecords(Img);
   auto Configure = [&](LowToMedConverter &Local) {
     Local.setBinaryImage(&Img, &IndexedData);
     Local.setX86LinuxCalls(LinuxCalls);
@@ -2042,6 +2043,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     Local.setSourceEntryTypeHints(&SourceEntryHints);
     Local.setSourceCalleeTypeHints(&SourceCalleeHints);
     Local.setSourceCalleeFunctions(&SourceCalleeFunctions);
+    Local.setSettlesCalleeRecords(SettlesRecords);
     Local.setSEHFrameCallees(&SourceCalleeFunctions);
     const bool AnalysisFrame =
         Opts.MedAnalysisOnly || (Opts.LiftMode && !Opts.EmitLiftedLLVM &&

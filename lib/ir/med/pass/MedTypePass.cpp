@@ -1144,15 +1144,36 @@ public:
   }
 };
 
+/// The width of the floating member \p Slice takes whole from a record a call
+/// returns in registers (MedOp::RegisterReturnFields), or 0.
+static uint16_t floatingRecordMemberBytes(
+    const std::map<std::pair<int, int>, const MedOp *> &Defs,
+    const MedOp &Slice) {
+  if (Slice.Opcode != NdOp::SUBBYTES || Slice.NumInputs != 2 ||
+      !Slice.Inputs[1].isConst())
+    return 0;
+  const auto Record = Defs.find({Slice.Inputs[0].Id, Slice.Inputs[0].SSAVer});
+  if (Record == Defs.end() || !Record->second->RegisterReturnFields)
+    return 0;
+  uint64_t Packed = 0;
+  for (const MedReturnReg &Member : *Record->second->RegisterReturnFields) {
+    const uint16_t Bytes = Member.Size ? Member.Size : 8;
+    if (Packed == Slice.Inputs[1].ConstVal)
+      return Member.IsFP && Slice.Output.Size == Bytes ? Bytes : 0;
+    Packed += Bytes;
+  }
+  return 0;
+}
+
 /// The width of the scalar \p Func leaves in the vector return register at
 /// every return, as its body puts it there: a floating value, a scalar
-/// load, a floating call's result, a scalar moved into the register's low
-/// lane, or one negated or made absolute by a mask; a constant's bits fit
-/// either width.  0 where a return holds what the function was entered
-/// with, what a callee or an intrinsic left, or anything else, and where
-/// the returns disagree.  A register no PHI merges where paths join holds
-/// one value on every one of them, so the walk back from a return follows
-/// any predecessor.
+/// load, a floating call's result or a floating member of a call's record, a
+/// scalar moved into the register's low lane, or one negated or made absolute
+/// by a mask; a constant's bits fit either width.  0 where a return holds
+/// what the function was entered with, what a callee or an intrinsic left, or
+/// anything else, and where the returns disagree.  A register no PHI merges
+/// where paths join holds one value on every one of them, so the walk back
+/// from a return follows any predecessor.
 template <typename FloatWidthFn, typename DefinedBytesFn>
 static uint16_t scalarLeftAtEveryReturn(
     const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
@@ -1243,6 +1264,8 @@ static uint16_t scalarLeftAtEveryReturn(
           return Bytes;
       return 0;
     }
+    if (const uint16_t Bytes = floatingRecordMemberBytes(Defs, Op))
+      return Bytes;
     if (Op.NumInputs != 1)
       return 0;
     if (Op.Opcode == NdOp::COPY && Op.Inputs[0].Size == Op.Output.Size)
@@ -2573,13 +2596,18 @@ sourceStackSeeds(const MedFunc &Func, Arch Architecture,
 void inferMedTypes(MedFunc &Func, Arch TheArch,
                    const std::map<va_t, uint16_t> *CalleeFloatReturns) {
   const auto &TRI = getTargetRegInfo(TheArch);
-  bool ReturnViaX87 = false;
-  Func.ReturnType =
-      inferReturnType(Func, TRI, TheArch, ReturnViaX87, Func.DefinedReturnBytes,
-                      CalleeFloatReturns);
-  Func.FPReturnViaX87 = ReturnViaX87;
-  if (isPowerPC(TheArch))
-    Func.ReturnsVectorRegister = Func.ReturnType->Kind == NdTypeKind::Vector;
+  // Callers that read the whole vector register have settled what a function
+  // returns there (MedFunc::ReturnsVectorRegister), which its body shows as a
+  // scalar at most.  On PowerPC the body shows it.
+  if (isPowerPC(TheArch) || !Func.ReturnsVectorRegister || !Func.ReturnType) {
+    bool ReturnViaX87 = false;
+    Func.ReturnType =
+        inferReturnType(Func, TRI, TheArch, ReturnViaX87,
+                        Func.DefinedReturnBytes, CalleeFloatReturns);
+    Func.FPReturnViaX87 = ReturnViaX87;
+    if (isPowerPC(TheArch))
+      Func.ReturnsVectorRegister = Func.ReturnType->Kind == NdTypeKind::Vector;
+  }
   inferParamTypes(Func, TRI, EntryParameterValues(Func, TRI.PointerSize));
   inferLocalTypes(Func);
 

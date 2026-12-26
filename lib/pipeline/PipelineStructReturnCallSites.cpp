@@ -16,6 +16,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/med/MedRegisterRecord.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -33,117 +34,6 @@
 namespace neverd {
 
 namespace {
-
-/// Identities above every one \p MF names: an unused Id and SSA version.
-std::pair<int, int> freshIdentities(const MedFunc &MF) {
-  int NextId = 0, NextVer = 0;
-  const auto Bump = [&](const MedVar &V) {
-    NextId = std::max(NextId, V.Id + 1);
-    NextVer = std::max(NextVer, V.SSAVer + 1);
-  };
-  for (const auto &B : MF.Blocks) {
-    for (const auto &O : B.Ops) {
-      Bump(O.Output);
-      for (uint8_t K = 0; K < O.NumInputs; ++K)
-        Bump(O.Inputs[K]);
-    }
-    for (const auto &Phi : B.Phis) {
-      Bump(Phi.Output);
-      for (const auto &A : Phi.Args)
-        Bump(A.second);
-    }
-  }
-  for (const MedCallClobber &Clobber : MF.CallClobbers) {
-    Bump(Clobber.Value);
-    if (Clobber.PreservedPrefixSize > 0)
-      Bump(Clobber.PreservedInput);
-  }
-  return {NextId, NextVer};
-}
-
-/// Make \p Call, a call of \p MF, return the register record \p Fields: it
-/// writes one flat temp, and the operations returned, to follow it, take
-/// each field into its register.  The field in the register the call wrote
-/// keeps that write's SSA name, and each view of a field register the call
-/// clobbered takes the field's low bytes ahead of the field itself, which
-/// stays the last write of its register (a RETURN reads it whole), so every
-/// read of a result, in the block, past it or through a PHI, reads the
-/// record.  A wider view keeps what the call left: no field covers it.
-/// \p First receives the first field.
-std::vector<MedOp> registerRecordExtracts(
-    MedFunc &MF, MedOp &Call, const std::vector<MedReturnReg> &Fields,
-    const TargetRegInfo &TRI, int &NextId, int &NextVer, MedVar &First) {
-  uint16_t Total = 0;
-  for (const auto &F : Fields)
-    Total += F.Size ? F.Size : 8;
-  const MedVar OrigOut = Call.Output;
-  MedVar Tv;
-  Tv.Kind = MedVar::Temp;
-  Tv.TheArch = TRI.TheArch;
-  Tv.Id = NextId++;
-  Tv.SSAVer = 0;
-  Tv.Size = Total;
-  Call.Output = Tv;
-  Call.RegisterReturnFields =
-      std::make_shared<const std::vector<MedReturnReg>>(Fields);
-
-  const auto Clobbered = [&](const MedCallClobber &Clobber,
-                             const MedReturnReg &F) {
-    return Clobber.CallSiteId == Call.CallSiteId &&
-           Clobber.Value.Kind == MedVar::Reg &&
-           Clobber.Value.RegOff == F.RegOff &&
-           Clobber.Value.Size <= (F.Size ? F.Size : 8);
-  };
-  std::vector<MedOp> Extracts;
-  std::optional<MedVar> FirstField;
-  uint16_t Cum = 0;
-  for (const auto &F : Fields) {
-    const uint16_t Sz = F.Size ? F.Size : 8;
-    MedVar Out;
-    if (OrigOut.Kind == MedVar::Reg && OrigOut.RegOff == F.RegOff &&
-        OrigOut.Size == Sz) {
-      Out = OrigOut;
-    } else {
-      Out.Kind = MedVar::Reg;
-      Out.TheArch = TRI.TheArch;
-      Out.RegOff = F.RegOff;
-      Out.Id = NextId++;
-      Out.SSAVer = NextVer++;
-      Out.Size = Sz;
-    }
-    for (const MedCallClobber &Clobber : MF.CallClobbers) {
-      if (!Clobbered(Clobber, F))
-        continue;
-      MedOp View;
-      View.Opcode = NdOp::SUBBYTES;
-      View.Addr = Call.Addr;
-      View.Output = Clobber.Value;
-      View.addInput(Tv);
-      View.addInput(MedVar::makeConst(Cum, TRI.PointerSize));
-      Extracts.push_back(View);
-    }
-    MedOp Ex;
-    Ex.Opcode = NdOp::SUBBYTES;
-    Ex.Addr = Call.Addr;
-    Ex.Output = Out;
-    Ex.addInput(Tv);
-    Ex.addInput(MedVar::makeConst(Cum, TRI.PointerSize));
-    Extracts.push_back(Ex);
-    if (!FirstField)
-      FirstField = Out;
-    Cum += Sz;
-  }
-  MF.CallClobbers.erase(
-      std::remove_if(MF.CallClobbers.begin(), MF.CallClobbers.end(),
-                     [&](const MedCallClobber &Clobber) {
-                       return llvm::any_of(Fields, [&](const MedReturnReg &F) {
-                         return Clobbered(Clobber, F);
-                       });
-                     }),
-      MF.CallClobbers.end());
-  First = FirstField.value_or(MedVar{});
-  return Extracts;
-}
 
 // A selected SysV caller can read RAX alone, part of RDX, or both
 // words at different calls of a single routine. A full pair, or
@@ -292,12 +182,15 @@ void widenPairCarrier(MedBlock &B, size_t I, const TargetRegInfo &TRI,
 // bytes of one: it now reads them of the whole field, which a temporary
 // takes out of the record, so the carrier is still read a field at a time.
 // A whole integer pair is one integer, which its readers slice where they
-// read it, as widenPairCarrier leaves them. A carrier read any other way is
+// read it, as widenPairCarrier leaves them. A floating field may also be
+// narrower than the call has it, as the float of `{long, float}` in an
+// eightbyte whose other half nothing reads (recoverMixedRecordsFromCallers):
+// what the call takes beyond it is zero. A carrier read any other way is
 // left as it is. \p Fresh holds identities \p F does not name yet.
-void widenRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
-                        const TargetRegInfo &TRI,
-                        const std::vector<MedReturnReg> &Record,
-                        std::optional<std::pair<int, int>> &Fresh) {
+void resizeRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
+                         const TargetRegInfo &TRI,
+                         const std::vector<MedReturnReg> &Record,
+                         std::optional<std::pair<int, int>> &Fresh) {
   MedOp &Call = F.Blocks[BlockIndex].Ops[OpIndex];
   if (!Call.RegisterReturnFields ||
       Call.RegisterReturnFields->size() != Record.size())
@@ -305,18 +198,19 @@ void widenRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
   const std::vector<MedReturnReg> Views = *Call.RegisterReturnFields;
   std::vector<uint16_t> Was(Views.size()), Is(Views.size());
   uint16_t Before = 0, After = 0;
-  bool Wider = false;
+  bool Resized = false;
   for (size_t K = 0; K < Record.size(); ++K) {
-    if (Views[K].IsFP || Record[K].IsFP ||
-        Views[K].RegOff != Record[K].RegOff || Views[K].Size > Record[K].Size)
+    if (Views[K].IsFP != Record[K].IsFP ||
+        Views[K].RegOff != Record[K].RegOff ||
+        (Views[K].Size > Record[K].Size && !Record[K].IsFP))
       return;
     Was[K] = Before;
     Is[K] = After;
     Before += Views[K].Size;
     After += Record[K].Size;
-    Wider |= Views[K].Size < Record[K].Size;
+    Resized |= Views[K].Size != Record[K].Size;
   }
-  if (!Wider)
+  if (!Resized)
     return;
   const MedVar Old = Call.Output;
   // The reads of the carrier: where each is, the field it reads and where
@@ -356,15 +250,15 @@ void widenRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
   Call.Output.Size = After;
   const MedVar Carrier = Call.Output;
   if (!Fresh)
-    Fresh = freshIdentities(F);
+    Fresh = freshMedIdentities(F);
   const bool OneInteger = isWholeIntegerReturnPair(Record, TRI);
   // From the last read back, so that a temporary put before one moves none
   // still to come.
   for (const Read &Each : llvm::reverse(Reads)) {
     std::vector<MedOp> &Ops = F.Blocks[Each.Block].Ops;
     MedOp &Reader = Ops[Each.Op];
-    if (OneInteger ||
-        (Each.At == 0 && Reader.Output.Size == Record[Each.Field].Size)) {
+    const uint16_t Bytes = Record[Each.Field].Size;
+    if (OneInteger || (Each.At == 0 && Reader.Output.Size == Bytes)) {
       Reader.Inputs[0] = Carrier;
       Reader.Inputs[1] =
           MedVar::makeConst(Is[Each.Field] + Each.At, TRI.PointerSize);
@@ -375,16 +269,28 @@ void widenRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
     Whole.TheArch = Carrier.TheArch;
     Whole.Id = Fresh->first++;
     Whole.SSAVer = 0;
-    Whole.Size = Record[Each.Field].Size;
+    Whole.Size = Bytes;
     MedOp Extract;
     Extract.Opcode = NdOp::SUBBYTES;
     Extract.Addr = Reader.Addr;
     Extract.Output = Whole;
     Extract.addInput(Carrier);
     Extract.addInput(MedVar::makeConst(Is[Each.Field], TRI.PointerSize));
-    Reader.Inputs[0] = Whole;
+    std::vector<MedOp> Added{std::move(Extract)};
+    if (Each.At + Reader.Output.Size > Bytes) {
+      MedVar Extended = Whole;
+      Extended.Id = Fresh->first++;
+      Extended.Size = Views[Each.Field].Size;
+      MedOp Extend;
+      Extend.Opcode = NdOp::INT_ZEXT;
+      Extend.Addr = Reader.Addr;
+      Extend.Output = Extended;
+      Extend.addInput(Whole);
+      Added.push_back(std::move(Extend));
+    }
+    Reader.Inputs[0] = Added.back().Output;
     Reader.Inputs[1] = MedVar::makeConst(Each.At, TRI.PointerSize);
-    Ops.insert(Ops.begin() + Each.Op, std::move(Extract));
+    Ops.insert(Ops.begin() + Each.Op, Added.begin(), Added.end());
   }
 }
 
@@ -396,7 +302,12 @@ void widenRecordCarrier(MedFunc &F, size_t BlockIndex, size_t OpIndex,
 /// block reads them, not one whose results reach a PHI or a later block
 /// (`x = c ? g(a) : h(b);`), which then read what the call clobbered.  A
 /// call already remodeled writes a temp; one whose result register is no
-/// field of the record is left alone, since no field defines its reads.
+/// field of the record is left alone, since no field defines its reads.  A
+/// record with a vector eightbyte also takes the call that wrote its register
+/// whole, as a caller that reads only the double of `{long, double}` has it:
+/// that call returned a scalar float where the callee returns the record.  A
+/// call remodeled already takes such a record's own widths, which its readers
+/// see from here on.
 void materializeX64RecordCallSites(
     const BinaryImage &Img, PipelineResult &Result,
     const std::map<va_t, std::vector<MedReturnReg>> &VerifiedPairs) {
@@ -411,7 +322,8 @@ void materializeX64RecordCallSites(
     return;
   for (MedFunc &MF : Result.MedFuncs) {
     std::optional<std::pair<int, int>> Fresh;
-    for (MedBlock &Blk : MF.Blocks)
+    for (size_t B = 0; B < MF.Blocks.size(); ++B) {
+      MedBlock &Blk = MF.Blocks[B];
       for (size_t I = 0; I < Blk.Ops.size(); ++I) {
         MedOp &Op = Blk.Ops[I];
         if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 ||
@@ -421,6 +333,22 @@ void materializeX64RecordCallSites(
         const auto It = Records.find(Target);
         if (It == Records.end())
           continue;
+        // Every caller of the function takes its record from here on, the
+        // reads a call's own block did not show (registerRecordViews) too.
+        const auto BindViews = [&] {
+          if (!Fresh)
+            Fresh = freshMedIdentities(MF);
+          const std::vector<MedOp> Views =
+              registerRecordViews(MF, Blk.Ops[I], TRI, Fresh->first);
+          Blk.Ops.insert(Blk.Ops.begin() + I + 1, Views.begin(), Views.end());
+        };
+        const bool Vector = hasVectorEightbyte(*It->second, TRI);
+        if (Op.Output.Kind == MedVar::Temp && Op.RegisterReturnFields &&
+            Vector) {
+          resizeRecordCarrier(MF, B, I, TRI, *It->second, Fresh);
+          BindViews();
+          continue;
+        }
         if (VerifiedPairs.count(Target)) {
           if (Img.isELF()) {
             if (Op.SourceCallHint || Op.ScalarCallSignature ||
@@ -434,18 +362,21 @@ void materializeX64RecordCallSites(
         if (Op.Output.Kind != MedVar::Reg ||
             llvm::none_of(*It->second, [&](const MedReturnReg &F) {
               return F.RegOff == Op.Output.RegOff &&
-                     (F.Size ? F.Size : 8) == Op.Output.Size;
+                     (Vector || (F.Size ? F.Size : 8) == Op.Output.Size);
             }))
           continue;
         if (!Fresh)
-          Fresh = freshIdentities(MF);
+          Fresh = freshMedIdentities(MF);
         MedVar First;
         const std::vector<MedOp> Extracts = registerRecordExtracts(
             MF, Op, *It->second, TRI, Fresh->first, Fresh->second, First);
         Blk.Ops.insert(Blk.Ops.begin() + I + 1, Extracts.begin(),
                        Extracts.end());
+        if (Vector)
+          BindViews();
         I += Extracts.size();
       }
+    }
   }
 }
 
@@ -969,9 +900,7 @@ void unifyRegisterRecordCalls(const BinaryImage &Img, PipelineResult &Result) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   llvm::DenseMap<va_t, MedFunc *> Records;
   for (MedFunc &MF : Result.MedFuncs)
-    if (MF.MultiReturn.size() >= 2 && !MF.SourceParametersBound &&
-        llvm::none_of(MF.MultiReturn,
-                      [](const MedReturnReg &F) { return F.IsFP; }))
+    if (MF.MultiReturn.size() >= 2 && !MF.SourceParametersBound)
       Records.try_emplace(MF.Entry, &MF);
   if (Records.empty())
     return;
@@ -988,7 +917,8 @@ void unifyRegisterRecordCalls(const BinaryImage &Img, PipelineResult &Result) {
       return nullptr;
     const auto &Views = *Op.RegisterReturnFields;
     for (size_t K = 0; K < Views.size(); ++K)
-      if (Views[K].IsFP || Views[K].RegOff != Function->MultiReturn[K].RegOff)
+      if (Views[K].IsFP != Function->MultiReturn[K].IsFP ||
+          Views[K].RegOff != Function->MultiReturn[K].RegOff)
         return nullptr;
     return Function;
   };
@@ -1014,7 +944,7 @@ void unifyRegisterRecordCalls(const BinaryImage &Img, PipelineResult &Result) {
         for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I)
           if (MF.Blocks[B].Ops[I].CallSiteId == Site &&
               Callee(MF.Blocks[B].Ops[I]) == Function) {
-            widenRecordCarrier(MF, B, I, TRI, Function->MultiReturn, Fresh);
+            resizeRecordCarrier(MF, B, I, TRI, Function->MultiReturn, Fresh);
             Found = 1;
             break;
           }
@@ -1044,7 +974,7 @@ void remodelStructReturnForwarderCalls(const BinaryImage &Img,
         for (size_t RB = 0; RB < MF.Blocks.size(); ++RB) {
           for (size_t RI = 0; RI < MF.Blocks[RB].Ops.size(); ++RI) {
             const auto Forwarded =
-                forwardingCallBefore(MF, RB, RI, MF.MultiReturn);
+                forwardingCallBefore(MF, RB, RI, MF.MultiReturn, TRI);
             if (!Forwarded)
               continue;
             auto &Blk = MF.Blocks[Forwarded->first];
@@ -1081,7 +1011,7 @@ void remodelStructReturnForwarderCalls(const BinaryImage &Img,
               // pair its own stub's callers read.
               continue;
             }
-            auto [NextId, NextVer] = freshIdentities(MF);
+            auto [NextId, NextVer] = freshMedIdentities(MF);
             MedVar First;
             std::vector<MedOp> Extracts = registerRecordExtracts(
                 MF, Op, MF.MultiReturn, TRI, NextId, NextVer, First);

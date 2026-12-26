@@ -2220,21 +2220,6 @@ boundFloatingCallArguments(const MedOp &Op, Arch A, BinaryFormat F) {
                                             : std::nullopt;
 }
 
-/// Whether a call to \p Target reaches a C library routine its tables or
-/// prototype declare variadic, through the import's stub or slot.
-static bool variadicLibraryImport(const BinaryImage *Img, va_t Target) {
-  if (!Img)
-    return false;
-  const std::string Import = importCalleeCName(*Img, Target);
-  if (Import.empty())
-    return false;
-  if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(Import, Img->abiFormat()))
-    return Prototype->Variadic;
-  return libc::isKnownFunction(Import) &&
-         libc::varArgFixedCount(Import, libc::libcVariantOf(*Img)) > 0;
-}
-
 bool recoveredVariadicVectorArgument(const MedCallInfo &Call, size_t Index,
                                      Arch A, BinaryFormat F) {
   const bool SeparateBanks =
@@ -5661,7 +5646,7 @@ void recoverCallAbi(
         // earlier conversion left in XMM0.
         if (!CI.IsIndirect && Op.VariadicVectorCount >= 0 &&
             ((VectorArgumentCallees && VectorArgumentCallees->count(FPEntry)) ||
-             variadicLibraryImport(Img, CI.TargetAddr)))
+             (Img && importIsVariadic(*Img, CI.TargetAddr))))
           FPLimit = std::min<int>(FPLimit, Op.VariadicVectorCount);
         // Width and count of FP arguments a pure tail-call forwarder passes
         // straight through.  External libc callees are NOT in CalleeFPArity

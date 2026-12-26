@@ -55,6 +55,8 @@ add_neverd_component_library(NeverDPipeline
   PipelinePatchLift.cpp
   SemanticConvergence.cpp
   PipelineGoResults.cpp
+  PipelineMixedRecords.cpp
+  PipelineResultSources.cpp
   PipelineStructReturn.cpp
   PipelineStructReturnCallSites.cpp
   PipelineUnsetRecordFields.cpp

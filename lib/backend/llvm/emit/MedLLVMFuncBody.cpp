@@ -43,6 +43,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedMutableSource.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
@@ -1007,6 +1008,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
   }
   for (const MedCallClobber &Clobber : Func.CallClobbers)
     preCreatePhiAlloca(Clobber.Value);
+  // The register of a record's second field as the function was entered, where
+  // no caller reads it, is zero (MedFunc::UnsetRecordFieldsUnread), as what a
+  // call leaves there is (defineCallClobbers).
+  for (const MedVar &Value :
+       unreadUnsetValuesOf(Func, getTargetRegInfo(TargetArch))) {
+    preCreatePhiAlloca(Value);
+    llvm::AllocaInst *Storage = VarAllocs[{Value.Id, Value.SSAVer}];
+    new llvm::StoreInst(
+        llvm::Constant::getNullValue(Storage->getAllocatedType()), Storage,
+        std::next(Storage->getIterator()));
+  }
 
   EmittingMutableBody = MutablePlan != nullptr;
   for (auto &Blk : Func.Blocks) {

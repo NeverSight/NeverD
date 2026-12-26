@@ -764,10 +764,11 @@ struct MedFunc {
   /// ordinary single-register / sret return paths.  Populated in the pipeline
   /// from the caller-side struct-return remodel (modelCallStructReturn).
   std::vector<MedReturnReg> MultiReturn;
-  /// The high field of an integer-pair MultiReturn that some returns leave as
-  /// the function was entered, where no parameter arrives, is read by no
-  /// caller on those paths (proveUnsetRecordFieldsUnread): those returns may
-  /// give it any value, and the return lowering gives it zero.
+  /// The second field of a two-field MultiReturn whose first is an integer
+  /// is read by no caller where a return leaves its register as the function
+  /// was entered, where no parameter arrives, or as a call left it
+  /// (proveUnsetRecordFieldsUnread): those returns may give it any value, and
+  /// both routes give it zero (unreadUnsetValuesOf).
   bool UnsetRecordFieldsUnread = false;
   /// Each RETURN explicitly uses the machine words of an independently placed
   /// MIPS record in MultiReturn order. Its natural C object is rebuilt later.
