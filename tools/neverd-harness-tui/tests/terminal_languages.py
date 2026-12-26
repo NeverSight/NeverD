@@ -70,6 +70,15 @@ def exercise(tui, cli, root, server):
             view.expect(labels["Enter the API URL."])
             view.write(F1)
             view.expect(labels["Keyboard"], "F2")
+            # The unsaved provider form, including its focused field, survives.
+            view.write(b"\x1b")
+            view.expect(labels["Model ID"], "fixture")
+            # Validation had put the cursor back in the missing URL.
+            view.write(b"https://resume.invalid/v1")
+            view.expect("https://resume.invalid/v1", "fixture")
+            # Reduce padding before scrolling a focused URL off the left edge.
+            view.resize(32, 12)
+            view.expect("https://resume.invalid/v1")
             view.quit()
         assert preferences.read_text(encoding="utf-8") == settings
 

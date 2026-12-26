@@ -73,6 +73,9 @@ Element WorkspaceScreen::commandLink(Element content, const QString &command) {
 Element WorkspaceScreen::shortcut(Element content, const QString &key) {
   if (!State.mouse)
     return content;
+  if (Guide && key == "Ctrl-U")
+    return clickable(std::move(content), "guide-clear",
+                     [this] { handle(Event::CtrlU); });
   if (key == "/" && Current == Page::Chat)
     return shortcut(std::move(content), "Ctrl-P");
   // Only map visible key names. Approval and destructive confirmation
@@ -98,7 +101,7 @@ Element WorkspaceScreen::shortcut(Element content, const QString &key) {
                      [this, event = it.value()] { handle(event); });
   if (Current == Page::Reader && !ReaderFinding) {
     for (const auto &entry : ReaderKeys)
-      if (entry.Hint.section(' ', 0, 0) == key)
+      if (entry.enabled() && entry.Hint.section(' ', 0, 0) == key)
         return clickable(std::move(content), Title + key,
                          [this, event = entry.Key] { handle(event); });
   }
@@ -127,7 +130,9 @@ void WorkspaceScreen::handleMouse(const Mouse &mouse) {
     Press.reset();
     const int step = mouse.button == Mouse::WheelUp ? -1 : 1;
     const int delta = step * std::min(3, PageRows);
-    if (Current == Page::Chat)
+    if (Guide)
+      Guide->Top += step * std::min(3, Guide->Rows);
+    else if (Current == Page::Chat)
       scrollTranscript(delta);
     else if (listPage() && Client.connected())
       handleList(step < 0 ? Event::ArrowUp : Event::ArrowDown);

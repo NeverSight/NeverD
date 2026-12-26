@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import Workspace, run_fixture, stream, terminal
+from terminal_session import F5, Workspace, run_fixture, stream, terminal
 from terminal_workspace import command, CTRL_P, ESC
 
 
@@ -54,6 +54,24 @@ def exercise(tui, cli, root, server):
         view.write(ESC)
         view.expect(draft)
         command(view, "shortcuts", "Keyboard", "F2")
+        view.write(b"Ctrl+F")
+        view.expect("Find in conversation", "Code editor", "Ctrl-F", "Evidence")
+        # Shortcut labels can be looked up without firing the underlying key.
+        view.write(F5 + b"\x15git next")
+        view.expect("Next changed file", "Next change", "Git")
+        view.write(b"\x17previous")
+        view.expect("Previous changed file")
+        view.write(b"\x15\x1b[200~/new\r\x1b[201~")
+        view.expect("No matches.")
+        view.write(ESC)
+        view.expect(draft)
+        # An active picker and its filter survive a trip to the guide.
+        view.write(CTRL_P + b"/preview")
+        view.expect("/preview", "Next message context")
+        view.write(b"\x1bOP")
+        view.expect("Keyboard", "Type to filter")
+        view.write(b"\x1bOP")
+        view.expect("/preview", "Next message context")
         view.write(ESC)
         view.expect(draft)
         # Check the compact tab bar in a narrow terminal.

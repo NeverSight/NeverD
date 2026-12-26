@@ -68,7 +68,7 @@ def exercise(tui, cli, root, server):
         view.expect("View diff", "+opening", "+closing", "F7", "Next changed file")
         view.write(b"N")
         view.expect("z-note.txt", "+two", "Previous changed file")
-        view.write(b"p")
+        click(view, "Previous changed file")
         view.expect("story.txt", "+opening", "+closing")
         view.write(b"\x1b[18~")
         view.expect("1/2", "Stage block", "+opening", "Ctrl-O")
@@ -130,6 +130,7 @@ def exercise(tui, cli, root, server):
                          "-start", "+opening", "Unstage selected lines", "body 1 │ 对照")
         if os.name != "nt":
             assert colored(output, b"-start") != colored(output, b"+opening")
+        assert "←" not in view.screen.text(), view.screen.text()
         view.resize(73, 25)
         output = capture(view, None, "-body 0", "+body altered 0", "Unified diff", "body 1 │ 对照")
         split = view.screen.text()
@@ -142,13 +143,13 @@ def exercise(tui, cli, root, server):
         # Use the row the terminal displayed after resizing. The two columns
         # share a row for each replacement, unlike a unified patch.
         number = re.search(r"(?m)^\s*(\d+) +2 -body 0[^\n]*\+body altered 0", split)
-        assert number and "END" not in split, split
+        assert number and "END" not in split and "←" in split, split
         view.write(b"\x1b[C" * 3)
         scrolled = view.expect("示例END")
         assert scrolled.count("示例END") == 2, scrolled
         view.write(b"\x1b[D" * 3)
         view.expect("-body 0", "+body altered 0", "body 1 │ 对照")
-        view.write(b"s")
+        click(view, "Unstage selected lines")
         view.expect("Unstage selected lines", "12-18")
         first = int(number.group(1))
         view.write(f"{first}-{first + 1}\r".encode())

@@ -753,7 +753,7 @@ bool WorkspaceScreen::handleFile(Event event) {
     closeBuffer();
   else if (event == Event::AltZ)
     Buffers[BufferPath].Wrap = !Buffers[BufferPath].Wrap;
-  else if (event == Event::CtrlO || event == Event::F1)
+  else if (event == Event::CtrlO)
     fileActions();
   else if (event == Event::CtrlF)
     fileFind();

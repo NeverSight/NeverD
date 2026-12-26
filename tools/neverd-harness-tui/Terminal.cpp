@@ -1164,53 +1164,15 @@ void WorkspaceScreen::actions() {
   command("language", "Ctrl-L  " + TerminalText::tr("Interface language…"),
           [this] { languages(); });
   command(
-      "help", TerminalText::tr("F1   Keyboard help"), [this] { help(); },
+      "help", TerminalText::tr("F1   Keyboard help"),
+      [this] {
+        chat();
+        help();
+      },
       "shortcuts");
   command("quit", TerminalText::tr("F10  Quit"), [this] { quit(); });
   addCommands();
   buildSections();
-}
-
-void WorkspaceScreen::help() {
-  const auto enter =
-      BracketedPasteConfirmed
-          ? TerminalText::tr(
-                "Enter    Send or queue in chat; select in lists\n")
-          : TerminalText::tr("Enter    New line in chat; select in lists\n");
-  reader(TerminalText::tr("Keyboard"),
-         TerminalText::tr(
-             "F2       Projects, conversations, objects and model settings\n"
-             "F3       Live activity and queued messages\n"
-             "F4       Read saved evidence\n"
-             "F5       Send (or queue during a run)\n"
-             "F6       Add the current draft to the running turn\n"
-             "F7       Stop the current run\n"
-             "F8       Resolve object approvals\n"
-             "F9       Set the API URL, model and key\n"
-             "F10      Quit\n\n") +
-             enter + TerminalText::tr("Ctrl-F   Find in conversation\n") +
-             "Ctrl-L   " + TerminalText::tr("Interface language…") + "\n" +
-             TerminalText::tr(
-                 "Ctrl-N   New line in chat\n"
-                 "PgUp / PgDn   Scroll the transcript or detail view\n"
-                 "Ctrl-P   Commands, including resume paused queue\n"
-                 "Esc      Go back") +
-             "\n\n" + "Ctrl-K   " +
-             guiText("Main", "Search projects and conversations") + "\n" +
-             "Ctrl-R   " +
-             guiText("PromptHistory", "Search prompts in this chat") + "\n" +
-             "Ctrl-B   " + guiText("Main", "Side chat") + "\n" + "Ctrl-S   " +
-             guiText("ShortcutGuide", "Stash or restore draft") + "\n" +
-             "/        " + guiText("ChatComposer", "Search commands") + "\n" +
-             "F9 → F6  " + guiText("ModelSettings", "Advanced run settings") +
-             "\n" + "Ctrl-O   " + guiText("EditorWorkspace", "Code editor") +
-             "\n\n" + "/files   " + guiText("Main", "Project files") + "\n" +
-             "@ /context " + guiText("ContextPicker", "Add analysis context") +
-             "\n" + "/preview " +
-             guiText("ContextMeter", "Next message context") + "\n" +
-             "/links   " + TerminalText::tr("Links and file locations") + "\n" +
-             "/git     " + guiText("EditorWorkspace", "Source control") + "\n" +
-             "/settings " + guiText("WorkspaceSettings", "Workspace settings"));
 }
 
 void WorkspaceScreen::send(bool steer) {
@@ -1630,7 +1592,11 @@ Element WorkspaceScreen::home(int width, int height) {
 }
 
 Element WorkspaceScreen::providerView(int width, int height) {
-  const int column = std::clamp(width - 4, 1, 66);
+  // A focused address needs a cell for the caret. Give up padding
+  // before clipping a URL of the same length as the suggestion.
+  static const int suggestedWidth = columns(ModelProfile{}.BaseUrl) + 1;
+  const int column = std::min({width, 66, std::max(width - 4, suggestedWidth)});
+  const int inset = std::clamp(column - suggestedWidth, 0, 3);
   const bool spacious = height >= 10;
   const std::array names{
       TerminalText::tr("Protocol"), TerminalText::tr("API URL"),
@@ -1643,9 +1609,8 @@ Element WorkspaceScreen::providerView(int width, int height) {
       captionWidth = std::max(captionWidth, columns(name) + 4);
     captionWidth = std::min(captionWidth, std::max(1, column - 8));
   }
-  // Let a long field name push the suggested URL onto its own line.
-  // Keep this decision stable while the user edits the address.
-  static const int suggestedWidth = columns(ModelProfile{}.BaseUrl);
+  // Keep the compact layout stable when switching fields or accepting
+  // a suggestion. Field labels vary in width with the interface language.
   const bool stackUrl =
       !spacious && height >= 6 && column - captionWidth < suggestedWidth;
   const bool savedKey =
@@ -1655,7 +1620,7 @@ Element WorkspaceScreen::providerView(int width, int height) {
       TerminalText::tr("Type an ID or press F3 to browse"),
       savedKey ? TerminalText::tr("Leave blank to keep the saved key")
                : TerminalText::tr("Only if your provider requires one")};
-  const int hintWidth = column - (spacious ? 3 : captionWidth) - 1;
+  const int hintWidth = column - (spacious ? inset : captionWidth) - 1;
   if (columns(hints[2]) > hintWidth)
     hints[2] = TerminalText::tr("ID or F3");
   if (columns(hints[3]) > hintWidth)
@@ -1693,7 +1658,8 @@ Element WorkspaceScreen::providerView(int width, int height) {
       form.push_back(
           clickable(hbox({caption, filler(), label(detail) | color(Muted)}),
                     names[i], focus));
-      form.push_back(clickable(hbox({text("   "), input}), names[i], focus));
+      form.push_back(clickable(hbox({text(std::string(inset, ' ')), input}),
+                               names[i], focus));
     } else {
       form.push_back(
           clickable(hbox({caption | size(WIDTH, EQUAL, captionWidth), input}),
@@ -2192,10 +2158,65 @@ Element WorkspaceScreen::fileView(int width, int height) {
          flex;
 }
 
+Element WorkspaceScreen::guideView(int width, int height) {
+  auto &guide = *Guide;
+  guide.Rows = std::max(1, height - 4);
+  const int column = std::min(96, std::max(1, width - (width >= 50 ? 4 : 0)));
+  const auto title = TerminalText::tr("Keyboard");
+  const auto filter = guide.Filter.isEmpty()
+                          ? TerminalText::tr("Type to filter")
+                          : guide.Filter + "▎";
+  const auto query = guide.Filter.simplified().replace('+', '-');
+  const auto words = query.split(' ', Qt::SkipEmptyParts);
+  const int room = std::max(1, column - columns(title) - 1);
+  Elements rows{
+      hbox({label(title) | color(Accent) | bold, filler(),
+            terminalLine(clipped(filter, room, true)) | color(Muted)}),
+      separator() | color(Rule)};
+  Elements lines;
+  for (const auto &[name, entries] : guide.Groups) {
+    bool first = true;
+    for (const auto &entry : entries) {
+      const auto match = name + " " + entry;
+      if (!std::all_of(words.begin(), words.end(), [&](const auto &word) {
+            return match.contains(word, Qt::CaseInsensitive);
+          }))
+        continue;
+      if (first) {
+        if (!lines.empty())
+          lines.push_back(text(""));
+        lines.push_back(label(name) | color(Accent) | bold);
+        first = false;
+      }
+      std::vector<Line> wrapped;
+      appendLines(wrapped, entry, column);
+      for (const auto &line : wrapped)
+        lines.push_back(
+            pickerLabel(QString::fromStdString(line.Text), query, column));
+    }
+  }
+  if (lines.empty())
+    lines.push_back(label(TerminalText::tr("No matches.")) | color(Muted));
+  const int count = static_cast<int>(lines.size());
+  guide.Last = std::max(0, count - guide.Rows);
+  guide.Top = std::clamp(guide.Top, 0, guide.Last);
+  for (int i = guide.Top; i < std::min(count, guide.Top + guide.Rows); ++i)
+    rows.push_back(std::move(lines[i]));
+  rows.push_back(filler());
+  rows.push_back(separator() | color(Rule));
+  auto hint = TerminalText::tr("Esc Back   PgUp/PgDn Scroll");
+  if (!guide.Filter.isEmpty())
+    hint += "   " + TerminalText::tr("Ctrl-U Clear");
+  rows.push_back(shortcuts(hint, column) | hcenter);
+  return vbox(std::move(rows)) | size(WIDTH, EQUAL, column) | hcenter;
+}
+
 Element WorkspaceScreen::render() {
   ClickTargets.clear();
   const auto dims = ftxui::Terminal::Size();
   const int width = std::max(1, dims.dimx);
+  if (Guide)
+    return guideView(width, dims.dimy);
   if (Current == Page::Home && Client.connected())
     return home(width, dims.dimy);
   const auto project = Client.activeProject();
@@ -2381,7 +2402,8 @@ Element WorkspaceScreen::render() {
     if (More)
       extra << "Enter " + MoreLabel;
     for (const auto &key : ReaderKeys)
-      extra << key.Hint;
+      if (key.enabled())
+        extra << key.Hint;
     extra << hint;
     hint = extra.join("   ");
     if (!EvidenceId.isEmpty()) {
@@ -2394,7 +2416,8 @@ Element WorkspaceScreen::render() {
         keys << TerminalText::tr("N Next");
       keys << TerminalText::tr("A Attach");
       for (const auto &key : ReaderKeys)
-        keys << key.Hint;
+        if (key.enabled())
+          keys << key.Hint;
       keys << TerminalText::tr("Esc Chat") << TerminalText::tr("Ctrl-F Find");
       if (width >= 80)
         keys << "Enter " + guiText("Main", "Function evidence")
@@ -2416,39 +2439,78 @@ Element WorkspaceScreen::render() {
   return vbox(std::move(view));
 }
 
+static bool editFilter(QString &filter, const Event &event,
+                       bool commands = false) {
+  if (event == Event::CtrlU || event == Event::CtrlW) {
+    if (event == Event::CtrlU)
+      filter.clear();
+    else {
+      auto pos = filter.size();
+      while (pos > 0 && filter[pos - 1].isSpace())
+        --pos;
+      while (pos > 0 && !filter[pos - 1].isSpace())
+        --pos;
+      filter.truncate(pos);
+    }
+    return true;
+  }
+  if (event.is_character()) {
+    auto input = QString::fromStdString(event.character());
+    if (commands && filter.isEmpty() && input == "／")
+      input = "/";
+    filter += input;
+    return true;
+  }
+  if (event == Event::Backspace) {
+    QTextBoundaryFinder grapheme(QTextBoundaryFinder::Grapheme, filter);
+    grapheme.toEnd();
+    const auto previous = grapheme.toPreviousBoundary();
+    if (previous >= 0)
+      filter.truncate(previous);
+    return true;
+  }
+  return false;
+}
+
+bool WorkspaceScreen::handleGuide(const Event &event) {
+  auto &guide = *Guide;
+  if (event.input() == "\x1b[200~")
+    guide.Paste = true;
+  else if (event.input() == "\x1b[201~")
+    guide.Paste = false;
+  else if (guide.Paste && !event.is_character())
+    return true;
+  else if (event == Event::Escape || event == Event::F1) {
+    Guide.reset();
+    ClickTargets.clear();
+  } else if (event == Event::F10 || event == Event::CtrlQ ||
+             event == Event::CtrlC) {
+    Guide.reset();
+    ClickTargets.clear();
+    quit();
+  } else if (editFilter(guide.Filter, event))
+    guide.Top = 0;
+  else if (event == Event::ArrowUp)
+    --guide.Top;
+  else if (event == Event::ArrowDown)
+    ++guide.Top;
+  else if (event == Event::PageUp)
+    guide.Top -= guide.Rows;
+  else if (event == Event::PageDown)
+    guide.Top += guide.Rows;
+  else if (event == Event::Home)
+    guide.Top = 0;
+  else if (event == Event::End)
+    guide.Top = guide.Last;
+  return true;
+}
+
 bool WorkspaceScreen::handleList(Event event) {
   if (Browsing && event == Event::F6) {
     directoryActions();
     return true;
   }
-  if (event == Event::CtrlU || event == Event::CtrlW) {
-    if (event == Event::CtrlU)
-      Filter.clear();
-    else {
-      auto pos = Filter.size();
-      while (pos > 0 && Filter[pos - 1].isSpace())
-        --pos;
-      while (pos > 0 && !Filter[pos - 1].isSpace())
-        --pos;
-      Filter.truncate(pos);
-    }
-    Selected = 0;
-    return true;
-  }
-  if (event.is_character()) {
-    auto input = QString::fromStdString(event.character());
-    if (Current == Page::Commands && Filter.isEmpty() && input == "／")
-      input = "/";
-    Filter += input;
-    Selected = 0;
-    return true;
-  }
-  if (event == Event::Backspace) {
-    QTextBoundaryFinder grapheme(QTextBoundaryFinder::Grapheme, Filter);
-    grapheme.toEnd();
-    const auto previous = grapheme.toPreviousBoundary();
-    if (previous >= 0)
-      Filter.truncate(previous);
+  if (editFilter(Filter, event, Current == Page::Commands)) {
     Selected = 0;
     return true;
   }
@@ -2492,11 +2554,13 @@ bool WorkspaceScreen::handle(Event event) {
   if (event == Event::Custom)
     return true;
   if (event.is_mouse()) {
-    if (State.mouse && !Pasting)
+    if (State.mouse && !Pasting && !(Guide && Guide->Paste))
       handleMouse(event.mouse());
     return true;
   }
   Press.reset();
+  if (Guide)
+    return handleGuide(event);
   if (event == Event::CtrlZ && Current != Page::File && !Pasting)
     return false;
   if (!Pasting && (event.input() == "\x1b[?2004;1$y" ||
@@ -2571,6 +2635,8 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   if (Current == Page::Reader && !ReaderFinding && Client.connected()) {
     for (const auto &key : ReaderKeys) {
+      if (!key.enabled())
+        continue;
       if (event == key.Key || (event == Event::R && key.Key == Event::r) ||
           (event == Event::S && key.Key == Event::s) ||
           (event == Event::N && key.Key == Event::n) ||
@@ -2621,13 +2687,12 @@ bool WorkspaceScreen::handle(Event event) {
       quit();
     return true;
   }
-  if (Current == Page::File && Client.connected())
-    return handleFile(event);
   if (event == Event::F1) {
-    chat();
     help();
     return true;
   }
+  if (Current == Page::File && Client.connected())
+    return handleFile(event);
   if (event == Event::CtrlP) {
     if (!Client.connected())
       return true;

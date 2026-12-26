@@ -507,8 +507,9 @@ void WorkspaceScreen::gitCompare() {
                            : guiText("CodeEditor", "Stage selected lines");
     ReaderKeys.push_back({Event::s, "S " + label, [this] { gitRange(true); }});
   }
-  ReaderKeys.push_back({Event::ArrowLeft, "←", [shift] { shift(-1); }});
-  ReaderKeys.push_back({Event::ArrowRight, "→", [shift] { shift(1); }});
+  const auto canPan = [view] { return view->LastColumn > 0; };
+  ReaderKeys.push_back({Event::ArrowLeft, "←", [shift] { shift(-1); }, canPan});
+  ReaderKeys.push_back({Event::ArrowRight, "→", [shift] { shift(1); }, canPan});
   gitKeys(0, [this] { gitCompare(); });
   Back = [this] { gitDiff(); };
 }

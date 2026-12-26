@@ -361,6 +361,91 @@ void WorkspaceScreen::restoreSlashDraft() {
   SaveDraft.start();
 }
 
+void WorkspaceScreen::help() {
+  const auto enter =
+      BracketedPasteConfirmed
+          ? TerminalText::tr(
+                "Enter    Send or queue in chat; select in lists\n")
+          : TerminalText::tr("Enter    New line in chat; select in lists\n");
+  ClickTargets.clear();
+  auto &guide = Guide.emplace();
+  const auto conversation =
+      TerminalText::tr(
+          "F2       Projects, conversations, objects and model settings\n"
+          "F3       Live activity and queued messages\n"
+          "F4       Read saved evidence\n"
+          "F5       Send (or queue during a run)\n"
+          "F6       Add the current draft to the running turn\n"
+          "F7       Stop the current run\n"
+          "F8       Resolve object approvals\n"
+          "F9       Set the API URL, model and key\n"
+          "F10      Quit\n\n") +
+      enter + TerminalText::tr("Ctrl-F   Find in conversation\n") +
+      "Ctrl-L   " + TerminalText::tr("Interface language…") + "\n" +
+      TerminalText::tr("Ctrl-N   New line in chat\n"
+                       "PgUp / PgDn   Scroll the transcript or detail view\n"
+                       "Ctrl-P   Commands, including resume paused queue\n"
+                       "Esc      Go back") +
+      "\n\n" + "Ctrl-K   " +
+      guiText("Main", "Search projects and conversations") + "\n" +
+      "Ctrl-R   " + guiText("PromptHistory", "Search prompts in this chat") +
+      "\n" + "Ctrl-B   " + guiText("Main", "Side chat") + "\n" + "Ctrl-S   " +
+      guiText("ShortcutGuide", "Stash or restore draft") + "\n" + "/        " +
+      guiText("ChatComposer", "Search commands") + "\n" + "F9 → F6  " +
+      guiText("ModelSettings", "Advanced run settings") + "\n" + "Ctrl-O   " +
+      guiText("EditorWorkspace", "Code editor") + "\n\n" + "/files   " +
+      guiText("Main", "Project files") + "\n" + "@ /context " +
+      guiText("ContextPicker", "Add analysis context") + "\n" + "/preview " +
+      guiText("ContextMeter", "Next message context") + "\n" + "/links   " +
+      TerminalText::tr("Links and file locations") + "\n" + "/git     " +
+      guiText("EditorWorkspace", "Source control") + "\n" + "/settings " +
+      guiText("WorkspaceSettings", "Workspace settings");
+  guide.Groups.emplace_back(guiText("ShortcutGuide", "Workspace"),
+                            conversation.split('\n', Qt::SkipEmptyParts));
+  guide.Groups.emplace_back(
+      guiText("ExecutionView", "Evidence"),
+      QStringList{TerminalText::tr("Ctrl-F Find"), TerminalText::tr("A Attach"),
+                  TerminalText::tr("N Next"), TerminalText::tr("P Previous"),
+                  TerminalText::tr("R First"),
+                  "R   " + guiText("EvidenceView", "Show raw data"),
+                  TerminalText::tr("Esc Chat")});
+  guide.Groups.emplace_back(
+      guiText("EditorWorkspace", "Code editor"),
+      QStringList{"Ctrl-O   " + guiText("EditorWorkspace", "Code editor"),
+                  "Ctrl-P   " + guiText("Main", "Search listed files"),
+                  "Ctrl-T   " + guiText("Main", "Project files"),
+                  "Ctrl-N   " + guiText("EditorWorkspace", "New file"),
+                  "Ctrl-W   " + guiText("SidebarTabs", "Close tab"),
+                  "Ctrl-S / F5   " + guiText("PathDialog", "Save"),
+                  "Ctrl-G / Ctrl-L   " + guiText("SourceBar", "Go to line"),
+                  "Ctrl-F   " + guiText("CodeEditor", "Find"),
+                  "Ctrl-R   " + guiText("PathDialog", "Replace"),
+                  "F3   " + guiText("CodeEditor", "Next match"),
+                  "F4   " + guiText("CodeEditor", "Previous match"),
+                  "Alt-Z   " + guiText("SourceBar", "Word wrap"),
+                  "Ctrl-Z   " + guiText("EditMenu", "Undo"),
+                  "Ctrl-Y   " + guiText("EditMenu", "Redo")});
+  guide.Groups.emplace_back(
+      "Git",
+      QStringList{"/git   " + guiText("EditorWorkspace", "Source control"),
+                  "F7   " + guiText("CodeEditor", "Next change"),
+                  "F8   " + guiText("CodeEditor", "Previous change"),
+                  "Ctrl-O   " + guiText("EditorWorkspace", "Edit file"),
+                  "N   " + guiText("GitDiffNavigator", "Next changed file"),
+                  "P   " + guiText("GitDiffNavigator", "Previous changed file"),
+                  "← / →   " + guiText("CodeEditor", "Compare side by side"),
+                  "S   " + guiText("CodeEditor", "Stage selected lines") +
+                      " / " + guiText("CodeEditor", "Unstage selected lines")});
+  const bool diff = Current == Page::Reader && EvidenceId.isEmpty() &&
+                    (ReaderLayout || ReaderLanguage == "diff");
+  const int first = Current == Page::File   ? 2
+                    : !EvidenceId.isEmpty() ? 1
+                    : diff                  ? 3
+                                            : 0;
+  std::rotate(guide.Groups.begin(), guide.Groups.begin() + first,
+              guide.Groups.end());
+}
+
 void WorkspaceScreen::executeChoice(size_t index) {
   // The selected callback can rebuild this very list or start a new dialog.
   auto action = Choices[index].Select;

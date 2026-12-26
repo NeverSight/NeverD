@@ -61,7 +61,7 @@ Existing installations use their saved model and tool access settings.
 
 | Key | Action |
 | --- | --- |
-| F1 | Show shortcuts and common commands. |
+| F1 | Search shortcuts and common commands. Press Esc or F1 again to return. |
 | / | In an empty draft, browse local commands. Tab completes a command. To leave an existing draft in place, use Ctrl-P and type the command with its leading slash. |
 | Ctrl-K | Search projects and chats. Use Left and Right to filter results and F6 for actions on one result. |
 | Ctrl-B | Open side chats. |
@@ -84,6 +84,12 @@ Existing installations use their saved model and tool access settings.
 | F10 | Save and close the workspace. |
 
 ## Find an action
+
+Open **F1** to look up a key or action without leaving a draft, a form,
+a file or a review. Type part of its name or a shortcut such as `Ctrl+F`.
+Matching entries appear by area, with the current area first. Use the
+arrow keys or PgUp/PgDn to scroll, Ctrl-U to clear the filter and Esc
+to return to the same place. Keys shown in this guide are for reference.
 
 Press **Ctrl-P** at any point in a draft. With an empty search box, Left and
 Right cycle through Quick access, Chat, Context, Project, Research, Settings
@@ -179,7 +185,7 @@ choice. The preview and each open editor keep their own display mode.
 
 | In the file editor | Action |
 | --- | --- |
-| Ctrl-O or F1 | Open file actions, including line operations, location history, copy and reload. |
+| Ctrl-O | Open file actions, including line operations, location history, copy and reload. |
 | Ctrl-P, Ctrl-T, Ctrl-N, Ctrl-W | Browse files, switch buffers, create a file or close the current buffer. |
 | Ctrl-G or Ctrl-L | Go to a line or column, or enter a range such as `12-18` to review an excerpt before attaching it. |
 | Ctrl-F, Ctrl-R | Find or replace. Set **Find in selection** to a range such as `2-5` to restrict the operation. Leave it empty to use the whole file. Apply with F5. |

@@ -45,6 +45,13 @@ def exercise(tui, cli, root, server):
         command(view, "open notes.txt:2:2", "Ln 2, Col 2", "第二行")
         view.write("✨".encode())
         view.expect("第✨二行")
+        view.write(b"\x1bOP")
+        view.expect("Keyboard", "Code editor", "Ctrl-Z", "Undo")
+        view.write(b"word wrap")
+        view.expect("Alt-Z", "Word wrap")
+        view.write(ESC)
+        view.expect("第✨二行", "* notes.txt")
+        assert note.read_bytes() == original
         view.write(CTRL_Z)
         view.expect("第二行")
         view.write(CTRL_Y + CTRL_S)

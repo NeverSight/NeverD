@@ -226,6 +226,9 @@ private:
     Event Key;
     QString Hint;
     Action Run;
+    std::function<bool()> Available = {};
+
+    bool enabled() const { return !Available || Available(); }
   };
   std::vector<ReaderKey> ReaderKeys;
   std::function<StyledText(int)> ReaderLayout;
@@ -331,7 +334,20 @@ private:
   void stopModelList();
   void returnToProvider();
   void saveProvider();
+  // Help is read-only. Opening it must not close an active form or
+  // clear an in-progress selection, search, provider test or file edit.
+  struct GuidePage {
+    std::vector<std::pair<QString, QStringList>> Groups;
+    QString Filter;
+    int Top = 0;
+    int Rows = 1;
+    int Last = 0;
+    bool Paste = false;
+  };
+  std::optional<GuidePage> Guide;
   void help();
+  bool handleGuide(const Event &event);
+  Element guideView(int width, int height);
   void send(bool steer);
   void quit();
   Element render();

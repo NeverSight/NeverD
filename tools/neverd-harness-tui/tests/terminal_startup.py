@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F5, Workspace, run_fixture, stream, terminal
 
-F3, F9 = b"\x1bOR", b"\x1b[20~"
+F1, F3, F9 = b"\x1bOP", b"\x1bOR", b"\x1b[20~"
 UP, RIGHT = b"\x1b[A", b"\x1b[C"
 CLEAR = b"\x15"
 
@@ -50,6 +50,12 @@ def exercise(tui, cli, root, server):
         view.write(b"local-fixture\tmasked-test-value")
         output = view.expect("local-fixture", "•" * len("masked-test-value"))
         assert "masked-test-value" not in output
+        view.write(F1)
+        guide = view.expect("Keyboard", "F9")
+        assert "masked-test-value" not in guide and "local-fixture" not in guide
+        view.write(b"\x1b")
+        restored = view.expect(endpoint, "local-fixture", "•" * len("masked-test-value"))
+        assert "masked-test-value" not in restored
         view.write(CLEAR + F5)
         view.expect("Model settings saved", "READY", draft, "local-fixture")
         assert not server.requests, "Saving settings submitted a draft"
