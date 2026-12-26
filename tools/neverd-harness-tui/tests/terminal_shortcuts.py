@@ -1,11 +1,46 @@
 """GUI command aliases, context triggers and prompt history must preserve drafts."""
 
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F5, Workspace, run_fixture, stream, terminal
-from terminal_workspace import command, CTRL_P, ESC
+from terminal_workspace import command, CTRL_B, CTRL_P, ESC
+
+
+def desktop_commands(side):
+    """Take literal slash names and aliases from the same menus as the GUI."""
+    ui = Path(__file__).resolve().parents[2] / "neverd-harness-gui" / "ui"
+    menus = ["ChatComposer", "ExpertTeam", "ReasoningChoice", "SideChatView"]
+    if not side:
+        menus.append("Conversation")
+    actions = {}
+    # Ignore argument completions such as key: "effort " + level.
+    pattern = re.compile(r'\bkey\s*:\s*"([a-z][a-z0-9-]*)"(?:\s*,\s*aliases\s*:\s*\[([^]]*)\])?')
+    for menu in menus:
+        source = (ui / (menu + ".qml")).read_text(encoding="utf-8")
+        names = pattern.findall(source)
+        assert names, f"No command declarations found in {menu}.qml"
+        for name, aliases in names:
+            # /history and /prompts share the main conversation's prompt
+            # search. In a side chat they refer to different lists.
+            target = "history" if name == "prompts" and not side else name
+            for word in [name, *re.findall(r'"([^"]+)"', aliases)]:
+                assert actions.setdefault(word, target) == target, (menu, word)
+    return actions
+
+
+def check_menu(view, draft, *, side=False):
+    view.write(CTRL_P)
+    view.expect("/context", "/messages")
+    for word, target in desktop_commands(side).items():
+        view.write(b"\x15/" + word.encode())
+        # Match the selected action, not the input echo or a partial match.
+        selected = re.compile(r"(?m)^.*›.* /" + re.escape(target) + r"[ \t]*$")
+        view.expect(f"/{word}▎", selected)
+    view.write(ESC)
+    view.expect(draft)
 
 
 def exercise(tui, cli, root, server):
@@ -72,6 +107,13 @@ def exercise(tui, cli, root, server):
         view.expect("Keyboard", "Type to filter")
         view.write(b"\x1bOP")
         view.expect("/preview", "Next message context")
+        view.write(ESC)
+        view.expect(draft)
+        check_menu(view, draft)
+        view.write(CTRL_B + b"\r")
+        view.write(b"Check the side draft")
+        view.expect("Check the side draft")
+        check_menu(view, "Check the side draft", side=True)
         view.write(ESC)
         view.expect(draft)
         # Check the compact tab bar in a narrow terminal.
