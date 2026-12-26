@@ -24,8 +24,10 @@
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
+#include "neverd/loader/COFF/SEHGuardedRange.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -351,36 +353,66 @@ bool MedLLVMEmitter::sehCallbackReadsOnlyArguments(va_t Entry) {
 
 namespace {
 
-/// Clang ends a range one byte past the return address of its last call, which
-/// takes in the instruction there, where another `__try` may begin.  Scopes
-/// that share only instructions raising nothing are apart: the first ends where
-/// the second begins.  \p Func's metadata with such ranges set apart, or
-/// nullopt where there are none.
-std::optional<ExceptionFunction> separateQuietSEHOverlaps(const MedFunc &Func) {
-  const ExceptionFunction &EH = *Func.ExceptionMetadata;
-  std::optional<ExceptionFunction> Apart;
-  if (!EH.SEH)
-    return Apart;
+/// The scope table of a function as printed C nests it.
+struct SettledScopes {
+  /// The function's metadata, with the ranges its scopes print with.
+  ExceptionFunction EH;
+  /// The record that stands for the `__try` of each record.
+  std::vector<size_t> First;
+};
+
+/// \p Func's scopes without the overlaps a table can hold and nested scopes
+/// cannot, or nullopt without a scope table.  Clang ends a range one byte past
+/// the return address of its last call, which takes in the instruction there,
+/// where another record may begin.  The records of one `__try` are one scope
+/// (sehRecordTries).  Others that share only instructions raising nothing are
+/// apart: the first ends where the second begins.
+std::optional<SettledScopes>
+settleSEHOverlaps(const MedFunc &Func, Arch TargetArch, BinaryFormat Format) {
+  if (!Func.ExceptionMetadata->SEH)
+    return std::nullopt;
+  SettledScopes Settled{*Func.ExceptionMetadata, {}};
+  const auto Tries = sehRecordTries(Settled.EH, TargetArch);
+  std::vector<SEHScopeRecord> &Scopes = Settled.EH.SEH->Scopes;
+  for (size_t I = 0; I < Scopes.size(); ++I) {
+    const size_t First = Tries[I] ? Tries[I]->First : I;
+    Settled.First.push_back(First);
+    if (First != I)
+      Scopes[First].GuardedRange = Tries[I]->Range;
+  }
+
+  EntryStackOffsetProof Offsets(Func, TargetArch, Format, Func.EntryKind);
+  // An access to the frame the function allocated finds it mapped.
+  const auto InOwnFrame = [&](const MedOp &Op) {
+    const uint16_t Bytes = Op.Opcode == NdOp::LOAD    ? Op.Output.Size
+                           : Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size
+                                                      : 0;
+    if (!Bytes || Func.FrameSize <= 0 ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    const std::optional<int64_t> At = Offsets.offset(Op.Inputs[0]);
+    return At && *At >= -Func.FrameSize && *At <= -int64_t(Bytes);
+  };
   const auto Raises = [&](const ExceptionAddressRange &Range) {
     return llvm::any_of(Func.Blocks, [&](const MedBlock &Block) {
       return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
-        return Range.contains(Op.Addr) && opcodeMayRaise(Op.Opcode);
+        return Range.contains(Op.Addr) && !Op.Dead &&
+               opcodeMayRaise(Op.Opcode) && !InOwnFrame(Op);
       });
     });
   };
-  for (size_t I = 0; I < EH.SEH->Scopes.size(); ++I)
-    for (const SEHScopeRecord &Second : EH.SEH->Scopes) {
-      const ExceptionAddressRange &First =
-          (Apart ? *Apart : EH).SEH->Scopes[I].GuardedRange;
-      const va_t Begin = Second.GuardedRange.Begin;
-      if (First.Begin >= Begin || Begin >= First.End ||
-          First.End >= Second.GuardedRange.End || Raises({Begin, First.End}))
-        continue;
-      if (!Apart)
-        Apart = EH;
-      Apart->SEH->Scopes[I].GuardedRange.End = Begin;
+  for (size_t I = 0; I < Scopes.size(); ++I)
+    for (size_t J = 0; J < Scopes.size(); ++J) {
+      ExceptionAddressRange &Range = Scopes[I].GuardedRange;
+      const ExceptionAddressRange &Other = Scopes[J].GuardedRange;
+      if (Settled.First[I] == I && Settled.First[J] == J &&
+          Range.Begin < Other.Begin && Other.Begin < Range.End &&
+          Range.End < Other.End && !Raises({Other.Begin, Range.End}))
+        Range.End = Other.Begin;
     }
-  return Apart;
+  for (size_t I = 0; I < Scopes.size(); ++I)
+    Scopes[I].GuardedRange = Scopes[Settled.First[I]].GuardedRange;
+  return Settled;
 }
 
 } // namespace
@@ -394,9 +426,14 @@ bool MedLLVMEmitter::emitNativeSEH(
   // also hand a callback the parent's callee-saved registers, which a call
   // cannot pass, so there a callback must read nothing else of the parent.
   const bool SourceView = AnalysisRecoveryForSource;
-  const std::optional<ExceptionFunction> Apart =
-      SourceView ? separateQuietSEHOverlaps(Func) : std::nullopt;
-  const ExceptionFunction &EH = Apart ? *Apart : *Func.ExceptionMetadata;
+  const std::optional<SettledScopes> Settled =
+      SourceView ? settleSEHOverlaps(Func, TargetArch, TargetFormat)
+                 : std::nullopt;
+  const ExceptionFunction &EH = Settled ? Settled->EH : *Func.ExceptionMetadata;
+  // The record whose region holds the `__try` of record \p Index.
+  const auto RegionRecord = [&](size_t Index) {
+    return Settled ? Settled->First[Index] : Index;
+  };
   const bool RestoresRegisters =
       TargetArch == Arch::ARM || TargetArch == Arch::AArch64;
   const WindowsEHNativeSourceClassification Source =
@@ -617,6 +654,9 @@ bool MedLLVMEmitter::emitNativeSEH(
     // such as what stands behind a `return`, guards none, and its handler can
     // be gone with that code.
     if (SourceView && !HoldsCodeIn(*SemanticRange))
+      continue;
+    // The first record of a `__try` stands for the others.
+    if (RegionRecord(ScopeIndex) != ScopeIndex)
       continue;
 
     Region R;
@@ -921,7 +961,7 @@ bool MedLLVMEmitter::emitNativeSEH(
           Exit.Handlers[Progress.Next];
       int Ended = -1;
       for (size_t I = 0; I < Regions.size(); ++I)
-        if (Regions[I].SourceIndex == Handler.ScopeIndex)
+        if (Regions[I].SourceIndex == RegionRecord(Handler.ScopeIndex))
           Ended = static_cast<int>(I);
       if (Ended < 0)
         return false;
@@ -933,9 +973,18 @@ bool MedLLVMEmitter::emitNativeSEH(
         return false;
       // The rows the scan has yet to meet are the scopes around the one this
       // handler ends, and no others.
+      std::set<size_t> YetToMeet;
+      const auto &Rows = Func.ExceptionMetadata->SEH->Scopes;
+      for (size_t Row = Handler.ScopeIndex + 1; Row < Rows.size(); ++Row)
+        if (const auto Guards =
+                SourceView
+                    ? getSemanticSEHGuardedRange(Rows[Row], TargetArch, EH)
+                    : getSemanticSEHGuardedRange(Rows[Row], TargetArch,
+                                                 EH.CodeRange);
+            Guards && Guards->contains(Exit.CallAddr))
+          YetToMeet.insert(RegionRecord(Row));
       for (size_t I = 0; I < Regions.size(); ++I)
-        if ((Regions[I].SourceIndex > Handler.ScopeIndex &&
-             Regions[I].SemanticRange.contains(Exit.CallAddr)) !=
+        if ((YetToMeet.count(Regions[I].SourceIndex) != 0) !=
             IsProperAncestor(static_cast<int>(I), Ended))
           return false;
       Progress.Next += 1;

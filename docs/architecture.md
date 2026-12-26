@@ -29441,25 +29441,29 @@ Where no path leaves the `__try` normally the flag's test always holds, and the
 clause prints the work alone: Clang answers 0 for `AbnormalTermination()` in the
 inner of two such scopes that one exit leaves.
 
-The runtime reads addresses and nothing else, so the code of one `__try` may lie
-in several places and ordinary code may jump into the middle of it, while C has
-one block that is entered at its start. `MedToHighConverter::convert` lays out a
-function with an SEH scope table in reverse postorder, in address order, and in
-address order with every `__try` installed before branches fold into arms
-(`SEHLayout`), and keeps the first of these that leaves the fewest regions
+The runtime reads addresses and nothing else, so the code of one `__try` may
+lie in several places and ordinary code may jump into the middle of it, while C
+has one block that is entered at its start. `MedToHighConverter::convert` lays
+out a function with an SEH scope table in reverse postorder, in address order,
+and in address order with every `__try` installed before branches fold into
+arms (`SEHLayout`), and keeps the first of these that leaves the fewest regions
 unstructured. The runs of a region come together before the code between them
 (`gatherGuardedRuns`), and a jump into its middle enters it at the start with a
 selector that says where to go on (`enterRegionAtItsStart`): `t1 = 1;` before
-the `__try` and `if (t1 == 1) { t1 = 0; } else { ... }` first in it. That holds for the try
-of an `__except` as for one of a `__finally`, and for a nested one. Of two
-layouts with the same number of unstructured regions the one with fewer such
-entries is kept. A scope
-over code that raises nothing needs no `__try`. Two ranges that share only such
-code are apart and print one after the other (`separateQuietOverlaps`, and
-`separateQuietSEHOverlaps` for LLVM C): Clang ends a range one byte past the
-return address of its last call, where the next range may begin. A handler block
-that ordinary code also reaches is a jump target of its `__except` arm, which
-prints a `goto` to it, so no pass takes its label for unused.
+the `__try` and `if (t1 == 1) { t1 = 0; } else { ... }` first in it. That holds
+for the try of an `__except` as for one of a `__finally`, and for a nested one.
+Of two layouts with the same number of unstructured regions the one with fewer
+such entries is kept. A scope over code that raises nothing needs no `__try`.
+Two ranges that share only such code are apart and print one after the other
+(`separateQuietOverlaps`, and `settleSEHOverlaps` for LLVM C): Clang ends a
+range one byte past the return address of its last call, where the next range
+may begin. Several records can make up one `__try` (`sehRecordTries`): those
+with one handler block and one filter or termination handler whose ranges
+cross, and those that take every exception from one range. The runtime meets
+each record on its own, so it asks such a filter that declines once more for
+code two of the records share, which one `__try` does not. A handler block that
+ordinary code also reaches is a jump target of its `__except` arm, which prints
+a `goto` to it, so no pass takes its label for unused.
 
 `setjmp` on x64, ARM and ARM64 Windows takes its caller's EstablisherFrame after
 the jump buffer, and `longjmp` unwinds to the frame it finds in the buffer. The

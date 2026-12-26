@@ -37,6 +37,7 @@
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/SEHGuardedRange.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -648,42 +649,15 @@ void addSEHCandidates(const ExceptionFunction &EH, Arch TargetArch,
   if (!EH.SEH)
     return;
   std::map<std::pair<va_t, va_t>, size_t> ByRange;
-  // Clang ends a range past a call's return address, where the next record of
-  // the same `__try` may already begin: records that meet are one range.
-  auto Joined = [&](const SEHScopeRecord &Scope, ExceptionAddressRange Range) {
-    for (bool Grew = true; Grew;) {
-      Grew = false;
-      for (const SEHScopeRecord &Other : EH.SEH->Scopes) {
-        if (Other.Kind != Scope.Kind ||
-            Other.FilterOrFinallyVA != Scope.FilterOrFinallyVA ||
-            Other.HandlerVA != Scope.HandlerVA)
-          continue;
-        const auto Part = getSemanticSEHGuardedRange(Other, TargetArch, EH);
-        if (!Part || !Part->overlaps(Range) || Range.contains(*Part))
-          continue;
-        Range = {std::min(Range.Begin, Part->Begin),
-                 std::max(Range.End, Part->End)};
-        Grew = true;
-      }
-    }
-    return Range;
-  };
-  std::set<std::tuple<SEHScopeKind, va_t, va_t, va_t, va_t>> SeenJoined;
-  for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
-    std::optional<ExceptionAddressRange> SemanticRange =
-        getSemanticSEHGuardedRange(Scope, TargetArch, EH);
-    if (Scope.ParseStatus != ExceptionParseStatus::Complete || !SemanticRange) {
+  const auto Tries = sehRecordTries(EH, TargetArch);
+  for (size_t Record = 0; Record < EH.SEH->Scopes.size(); ++Record) {
+    const SEHScopeRecord &Scope = EH.SEH->Scopes[Record];
+    const std::optional<SEHRecordTry> &Try = Tries[Record];
+    if (Scope.ParseStatus != ExceptionParseStatus::Complete || !Try) {
       ++Rejected;
       continue;
     }
-    SemanticRange = Joined(Scope, *SemanticRange);
-    // The record a join has already taken counts as part of that try.
-    const bool Again =
-        !SeenJoined
-             .insert({Scope.Kind, Scope.FilterOrFinallyVA, Scope.HandlerVA,
-                      SemanticRange->Begin, SemanticRange->End})
-             .second;
-    auto Key = std::make_pair(SemanticRange->Begin, SemanticRange->End);
+    auto Key = std::make_pair(Try->Range.Begin, Try->Range.End);
     size_t Index = 0;
     if (auto It = ByRange.find(Key); It != ByRange.end()) {
       Index = It->second;
@@ -692,10 +666,11 @@ void addSEHCandidates(const ExceptionFunction &EH, Arch TargetArch,
       ByRange.emplace(Key, Index);
       RegionCandidate Candidate;
       Candidate.Kind = StmtKind::SEHTry;
-      Candidate.Range = *SemanticRange;
+      Candidate.Range = Try->Range;
       Candidates.push_back(std::move(Candidate));
     }
-    if (Again) {
+    // The first record of a `__try` stands for the others.
+    if (Try->First != Record) {
       ++Candidates[Index].NativeRegionCount;
       continue;
     }

@@ -123,6 +123,7 @@ add_neverd_component_library(NeverDLoader
   COFF/eh/COFFRegistrationEHAlignedEntry.cpp
   COFF/eh/COFFRegistrationEHScopeTable.cpp
   COFF/eh/COFFRegistrationEHThrowInfo.cpp
+  COFF/eh/SEHGuardedRange.cpp
   COFF/unwind/COFFUnwind.cpp
   COFF/unwind/COFFUnwindARM32Codes.cpp
   COFF/unwind/COFFUnwindARM64Codes.cpp

@@ -9,18 +9,109 @@
 
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
 #include "neverd/loader/COFF/COFFException.h"
+#include "neverd/loader/COFF/SEHGuardedRange.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <iterator>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace {
 
 using namespace neverd;
 using namespace neverd::coff_eh_test;
+
+/// A function of 0x100 bytes at 0x1000 with \p Scopes.
+ExceptionFunction withScopes(std::vector<SEHScopeRecord> Scopes) {
+  ExceptionFunction F;
+  F.CodeRange = {0x1000, 0x1100};
+  F.SEH = SEHExceptionInfo{std::move(Scopes)};
+  return F;
+}
+
+SEHScopeRecord filterScope(va_t Begin, va_t End, va_t Filter, va_t Handler) {
+  return {{Begin, End}, SEHScopeKind::Filter, Filter, Handler, Handler};
+}
+
+/// Which record stands for the `__try` of each record, and the code the
+/// `__try` guards.
+using RecordTries = std::vector<std::tuple<size_t, va_t, va_t>>;
+RecordTries recordTries(const ExceptionFunction &F, Arch TargetArch) {
+  RecordTries Tries;
+  for (const auto &Try : sehRecordTries(F, TargetArch))
+    Tries.push_back(
+        Try ? std::tuple(Try->First, Try->Range.Begin, Try->Range.End)
+            : std::tuple(SIZE_MAX, va_t{0}, va_t{0}));
+  return Tries;
+}
+
+/// Clang writes a record for each stretch of a `__try` that lies in the same
+/// scopes, and until LLVM 20 each ended one byte past the return address of
+/// its last call, where the next one begins.
+TEST(SEHRecordTries, RecordsThatCrossAreOneTry) {
+  SEHScopeRecord Finally{
+      {0x1014, 0x1035}, SEHScopeKind::Finally, 0x2000, 0x2000, 0};
+  EXPECT_EQ(
+      recordTries(
+          withScopes({Finally, filterScope(0x1014, 0x1035, 0x2040, 0x1040),
+                      filterScope(0x1034, 0x1039, 0x2040, 0x1040)}),
+          Arch::AArch64),
+      (RecordTries{
+          {0, 0x1014, 0x1038}, {1, 0x1014, 0x103C}, {1, 0x1014, 0x103C}}));
+  // One meets the next, in any order.
+  EXPECT_EQ(
+      recordTries(withScopes({filterScope(0x1030, 0x1041, 0x2040, 0x1080),
+                              filterScope(0x1010, 0x1021, 0x2040, 0x1080),
+                              filterScope(0x1020, 0x1031, 0x2040, 0x1080)}),
+                  Arch::X64),
+      (RecordTries{
+          {0, 0x1010, 0x1041}, {0, 0x1010, 0x1041}, {0, 0x1010, 0x1041}}));
+}
+
+TEST(SEHRecordTries, OtherRecordsStayApart) {
+  // Another filter, or another handler block, is another `__try`.
+  EXPECT_EQ(
+      recordTries(withScopes({filterScope(0x1010, 0x1021, 0x2040, 0x1080),
+                              filterScope(0x1020, 0x1031, 0x2060, 0x1080),
+                              filterScope(0x1020, 0x1031, 0x2040, 0x1090)}),
+                  Arch::X64),
+      (RecordTries{
+          {0, 0x1010, 0x1021}, {1, 0x1020, 0x1031}, {2, 0x1020, 0x1031}}));
+  // One inside the other nests, and so does one over the same code: a filter
+  // that declines is asked once for each.
+  EXPECT_EQ(
+      recordTries(withScopes({filterScope(0x1010, 0x1020, 0x2040, 0x1080),
+                              filterScope(0x1010, 0x1020, 0x2040, 0x1080),
+                              filterScope(0x1008, 0x1030, 0x2040, 0x1080)}),
+                  Arch::X64),
+      (RecordTries{
+          {0, 0x1010, 0x1020}, {1, 0x1010, 0x1020}, {2, 0x1008, 0x1030}}));
+  // A record whose range is not this function's code has no `__try`.
+  EXPECT_EQ(
+      recordTries(withScopes({filterScope(0x10F0, 0x1110, 0x2040, 0x1080),
+                              filterScope(0x1010, 0x1020, 0x2040, 0x1080)}),
+                  Arch::X64),
+      (RecordTries{{SIZE_MAX, 0, 0}, {1, 0x1010, 0x1020}}));
+}
+
+/// The first of them takes every exception, so the others never see one.
+TEST(SEHRecordTries, ACatchAllRepeatedOverItsRangeIsOneTry) {
+  const SEHScopeRecord Takes{
+      {0x1010, 0x1020}, SEHScopeKind::CatchAll, 0, 0x1080, 0x1080};
+  SEHScopeRecord Elsewhere = Takes;
+  Elsewhere.HandlerVA = Elsewhere.ContinuationVA = 0x1090;
+  EXPECT_EQ(
+      recordTries(withScopes({Takes, Takes, Elsewhere, Takes}), Arch::ARM),
+      (RecordTries{{0, 0x1010, 0x1020},
+                   {0, 0x1010, 0x1020},
+                   {2, 0x1010, 0x1020},
+                   {0, 0x1010, 0x1020}}));
+}
 
 TEST(ExceptionInfoIndex, RebuildKeepsAnIndexInOrderAndPlacesChangedRanges) {
   ExceptionInfo Info;
