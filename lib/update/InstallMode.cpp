@@ -38,6 +38,10 @@ std::string defaultRun(const std::vector<std::string> &Command) {
   if (Command.empty())
     return {};
   std::string Line;
+#ifndef _WIN32
+  // The answers are read as words, which these tools translate.
+  Line = "LC_ALL=C";
+#endif
   for (const auto &Part : Command) {
     if (!Line.empty())
       Line.push_back(' ');

@@ -706,6 +706,29 @@ TEST(UpdatePortableApply, SwapsDirectoriesAndRollsBackOnFailure) {
   EXPECT_EQ(Text, "current");
 }
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+TEST(UpdateInstallMode, ReadsThePackageManagersInEnglish) {
+  // Both managers translate what they answer, except in the C locale.
+  const auto Root = makeTempDir("locale");
+  writeFile(Root / "dpkg", "#!/bin/sh\nexit 1\n");
+  writeFile(Root / "pacman",
+            "#!/bin/sh\nif [ \"$LC_ALL\" = C ]; then\n"
+            "  echo \"$2 is owned by neverd 1.0\"\n"
+            "else\n  echo \"$2 appartient \303\240 neverd 1.0\"\nfi\n");
+  for (const char *Tool : {"dpkg", "pacman"})
+    std::filesystem::permissions(Root / Tool,
+                                 std::filesystem::perms::owner_all);
+  const char *Path = std::getenv("PATH");
+  const std::string Before = Path ? Path : "";
+  ASSERT_EQ(setenv("PATH", (Root.string() + ":" + Before).c_str(), 1), 0);
+  InstallProbe Probe;
+  Probe.ExecutablePath = "/opt/neverd/bin/neverd";
+  const auto Mode = detectInstallMode(Probe);
+  ASSERT_EQ(setenv("PATH", Before.c_str(), 1), 0);
+  EXPECT_EQ(Mode, InstallMode::LinuxArch);
+}
+#endif
+
 #ifndef _WIN32
 TEST(UpdatePortableApply, ExtractsTarAndReplacesThePortableRoot) {
   const auto Root = makeTempDir("apply");
