@@ -1298,6 +1298,9 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     }
     if (!Function.Refusal.empty())
       break;
+    // By address: what a jump's cases add changes the order control reaches
+    // the others in, and says nothing new of them.
+    llvm::sort(NewCases, llvm::less_first());
     if (Again) {
       Evaluator.setAssumptions(&Given);
       continue;
