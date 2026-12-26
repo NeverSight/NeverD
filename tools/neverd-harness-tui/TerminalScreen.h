@@ -112,6 +112,13 @@ struct SearchHit {
   bool operator==(const SearchHit &) const = default;
 };
 
+struct EvidencePosition {
+  // UTF-8 offsets in the two independent views. Table rows can change
+  // length when columns are fitted to a new width.
+  qsizetype Raw = 0, Formatted = 0;
+  size_t Row = 0;
+};
+
 struct LocatedPassage {
   qsizetype Message;
   QString Id, Run;
@@ -329,7 +336,7 @@ private:
   void evidence(const QString &run = {});
   void evidenceTurns();
   void readEvidence(const QString &id, qint64 offset = 0);
-  void showEvidencePage(bool raw = false, qsizetype otherView = 0);
+  void showEvidencePage(bool raw = false, EvidencePosition position = {});
   void wrapReader(int width);
   void approvals();
   void actions();
@@ -465,7 +472,7 @@ private:
   void review();
   void objectMenu();
   void inspect();
-  void evidenceOptions(bool raw, qsizetype otherView);
+  void evidenceOptions(bool raw, EvidencePosition position);
   void showModes();
   void showReview(QVariantMap entry);
   void projectCommands();

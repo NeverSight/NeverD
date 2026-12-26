@@ -91,6 +91,9 @@ def check_references(tui, root, ws, address, original):
     # Making the location wrap must leave the same group in view.
     many = [[f"folder/long-path/item-{index:02d}.cpp:49", hex(0x402000 + index), "call"]
             for index in range(1, 59)]
+    # The long kind changes the padding for the whole table when it fits.
+    # A saved byte offset alone will land on a different row after a resize.
+    many[-1][2] = "indirect call"
     install(dict(source, total=len(many), rows=many))
     with terminal(tui, root, columns=84, rows=18, mouse=True) as view:
         open_snapshot(view)
@@ -106,6 +109,20 @@ def check_references(tui, root, ws, address, original):
         view.write(b"R")
         view.expect("25–48 / 58", "item-25.cpp")
         view.resize(38, 18)
+        view.expect("25–48 / 58", "0x402019", "item-25.cpp")
+        # Resize while looking at the raw record, then in the actions list.
+        view.write(b"r")
+        view.expect('"revision"', "R Cross references")
+        view.resize(84, 18)
+        view.expect('"columns"', "R Cross references")
+        view.write(b"r")
+        page = view.expect("25–48 / 58", "item-25.cpp")
+        assert "item-23.cpp" not in page
+        view.write(b"\r")
+        view.expect("Attach as reference", "Change review")
+        view.resize(38, 18)
+        view.expect("Attach as reference")
+        view.write(ESC)
         view.expect("25–48 / 58", "0x402019", "item-25.cpp")
         view.write(b"N")
         view.expect("49–58 / 58", "item-49.cpp", "P Prev")

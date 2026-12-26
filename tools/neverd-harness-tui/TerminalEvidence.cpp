@@ -80,6 +80,13 @@ struct Reference {
 struct ReferenceIndex {
   // UTF-8 offsets after fitting columns and before line wrapping.
   std::vector<qsizetype> Groups, Anchors;
+
+  // One-based, including group headings. Zero keeps the reader in the
+  // metadata before the first row.
+  size_t rowAt(qsizetype byte) const {
+    return std::upper_bound(Anchors.begin(), Anchors.end(), byte) -
+           Anchors.begin();
+  }
 };
 
 struct CrossReferences {
@@ -317,7 +324,7 @@ void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
 
 // Inspection has already loaded the record by the time evidenceOpened fires.
 // Present that page directly. Opening it again would reset the byte cursor.
-void WorkspaceScreen::showEvidencePage(bool raw, qsizetype otherView) {
+void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
   const auto record = Client.evidence();
   const QString opened = field(record, "id");
   const auto start = record.value("offset").toLongLong();
@@ -349,17 +356,32 @@ void WorkspaceScreen::showEvidencePage(bool raw, qsizetype otherView) {
   const auto prefix = metadata.join('\n') + "\n\n";
   const auto listing = sourceListing(record, page);
   auto table = references(record, page);
+  auto index = !raw && table ? std::make_shared<ReferenceIndex>() : nullptr;
+  const auto bookmark = [this, raw, index, position] {
+    auto result = position;
+    if (static_cast<size_t>(ReaderTop) < ReaderLines.size()) {
+      const auto byte = ReaderLines[ReaderTop].SourceOffset;
+      if (raw) {
+        result.Raw = byte;
+      } else {
+        result.Formatted = byte;
+        if (index)
+          result.Row = index->rowAt(byte);
+      }
+    }
+    return result;
+  };
   details(TerminalText::tr("Evidence") + " · " + range, prefix + page,
           guiText("Main", "Function evidence"),
-          [this, raw, otherView] { evidenceOptions(raw, otherView); });
+          [this, raw, bookmark] { evidenceOptions(raw, bookmark()); });
   EvidenceId = opened;
+  ReaderAnchor = raw ? position.Raw : position.Formatted;
   if (!table && !listing)
     return;
   const bool assembly = field(record, "representation") == "disasm";
   if (!raw && table) {
     // Keep the whole table searchable. N and P land on the same groups
     // as the desktop pager, even after reflow in a narrow terminal.
-    auto index = std::make_shared<ReferenceIndex>();
     if (table->Rows.size() > CrossReferences::PageSize) {
       auto move = [this, index](bool next) {
         const auto &starts = index->Groups;
@@ -386,16 +408,15 @@ void WorkspaceScreen::showEvidencePage(bool raw, qsizetype otherView) {
       ReaderKeys.push_back(
           {Event::p, TerminalText::tr("P Prev"), [move] { move(false); }});
     }
-    ReaderLayout = [this, prefix, index, rows = std::move(*table)](int width) {
+    ReaderLayout = [this, prefix, index, initial = position.Row,
+                    rows = std::move(*table)](int width) {
       // Changing column widths can put the location on a separate line.
       // Carry the row index across the change, not the old byte offset.
       const auto &anchors = index->Anchors;
-      size_t row = 0;
+      size_t row = anchors.empty() ? initial : 0;
       if (!ReaderFinding && !anchors.empty() &&
           static_cast<size_t>(ReaderTop) < ReaderLines.size())
-        row = std::upper_bound(anchors.begin(), anchors.end(),
-                               ReaderLines[ReaderTop].SourceOffset) -
-              anchors.begin();
+        row = index->rowAt(ReaderLines[ReaderTop].SourceOffset);
       auto page = rows.render(width, prefix, *index);
       if (row && row <= anchors.size())
         ReaderAnchor = anchors[row - 1];
@@ -409,32 +430,22 @@ void WorkspaceScreen::showEvidencePage(bool raw, qsizetype otherView) {
                     : table    ? guiText("EvidenceView", "Cross references")
                     : assembly ? guiText("EvidenceView", "Disassembly")
                                : guiText("EvidenceView", "Pseudocode");
-  ReaderKeys.push_back(
-      {Event::r, "R " + mode, [this, raw, opened, otherView] {
-         if (field(Client.evidence(), "id") != opened)
-           return;
-         // Each view keeps its own position. The raw header or JSON rows do
-         // not have a one-to-one correspondence with the formatted lines.
-         const auto here = static_cast<size_t>(ReaderTop) < ReaderLines.size()
-                               ? ReaderLines[ReaderTop].SourceOffset
-                               : 0;
-         showEvidencePage(!raw, here);
-         ReaderAnchor = otherView;
-       }});
+  ReaderKeys.push_back({Event::r, "R " + mode, [this, raw, opened, bookmark] {
+                          if (field(Client.evidence(), "id") == opened)
+                            showEvidencePage(!raw, bookmark());
+                        }});
 }
 
-void WorkspaceScreen::evidenceOptions(bool raw, qsizetype otherView) {
+void WorkspaceScreen::evidenceOptions(bool raw, EvidencePosition position) {
   const auto record = Client.evidence();
   const auto id = field(record, "id");
   const auto offset = record.value("offset").toLongLong();
   if (id.isEmpty() || id != EvidenceId)
     return;
   picker(guiText("Main", "Function evidence") + "  ·  " + id);
-  Back = [this, id, offset, top = ReaderTop, raw, otherView] {
-    if (Client.openEvidence(id, offset)) {
-      showEvidencePage(raw, otherView);
-      ReaderTop = top;
-    }
+  Back = [this, id, offset, raw, position] {
+    if (Client.openEvidence(id, offset))
+      showEvidencePage(raw, position);
   };
   choose(guiText("EvidenceView", "Attach as reference"), [this, id] {
     Client.attachEvidence(id, isSide());
