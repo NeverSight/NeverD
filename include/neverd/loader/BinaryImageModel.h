@@ -1075,9 +1075,9 @@ struct BinaryImage {
   }
 
   /// Function starts supported only by a prologue heuristic: no other symbol
-  /// names the address, no primary unwind record begins there, and no direct
-  /// call names it (CodeNamedFunctionStarts). Padding or an unrelocated data
-  /// word alone cannot confirm it. See IsBoundaryGuess.
+  /// and no export names the address, no primary unwind record begins there,
+  /// and no direct call names it (CodeNamedFunctionStarts). Padding or an
+  /// unrelocated data word alone cannot confirm it. See IsBoundaryGuess.
   std::set<va_t> boundaryGuessFunctionStarts() const {
     // Debug info renames a guessed symbol in place; a real name confirms it.
     const auto Guessed = [](const Symbol &Sym) {
@@ -1094,6 +1094,8 @@ struct BinaryImage {
     for (const auto &Sym : Symbols)
       if (!Guessed(Sym))
         Guesses.erase(Sym.Addr);
+    for (const auto &Exported : Exports)
+      Guesses.erase(Exported.Addr);
     for (const auto &[Start, End] : KnownCodeRanges)
       if (Guesses.count(Start) && !isFunctionContinuationAt(Start))
         Guesses.erase(Start);

@@ -1395,6 +1395,56 @@ TEST(ResumableTrapBoundary, FullAndSelectedPipelinesAbsorbResumedPaddingGuess) {
     }
 }
 
+TEST(ResumableTrapBoundary, FullAndSelectedPipelinesKeepAnExportAfterPadding) {
+  // The export states what the padding only suggested, as a symbol does:
+  // resuming past the traps does not take the exported function in, alone or
+  // in a whole image.
+  constexpr va_t Exported = Entry + 2;
+  for (bool Selected : {false, true})
+    for (bool LLVMRoute : {false, true})
+      for (bool ByExport : {false, true}) {
+        SCOPED_TRACE(::testing::Message()
+                     << Selected << "/" << LLVMRoute << "/" << ByExport);
+        auto Image = image();
+        Image.IsRelocatable = true;
+        auto &Text = Image.Segments.front();
+        Text.Data = {0xcc, 0xcc, 0xb8, 42, 0, 0, 0, 0xc3};
+        Text.Size = Text.Data.size();
+        addSymbol(Image, Entry, 0, "double_debugbreak");
+        if (ByExport) {
+          auto Guess = Symbol::makeFunc(Exported);
+          Guess.IsBoundaryGuess = true;
+          Image.Symbols.push_back(Guess);
+          Export Named;
+          Named.Name = "answer";
+          Named.Addr = Exported;
+          Image.Exports.push_back(Named);
+        } else {
+          addSymbol(Image, Exported, 0, "answer");
+        }
+        EXPECT_TRUE(Image.boundaryGuessFunctionStarts().empty());
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.EmitDumpOutput = false;
+        if (Selected)
+          Options.OnlyFunctionEntries.insert(Entry);
+        Options.LiftMode = LLVMRoute;
+        Options.SourceProjection = LLVMRoute;
+        auto Result = Pipeline().run(Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.LowFuncs.size(), Selected ? 1u : 2u);
+        for (const LowFunc &Function : Result.LowFuncs) {
+          const bool Traps = Function.Entry == Entry;
+          EXPECT_TRUE(Traps || Function.Entry == Exported);
+          EXPECT_TRUE(Function.hasCompleteLiftCoverage());
+          // The trap right before another function is padding.
+          EXPECT_EQ(Function.DecodedInstructionCount, Traps ? 1u : 2u);
+          EXPECT_EQ(Function.Blocks.back().EndAddr,
+                    Traps ? Entry + 1 : Entry + Text.Size);
+        }
+      }
+}
+
 TEST(ResumableTrapBoundary, ResumableTrapsDoNotDefineReturnRegisters) {
   for (const auto &Case : siblingTraps()) {
     if (!Case.Resumable)

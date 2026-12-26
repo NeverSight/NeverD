@@ -801,6 +801,24 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     LastEvidence = std::max(LastEvidence, Guesses.rbegin()->first);
   }
 
+  // Only an authenticated JMP reader supplies case-label evidence.
+  // A CALL through the same slot independently requires a function entry.
+  auto OnlyJumpedThrough = [&](va_t Slot) {
+    return Img.JumpDispatchTableSources.count(Slot) &&
+           !Img.CallDispatchRelocSlots.count(Slot);
+  };
+  auto ConfirmGuess = [&](va_t Target) {
+    if (const auto Guess = Guesses.find(Target); Guess != Guesses.end()) {
+      Img.Symbols[Guess->second].IsBoundaryGuess = false;
+      Guesses.erase(Guess);
+    }
+  };
+  auto PointerAt = [&](const uint8_t *Bytes) {
+    return normalizeCodeAddress(
+        readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch)), Img.Arch,
+        Img.Mode);
+  };
+
   [[maybe_unused]] size_t Added = 0;
   auto ScanRange = [&](const Segment *Seg, va_t Start, uint64_t RequestedLen) {
     // Mach-O link-edit offsets can equal code addresses in a zero-based
@@ -844,28 +862,19 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
       if (!OwnerEnd || *OwnerEnd < Cur || PtrSize > *OwnerEnd - Cur)
         break;
       const size_t I = static_cast<size_t>(Cur - Seg->VA);
-      uint64_t Val =
-          normalizeCodeAddress(readPtr(Seg->Data.data() + I, Img.is64Bit(),
-                                       archLittleEndian(Img.Arch)),
-                               Img.Arch, Img.Mode);
+      const uint64_t Val = PointerAt(Seg->Data.data() + I);
       // Only a value inside executable memory or naming an existing guess
       // can affect this scan. New guesses also start in executable memory.
       if (Val < FirstEvidence || Val > LastEvidence)
         continue;
-      // Only an authenticated JMP reader supplies case-label evidence.
-      // A CALL through the same slot independently requires a function entry.
       while (NextReloc != Img.CodePtrRelocSlots.end() && *NextReloc < Cur)
         ++NextReloc;
       const bool Relocated =
           NextReloc != Img.CodePtrRelocSlots.end() && *NextReloc == Cur;
-      if (Relocated && Img.JumpDispatchTableSources.count(Cur) &&
-          !Img.CallDispatchRelocSlots.count(Cur))
+      if (Relocated && OnlyJumpedThrough(Cur))
         continue;
       if (Relocated)
-        if (const auto Guess = Guesses.find(Val); Guess != Guesses.end()) {
-          Img.Symbols[Guess->second].IsBoundaryGuess = false;
-          Guesses.erase(Guess);
-        }
+        ConfirmGuess(Val);
       if (!InExecutableSegment(Val) || insideInterval(Known, Val) ||
           Symbols.contains(Val))
         continue;
@@ -911,6 +920,21 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
         Seg.isExecutable() || Seg.isWritable())
       continue;
     ScanRange(&Seg, Seg.VA, Seg.Data.size());
+  }
+  // The words of writable memory are not scanned, since the program stores
+  // anything there. A relocated one is a pointer all the same, and confirms a
+  // guess as one in read-only memory does: an address kept in a table or a
+  // variable, right after padding, is a function's. A small leaf function has
+  // no unwind record, and often no direct call, to say so.
+  for (const va_t Slot : Img.CodePtrRelocSlots) {
+    if (Guesses.empty())
+      break;
+    const Segment *Seg = Img.getSegmentFor(Slot);
+    if (!Seg || !Seg->isReadable() || !Seg->isWritable() ||
+        Seg->isExecutable() || OnlyJumpedThrough(Slot))
+      continue;
+    if (const uint8_t *Bytes = Img.readVA(Slot, PtrSize))
+      ConfirmGuess(PointerAt(Bytes));
   }
   LLVM_DEBUG(llvm::dbgs() << "func-discovery: data ptr scan added " << Added
                           << " functions\n");

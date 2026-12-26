@@ -17,7 +17,9 @@
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionInfo.h"
+#include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/LLVMContext.h"
@@ -260,6 +262,71 @@ TEST(FunctionAdmission, UnwindlessJumpTargetsUseActualChunkOwnership) {
         return F.Entry == Owner;
       }));
     }
+}
+
+TEST(FunctionAdmission, ALeafThatDataPointsAtIsNoPartOfTheRoutineBefore) {
+  // Two leaf functions with padding between them. Leaf functions have no
+  // unwind record, and here no call names the second: a pointer variable
+  // holds its address. That pointer once made it a block of the first one,
+  // which took over its parameters, and the second function was gone.
+  constexpr va_t First = 0x140001000;
+  constexpr va_t Second = First + 0x10;
+  constexpr va_t Variable = 0x140003000;
+  std::vector<uint8_t> Code = {0x8d, 0x41, 0x01, // lea eax, [rcx+1]
+                               0xc3};            // ret
+  Code.resize(Second - First, 0xcc);
+  Code.insert(Code.end(), {0x4c, 0x89, 0x4c, 0x24, 0x20, // mov [rsp+20h], r9
+                           0x48, 0x8b, 0x44, 0x24, 0x20, // mov rax, [rsp+20h]
+                           0x48, 0x03, 0x44, 0x24, 0x28, // add rax, [rsp+28h]
+                           0xc3});                       // ret
+  enum class Named { ByVariable, ByExport, ByCaseLabel };
+  for (const Named How :
+       {Named::ByVariable, Named::ByExport, Named::ByCaseLabel}) {
+    SCOPED_TRACE(int(How));
+    BinaryImage Img = makeCodeFixture(First, Code);
+    Img.Entry = First;
+    Img.Symbols.push_back(Symbol::makeFunc(First));
+    Segment Data;
+    Data.VA = Variable;
+    Data.Size = sizeof(va_t);
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.resize(Data.Size);
+    writeLE<uint64_t>(Data.Data.data(), Second);
+    Img.Segments.push_back(std::move(Data));
+    Img.CodePtrRelocSlots.insert(Variable);
+    // Only a jump reads the slot: by itself it names no function.
+    if (How != Named::ByVariable)
+      Img.JumpDispatchTableSources[Variable].insert(First);
+    if (How == Named::ByExport) {
+      Export Exported;
+      Exported.Name = "second";
+      Exported.Addr = Second;
+      Img.Exports.push_back(Exported);
+    }
+    scanPaddingBoundaries(Img);
+    ASSERT_EQ(Img.Symbols.back().Addr, Second);
+    ASSERT_TRUE(Img.Symbols.back().IsBoundaryGuess);
+    scanDataFuncPointers(Img);
+    EXPECT_EQ(Img.Symbols.back().IsBoundaryGuess, How != Named::ByVariable);
+    EXPECT_EQ(Img.boundaryGuessFunctionStarts().count(Second),
+              How == Named::ByCaseLabel ? 1u : 0u);
+    if (How == Named::ByCaseLabel)
+      continue;
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    auto Result = Pipeline().run(Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Error.empty()) << Result.Error;
+    const auto Audit = llvm::find_if(
+        Result.FunctionAudits,
+        [&](const PipelineFunctionAudit &A) { return A.Entry == Second; });
+    ASSERT_NE(Audit, Result.FunctionAudits.end());
+    EXPECT_EQ(Audit->Disposition, PipelineFunctionDisposition::Accepted);
+    const auto Owner = llvm::find_if(
+        Result.LowFuncs, [&](const LowFunc &F) { return F.Entry == First; });
+    ASSERT_NE(Owner, Result.LowFuncs.end());
+    EXPECT_EQ(Owner->DecodedInstructionCount, 2u);
+  }
 }
 
 TEST(FunctionAdmission, APaddingGuessThatEndsInAFarReturnNeedsAnExit) {

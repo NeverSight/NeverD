@@ -1443,6 +1443,64 @@ TEST(FunctionDiscoveryAlignment, RelocationCanConfirmAnExistingPointerGuess) {
   EXPECT_FALSE(Img.Symbols.front().IsBoundaryGuess);
 }
 
+// The program stores anything in writable memory, so a word there suggests no
+// function. A relocated one is a pointer: it confirms a start that padding
+// suggested, unless only a jump reads it, as a table of case labels is read.
+TEST(FunctionDiscoveryAlignment,
+     RelocatedPointersInWritableDataConfirmGuesses) {
+  constexpr va_t Start = 0x1000, Slot = 0x2000, Reader = 0x1008;
+  struct Evidence {
+    const char *Name;
+    bool Relocated, Jumped, Called, Confirms;
+  };
+  const Evidence Cases[] = {{"word", false, false, false, false},
+                            {"pointer", true, false, false, true},
+                            {"case label", true, true, false, false},
+                            {"jumped and called", true, true, true, true}};
+  for (Arch Target : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
+    for (const Evidence &Case : Cases)
+      for (bool Guessed : {false, true}) {
+        SCOPED_TRACE(::testing::Message()
+                     << unsigned(Target) << ' ' << Case.Name << ' ' << Guessed);
+        BinaryImage Img;
+        Img.Format = BinaryFormat::COFF;
+        Img.Arch = Target;
+        const bool Narrow = Target == Arch::X86 || Target == Arch::ARM;
+        Img.Bits = Narrow ? Bitness::Bits32 : Bitness::Bits64;
+        if (Target == Arch::ARM)
+          Img.Mode = InstructionMode::Thumb;
+        Img.Segments.push_back(
+            executableSegment(Start, std::vector<uint8_t>(16, 0xc3)));
+        Segment Data;
+        Data.VA = Slot;
+        Data.Size = Img.getPointerSize();
+        Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+        Data.Data.resize(Data.Size);
+        const va_t Value = Target == Arch::ARM ? Start + 1 : Start;
+        if (Narrow)
+          writeLE<uint32_t>(Data.Data.data(), Value);
+        else
+          writeLE<uint64_t>(Data.Data.data(), Value);
+        Img.Segments.push_back(std::move(Data));
+        if (Guessed) {
+          Img.Symbols.push_back(Symbol::makeFunc(Start));
+          Img.Symbols.back().IsBoundaryGuess = true;
+        }
+        if (Case.Relocated)
+          Img.CodePtrRelocSlots.insert(Slot);
+        if (Case.Jumped)
+          Img.JumpDispatchTableSources[Slot].insert(Reader);
+        if (Case.Called)
+          Img.CallDispatchRelocSlots.insert(Slot);
+
+        scanDataFuncPointers(Img);
+
+        ASSERT_EQ(Img.Symbols.size(), Guessed ? 1u : 0u);
+        EXPECT_EQ(Img.boundaryGuessFunctionStarts().count(Start),
+                  Guessed && !Case.Confirms ? 1u : 0u);
+      }
+}
+
 TEST(FunctionDiscoveryAlignment, PointerDiscoveryPreservesIndexedOwnership) {
   BinaryImage Img;
   Img.Format = BinaryFormat::ELF;
