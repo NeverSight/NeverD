@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.139"
+  version: "1.140"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep row color for selection, show what matched in a narrow cell and navigate without losing the filter. Distinguish alternative shortcuts and check immediate command activation."
+  changelog: "Show the destination before jumping. Mark one exact source occurrence, not every spelling. Keep local paging within reach without making saved text look like a live command."
 ---
 # Qt UI Design
 
@@ -27,8 +27,11 @@ Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Can you tell a jump from a list without color? Narrow the list until the
 addresses shorten. Filter two names with the same long prefix. Can you see
 the hit, tell the endings apart and still copy the full value? Press Down
-once in a jump filter and keep typing. Check the row and the caret. Search
-a shortcut with two alternatives by its second key. Compare Simplified
+once in a jump filter and keep typing. Check the row and the caret. Open
+references on a line that uses the same variable twice. Can you distinguish
+the two uses even after narrowing the code column? Page through a long saved
+table from both ends without having to scroll for the arrows. Search a
+shortcut with two alternatives by its second key. Compare Simplified
 Chinese on Traditional and Simplified Chinese desktops at the same scale.
 In the workbench chat, use **⋯** to detach, return, find, change text size
 and reopen the menu. Compare a long conversation and an empty card. Does

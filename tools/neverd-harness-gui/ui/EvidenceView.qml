@@ -71,7 +71,7 @@ ColumnLayout {
     // A project chooser, a hint and a draft can be taller than the
     // entire rail. They scroll with the text, not on top of it.
     FormScrollView {
-        id: page
+        id: page; objectName: "evidencePage"
         horizontalInset: 0
         Layout.fillWidth: true; Layout.fillHeight: true
         ColumnLayout {
@@ -121,7 +121,7 @@ ColumnLayout {
                 visible: !!view.record.id; Layout.fillWidth: true
                 ActionButton {
                     width: Math.min(implicitWidth, parent.width); wrapLabel: true
-                    quiet: true; glyph: "plus"
+                    quiet: true; glyph: "plus"; glyphColor: Theme.activityInk
                     text: qsTr("Attach as reference")
                     onClicked: view.backend.attachEvidence(view.record.id)
                 }
@@ -203,12 +203,19 @@ ColumnLayout {
                 property int first: 0
                 readonly property var rows: view.references?.rows || []
                 onRowsChanged: first = 0
-                function turn(by) {
+                function turn(by, keyboard) {
                     first += by * pageSize
-                    page.revealItem(heading)
+                    if (keyboard && (!backPage.enabled || !nextPage.enabled))
+                        (backPage.enabled ? backPage : nextPage).forceActiveFocus(Qt.TabFocusReason)
+                    // The new page may have a different height. Reveal the
+                    // rows, not just the heading at the bottom of the form.
+                    Qt.callLater(revealPage)
+                }
+                function revealPage() {
+                    fields.ensurePolished()
+                    page.revealItem(table)
                 }
                 RowLayout {
-                    id: heading
                     Layout.fillWidth: true; Layout.minimumWidth: 0
                     spacing: Theme.spaceTiny
                     Label {
@@ -221,6 +228,7 @@ ColumnLayout {
                     Label {
                         textFormat: Text.PlainText
                         color: Theme.secondary; font.pointSize: Theme.smallPointSize
+                        visible: !pager.visible || table.rows.length < view.references?.total
                         text: table.rows.length < view.references?.total
                               ? table.rows.length + " / " + view.references.total : table.rows.length
                     }
@@ -238,69 +246,67 @@ ColumnLayout {
                     Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.secondary
                     text: qsTr("No references found.")
                 }
+                Rectangle {
+                    visible: !view.rawReferences && table.rows.length > 0
+                    Layout.fillWidth: true; implicitHeight: 1
+                    color: Theme.tableRule
+                }
                 Repeater {
                     model: view.rawReferences ? [] : table.rows.slice(table.first, table.first + table.pageSize)
-                    ColumnLayout {
+                    Rectangle {
                         id: entry
                         required property var modelData
                         required property int index
                         Layout.fillWidth: true; Layout.minimumWidth: 0
-                        spacing: Theme.spaceTiny
-                        Rectangle {
-                            Layout.fillWidth: true; implicitHeight: 1
-                            Layout.bottomMargin: Theme.spaceTiny; color: Theme.tableRule
+                        implicitHeight: values.implicitHeight + 2 * Theme.spaceTiny
+                        radius: Theme.iconFaceRadius
+                        color: hover.hovered ? Theme.hover : "transparent"
+                        border.width: Theme.highContrast && hover.hovered ? 1 : 0
+                        border.color: Theme.toolHoverBorder
+                        Behavior on color {
+                            enabled: Theme.motionAllowed
+                            ColorAnimation { duration: 90 }
                         }
-                        RowLayout {
-                            Layout.fillWidth: true; Layout.minimumWidth: 0
-                            spacing: Theme.spaceSmall
-                            TextEdit {
-                                objectName: "referenceAddress" + entry.index
+                        // Track both lines without taking a selection drag
+                        // from the address or turning a snapshot into a link.
+                        HoverHandler { id: hover }
+                        ColumnLayout {
+                            id: values
+                            x: Theme.spaceSmall; y: Theme.spaceTiny
+                            width: Math.max(0, entry.width - 2 * x)
+                            spacing: Theme.spaceTiny
+                            RowLayout {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
-                                text: view.references ? entry.modelData[view.references.address] : ""
+                                spacing: Theme.spaceSmall
+                                TextEdit {
+                                    objectName: "referenceAddress" + entry.index
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                                    text: view.references ? entry.modelData[view.references.address] : ""
+                                    readOnly: true; selectByMouse: true; textFormat: TextEdit.PlainText
+                                    horizontalAlignment: TextEdit.AlignLeft
+                                    wrapMode: TextEdit.Wrap; color: Theme.activityInk
+                                    font.family: "JetBrains Mono NL"; font.pointSize: Theme.codePointSize
+                                    selectedTextColor: Theme.passageSelectionText; selectionColor: Theme.passageSelection
+                                }
+                                Label {
+                                    Layout.maximumWidth: Math.max(1, table.width * 0.42)
+                                    text: view.references ? entry.modelData[view.references.kind] : ""
+                                    textFormat: Text.PlainText; wrapMode: Text.Wrap
+                                    color: Theme.secondary; font.pointSize: Theme.smallPointSize
+                                }
+                            }
+                            TextEdit {
+                                objectName: "referenceLocation" + entry.index
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                text: view.references ? entry.modelData[view.references.location] : ""
+                                visible: text.length > 0
                                 readOnly: true; selectByMouse: true; textFormat: TextEdit.PlainText
-                                wrapMode: TextEdit.Wrap; color: Theme.activityInk
-                                font.family: "JetBrains Mono NL"; font.pointSize: Theme.codePointSize
+                                horizontalAlignment: TextEdit.AlignLeft
+                                wrapMode: TextEdit.Wrap; color: Theme.text
+                                font: Theme.baseFont
                                 selectedTextColor: Theme.passageSelectionText; selectionColor: Theme.passageSelection
                             }
-                            Label {
-                                Layout.maximumWidth: Math.max(1, table.width * 0.42)
-                                text: view.references ? entry.modelData[view.references.kind] : ""
-                                textFormat: Text.PlainText; wrapMode: Text.Wrap
-                                color: Theme.secondary; font.pointSize: Theme.smallPointSize
-                            }
                         }
-                        TextEdit {
-                            objectName: "referenceLocation" + entry.index
-                            Layout.fillWidth: true; Layout.minimumWidth: 0
-                            Layout.bottomMargin: Theme.spaceTiny
-                            text: view.references ? entry.modelData[view.references.location] : ""
-                            visible: text.length > 0
-                            readOnly: true; selectByMouse: true; textFormat: TextEdit.PlainText
-                            wrapMode: TextEdit.Wrap; color: Theme.text
-                            font: Theme.baseFont
-                            selectedTextColor: Theme.passageSelectionText; selectionColor: Theme.passageSelection
-                        }
-                    }
-                }
-                RowLayout {
-                    visible: !view.rawReferences && table.rows.length > table.pageSize
-                    Layout.alignment: Qt.AlignRight; spacing: Theme.spaceTiny
-                    ActionButton {
-                        objectName: "previousReferences"
-                        glyph: "back"; hint: qsTr("Previous page")
-                        enabled: table.first > 0
-                        onClicked: table.turn(-1)
-                    }
-                    Label {
-                        textFormat: Text.PlainText
-                        color: Theme.secondary; font.pointSize: Theme.smallPointSize
-                        text: (table.first + 1) + "–" + Math.min(table.first + table.pageSize, table.rows.length)
-                    }
-                    ActionButton {
-                        objectName: "nextReferences"
-                        glyph: "forward"; hint: qsTr("Next page")
-                        enabled: table.first + table.pageSize < table.rows.length
-                        onClicked: table.turn(1)
                     }
                 }
             }
@@ -317,11 +323,17 @@ ColumnLayout {
             }
         }
     }
+    Rectangle {
+        visible: pager.visible
+        Layout.fillWidth: true; implicitHeight: 1
+        color: Theme.tableRule
+    }
     GridLayout {
         id: footer
         visible: !!view.record.id
         Layout.fillWidth: true; Layout.minimumWidth: 0
-        columns: width >= status.implicitWidth + navigation.implicitWidth + columnSpacing ? 2 : 1
+        readonly property real actionsWidth: pager.visible ? pager.implicitWidth : navigation.implicitWidth
+        columns: width >= status.implicitWidth + actionsWidth + columnSpacing ? 2 : 1
         columnSpacing: Theme.spaceSmall
         rowSpacing: Theme.spaceTiny
         Label {
@@ -330,6 +342,41 @@ ColumnLayout {
             text: view.record.complete === false ? qsTr("Partially saved") : qsTr("Saved to the current project")
             color: Theme.quiet; font.pointSize: Theme.smallPointSize
             wrapMode: Text.Wrap; Layout.fillWidth: true
+        }
+        // Paging within a saved table is local. Keep its range and controls
+        // in reach at both ends, apart from requests for another snapshot.
+        RowLayout {
+            id: pager
+            visible: table.visible && !view.rawReferences && table.rows.length > table.pageSize
+            Layout.alignment: Qt.AlignRight; spacing: Theme.spaceTiny
+            ActionButton {
+                id: backPage; objectName: "previousReferences"
+                glyph: "back"; glyphColor: Theme.activityInk; hint: qsTr("Previous page")
+                enabled: table.first > 0
+                onClicked: table.turn(-1, visualFocus)
+            }
+            Label {
+                id: rangeLabel; objectName: "referenceRange"
+                textFormat: Text.PlainText
+                color: Theme.secondary; font.pointSize: Theme.smallPointSize
+                font.features: ({ "tnum": 1 })
+                // Give the shorter first range the same space as the last.
+                // Paging should not move the buttons under the pointer.
+                readonly property TextMetrics widest: TextMetrics {
+                    text: table.rows.length + "–" + table.rows.length + " / " + table.rows.length
+                    font: rangeLabel.font
+                }
+                Layout.preferredWidth: Math.ceil(widest.advanceWidth) + 2 * Theme.spaceTiny
+                horizontalAlignment: Text.AlignHCenter
+                text: (table.first + 1) + "–" + Math.min(table.first + table.pageSize, table.rows.length)
+                      + " / " + table.rows.length
+            }
+            ActionButton {
+                id: nextPage; objectName: "nextReferences"
+                glyph: "forward"; glyphColor: Theme.activityInk; hint: qsTr("Next page")
+                enabled: table.first + table.pageSize < table.rows.length
+                onClicked: table.turn(1, visualFocus)
+            }
         }
         RowLayout {
             id: navigation

@@ -4750,9 +4750,13 @@ and **Change review**, in addition to files, object progress, memory and side ch
   directly. These are ND's results, not model-generated source. CFG currently
   uses the native textual result. **Cross references** reads a snapshot without
   taking focus from the investigation. The inspector lists the saved address,
-  kind and location, with **Show raw data** for the original text. Use **Open
-  references in NeverD** (or press **X** while the inspector has focus,
-  outside an editor) for the live references dialog. It shows
+  kind and location, with **Show raw data** for the original text. Hover to
+  follow an address and its location across the same row. In a long list,
+  the arrows and range stay below the scrolling text. They page through the
+  saved rows without sending a query. Viewing the raw data and switching back
+  keeps the same page. Use **Open references in NeverD** (or press **X**
+  while the inspector has focus, outside an editor) for the live references
+  dialog. It shows
   incoming references to the saved target (or outgoing for a saved outgoing
   query), not the operand under the workbench cursor. As with **Open in the
   NeverD workbench**, the target comes from the saved evidence ID, not whatever

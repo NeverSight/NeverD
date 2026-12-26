@@ -1102,7 +1102,15 @@ shows where Enter goes, the chosen suggestion or else the typed expression, as
 in IDA; text that names nothing yet leaves the preview empty, and the typing
 stays in the field. Cross references (X, Ctrl+X, Ctrl+J) list call
 (`p`), jump (`j`), read (`r`), write (`w`) and offset (`o`) references from the
-worker's reference index.
+worker's reference index. The arrow beside Up or Down describes the reference
+in address order. When there is no direction the row keeps the references
+symbol. **Location** shows the symbol or description and takes the spare
+width; **Address** shows the destination in hexadecimal. Drag the heading
+divider to change the split. In a narrow list, the address keeps the low
+digits. The footer always shows the selected destination in full. **Jump** and Enter wait for a row
+with an address. **Close** dismisses the list without following it.
+Fixed-order lists (references, search results, bookmarks and patched bytes)
+have resizable headings but no sort arrows.
 
 In **Bookmarks**, the empty list offers **Mark position** with its current
 shortcut (Alt+M by default). The address stays beside the description as
@@ -1182,11 +1190,15 @@ In a pseudocode, C or LLVM C window, X on a declared local variable or parameter
 lists its occurrences in the current function, with source line, column and
 code. The list uses the variable's identity from the complete loaded document,
 so similarly spelled names, member names, strings and comments are excluded.
+Each row marks just that use, even if a line mentions the variable twice.
+A narrow code column keeps the occurrence in view. Hover for the full line.
+The footer counts occurrences, not source lines.
+
 Single-clicking an occurrence or selecting it with the arrow keys immediately
 reveals it in the originating code window, expands any fold that hides the row
 and selects the identifier while the reference list stays open. Enter,
-double-click or **OK** closes the list; Escape closes it with the last selected
-occurrence still visible. The list is modeless: the code and disassembly remain
+double-click or **Jump** closes the list. **Close** or Escape leaves the last
+selected occurrence visible. The list is modeless: code and disassembly remain
 usable, and the source pane can float, dock or switch tabs while the list is
 open. Selecting a reference reveals its source tab. Renamed locals keep their
 original identity. Reopening local references replaces the previous list; a
@@ -1567,7 +1579,8 @@ dock. Ctrl+P, Ctrl+L and Ctrl+S likewise choose a function, name or segment.
 The entry, function and name dialogs keep a filter above the list. Start
 typing to narrow the results. **↑/↓** and **Page Up/Down** move through
 the matches without leaving the field. While typing, **Esc** clears a nonempty field;
-press it again or choose **Cancel** to leave without jumping.
+press it again or choose **Close** to leave without jumping. **Cancel** on
+the progress line stops the pending search without closing the dialog.
 
 The footer shows the target even if the address column is out of view.
 **Enter** or **Jump** goes to the selected row once the filter has taken

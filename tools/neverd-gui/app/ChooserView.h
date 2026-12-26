@@ -2,6 +2,7 @@
 
 #include "Address.h"
 #include "ChooserKind.h"
+#include "WorkbenchStyle.h"
 
 #include <QAbstractTableModel>
 #include <QElapsedTimer>
@@ -66,6 +67,7 @@ public:
   QString title() const;
   QString iconName() const;
   bool filterable() const;
+  bool hasSortColumn() const;
   void setFilter(const QString &filter);
   QString filter() const { return filter_; }
   /// Extra request fields, such as the address and direction of references.
@@ -247,6 +249,9 @@ private:
   /// The widths of the supporting columns and the primary column's minimum.
   QVector<int> columnWidths_;
   int primaryLeast_ = 0;
+  /// References give the symbol the space left by a full address.
+  TableTextWidths referenceText_{};
+  int referenceAddressWidth_ = 0;
 };
 
 } // namespace neverd::gui

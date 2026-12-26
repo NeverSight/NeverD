@@ -38,6 +38,7 @@
 #include "NavigationBand.h"
 #include "OutputWindow.h"
 #include "QuickStartDialog.h"
+#include "ReportTable.h"
 #include "RewriteFunctionDialog.h"
 #include "ScriptRecoveryDialog.h"
 #include "SecondaryTextDelegate.h"
@@ -2576,6 +2577,122 @@ private slots:
     dialog.hide();
     dialog.show();
     QCOMPARE(places->width(), chosen);
+  }
+
+  void referencesPointTheWayWithoutSqueezingTheSymbol_data() {
+    addControlThemes();
+  }
+
+  void referencesPointTheWayWithoutSqueezingTheSymbol() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView view(session, space, ChooserKind::CrossReferences);
+    auto &model = view.model();
+    model.setLocalRows({QJsonObject{{"from", "0x10"}, {"to", "0x30"}},
+                        QJsonObject{{"from", "0x30"}, {"to", "0x10"}},
+                        QJsonObject{{"from", "0x20"}, {"to", "0x20"}},
+                        QJsonObject{{"from", "0x20"}}});
+    const auto glyph = [&](int row) {
+      return model.index(row, 0)
+          .data(Qt::DecorationRole)
+          .value<QIcon>()
+          .cacheKey();
+    };
+    QCOMPARE(glyph(0), rowIcon("up").cacheKey());
+    QCOMPARE(glyph(1), rowIcon("down").cacheKey());
+    for (int row : {2, 3}) {
+      QVERIFY(model.index(row, 0).data().toString().isEmpty());
+      QCOMPARE(glyph(row), rowIcon("xrefs").cacheKey());
+    }
+    auto *table = view.table();
+    view.resize(700, 240);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    // None of these four fields sorts. Clicking a heading must not
+    // display a sort arrow for an order the worker never applied.
+    QVERIFY(!table->header()->isSortIndicatorShown());
+    QVERIFY(!table->header()->sectionsClickable());
+    const int name = table->columnWidth(2);
+    const int address = table->columnWidth(3);
+    view.resize(940, 240);
+    QTRY_VERIFY(table->columnWidth(2) > name);
+    QCOMPARE(table->columnWidth(3), address);
+
+    // Under pressure elide the high digits, not the low ones beyond
+    // the viewport. Restore the full address as soon as it fits.
+    auto *header = table->header();
+    const int leastName =
+        std::max(header->defaultSectionSize(), header->sectionSizeHint(2));
+    const int smallAddress = (header->sectionSizeHint(3) + address) / 2;
+    const int chrome = view.width() - table->viewport()->width();
+    view.resize(chrome + table->columnWidth(0) + table->columnWidth(1) +
+                    leastName + smallAddress,
+                view.height());
+    QCoreApplication::processEvents();
+    QVERIFY(table->columnWidth(3) >= header->sectionSizeHint(3));
+    QVERIFY(table->columnWidth(3) < address);
+    QCOMPARE(table->horizontalScrollBar()->maximum(), 0);
+    view.resize(940, 240);
+    QTRY_COMPARE(table->columnWidth(3), address);
+    table->setColumnWidth(2, name);
+    view.resize(820, 240);
+    QCOMPARE(table->columnWidth(2), name);
+    QCOMPARE(table->header()->sectionResizeMode(2), QHeaderView::Interactive);
+
+    // Tightening the window must not leave the selected target behind
+    // the scroll bar. Do not bring it back after scrolling away by hand.
+    const auto current = model.index(3, 0);
+    table->setCurrentIndex(current);
+    const auto row = table->visualRect(current);
+    const int cut = table->viewport()->height() - row.center().y();
+    QVERIFY(row.isValid() && cut > row.height() / 2);
+    view.resize(view.width(), view.height() - cut);
+    QTRY_VERIFY(table->visualRect(current).bottom() <
+                table->viewport()->height());
+    QVERIFY(table->visualRect(current).top() >= 0);
+    QCOMPARE(table->currentIndex(), current);
+    table->verticalScrollBar()->setValue(0);
+    QVERIFY(table->visualRect(current).bottom() >= table->viewport()->height());
+    view.resize(view.width(), view.height() - row.height());
+    QCoreApplication::processEvents();
+    QCOMPARE(table->verticalScrollBar()->value(), 0);
+    QCOMPARE(table->currentIndex(), current);
+  }
+
+  void resizeKeepsAVisibleReportTargetWithoutMovingAcross() {
+    QStandardItemModel model(5, 3);
+    ReportTable table(nullptr, &model, "resizeTarget");
+    table.resize(420, 340);
+    table.setColumnWidth(2, table.width());
+    table.selectRow(4);
+    table.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&table));
+    auto *across = table.horizontalScrollBar();
+    const int offset = across->maximum();
+    QVERIFY(offset > 0);
+    across->setValue(offset);
+    const auto current = table.currentIndex();
+    QCOMPARE(current.row(), 4);
+    auto visible = [&] {
+      const auto row = table.visualRect(current);
+      return row.top() >= 0 && row.bottom() < table.viewport()->height();
+    };
+    QVERIFY(visible());
+    table.resize(table.width(), table.height() - table.viewport()->height() +
+                                    3 * table.rowHeight(0));
+    QTRY_VERIFY(visible());
+    QCOMPARE(table.currentIndex(), current);
+    QCOMPARE(across->value(), offset);
+    table.scrollToTop();
+    QVERIFY(!visible());
+    table.resize(table.width(), table.height() - table.rowHeight(0));
+    QCoreApplication::processEvents();
+    QCOMPARE(table.verticalScrollBar()->value(), 0);
   }
 
   void narrowChoosersShowTheMatchWithoutChangingTheValue_data() {

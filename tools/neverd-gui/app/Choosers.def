@@ -125,9 +125,9 @@ NEVERD_CHOOSER_COLUMN(CrossReferences, "direction",
 NEVERD_CHOOSER_COLUMN(CrossReferences, "type",
                       QT_TRANSLATE_NOOP("Choosers", "Type"), Letter, "")
 NEVERD_CHOOSER_COLUMN(CrossReferences, "text",
-                      QT_TRANSLATE_NOOP("Choosers", "Address"), Name, "")
+                      QT_TRANSLATE_NOOP("Choosers", "Location"), Name, "")
 NEVERD_CHOOSER_COLUMN(CrossReferences, "address",
-                      QT_TRANSLATE_NOOP("Choosers", "Location"), Address, "")
+                      QT_TRANSLATE_NOOP("Choosers", "Address"), Address, "")
 
 NEVERD_CHOOSER(SearchResults, "search",
                QT_TRANSLATE_NOOP("Choosers", "Search results"), "search_text",

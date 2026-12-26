@@ -115,6 +115,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPaintEvent>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProcess>
@@ -133,6 +134,7 @@
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStyleOptionViewItem>
 #include <QSysInfo>
 #include <QTabBar>
 #include <QTabWidget>
@@ -4730,8 +4732,7 @@ private slots:
 
   void aReferencesTypeLeavesTheAddressItsRoom() {
     // A cross reference's type is one letter, yet its column started as
-    // wide as a line of text, and the address after it, which takes what
-    // room is left, ended in an ellipsis.
+    // wide as a line of text, leaving little room for names or addresses.
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
@@ -4756,15 +4757,41 @@ private slots:
     QVERIFY(view);
     const QHeaderView *header = view->table()->header();
     QCOMPARE(header->count(), 4);
-    // Direction, Type, Address, Location.
+    // Location carries a symbol or description; Address carries its digits.
+    QCOMPARE(view->model().column(2).title, "Location");
+    QCOMPARE(view->model().column(3).title, "Address");
     QVERIFY2(header->sectionSize(1) <= header->sectionSize(0),
              qPrintable(QStringLiteral("type %1, direction %2")
                             .arg(header->sectionSize(1))
                             .arg(header->sectionSize(0))));
     QVERIFY2(header->sectionSize(3) > header->sectionSize(1),
-             qPrintable(QStringLiteral("location %1, type %2")
+             qPrintable(QStringLiteral("address %1, type %2")
                             .arg(header->sectionSize(3))
                             .arg(header->sectionSize(1))));
+
+    auto *box = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(box);
+    auto *jump = box->button(QDialogButtonBox::Ok);
+    QVERIFY(jump);
+    auto *target = dialog->findChild<QLabel *>("jumpTarget");
+    QVERIFY(target);
+    QCOMPARE(jump->text(), JumpDialog::tr("Jump"));
+    QTRY_VERIFY(!view->model().loading() && view->currentAddress());
+    QVERIFY(jump->isEnabled() && target->isVisible());
+    QCOMPARE(target->text(), displayAddress(*view->currentAddress(), 16));
+
+    // A new result set can reset the current index without currentChanged.
+    view->model().setLocalRows(
+        {QJsonObject{{"address", hexAddress(Base + 0x20)}},
+         QJsonObject{{"address", hexAddress(Base + 0x80)}}});
+    QCOMPARE(target->text(), displayAddress(Base + 0x20, 16));
+    QTest::keyClick(view->table(), Qt::Key_Down);
+    QCOMPARE(target->text(), displayAddress(Base + 0x80, 16));
+    view->model().setLocalRows({});
+    QVERIFY(!jump->isEnabled());
+    QVERIFY(!target->isVisible() && target->text().isEmpty());
+    QTest::keyClick(view->table(), Qt::Key_Return);
+    QVERIFY(dialog && dialog->isVisible());
   }
 
   void theEncodingsLabelStandsBesideTheFirstEncoding() {
@@ -6353,6 +6380,39 @@ private slots:
     QCOMPARE(model->rowCount(), 5);
     QCOMPARE(model->index(2, 0).data().toInt(), 551);
     QCOMPARE(model->index(2, 1).data().toInt(), 3);
+    // Paint the two occurrences of “return v7 + v7” with exactly the same
+    // state. They should differ only in which occurrence the row reveals.
+    const auto cell = [table, model](int row) {
+      const auto index = model->index(row, 2);
+      QImage image(table->columnWidth(2), table->rowHeight(row),
+                   QImage::Format_ARGB32_Premultiplied);
+      image.fill(Qt::transparent);
+      QStyleOptionViewItem item;
+      item.initFrom(table);
+      item.widget = table;
+      item.rect = image.rect();
+      QPainter painter(&image);
+      table->itemDelegateForIndex(index)->paint(&painter, item, index);
+      painter.end();
+      return image;
+    };
+    QCOMPARE(model->index(3, 2).data(), model->index(4, 2).data());
+    QVERIFY(cell(3) != cell(4));
+    // Zoom belongs to the source pane, not the fixed-height list rows.
+    {
+      auto &theme = Theme::instance();
+      const auto previous = theme.codeFont();
+      const auto restore = qScopeGuard([&] { theme.setCodeFont(previous); });
+      theme.zoomCodeFont(
+          ::neverd::limits::gui_config::kThemeMaximumCodePointSize);
+      const auto font = model->index(3, 2).data(Qt::FontRole).value<QFont>();
+      QCOMPARE(font.family(), previous.family());
+      QVERIFY(QFontMetrics(font).height() <= table->rowHeight(3));
+      QVERIFY(cell(3) != cell(4));
+    }
+    auto *box = dialog->findChild<QDialogButtonBox *>();
+    QVERIFY(box);
+    QCOMPARE(box->button(QDialogButtonBox::Ok)->text(), JumpDialog::tr("Jump"));
     // Row and column start at their content widths, but the dividers
     // still belong to the reader. Resizing is not a reference preview.
     auto *header = table->horizontalHeader();
