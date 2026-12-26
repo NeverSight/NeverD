@@ -236,6 +236,14 @@ struct AArch64LinuxKernelMetadata {
   };
   std::map<va_t, ColdContinuation> ColdContinuations;
 
+  /// A pair of PC-relative __kvm_ex_table records inside a guest exit.
+  /// Keep both record addresses for invalidation on edits to the image.
+  struct GuestExitWindow {
+    va_t Start, Fixup, End;
+    va_t StartRecord, EndRecord;
+  };
+  std::vector<GuestExitWindow> GuestExitWindows;
+
   /// Input prefix (including x0) for each named nVHE dispatch table slot.
   struct KVMHostCall {
     va_t Handler = InvalidVA;

@@ -18058,6 +18058,12 @@ text, but the jump does not list it.
 
 The [Object Inspector suite](object-inspector.md#qualification) covers stored coordinates, plan export, and parity among the CLI, C API, worker, and Qt.
 
+For KVM guest exit, compare `funcs`, `disasm` and all three C projections.
+Verify that both PC-relative exception records point to the same fixup after
+relinking. Check the normal return, the exceptional restore and the separate
+FPSIMD entries. A missing table, duplicate field, conflicting target, global
+label, mixed namespace or branch inside the fixup must not extend the range.
+
 Use `ctest --test-dir build-release -L '^NeverDArm64LinuxAlternatives$' --output-on-failure`
 for all three arm64 Linux groups. The tests are `NeverDArm64LinuxAlternatives`
 (patches and context), `NeverDArm64LinuxCalls` (register state and call

@@ -841,13 +841,33 @@ std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     OS << "\nb __neverd_aarch64_code_" << llvm::format_hex_no_prefix(End, 1);
   }
 
-  if (Patches->empty())
+  // The guest's SError window has two exceptional edges that are not
+  // direct branches. Preserve the PC-relative KVM records in the same
+  // assembly block so moving the entry also moves both fault targets.
+  const AArch64LinuxKernelMetadata::GuestExitWindow *Guest = nullptr;
+  if (EntryABI && Image.AArch64LinuxKernel)
+    for (const auto &Window : Image.AArch64LinuxKernel->GuestExitWindows)
+      if (Low.Entry <= Window.Start && Window.Start < End) {
+        if (Window.End > End || Guest || !Locations.empty() ||
+            Image.hasBytePatchIn(Window.StartRecord, 8) ||
+            Image.hasBytePatchIn(Window.EndRecord, 8))
+          return {};
+        Guest = &Window;
+      }
+  if (Patches->empty() && !Guest)
     return std::make_shared<const std::string>(std::move(Assembly));
 
   std::string Patched, Label;
   llvm::raw_string_ostream Alt(Patched), LabelOS(Label);
   LabelOS << ".Lneverd_aarch64_" << llvm::format_hex_no_prefix(Low.Entry, 1);
   Alt << Label << ":\n" << Assembly << '\n';
+  if (Guest) {
+    Alt << ".pushsection __kvm_ex_table,\"a\"\n.balign 8\n";
+    for (va_t PC : {Guest->Start, Guest->Start + Width})
+      Alt << ".long " << Label << '+' << PC - Low.Entry << " - .\n.long "
+          << Label << '+' << Guest->Fixup - Low.Entry << " - .\n";
+    Alt << ".popsection\n";
+  }
   for (const auto &Patch : *Patches) {
     if (!Patch.Callback) {
       const auto *Replacement = Image.readVA(Patch.Replacement, Patch.Size);

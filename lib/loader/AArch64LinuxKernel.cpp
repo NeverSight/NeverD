@@ -1007,6 +1007,59 @@ uint64_t kernelTextSize(const AArch64LinuxKernelMetadata &Metadata, va_t Entry,
   return First == Ranges.end() ? Size : std::min(Size, First->first - Entry);
 }
 
+// The local labels surround a single ISB. KVM reports an asynchronous
+// abort at either PC and resumes at a shared handler after the ordinary
+// return. Neither a label nor an adjacent run of instructions proves that
+// handler belongs to the exit. Each table field is relative to itself.
+std::optional<va_t> guestExitEnd(const BinaryImage &Image,
+                                 AArch64LinuxKernelMetadata &Metadata,
+                                 va_t Entry, va_t Site, va_t Limit, va_t Table,
+                                 va_t TableEnd) {
+  constexpr unsigned RecordSize = 8;
+  if (Entry >= Site || Entry % 4 || Site % 4 || Site >= Limit ||
+      Limit - Site < 5 * 4 || Table >= TableEnd || Table % RecordSize ||
+      (TableEnd - Table) % RecordSize)
+    return std::nullopt;
+  const auto *Records = fileBytes(Image, Table, TableEnd - Table);
+  const auto *Code = fileBytes(Image, Site - 4, Limit - (Site - 4), true);
+  if (!Records || !Code ||
+      readLE<uint32_t>(Code) != 0xd50344ff ||      // msr daifclr, #4
+      readLE<uint32_t>(Code + 4) != 0xd5033fdf ||  // isb
+      readLE<uint32_t>(Code + 8) != 0xd50344df ||  // msr daifset, #4
+      readLE<uint32_t>(Code + 12) != 0xd65f03c0 || // ret
+      readLE<uint32_t>(Code + 16) != 0xd50344df)   // msr daifset, #4
+    return std::nullopt;
+  const va_t Fixup = Site + 12;
+  va_t First = InvalidVA, Last = InvalidVA;
+  for (va_t At = Table; At != TableEnd; At += RecordSize) {
+    const uint8_t *Row = Records + (At - Table);
+    const auto PC = relativeAddress(At, readLE<int32_t>(Row));
+    if (PC != Site && PC != Site + 4)
+      continue;
+    auto &Record = PC == Site ? First : Last;
+    if (Record != InvalidVA ||
+        relativeAddress(At + 4, readLE<int32_t>(Row + 4)) != Fixup)
+      return std::nullopt;
+    Record = At;
+  }
+  if (First == InvalidVA || Last == InvalidVA)
+    return std::nullopt;
+
+  // Only the straight-line fixup ending in RET belongs to this window.
+  // Do not absorb alignment, another entry, or replacement storage.
+  for (va_t At = Fixup + 4; At <= Limit - 4; At += 4) {
+    const auto Word = readLE<uint32_t>(Code + (At - Site) + 4);
+    if (Word == 0xd65f03c0) {
+      Metadata.GuestExitWindows.push_back({Site, Fixup, At + 4, First, Last});
+      return At + 4;
+    }
+    if (!Word || hasControlTransfer(Word) ||
+        isFunctionEntryMarkerWordAArch64(Word))
+      break;
+  }
+  return std::nullopt;
+}
+
 // work_pending is also used as an ordinary name elsewhere in the kernel.
 // The return-to-user path branches over its fast exit to this label and
 // the slow path rejoins at finish_ret_to_user.
@@ -1694,6 +1747,12 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
       return;
     std::optional<va_t> Start, End, BugStart, BugEnd;
     std::optional<va_t> JumpStart, JumpEnd, ReadOnlyStart, ReadOnlyEnd;
+    struct GuestLabels {
+      const Symbol *Owner = nullptr;
+      Symbol *Exit = nullptr;
+      va_t Site = InvalidVA, AfterISB = InvalidVA;
+    } Guests[2];
+    va_t KVMExStart = InvalidVA, KVMExEnd = InvalidVA;
     const Symbol *HostCalls = nullptr;
     const Symbol *NopCallback = nullptr;
     llvm::DenseMap<llvm::StringRef, ColdFragment> ColdParts;
@@ -1708,6 +1767,10 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
         End = Sym.Addr;
       else if (Sym.IsFunc && Sym.Name == "alt_cb_patch_nops")
         NopCallback = &Sym;
+      else if (Sym.Name == "__start___kvm_ex_table")
+        KVMExStart = Sym.Addr;
+      else if (Sym.Name == "__stop___kvm_ex_table")
+        KVMExEnd = Sym.Addr;
       else if (Sym.Name == "__start___bug_table")
         BugStart = Sym.Addr;
       else if (Sym.Name == "__stop___bug_table")
@@ -1773,11 +1836,40 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
               ((!Sym.Size && linux_arm64::isLinkerAddress(Sym.Name)) ||
                linux_arm64::isVectorTable(Sym.Name)))
             recordAddress(Sym.Addr, Sym.Name, ImageSize, Sym.Size);
+          if (KVMExStart < KVMExEnd && KVMExEnd != InvalidVA) {
+            const auto Name = nvheSymbolName(Sym.Name);
+            auto &Guest =
+                Guests[llvm::StringRef(Sym.Name).starts_with("__kvm_nvhe_")];
+            if (Name == "__guest_enter" && Sym.IsFunc)
+              Guest.Owner = &Sym;
+            else if (Name == "__guest_exit" && !Sym.Size)
+              Guest.Exit = &Sym;
+            else if (Name == "abort_guest_exit_start" && !Sym.IsFunc)
+              Guest.Site = Sym.Addr;
+            else if (Name == "abort_guest_exit_end" && !Sym.IsFunc)
+              Guest.AfterISB = Sym.Addr;
+          }
           if (const auto ABI = linux_arm64::routineABI(Sym.Name);
               ABI && (Sym.IsFunc || aarch64LinuxHasPhysicalEntry(*ABI)) &&
               registerRoutine(Sym.Name, Sym.Addr, Sym.Size, *ABI) && Sym.Size)
             Sym.IsFunc = true;
         }
+      // Preserve the declared size of __guest_enter. __guest_exit is a
+      // separately selectable global inner label, not a new C call.
+      for (const auto &[Owner, Exit, Site, AfterISB] : Guests) {
+        if (!Owner || !Exit || Owner->Addr >= Exit->Addr ||
+            Owner->Size > InvalidVA - Owner->Addr ||
+            Site >= Owner->Addr + Owner->Size || Site > InvalidVA - 4 ||
+            AfterISB != Site + 4)
+          continue;
+        const va_t Limit =
+            Owner->Addr + kernelTextSize(Metadata, Owner->Addr, Owner->Size);
+        if (const auto After = guestExitEnd(Image, Metadata, Exit->Addr, Site,
+                                            Limit, KVMExStart, KVMExEnd)) {
+          Exit->Size = *After - Exit->Addr;
+          Exit->IsFunc = true;
+        }
+      }
       for (const auto &[Name, Fragment] : ColdParts)
         if (Fragment.Part && Fragment.Owner)
           recordColdPart(*Fragment.Part, *Fragment.Owner,
@@ -1849,8 +1941,33 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
       readJumpTable(Image, *Symbols->JumpTable, *Symbols->JumpTableEnd,
                     Metadata);
     for (const auto &Routine : Symbols->Routines) {
-      const uint64_t Size =
-          kernelTextSize(Metadata, Routine.Entry, Routine.Size);
+      uint64_t Size = kernelTextSize(Metadata, Routine.Entry, Routine.Size);
+      if (Symbols->KVMExStart && Symbols->KVMExEnd &&
+          nvheSymbolName(Routine.Name) == "__guest_exit" && Size &&
+          Routine.Entry <= InvalidVA - 4 &&
+          Size <= InvalidVA - 4 - Routine.Entry) {
+        const va_t Site = Routine.Entry + Size;
+        const auto First =
+            Symbols->textSymbolAtOrBefore(Site, /*LocalLabel=*/true);
+        const auto Last =
+            Symbols->textSymbolAtOrBefore(Site + 4, /*LocalLabel=*/true);
+        const auto sameContext = [&](llvm::StringRef Name) {
+          return Name.starts_with("__kvm_nvhe_") ==
+                 llvm::StringRef(Routine.Name).starts_with("__kvm_nvhe_");
+        };
+        if (First && First->Size == 4 && sameContext(First->Name) &&
+            nvheSymbolName(First->Name) == "abort_guest_exit_start" && Last &&
+            sameContext(Last->Name) &&
+            nvheSymbolName(Last->Name) == "abort_guest_exit_end" &&
+            Last->Size <= InvalidVA - Last->Addr) {
+          const auto Limit =
+              Last->Addr + kernelTextSize(Metadata, Last->Addr, Last->Size);
+          if (const auto After =
+                  guestExitEnd(Image, Metadata, Routine.Entry, Site, Limit,
+                               *Symbols->KVMExStart, *Symbols->KVMExEnd))
+            Size = *After - Routine.Entry;
+        }
+      }
       if (registerRoutine(Routine.Name, Routine.Entry, Size, Routine.ABI))
         Image.addSymbol(Routine.Name, Routine.Entry, Size, true);
     }
@@ -1868,6 +1985,11 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
                                 llvm::ArrayRef<uint8_t> Group) {
       const bool Local = Kind == linux_arm64::KernelAddressKind::LocalText;
       if (Local || Kind == linux_arm64::KernelAddressKind::Text) {
+        if (Local &&
+            llvm::any_of(Metadata.GuestExitWindows, [&](const auto &Window) {
+              return Begin == Window.Start || Begin == Window.Start + 4;
+            }))
+          return;
         if (Begin != Image.Base && Metadata.LinkerAddresses.contains(Begin))
           return;
         if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&

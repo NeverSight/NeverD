@@ -77,6 +77,7 @@ struct KernelSymbols {
   bool InferredBootTables = false;
   std::vector<KernelRoutine> Routines;
   std::vector<Symbol> ColdParts;
+  std::optional<va_t> KVMExStart, KVMExEnd;
   std::optional<Symbol> KVMHostTable;
   std::vector<Symbol> KVMHostHandlers;
   std::optional<va_t> RelaStart, RelaEnd;
@@ -84,7 +85,9 @@ struct KernelSymbols {
 
   /// The candidate text symbol containing an alternatives site or target.
   /// These validated views borrow the file bytes only during loading.
-  std::optional<Symbol> textSymbolAtOrBefore(va_t Address) const;
+  /// A local inner label must also be the only symbol at that address.
+  std::optional<Symbol> textSymbolAtOrBefore(va_t Address,
+                                             bool LocalLabel = false) const;
   /// Visit distinct rebased addresses in order, using the next symbol as the
   /// upper bound. The last address has no bound.
   void forEachAddress(llvm::function_ref<void(va_t, va_t, KernelAddressKind,

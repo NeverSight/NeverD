@@ -28321,6 +28321,17 @@ and bounds from kallsyms. When requested separately, a linear fragment
 with a verified jump back replays its physical registers as naked assembly.
 It has no independent C arguments or return value.
 
+The arm64 KVM assembly routine `__guest_enter` has a global inner entry,
+`__guest_exit`. The local `abort_guest_exit_start` and `abort_guest_exit_end`
+labels delimit a single ISB, not two functions. Check both signed field-relative
+`__kvm_ex_table` records, the DAIF mask sequence and the shared straight-line
+fixup after the normal RET. Bound that fixup by the enclosing ELF declaration
+or the next kallsyms symbol and by the start of alternative storage. The
+physical C writer preserves both exception records relative to the new
+instruction addresses. The RAS replacement is not contiguous function text.
+The separate FPSIMD save and restore helpers have a void result, including
+when x0 is written back while moving the last vector pair.
+
 The Linux list slow paths can use Clang's `preserve_most` convention. Their
 names alone cannot distinguish it from an ordinary debug build. The loader
 checks the extra x9 through x15 saves, the matching restores at each return
