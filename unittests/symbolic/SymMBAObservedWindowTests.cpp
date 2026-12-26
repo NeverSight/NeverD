@@ -696,6 +696,154 @@ TEST(SymMBAObservedWindow, WideResidualScalesCheckEveryLimb) {
   }
 }
 
+TEST(SymMBAObservedWindow, StreamsWideSquareRowsWithinOneSmallBudget) {
+  for (unsigned W : {1025u, 2048u, 2049u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Z = C.mkVar("z", W);
+    auto P = C.mkXor(X, Z);
+    const auto K = llvm::APInt::getOneBitSet(W, 119) - 13;
+    for (unsigned A : {63u, 64u, 65u, 193u}) {
+      SCOPED_TRACE(A);
+      unsigned B = W - A;
+      auto L = C.mkAnd(Y, C.mkConst(llvm::APInt::getLowBitsSet(W, A)));
+      auto M = C.mkZExt(C.mkExtract(Y, A, B - A), W);
+      auto H = C.mkAShr(Y, C.mkConst(W, B));
+      auto S = C.mkAnd(Y, C.mkConst(llvm::APInt::getHighBitsSet(W, W - A)));
+      auto Row = [&](const llvm::APInt &D, const llvm::APInt &U,
+                     const llvm::APInt &V) {
+        return C.mkAdd({C.mkMul({C.mkConst(K), P, X, X, L, L}),
+                        C.mkMul({C.mkConst(D), P, X, X, M, M}),
+                        C.mkMul({C.mkConst(U), P, X, X, L, M}),
+                        C.mkMul({C.mkConst(V), P, X, X, L, H})});
+      };
+      auto D = K.shl(2 * A), U = (K.shl(1) - 3).shl(A);
+      auto V = U.shl(B - A);
+      auto Full = C.mkMul({C.mkConst(K), Y, Y});
+      auto Corrected = [&](SymRef R) {
+        return C.mkMul({P, X, X, C.mkAdd(Full, C.mkMul(L, R))});
+      };
+      MBAOptions Opts;
+      Opts.MaxWork = 128;
+      for (auto Samples : {0u, 64u}) {
+        Opts.VerifySamples = Samples;
+        auto R = simplifyMBADeep(C, Row(D, U, V), Opts);
+        EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+        EXPECT_LT(R.Work, Opts.MaxWork);
+        EXPECT_EQ(R.Expr,
+                  Corrected(C.mkMul(C.mkConst(llvm::APInt(W, -3, true)), S)));
+        auto Other = simplifyMBADeep(
+            C, Row(D, K.shl(A + 1) - 5, K.shl(B + 1) + 7), Opts);
+        EXPECT_EQ(
+            Other.Expr,
+            Corrected(C.mkAdd(C.mkMul(C.mkConst(llvm::APInt(W, -5, true)), M),
+                              C.mkMul(C.mkConst(W, 7), H))));
+      }
+      // Both mutations are invisible in the low limbs. A changed
+      // diagonal invalidates the row; a changed cross term is live.
+      D.flipBit(W - 1);
+      V.flipBit(W - 1);
+      Opts.VerifySamples = 0;
+      auto Diagonal = simplifyMBADeep(C, Row(D, U, U.shl(B - A)), Opts);
+      auto Cross = simplifyMBADeep(C, Row(K.shl(2 * A), U, V), Opts);
+      auto Good = Corrected(C.mkMul(C.mkConst(llvm::APInt(W, -3, true)), S));
+      auto YValue = llvm::APInt::getOneBitSet(W, B);
+      YValue.setBit(A);
+      YValue.setBit(0);
+      auto Eval = [&](SymRef E) {
+        SymEvalPlan Plan(C, E);
+        return Plan.eval({llvm::APInt(W, 1), YValue, llvm::APInt(W, 0)});
+      };
+      auto Bad = Eval(Good);
+      Bad.flipBit(W - 1);
+      EXPECT_EQ(Eval(Diagonal.Expr), Bad);
+      EXPECT_EQ(Eval(Cross.Expr), Bad);
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, ReassemblesLiveUpperSquareAndCrossProducts) {
+  for (unsigned W : {129u, 257u, 513u, 1025u, 2049u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    const unsigned A = W / 6;
+    for (unsigned B : {W / 3, W / 2 + 1}) {
+      SCOPED_TRACE(B);
+      auto L = C.mkAnd(Y, C.mkConst(llvm::APInt::getLowBitsSet(W, A)));
+      auto M = C.mkZExt(C.mkExtract(Y, A, B - A), W);
+      auto H = C.mkLShr(Y, C.mkConst(W, B));
+      auto High = C.mkAShr(Y, C.mkConst(W, B));
+      auto Product = [&](unsigned Shift, SymRef J, SymRef K) {
+        if (Shift >= W)
+          return C.mkZero(W);
+        return C.mkMul(
+            {C.mkConst(llvm::APInt::getOneBitSet(W, Shift)), X, X, Z, J, K});
+      };
+      auto T = C.mkMul(M, C.mkAShr(Z, X));
+      auto Diagonals =
+          C.mkAdd({Product(0, L, L), Product(2 * A, M, M), Product(A + 1, L, M),
+                   Product(B + 1, L, High), Product(2 * B, H, H), T});
+      auto Cross = Product(A + B + 1, M, H);
+      auto Expected = C.mkAdd(C.mkMul({X, X, Z, Y, Y}), T);
+      MBAOptions Opts;
+      Opts.MaxWork = 128;
+      for (auto Samples : {0u, 64u}) {
+        Opts.VerifySamples = Samples;
+        auto R = simplifyMBADeep(C, C.mkAdd(Diagonals, Cross), Opts);
+        EXPECT_EQ(R.Expr, Expected);
+        EXPECT_LT(R.Work, Opts.MaxWork);
+        EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+      }
+      Opts.VerifySamples = 0;
+      auto Input = C.mkAdd(Diagonals, Product(A + B, M, H));
+      auto Short = simplifyMBADeep(C, Input, Opts);
+      EXPECT_NE(Short.Expr, Expected);
+      auto YValue = llvm::APInt::getOneBitSet(W, B);
+      YValue.setBit(A);
+      auto Eval = [&](SymRef E) {
+        SymEvalPlan Plan(C, E);
+        return Plan.eval({llvm::APInt(W, 1), YValue, llvm::APInt(W, 1)});
+      };
+      EXPECT_EQ(Eval(Short.Expr), Eval(Input));
+      EXPECT_NE(Eval(Short.Expr), Eval(Expected));
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, RetainsTheLastBitOfAPerturbedTriangle) {
+  constexpr unsigned W = 11;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto L = C.mkAnd(Y, C.mkConst(W, 7));
+  auto M = C.mkZExt(C.mkExtract(Y, 3, 2), W);
+  auto H = C.mkAShr(Y, C.mkConst(W, 5));
+  auto U = C.mkLShr(Y, C.mkConst(W, 5));
+  auto Cell = [&](unsigned K, SymRef A, SymRef B) {
+    return C.mkMul({C.mkConst(W, K), X, X, X, A, B});
+  };
+  // The M*H coefficient is off by the top bit. Folding it as
+  // 9*y^2 without a correction would lose the parity of M*H.
+  auto Root = C.mkAdd({Cell(9, L, L), Cell(1536, M, U), Cell(1024, H, U),
+                       Cell(147, L, M), Cell(576, M, M), Cell(571, L, H)});
+  MBAOptions Opts;
+  Opts.MaxWork = 128;
+  Opts.VerifySamples = 0;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  ASSERT_LT(R.Work, Opts.MaxWork);
+  EXPECT_LT(R.SizeAfter, R.SizeBefore);
+  EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+  SymEvalPlan Plan(C, R.Expr);
+  for (uint64_t V = 0; V < 2048; ++V) {
+    uint64_t A = V & 7, B = (V >> 3) & 3;
+    uint64_t Top = llvm::APInt(W, V).ashr(5).getZExtValue();
+    auto Value = 9 * V * V + A * (3 * B - 5 * Top) + 1024 * B * Top;
+    for (uint64_t T : {1u, 2u, 37u, 2047u})
+      ASSERT_EQ(Plan.evalU64({T, V}), (T * T * T * Value) & 2047);
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

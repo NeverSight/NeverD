@@ -26202,13 +26202,22 @@ expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 
 For a split word `Y = L + 2^a M + 2^b H` with an unsigned middle
-digit and `a + b` at least the result width, the two diagonal terms
-`L^2 + 2^(2a) M^2` equal `Y^2 - 2 L (2^a M + 2^b H)`. The simplifier
-checks the full diagonal coefficient and the multiset of common factors
-before adjusting either mixed coefficient. For a signed middle digit
-the omitted borrow contributes to both adjacent suffixes; the higher
-one is still live when more than two bits remain. When the comparison would
-exceed the work budget, it can still factor the original products.
+digit, the simplifier can reconstruct `K Y^2` from the low square and
+the square of the upper field. After removing the same multiset of
+factors from each product, the weights of `M^2`, `M H` and `H^2` must
+be `K << (2a)`, `K << (a+b+1)` and `K << (2b)` modulo the word width.
+An absent term has weight zero. The upper products may use either
+right shift because their scales discard sign fill. For a signed
+middle digit the omitted borrow contributes to both adjacent suffixes;
+the higher one is still live when more than two bits remain.
+
+The row check reads the weights together, one limb at a time. It checks
+every bit of a reused low mask and carries two independent borrows when
+subtracting the expected weights from the `L M` and `L H` coefficients.
+The corrections combine into one upper field only if the first is
+divisible by `2^a` and shifting it by `b-a` gives the second. When a row is incomplete,
+the simplifier checks whether the remaining work can cover expansion.
+It can still share factors without assuming the missing products.
 
 When twice the common cut reaches the native word width, only one high
 digit at a time can contribute to a product of low fields. Each repeated
