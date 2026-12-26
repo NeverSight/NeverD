@@ -189,6 +189,11 @@ add_neverd_unittest(NeverDSupportHostMemoryTests
   LINK_COMPONENTS Support
 )
 
+add_neverd_unittest(NeverDSupportSHA512Tests
+  SupportSHA512Tests.cpp
+  LINK_COMPONENTS Digest
+)
+
 add_neverd_unittest(NeverDTextEncodingTests
   TextEncodingTests.cpp
   LINK_COMPONENTS Support
