@@ -17,6 +17,7 @@
 #include "neverd/debug/MapFile.h"
 
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <algorithm>
@@ -249,6 +250,17 @@ SegmentReading chooseReading(const std::vector<PublicRow> &Rows,
   return Best;
 }
 
+/// Whether \p Name is one MSVC gives a place inside a function: a case of a
+/// switch or a jump's target ($LN5), where an exception continues
+/// ($ehgcr_2_7, listed for /guard:ehcont), and the end of a catch block's
+/// prologue (__catch$?f@@YAHH@Z$0). No function begins there.
+bool isPlaceInFunction(llvm::StringRef Name) {
+  if (Name.consume_front("$LN"))
+    return !Name.empty() && llvm::isDigit(Name.front());
+  return Name.starts_with("$ehgcr_") || Name.starts_with("$ehgcs_") ||
+         Name.starts_with("__catch$");
+}
+
 } // anonymous namespace
 
 bool isAutomaticNameOf(llvm::StringRef Name, va_t Addr) {
@@ -394,7 +406,7 @@ void MapDebugContextBase::parseCOFFMapContent(
         va_t VA = RvaBase
                       ? static_cast<va_t>(*RvaBase)
                       : resolveAddress(Sections, Seg, Offset, PreferredBase);
-        if (VA == 0 || Name.empty())
+        if (VA == 0 || Name.empty() || isPlaceInFunction(Name))
           continue;
         if (HasFuncFlag || isCodeSegment(Sections, Seg))
           addFunction(VA, std::move(Name));
@@ -433,7 +445,8 @@ void MapDebugContextBase::parseCOFFMapContent(
     } else {
       VA = readAddress(Reading, Row, Sections, *Layout, MapBase);
     }
-    if (!VA || *VA == 0 || isAutomaticNameOf(Row.Name, *VA))
+    if (!VA || *VA == 0 || isAutomaticNameOf(Row.Name, *VA) ||
+        isPlaceInFunction(Row.Name))
       continue;
     const bool Code =
         SectionsKnown ? Layout->isCode(*VA) : isCodeSegment(Sections, Row.Seg);

@@ -4290,6 +4290,45 @@ TEST(MapFileTest, ALinkExeMapIsVerifiedByTheBuildStampItRecords) {
             "it records the build stamp b2a0cc39, the image b2a0cc38");
 }
 
+// link.exe also lists the names MSVC gives places inside a function, such as
+// the end of a catch block's prologue. A function cut in two there loses what
+// its prologue kept.
+TEST(MapFileTest, ALinkExeMapNamesNoFunctionWhereACompilerNamedAPlace) {
+  ScratchDir Dir;
+  const MapRead Read = readMapFile(
+      Dir.write(
+          "places.map",
+          " safety_cases_pe_x64\n\n Timestamp is b2a0cc38"
+          " (Thu Oct 16 00:00:00 2026)\n\n"
+          " Preferred load address is 0000000140000000\n\n"
+          " Start         Length     Name                   Class\n"
+          " 0001:00000000 000003d6H .text                   CODE\n\n"
+          "  Address         Publics by Value              Rva+Base"
+          "       Lib:Object\n\n"
+          " 0001:00000250       main                       0000000140001250 "
+          "f   a.obj\n"
+          " 0001:00000264       $LN5                       0000000140001264 "
+          "    a.obj\n"
+          " 0001:00000268       $ehgcr_0_5                 0000000140001268 "
+          "    a.obj\n"
+          " 0001:000002b0       ?catch$0@?0??work@@YAHH@Z@4HA "
+          "00000001400012b0     a.obj\n"
+          " 0001:000002bd       __catch$?work@@YAHH@Z$0    00000001400012bd "
+          "    a.obj\n"
+          " 0001:000002e0       $LNkFeedback               00000001400012e0 "
+          "    a.obj\n"),
+      fixtureLayout("safety_cases_pe_x64.exe"));
+  ASSERT_TRUE(Read.Context);
+  std::vector<std::pair<std::string, va_t>> Names;
+  for (const FunctionSym &F : Read.Context->allFunctions())
+    Names.emplace_back(F.Name, F.Addr);
+  EXPECT_EQ(Names, (std::vector<std::pair<std::string, va_t>>{
+                       {"main", 0x140001250},
+                       {"?catch$0@?0??work@@YAHH@Z@4HA", 0x1400012b0},
+                       {"$LNkFeedback", 0x1400012e0}}));
+  EXPECT_FALSE(Read.Context->resolveDataObject(0x1400012bd));
+}
+
 // IDA's "Create MAP file" writes segment:offset publics without link.exe's
 // Rva+Base column, numbers a PE's segments as the PE numbers its sections
 // and states the address itself for an ELF image, and lists the names it made
