@@ -359,6 +359,7 @@ private:
   bool ReadConclusions = false;
   bool ReadBinding = false;
   bool ReadCitation = false;
+  bool ReadAnchor = false;
   bool CitingRead = false;
   enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };
   ReadReader Reader = ReadReader::Off;

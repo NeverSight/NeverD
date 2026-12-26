@@ -8505,6 +8505,70 @@ not a correction based on a citation. Across the 123 pairs the trial
 lost six previously correct answers and 12 strict passes despite the
 net gains. Neither the quality nor the cost requirements were met.
 
+### Building a citation from the query
+
+`--anchor-read-study` is an opt-in comparison with the previous **serial
+reads** policy. It does not change Auto, manual effort levels, the GUI or
+`--citation-read-study`. It adds `readAnchor: true` to that experiment's
+scoped policy. No extra request is made to build a reference.
+
+For a unique, explicit lookup with a complete chain of read receipts,
+the runtime copies the source field, literal key and destination field
+**from the parsed question** into the optional private line. For example,
+a request for the hue of code `04` would offer
+`[[cite:<record>|code|04|hue|<value>]]`. The prompt gives the two column
+positions and range of CSV record numbers (header = 1), not a selected
+record, cell contents or expected result. The model still has to find
+the record and supply its claim. A previous answer as a key, missing
+evidence or insufficient context space does not qualify.
+
+All five fields remain mandatory for a submitted citation. The runtime
+checks the original fields against the directed evidence and binds the
+claim to the entire public reply. It never completes, normalizes or
+repairs the model's reference. An invalid or unproved citation still
+fails strict scoring even when the text is right. Omission follows the
+existing local checks. Only a proven contradiction can trigger one
+tool-free recheck without the hint. The diagnostic `citationIssue`
+records the first failed check, not the private line or any field value.
+The study counts these labels separately from unsupported claims and
+omissions.
+
+```sh
+# Billable: 32 turns per arm × two arms × four rounds, on synthetic projects.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --anchor-read-study --paired-rounds 4 \
+  --samples anchor-read.jsonl
+```
+
+**Offline checks.** The previous trial lost five strict passes on correct
+answers across three distinct lookups. The original private lines were
+not retained. Using those inputs and scripted replies, both builds
+accepted five valid references and rejected all 25 single-field
+corruptions without a recheck. This tests enforcement, not recovery of
+the historical answers. Against stock serial reads, only eight terminal
+instructions changed on the old file panel. The new panel was kept out
+of calibration; expected answers, read chains and the balanced schedule
+were checked before billing.
+
+**Four live rounds on new tasks.** All 256 turns on
+`morph-dsv41flash-1214` were metered, with no replacements. Compared with
+serial reads on the same 128 pairs, exact answers rose from 109 to 111.
+Strict passes stayed at 106, with 13 gains and 13 losses. End-to-end
+P90 rose from 9.726 to 10.013 s and input plus output from 355,694 to
+361,934 tokens. Both P90 observations came from text controls without
+the template. These totals cannot isolate the cost of the template.
+
+All 32 direct lookups per arm had verified read chains. Exact answers
+rose from 26 to 27, but strict passes fell from 26 to 25. The trial
+verified 24 cited claims; one still missed the required exact answer.
+Two plain answers passed. Five references failed (three record numbers,
+two malformed frames) and one could not be proved. Two correct public
+answers lost strict credit because of the record number. All six failed
+or unsupported references involved overlapping roles, where strict
+passes fell from 16 to 13 out of 20. No contradiction was proved and
+no recheck ran. The previous five losses came from a different panel,
+not a paired control. The experiment remains off by default.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

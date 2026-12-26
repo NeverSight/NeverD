@@ -116,6 +116,10 @@ In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valu
 
 **4 cicli, 256 turni (lettura sequenziale → riferimento in fase di generazione).** Nessun turno è stato ripetuto. Prima della correzione del registro di audit (5 coppie): 4 → 5 risposte esatte, 4 → 3 verifiche rigorose superate, P90 di 5,643 → 4,341 s e 10.556 → 10.772 token. Dopo la correzione (123 coppie): 104 → 116 risposte esatte, 98 → 104 verifiche rigorose superate, P90 di 12,784 → 13,880 s e 370.043 → 388.597 token. Nelle 30 coppie di ricerche dirette dopo la correzione, le verifiche rigorose superate sono scese da 23 a 22. L’esperimento resta disattivato per impostazione predefinita.
 
+**Riferimenti ricavati dalla domanda (disattivati per impostazione predefinita).** [`--anchor-read-study`](../../tools/neverd-harness/README.md#building-a-citation-from-the-query) copia dalla domanda i due nomi dei campi e la chiave esatta. Il modello deve individuare il numero del record e il valore. Harness verifica tutti e cinque gli elementi e il testo della risposta. Un riferimento non valido impedisce di superare il controllo rigoroso anche se la risposta è corretta. Solo una contraddizione dimostrata autorizza un riesame.
+
+**Nuovi compiti, 4 cicli (lettura sequenziale → riferimento precompilato).** Su 128 coppie, le risposte corrette passano da 109 a 111, con 106 esiti positivi al controllo rigoroso per gruppo. Il P90 sale da 9,726 a 10,013 s e il consumo da 355.694 a 361.934 token. Nelle 32 ricerche dirette i controlli superati scendono da 26 a 25. Due risposte corrette citano il numero di record sbagliato. Non sono stati ripetuti i cinque casi precedenti.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Condividere gli strumenti non significa condividere il progetto
