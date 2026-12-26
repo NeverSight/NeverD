@@ -6766,8 +6766,13 @@ void FunctionPrinter::returnedInteger(Value Returned) {
   if (T.Bytes < Size && T.Ext == Extension::Sign)
     ReturnedSignBytes = std::max(ReturnedSignBytes, Size);
   // A register narrower than C's int, as an AVR pair, gives back no more
-  // than it holds, whatever C widens its text to.
-  returned(std::min<unsigned>(T.Bytes, Size));
+  // than it holds, whatever C widens its text to. Nor does a value widened
+  // with zeros that has a name, though the name be as wide as the register.
+  const unsigned Holds =
+      N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT
+          ? naturalBytes(Values.node(N.A).Size)
+          : Size;
+  returned(std::min<unsigned>(T.Bytes, Holds));
 }
 
 void FunctionPrinter::returnTypeName(std::string &To) const {

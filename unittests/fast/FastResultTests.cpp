@@ -266,4 +266,32 @@ TEST(FastResult, TheSecondRegisterAloneIsNoResult) {
       << Text;
 }
 
+// A result used more than once has a name in the text, declared as wide as the
+// register. The heading says how many of its bytes the function computed.
+//
+//   keeps: movl %edi, %ecx; imull %esi, %ecx; movq %rcx, (%rdx);
+//          movq %rcx, %rax; ret
+//   whole: movq %rdi, %rcx; imulq %rsi, %rcx; movq %rcx, (%rdx);
+//          movq %rcx, %rax; ret
+TEST(FastResult, AResultWithANameIsAsWideAsWhatItHolds) {
+  constexpr uint8_t Named[] = {0x89, 0xf9, 0x0f, 0xaf, 0xce, 0x48, 0x89, 0x0a,
+                               0x48, 0x89, 0xc8, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc,
+                               0x48, 0x89, 0xf9, 0x48, 0x0f, 0xaf, 0xce, 0x48,
+                               0x89, 0x0a, 0x48, 0x89, 0xc8, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = Base - 0x1000;
+  fasttest::mapBytes(Image, ".text", Base,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Named), std::end(Named));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Text = fasttest::decompile(
+      Image, {{Base + 0x00, "keeps"}, {Base + 0x10, "whole"}});
+  for (const char *Heading :
+       {"uint32_t keeps(uint32_t rdi, uint32_t rsi, void *rdx)\n",
+        "uint64_t whole(uint64_t rdi, uint64_t rsi, void *rdx)\n"})
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
+}
+
 } // namespace
