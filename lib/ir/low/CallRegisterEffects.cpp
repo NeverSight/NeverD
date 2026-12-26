@@ -29,6 +29,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -1319,26 +1320,33 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
     if (Spilled && !x64HoldsOwnValues(Img, F, First))
       VariadicFrom = static_cast<int>(First);
   }
-  // The runtime enters this function's SEH filters and termination handlers
-  // with its EstablisherFrame, and the home slots lie at fixed offsets from
-  // that frame.  So such a callback can read a spill that this body never
-  // loads back: an MSVC filter reads a parameter it needs from there.  Every
-  // such spill counts, also one that no callback reads, so the function may
-  // take a parameter that nothing uses.
+  // The runtime enters this function's SEH filters and termination handlers,
+  // and its C++ catch blocks and unwind actions, with its EstablisherFrame,
+  // and the home slots lie at fixed offsets from that frame.  So such a
+  // callback can read a spill that this body never loads back: MSVC's code
+  // reads a parameter it needs from there.  Every such spill counts, also one
+  // that no callback reads, so the function may take a parameter that nothing
+  // uses.
   const ExceptionFunction *Exception =
       HomeSlots
           ? Img.ExceptionMetadata.findFunctionEntry(F.Blocks.front().StartAddr)
           : nullptr;
   const bool CallbacksSeeHomes =
-      Exception && Exception->SEH && sehCallbacksReceiveFrame(*Exception->SEH);
-  // One that is dead counts where a fault can enter them before its slot is
-  // overwritten.
+      Exception && coff_loader::callbacksReceiveFrame(*Exception);
+  // One that is dead counts where a fault, or a call the C++ states cover, can
+  // enter them before its slot is overwritten.
   const auto CallbackBefore = [&](va_t Overwrite) {
-    return CallbacksSeeHomes &&
-           llvm::any_of(Exception->SEH->Scopes, [&](const SEHScopeRecord &S) {
-             return S.GuardedRange.Begin < Overwrite &&
-                    F.Blocks.front().StartAddr < S.GuardedRange.End;
-           });
+    if (!CallbacksSeeHomes)
+      return false;
+    const auto Faults = [&](const SEHScopeRecord &S) {
+      return S.GuardedRange.Begin < Overwrite &&
+             F.Blocks.front().StartAddr < S.GuardedRange.End;
+    };
+    const auto Raises = [&](const CxxIPState &S) {
+      return S.State >= 0 && S.IP < Overwrite;
+    };
+    return (Exception->SEH && llvm::any_of(Exception->SEH->Scopes, Faults)) ||
+           (Exception->Cxx && llvm::any_of(Exception->Cxx->IPMap, Raises));
   };
   // What lies above a function a processor exception enters is the machine
   // frame, no caller's arguments.

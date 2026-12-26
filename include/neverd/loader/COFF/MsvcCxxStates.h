@@ -127,6 +127,14 @@ uint32_t msvcSourceHandlerFlags(const BinaryImage &Image,
 /// What the function at \p Entry is to the tables \p Cxx.
 MsvcCxxPart msvcCxxPart(const CxxExceptionInfo &Cxx, va_t Entry);
 
+/// Whether the runtime enters code of its own with the frame of the function
+/// \p EH describes: an SEH filter or termination handler, or a Microsoft C++
+/// catch block or unwind action.  Such code reads and writes the function's
+/// frame, and the arguments the caller left above it, at fixed offsets.  A
+/// funclet's own frame goes to none: what it raises enters code with the frame
+/// it was given itself.
+bool callbacksReceiveFrame(const ExceptionFunction &EH);
+
 /// The IP in the C++ state map for a decoded call. ARM64 unwinding
 /// adjusts the saved PC back to the call instruction. x64 uses the PC
 /// following the call.

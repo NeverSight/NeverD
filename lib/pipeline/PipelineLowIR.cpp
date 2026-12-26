@@ -37,6 +37,7 @@
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/low/X86/X64HandlerArguments.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallConvention.h"
@@ -4241,6 +4242,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::UnreadHomeSpills) UnreadHomeSpills;
   decltype(PipelineResult::CallEntryStackArgs) EntryStackArgs;
   decltype(PipelineResult::CallVariadicFrom) VariadicFrom;
+  decltype(PipelineResult::HandlerArguments) HandlerArguments;
   /// The entries of EntryStackArgs at an import whose count is not negative
   /// (PipelineResult::CallEntryStackArgImports).
   std::shared_ptr<const std::vector<va_t>> StackArgImports;
@@ -4271,6 +4273,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.UnreadHomeSpills = std::move(Solved.UnreadHomeSpills);
   Image.EntryStackArgs = std::move(Solved.CallEntryStackArgs);
   Image.VariadicFrom = std::move(Solved.CallVariadicFrom);
+  Image.HandlerArguments = std::move(Solved.HandlerArguments);
   // An image's summaries hold every function: listing their imports once
   // spares each run an import query per function.
   auto Imports = std::make_shared<std::vector<va_t>>();
@@ -4303,6 +4306,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallEntryStackArgs = Image.EntryStackArgs;
   Result.CallEntryStackArgImports = Image.StackArgImports;
   Result.CallVariadicFrom = Image.VariadicFrom;
+  Result.HandlerArguments = Image.HandlerArguments;
 }
 } // namespace pipeline_detail
 
@@ -5970,13 +5974,9 @@ bool computeCallRegisterEffects(
     }
   }
   if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF) {
-    // MSVC homes an argument register first where a local takes over its slot.
-    // That is an argument only where a routine handed the slot's address reads
-    // the register there.
     std::map<va_t, const LowFunc *> OwnBodies;
     std::optional<Decoder> ReaderDec;
-    X64ArgumentReads Reads(
-        Img,
+    const auto VisitBody =
         [&](va_t Entry, llvm::function_ref<void(CallRegisterBodyView)> Visit) {
           if (OwnBodies.empty())
             for (const LowFunc &LF : Result.LowFuncs)
@@ -5995,7 +5995,11 @@ bool computeCallRegisterEffects(
           }
           const LowFunc Body = BuildCallee(*ReaderDec, Entry);
           Visit(CallRegisterBodyView(Body));
-        });
+        };
+    // MSVC homes an argument register first where a local takes over its slot.
+    // That is an argument only where a routine handed the slot's address reads
+    // the register there.
+    X64ArgumentReads Reads(Img, VisitBody);
     for (auto &[Entry, Effect] : settleX64HomeSpills(Effects, Reads)) {
       auto Settled =
           std::make_shared<const LocalRegisterEffect>(std::move(Effect));
@@ -6007,6 +6011,38 @@ bool computeCallRegisterEffects(
       Unread.insert(Effect->UnreadHomeSpills.begin(),
                     Effect->UnreadHomeSpills.end());
     Result.UnreadHomeSpills = std::move(Unread);
+    // A stack argument only a handler uses is one of the function's too.
+    const IntegerArgumentLayout Arguments =
+        getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
+    std::map<va_t, X64HandlerArguments> Handled;
+    for (auto &[Entry, Effect] : Effects) {
+      const ExceptionFunction *EH =
+          Img.ExceptionMetadata.findFunctionEntry(Entry);
+      if (!EH || !coff_loader::callbacksReceiveFrame(*EH))
+        continue;
+      std::optional<X64HandlerArguments> Used =
+          x64HandlerArguments(Img, *EH, VisitBody);
+      if (!Used)
+        continue;
+      int64_t Last = Arguments.EntryStackBase - Arguments.SlotBytes;
+      for (const std::set<int64_t> *Words : {&Used->Read, &Used->Written})
+        if (!Words->empty())
+          Last = std::max(Last, *Words->rbegin());
+      const int Count = static_cast<int>(Arguments.Registers.size() +
+                                         (Last - Arguments.EntryStackBase) /
+                                             Arguments.SlotBytes) +
+                        1;
+      if (Last >= Arguments.EntryStackBase && Effect->VariadicFrom < 0 &&
+          Count > Effect->ExactStackArgs) {
+        auto Taken = std::make_shared<LocalRegisterEffect>(*Effect);
+        Taken->StackArgs = std::max(Taken->StackArgs, Count);
+        Taken->ExactStackArgs = Count;
+        Effect = Taken.get();
+        Kept.push_back(std::move(Taken));
+      }
+      Handled.emplace(Entry, std::move(*Used));
+    }
+    Result.HandlerArguments = std::move(Handled);
   }
   if (SummarizeCallWritesOnly) {
     // X0-X15 are caller-saved. The x86 volatile set omits X3-X5 and X12-X15,

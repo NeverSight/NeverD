@@ -16561,29 +16561,41 @@ the first stack argument on: each call passes what it sets,
 call passes and pads the others, and both C routes keep the home area and that
 overflow contiguous in their frame headroom. The pointer may wait across a call
 in a register the convention preserves (MSVC's `printf` holds it in RSI over
-`__acrt_iob_func`): the summary walk keeps what such a register holds at a
-call by `isCallPreserved` for the image's ABI. The probe that reads an omitted
+`__acrt_iob_func`): the summary walk keeps what such a register holds at a call
+by `isCallPreserved` for the image's ABI. The probe that reads an omitted
 callee's signature from its body converts it under the same `CallVariadicFrom`,
 so a function decompiled alone passes a variadic callee's arguments as a whole
 unit does.
 
-Win64 home-spill input elision accepts ordinary stores of an incoming
-register's low bytes only when their home slot is unread and does not escape.
-A function whose SEH filters or termination handlers the runtime enters with
-its EstablisherFrame (`sehCallbacksReceiveFrame`) keeps every such spill as a
-read: the home slots lie at fixed offsets from that frame, and an MSVC filter
-reads there a parameter that its parent only spills. `pass_through_2_dll` of
-the `xframe_eh_dll` builds takes its `Disposition` again, and in the xcpt4
-builds a call passes the counter that its callee's filter increments through
-the callee's first argument, where it passed zero. The x64 projection that
-folds such a filter into its `__except` reads a home as the parameter it holds,
-including the four bytes an `int` homes (`mov [rsp+0x10],edx`): a load no
-wider than what the home holds is the parameter or its low bytes. Only a home
-the prologue's proof keeps counts, which no write in the protected ranges or
-after them touches; a HighIR store before the first region alone does not say
-so. In each x64
-copy of the EH corpus 20 more filters fold, `pass_through_2_dll`'s into
-`sub_180001040(arg1)`, where their calls had passed an unknown establisher
+A Win64 home spill reads its register only where something reads the register
+back from the slot. `x64HomeSpills` follows each byte of the slots through the
+body, up to the store of a local that takes the byte over. Where the body hands
+the slot's address to another routine, what that routine reads there decides
+(`X64ArgumentReads`); a local's address leads to its own slot, an argument's to
+those behind it as well, as a va_list. Where the address goes out of sight, the
+callers decide: one that leaves nothing in the register but what an earlier
+call left there passes no argument in it (`settleX64HomeSpills`, with the
+origins `ArgumentRegisterOrigins` finds). `RtlFreeHeap` has three parameters,
+not four. A function whose SEH filters or termination handlers, or C++ catch
+blocks and unwind actions, the runtime enters with its EstablisherFrame
+(`callbacksReceiveFrame`) keeps every such spill as a read: the home slots lie
+at fixed offsets from that frame, and an MSVC filter reads there a parameter
+that its parent only spills. Such code also reads and writes the function's
+fifth and later arguments, in the caller's area. `x64HandlerArguments` follows
+the frame through every handler and lists those words. Each is a parameter of
+the function, also where the function itself never loads it, and one that a
+handler may write stays in memory (`MutableStackParamHomes`), so what the
+handler stored there is what the body reads next. `pass_through_2_dll` of the
+`xframe_eh_dll` builds takes its `Disposition` again, and in the xcpt4 builds a
+call passes the counter that its callee's filter increments through the
+callee's first argument, where it passed zero. The x64 projection that folds
+such a filter into its `__except` reads a home as the parameter it holds,
+including the four bytes an `int` homes (`mov [rsp+0x10],edx`): a load no wider
+than what the home holds is the parameter or its low bytes. Only a home the
+prologue's proof keeps counts, which no write in the protected ranges or after
+them touches; a HighIR store before the first region alone does not say so. In
+each x64 copy of the EH corpus 20 more filters fold, `pass_through_2_dll`'s
+into `sub_180001040(arg1)`, where their calls had passed an unknown establisher
 frame.
 A store of a whole argument register to the slot the System V stack pointer
 addresses (GCC's alignment `push %r8`, or an unoptimized spill to the frame's

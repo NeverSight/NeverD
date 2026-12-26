@@ -26,6 +26,7 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/low/X86/X64HandlerArguments.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallConvention.h"
@@ -38,6 +39,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/Diagnostic.h"
 
@@ -1057,7 +1059,8 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                        int64_t MaxStackOff, const BinaryImage *Image,
                        const SourceFunctionTypeHint *RecordABI,
                        bool InterruptFrame, const X86LinuxCalls *LinuxCalls,
-                       unsigned BoundStackWords) {
+                       unsigned BoundStackWords,
+                       const X64HandlerArguments *Handlers) {
   // Stack parameters that follow the used registers (i386) are recovered by
   // detectCdeclStackParams instead.
   const CallArgumentConvention *Convention =
@@ -1355,7 +1358,9 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
     auto Off = traceOff(AddrVar, 0);
     // Base and the physical slot offsets include any register bias. Apply
     // the argument window to bytes above the stack top, not the raw SP.
-    if (!Off || *Off < Base || *Off > stackPointerBias(TargetArch) + 0x400)
+    if (!Off || *Off < Base ||
+        *Off >
+            stackPointerBias(TargetArch) + limits::ir::kMaxIncomingStackOffset)
       return std::nullopt;
     if (MaxStackOff > 0 && *Off >= MaxStackOff)
       return std::nullopt; // beyond the named prefix (variadic overflow area)
@@ -1431,6 +1436,22 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
             MaxStackOff <= 0 || Off < MaxStackOff)
           Offsets.insert(Off);
     }
+  // The runtime enters the function's SEH filters and termination handlers and
+  // its Microsoft C++ catch blocks and unwind actions with its frame, by which
+  // they read its stack arguments and write them for the code that goes on.
+  const bool HandlersGetFrame =
+      Func.ExceptionMetadata &&
+      coff_loader::callbacksReceiveFrame(*Func.ExceptionMetadata);
+  std::set<int64_t> HandlerSlots;
+  if (HandlersGetFrame && Handlers)
+    for (const std::set<int64_t> *Words : {&Handlers->Read, &Handlers->Written})
+      for (const int64_t Word : *Words)
+        if (Word >= Base && (MaxStackOff <= 0 || Word < MaxStackOff))
+          HandlerSlots.insert(slotOf(Word).first);
+  Offsets.insert(HandlerSlots.begin(), HandlerSlots.end());
+  if (!HandlerSlots.empty())
+    Func.FrameHeadroom =
+        std::max(Func.FrameHeadroom, *HandlerSlots.rbegin() + Slot);
   // The last declared word fixes the full extent even if only an
   // interior field of the record is read.
   if (BoundStackWords)
@@ -1499,6 +1520,16 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
           MutableSlots.insert(slotOf(*Off).first); // escaped address
       }
     }
+
+  // Where a handler is out of sight, it may write any of them.
+  if (HandlersGetFrame) {
+    if (!Handlers)
+      MutableSlots.insert(Offsets.begin(), Offsets.end());
+    else
+      for (const int64_t Word : Handlers->Written)
+        if (HandlerSlots.count(slotOf(Word).first))
+          MutableSlots.insert(slotOf(Word).first);
+  }
 
   // An address into a stack-passed record can also reach the other words of
   // that same object. A byte walk need not form a separate entry-SP address
@@ -1576,8 +1607,9 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // The home slot of each mutable stack argument is [frame_end + SlotBase].
   // Record it so the emitter seeds that headroom slot with the parameter at
   // entry; the memory loads/stores left below then read the argument and
-  // observe later writes.
-  for (int64_t SlotBase : MutableSlots) {
+  // observe later writes.  A handler reads the slot of one nothing writes too.
+  HandlerSlots.insert(MutableSlots.begin(), MutableSlots.end());
+  for (int64_t SlotBase : HandlerSlots) {
     int Idx = offToIdx(SlotBase);
     if (Idx >= MaxRegArgs && Idx <= MaxIdx)
       // Homes name positions in Params, whose register prefix includes FP
@@ -2452,6 +2484,11 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           validateSourceABI(It->second, Error))
         RecordABI = &It->second;
     }
+    const X64HandlerArguments *Handled = nullptr;
+    if (HandlerArguments)
+      if (const auto It = HandlerArguments->find(Func.Entry);
+          It != HandlerArguments->end())
+        Handled = &It->second;
     med_calling_conv_detail::detectStackParams(
         Func, TargetArch, Fmt,
         GoFrameBytes
@@ -2462,7 +2499,8 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                   GoRegisterArgumentsOnly
                       ? goStackArgumentLayout(TargetArch).EntryStackBase
                       : 0),
-        Image, RecordABI, InterruptFrame, LinuxCalls.get(), BoundStackWords);
+        Image, RecordABI, InterruptFrame, LinuxCalls.get(), BoundStackWords,
+        Handled);
   } else if (Convention && Convention->VariadicArgumentsOnStack &&
              Func.VariadicOverflowBase > 0) {
     // A variadic function (Darwin AArch64) with more than the register count

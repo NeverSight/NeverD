@@ -23,6 +23,7 @@
 namespace neverd {
 struct BinaryImage;
 struct LowFunc;
+struct X64HandlerArguments;
 struct X86LinuxCalls;
 } // namespace neverd
 
@@ -81,13 +82,17 @@ ValueKey valueKey(const MedVar &V);
 /// A validated MIPS record ABI supplies the bounds of address-taken objects.
 /// BoundStackWords describes a dense suffix after an exact register prefix,
 /// including trailing words the definition itself need not read.
+/// \p Handlers says what the function's exception handlers do with those words
+/// where all of them can be followed; without it, a handler that gets the
+/// function's frame may do anything with them.
 void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Format,
                        int64_t MaxStackOff = 0,
                        const BinaryImage *Image = nullptr,
                        const SourceFunctionTypeHint *RecordABI = nullptr,
                        bool InterruptFrame = false,
                        const X86LinuxCalls *LinuxCalls = nullptr,
-                       unsigned BoundStackWords = 0);
+                       unsigned BoundStackWords = 0,
+                       const X64HandlerArguments *Handlers = nullptr);
 void detectCdeclStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Format,
                             const BinaryImage *Image = nullptr,
                             unsigned BoundStackWords = 0);

@@ -94,6 +94,11 @@ inline constexpr unsigned kMedShiftedReturnPathWork = 4096;
 /// Whole-query ceiling for conservative callee input-observation proofs.
 inline constexpr size_t kCallRegisterUnreadWork = 1000000;
 
+// lib/ir/med/abi/MedCallingConv.cpp, lib/ir/low/X86/X64HandlerArguments.cpp
+/// How far above the stack pointer at its entry a function finds arguments its
+/// caller left on the stack.
+inline constexpr int64_t kMaxIncomingStackOffset = 0x400;
+
 // lib/ir/SourceParameterPlacement.cpp
 /// More scalars than any value a convention passes in registers holds: a
 /// value with more is placed by its size alone or not at all.

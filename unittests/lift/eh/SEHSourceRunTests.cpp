@@ -293,6 +293,15 @@ TEST(SEHSourceRuns, ALoopWithAHandlerKeepsTheArgumentsOnTheStack) {
   }
 }
 
+/// Handlers that use the arguments on the stack of their function, as MSVC's
+/// do: ones the function never reads itself, and ones it reads after a handler
+/// has changed them. The handler with a `__try` of its own is not followed.
+TEST(SEHSourceRuns, HandlersShareTheArgumentsOnTheStackOfTheirFunction) {
+  expectExportsRunAsOriginal(
+      {{"seh_handler_arguments.c", "seh_handler_arguments.s"},
+       "filter, passed on"});
+}
+
 /// Allocations of a computed size in functions with scopes. Clang makes room
 /// around each call of such a function, in its handlers too, so a handler
 /// resumes with one of several stack pointers and only the frame register

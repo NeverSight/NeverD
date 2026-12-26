@@ -108,6 +108,8 @@ add_neverd_component_library(NeverDIRLow
   CFGBuilder.cpp
   CFGBuilderCallRegisters.cpp
   PrologueStackAllocation.cpp
+  X86/X64AddressWalk.cpp
+  X86/X64HandlerArguments.cpp
   X86/X64HomeSlots.cpp
   X86/X64ProbedAllocations.cpp
   X86/RegistrationCxxState.cpp

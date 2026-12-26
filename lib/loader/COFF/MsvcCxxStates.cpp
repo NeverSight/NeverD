@@ -12,6 +12,7 @@
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <map>
@@ -212,6 +213,24 @@ MsvcCxxPart coff_loader::msvcCxxPart(const CxxExceptionInfo &Cxx, va_t Entry) {
     Part.Floor = -1;
   }
   return Part;
+}
+
+bool coff_loader::callbacksReceiveFrame(const ExceptionFunction &EH) {
+  if (EH.SEH && sehCallbacksReceiveFrame(*EH.SEH))
+    return true;
+  if (!EH.Cxx ||
+      msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role != MsvcCxxRole::Parent)
+    return false;
+  return llvm::any_of(EH.Cxx->UnwindMap,
+                      [](const CxxUnwindAction &Action) {
+                        return Action.ActionVA &&
+                               Action.Kind != CxxUnwindAction::ActionKind::None;
+                      }) ||
+         llvm::any_of(EH.Cxx->TryBlocks, [](const CxxTryBlock &Try) {
+           return llvm::any_of(Try.Handlers, [](const CxxCatchHandler &Catch) {
+             return Catch.HandlerVA != 0;
+           });
+         });
 }
 
 int32_t coff_loader::msvcCxxStateAt(const CxxExceptionInfo &Cxx, va_t Address) {

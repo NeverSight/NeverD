@@ -45,6 +45,7 @@ class ELFIndexedData;
 
 struct BinaryImage;
 struct MIPSReturnFrameFacts;
+struct X64HandlerArguments;
 struct X86LinuxCall;
 struct X86LinuxCalls;
 
@@ -278,6 +279,11 @@ public:
   }
   void setCallVariadicFrom(const std::map<va_t, int> *M) {
     CallVariadicFrom = M;
+  }
+  /// What the handlers of Win64 functions do with their stack arguments
+  /// (PipelineResult::HandlerArguments).
+  void setHandlerArguments(const std::map<va_t, X64HandlerArguments> *M) {
+    HandlerArguments = M;
   }
 
   /// Provide the set of GOT/pointer-slot VAs that hold a stack-probe import
@@ -660,6 +666,7 @@ private:
   const std::set<va_t> *CallArgumentForwarders = nullptr;
   std::set<va_t> *CallSummaryKeysRead = nullptr;
   const std::map<va_t, int> *CallVariadicFrom = nullptr;
+  const std::map<va_t, X64HandlerArguments> *HandlerArguments = nullptr;
   const std::map<va_t, std::vector<uint16_t>> *CallEntryVariadicArguments =
       nullptr;
   const std::map<va_t, FormattedCall> *FormattedCalls = nullptr;

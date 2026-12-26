@@ -1091,6 +1091,7 @@ private:
       // A variadic callee takes its parameters, and its calls of others pass
       // their arguments, as the whole module's recovery reads them.
       Converter.setCallVariadicFrom(&Result.CallVariadicFrom.get());
+      Converter.setHandlerArguments(&Result.HandlerArguments.get());
       Converter.setCallArgumentForwarders(&Result.CallArgumentForwarders.get());
       Converter.setCallSummaryKeysRead(&Keys);
       Converter.setRuntimeRoutineCalls(&runtimeRoutineCalls());

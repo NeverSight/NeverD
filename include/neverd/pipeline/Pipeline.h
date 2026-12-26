@@ -25,6 +25,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/FormattedCall.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/X86/X64HandlerArguments.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ObjC/ObjCBlockCallHints.h"
@@ -547,6 +548,10 @@ struct PipelineResult {
   /// variadic callee, keyed by callee entry: a call to one passes the fixed
   /// arguments and the variadic argument registers its caller set.
   SharedValue<std::map<va_t, int>> CallVariadicFrom;
+  /// What the exception handlers of Win64 functions do with the stack
+  /// arguments of their function, keyed by its entry (x64HandlerArguments).
+  /// A function with handlers and no entry here has one nothing follows.
+  SharedValue<std::map<va_t, X64HandlerArguments>> HandlerArguments;
   std::vector<MedFunc> MedFuncs;
   std::vector<HighFunc> HighFuncs;
   /// The run lifted every function the image's detection found, bound by no

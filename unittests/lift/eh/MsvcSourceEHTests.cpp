@@ -1090,6 +1090,284 @@ TEST(MsvcSourceEH, ACatchBlockThrowsToAnOuterTryOfItsFunction) {
                                   "main other\n"});
 }
 
+/// Functions whose catch blocks and unwind action use the arguments their
+/// caller passed, on the stack and in a register, where it passed them. MSVC
+/// compiles them so, and the assembler code lays them out as it does.
+constexpr const char *ArgumentFixture =
+    R"cpp(extern "C" int printf(const char *, ...);
+extern "C" void exit(int);
+extern "C" __declspec(noinline) int risky(int Value) {
+  if (Value & 1)
+    throw Value;
+  return Value * 3;
+}
+extern "C" __declspec(noinline) void note(int Value) {
+  printf("noted %d\n", Value);
+}
+extern "C" int only_in_catch(int A, int B, int C, int D, int E, int F);
+extern "C" int changed_in_catch(int A, int B, int C, int D, int E);
+extern "C" int noted_on_the_way(int A, int B, int C, int D, int E);
+#ifndef NEVERD_TRANSLATED
+#if defined(_MSC_VER) && !defined(__clang__)
+extern "C" __declspec(noinline) int only_in_catch(int A, int B, int C, int D,
+                                                  int E, int F) {
+  int Result;
+  try {
+    Result = risky(A);
+  } catch (int Caught) {
+    Result = Caught + C + F;
+  }
+  return Result;
+}
+extern "C" __declspec(noinline) int changed_in_catch(int A, int B, int C,
+                                                     int D, int E) {
+  int Sum = 0;
+  while (A > 0) {
+    try {
+      Sum += risky(A--);
+    } catch (int Caught) {
+      E += Caught;
+    }
+  }
+  return Sum + E * 100;
+}
+struct Note {
+  int &Value;
+  ~Note() { note(Value); }
+};
+extern "C" __declspec(noinline) int noted_on_the_way(int A, int B, int C,
+                                                     int D, int E) {
+  Note Last{E};
+  return risky(A);
+}
+#else
+__asm__(R"(
+	.text
+	.def	only_in_catch
+	.scl	2
+	.type	32
+	.endef
+	.globl	only_in_catch
+	.p2align	4
+only_in_catch:
+	.seh_proc	only_in_catch
+	.seh_handler	__CxxFrameHandler3, @unwind, @except
+	movl	%r8d, 0x18(%rsp)
+	subq	$0x48, %rsp
+	.seh_stackalloc 72
+	.seh_endprologue
+	movq	$-2, 0x30(%rsp)
+.Lonly_try:
+	callq	risky
+	movl	%eax, 0x20(%rsp)
+	nop
+.Lonly_end:
+.Lonly_after:
+	movl	0x20(%rsp), %eax
+	addq	$0x48, %rsp
+	retq
+	.seh_handlerdata
+	.long	.Lonly_tables@IMGREL
+	.text
+	.seh_endproc
+
+	.p2align	4
+only_catch:
+	.seh_proc	only_catch
+	.seh_handler	__CxxFrameHandler3, @unwind, @except
+	movq	%rdx, 0x10(%rsp)
+	pushq	%rbp
+	.seh_pushreg %rbp
+	subq	$0x20, %rsp
+	.seh_stackalloc 32
+	.seh_endprologue
+	movq	%rdx, %rbp
+	movl	0x60(%rbp), %eax
+	addl	0x28(%rbp), %eax
+	addl	0x78(%rbp), %eax
+	movl	%eax, 0x20(%rbp)
+	leaq	.Lonly_after(%rip), %rax
+	addq	$0x20, %rsp
+	popq	%rbp
+	retq
+	.seh_handlerdata
+	.long	.Lonly_tables@IMGREL
+	.text
+	.seh_endproc
+
+	.def	changed_in_catch
+	.scl	2
+	.type	32
+	.endef
+	.globl	changed_in_catch
+	.p2align	4
+changed_in_catch:
+	.seh_proc	changed_in_catch
+	.seh_handler	__CxxFrameHandler3, @unwind, @except
+	movl	%ecx, 0x8(%rsp)
+	subq	$0x48, %rsp
+	.seh_stackalloc 72
+	.seh_endprologue
+	movq	$-2, 0x30(%rsp)
+	movl	$0, 0x20(%rsp)
+.Lchanged_after:
+	movl	0x50(%rsp), %ecx
+	testl	%ecx, %ecx
+	jle	.Lchanged_done
+	leal	-1(%rcx), %eax
+	movl	%eax, 0x50(%rsp)
+.Lchanged_try:
+	callq	risky
+	addl	%eax, 0x20(%rsp)
+	nop
+.Lchanged_end:
+	jmp	.Lchanged_after
+.Lchanged_done:
+	imull	$0x64, 0x70(%rsp), %eax
+	addl	0x20(%rsp), %eax
+	addq	$0x48, %rsp
+	retq
+	.seh_handlerdata
+	.long	.Lchanged_tables@IMGREL
+	.text
+	.seh_endproc
+
+	.p2align	4
+changed_catch:
+	.seh_proc	changed_catch
+	.seh_handler	__CxxFrameHandler3, @unwind, @except
+	movq	%rdx, 0x10(%rsp)
+	pushq	%rbp
+	.seh_pushreg %rbp
+	subq	$0x20, %rsp
+	.seh_stackalloc 32
+	.seh_endprologue
+	movq	%rdx, %rbp
+	movl	0x28(%rbp), %eax
+	addl	%eax, 0x70(%rbp)
+	leaq	.Lchanged_after(%rip), %rax
+	addq	$0x20, %rsp
+	popq	%rbp
+	retq
+	.seh_handlerdata
+	.long	.Lchanged_tables@IMGREL
+	.text
+	.seh_endproc
+
+	.def	noted_on_the_way
+	.scl	2
+	.type	32
+	.endef
+	.globl	noted_on_the_way
+	.p2align	4
+noted_on_the_way:
+	.seh_proc	noted_on_the_way
+	.seh_handler	__CxxFrameHandler3, @unwind, @except
+	subq	$0x38, %rsp
+	.seh_stackalloc 56
+	.seh_endprologue
+	movq	$-2, 0x28(%rsp)
+.Lnoted_try:
+	callq	risky
+	movl	%eax, 0x20(%rsp)
+	nop
+.Lnoted_end:
+	movl	0x60(%rsp), %ecx
+	callq	note
+	movl	0x20(%rsp), %eax
+	addq	$0x38, %rsp
+	retq
+	.seh_handlerdata
+	.long	.Lnoted_tables@IMGREL
+	.text
+	.seh_endproc
+
+	.p2align	4
+noted_unwind:
+	.seh_proc	noted_unwind
+	movq	%rdx, 0x10(%rsp)
+	pushq	%rbp
+	.seh_pushreg %rbp
+	subq	$0x20, %rsp
+	.seh_stackalloc 32
+	.seh_endprologue
+	movq	%rdx, %rbp
+	leaq	0x60(%rbp), %rax
+	movl	(%rax), %ecx
+	callq	note
+	nop
+	addq	$0x20, %rsp
+	popq	%rbp
+	retq
+	.seh_endproc
+
+	.section	.xdata,"dr"
+	.p2align	2
+.Lonly_tables:
+	.long	0x19930522, 2, .Lonly_states@IMGREL, 1, .Lonly_tries@IMGREL
+	.long	4, .Lonly_ips@IMGREL, 0x30, 0, 1
+.Lonly_states:
+	.long	-1, 0, -1, 0
+.Lonly_tries:
+	.long	0, 0, 1, 1, .Lonly_handler@IMGREL
+.Lonly_handler:
+	.long	0, "??_R0H@8"@IMGREL, 0x28, only_catch@IMGREL, 0x38
+.Lonly_ips:
+	.long	only_in_catch@IMGREL, -1, .Lonly_try@IMGREL, 0
+	.long	.Lonly_end@IMGREL, -1, only_catch@IMGREL, 1
+.Lchanged_tables:
+	.long	0x19930522, 2, .Lchanged_states@IMGREL, 1, .Lchanged_tries@IMGREL
+	.long	4, .Lchanged_ips@IMGREL, 0x30, 0, 1
+.Lchanged_states:
+	.long	-1, 0, -1, 0
+.Lchanged_tries:
+	.long	0, 0, 1, 1, .Lchanged_handler@IMGREL
+.Lchanged_handler:
+	.long	0, "??_R0H@8"@IMGREL, 0x28, changed_catch@IMGREL, 0x38
+.Lchanged_ips:
+	.long	changed_in_catch@IMGREL, -1, .Lchanged_try@IMGREL, 0
+	.long	.Lchanged_end@IMGREL, -1, changed_catch@IMGREL, 1
+.Lnoted_tables:
+	.long	0x19930522, 1, .Lnoted_states@IMGREL, 0, 0
+	.long	3, .Lnoted_ips@IMGREL, 0x28, 0, 1
+.Lnoted_states:
+	.long	-1, noted_unwind@IMGREL
+.Lnoted_ips:
+	.long	noted_on_the_way@IMGREL, -1, .Lnoted_try@IMGREL, 0
+	.long	.Lnoted_end@IMGREL, -1
+	.text
+)");
+#endif
+#endif
+int main() {
+  printf("only %d", only_in_catch(2, 3, 40, 5, 6, 700));
+  printf(" %d\n", only_in_catch(3, 3, 40, 5, 6, 700));
+  printf("changed %d\n", changed_in_catch(5, 3, 40, 5, 6));
+  printf("passed %d\n", noted_on_the_way(2, 3, 4, 5, 60));
+  try {
+    printf("passed %d\n", noted_on_the_way(3, 3, 4, 5, 61));
+  } catch (int Caught) {
+    printf("caught %d\n", Caught);
+  }
+  return 0;
+}
+extern "C" void mainCRTStartup() { exit(main()); }
+)cpp";
+
+TEST(MsvcSourceEH, HandlersShareTheArgumentsOfTheirFunction) {
+  // The runtime gives a catch block and an unwind action the frame of their
+  // function, above which the caller left its arguments.
+  expectTranslatedRunsAsOriginal(
+      {ArgumentFixture,
+       {"only_in_catch", "changed_in_catch", "noted_on_the_way"},
+       "only 6 743\n"
+       "changed 1518\n"
+       "noted 60\n"
+       "passed 6\n"
+       "noted 61\n"
+       "caught 3\n"});
+}
+
 /// The Rust program of the Itanium source tests, as rustc builds it for x64
 /// Windows: its panics are Microsoft C++ exceptions, which catch_unwind
 /// catches by rust_panic's type descriptor. inner's Noisy drops as the panic
