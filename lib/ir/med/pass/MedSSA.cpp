@@ -630,9 +630,20 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
             (HasX86RegistrationFrame || !IsNonvolatile(V))) ||
            V.Kind == MedVar::Flag;
   };
+  // The x86 calling conventions keep the direction flag clear at every call
+  // and return. So the function starts with it clear, and so does a handler:
+  // the unwinder that enters it runs under them itself.
+  auto StartsClear = [&](const MedVar &V) {
+    return (TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
+           (V.Kind == MedVar::Reg || V.Kind == MedVar::Flag) &&
+           V.RegOff == x86reg::DF;
+  };
   // What it leaves in such a view where it enters block \p Root: nothing the
-  // function can rely on, but for the return register of a local unwind.
+  // function can rely on, but for that flag and the return register of a
+  // local unwind.
   auto UnwinderValue = [&](int Root, const MedVar &V) {
+    if (StartsClear(V))
+      return MedVar::makeConst(0, V.Size, ConstantAddressProvenance::Scalar);
     if (Func.Blocks[Root].Role == MedBlockRole::HandlerResume &&
         Func.SEHResumeReturnValue && V.Kind == MedVar::Reg && V.Size &&
         V.RegOff >= TRI.IntReturnReg &&
@@ -1303,14 +1314,9 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           Input.SSAVer = 0;
           Input.Size = SelectorBytes;
         }
-        // Both x86 calling conventions enter a function with DF clear, so
-        // its incoming value is known rather than a parameter.  Only the
-        // function entry has that guarantee; an exception landing pad does
-        // not.
-        if ((TargetArch == Arch::X86 || TargetArch == Arch::X64) &&
-            (Input.Kind == MedVar::Reg || Input.Kind == MedVar::Flag) &&
-            Input.RegOff == x86reg::DF &&
-            Func.Blocks[Root].ExceptionalPreds.empty() && Root == 0)
+        // Known rather than a parameter.
+        if (StartsClear(Input) && Root == 0 &&
+            Func.Blocks[Root].ExceptionalPreds.empty())
           Input = MedVar::makeConst(0, Input.Size,
                                     ConstantAddressProvenance::Scalar);
         // EAX, the exception code, is defined separately.
@@ -1742,7 +1748,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         if (VarStack[Arg.Id].empty() && TargetArch != Arch::X86 &&
             SEHHandlerRoots.count(RootOf[F.B]) &&
             (UnwinderSets(Arg) || Blk.Role == MedBlockRole::HandlerResume)) {
-          Arg = MedVar::makeUnspecified(Arg.Size, TargetArch);
+          Arg = UnwinderValue(RootOf[F.B], Arg);
         } else if (VarStack[Arg.Id].empty()) {
           auto HoldsEntry = [&](int Id) {
             if (VarStack[Id].empty())

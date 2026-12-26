@@ -96,6 +96,19 @@ __declspec(noinline) int copied(unsigned char *To, const unsigned char *From,
   }
   return Result;
 }
+/* A copy where the handler comes back: the runtime enters it with the
+   direction flag clear. */
+__declspec(noinline) int copied_behind(unsigned char *To,
+                                       const unsigned char *From, int *Place) {
+  int Result = 1;
+  __try {
+    fail(Place);
+  } __except (1) {
+    Result = 2;
+  }
+  copy_bytes(To, From, 5);
+  return Result * 1000 + To[4];
+}
 /* Sixteen bytes at any address. */
 typedef int Wide __attribute__((vector_size(16), aligned(1), may_alias));
 __declspec(noinline) int summed(unsigned char *To, const unsigned char *From,
@@ -201,6 +214,8 @@ int main(void) {
   printf(" %d %08x\n", divided_in_finally(9, 2, Bad), Hash);
   printf("copied %d", copied(Data, Data + 64, 9));
   printf(" %d %d\n", copied(Data, BadByte, 9), copied(BadByte, Data, 9));
+  printf("behind %d", copied_behind(Data, Data + 16, &X));
+  printf(" %d\n", copied_behind(Data, Data + 32, Bad));
   printf("filled %d %d %d", filled(Data, 9), filled(BadByte, 9),
          filled(BadByte, 0));
   printf(" %d %d\n", Data[8], Data[9]);

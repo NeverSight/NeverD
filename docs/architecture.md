@@ -16535,7 +16535,10 @@ SSA includes explicitly read condition flags in ordinary call clobbers. A
 post-call carry or condition cannot borrow its pre-call definition; both C
 routes retain an explicit unknown observation until a later instruction defines
 it. Unread arithmetic flags add no register-summary work. The x86 direction
-flag retains its separate ordinary ABI clear-state rule. See the
+flag retains its separate ordinary ABI clear-state rule, and a handler starts
+with it clear like any function, since the unwinder that enters it runs under
+the same convention: MSVC's unoptimized code copies a structure behind an
+`__except` with `rep movs`. See the
 [Windows x64 convention](https://learn.microsoft.com/en-us/cpp/build/x64-software-conventions)
 and [AAPCS64 status register contract](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst).
 
