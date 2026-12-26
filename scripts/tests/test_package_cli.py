@@ -59,7 +59,7 @@ class PackageCliTests(unittest.TestCase):
             with tarfile.open(archive) as tar:
                 names = set(tar.getnames())
             self.assertIn("neverd-3389.0.1-cli-linux-x86_64/bin/neverd", names)
-            self.assertIn("neverd-3389.0.1-cli-linux-x86_64/bin/neverd-harness", names)
+            self.assertNotIn("neverd-3389.0.1-cli-linux-x86_64/bin/neverd-harness", names)
             self.assertIn("neverd-3389.0.1-cli-linux-x86_64/LICENSE", names)
             self.assertFalse(any("neverd-gui" in name for name in names))
             self.assertFalse(any("NeverD.app" in name for name in names))
@@ -109,6 +109,59 @@ class PackageCliTests(unittest.TestCase):
                                      "libsample.dylib", "sdk/marker", "licenses/marker"})
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
+
+    def test_all_cli_targets_exclude_harness_and_qt_network(self):
+        excluded = ("neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe",
+                    "ndh.cmd", "QtNetwork.framework", "QtNetwork",
+                    "libQt6Network.so", "Qt6Network.dll")
+        for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
+                            "windows-x64", "windows-arm64"):
+            with self.subTest(platform_id=platform_id), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "stage" / "bin"
+                source.mkdir(parents=True)
+                cli = "neverd.exe" if platform_id.startswith("windows-") else "neverd"
+                write_exe(source / cli)
+                for name in excluded:
+                    if name.endswith(".framework"):
+                        (source / name).mkdir()
+                    else:
+                        write_exe(source / name)
+                write_exe(source / "nd")
+                write_exe(source / "nd.cmd")
+                payload = root / "payload"
+                payload.mkdir()
+                pack.stage_payload(source.parent, payload, platform_id)
+                names = {path.name for path in (payload / "bin").iterdir()}
+                self.assertTrue({cli, "nd", "nd.cmd"} <= names)
+                self.assertFalse(names.intersection(excluded), names)
+                # Verify package contents without executing a foreign-target fixture.
+                with mock.patch.object(pack.os, "access", return_value=False):
+                    pack.verify_standalone(payload, platform_id)
+
+    def test_verify_rejects_harness_aliases_and_qt_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            binary = payload / "bin" / "neverd"
+            write_exe(binary)
+            for name in ("neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe",
+                         "ndh.cmd", "QtNetwork", "QtNetwork.framework"):
+                with self.subTest(name=name):
+                    path = binary.parent / name
+                    write_exe(path)
+                    with self.assertRaises(SystemExit):
+                        pack.verify_standalone(payload, "linux-x86_64")
+                    path.unlink()
+
+    def test_verify_rejects_macos_qt_network_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            write_exe(payload / "bin" / "neverd")
+            with mock.patch.object(pack, "is_macho", return_value=True), \
+                    mock.patch.object(pack, "macho_dependencies", return_value=[
+                        "@rpath/QtNetwork.framework/Versions/A/QtNetwork"]):
+                with self.assertRaisesRegex(SystemExit, "still links Qt"):
+                    pack.verify_standalone(payload, "macos-arm64")
 
     def test_find_prefix_accepts_build_bin_and_install_trees(self):
         with tempfile.TemporaryDirectory() as directory:

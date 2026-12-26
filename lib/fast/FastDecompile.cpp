@@ -5136,16 +5136,18 @@ llvm::Error run(const BinaryImage &Image,
     // An instruction of a caller reads the result (SeenRead), or a caller
     // nothing is known of, or that passes it on to a function nothing is
     // known of, may read it.
-    constexpr uint8_t MayRead = 1, SeenRead = 2;
+    // MSVC rejects a local constexpr in a lambda default argument. Use 1
+    // for the may-read flag in both default arguments below.
+    constexpr uint8_t SeenRead = 2;
     std::vector<uint8_t> Called(Count), ReadBy(Count), Held(Count);
-    const auto Keep = [&](size_t I, uint8_t How = MayRead) {
+    const auto Keep = [&](size_t I, uint8_t How = 1) {
       if (I != NoFunction)
         ReadBy[I] |= How;
     };
     // What a function leaves in a result cell is a result only where it
     // writes the cell: a compiler that sees both functions leaves a value
     // of its caller's there across the call.
-    const auto KeepCell = [&](size_t I, bool Second, uint8_t How = MayRead) {
+    const auto KeepCell = [&](size_t I, bool Second, uint8_t How = 1) {
       const uint32_t Cell =
           Second ? Registers.IntegerResultHigh : Registers.IntegerResult;
       if (I != NoFunction && (Cell >= 64 || (Writes[I] >> Cell) & 1))

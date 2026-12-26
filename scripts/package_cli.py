@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a standalone NeverD CLI archive from a build or install tree."""
+"""Package a standalone NeverD CLI archive without the Harness or Qt."""
 
 from __future__ import annotations
 
@@ -32,11 +32,10 @@ GUI_NAMES = {
     "NeverD.exe",
     "NeverD Harness",
 }
+HARNESS_NAMES = {"neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe", "ndh.cmd"}
 CLI_NAMES = {
     "neverd",
     "neverd.exe",
-    "neverd-harness",
-    "neverd-harness.exe",
     "neverd-mcp",
     "neverd-mcp.exe",
     "neverd-worker",
@@ -50,9 +49,7 @@ CLI_NAMES = {
     "neverd-web-mcp",
     "neverd-web-mcp.exe",
     "nd",
-    "ndh",
     "nd.cmd",
-    "ndh.cmd",
 }
 SYSTEM_PREFIXES = (
     "/usr/lib/",
@@ -62,7 +59,7 @@ SYSTEM_PREFIXES = (
     "/System/",
     "/Library/Apple/",
 )
-QT_MARKERS = ("qt6", "qt5", "libqt", "qtcore", "qtgui", "qtwidgets")
+QT_MARKERS = ("qt6", "qt5", "libqt", "qtcore", "qtgui", "qtwidgets", "qtnetwork")
 PYTHON_MARKERS = ("libpython", "python3", "Python.framework")
 
 
@@ -118,14 +115,12 @@ def is_gui_name(name: str) -> bool:
 
 def is_cli_executable(path: Path) -> bool:
     name = path.name
-    if is_gui_name(name) or is_qt_name(name):
+    if name in HARNESS_NAMES or is_gui_name(name) or is_qt_name(name):
         return False
     if name in CLI_NAMES:
         return True
     if path.suffix.lower() in {".dll", ".dylib", ".so", ".exe"} and name not in CLI_NAMES:
         return False
-    if path.is_symlink() and path.name in {"nd", "ndh"}:
-        return True
     return False
 
 
@@ -397,10 +392,13 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
         raise SystemExit(f"packaged CLI is missing {binary}")
     if (payload / "signature").exists() or (payload / "bin" / "signature").exists():
         raise SystemExit("CLI package must not include signature/")
-    for banned in ("neverd-gui", "neverd-gui.exe", "neverd-harness-gui",
-                   "neverd-harness-gui.exe", "NeverD.app"):
-        if (payload / banned).exists() or (payload / "bin" / banned).exists():
-            raise SystemExit(f"CLI package must not include {banned}")
+    banned_names = HARNESS_NAMES | {"neverd-gui", "neverd-gui.exe",
+                                    "neverd-harness-gui", "neverd-harness-gui.exe",
+                                    "NeverD.app"}
+    for banned in sorted(banned_names):
+        for path in (payload / banned, payload / "bin" / banned):
+            if path.exists() or path.is_symlink():
+                raise SystemExit(f"CLI package must not include {banned}")
     for path in payload.rglob("*"):
         if is_qt_name(path.name):
             raise SystemExit(f"CLI package must not include Qt file {path}")
@@ -441,7 +439,8 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str) -> None:
         search.append(prefix / "NeverD.app" / "Contents" / "MacOS")
 
     for entry in sorted(source_bin.iterdir()):
-        if entry.name in {"signature", "plugins"} or is_gui_name(entry.name) or is_qt_name(entry.name):
+        if (entry.name in HARNESS_NAMES or entry.name in {"signature", "plugins"}
+                or is_gui_name(entry.name) or is_qt_name(entry.name)):
             continue
         if entry.is_dir():
             if entry.name in {"sdk", "licenses"}:
