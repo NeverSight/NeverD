@@ -552,6 +552,11 @@ bool proveArithmeticIdentity(SymContext &Ctx, SymRef Before, SymRef After,
                              size_t MaxBytes = MBAOptions{}.MaxTableBytes,
                              bool ExpandComplements = true);
 
+/// Independently expand a word and its upper field into disjoint digits
+/// on both sides. Only a complete arithmetic identity replaces sampling.
+bool proveSplitProductIdentity(SymContext &Ctx, SymRef Before, SymRef After,
+                               const MBAOptions &Opts);
+
 /// Certify an affine equality over bitwise views of every bit of one opaque
 /// word, including literal AND/OR/XOR and NOT chains.
 /// Opaque residual words must cancel exactly. Reject incomplete proofs;

@@ -2175,7 +2175,10 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                           ? MBAEvidence::Samples
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;
-    const bool Verified = agreesWithRoot(Result.Expr);
+    const bool Verified =
+        (CompleteProduct && Ctx.width(E) > 64 && Opts.VerifySamples &&
+         proveSplitProductIdentity(Ctx, E, Result.Expr, Opts)) ||
+        agreesWithRoot(Result.Expr);
     assert(Verified && "word derivation disagreed with its source");
     if (!Verified)
       return MBAResult{.Expr = E,
