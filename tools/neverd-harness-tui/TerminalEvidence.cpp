@@ -18,6 +18,60 @@
 
 namespace neverd::harness::terminal {
 namespace {
+// Only fold a first line that describes this exact, complete source
+// snapshot. Keep unknown formats and errors visible as the stored page.
+std::optional<QString> sourceListing(const QVariantMap &record,
+                                     const QString &page) {
+  const auto kind = field(record, "representation");
+  if ((kind != "disasm" && kind != "c") || !field(record, "issue").isEmpty() ||
+      record.value("offset").toLongLong() != 0 ||
+      record.value("nextOffset", -1).toLongLong() >= 0)
+    return {};
+  const auto split = page.indexOf('\n');
+  if (split <= 0 || split + 1 >= page.size())
+    return {};
+  const auto header =
+      QJsonDocument::fromJson(page.left(split).toUtf8()).object();
+  const auto revision = field(record, "revision");
+  const auto address = field(record, "address");
+  if (revision.isEmpty() || address.isEmpty() ||
+      header.value("revision") !=
+          QJsonValue::fromVariant(record.value("revision")) ||
+      header.value("address").toString() != address ||
+      (header.contains("representation") &&
+       header.value("representation").toString() != kind) ||
+      !header.value("complete").toBool() ||
+      (header.contains("next_address") &&
+       !header.value("next_address").isNull()))
+    return {};
+  static const QSet<QString> fields{
+      "revision",     "address",       "representation", "complete",
+      "next_address", "prelude_lines", "offset",         "total_lines"};
+  for (auto it = header.begin(); it != header.end(); ++it)
+    if (!fields.contains(it.key()))
+      return {};
+  return page.mid(split + 1);
+}
+
+StyledText renderSource(const QString &prefix, const QString &source,
+                        const QString &language) {
+  StyledText result;
+  result.append(plain(prefix, true));
+  const auto body = plain(source, true);
+  size_t offset = static_cast<size_t>(result.Text.toUtf8().size());
+  syntax::State state;
+  for (const auto &line : body.split('\n')) {
+    for (auto token : codeRanges(line, language, state)) {
+      token.Begin += offset;
+      token.End += offset;
+      result.Colors.push_back(token);
+    }
+    offset += static_cast<size_t>(line.toUtf8().size()) + 1;
+  }
+  result.append(body);
+  return result;
+}
+
 struct Reference {
   QString Address, Kind, Location;
 };
@@ -269,19 +323,27 @@ void WorkspaceScreen::showEvidencePage(bool raw) {
   if (EvidenceNext < 0)
     range = TerminalText::tr("Last page") + " · " + range;
   const auto prefix = metadata.join('\n') + "\n\n";
+  const auto listing = sourceListing(record, page);
   auto table = references(record, page);
   details(TerminalText::tr("Evidence") + " · " + range, prefix + page,
           guiText("Main", "Function evidence"),
           [this, raw] { evidenceOptions(raw); });
   EvidenceId = opened;
-  if (!table)
+  if (!table && !listing)
     return;
-  if (!raw)
+  const bool assembly = field(record, "representation") == "disasm";
+  if (!raw && table)
     ReaderLayout = [prefix, rows = std::move(*table)](int width) {
       return rows.render(width, prefix);
     };
-  const auto mode = raw ? guiText("EvidenceView", "Cross references")
-                        : guiText("EvidenceView", "Show raw data");
+  else if (!raw) {
+    auto text = renderSource(prefix, *listing, assembly ? "asm" : "c");
+    ReaderLayout = [text = std::move(text)](int) { return text; };
+  }
+  const auto mode = !raw       ? guiText("EvidenceView", "Show raw data")
+                    : table    ? guiText("EvidenceView", "Cross references")
+                    : assembly ? guiText("EvidenceView", "Disassembly")
+                               : guiText("EvidenceView", "Pseudocode");
   ReaderKeys.push_back({Event::r, "R " + mode, [this, raw, opened] {
                           if (field(Client.evidence(), "id") == opened)
                             showEvidencePage(!raw);

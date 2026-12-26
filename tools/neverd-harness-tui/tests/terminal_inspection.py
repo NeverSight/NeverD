@@ -98,6 +98,41 @@ def check_references(tui, root, ws, address, original):
             view.quit()
 
 
+def check_listing(tui, root, address, evidence):
+    with terminal(tui, root) as view:
+        view.expect("Keep my draft")
+        command(view, "inspect", "Function evidence", "sample.elf")
+        view.write(b"\r" + hex(address).encode() + b"\r")
+        view.expect("Pseudocode", "Disassembly")
+        view.write(b"pseudocode\r")
+        screen = view.expect("return 7;", "R Show raw data")
+        assert '"prelude_lines"' not in screen
+        view.write(b"r")
+        view.expect('"prelude_lines"', "R Pseudocode", "return 7;")
+        view.write(ESC)
+        view.expect("Keep my draft")
+        view.quit()
+
+    # Never fold a mismatched or incomplete header into verified metadata.
+    descriptor = next(p for p in (root / "book").rglob("evidence.json") if p.parent.name == evidence)
+    record = json.loads(descriptor.read_bytes())
+    content = descriptor.with_name("content.txt")
+    first, body = content.read_bytes().split(b"\n", 1)
+    header = json.loads(first)
+    for update in ({"revision": "stale"}, {"address": "0x123"}, {"complete": False},
+                   {"representation": "c"}, {"warning": "Check the record."}):
+        data = json.dumps(header | update, separators=(",", ":")).encode() + b"\n" + body
+        content.write_bytes(data)
+        record["bytes"] = len(data)
+        descriptor.write_text(json.dumps(record), encoding="utf-8")
+        with terminal(tui, root) as view:
+            view.expect("Keep my draft")
+            view.write(F4 + b"open evidence by id\r" + evidence.encode() + b"\r")
+            screen = view.expect(SAMPLE_INSTRUCTION, '"revision"')
+            assert "R Show raw data" not in screen
+            view.quit()
+
+
 def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [], [], []
     ws = Workspace(cli, server, root)
@@ -123,7 +158,13 @@ def exercise(tui, cli, root, server):
         view.write(b"\r" + hex(address).encode() + b"\r")
         view.expect("Pseudocode", "Disassembly", "Cross references", "Control flow")
         view.write(b"disassembly\r")
-        view.expect(SAMPLE_INSTRUCTION, "Last page", "A Attach")
+        shown = view.expect(SAMPLE_INSTRUCTION, "Last page", "A Attach", "R Show raw data")
+        assert '"revision"' not in shown and '"next_address"' not in shown
+        view.write(b"r")
+        view.expect(SAMPLE_INSTRUCTION, '"revision"', '"next_address"', "R Disassembly")
+        view.write(b"R")
+        shown = view.expect(SAMPLE_INSTRUCTION, "R Show raw data")
+        assert '"revision"' not in shown
         view.write(b"\r")
         view.expect("Attach as reference", "Change review")
         view.write(b"attach as reference\r")
@@ -146,6 +187,7 @@ def exercise(tui, cli, root, server):
         view.expect("Keep my draft")
         view.quit()
     check_references(tui, root, ws, address, evidence)
+    check_listing(tui, root, address, evidence)
     assert not server.requests, "Reading a local record should not call a model"
 
 
