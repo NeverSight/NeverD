@@ -17671,6 +17671,17 @@ V.
 `FastLeavingJumpTests.cpp` covers a conditional jump to another function: it
 passes that function's arguments and returns its result, also where the other
 way out is a jump to a third function that takes others.
+`FastX86VectorTests.cpp` covers vector code: a packed conversion of one
+number and one lane of a packed operation read as C's operation, a packed
+operation read whole by Intel's name, fused multiply-adds, a stated float
+taken from the low lane, a function that reads MXCSR itself, a vector
+register saved for the caller left out, checks of alignment the stack at a
+function's start decides, by a call and below an error code, one of an
+operand in memory, and locked changes as wide as they are.
+`FastSystemInstructionTests.cpp` covers instructions that give several
+registers: a counter in two halves as one number, whole and by half, a
+third result kept apart from it, and four results by the name of each
+register.
 `FastPrototypeTests.cpp` states what functions take and return: a heading with
 an argument the code never reads, a call that passes what is stated and no
 more, a result stated as nothing, as a number and as four bytes, a statement

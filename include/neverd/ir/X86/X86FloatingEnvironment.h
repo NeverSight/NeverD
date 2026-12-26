@@ -6,18 +6,20 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Where x86 code reads or sets its floating-point environment, and what a
-/// scalar SSE instruction computes in a function that leaves it alone.
+/// Where x86 code reads or sets its floating-point environment, and what an
+/// SSE or AVX instruction computes in a function that leaves it alone.
 ///
-/// Each scalar SSE instruction's intrinsic carries its whole effect: its
-/// operands and MXCSR go in, and its number comes out below the MXCSR it
-/// leaves. A function that reads or sets the environment itself sees the
-/// flags its operations raise, in their order, and keeps them that way.
+/// Each such instruction's intrinsic carries its whole effect: its operands
+/// and MXCSR go in, and its number comes out below the MXCSR it leaves. A
+/// function that reads or sets the environment itself sees the flags its
+/// operations raise, in their order, and keeps them that way.
 ///
-/// In a function that does neither, such an instruction is C's operation on
+/// In a function that does neither, a scalar instruction is C's operation on
 /// its operands. That operation rounds as the environment the function runs
 /// in says and raises the same flags there, as the C it was compiled from
-/// did. The instruction's MXCSR read and write belong to that operation.
+/// did. The instruction's MXCSR read and write belong to that operation. A
+/// packed instruction is one such operation in each of its lanes. Compilers
+/// write a scalar conversion as a packed one, with zeros in the other lanes.
 ///
 /// The FAST route and MedIR's source rewrite (readX86FloatingAsC) read the
 /// instructions by these rules.
@@ -159,6 +161,9 @@ enum class X86PlainOperation : uint8_t {
   RoundEven,
   Floor,
   Ceil,
+  /// The product of the two operands plus the addend, rounded once, as C's
+  /// fma has it.
+  FusedMultiplyAdd,
   /// The element's bits all set where a comparison of the left operand with
   /// the right one holds, all clear elsewhere: CMPSS's and CMPSD's mask, its
   /// comparison the predicate's (x86ComparePredicate).
@@ -223,8 +228,9 @@ constexpr X86ComparePredicate x86ComparePredicate(unsigned Predicate) {
   }
 }
 
-/// How a numerical-state intrinsic reads as C's operation (x86PlainFloating).
-/// Inputs are counted with the intrinsic's name as input 0.
+/// How a numerical-state intrinsic reads as C's operation (x86PlainFloating),
+/// or as one in each of its lanes. Inputs are counted with the intrinsic's
+/// name as input 0.
 struct X86PlainFloating {
   X86PlainOperation Operation = X86PlainOperation::Add;
   /// The left operand; 0 for a conversion or a rounding, which have none. A
@@ -233,9 +239,16 @@ struct X86PlainFloating {
   unsigned Left = 0;
   /// The right operand, or the only one; 0 where it is read from memory.
   unsigned Right = 0;
-  /// For a form that reads its right or only operand from memory: the input
-  /// holding the address, and the operand's bytes. The intrinsic's
-  /// MemoryAddressSpace says where the address points.
+  /// A fused multiply-add's third operand, the addend; 0 where it is the one
+  /// read from memory.
+  unsigned Addend = 0;
+  /// The fused operation adds the product negated, or subtracts the addend.
+  bool NegatesProduct = false;
+  bool SubtractsAddend = false;
+  /// For a form that reads an operand from memory, the right or only one or
+  /// a fused operation's addend: the input holding the address, and the
+  /// operand's bytes. The intrinsic's MemoryAddressSpace says where the
+  /// address points.
   unsigned Address = 0;
   unsigned MemoryBytes = 0;
   /// The input holding the MXCSR value the instruction reads.
@@ -243,12 +256,29 @@ struct X86PlainFloating {
   /// The bytes of the number below the MXCSR the intrinsic gives back, where
   /// its controls say. A conversion's destination, a truncation's integer
   /// and a comparison's flags have them. Otherwise 0, and the operands'
-  /// width is the result's.
+  /// width is the result's. A packed instruction's are each lane's.
   unsigned ResultBytes = 0;
-  /// The operands' bytes where the controls say; 0 where their widths do.
+  /// The operands' bytes where the controls say; 0 where their widths do. A
+  /// packed instruction's are each lane's.
   unsigned OperandBytes = 0;
   /// A mask comparison's predicate (x86ComparePredicate).
   unsigned Predicate = 0;
+  /// How many operations the instruction holds, a power of two: 1 for a
+  /// scalar one. Lane I of an operand is its OperandBytes from byte I times
+  /// OperandBytes on, and lane I of the number likewise by ResultBytes.
+  unsigned Lanes = 1;
+  /// The bytes of zeros the number has above its lanes, as a packed
+  /// conversion to a narrower format leaves them.
+  unsigned ZeroBytes = 0;
+  /// What the memory operand's address must be a multiple of. The
+  /// instruction faults at any other.
+  unsigned Alignment = 1;
+
+  /// The operand in memory is a fused operation's addend.
+  constexpr bool readsAddendFromMemory() const {
+    return Operation == X86PlainOperation::FusedMultiplyAdd && Address &&
+           !Addend;
+  }
 };
 
 namespace x86_plain_detail {
@@ -292,28 +322,58 @@ constexpr std::optional<X86PlainOperation> arithmeticOf(uint64_t Kind) {
   }
 }
 
-/// A scalar arithmetic control: one lane, and no fused, horizontal,
-/// alternating or packed-memory form.
-constexpr bool scalarArithmetic(uint64_t Control) {
-  return (Control & ~UINT64_C(31)) == 0 && x86FPArithStateIsScalar(Control) &&
-         (Control & 7) != unsigned(X86FPArithKind::FusedMultiplyAdd);
+/// An arithmetic control whose lanes are operations of their own: no fused,
+/// horizontal or alternating form.
+constexpr bool laneArithmetic(uint64_t Control, bool Memory) {
+  return x86FPArithStateControlIsValid(Control, Memory) &&
+         !x86FPArithStateIsHorizontal(unsigned(Control)) &&
+         !x86FPArithStateIsAlternating(unsigned(Control));
+}
+
+/// What the address of an arithmetic memory form's operand must be a multiple
+/// of: a legacy packed form's is aligned, and bit 5 marks a VEX one, whose is
+/// not.
+constexpr unsigned memoryAlignment(unsigned Control) {
+  return !x86FPArithStateIsScalar(Control) && !(Control & 32) ? 16 : 1;
+}
+
+/// Which operands a fused control multiplies: the first and the third (0, form
+/// 132), the second and the first (1, 213) or the second and the third (2,
+/// 231). The one left is the addend.
+constexpr unsigned fusedOrder(unsigned Control) { return (Control >> 8) & 3; }
+constexpr bool negatesProduct(unsigned Control) { return (Control & 64) != 0; }
+constexpr bool subtractsAddend(unsigned Control) {
+  return (Control & 128) != 0;
+}
+constexpr bool alternatesAddend(unsigned Control) {
+  return (Control & 1024) != 0;
+}
+
+/// The lanes of \p ElementBytes in an SSE or AVX register of \p Bytes; 0
+/// for any other width.
+constexpr unsigned lanesOf(unsigned Bytes, unsigned ElementBytes) {
+  return Bytes == 16 || Bytes == 32 ? Bytes / ElementBytes : 0;
 }
 
 } // namespace x86_plain_detail
 
-/// How numerical-state intrinsic \p Id with \p NumInputs inputs reads as C's
-/// operation, or nullopt where it is no scalar operation C has. That covers
-/// packed forms, fused multiply-adds, conversions that round by MXCSR, the
-/// approximations, and malformed controls.
+/// How numerical-state intrinsic \p Id with \p NumInputs inputs and an output
+/// of \p OutputBytes reads as C's operation, or as one in each lane, or
+/// nullopt where C has no such operation. That covers horizontal and
+/// alternating forms, conversions that round by MXCSR, the approximations,
+/// and malformed controls.
 ///
 /// \p Constant(I) gives input I's value where it is a constant, as a
 /// std::optional<uint64_t>. The operands' widths are left to the caller,
-/// which checks them against OperandBytes and ResultBytes.
+/// which checks them against Lanes, OperandBytes and ResultBytes.
 template <typename ConstantInput>
 std::optional<X86PlainFloating>
-x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
+x86PlainFloating(Intrinsic Id, unsigned NumInputs, unsigned OutputBytes,
+                 ConstantInput &&Constant) {
   using namespace x86_plain_detail;
   X86PlainFloating Plain;
+  // The number below the MXCSR it gives back.
+  const unsigned NumberBytes = OutputBytes > 4 ? OutputBytes - 4 : 0;
   switch (Id) {
   case Intrinsic::X86FPAddState:
   case Intrinsic::X86FPSubState:
@@ -335,7 +395,7 @@ x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
     // first, then its control, and has its left operand after them.
     const bool Memory = Id == Intrinsic::X86FPArithMemoryState;
     const std::optional<uint64_t> Control = Constant(Memory ? 2 : 1);
-    if (NumInputs != 5 || !Control || !scalarArithmetic(*Control))
+    if (NumInputs != 5 || !Control || !laneArithmetic(*Control, Memory))
       return std::nullopt;
     const auto Operation = arithmeticOf(*Control & 7);
     if (!Operation)
@@ -343,13 +403,67 @@ x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
     Plain.Operation = *Operation;
     Plain.OperandBytes = x86FPArithStateElementBytes(unsigned(*Control));
     Plain.State = 4;
+    if (!x86FPArithStateIsScalar(unsigned(*Control))) {
+      Plain.Lanes = lanesOf(NumberBytes, Plain.OperandBytes);
+      if (!Plain.Lanes)
+        return std::nullopt;
+      Plain.ResultBytes = Plain.OperandBytes;
+    }
     if (Memory) {
       Plain.Left = 3;
       Plain.Address = 1;
-      Plain.MemoryBytes = Plain.OperandBytes;
+      Plain.MemoryBytes = Plain.OperandBytes * Plain.Lanes;
+      Plain.Alignment = memoryAlignment(unsigned(*Control));
     } else {
       Plain.Left = 2;
       Plain.Right = 3;
+    }
+    return Plain;
+  }
+  case Intrinsic::X86FPFmaState:
+  case Intrinsic::X86FPFmaMemoryState: {
+    // The control, the instruction's three operands and MXCSR. A memory form
+    // reads the third operand's address first, before the control.
+    const bool Memory = Id == Intrinsic::X86FPFmaMemoryState;
+    const std::optional<uint64_t> Control = Constant(Memory ? 2 : 1);
+    if (NumInputs != 6 || !Control ||
+        !x86FPFmaStateControlIsValid(*Control, Memory) ||
+        alternatesAddend(unsigned(*Control)))
+      return std::nullopt;
+    Plain.Operation = X86PlainOperation::FusedMultiplyAdd;
+    Plain.NegatesProduct = negatesProduct(unsigned(*Control));
+    Plain.SubtractsAddend = subtractsAddend(unsigned(*Control));
+    Plain.OperandBytes = x86FPArithStateElementBytes(unsigned(*Control));
+    Plain.State = 5;
+    const unsigned First = Memory ? 3 : 2;
+    const unsigned Second = First + 1;
+    const unsigned Third = Memory ? 0 : 4;
+    switch (fusedOrder(unsigned(*Control))) {
+    case 0:
+      Plain.Left = First;
+      Plain.Right = Third;
+      Plain.Addend = Second;
+      break;
+    case 1:
+      Plain.Left = Second;
+      Plain.Right = First;
+      Plain.Addend = Third;
+      break;
+    default:
+      Plain.Left = Second;
+      Plain.Right = Third;
+      Plain.Addend = First;
+      break;
+    }
+    if (!x86FPArithStateIsScalar(unsigned(*Control))) {
+      Plain.Lanes = lanesOf(NumberBytes, Plain.OperandBytes);
+      if (!Plain.Lanes)
+        return std::nullopt;
+      Plain.ResultBytes = Plain.OperandBytes;
+    }
+    if (Memory) {
+      Plain.Address = 1;
+      Plain.MemoryBytes = Plain.OperandBytes * Plain.Lanes;
     }
     return Plain;
   }
@@ -369,6 +483,49 @@ x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
     if (Id == Intrinsic::X86FPScalarConvertMemoryState) {
       Plain.Address = 1;
       Plain.MemoryBytes = Plain.OperandBytes;
+    } else {
+      Plain.Right = 1;
+    }
+    return Plain;
+  }
+  case Intrinsic::X86FPPackedConvertState:
+  case Intrinsic::X86FPPackedConvertMemoryState: {
+    // The source (its address in memory), the control and MXCSR.
+    const std::optional<uint64_t> Control = Constant(2);
+    if (NumInputs != 4 || !Control ||
+        !x86FPPackedConvertControlIsValid(*Control) ||
+        NumberBytes != x86FPPackedConvertDestinationBytes(unsigned(*Control)))
+      return std::nullopt;
+    switch (static_cast<X86FPPackedConvertKind>(
+        x86FPPackedConvertKind(unsigned(*Control)))) {
+    case X86FPPackedConvertKind::DwordToSingle:
+    case X86FPPackedConvertKind::DwordToDouble:
+      Plain.Operation = X86PlainOperation::ConvertInteger;
+      break;
+    case X86FPPackedConvertKind::SingleToDouble:
+    case X86FPPackedConvertKind::DoubleToSingle:
+      Plain.Operation = X86PlainOperation::ConvertFloat;
+      break;
+    case X86FPPackedConvertKind::TruncateSingleToDword:
+    case X86FPPackedConvertKind::TruncateDoubleToDword:
+      Plain.Operation = X86PlainOperation::Truncate;
+      break;
+    default:
+      // To an integer in MXCSR's rounding.
+      return std::nullopt;
+    }
+    const unsigned Source = x86FPPackedConvertSourceBytes(unsigned(*Control));
+    Plain.OperandBytes =
+        x86FPPackedConvertSourceElementBytes(unsigned(*Control));
+    Plain.ResultBytes =
+        x86FPPackedConvertDestinationElementBytes(unsigned(*Control));
+    Plain.Lanes = Source / Plain.OperandBytes;
+    Plain.ZeroBytes = NumberBytes - Plain.Lanes * Plain.ResultBytes;
+    Plain.State = 3;
+    if (Id == Intrinsic::X86FPPackedConvertMemoryState) {
+      Plain.Address = 1;
+      Plain.MemoryBytes = Source;
+      Plain.Alignment = x86FPPackedConvertMemoryAlignment(unsigned(*Control));
     } else {
       Plain.Right = 1;
     }
@@ -414,8 +571,7 @@ x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
     const std::optional<uint64_t> Control = Constant(Memory ? 2 : 1);
     const std::optional<uint64_t> Immediate = Constant(3);
     if (NumInputs != 5 || !Control || !Immediate ||
-        !x86FPRoundStateControlIsValid(*Control) ||
-        !x86FPRoundStateIsScalar(unsigned(*Control)))
+        !x86FPRoundStateControlIsValid(*Control))
       return std::nullopt;
     const auto Operation = roundingOf(*Immediate);
     if (!Operation)
@@ -423,6 +579,13 @@ x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
     Plain.Operation = *Operation;
     Plain.OperandBytes = x86FPRoundStateElementBytes(unsigned(*Control));
     Plain.State = 4;
+    if (!x86FPRoundStateIsScalar(unsigned(*Control))) {
+      Plain.Lanes = lanesOf(NumberBytes, Plain.OperandBytes);
+      // A packed form's memory operand has a control bit of its own.
+      if (!Plain.Lanes || Memory)
+        return std::nullopt;
+      Plain.ResultBytes = Plain.OperandBytes;
+    }
     if (Memory) {
       Plain.Address = 1;
       Plain.MemoryBytes = Plain.OperandBytes;
@@ -438,19 +601,21 @@ x86PlainFloating(Intrinsic Id, unsigned NumInputs, ConstantInput &&Constant) {
     const bool Memory = Id == Intrinsic::X86FPMaskCompareMemoryState;
     const std::optional<uint64_t> Control = Constant(Memory ? 2 : 1);
     const std::optional<uint64_t> Immediate = Constant(Memory ? 3 : 2);
-    if (NumInputs != 6 || !Control || !Immediate || *Control >= 8 ||
-        !x86FPMaskCompareIsScalar(unsigned(*Control)))
+    if (NumInputs != 6 || !Control || !Immediate ||
+        !x86FPMaskCompareLayoutIsValid(*Control, NumberBytes))
       return std::nullopt;
     Plain.Operation = X86PlainOperation::CompareMask;
     Plain.Predicate =
         x86FPMaskComparePredicate(unsigned(*Control), unsigned(*Immediate));
     Plain.OperandBytes = x86FPMaskCompareElementBytes(unsigned(*Control));
     Plain.ResultBytes = Plain.OperandBytes;
+    Plain.Lanes = NumberBytes / Plain.OperandBytes;
     Plain.State = 5;
     if (Memory) {
       Plain.Left = 4;
       Plain.Address = 1;
-      Plain.MemoryBytes = Plain.OperandBytes;
+      Plain.MemoryBytes = NumberBytes;
+      Plain.Alignment = x86FPMaskCompareMemoryAlignment(unsigned(*Control));
     } else {
       Plain.Left = 3;
       Plain.Right = 4;

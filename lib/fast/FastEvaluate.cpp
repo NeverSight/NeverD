@@ -17,6 +17,7 @@
 #include "FastOperation.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
@@ -1106,6 +1107,61 @@ uint32_t BlockEvaluator::incomingWords(int64_t Offset, unsigned Size) const {
                                ~((uint64_t(1) << Low) - 1));
 }
 
+bool BlockEvaluator::knownAligned(Value Address, uint64_t Alignment) {
+  if (!llvm::isPowerOf2_64(Alignment) || Alignment > limits::kMaxStackResidue)
+    return false;
+  // An image is loaded at a multiple of its alignment, so an address of it
+  // has the same low bits wherever it lies.
+  const unsigned Bits = llvm::Log2_64(Alignment);
+  if (Values.knownTrailingZeros(Address, limits::kMaxAlignmentDepth) >= Bits)
+    return true;
+  // The convention aligns the stack pointer a function starts with, and a
+  // check that passed of another frame address says what it is: this one
+  // passes where its distance from it does.
+  if (!Values.isStackRelative(Address) || Values.stackAfter(Address) != 0)
+    return false;
+  const uint64_t Offset = static_cast<uint64_t>(Values.stackOffset(Address));
+  const uint64_t Mask = Alignment - 1;
+  if (Residue.Bits >= Bits && ((Residue.Residue + Offset) & Mask) == 0)
+    return true;
+  // One that an earlier check of the function has fail does so for certain,
+  // and says no more of the stack pointer.
+  const uint64_t Known =
+      (uint64_t(1) << std::min<unsigned>(Residue.Bits, Bits)) - 1;
+  if (Residue.ByConvention || ((Residue.Residue + Offset) & Known) == 0) {
+    // Where this one passes, the stack pointer is known so far.
+    Residue.Bits = static_cast<uint8_t>(Bits);
+    Residue.ByConvention = false;
+    Residue.Residue = (0 - Offset) & Mask;
+  }
+  return false;
+}
+
+BlockEvaluator::StackResidue BlockEvaluator::enteredResidue() const {
+  StackResidue Entered;
+  if (!FixedImage)
+    return Entered;
+  // As functionEntryKind() has it: the kernel leaves no return address where
+  // it starts a program, so code there that returns was called.
+  StackEntryKind Kind = FixedImage->stackEntryKindAt(Function->Entry);
+  if (Function->EntersBelowErrorCode)
+    Kind = StackEntryKind::ProcessEntry;
+  else if (Kind == StackEntryKind::ProcessEntry &&
+           llvm::any_of(Function->Instructions,
+                        [](const ExploredInstruction &Insn) {
+                          return Insn.Leaves == Transfer::Return;
+                        }))
+    Kind = StackEntryKind::Call;
+  const uint64_t Alignment =
+      guaranteedEntryStackAlignment(FixedImage->Arch, FixedImage->Format, Kind);
+  Entered.Bits = static_cast<uint8_t>(llvm::Log2_64(Alignment));
+  Entered.ByConvention = true;
+  Entered.Residue =
+      syntheticEntryStackResidue(FixedImage->Arch, FixedImage->Format, Kind) &
+      (Alignment - 1);
+  return Entered;
+}
+
 Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
   // The slot the convention keeps the module register in, where what it
   // holds is known: no callee writes it.
@@ -1476,12 +1532,23 @@ void BlockEvaluator::snapshotResults(Statement &S) {
   for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
                         Registers.FloatResult})
     Body->Operands.push_back(Cell == UINT32_MAX ? NoValue : cell(Cell));
+  const CalleeFacts *Own = Facts ? Facts->stated(Function->Entry) : nullptr;
+  // A floating result stated narrower than the register is its low bytes: a
+  // function that converts to float writes a lane above them too. What an
+  // earlier block left there stays the register, which the text looks up in
+  // that block.
+  if (Own && Own->Stated->Returns == StatedFunction::Result::Floating) {
+    Value &Floating = Body->Operands[S.FirstOperand + 2];
+    if (const ValueNode &N = Values.node(Floating);
+        N.Kind != ValueKind::Entry && Own->Stated->ResultBytes &&
+        Own->Stated->ResultBytes < N.Size)
+      Floating = Values.bytes(Floating, 0, Own->Stated->ResultBytes);
+  }
   // Low bytes written over what the result register merely still held are
   // the whole result, but where the function is stated to return more.
   if (Registers.IntegerResult != UINT32_MAX && !ReturnsPair) {
     Value &Integer = Body->Operands[S.FirstOperand];
     if (const Value Low = Values.lowOnly(Integer); Low != NoValue) {
-      const CalleeFacts *Own = Facts ? Facts->stated(Function->Entry) : nullptr;
       if (!Own || Own->Stated->Returns != StatedFunction::Result::Integer ||
           Own->Stated->ResultBytes <= Values.node(Low).Size)
         Integer = Values.zeroExtended(Low, Values.node(Integer).Size);
@@ -2307,42 +2374,12 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           return false;
         Read.push_back(V);
       }
-      // A check of alignment that the address's own low bits pass is
-      // nothing: an image is loaded at a multiple of its alignment, so an
-      // address of it has the same low bits wherever it lies. One of a
-      // segment's address depends on the segment's base.
-      if (static_cast<Intrinsic>(Op.Inputs[0].Offset) ==
-              Intrinsic::RequireAligned &&
-          Read.size() == 2 &&
+      if (Which == Intrinsic::RequireAligned && Read.size() == 2 &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (const std::optional<uint64_t> Alignment =
                 Values.asConstant(Read[1]);
-            Alignment && llvm::isPowerOf2_64(*Alignment) &&
-            *Alignment <= limits::kMaxStackResidue) {
-          const unsigned Bits = llvm::Log2_64(*Alignment);
-          if (Values.knownTrailingZeros(Read[0], limits::kMaxAlignmentDepth) >=
-              Bits)
-            continue;
-          // One of a frame address after a check that passed of another:
-          // the difference of the two says whether it passes too. Where it
-          // does not, it fails for certain, and stays.
-          if (Values.isStackRelative(Read[0]) &&
-              Values.stackAfter(Read[0]) == 0) {
-            const uint64_t Offset =
-                static_cast<uint64_t>(Values.stackOffset(Read[0]));
-            const uint64_t Mask = *Alignment - 1;
-            if (Residue.Bits >= Bits) {
-              if (((Residue.Residue + Offset) & Mask) == 0)
-                continue;
-            } else if (Residue.Bits == 0 ||
-                       ((0 - Offset) & ((uint64_t(1) << Residue.Bits) - 1)) ==
-                           Residue.Residue) {
-              // Where this one passes, the stack pointer is known so far.
-              Residue.Bits = static_cast<uint8_t>(Bits);
-              Residue.Residue = (0 - Offset) & Mask;
-            }
-          }
-        }
+            Alignment && knownAligned(Read[0], *Alignment))
+          continue;
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {
         IntrinsicUse Use;
@@ -2395,6 +2432,15 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           continue;
         }
         if (Result != NoValue) {
+          if (Meaning.Aligned != NoValue &&
+              !knownAligned(Meaning.Aligned, Meaning.Alignment)) {
+            Statement &Check = Body->Statements[addStatement(
+                StatementKind::Intrinsic, Insn.Address)];
+            Check.Target = static_cast<uint64_t>(Intrinsic::RequireAligned);
+            Check.OperandCount = 2;
+            Body->Operands.push_back(Meaning.Aligned);
+            Body->Operands.push_back(Values.constant(Meaning.Alignment, 8));
+          }
           Body->LeavesOutSigning |= Meaning.LeavesOutSigning;
           Body->ReadIntrinsics = true;
           if (!write(Op.Output, Result))
@@ -2406,26 +2452,61 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       Body->Operands.insert(Body->Operands.end(), Read.begin(), Read.end());
       Statement &S = Body->Statements[Id];
       S.Target = Op.Inputs[0].Offset;
+      S.Space = static_cast<uint8_t>(Op.MemoryAddressSpace);
       S.OperandCount = Op.NumInputs - 1;
       S.Size = static_cast<uint8_t>(Op.Output.Size);
-      if (isSideeffectIntrinsic(Which)) {
+      // A check of alignment that passes changes nothing.
+      if (isSideeffectIntrinsic(Which) && Which != Intrinsic::RequireAligned) {
         S.ChangesMemory = true;
         memoryChanged(false);
       }
       // The results its following transports carry, in their order; its
       // own output, when none of them names it, comes after them.
+      const llvm::ArrayRef<WalkOp> After = Ops.drop_front(Index + 1);
       const std::vector<NdVar> Carried = collectLowIntrinsicOutputBindings(
-          Op, Ops.drop_front(Index + 1), intrinsicOutputCount(Which));
+          Op, After, intrinsicOutputCount(Which));
+      // One after the first is numbered by the cell it is left in, which is
+      // what the text calls it by, and by its place past the cells where it
+      // is left in none of its own.
+      llvm::SmallVector<uint32_t, 4> Numbers;
+      const auto NumberOf = [&](const NdVar &Left) {
+        const uint32_t K = static_cast<uint32_t>(Numbers.size());
+        uint32_t Cell = 0;
+        unsigned Within = 0;
+        uint32_t Number = ValueGraph::OtherResults + Registers.CellCount + K;
+        if (K == 0)
+          Number = 0;
+        else if (Left.isReg() && Registers.locate(Left.Offset, Cell, Within) &&
+                 Within == 0 &&
+                 !llvm::is_contained(Numbers, ValueGraph::OtherResults + Cell))
+          Number = ValueGraph::OtherResults + Cell;
+        Numbers.push_back(Number);
+        return Number;
+      };
+      // The two halves of one number are bytes of the first result.
+      const bool OneNumber = Registers.GivesOneNumber &&
+                             Registers.GivesOneNumber(Op.Inputs[0].Offset) &&
+                             Carried.size() >= 2 &&
+                             Carried[0].Size == Carried[1].Size;
+      if (!Carried.empty())
+        S.Size = static_cast<uint8_t>(Carried[0].Size * (OneNumber ? 2 : 1));
       bool OwnCarried = false;
       for (uint32_t K = 0; K < Carried.size(); ++K) {
         OwnCarried |= Carried[K] == Op.Output;
+        const WalkOp *Transport = llvm::find_if(After, [&](const WalkOp &By) {
+          return By.NumInputs && By.Inputs[0] == Carried[K];
+        });
+        const uint32_t Number = NumberOf(Transport->Output);
         Temps.emplace_back(Carried[K].Offset,
-                           Values.result(Id, K, Carried[K].Size));
+                           OneNumber && K < 2
+                               ? Values.bytes(Values.result(Id, 0, S.Size),
+                                              K * Carried[0].Size,
+                                              Carried[0].Size)
+                               : Values.result(Id, Number, Carried[K].Size));
       }
       if (Op.Output.Size && !OwnCarried &&
           !write(Op.Output,
-                 Values.result(Id, static_cast<uint32_t>(Carried.size()),
-                               Op.Output.Size)))
+                 Values.result(Id, NumberOf(Op.Output), Op.Output.Size)))
         return false;
       break;
     }
@@ -2789,7 +2870,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Current = Id;
   // Every path here passed the block that dominates it, and what a check
   // there found holds here too.
-  Residue = B.Dominator != NoBlock ? ResidueOut[B.Dominator] : StackResidue();
+  Residue = B.Dominator != NoBlock ? ResidueOut[B.Dominator] : enteredResidue();
   Tick = 0;
   ReadSinceWritten = 0;
   ArgumentsTouched = 0;

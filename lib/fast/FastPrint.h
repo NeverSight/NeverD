@@ -580,6 +580,9 @@ private:
   /// integer, or as the floating format of \p Float bytes where that is
   /// not zero.
   Shown memory(Value Address, unsigned Size, uint8_t Space, unsigned Float = 0);
+  /// A pointer to those bytes, for an operation that reads and writes them
+  /// at once.
+  void pointerTo(Value Address, unsigned Size, uint8_t Space);
   /// Whether \p Address, which names an import, is the slot the loader
   /// binds to it rather than a stub that jumps to it.
   bool isImportSlot(uint64_t Address) const;

@@ -18246,14 +18246,25 @@ them inside its intrinsics as one that reads or sets FCSR does; while the
 absolute value, negation and the multiply-adds that negate stay intrinsics
 before Release 6, where they are arithmetic unless FCSR's ABS2008 is set and
 signal on a NaN; on x86 each
-scalar SSE instruction whose
+SSE or AVX instruction whose
 intrinsic carries its whole effect, its operands and MXCSR in and its
-number below the MXCSR it leaves: arithmetic, square root, the minimum and
+number below the MXCSR it leaves (`x86PlainFloating`): arithmetic, square
+root, the minimum and
 maximum as the choice x86 makes, conversions between integers and formats,
 a conversion to an integer that rounds toward zero, rounding to an integral
-value to the nearest even, down or up, and a comparison, whose flags are
-the outcomes it holds for. Such an instruction's MXCSR is a value of its
-own that it gives back unchanged, and the write of it is nothing. A function
+value to the nearest even, down or up, a multiply-add rounded once with the
+signs the instruction gives its product and addend, and a comparison, whose
+flags are the outcomes it holds for. Such an instruction's MXCSR is a value
+of its
+own that it gives back unchanged, and the write of it is nothing. A packed
+one is an operation in each of its lanes. Code that takes one lane, as
+after the packed conversion compilers make of a single number, reads that
+lane's operation; code that takes the whole reads Intel's function for the
+instruction, `_mm_mul_ps(a, b)`, which the graph keeps as one value beside
+its lanes (`ValueGraph::named`, `RegisterModel::NameOf`). A legacy packed
+instruction faults where its operand in memory is not aligned, which is a
+check of its own before it; where a segment's base is added to the address,
+which the check could not say, the instruction stays an intrinsic. A function
 that reads or sets the floating environment keeps all of them as
 intrinsics, since it sees the flags they raise in their order: on RISC-V by
 `fflags`, `frm` or `fcsr`, on MIPS by `CFC1` or `CTC1` of anything but the
@@ -18386,9 +18397,13 @@ with is modulo its alignment, on every path past it, and a block learns
 that from the block every path to it passes (`BlockEvaluator::Residue`): a
 later check of a frame address is then decided by the two addresses'
 difference, nothing where it passes and kept where it fails, as it then
-must. The first check of a frame address on each path stays, since only the
-convention aligns the frame; so does a check of a pointer, or of an address
-a segment's base is added to. A word written to a floating
+must. Where a function starts, the convention says it, by how the function
+is entered (`BlockEvaluator::enteredResidue`): by a call, by the kernel as
+it starts a program, or by the processor below the error code of an
+exception, as its unwind record says. A check that fails by the convention
+alone stays and says how the function is entered after all, so what follows
+is decided by that. A check of a pointer, or of an address
+a segment's base is added to, stays too. A word written to a floating
 register leaves the rest of it unpredictable, which a later write of that
 half often replaces: the value is an intrinsic that only gives a value, as
 a model's `OnlyGivesValue` tells, and the text leaves out a statement of one
@@ -18704,6 +18719,15 @@ right above the words passed: its store stays wherever the function uses
 any frame address as a value. A read of memory before a store that is left
 out sees what one after it sees, so it needs no name for standing before
 it.
+
+An instruction that is C's function of one result but leaves more is
+written with that call, and each other register it changes is read by its
+name after it: `__result_ebx()` after `__cpuid`. Where two of its registers are
+the halves of one number, as x86 gives its counters in EDX and EAX, the call
+returns the whole number and the text takes the halves from it
+(`RegisterModel::GivesOneNumber`). An instruction that changes memory in
+place is given a pointer as wide as what it changes
+(`RegisterModel::ChangesAsWide`).
 
 A negative number in a signed operand is printed in decimal. The magnitude
 of the minimum signed 64-bit value is the exception: C chooses the type of

@@ -16,6 +16,7 @@
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -89,6 +90,28 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
        WordsCell + static_cast<uint32_t>((WordsEnd - StackEnd) / 2), 8});
   Model.MatchJumpTable = matchX86JumpTable;
   Model.ReadIntrinsic = readX86Intrinsic;
+  Model.NameOf = nameOfX86Operation;
+  Model.GivesOneNumber = [](uint64_t Which) {
+    switch (static_cast<Intrinsic>(Which)) {
+    case Intrinsic::Rdtsc:
+    case Intrinsic::Rdtscp:
+    case Intrinsic::Xgetbv:
+      return true;
+    default:
+      return false;
+    }
+  };
+  Model.ChangesAsWide = [](uint64_t Which) {
+    switch (x86SystemStateContract(static_cast<Intrinsic>(Which)).Kind) {
+    case X86SystemStateKind::LockedLogic:
+    case X86SystemStateKind::LockedBit:
+    case X86SystemStateKind::ShadowWrite:
+    case X86SystemStateKind::DirectStore:
+      return true;
+    default:
+      return false;
+    }
+  };
   Model.FollowsInferredEnds = true;
   Model.MarksBranchTargets =
       elfX86FeatureAnd(Image) & llvm::ELF::GNU_PROPERTY_X86_FEATURE_1_IBT;

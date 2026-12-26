@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace neverd::fast {
@@ -53,13 +54,17 @@ enum class ValueKind : uint8_t {
   /// stores and calls: reads of one address under one B see one value. Aux
   /// is the NdMemoryAddressSpace.
   Load,
-  /// The result of statement A; B numbers it among that statement's results.
+  /// The result of statement A. B numbers it: a call's are its integer
+  /// result, that result's second half and its floating one, in this order;
+  /// any other statement's are the first, and after ValueGraph::OtherResults
+  /// the others, each by the register cell the instruction leaves it in.
   Result,
   /// What register cell B holds after A when a call leaves it
   /// undefined or a listing could not lift the instruction that wrote it.
   Clobbered,
   /// LowIR operation Opcode applied to A, B and C, in the order of its
-  /// inputs.
+  /// inputs. Opcode INTRINSIC is an operation the architecture names, Aux
+  /// its name (ValueGraph::named).
   Operation,
   /// A with the bytes from byte offset C on replaced by B. Aux says whether
   /// A's other bytes are any part of the value, as ValueGraph::Whole and
@@ -90,6 +95,11 @@ public:
   /// Readers need only the nodes. The next insertion or lookup by content
   /// rebuilds the table without changing any value numbers.
   void releaseValueIndex() { std::vector<Value>().swap(Index); }
+
+  /// How a call's second integer result and its floating one are numbered,
+  /// and where the numbers of an instruction's results after the first
+  /// start: none of them is one of a call's.
+  enum : uint32_t { SecondResult = 1, FloatResult = 2, OtherResults = 3 };
 
   /// What a constant is to the image: a number, an address, or an address
   /// negated, which a sum with an address turns back into a number.
@@ -162,6 +172,17 @@ public:
   /// The value whose low bytes are \p Low and whose remaining bytes are
   /// \p High, \p Size bytes together.
   Value joined(Value High, Value Low);
+  /// \p Lanes, the numbers a vector instruction makes side by side, as the
+  /// one operation \p Name of the architecture's (RegisterModel::NameOf) on
+  /// \p A, \p B and \p C. The bytes of one lane stay what makes that lane,
+  /// so that code that reads a single number of a vector reads the scalar
+  /// operation; those of several are a part of the whole.
+  Value named(uint8_t Name, Value Lanes, Value A, Value B = NoValue,
+              Value C = NoValue);
+  /// Whether \p V is an operation the architecture names.
+  bool isNamedOperation(Value V) const {
+    return isOperation(V, NdOp::INTRINSIC);
+  }
 
   bool isConstant(Value V) const {
     return Nodes[V].Kind == ValueKind::Constant;
@@ -238,6 +259,8 @@ private:
   /// through.
   Value slice(Value V, ValueKind Kind, unsigned Offset, unsigned Size);
   Value simplify(NdOp Opcode, unsigned Size, Value A, Value B, Value C);
+  /// What the lanes of the named operation \p V are.
+  Value lanesOf(Value V) const;
   Value intern(ValueNode Node);
   Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
              uint32_t A, uint32_t B, uint32_t C);
@@ -246,6 +269,9 @@ private:
   Value folded(NdOp Opcode, unsigned Size, Value A, Value B);
   Value simplifiedCompare(NdOp Opcode, Value A, Value B);
   Value simplifiedBool(NdOp Opcode, Value A, Value B);
+  /// The value whose low bytes, widened, \p Low is and whose others, moved
+  /// into their place, \p High is, or NoValue.
+  Value rejoined(Value Low, Value High) const;
   /// \p V as a difference Left - Right, when it is one.
   bool asDifference(Value V, Value &Left, Value &Right);
   /// Bit \p Bit of \p V as a truth value or a constant of one byte, where
@@ -283,6 +309,8 @@ private:
   std::vector<Value> Watched;
   std::vector<Value> LowEntryReads;
   std::vector<Value> Pieces;
+  /// Each named operation, in the order they were made, with its lanes.
+  std::vector<std::pair<Value, Value>> NamedLanes;
   /// By value: a constant inside the watched range that only counter()
   /// has made.
   std::vector<uint8_t> OnlyCounted;

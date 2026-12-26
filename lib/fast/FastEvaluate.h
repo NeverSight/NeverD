@@ -709,6 +709,12 @@ private:
   /// where every call the pad covers kept one fact of a cell, the block
   /// starts knowing it.
   void enterLandingPad(va_t Pad);
+  /// Whether \p Address is a multiple of \p Alignment wherever the image is
+  /// loaded, as the calling convention aligns the stack, or since a check of
+  /// another address of the frame passed. Where it is not known, the caller
+  /// writes a check of it, and what passing that says of the stack pointer
+  /// holds from here on.
+  bool knownAligned(Value Address, uint64_t Alignment);
   Value loadAt(Value Address, unsigned Size, uint8_t Space);
   /// The words above the address the function's caller is returned to
   /// that the bytes [Offset, Offset + Size) from the stack pointer it
@@ -1024,14 +1030,19 @@ private:
   /// For each slot taken to hold a constant, by block: whether every path
   /// enters the block past a block that stores the constant there.
   llvm::SmallVector<std::vector<uint8_t>, 2> SlotCovered;
-  /// What a check of alignment that passed says of the stack pointer the
-  /// function started with: its residue modulo two to the power Bits, Bits
-  /// zero where nothing is known. Where the block being evaluated stands,
-  /// and by block, where each ended.
+  /// What is known of the stack pointer the function started with: its
+  /// residue modulo two to the power Bits, Bits zero where nothing is. The
+  /// calling convention says it, or a check of alignment that passed. Where
+  /// the block being evaluated stands, and by block, where each ended.
   struct StackResidue {
     uint8_t Bits = 0;
+    /// Only the convention says it: a check of the function's own that it
+    /// has fail shows that the function is entered in another way.
+    bool ByConvention = false;
     uint64_t Residue = 0;
   };
+  /// What the convention says of it, by how the function is entered.
+  StackResidue enteredResidue() const;
   StackResidue Residue;
   std::vector<StackResidue> ResidueOut;
   /// What assumed each entry of FunctionBody::Assumed.

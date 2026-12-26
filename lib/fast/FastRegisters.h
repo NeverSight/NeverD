@@ -113,6 +113,10 @@ struct IntrinsicMeaning {
   /// The intrinsic signs, authenticates or strips a pointer, and V is the
   /// pointer: the text then says once that this is left out.
   bool LeavesOutSigning = false;
+  /// Where not NoValue, the instruction faults unless this address is a
+  /// multiple of Alignment, a power of two.
+  uint8_t Alignment = 1;
+  Value Aligned = NoValue;
 };
 
 /// A run of the register file cut into cells of one width.
@@ -215,6 +219,21 @@ struct RegisterModel {
   /// leaves unpredictable: the text leaves out a statement of one whose
   /// results nothing reads. Null where the architecture has none.
   bool (*OnlyGivesValue)(uint64_t Intrinsic) = nullptr;
+  /// Says of a lifter intrinsic, by its number, that its first two results
+  /// are the low and the high half of one number, as x86 gives its counters
+  /// in EAX and EDX: the text takes the number whole, as C's function for
+  /// the instruction returns it. Null where the architecture has none.
+  bool (*GivesOneNumber)(uint64_t Intrinsic) = nullptr;
+  /// Says of a lifter intrinsic, by its number, that it changes memory at
+  /// its first operand, as many bytes as its second has, which its name
+  /// leaves open: the text gives the address as a pointer to a number of
+  /// that width. Null where the architecture has none.
+  bool (*ChangesAsWide)(uint64_t Intrinsic) = nullptr;
+  /// What the text calls the operation ReadIntrinsic named \p Name
+  /// (ValueGraph::named) on registers of \p Bytes, the wider of its operand
+  /// and its result: C's function for the instruction. Null where the
+  /// architecture names none.
+  std::string (*NameOf)(uint8_t Name, unsigned Bytes) = nullptr;
   /// What the names of the text's own variables start with, before their
   /// number: a letter no register of the machine is named with a number
   /// after.
@@ -729,6 +748,9 @@ IntrinsicMeaning readRISCV64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
 uint8_t touchesRISCVFloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
+/// What Intel calls packed operation \p Name of readX86Intrinsic's on
+/// registers of \p Bytes.
+std::string nameOfX86Operation(uint8_t Name, unsigned Bytes);
 /// The environments of x86FloatingEnvironmentUse (X86SSEEnvironment,
 /// X87Environment) the function's instructions \p Ops read or set.
 uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);

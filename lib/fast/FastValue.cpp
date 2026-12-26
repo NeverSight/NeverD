@@ -16,6 +16,9 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 
+#include "llvm/ADT/APFloat.h"
+#include "llvm/ADT/APInt.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -104,6 +107,7 @@ void ValueGraph::clear(size_t Expected) {
   Watched.clear();
   LowEntryReads.clear();
   Pieces.clear();
+  NamedLanes.clear();
   OnlyCounted.clear();
   IndexEntries = false;
   Index.assign(Slots, NoValue);
@@ -225,6 +229,43 @@ Value ValueGraph::result(uint32_t Statement, uint32_t Number, unsigned Size) {
 
 Value ValueGraph::clobbered(uint32_t Statement, uint32_t Cell, unsigned Size) {
   return make(ValueKind::Clobbered, NdOp::NOP, Size, 0, Statement, Cell, 0);
+}
+
+/// The number \p Bits, a signed integer or a floating number of \p FromBytes
+/// as conversion \p Opcode reads it, in the floating format of \p ToBytes,
+/// where that holds it exactly: it is then the same whatever the rounding,
+/// and the conversion raises no flag. A subnormal number may be read as zero
+/// and raises a flag of its own.
+static std::optional<uint64_t> exactConversion(NdOp Opcode, uint64_t Bits,
+                                               unsigned FromBytes,
+                                               unsigned ToBytes) {
+  const auto Format = [](unsigned Bytes) -> const llvm::fltSemantics * {
+    return Bytes == 4   ? &llvm::APFloat::IEEEsingle()
+           : Bytes == 8 ? &llvm::APFloat::IEEEdouble()
+                        : nullptr;
+  };
+  const llvm::fltSemantics *To = Format(ToBytes);
+  if (!To)
+    return std::nullopt;
+  constexpr auto Nearest = llvm::APFloat::rmNearestTiesToEven;
+  const llvm::APInt Source(FromBytes * 8, Bits);
+  if (Opcode == NdOp::FLOAT_INT2FLOAT) {
+    llvm::APFloat Made(*To);
+    if (Made.convertFromAPInt(Source, /*IsSigned=*/true, Nearest) !=
+        llvm::APFloat::opOK)
+      return std::nullopt;
+    return Made.bitcastToAPInt().getZExtValue();
+  }
+  const llvm::fltSemantics *From = Format(FromBytes);
+  if (!From)
+    return std::nullopt;
+  llvm::APFloat Made(*From, Source);
+  bool Inexact = false;
+  if (Made.isNaN() || Made.isDenormal() ||
+      Made.convert(*To, Nearest, &Inexact) != llvm::APFloat::opOK || Inexact ||
+      Made.isDenormal())
+    return std::nullopt;
+  return Made.bitcastToAPInt().getZExtValue();
 }
 
 Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
@@ -410,9 +451,12 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
       const unsigned Low = Nodes[N.B].Size;
       if (Offset + Size <= Low)
         return bytes(N.B, Offset, Size, Exposed, Budget);
-      if (Offset >= Low && Offset - Low + Size <= Nodes[N.A].Size)
+      if (Offset >= Low)
         return bytes(N.A, Offset - Low, Size, Exposed, Budget);
-      break;
+      // Bytes of both halves are the bytes of each, side by side.
+      bool Ignored = false;
+      const Value Upper = bytes(N.A, 0, Offset + Size - Low, Ignored, Budget);
+      return joined(Upper, bytes(N.B, Offset, Low - Offset, Ignored, Budget));
     }
     // Bitwise operations act independently on each byte. For scalar operands,
     // distribute a slice when it exposes a value or a constant on either side.
@@ -459,6 +503,12 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
         }
       }
       break;
+    case NdOp::INTRINSIC: {
+      const Value Lane = bytes(lanesOf(V), Offset, Size, Exposed, Budget);
+      if (!isOperation(Lane, NdOp::CONCAT))
+        return Lane;
+      break;
+    }
     default:
       break;
     }
@@ -564,17 +614,44 @@ Value ValueGraph::piece(Value Old, Value New, unsigned Offset, uint8_t Rest) {
   return Made;
 }
 
+Value ValueGraph::named(uint8_t Name, Value Lanes, Value A, Value B, Value C) {
+  // One number, or what already has a name, needs none.
+  const Value Several =
+      isOperation(Lanes, NdOp::INT_ZEXT) ? Nodes[Lanes].A : Lanes;
+  if (!isOperation(Several, NdOp::CONCAT))
+    return Lanes;
+  const size_t Before = Nodes.size();
+  const Value V = make(ValueKind::Operation, NdOp::INTRINSIC, Nodes[Lanes].Size,
+                       Name, A, B, C);
+  if (Nodes.size() != Before)
+    NamedLanes.emplace_back(V, Lanes);
+  return V;
+}
+
+Value ValueGraph::lanesOf(Value V) const {
+  // The operations were made in the order of their numbers.
+  const auto At = llvm::partition_point(
+      NamedLanes, [&](const auto &Made) { return Made.first < V; });
+  assert(At != NamedLanes.end() && At->first == V && "not a named operation");
+  return At->second;
+}
+
 Value ValueGraph::joined(Value High, Value Low) {
   const unsigned LowSize = Nodes[Low].Size;
   const unsigned Size = LowSize + Nodes[High].Size;
   if (const Value V = folded(NdOp::CONCAT, Size, High, Low))
     return V;
-  // The two halves of one value, in place, are that value.
+  // The two halves of one value, in place, are that value, and two slices
+  // of it side by side are one slice.
   const ValueNode H = Nodes[High], L = Nodes[Low];
   if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::SUBBYTES &&
       constantBits(H.B) == LowSize && Nodes[H.A].Size == Size &&
       bytes(H.A, 0, LowSize) == Low)
     return H.A;
+  if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::SUBBYTES &&
+      L.Kind == ValueKind::Operation && L.Opcode == NdOp::SUBBYTES &&
+      H.A == L.A && constantBits(H.B) == constantBits(L.B) + LowSize)
+    return bytes(H.A, static_cast<unsigned>(constantBits(L.B)), Size);
   if (isConstant(High) && constantBits(High) == 0)
     return operation(NdOp::INT_ZEXT, Size, Low);
   // The sign of the low half spread over the high half, as cdq makes it,
@@ -596,10 +673,34 @@ Value ValueGraph::joined(Value High, Value Low) {
   return make(ValueKind::Operation, NdOp::CONCAT, Size, 0, High, Low, 0);
 }
 
+Value ValueGraph::rejoined(Value Low, Value High) const {
+  if (!isOperation(Low, NdOp::INT_ZEXT) || !isOperation(High, NdOp::INT_LEFT))
+    return NoValue;
+  const Value LowPart = Nodes[Low].A;
+  if (!isOperation(LowPart, NdOp::SUBBYTES) ||
+      asConstant(Nodes[LowPart].B) != std::optional<uint64_t>(0))
+    return NoValue;
+  const Value Whole = Nodes[LowPart].A;
+  const unsigned LowSize = Nodes[LowPart].Size;
+  if (Nodes[Whole].Size != Nodes[Low].Size ||
+      asConstant(Nodes[High].B) != std::optional<uint64_t>(LowSize * 8))
+    return NoValue;
+  Value HighPart = Nodes[High].A;
+  if (isOperation(HighPart, NdOp::INT_ZEXT))
+    HighPart = Nodes[HighPart].A;
+  return isOperation(HighPart, NdOp::SUBBYTES) && Nodes[HighPart].A == Whole &&
+                 Nodes[HighPart].Size == Nodes[Whole].Size - LowSize &&
+                 asConstant(Nodes[HighPart].B) ==
+                     std::optional<uint64_t>(LowSize)
+             ? Whole
+             : NoValue;
+}
+
 Value ValueGraph::assumed(Value V, Value Cond, bool Holds, unsigned &Budget) {
   if (V == Cond)
     return constant(Holds ? 1 : 0, 1);
-  if (V == NoValue || Budget == 0 || Nodes[V].Kind != ValueKind::Operation)
+  if (V == NoValue || Budget == 0 || Nodes[V].Kind != ValueKind::Operation ||
+      isNamedOperation(V))
     return V;
   --Budget;
   const ValueNode N = Nodes[V];
@@ -998,6 +1099,18 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
         Nodes[Nodes[A].A].Size < ASize)
       return operation(Opcode, Size, Nodes[A].A);
     break;
+  case NdOp::FLOAT_INT2FLOAT:
+  case NdOp::FLOAT_FLOAT2FLOAT:
+    if (KA && Nodes[A].Aux == NotAddress)
+      if (const std::optional<uint64_t> Bits =
+              exactConversion(Opcode, *KA, ASize, Size))
+        return constant(*Bits, Size);
+    break;
+
+  case NdOp::CONCAT:
+    if (B != NoValue && ASize + Nodes[B].Size == Size)
+      return joined(A, B);
+    break;
 
   case NdOp::INT_ADD:
     if (B == NoValue || ASize != Size || Nodes[B].Size != Size)
@@ -1055,6 +1168,12 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(Opcode, Size, B, A);
     if (A == B)
       return Opcode == NdOp::INT_XOR ? constant(0, Size) : A;
+    if (Opcode == NdOp::INT_OR && !KA && !KB) {
+      if (const Value Whole = rejoined(A, B); Whole != NoValue)
+        return Whole;
+      if (const Value Whole = rejoined(B, A); Whole != NoValue)
+        return Whole;
+    }
     // Truth values, or truth values widened alike, combine as truth values.
     if (!KA && !KB) {
       const NdOp Logical = Opcode == NdOp::INT_AND  ? NdOp::BOOL_AND

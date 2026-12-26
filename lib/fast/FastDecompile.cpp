@@ -2452,7 +2452,7 @@ void Worker::resultEvidence(Summary &Out) const {
       const ValueNode &R = Values.node(Whole);
       if (R.Kind == ValueKind::Result) {
         if (R.B <= 1)
-          Passed(Body.Statements[R.A], R.B == 1);
+          Passed(Body.Statements[R.A], R.B == ValueGraph::SecondResult);
         continue;
       }
       const uint32_t Cell = Registers.IntegerArguments[P];

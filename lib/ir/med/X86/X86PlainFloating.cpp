@@ -223,10 +223,15 @@ std::optional<Rewrite> planOf(const ValueSites &Sites, Site S) {
   if (!Id || Op.MemoryOrdering != NdMemoryOrdering::None ||
       !Op.IntrinsicOutputs.empty())
     return std::nullopt;
-  const auto Reading = x86PlainFloating(*Id, Op.NumInputs, [&](unsigned I) {
-    return I < Op.NumInputs ? constantOf(Op.Inputs[I]) : std::nullopt;
-  });
-  if (!Reading || Op.Output.Size <= 4)
+  const auto Reading =
+      x86PlainFloating(*Id, Op.NumInputs, Op.Output.Size, [&](unsigned I) {
+        return I < Op.NumInputs ? constantOf(Op.Inputs[I]) : std::nullopt;
+      });
+  // A packed instruction and a fused one stay the compiler's function for
+  // them.
+  if (!Reading || Reading->Lanes != 1 || Reading->ZeroBytes ||
+      Reading->Operation == X86PlainOperation::FusedMultiplyAdd ||
+      Op.Output.Size <= 4)
     return std::nullopt;
   Rewrite Plan;
   Plan.Intrinsic = S;
@@ -407,6 +412,8 @@ bool readX86FloatingAsC(MedFunc &Func, Arch Architecture, BinaryFormat Format,
       break;
     case X86PlainOperation::Ceil:
       Value = Emit(NdOp::FLOAT_CEIL, Bytes, {Right});
+      break;
+    case X86PlainOperation::FusedMultiplyAdd:
       break;
     case X86PlainOperation::CompareMask: {
       // The element's bits all set where the predicate's comparison holds.

@@ -979,7 +979,7 @@ TEST(FastFloat, ReadsX86ComparisonFlagsAsComparisons) {
 // raise, in their order: they stay intrinsics.
 TEST(FastFloat, KeepsX86FloatingInstructionsOfAFunctionThatReadsMXCSR) {
   expectHas(functionText(x86Text(), "f_env"),
-            {"___mm_getcsr(&local_4);",
+            {"_mm_getcsr(&local_4);",
              "__neverd_x86_fp_add_state(xmm0_0, xmm1_0, v1)"});
 }
 
@@ -1115,7 +1115,8 @@ TEST(FastFloat, KeepsRISCVFloatingInstructionsCDoesNotHave) {
 // operations, and the result tested against zero, are C's && and !.
 TEST(FastFloat, CombinesFloatingComparisonsAsTruthValues) {
   expectHas(functionText(riscvText(), "f_range"),
-            {"return !(v1 <= fa0_0 && fa0_0 < v2);"});
+            {"return !(-9.223372036854776e+18 <= fa0_0 && "
+             "fa0_0 < 9.223372036854776e+18);"});
 }
 
 // Without a sign, a value below one is zero and one above zero is not.

@@ -3771,18 +3771,18 @@ std::string decompileAligned() {
 
 // A check of alignment is nothing where the address's own low bits pass
 // it: an address of the image, whose low bits are the same wherever it is
-// loaded, and one sixteen times an index past it. It stays where they fail
-// it, where they are not known, as of a pointer, or of a frame, which only
-// the convention aligns, and where a segment's base is added.
+// loaded, one sixteen times an index past it, and one of the function's own
+// frame, which starts where the convention aligns the stack pointer. It
+// stays where they fail it, where they are not known, as of a pointer, and
+// where a segment's base is added.
 TEST(FastDecompile, LeavesOutACheckOfAlignmentTheAddressPasses) {
   const std::string Text = decompileAligned();
-  for (const char *Name : {"f_aligned", "f_scaled"}) {
+  for (const char *Name : {"f_aligned", "f_scaled", "f_frame"}) {
     const std::string Function = functionText(Text, Name);
     EXPECT_EQ(Function.find("__neverd_require_aligned"), std::string::npos)
         << Function;
   }
-  for (const char *Name :
-       {"f_odd", "f_pointer", "f_scaled4", "f_frame", "f_segment"}) {
+  for (const char *Name : {"f_odd", "f_pointer", "f_scaled4", "f_segment"}) {
     const std::string Function = functionText(Text, Name);
     EXPECT_NE(Function.find("__neverd_require_aligned("), std::string::npos)
         << Name << "\n"
@@ -3791,8 +3791,9 @@ TEST(FastDecompile, LeavesOutACheckOfAlignmentTheAddressPasses) {
 }
 
 // An image at 0x401000 of stores to a frame that SSE wants aligned to
-// sixteen bytes, each function sub $40, %rsp first and add $40, %rsp; ret
-// last:
+// sixteen bytes, each function sub $32, %rsp first and add $32, %rsp; ret
+// last, so that a caller that keeps the convention leaves the frame eight
+// bytes off:
 //
 //   f_twice:    movaps %xmm0, (%rsp); movaps %xmm1, 16(%rsp)
 //   f_apart:    movaps %xmm0, (%rsp); movaps %xmm1, 8(%rsp)
@@ -3801,27 +3802,32 @@ TEST(FastDecompile, LeavesOutACheckOfAlignmentTheAddressPasses) {
 //   f_branches: test %edi, %edi; je 2f; movaps %xmm0, (%rsp); jmp 3f;
 //               2: movaps %xmm1, 16(%rsp); 3:
 //
-// and f_wide: sub $36, %rsp; movaps %xmm0, (%rsp); movaps %xmm1, 16(%rsp);
-// add $36, %rsp; ret, whose frame lies a word and a half off the others'.
+// and two others, whose frame lies four bytes off the others' and which does
+// not return:
+//
+//   f_wide:     sub $36, %rsp; movaps %xmm0, (%rsp); movaps %xmm1, 16(%rsp);
+//               add $36, %rsp; ret
+//   f_start:    sub $32, %rsp; movaps %xmm0, (%rsp); 4: jmp 4b
 constexpr uint8_t ResidueCode[] = {
-    0x48, 0x83, 0xec, 0x28, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24,
-    0x10, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0x48, 0x83, 0xec, 0x28, 0x0f, 0x29,
-    0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x28, 0xc3,
-    0x48, 0x83, 0xec, 0x28, 0x0f, 0x29, 0x04, 0x24, 0x85, 0xff, 0x74, 0x05,
-    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0x48, 0x83,
-    0xec, 0x28, 0x85, 0xff, 0x74, 0x06, 0x0f, 0x29, 0x04, 0x24, 0xeb, 0x05,
-    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0x48, 0x83,
+    0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24,
+    0x10, 0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83, 0xec, 0x20, 0x0f, 0x29,
+    0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x20, 0xc3,
+    0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24, 0x85, 0xff, 0x74, 0x05,
+    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83,
+    0xec, 0x20, 0x85, 0xff, 0x74, 0x06, 0x0f, 0x29, 0x04, 0x24, 0xeb, 0x05,
+    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83,
     0xec, 0x24, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48,
-    0x83, 0xc4, 0x24, 0xc3,
+    0x83, 0xc4, 0x24, 0xc3, 0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24,
+    0xeb, 0xfe,
 };
 
-std::string decompileResidues() {
+std::string decompileResidues(va_t Entry) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
   Image.Bits = Bitness::Bits64;
   Image.Format = BinaryFormat::ELF;
   Image.Base = 0x400000;
-  Image.Entry = 0x401000;
+  Image.Entry = Entry;
   fasttest::mapBytes(Image, ".text", 0x401000,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(ResidueCode), std::end(ResidueCode));
@@ -3829,7 +3835,8 @@ std::string decompileResidues() {
                                      {0x401012, "f_apart"},
                                      {0x401024, "f_later"},
                                      {0x40103a, "f_branches"},
-                                     {0x401052, "f_wide"}});
+                                     {0x401052, "f_wide"},
+                                     {0x401064, "f_start"}});
 }
 
 size_t occurrences(const std::string &Text, const std::string &Part) {
@@ -3840,14 +3847,15 @@ size_t occurrences(const std::string &Text, const std::string &Part) {
   return Count;
 }
 
-// A check of a frame address that passed says what the stack pointer the
-// function started with is modulo the alignment, on every path past it: a
-// later check of a frame address that every path reaches past it is then
-// decided by the two addresses' difference. It is nothing where the
-// difference passes, and stays where it fails, as it then must; checks on
-// two ways that neither reaches past the other each stay.
+// A check of a frame address that the convention has fail stays: the
+// function is entered in another way. Where it passed, it says what the
+// stack pointer the function started with is modulo the alignment, on every
+// path past it: a later check of a frame address that every path reaches
+// past it is then decided by the two addresses' difference. It is nothing
+// where the difference passes, and stays where it fails, as it then must;
+// checks on two ways that neither reaches past the other each stay.
 TEST(FastDecompile, LeavesOutACheckOfAFrameAddressAnEarlierCheckDecides) {
-  const std::string Text = decompileResidues();
+  const std::string Text = decompileResidues(/*Entry=*/0);
   const std::string Check = "__neverd_require_aligned(";
   EXPECT_EQ(occurrences(functionText(Text, "f_twice"), Check), 1u)
       << functionText(Text, "f_twice");
@@ -3859,6 +3867,22 @@ TEST(FastDecompile, LeavesOutACheckOfAFrameAddressAnEarlierCheckDecides) {
       << functionText(Text, "f_branches");
   EXPECT_EQ(occurrences(functionText(Text, "f_wide"), Check), 1u)
       << functionText(Text, "f_wide");
+  EXPECT_EQ(occurrences(functionText(Text, "f_start"), Check), 1u)
+      << functionText(Text, "f_start");
+}
+
+// The kernel starts a program on a boundary of sixteen bytes, where the same
+// frame is aligned, and leaves no return address: code at the entry point
+// that returns was called.
+TEST(FastDecompile, TakesTheEntryPointsStackFromHowItIsEntered) {
+  const std::string Check = "__neverd_require_aligned(";
+  const std::string Started =
+      functionText(decompileResidues(/*Entry=*/0x401064), "f_start");
+  EXPECT_NE(Started.find("f_start("), std::string::npos) << Started;
+  EXPECT_EQ(occurrences(Started, Check), 0u) << Started;
+  const std::string Called =
+      functionText(decompileResidues(/*Entry=*/0x401000), "f_twice");
+  EXPECT_EQ(occurrences(Called, Check), 1u) << Called;
 }
 
 // An image at 0x401000 of flags that a later block reads, or not:
@@ -9089,7 +9113,8 @@ TEST(FastDecompile, KeepsASaveWhoseSlotsOwnAddressIsAValue) {
   EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
   // The atomic operation reads the slot: the save is part of the text.
   const std::string Fenced = functionText(Text, "fenced");
-  EXPECT_NE(Fenced.find("local_8 = rbx;\n    __atomic_add(&local_8, 0);"),
+  EXPECT_NE(Fenced.find("local_8 = rbx;\n"
+                        "    __atomic_add((uint32_t *)&local_8, 0);"),
             std::string::npos)
       << Text;
   // A base and a variable index point at neither: the slot the frame

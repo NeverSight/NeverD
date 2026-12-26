@@ -322,6 +322,10 @@ struct ExploredFunction {
   /// frame's description could not be read whole.
   std::vector<std::pair<va_t, uint64_t>> PushedArgumentBytes;
   bool PushedArgumentBytesKnown = true;
+  /// The processor enters the function below the error code of an exception
+  /// (x64EntersBelowAnErrorCode()): on an aligned stack and on no return
+  /// address, as the kernel starts a program.
+  bool EntersBelowErrorCode = false;
   /// Whether only the calls of that code raise into its pads, as the
   /// personalities of C, C++, Objective-C and Rust have it. Ada's and D's,
   /// and one not known, may be entered from a fault of any instruction there,
@@ -389,6 +393,7 @@ struct ExploredFunction {
     GuardedCode.clear();
     PushedArgumentBytes.clear();
     PushedArgumentBytesKnown = true;
+    EntersBelowErrorCode = false;
     LandingFromCallsOnly = false;
     UsesUnfollowed = false;
     TakesStackInput = false;

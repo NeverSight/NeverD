@@ -26,6 +26,7 @@
 #include "neverd/lift/X86/X86HypercallEncoding.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LanguageEHRegistration.h"
@@ -519,6 +520,8 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
       Unwind->FunctionEntry != Entry)
     Unwind = nullptr;
   if (Unwind) {
+    Function.EntersBelowErrorCode =
+        Unwind->CodeRange.Begin == Entry && x64EntersBelowAnErrorCode(*Unwind);
     // A 32-bit SEH scope's filter and its __finally body lie among the
     // function's code but are routines the runtime, and for a __finally the
     // function itself, calls and that return to it: no path of the

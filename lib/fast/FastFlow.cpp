@@ -1053,7 +1053,7 @@ void FunctionFlow::secondResultsRead(
       uint8_t Now = 0;
       switch (N.Kind) {
       case ValueKind::Result:
-        Now = N.B == 1;
+        Now = N.B == ValueGraph::SecondResult;
         break;
       case ValueKind::Entry:
         Now = N.B < Blocks && CellIndex[N.A] < 64 &&
@@ -1282,8 +1282,9 @@ void FunctionFlow::secondResultsRead(
     }
   }
   for (Value V : Reached)
-    if (const ValueNode &N = Values.node(V);
-        Demand[V] && N.Kind == ValueKind::Result && N.B == 1)
+    if (const ValueNode &N = Values.node(V); Demand[V] &&
+                                             N.Kind == ValueKind::Result &&
+                                             N.B == ValueGraph::SecondResult)
       Calls.push_back(N.A);
   // A second result a block leaves in the register, which a later block
   // reads.
@@ -1330,7 +1331,7 @@ void FunctionFlow::secondResultsRead(
           const ValueNode &N = Values.node(V);
           switch (N.Kind) {
           case ValueKind::Result:
-            if (N.B == 1)
+            if (N.B == ValueGraph::SecondResult)
               Passed.push_back({N.A, To, Position, Stack});
             break;
           case ValueKind::Entry:

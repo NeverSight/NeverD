@@ -812,6 +812,9 @@ def transform(f, names, imports, machine, import_slots, takes,
     strings = []
 
     def stash(m):
+        # An instruction written as its bytes stays the literal C wants.
+        if m.string.endswith("__asm__(", 0, m.start()):
+            return m.group(0)
         strings.append(m.group(0))
         return "\x01%d\x01" % (len(strings) - 1)
 
@@ -998,7 +1001,8 @@ def transform(f, names, imports, machine, import_slots, takes,
                                  r"fmin|fmax|inf|nan)[fl]?|isnan)", clean) or \
                     re.fullmatch(r"__float_(min|max)(32|64)", clean) or \
                     re.fullmatch(r"__(saturate|indefinite)_u?int(8|16|32|64)",
-                                 clean):
+                                 clean) or \
+                    (clean in PACKED and tok not in imports):
                 # The compiler's own functions, and those of the prelude.
                 pass
             elif (tok == "__lzcount32" and
@@ -1007,7 +1011,7 @@ def transform(f, names, imports, machine, import_slots, takes,
                 clean = "lzcount32_"
             elif tok == "__stack_chk_fail":
                 clean = "GUARD_BROKEN_"
-            elif clean.startswith("__") and tok not in imports:
+            elif clean.startswith("_") and tok not in imports:
                 facts["intrinsic"] += 1
                 f.called.add(clean)
             else:
@@ -1180,6 +1184,10 @@ def transform(f, names, imports, machine, import_slots, takes,
     return "\n".join(head) + "\n" + body + "\n" + "\n".join(tail) + "\n"
 
 
+# The most bytes a value of the text has: a vector register of 64 bytes and
+# the state an instruction gives back beside it.
+WIDEST_VALUE = 72
+
 PRELUDE = r"""
 #include <stdint.h>
 /* A register, and an address, of the image's machine. */
@@ -1189,11 +1197,7 @@ typedef __int128 int128_t;
 typedef uint128_t mem_uint128_t __attribute__((aligned(1), may_alias));
 typedef int128_t mem_int128_t __attribute__((aligned(1), may_alias));
 /* Widths C has no type for: enough to compile; such functions are not run. */
-typedef unsigned __int128 uint24_t, uint40_t, uint48_t, uint56_t, uint72_t,
-    uint80_t, uint88_t, uint96_t, uint104_t, uint112_t, uint120_t, uint136_t,
-    uint144_t, uint152_t, uint160_t, uint192_t, uint256_t, uint512_t;
-typedef __int128 int24_t, int40_t, int48_t, int56_t, int80_t, int96_t,
-    int256_t;
+@ODD_WIDTHS@
 /* The operand is 32 bits even if its register is wider. */
 static inline uint32_t lzcount32_(uint32_t x) {
   return x ? (uint32_t)__builtin_clz(x) : 32;
@@ -1255,9 +1259,13 @@ uint64_t thread_block_(void);
 #define GUARD_BROKEN_(...) guard_broken_()
 #define __left_by_call(x) 0
 /* The check an instruction makes of an address or of a jump's destination:
-   it faults where the value is not a multiple of the alignment. */
-#define __neverd_require_aligned(x, a) \
-  ((void)((uint64_t)(x) % (uint64_t)(a) ? *(volatile char *)(uintptr_t)1 : 0))
+   it faults where the value is not a multiple of the alignment. A masked
+   store makes none where its mask, the third operand, is zero. */
+#define __neverd_require_aligned(...) REQUIRE_ALIGNED_(__VA_ARGS__, 1, 0)
+#define REQUIRE_ALIGNED_(x, a, stores, ...)                                    \
+  ((void)((stores) && (uint64_t)(x) % (uint64_t)(a)                            \
+              ? *(volatile char *)(uintptr_t)1                                 \
+              : 0))
 #define __second_result second_result_
 #define __float_result float_result_
 /* A sum's carry, a sum's signed overflow and a difference's signed
@@ -1385,6 +1393,84 @@ FLOAT_EXTREME_(__float_min32, float, 1)
 FLOAT_EXTREME_(__float_min64, double, 1)
 FLOAT_EXTREME_(__float_max32, float, 0)
 FLOAT_EXTREME_(__float_max64, double, 0)
+/* The operations SSE makes in each lane of a register, under Intel's names
+   (PACKED), on the register's 16 bytes. */
+typedef union {
+  uint128_t all;
+  float ps[4];
+  double pd[2];
+  uint32_t mask_ps[4];
+  uint64_t mask_pd[2];
+  int32_t epi32[4];
+} lanes_;
+#define PACKED_(name, to, count, value)                                        \
+  static inline uint128_t name(uint128_t x, uint128_t y, uint128_t z) {        \
+    const lanes_ a = {x}, b = {y}, c = {z};                                    \
+    lanes_ r = {0};                                                            \
+    (void)a, (void)b, (void)c;                                                 \
+    for (int k = 0; k < (count); ++k)                                          \
+      r.to[k] = (value);                                                       \
+    return r.all;                                                              \
+  }
+#define PACKED_FLOATS_(op, value, value_f)                                     \
+  PACKED_(op##_pd_, pd, 2, value(pd))                                          \
+  PACKED_(op##_ps_, ps, 4, value_f(ps))
+#define ADD_(t) a.t[k] + b.t[k]
+#define SUB_(t) a.t[k] - b.t[k]
+#define MUL_(t) a.t[k] * b.t[k]
+#define DIV_(t) a.t[k] / b.t[k]
+#define MIN_(t) a.t[k] < b.t[k] ? a.t[k] : b.t[k]
+#define MAX_(t) a.t[k] > b.t[k] ? a.t[k] : b.t[k]
+#define SQRT_(t) sqrt_(a.t[k])
+#define SQRTF_(t) sqrtf_(a.t[k])
+#define ROUND_(t) __builtin_roundeven(a.t[k])
+#define ROUNDF_(t) __builtin_roundevenf(a.t[k])
+#define FLOOR_(t) __builtin_floor(a.t[k])
+#define FLOORF_(t) __builtin_floorf(a.t[k])
+#define CEIL_(t) __builtin_ceil(a.t[k])
+#define CEILF_(t) __builtin_ceilf(a.t[k])
+#define FMADD_(t) __builtin_fma(a.t[k], b.t[k], c.t[k])
+#define FMADDF_(t) __builtin_fmaf(a.t[k], b.t[k], c.t[k])
+#define FMSUB_(t) __builtin_fma(a.t[k], b.t[k], -c.t[k])
+#define FMSUBF_(t) __builtin_fmaf(a.t[k], b.t[k], -c.t[k])
+#define FNMADD_(t) __builtin_fma(-a.t[k], b.t[k], c.t[k])
+#define FNMADDF_(t) __builtin_fmaf(-a.t[k], b.t[k], c.t[k])
+#define FNMSUB_(t) __builtin_fma(-a.t[k], b.t[k], -c.t[k])
+#define FNMSUBF_(t) __builtin_fmaf(-a.t[k], b.t[k], -c.t[k])
+PACKED_FLOATS_(add, ADD_, ADD_)
+PACKED_FLOATS_(sub, SUB_, SUB_)
+PACKED_FLOATS_(mul, MUL_, MUL_)
+PACKED_FLOATS_(div, DIV_, DIV_)
+PACKED_FLOATS_(min, MIN_, MIN_)
+PACKED_FLOATS_(max, MAX_, MAX_)
+PACKED_FLOATS_(sqrt, SQRT_, SQRTF_)
+PACKED_FLOATS_(round, ROUND_, ROUNDF_)
+PACKED_FLOATS_(floor, FLOOR_, FLOORF_)
+PACKED_FLOATS_(ceil, CEIL_, CEILF_)
+PACKED_FLOATS_(fmadd, FMADD_, FMADDF_)
+PACKED_FLOATS_(fmsub, FMSUB_, FMSUBF_)
+PACKED_FLOATS_(fnmadd, FNMADD_, FNMADDF_)
+PACKED_FLOATS_(fnmsub, FNMSUB_, FNMSUBF_)
+PACKED_(cvtepi32_ps_, ps, 4, (float)a.epi32[k])
+PACKED_(cvtepi32_pd_, pd, 2, a.epi32[k])
+PACKED_(cvtps_pd_, pd, 2, a.ps[k])
+PACKED_(cvtpd_ps_, ps, 2, (float)a.pd[k])
+PACKED_(cvttps_epi32_, epi32, 4, __indefinite_int32(a.ps[k]))
+PACKED_(cvttpd_epi32_, epi32, 2, __indefinite_int32(a.pd[k]))
+/* The outcomes each predicate of a comparison holds for: 1 for less, 2 for
+   equal, 4 for greater and 8 for two numbers that do not compare. */
+static const uint8_t predicates_[16] = {2,  1, 3,  8, 13, 14, 12, 7,
+                                        10, 9, 11, 0, 5,  6,  4,  15};
+#define COMPARED_(t)                                                           \
+  (predicates_[(unsigned)z % 16] &                                             \
+           (a.t[k] < b.t[k]    ? 1                                             \
+            : a.t[k] == b.t[k] ? 2                                             \
+            : a.t[k] > b.t[k]  ? 4                                             \
+                               : 8)                                            \
+       ? -1                                                                    \
+       : 0)
+PACKED_(cmp_ps_, mask_ps, 4, COMPARED_(ps))
+PACKED_(cmp_pd_, mask_pd, 2, COMPARED_(pd))
 #define __fs_base thread_block_()
 #define __gs_base thread_block_()
 """
@@ -2645,10 +2731,61 @@ def image_names(image, funcs, text):
     return names, imports
 
 
+# The operations on 16-byte registers the prelude defines, by the name the
+# text gives them: how many operands each takes, and what follows them.
+PACKED_ONE = ["sqrt", "floor", "ceil"]
+PACKED_TWO = ["add", "sub", "mul", "div", "min", "max"]
+PACKED_THREE = ["fmadd", "fmsub", "fnmadd", "fnmsub"]
+PREDICATES = ["eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord"]
+
+
+def packed_operations():
+    """The name of each, its parameters and the function it is."""
+    packed = {}
+    for form in ("ps", "pd"):
+        for names, count in ((PACKED_ONE, 1), (PACKED_TWO, 2),
+                             (PACKED_THREE, 3)):
+            for name in names:
+                packed["_mm_%s_%s" % (name, form)] = (count, "%s_%s_" % (
+                    name, form), "")
+        packed["_mm_round_" + form] = (2, "round_%s_" % form, "")
+        packed["_mm_cmp_" + form] = (3, "cmp_%s_" % form, "")
+        for value, name in enumerate(PREDICATES):
+            packed["_mm_cmp%s_%s" % (name, form)] = (
+                2, "cmp_%s_" % form, str(value))
+    for name in ("cvtepi32_ps", "cvtepi32_pd", "cvtps_pd", "cvtpd_ps",
+                 "cvttps_epi32", "cvttpd_epi32"):
+        packed["_mm_" + name] = (1, name + "_", "")
+    return packed
+
+
+PACKED = packed_operations()
+
+
+def prelude_text(machine):
+    """The prelude for the text of an image of the machine."""
+    odd = [bits for bits in range(24, 8 * WIDEST_VALUE + 8, 8)
+           if bits not in (32, 64, 128)]
+    typedefs = "\n".join(
+        "typedef %s__int128 %s;" % (sign, ", ".join(
+            "%sint%d_t" % (prefix, bits) for bits in odd))
+        for sign, prefix in (("unsigned ", "u"), ("", "")))
+    operations = []
+    for name, (count, function, last) in sorted(PACKED.items()):
+        operands = ["a", "b", "c"][:count]
+        operations.append("#define %s(%s) %s(%s)" % (
+            name, ", ".join(operands), function,
+            ", ".join((operands + ["0", "0"])[:2] +
+                      [last or (operands + ["0", "0"])[2]])))
+    return (PRELUDE.replace("@WORD@", machine.word)
+                   .replace("@FLOAT_BOX@", "0x%x" % machine.float_box)
+                   .replace("@ODD_WIDTHS@", typedefs)) + \
+        "\n".join(operations) + "\n"
+
+
 def compile_check(compiler, funcs, texts, work, machine):
     """Compiles every function without generating code; errors by function."""
-    prelude = PRELUDE.replace("@WORD@", machine.word).replace(
-        "@FLOAT_BOX@", "0x%x" % machine.float_box)
+    prelude = prelude_text(machine)
     path = os.path.join(work, "all.c")
     declared = set()
     for f in funcs:
@@ -2751,10 +2888,9 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
         harness = harness.replace("@%s@" % key, value)
     source = os.path.join(work, "run.c")
     with open(source, "w") as out:
-        out.write(PRELUDE.replace("extern uint64_t BASE_;", "")
-                         .replace("extern int has_result_;", "")
-                         .replace("@WORD@", machine.word)
-                         .replace("@FLOAT_BOX@", "0x%x" % machine.float_box))
+        out.write(prelude_text(machine)
+                  .replace("extern uint64_t BASE_;", "")
+                  .replace("extern int has_result_;", ""))
         out.write(harness)
         for index in chosen:
             out.write(texts[index].replace("uint64_t def_",

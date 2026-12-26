@@ -308,7 +308,7 @@ Value Resolver::pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth) {
   }
   case ValueKind::Operation: {
     Value In[3] = {N.A, N.B, N.C};
-    bool Ok = true;
+    bool Ok = !Values.isNamedOperation(V);
     for (Value &Operand : In)
       if (Operand != NoValue &&
           (Operand = pullBack(Operand, Of, Pred, Depth + 1)) == NoValue)
@@ -1251,33 +1251,13 @@ bool Resolver::returnRelative(Value Destination, Value StackPointer) const {
          Values.asConstant(Scaled.B) == Offset.Size;
 }
 
-// A vector move can leave a scalar pointer assembled byte by byte.
-// Require a complete lane of a single load in its original byte order.
+// A vector move reads two pointers at once: \p V is one of them, a complete
+// lane of a single load.
 bool Resolver::packedPointer(Value V) {
-  if (!Values.isOperation(V, NdOp::CONCAT))
-    return false;
-  Value Lane = NoValue;
-  const auto SameLane = [&](auto &&Self, Value Part, unsigned At,
-                            unsigned Size) -> bool {
-    const ValueNode N = Values.node(Part);
-    if (N.Size != Size || N.Kind != ValueKind::Operation)
-      return false;
-    if (N.Opcode == NdOp::CONCAT) {
-      const unsigned Low = Values.node(N.B).Size;
-      return Low && Low < Size && Self(Self, N.B, At, Low) &&
-             Self(Self, N.A, At + Low, Size - Low);
-    }
-    if (N.Opcode != NdOp::SUBBYTES || Values.asConstant(N.B) != At)
-      return false;
-    if (!Lane)
-      Lane = N.A;
-    return N.A == Lane;
-  };
   const unsigned Word = Registers.AddressBytes;
-  if (!SameLane(SameLane, V, 0, Word) || Values.node(Lane).Size != Word)
-    return false;
-  const ValueNode Extract = Values.node(definition(Lane));
-  if (Extract.Kind != ValueKind::Operation || Extract.Opcode != NdOp::SUBBYTES)
+  const ValueNode Extract = Values.node(definition(V));
+  if (Extract.Kind != ValueKind::Operation ||
+      Extract.Opcode != NdOp::SUBBYTES || Extract.Size != Word)
     return false;
   const auto Offset = Values.asConstant(Extract.B);
   const ValueNode Load = Values.node(Extract.A);
