@@ -603,6 +603,7 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
       Invoke = At(std::move(Invoke));
       RegisterCallSlot = 0;
       CallArgumentsFrom = 0;
+      MayCallAnotherRoutine = false;
       DispatchCallSetup = {};
       MedBlock Setup;
       applyCallRegisterEffect(Setup, Invoke, Source, /*TailCall=*/false);

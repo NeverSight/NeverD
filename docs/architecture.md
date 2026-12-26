@@ -16740,28 +16740,38 @@ routine, by the prototype the variable's absolute relocation names, or a
 routine of this image, by the summary or signature of the function a relocated
 code pointer holds. The variable has that routine's type, but the call never
 takes the routine's name or no-return contract, since the program may store
-another routine there. `PipelineResult::CallArgumentSources` keys the evidence
-by the variable's address: register-effect summaries read it in their fixed
-point (`RegisterStep::ArgumentsFrom`), LowToMed publishes the reads as CALL
-inputs, and `recoverCallAbi` takes the routine's arity for conventions whose
-calls take their arguments from the caller's setup. Its count of vector
-arguments bounds the call's too, unless the routine is variadic: gawk's
-`make_number` starts at a routine that takes one double, and its calls passed
-the vector registers after XMM0 as well, guarded where an earlier call had
-left them on some way into the call. Only the count carries over: a vector
-register the caller leaves unset is still no argument, as for any indirect
-call. A caller's pass-through registers and incoming stack slots then become
-its parameters. Without such
-evidence an indirect call uses its setup prefix. A later integer argument
-can establish untouched incoming slots before it, provided every path to the
-call preserves those inputs. The target's own register establishes no prefix,
-nor does the register the target is loaded through: the call needs the
-address there whatever it passes. `sqlite3_free` loads its configuration's
-address into RDX and jumps through a slot of it (`mov rdx, [config]; jmp
-[rdx+0x28]`); RDX read as a third argument made RSI, which the function never
-touches, a second, and a parameter that each of its 964 callers passed an
-unknown value for. Prior calls, exceptional roots and independent entries
-cannot invent a prefix.
+another routine there. Where the image itself can, the first routine's
+arguments are only the fewest the call passes: a table of handlers often starts
+at a stub that ignores them all. `CallArgumentSetups` then tells what the
+caller sets up for this one call, in both banks, and the call passes that too,
+of a register behind another call only the byte where `setae cl` sets no more.
+A register set for the call alone proves the positions below it; one that
+served something else first, as the table of a switch does, counts only right
+behind the others. A float an earlier call returned counts only where that
+callee may write one. A slot only the loader fills, and one that starts at an
+import with a known declaration, keep that one contract. The key of the
+evidence in `PipelineResult::CallArgumentSources` is the variable's address:
+register-effect summaries read it in their fixed point
+(`RegisterStep::ArgumentsFrom`), LowToMed publishes the reads as CALL inputs,
+and `recoverCallAbi` takes the routine's arity for conventions
+whose calls take their arguments from the caller's setup. Its count of vector
+arguments bounds the call's too, unless the routine is variadic or the caller
+sets another vector register for the call: gawk's `make_number` starts at a
+routine that takes one double, and its calls passed the vector registers after
+XMM0 as well, guarded where an earlier call had left them on some way into the
+call. Only the count carries over: a vector register the caller leaves unset is
+still no argument, as for any indirect call, nor is one that holds a whole
+vector, which may only copy memory (`isScalarValue`). A caller's pass-through
+registers and incoming stack slots then become its parameters. Without such
+evidence an indirect call uses its setup prefix. A later integer argument can
+establish untouched incoming slots before it, provided every path to the call
+preserves those inputs. The target's own register establishes no prefix, nor
+does the register the target is loaded through: the call needs the address
+there whatever it passes. `sqlite3_free` loads its configuration's address into
+RDX and jumps through a slot of it (`mov rdx, [config]; jmp [rdx+0x28]`); RDX
+read as a third argument made RSI, which the function never touches, a second,
+and a parameter that each of its 964 callers passed an unknown value for. Prior
+calls, exceptional roots and independent entries cannot invent a prefix.
 Both C routes consume this shared Med ABI recovery, including System V x64.
 Physical integer slot width owns promoted carriers (eight bytes on n32),
 independently of pointer width. LLVM call argument symbolization only converts

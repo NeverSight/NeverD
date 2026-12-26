@@ -143,6 +143,7 @@ add_neverd_component_library(NeverDIRLow
   X86/CFGBuilderX86PLT.cpp
   X86/CFGBuilderX86PushedReturn.cpp
   ArgumentRegisterOrigins.cpp
+  CallArgumentSetup.cpp
   CallRegisterEffects.cpp
   GoCallContract.cpp
   GoInlinedRoutine.cpp

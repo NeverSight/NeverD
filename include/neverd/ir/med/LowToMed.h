@@ -19,6 +19,7 @@
 #include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/CallArgumentSetup.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/FormattedCall.h"
 #include "neverd/ir/low/LowIR.h"
@@ -546,6 +547,11 @@ private:
   /// The routine whose summary gives the INDIR_CALL being converted its
   /// arguments, by the function-pointer variable it goes through, else 0.
   va_t CallArgumentsFrom = 0;
+  /// The program may store another routine in that variable, so the call
+  /// passes the first one's arguments at least, and what its caller sets
+  /// (VariableCallSetup).
+  bool MayCallAnotherRoutine = false;
+  CallArgumentSetup VariableCallSetup;
   void buildSsa(MedFunc &Func, const LowFunc &Low);
   void runDce(MedFunc &Func);
   void propagate(MedFunc &Func);

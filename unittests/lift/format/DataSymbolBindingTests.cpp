@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "../../HostCompiler.h"
+#include "../core/PointerCallText.h"
 #include "NeverDLiftFixture.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -34,6 +35,7 @@
 #include <vector>
 
 using namespace neverd;
+using pointer_call_text_test::pointerCallArguments;
 namespace {
 #if defined(__linux__) && defined(__x86_64__)
 constexpr bool CanRunX64ELF = true;
@@ -1740,6 +1742,100 @@ TEST_F(DataSymbolBindingTest, CallsThroughPointerVariablesPassTheirArguments) {
       ASSERT_FALSE(Plain.empty()) << C;
       EXPECT_EQ(Plain.find("(0)"), std::string::npos) << Plain;
       EXPECT_EQ(Plain.find("return_address"), std::string::npos) << Plain;
+    }
+  }
+}
+
+// A hook often starts at a routine that ignores its arguments, and a program
+// installs another that reads them, so the calls pass what their callers set.
+// A pointer only the loader writes keeps the routine it starts at, where the
+// convention's calls take their arguments from it.
+TEST_F(DataSymbolBindingTest, CallsThroughAHookPassWhatItsFirstRoutineIgnores) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  for (const char *Target : {"x86_64-linux-gnu", "i386-linux-gnu",
+                             "armv7-linux-gnueabi", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    auto Loaded = loadBinary(sharedLibrary(
+        Target, "ignores",
+        "static __attribute__((noinline)) int idle(int a, int b, int c) {\n"
+        "  return 7;\n"
+        "}\n"
+        "static int (*hook)(int, int, int) = idle;\n"
+        "static int (*const volatile fixed)(int, int, int) = idle;\n"
+        "static __attribute__((noinline)) int first(int a, int b, int c) {\n"
+        "  return a;\n"
+        "}\n"
+        "static int (*lead)(int, int, int) = first;\n"
+        "int swapped(int a, int b) { return hook(b, a, 9) + 1; }\n"
+        "int kept(int a, int b) { return hook(a, b, 9) + 1; }\n"
+        "int sealed(int a, int b) { return fixed(b, a, 9) + 1; }\n"
+        "int led(int a, int b) { return lead(b, a, 9) + 1; }\n"
+        "void set_hook(int (*f)(int, int, int)) { hook = f, lead = f; }\n"));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto C =
+          source(*Loaded, LLVM,
+                 {"idle", "swapped", "kept", "sealed", "led", "set_hook"});
+      // Whether the call in \p Name passes the two arguments, in the order
+      // given, and 9, whatever casts they carry.
+      const auto Passes = [&](const std::string &Name, bool Swapped) {
+        static const std::regex Casts(R"(\(u?int[0-9]+_t\)|[() ])");
+        const std::string Body = functionBody(C, Name);
+        const auto Names = parameterNames(Body);
+        if (Names.size() != 2) {
+          ADD_FAILURE() << Name << "\n" << C;
+          return false;
+        }
+        const std::string Call = std::regex_replace(Body, Casts, "");
+        return llvm::StringRef(Call).contains(Names[Swapped] + "," +
+                                              Names[!Swapped] + ",9") &&
+               !llvm::StringRef(Call).contains(",9,");
+      };
+      EXPECT_TRUE(Passes("swapped", true)) << C;
+      EXPECT_TRUE(Passes("kept", false)) << C;
+      EXPECT_TRUE(Passes("led", true)) << C;
+      // Only these conventions say what `idle` takes.  HighIR takes the words
+      // of an i386 call from the stack itself.
+      if (!llvm::StringRef(Target).starts_with("x86_64") &&
+          !(LLVM && llvm::StringRef(Target).starts_with("i386")))
+        continue;
+      const std::string Sealed = functionBody(C, "sealed");
+      EXPECT_FALSE(Sealed.empty()) << C;
+      EXPECT_EQ(Sealed.find("9)"), std::string::npos) << C;
+    }
+  }
+}
+
+// The same of a routine's floating arguments: a call passes each scalar its
+// caller sets for it, and no vector register the caller only copies memory
+// through.
+TEST_F(DataSymbolBindingTest, CallsThroughAHookPassTheFloatsTheirCallerSets) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  for (const char *Target : {"x86_64-linux-gnu", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    auto Loaded = loadBinary(sharedLibrary(
+        Target, "floats",
+        "static __attribute__((noinline)) double idle(double a, double b) {\n"
+        "  return 7;\n"
+        "}\n"
+        "static double (*hook)(double, double) = idle;\n"
+        "struct four { long a, b, c, d; };\n"
+        "double reals(const double *p) { return hook(p[1], p[0]) + 1; }\n"
+        "double copies(struct four *d, const struct four *s) {\n"
+        "  *d = *s;\n"
+        "  return ((double (*)(int))hook)(9) + 1;\n"
+        "}\n"
+        "void set_hook(double (*f)(double, double)) { hook = f; }\n"));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto C = source(*Loaded, LLVM, {"reals", "copies", "set_hook"});
+      // The pointer the function was given may still lie in its register.
+      EXPECT_GE(pointerCallArguments(functionBody(C, "reals")), 2) << C;
+      EXPECT_LE(pointerCallArguments(functionBody(C, "copies")), 2) << C;
     }
   }
 }

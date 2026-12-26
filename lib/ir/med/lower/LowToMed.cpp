@@ -1959,8 +1959,9 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       !Convention->RegisterArgumentsFromCalleeSummary && CallEntryStackArgs)
     if (auto S = CallEntryStackArgs->find(ArgumentsKey);
         S != CallEntryStackArgs->end()) {
-      MOp.CalleeStackArgs = static_cast<int8_t>(std::min(
-          S->second, static_cast<int>(std::numeric_limits<int8_t>::max())));
+      if (!MayCallAnotherRoutine)
+        MOp.CalleeStackArgs = static_cast<int8_t>(std::min(
+            S->second, static_cast<int>(std::numeric_limits<int8_t>::max())));
       if (Convention->RegparmOnlyForInternalCalls && CallEntryStackSlots &&
           CallEntryStackSlots->count(ArgumentsKey))
         MOp.CalleeRegisterArgs = 0;
@@ -2104,21 +2105,78 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       // reaches, and the bytes the callee reads of it.
       const bool VectorSlots = Convention->VectorArgumentsFromCalleeSummary &&
                                Convention->PositionalArgumentSlots;
-      auto SlotVectorWidth = [&](int8_t I) -> uint8_t {
-        return VectorSlots && static_cast<size_t>(I) < FPParamRegs.size() &&
-                       static_cast<unsigned>(I) < kX64VectorArgumentFamilies &&
-                       !R->second[ArgRegs[I] / 8]
-                   ? R->second[kX64VectorFamilyBase + I]
+      // The routine a function-pointer variable starts at tells what a call
+      // through it passes at least. The program may store another there that
+      // reads more, as a hook's first routine often ignores its arguments:
+      // what the caller sets for the call it passes too.
+      const auto CallerSets = [&](int8_t I) -> uint8_t {
+        return MayCallAnotherRoutine &&
+                       static_cast<size_t>(I) < kTrackedArgSlots &&
+                       !(LOp.Inputs[0].isReg() &&
+                         LOp.Inputs[0].Offset == ArgRegs[I])
+                   ? DispatchCallSetup[I]
                    : 0;
+      };
+      // It passes the floating result of the call before it as its first
+      // argument by leaving that alone, below a later argument it sets.
+      constexpr uint8_t First = 1;
+      const bool PassesResult =
+          MayCallAnotherRoutine && VariableCallSetup.FirstVectorMayBeResult &&
+          !VariableCallSetup.Vectors[0] &&
+          (VariableCallSetup.VectorsForCall ||
+           (VectorSlots && !(VariableCallSetup.Held & First) &&
+            (VariableCallSetup.SetForCall & ~First)));
+      const auto CallerSetsVector = [&](size_t K) -> uint8_t {
+        if (!MayCallAnotherRoutine || K >= VariableCallSetup.Vectors.size())
+          return 0;
+        return K == 0 && PassesResult ? TRI.FPABIRegWidth
+                                      : VariableCallSetup.Vectors[K];
+      };
+      auto SlotVectorWidth = [&](int8_t I) -> uint8_t {
+        if (!VectorSlots || static_cast<size_t>(I) >= FPParamRegs.size() ||
+            static_cast<unsigned>(I) >= kX64VectorArgumentFamilies ||
+            R->second[ArgRegs[I] / 8])
+          return 0;
+        // A register set in passing holds no argument where the slot's vector
+        // register was set for the call alone.  Where both served something
+        // else too, the integer one is the argument: a pointer is often read
+        // through before the call takes it (`total += p->x; hook(p)`), and
+        // XMM0 is where a compiler computes any number.  A call through a
+        // pointer to a variadic routine sets both alike, and that reads the
+        // integer one.
+        const uint8_t ForNumbers =
+            VariableCallSetup.VectorsForCall & ~VariableCallSetup.SetForCall;
+        const uint8_t Set =
+            CallerSets(I) && !((ForNumbers >> I) & 1) ? 0 : CallerSetsVector(I);
+        return std::max(R->second[kX64VectorFamilyBase + I], Set);
       };
       // The summary reads every register the callee takes arguments in:
       // Go's nine, one more than the slots tracked for a dispatcher or a
       // variadic call, which count a platform's.
       const auto SummarySlots = static_cast<int8_t>(ArgRegs.size());
+      const auto ReadsSlot = [&](int8_t I) {
+        return R->second[ArgRegs[I] / 8] ||
+               (VectorSlots && static_cast<size_t>(I) < FPParamRegs.size() &&
+                static_cast<unsigned>(I) < kX64VectorArgumentFamilies &&
+                R->second[kX64VectorFamilyBase + I]);
+      };
       int8_t Count = 0;
       for (int8_t I = 0; I < SummarySlots; ++I)
-        if (R->second[ArgRegs[I] / 8] || SlotVectorWidth(I))
+        if (ReadsSlot(I))
           Count = I + 1;
+      // A register set for the call alone proves the positions below it.  One
+      // that served something else first, as RCX held the table of the switch
+      // whose case makes the call, may be passed too but proves none of them:
+      // it counts only right behind the others.
+      for (int8_t I = Count; I < SummarySlots; ++I) {
+        const bool Vector = SlotVectorWidth(I) != 0;
+        if (!Vector && (I >= Slots || !CallerSets(I)))
+          continue;
+        const uint8_t ForCall = Vector ? VariableCallSetup.VectorsForCall
+                                       : VariableCallSetup.SetForCall;
+        if (I == Count || ((ForCall >> I) & 1))
+          Count = I + 1;
+      }
       // Stack arguments in a positional ABI retain every preceding register
       // position, even when the callee ignores its trailing registers. Bind
       // those holes as unread below, before SSA can attach stale values.
@@ -2130,12 +2188,11 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       // bytes it ignores do not become an unknown incoming value.  An unread
       // slot below the last read one is still an argument position; the
       // callee cannot observe it, so it carries zero rather than whatever
-      // the caller left in the register.  The routine a function-pointer
-      // variable starts at is not the only one a call through the variable
-      // reaches: the program may store another there that reads the slot,
-      // as an application does into a library's hook.  Such a call passes
+      // the caller left in the register.  A call through a variable passes
       // the register its caller set for the slot on every path to it
-      // (`quote(text, type, &ch)` to a first routine that ignores `type`).
+      // (`quote(text, type, &ch)` to a first routine that ignores `type`),
+      // and where another routine may read the slot, what the caller was
+      // entered with too, unless an earlier call left something else there.
       for (int8_t I = 0; I < Count; ++I) {
         if (const uint8_t Vector = SlotVectorWidth(I)) {
           MOp.addInput(ndVarToMedVar(NdVar::reg(FPParamRegs[I], 16)));
@@ -2146,16 +2203,24 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
                                        << (4 * I);
           continue;
         }
-        const uint8_t Width = R->second[ArgRegs[I] / 8];
+        uint8_t Width = R->second[ArgRegs[I] / 8];
         if (Width == 0) {
-          const bool CallerSet = CallArgumentsFrom &&
-                                 static_cast<size_t>(I) < kTrackedArgSlots &&
-                                 DispatchCallSetup[I];
+          const bool Tracked = static_cast<size_t>(I) < kTrackedArgSlots;
+          const bool CallerSet =
+              CallArgumentsFrom && Tracked && DispatchCallSetup[I];
+          const bool Handed = MayCallAnotherRoutine && Tracked &&
+                              ((VariableCallSetup.Held >> I) & 1);
           MOp.addInput(
               CallerSet ? ndVarToMedVar(NdVar::reg(ArgRegs[I], SetupBytes(I)))
+              : Handed  ? ndVarToMedVar(NdVar::reg(ArgRegs[I], TRI.PointerSize))
                         : MedVar::makeConst(0, TRI.PointerSize));
           continue;
         }
+        // Another routine reads as much of it as the caller computes.
+        if (CallerSets(I))
+          Width = std::max<uint8_t>(
+              Width, std::min<uint16_t>(SetupBytes(I),
+                                        VariableCallSetup.HeldBytes[I]));
         const uint16_t Size = Width <= 1   ? 1
                               : Width <= 2 ? 2
                               : Width <= 4 ? 4
@@ -2199,10 +2264,11 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
               ? std::min(Convention->VolatileVectorFamilies,
                          kX64VectorArgumentFamilies)
               : kX64VectorArgumentFamilies;
-      if (VectorSlots && std::none_of(R->second.begin() + kX64VectorFamilyBase,
-                                      R->second.begin() + kX64VectorFamilyBase +
-                                          PassedVectorFamilies,
-                                      [](uint8_t Width) { return Width != 0; }))
+      if (VectorSlots && !MOp.CalleeVectorSlots &&
+          std::none_of(R->second.begin() + kX64VectorFamilyBase,
+                       R->second.begin() + kX64VectorFamilyBase +
+                           PassedVectorFamilies,
+                       [](uint8_t Width) { return Width != 0; }))
         MOp.CalleeVectorArgs = 0;
       // The floating arguments follow, each in the next vector register the
       // callee reads: the whole register, whose value every write reaches,
@@ -2212,13 +2278,19 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
           MOp.CalleeVariadicRegisterFrom = static_cast<int8_t>(*VariadicFrom);
         int8_t Vectors = 0;
         uint32_t Widths = 0;
+        // They fill the registers in order, so another routine reads what
+        // the caller sets behind the last one, and below any it sets.
+        size_t Set = 0;
+        while (!VariadicFrom && CallerSetsVector(Set))
+          ++Set;
         for (size_t K = 0;
              K < FPParamRegs.size() && K < kX64VectorArgumentFamilies; ++K)
           if (const uint8_t Width =
                   VariadicFrom && MOp.VariadicVectorCount >= 0
                       ? (K < static_cast<size_t>(MOp.VariadicVectorCount) ? 16
                                                                           : 0)
-                      : R->second[kX64VectorFamilyBase + K]) {
+                      : std::max(R->second[kX64VectorFamilyBase + K],
+                                 K < Set ? CallerSetsVector(K) : uint8_t(0))) {
             const uint32_t Units = Width <= 4 ? 1 : Width <= 8 ? 2 : 4;
             MOp.addInput(ndVarToMedVar(NdVar::reg(FPParamRegs[K], 16)));
             Widths |= Units << (4 * Vectors);
@@ -2227,7 +2299,9 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
         MOp.CalleeVectorArgs = Vectors;
         MOp.CalleeVectorArgWidths = Widths;
       }
-      if (CallEntryStackArgs && Convention->StackArgumentSummary)
+      // Behind a full bank another routine may read stack arguments too.
+      if (CallEntryStackArgs && Convention->StackArgumentSummary &&
+          !(MayCallAnotherRoutine && Count == Slots))
         if (auto S = CallEntryStackArgs->find(ArgumentsKey);
             S != CallEntryStackArgs->end())
           MOp.CalleeStackArgs = static_cast<int8_t>(std::min(
@@ -2934,6 +3008,9 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
   }
+  // What is set for a call through a variable that may change, for the few
+  // functions that make one.
+  std::optional<CallArgumentSetups> ArgumentSetups;
   size_t LowBlockIndex = 0;
   size_t CallTargetWork = limits::ir::kSourceFrameAnalysisRemaining;
   size_t CallbackWork = limits::ir::kConstantRegisterCallOperations;
@@ -3608,6 +3685,7 @@ MedFunc LowToMedConverter::convertFunction(
       // the slot of an import the loader starts at this image's own routine
       // does, and the stub that jumps through it.
       CallArgumentsFrom = 0;
+      MayCallAnotherRoutine = false;
       if (LOp.Opcode == NdOp::INDIR_CALL && LOp.NumInputs >= 1 &&
           !RegisterCallSlot && Image && CallArgumentSources &&
           !CallArgumentSources->empty() &&
@@ -3615,10 +3693,29 @@ MedFunc LowToMedConverter::convertFunction(
             !importCalleeName(*Image, LOp.Inputs[0].Offset).empty() &&
             !importOwnRoutine(*Image, CallArgumentSources,
                               LOp.Inputs[0].Offset)))
-        if (const std::optional<va_t> Source = pointerVariableArgumentsFrom(
+        if (const auto Variable = pointerVariableCallee(
                 CallArgumentSources, Low.Blocks, LB, LowOpIndex, LOp,
-                &Image->BoundObjectCells))
-          CallArgumentsFrom = *Source;
+                &Image->BoundObjectCells)) {
+          CallArgumentsFrom = Variable->second;
+          MayCallAnotherRoutine =
+              Variable->first != Variable->second &&
+              importCalleeName(*Image, Variable->first).empty() &&
+              !Image->readOnlyAfterRelocations(Variable->first,
+                                               ConventionRegs.PointerSize);
+          if (MayCallAnotherRoutine) {
+            if (!ArgumentSetups)
+              ArgumentSetups.emplace(
+                  Low.Blocks, ConventionRegs, Fmt, [&](const LowOp &Call) {
+                    if (!CallMayWriteGPRs || !Call.Inputs[0].isConst())
+                      return false;
+                    const auto Writes =
+                        CallMayWriteGPRs->find(Call.Inputs[0].Offset);
+                    return Writes != CallMayWriteGPRs->end() &&
+                           !(Writes->second & kFPReturnWriteBit);
+                  });
+            VariableCallSetup = ArgumentSetups->at(LB, LowOpIndex);
+          }
+        }
       if (LOp.Opcode == NdOp::CALL && LOp.NumInputs >= 1 &&
           LOp.Inputs[0].isConst() && Image)
         if (const std::optional<va_t> Own = importOwnRoutine(

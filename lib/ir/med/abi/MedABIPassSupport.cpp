@@ -16,6 +16,7 @@
 #include "../X86/I386RegisterSetup.h"
 #include "../pass/MedEntryStackOffsets.h"
 #include "MedABIPassDetail.h"
+#include "MedStackDeltaCache.h"
 
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
@@ -2456,6 +2457,14 @@ bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
     }
   }
   return true;
+}
+
+bool isScalarValue(const MedVar &V, MedDefSiteIndex &Definitions) {
+  if (V.Size <= sizeof(double))
+    return true;
+  const MedDefSite Site = Definitions.find(V);
+  return !Site.Ambiguous && Site.Op && Site.Op->Opcode == NdOp::INT_ZEXT &&
+         Site.Op->NumInputs >= 1 && Site.Op->Inputs[0].Size <= sizeof(double);
 }
 
 MedVar argRegSourceValueInBlock(const MedBlock &Blk, int J,

@@ -3292,6 +3292,13 @@ void recoverCallAbi(
               Callee != PointerCallees->end() &&
               Callee->second.LocalEntry != InvalidVA)
             VariableCallee = &Callee->second;
+      // The program may store another routine in a variable it can write, one
+      // that reads what the first ignores.  What that one takes is then the
+      // least the call passes (LowToMedConverter::MayCallAnotherRoutine).
+      const bool MayCallAnother =
+          CI.IsIndirect && !IsIndirectImport && VariableCallee && Img &&
+          VariableCallee->LocalEntry != InvalidVA &&
+          !Img->readOnlyAfterRelocations(*CallSlot, Img->getPointerSize());
 
       // An external placeholder collision, indirect call or import keeps its
       // existing output here (promoteFloatCallResult).
@@ -3508,6 +3515,12 @@ void recoverCallAbi(
           CalleeArgs = AIt->second;
       const bool UseVariableArity =
           VariableEntry != InvalidVA && CalleeRegArgs >= 0 && CalleeArgs >= 0;
+      const auto PassesAtLeast = [&](int Registers) {
+        CalleeRegArgs = std::max(CalleeRegArgs, Registers);
+        CalleeArgs = std::max(CalleeArgs, CalleeRegArgs);
+      };
+      if (UseVariableArity && MayCallAnother)
+        PassesAtLeast(Op.CalleeRegisterArgs);
       // A prototyped import's argument positions, as its summary counts them
       // (MedOp::CalleeStackArgs), bound a forwarder's however it reaches the
       // import: through a stub, or through the slot as a thunk jumps.
@@ -3748,11 +3761,20 @@ void recoverCallAbi(
       // floating-point register arguments; such slots must be assembled as
       // stack arguments (after the FP arguments), not as register arguments.
       std::vector<bool> FromStackScan(MaxArgs, false);
-      // A call to a positional routine that takes floating arguments has them
-      // all bound, each in its register (LowToMed).  The integer register that
-      // shares such a position, the caller's own parameter perhaps (`double
-      // f(double a, int b) { return g(a, b * 2.5); }` holds b there), is no
-      // argument.
+      // A call through a function-pointer variable whose arguments include
+      // floating ones has them all bound, each in its register (LowToMed).
+      const bool BoundVectorOperands =
+          UseVariableArity && MayCallAnother && !OpenVariadicArity &&
+          Convention && Convention->VectorArgumentsFromCalleeSummary &&
+          Op.CalleeRegisterArgs >= 0 && !SummarizedVariadicVectors &&
+          (Op.CalleeVectorSlots || Op.CalleeVectorArgs > 0) &&
+          Op.CalleeRegisterArgs <= static_cast<int>(IntParamRegs.size()) &&
+          Op.NumInputs >= 1u + Op.CalleeRegisterArgs +
+                              std::max<int>(Op.CalleeVectorArgs, 0);
+      // So has a call to a positional routine that takes floating ones.  The
+      // integer register that shares such a position, the caller's own
+      // parameter perhaps (`double f(double a, int b) { return g(a, b *
+      // 2.5); }` holds b there), is no argument.
       const bool BoundPositions =
           Convention && Convention->PositionalArgumentSlots &&
           Op.CalleeVectorSlots && !CI.ArgumentsInCalleeRegisterOrder &&
@@ -3761,7 +3783,8 @@ void recoverCallAbi(
           Op.NumInputs >= 1u + Op.CalleeRegisterArgs;
       // The checked prefix and proven register tail already passed through
       // SSA. Keep those values when no setup write exists in this block.
-      if (HeaderVariadic || SummarizedIntegerOperands || BoundPositions)
+      if (HeaderVariadic || SummarizedIntegerOperands || BoundVectorOperands ||
+          BoundPositions)
         for (int K = 0;
              K < Op.CalleeRegisterArgs && K < MaxArgs && K + 1 < Op.NumInputs;
              ++K) {
@@ -4499,6 +4522,11 @@ void recoverCallAbi(
       // for a direct forwarder. The target register alone establishes none.
       const bool UnboundIndirect = CI.IsIndirect && !UseExternalArity &&
                                    !UseVariableArity && !HeaderVariadic;
+      // So has a call through a variable that may start another routine than
+      // the one it was given first, where no summary bound what it sets.
+      const bool SetsMoreThanFirst =
+          UseVariableArity && MayCallAnother && Op.CalleeRegisterArgs < 0;
+      const bool OpenPrefix = UnboundIndirect || SetsMoreThanFirst;
       // Only infer a callback argument from a register set up on each
       // incoming path. A PHI can mix an explicit write with a call clobber.
       const auto PartialCallbackRegister = [&](const MedVar &V, uint64_t Reg) {
@@ -4508,7 +4536,7 @@ void recoverCallAbi(
       };
       std::optional<MedVar> TargetSetupValue;
       int TargetSetupSlot = -1;
-      if (UnboundIndirect && Op.NumInputs && Op.Inputs[0].Kind == MedVar::Reg) {
+      if (OpenPrefix && Op.NumInputs && Op.Inputs[0].Kind == MedVar::Reg) {
         TargetSetupSlot = IntegerLayout.registerIndex(Op.Inputs[0].RegOff);
         if (TargetSetupSlot >= 0)
           if (const auto Site = DefSites.find(Op.Inputs[0]);
@@ -4521,7 +4549,7 @@ void recoverCallAbi(
       // (`mov rdx, [config]; jmp [rdx+0x28]`): the call needs the address
       // there whatever it passes.
       std::optional<MedVar> TargetLoadBase;
-      if (UnboundIndirect && Op.NumInputs && !Op.Inputs[0].isConst())
+      if (OpenPrefix && Op.NumInputs && !Op.Inputs[0].isConst())
         if (const auto Site = DefSites.find(Op.Inputs[0]);
             !Site.Ambiguous && Site.Op && Site.Op->Opcode == NdOp::LOAD &&
             Site.Op->NumInputs >= 1) {
@@ -4533,17 +4561,21 @@ void recoverCallAbi(
           if (!Address.isConst())
             TargetLoadBase = Address;
         }
+      const auto ServesTarget = [&](int K, const MedVar &Value) {
+        return (IndirectTargetArgIdx && K == *IndirectTargetArgIdx) ||
+               (K == TargetSetupSlot && TargetSetupValue &&
+                Value == *TargetSetupValue) ||
+               (Op.NumInputs && !Op.Inputs[0].isConst() &&
+                Value == Op.Inputs[0]) ||
+               (TargetLoadBase && Value == *TargetLoadBase);
+      };
       int IndirectPrefix = -1;
-      if (UnboundIndirect)
+      if (OpenPrefix)
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K)
-          if (FoundMask[K] &&
-              (!IndirectTargetArgIdx || K != *IndirectTargetArgIdx) &&
-              !(K == TargetSetupSlot && TargetSetupValue &&
-                Found[K] == *TargetSetupValue) &&
-              !(Op.NumInputs && !Op.Inputs[0].isConst() &&
-                Found[K] == Op.Inputs[0]) &&
-              !(TargetLoadBase && Found[K] == *TargetLoadBase))
+          if (FoundMask[K] && !ServesTarget(K, Found[K]))
             IndirectPrefix = K;
+      if (SetsMoreThanFirst)
+        PassesAtLeast(IndirectPrefix + 1);
       // A forwarder sets none of them: its callers did.
       if (UnboundIndirect)
         IndirectPrefix = std::max(IndirectPrefix, HandedOnRegisters - 1);
@@ -5584,6 +5616,13 @@ void recoverCallAbi(
         FPRegs.assign(FPParamRegs.begin(),
                       FPParamRegs.begin() + Op.CalleeVectorArgs);
       }
+      // Where they share the integer ones' positions, those hold them.
+      if (BoundVectorOperands && !Op.CalleeVectorSlots) {
+        for (int K = 0; K < Op.CalleeVectorArgs; ++K)
+          FoundFP.push_back(Op.Inputs[1 + Op.CalleeRegisterArgs + K]);
+        FPRegs.assign(FPParamRegs.begin(),
+                      FPParamRegs.begin() + Op.CalleeVectorArgs);
+      }
       // Win64's integer and floating registers share argument positions.
       const bool PositionalFP =
           PositionalSlots && !CI.ArgumentsInCalleeRegisterOrder;
@@ -5608,7 +5647,8 @@ void recoverCallAbi(
           (SummarizedIntegerOperands && Op.CalleeVectorArgs == 0);
       if (RegArgsApply && !FPParamRegs.empty() && DarwinVarArgBase < 0 &&
           !CoreRegisterFloats && !HeaderVariadic &&
-          !SummarizedVariadicVectors && !NoVectorArguments) {
+          !SummarizedVariadicVectors && !BoundVectorOperands &&
+          !NoVectorArguments) {
         // The FP-argument registers to probe, in ABI order.  Default to the
         // architecture's FP parameter registers (XMM0-7 / V0-7 / ARM D0-7); for
         // a direct call whose callee's exact FP layout is known, use it instead
@@ -5646,11 +5686,18 @@ void recoverCallAbi(
         // gawk's `make_number`, which starts at a routine taking one double,
         // passed the vector registers after XMM0 too, unknown on the ways
         // where an earlier call had left them.
+        // Behind them a call that may reach another routine passes a scalar
+        // every way to it sets.
+        std::optional<int> FirstRoutineFloats;
         if (CI.IsIndirect && UseVariableArity && !OpenVariadicArity &&
             CalleeFPArity)
           if (auto AIt = CalleeFPArity->find(VariableEntry);
-              AIt != CalleeFPArity->end())
-            FPLimit = std::min(FPLimit, AIt->second);
+              AIt != CalleeFPArity->end()) {
+            if (MayCallAnother)
+              FirstRoutineFloats = AIt->second;
+            else
+              FPLimit = std::min(FPLimit, AIt->second);
+          }
         // A variadic callee that saves the vector registers (System V) reads
         // as many as the call's AL counts.  Past them a register holds what
         // earlier code left there, which the call passes on no more than
@@ -5833,6 +5880,10 @@ void recoverCallAbi(
           }
           if (!V && !Clobber)
             V = reachingFPArgCrossBlock(Reg);
+          if (V && FirstRoutineFloats && K >= *FirstRoutineFloats &&
+              (!isScalarValue(*V, DefSites) ||
+               !setOnEveryWay(Func, *V, callLeftovers(), DefSites)))
+            V.reset();
           if (!V && !Clobber && KnownFPCallee &&
               incomingFPArgument(Blk, OI, Reg)) {
             // The callee's scalar lane width is independent of its return
@@ -5944,7 +5995,12 @@ void recoverCallAbi(
       }
 
       // A variable this image's routine starts at passes no more than that
-      // routine takes.
+      // routine takes, unless another may be there: then the stack arguments
+      // the call stores behind its registers follow.
+      if (UseVariableArity && MayCallAnother)
+        while (CalleeArgs < MaxArgs && FoundMask[CalleeArgs] &&
+               FromStackScan[CalleeArgs])
+          ++CalleeArgs;
       if (UseVariableArity)
         for (int K = std::max(0, CalleeArgs); K < MaxArgs; ++K) {
           FoundMask[K] = false;

@@ -8440,6 +8440,93 @@ TEST(SysVCallContract, ACallThroughAFunctionPointerTakesWhatItsRoutineTakes) {
   EXPECT_EQ(castCallArguments(Body), 1) << Source;
 }
 
+TEST(SysVCallContract,
+     ACallThroughAChangedVariablePassesTheFloatsItsCallerSets) {
+  // The variable starts at a routine that ignores its arguments, and the
+  // program may put another there: caller passes it the two doubles it loads
+  // into XMM0 and XMM1.
+  constexpr va_t Ignores = Text, Caller = Text + 0x10, Slot = 0x404000;
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  put(Code, Ignores, {0x31, 0xC0, 0xC3});                 // xor eax, eax; ret
+  std::vector<uint8_t> C = {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                            0xF2, 0x0F, 0x10, 0x07,       // movsd xmm0, [rdi]
+                            0xF2, 0x0F, 0x10, 0x4F, 0x08, // movsd xmm1, [rdi+8]
+                            0xFF, 0x15};                  // call [slot]
+  for (uint8_t B : rel32(Caller + C.size() + 4, Slot))
+    C.push_back(B);
+  C.insert(C.end(), {0x48, 0x83, 0xC4, 0x08, 0xC3}); // add rsp, 8; ret
+  put(Code, Caller, C);
+  BinaryImage Img = makeImportImage(
+      std::move(Code), {{Ignores, "ignores"}, {Caller, "caller"}}, {});
+  addPointerVariable(Img, Slot, Ignores);
+  const std::string Source = liftEntries(Img, {Ignores, Caller});
+  EXPECT_EQ(castCallArguments(body(Source, "caller")), 2) << Source;
+}
+
+TEST(SysVCallContract, WhatServedSomethingElseProvesNoArgumentBelowIt) {
+  // The variable starts at a routine of one argument.  RCX set for the call
+  // alone is its fourth, so RSI and RDX hold two that the caller hands on.
+  // An address in RCX that the caller loaded through, as a switch loads
+  // through its table's, proves neither, and unset registers are passed to
+  // nobody.  Right behind the first argument such a register may be another.
+  constexpr va_t Reads = Text, ForCall = Text + 0x10, Passing = Text + 0x30,
+                 Behind = Text + 0x50, Slot = 0x404000;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  put(Code, Reads, {0x8D, 0x47, 0x01, 0xC3}); // lea eax, [rdi+1]; ret
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup) {
+    std::vector<uint8_t> C = {0x48, 0x83, 0xEC, 0x08}; // sub rsp, 8
+    C.insert(C.end(), Setup.begin(), Setup.end());
+    C.insert(C.end(), {0xFF, 0x15}); // call [slot]
+    for (uint8_t B : rel32(At + C.size() + 4, Slot))
+      C.push_back(B);
+    C.insert(C.end(), {0x48, 0x83, 0xC4, 0x08, 0xC3}); // add rsp, 8; ret
+    put(Code, At, C);
+  };
+  Calls(ForCall, {0xB9, 5, 0, 0, 0}); // mov ecx, 5
+  // lea rcx, [rdi+8]; mov edi, [rcx]
+  Calls(Passing, {0x48, 0x8D, 0x4F, 0x08, 0x8B, 0x39});
+  // mov esi, [rdi]; mov [rdi+8], esi
+  Calls(Behind, {0x8B, 0x37, 0x89, 0x77, 0x08});
+  BinaryImage Img = makeImportImage(std::move(Code),
+                                    {{Reads, "reads"},
+                                     {ForCall, "for_call"},
+                                     {Passing, "passing"},
+                                     {Behind, "behind"}},
+                                    {});
+  addPointerVariable(Img, Slot, Reads);
+  const std::string Source =
+      liftEntries(Img, {Reads, ForCall, Passing, Behind});
+  EXPECT_EQ(castCallArguments(body(Source, "for_call")), 4) << Source;
+  EXPECT_EQ(castCallArguments(body(Source, "passing")), 1) << Source;
+  EXPECT_EQ(castCallArguments(body(Source, "behind")), 2) << Source;
+}
+
+TEST(SysVCallContract, ACallThroughTheSlotOfItsOwnRoutinePassesItsArguments) {
+  // -fno-plt code calls a preemptible routine of its own through its GOT
+  // slot, which the loader alone fills: g(x) takes one argument, whatever the
+  // caller sets in passing.
+  constexpr va_t G = Text, F = Text + 0x10, Stub = Text + 0x30;
+  constexpr va_t Slot = 0x403000;
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  put(Code, G, {0x8D, 0x44, 0x3F, 0x01, 0xC3}); // lea eax, [rdi+rdi+1]; ret
+  std::vector<uint8_t> Call = {0x48, 0x83, 0xEC, 0x08,    // sub rsp, 8
+                               0xBE, 5,    0,    0,    0, // mov esi, 5
+                               0xFF, 0x15};               // call [slot]
+  for (uint8_t B : rel32(F + Call.size() + 4, Slot))
+    Call.push_back(B);
+  Call.insert(Call.end(), {0x48, 0x83, 0xC4, 0x08, 0xC3}); // add rsp, 8; ret
+  put(Code, F, Call);
+  BinaryImage Img = makeImportImage(Code, {{G, "g"}, {F, "f"}}, {{Stub, "g"}});
+  for (unsigned B = 0; B < 8; ++B)
+    Img.Segments.back().Data[B] = static_cast<uint8_t>(G >> (8 * B));
+  Img.CodePtrRelocSlots.insert(Slot);
+  const std::string Source = liftEntries(Img, {G, F});
+  const std::string Caller = body(Source, "f");
+  ASSERT_FALSE(Caller.empty()) << Source;
+  EXPECT_NE(Caller.find("(arg0)"), std::string::npos) << Caller;
+  EXPECT_EQ(Caller.find("5)"), std::string::npos) << Caller;
+}
+
 TEST(SysVCallContract, AFunctionDebugInformationPlacesOutsideTheCodeIsNone) {
   // DWARF keeps the subprogram of a function the linker dropped
   // (--gc-sections) at a low_pc of zero, as the Rust probes' memchr `detect`

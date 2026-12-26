@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/pipeline/PipelineRegisterCalls.h"
+#include "../core/PointerCallText.h"
 #include "../core/SourceCallExecution.h"
 #include "../core/WindowsMixedScalarFixture.h"
 #include "../core/WindowsQualifiedFixture.h"
@@ -68,6 +69,7 @@
 
 namespace {
 using namespace neverd;
+using pointer_call_text_test::pointerCallArguments;
 
 TEST(Win64CallContract, LoopStackOriginsRetainEveryOutgoingStackArgument) {
   BinaryImage Image;
@@ -10769,5 +10771,242 @@ int main(void) {
 }
 )",
                                                 {Level, "-std=gnu17"});
+  }
+}
+
+TEST(Win64CallContract, ACallThroughAChangedVariablePassesWhatItsCallerSets) {
+  // A table's entries start at routines that ignore their arguments, as the
+  // kernel's HalPrivateDispatchTable does, and the program puts others there
+  // that read them.  What the first routine reads is the least a call through
+  // the entry passes: it passes what its caller sets for it as well.
+  constexpr va_t Slot = 0x140004000;
+  constexpr va_t Ignores = Text, Narrow = Text + 0x10, Second = Text + 0x20,
+                 Install = Text + 0x1E0, Ints = Text + 0x40, Hole = Text + 0x60,
+                 Wide = Text + 0x80, Reals = Text + 0xA0, Mixed = Text + 0xC0,
+                 Many = Text + 0x100, Joined = Text + 0x140,
+                 After = Text + 0x180, Copies = Text + 0x1C0,
+                 Flag = Text + 0x200, Owner = Text + 0x240,
+                 Number = Text + 0x260;
+  constexpr size_t Entries = 3;
+  std::vector<uint8_t> Code(0x280, 0xCC);
+  const std::vector<uint8_t> Frame = {0x48, 0x83, 0xEC, 0x48};
+  const std::vector<uint8_t> Leave = {0x48, 0x83, 0xC4, 0x48, 0xC3};
+  // sub rsp, 48h; the setup; call [entry]; add rsp, 48h; ret
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup,
+                         size_t Entry) {
+    std::vector<uint8_t> Body = Frame;
+    Body.insert(Body.end(), Setup.begin(), Setup.end());
+    const auto Call = throughSlot(At + Body.size(), Slot + 8 * Entry);
+    Body.insert(Body.end(), Call.begin(), Call.end());
+    Body.insert(Body.end(), Leave.begin(), Leave.end());
+    put(Code, At, Body);
+  };
+  put(Code, Ignores, {0x31, 0xC0, 0xC3});      // xor eax, eax; ret
+  put(Code, Narrow, {0x0F, 0xB6, 0xC2, 0xC3}); // movzx eax, dl; ret
+  put(Code, Second, {0x8D, 0x04, 0x52, 0xC3}); // lea eax, [rdx+2*rdx]; ret
+  std::vector<uint8_t> Stores; // mov [entry], rcx, for each entry; ret
+  for (size_t K = 0; K < Entries; ++K) {
+    Stores.insert(Stores.end(), {0x48, 0x89, 0x0D});
+    for (uint8_t B : rel32(Install + Stores.size() + 4, Slot + 8 * K))
+      Stores.push_back(B);
+  }
+  Stores.push_back(0xC3);
+  put(Code, Install, Stores);
+  Calls(Ints, {0xFF, 0xC1, 0x01, 0xD2}, 0); // inc ecx; add edx, edx
+  Calls(Hole, {0x83, 0xC2, 0x05}, 0);       // add edx, 5
+  // imul edx, edx, 1000, for a routine that reads DL alone
+  Calls(Wide, {0x69, 0xD2, 0xE8, 0x03, 0, 0}, 1);
+  // movsd xmm0, [rcx]; movsd xmm1, [rcx+8]
+  Calls(Reals, {0xF2, 0x0F, 0x10, 0x01, 0xF2, 0x0F, 0x10, 0x49, 0x08}, 0);
+  // movsd xmm3, [rcx+8]; movsd xmm1, [rcx]; mov r8d, 9; mov ecx, edx
+  Calls(Mixed,
+        {0xF2, 0x0F, 0x10, 0x59, 0x08, 0xF2, 0x0F, 0x10, 0x09, 0x41, 0xB8, 9, 0,
+         0, 0, 0x8B, 0xCA},
+        0);
+  // mov dword [rsp+28h], 6; mov dword [rsp+20h], 5; mov r9d, 4; mov r8d, 3
+  Calls(Many,
+        {0xC7, 0x44, 0x24, 0x28, 6, 0, 0, 0, 0xC7, 0x44, 0x24, 0x20, 5, 0,
+         0,    0,    0x41, 0xB9, 4, 0, 0, 0, 0x41, 0xB8, 3,    0,    0, 0},
+        0);
+  // test ecx, ecx; je L; lea edx, [rcx+7]; jmp M; L: mov edx, 70; M:
+  Calls(
+      Joined,
+      {0x85, 0xC9, 0x74, 0x05, 0x8D, 0x51, 0x07, 0xEB, 0x05, 0xBA, 70, 0, 0, 0},
+      0);
+  // push rbx's place: mov [rsp+38h], rbx; mov ebx, edx; call Second;
+  // mov edx, ebx; mov rbx, [rsp+38h]; mov ecx, eax
+  std::vector<uint8_t> AfterSetup = {0x48, 0x89, 0x5C, 0x24,
+                                     0x38, 0x8B, 0xDA, 0xE8};
+  for (uint8_t B : rel32(After + Frame.size() + AfterSetup.size() + 4, Second))
+    AfterSetup.push_back(B);
+  for (uint8_t B : {0x8B, 0xD3, 0x48, 0x8B, 0x5C, 0x24, 0x38, 0x8B, 0xC8})
+    AfterSetup.push_back(B);
+  Calls(After, AfterSetup, 0);
+  // movups xmm0, [rdx]; movups [rcx], xmm0
+  Calls(Copies, {0x0F, 0x10, 0x02, 0x0F, 0x11, 0x01}, 0);
+  // call Second; cmp eax, 6; setae dl; mov ecx, eax
+  std::vector<uint8_t> FlagSetup = {0xE8};
+  for (uint8_t B : rel32(Flag + Frame.size() + FlagSetup.size() + 4, Second))
+    FlagSetup.push_back(B);
+  for (uint8_t B : {0x83, 0xF8, 0x06, 0x0F, 0x93, 0xC2, 0x8B, 0xC8})
+    FlagSetup.push_back(B);
+  Calls(Flag, FlagSetup, 0);
+  // Both registers of the first position serve something else first: the call
+  // takes the pointer, not the number read through it, which it takes where
+  // that is all XMM0 is for.
+  // mov rcx, [rcx]; movsd xmm0, [rcx+8]; movsd [rcx], xmm0
+  Calls(
+      Owner,
+      {0x48, 0x8B, 0x09, 0xF2, 0x0F, 0x10, 0x41, 0x08, 0xF2, 0x0F, 0x11, 0x01},
+      0);
+  // mov rcx, [rcx]; movsd xmm0, [rcx+8]
+  Calls(Number, {0x48, 0x8B, 0x09, 0xF2, 0x0F, 0x10, 0x41, 0x08}, 0);
+
+  BinaryImage Img = makeImage(Code,
+                              {{Ignores, "ignores"},
+                               {Narrow, "narrow"},
+                               {Second, "second"},
+                               {Install, "install"},
+                               {Ints, "ints"},
+                               {Hole, "hole"},
+                               {Wide, "wide"},
+                               {Reals, "reals"},
+                               {Mixed, "mixed"},
+                               {Many, "many"},
+                               {Joined, "joined"},
+                               {After, "after"},
+                               {Copies, "copies"},
+                               {Flag, "flag"},
+                               {Owner, "owner"},
+                               {Number, "number"}},
+                              {});
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 8 * Entries;
+  Data.Data.resize(Data.Size);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  const va_t First[Entries] = {Ignores, Narrow, Second};
+  for (size_t K = 0; K < Entries; ++K) {
+    for (unsigned B = 0; B < 8; ++B)
+      Data.Data[8 * K + B] = static_cast<uint8_t>(First[K] >> (8 * B));
+    Img.CodePtrRelocSlots.insert(Slot + 8 * K);
+  }
+  Img.Segments.push_back(std::move(Data));
+
+  const std::set<va_t> Functions = {
+      Ignores, Narrow, Second, Install, Ints,   Hole, Wide,  Reals,
+      Mixed,   Many,   Joined, After,   Copies, Flag, Owner, Number};
+  for (const auto &[View, Source] : bothViews(Img, Functions)) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "reals")), 2) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "mixed")), 4) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "owner")), 1) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "number")), 1) << Source;
+    // The vector only moves through XMM0.
+    EXPECT_LE(pointerCallArguments(body(Source, "copies")), 2) << Source;
+    EXPECT_EQ(body(Source, "copies").find("__m128"), std::string::npos)
+        << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + R"(
+static uint64_t seen;
+static uint64_t ints2(uint32_t a, uint32_t b) { return a * 1000u + b; }
+static uint64_t flag2(uint32_t a, uint8_t b) { return a * 10u + b; }
+static uint64_t reals2(double a, double b) {
+  seen = (uint64_t)(a * 8 + b * 2);
+  return 0;
+}
+static uint64_t mixed4(uint32_t a, double b, uint32_t c, double d) {
+  seen = (uint64_t)(a + b * 10 + c * 100 + d * 1000);
+  return 0;
+}
+static uint64_t owner1(const double *a) { return a[0] * 100 + a[1] * 2; }
+static uint64_t number1(double a) { return a * 4; }
+static uint64_t many6(uint32_t a, uint32_t b, uint32_t c, uint32_t d,
+                      uint32_t e, uint32_t f) {
+  return a + 10 * (b + 10 * (c + 10 * (d + 10 * (e + 10ull * f))));
+}
+#define ASK(F, ...) (uint32_t)((uint64_t (*)())(void *)F)(__VA_ARGS__)
+int main(void) {
+  double pair[2] = {1.5, 2.5};
+  (void)pair, (void)reals2, (void)mixed4, (void)number1;
+  if (ASK(ints, 1, 2) || (ASK(wide, 1, 2) & 255) != (2000 & 255)) return 1;
+  ((void (*)(void *))(void *)install)((void *)ints2);
+  if (ASK(ints, 1, 2) != 2004) return 2;
+  if (ASK(hole, 3, 4) != 3009) return 3;
+  if (ASK(wide, 1, 2) != 3000) return 4;
+  if (ASK(joined, 1, 0) != 1008 || ASK(joined, 0, 0) != 70) return 5;
+  if (ASK(after, 5, 6) != 18006) return 6;
+  ((void (*)(void *))(void *)install)((void *)flag2);
+  if (ASK(flag, 0, 2) != 61 || ASK(flag, 0, 1) != 30) return 9;
+  double own[2] = {0.5, 3.5}, *where = own;
+  ((void (*)(void *))(void *)install)((void *)owner1);
+  if (ASK(owner, &where) != 357) return 10;
+#ifdef FLOATS
+  ((void (*)(void *))(void *)install)((void *)reals2);
+  (void)ASK(reals, pair);
+  if (seen != 17) return 7;
+  ((void (*)(void *))(void *)install)((void *)mixed4);
+  (void)ASK(mixed, pair, 4);
+  if (seen != 4 + 15 + 900 + 2500) return 8;
+  ((void (*)(void *))(void *)install)((void *)number1);
+  if (ASK(number, &where) != 14) return 11;
+#endif
+  ((void (*)(void *))(void *)install)((void *)many6);
+  return ASK(many, 1, 2) != 654321;
+}
+)",
+          // HighC's pointer has no prototype, so its calls pass a floating
+          // argument as the integer its register holds.
+          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype",
+           View == std::string("LLVM-C") ? "-DFLOATS" : "-UFLOATS"});
+  }
+}
+
+TEST(Win64CallContract, WhatServedSomethingElseProvesNoArgumentBelowIt) {
+  // As under System V: R9 set for the call alone is its fourth argument, an
+  // address in R9 that the caller loaded through is none, and nor is a number
+  // it copied through XMM2.
+  constexpr va_t Slot = 0x140004000;
+  constexpr va_t Reads = Text, ForCall = Text + 0x10, Passing = Text + 0x30,
+                 Copied = Text + 0x50;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  put(Code, Reads, {0x8D, 0x41, 0x01, 0xC3}); // lea eax, [rcx+1]; ret
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup) {
+    std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+    Body.insert(Body.end(), Setup.begin(), Setup.end());
+    const auto Call = throughSlot(At + Body.size(), Slot);
+    Body.insert(Body.end(), Call.begin(), Call.end());
+    Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+    put(Code, At, Body);
+  };
+  Calls(ForCall, {0x41, 0xB9, 5, 0, 0, 0}); // mov r9d, 5
+  // lea r9, [rcx+8]; mov ecx, [r9]
+  Calls(Passing, {0x4C, 0x8D, 0x49, 0x08, 0x41, 0x8B, 0x09});
+  // movsd xmm2, [rcx]; movsd [rcx+8], xmm2
+  Calls(Copied, {0xF2, 0x0F, 0x10, 0x11, 0xF2, 0x0F, 0x11, 0x51, 0x08});
+  BinaryImage Img = makeImage(Code,
+                              {{Reads, "reads"},
+                               {ForCall, "for_call"},
+                               {Passing, "passing"},
+                               {Copied, "copied"}},
+                              {});
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 8;
+  for (unsigned B = 0; B < 8; ++B)
+    Data.Data.push_back(static_cast<uint8_t>(Reads >> (8 * B)));
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.CodePtrRelocSlots.insert(Slot);
+  Img.Segments.push_back(std::move(Data));
+  for (const auto &[View, Source] :
+       bothViews(Img, {Reads, ForCall, Passing, Copied})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(pointerCallArguments(body(Source, "for_call")), 4) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "passing")), 1) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "copied")), 1) << Source;
   }
 }

@@ -53,6 +53,7 @@ struct BinaryImage;
 struct RelocationEntry;
 class MedDefSiteIndex;
 class MedEntryStackOffsets;
+class MedStackDeltaCache;
 class ValuesLeftByCalls;
 
 /// Local ARM printf wrappers whose register save area feeds a verified
@@ -436,6 +437,11 @@ private:
   std::vector<std::unique_ptr<EntryStackOffsetProof>> EntryOffsets;
   bool Built = false;
 };
+
+/// Whether \p V, what a call finds in a vector register, is a scalar: no
+/// wider than a double, or one widened with zeros, as AArch64 writes the
+/// whole register.  What moves a whole vector may only copy memory.
+bool isScalarValue(const MedVar &V, MedDefSiteIndex &Definitions);
 
 /// Offset of \p V relative to the function-entry stack pointer, following the
 /// SP definition chain through constant add/sub decrements and width casts.

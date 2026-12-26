@@ -442,17 +442,18 @@ ImportedCallSlotFacts importedCallSlotFacts(
     llvm::function_ref<bool(va_t)> HasIntegerABI = {},
     llvm::function_ref<unsigned(va_t)> TransferArgumentBytes = {});
 
-/// The routine whose arguments the indirect call \p Op passes, as
-/// \p ArgumentSources keys it by the address of the function-pointer variable
-/// the call goes through (collectPointerVariableCallees): the call's constant
+/// The function-pointer variable the indirect call \p Op goes through and the
+/// routine whose arguments it passes, as \p ArgumentSources keys it by the
+/// variable's address (collectPointerVariableCallees): the call's constant
 /// slot, or the slot its target was loaded from, by a register or within
 /// the call's own instruction. The slot's address may itself come from one
 /// of \p BoundCells (BinaryImage::BoundObjectCells), as position-independent
 /// code reaches a variable the image exports.
-inline std::optional<va_t> pointerVariableArgumentsFrom(
-    const std::map<va_t, va_t> *ArgumentSources,
-    llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block, size_t Index,
-    const LowOp &Op, const std::map<va_t, va_t> *BoundCells = nullptr) {
+inline std::optional<std::pair<va_t, va_t>>
+pointerVariableCallee(const std::map<va_t, va_t> *ArgumentSources,
+                      llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block,
+                      size_t Index, const LowOp &Op,
+                      const std::map<va_t, va_t> *BoundCells = nullptr) {
   if (!ArgumentSources || ArgumentSources->empty() ||
       Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs == 0)
     return std::nullopt;
@@ -471,7 +472,17 @@ inline std::optional<va_t> pointerVariableArgumentsFrom(
   const auto It = ArgumentSources->find(*Slot);
   if (It == ArgumentSources->end())
     return std::nullopt;
-  return It->second;
+  return *It;
+}
+
+/// The routine alone.
+inline std::optional<va_t> pointerVariableArgumentsFrom(
+    const std::map<va_t, va_t> *ArgumentSources,
+    llvm::ArrayRef<LowBlock> Blocks, const LowBlock &Block, size_t Index,
+    const LowOp &Op, const std::map<va_t, va_t> *BoundCells = nullptr) {
+  const auto Callee = pointerVariableCallee(ArgumentSources, Blocks, Block,
+                                            Index, Op, BoundCells);
+  return Callee ? std::optional(Callee->second) : std::nullopt;
 }
 
 /// The routine of this image a call to an import's stub or through its slot,
