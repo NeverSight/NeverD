@@ -6665,7 +6665,17 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
     // A value is made after its operands: last made first, each one that is
     // read passes that on to what it is computed from. A value nothing
     // reads, such as the masked address a return goes to, reads nothing.
-    for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+    // All that is asked of the values here is whether one of the reads of a
+    // slot is read itself, by a value made after it: the ones made before
+    // the first such read need not be looked at.
+    Value Lowest = static_cast<Value>(Nodes);
+    if (Registers.OnlyGivesValue || !ModuleSlot.empty())
+      Lowest = 1;
+    else
+      for (const auto &[Offset, Save] : Slot)
+        if (Save.Statement != NoStatement)
+          Lowest = std::min(Lowest, SlotBytes.find(Offset)->second.FirstLoad);
+    for (Value V = static_cast<Value>(Nodes); V-- > Lowest;) {
       if (!Used[V])
         continue;
       const ValueNode &N = Values.node(V);
@@ -7302,6 +7312,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         if (SlotUse *Use = Slot(N.A, N.Size)) {
           Use->FirstRead = std::min(Use->FirstRead, N.B);
           Use->FirstValue = std::min(Use->FirstValue, V);
+          Use->FirstLoad = std::min(Use->FirstLoad, V);
         } else
           Dereferences.emplace_back(N.A, N.Size);
       }

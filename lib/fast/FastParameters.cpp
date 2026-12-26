@@ -451,10 +451,9 @@ void ParameterReads::accesses(
       Out.emplace_back(S.A, S.Size);
   if (!(Flow->loadLeaves() & Mask))
     return;
-  for (Value V = 1; V < Values.size(); ++V)
+  for (const Value V : Values.loads())
     if (const ValueNode &N = Values.node(V);
-        N.Kind == ValueKind::Load && N.Aux == 0 && (Flow->leaves(N.A) & Mask) &&
-        !Values.isStack(N.A))
+        N.Aux == 0 && (Flow->leaves(N.A) & Mask) && !Values.isStack(N.A))
       Out.emplace_back(N.A, N.Size);
 }
 
@@ -490,12 +489,17 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
   // the same address there: but a number is no address, and the same
   // number counted or passed elsewhere says nothing of the slot.
   llvm::SmallVector<std::pair<Value, Candidate *>, 8> StoredIn;
+  // By the low bits of a value: most are stored in none of the slots.
+  uint64_t MayBeStored = 0;
+  const auto Bit = [](Value V) { return uint64_t(1) << (V % 64); };
   for (const uint32_t I : Stores)
     if (const Statement &S = Body->Statements[I];
         !(I < LeftOut.size() && LeftOut[I]) &&
         (!Values.isConstant(S.B) || Image(S.B)))
-      if (Candidate *W = Home(Values.stackOffset(S.A)))
+      if (Candidate *W = Home(Values.stackOffset(S.A))) {
         StoredIn.emplace_back(S.B, W);
+        MayBeStored |= Bit(S.B);
+      }
   // The slot whose variable the text names \p V as: a read of the slot,
   // or a value stored in it.
   const auto SlotOf = [&](Value V) -> Candidate * {
@@ -505,9 +509,10 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
                      Values.isStack(N.A)
                  ? Home(Values.stackOffset(N.A))
                  : nullptr;
-    for (const auto &[Stored, W] : StoredIn)
-      if (Stored == V)
-        return W;
+    if (MayBeStored & Bit(V))
+      for (const auto &[Stored, W] : StoredIn)
+        if (Stored == V)
+          return W;
     return nullptr;
   };
   // Memory read or written at a slot's variable, a number of bytes from it,
@@ -694,9 +699,8 @@ void ParameterReads::pointers(
       };
       // Every access says so, of whatever variable: the list given has
       // those of the candidates only where it was made for them.
-      for (Value V = 1; V < Values.size(); ++V)
-        if (const ValueNode &N = Values.node(V);
-            N.Kind == ValueKind::Load && N.Aux == 0)
+      for (const Value V : Values.loads())
+        if (const ValueNode &N = Values.node(V); N.Aux == 0)
           Reaches(N.A);
       for (const Statement &S : Body->Statements)
         if (S.Kind == StatementKind::Store && S.Space == 0)

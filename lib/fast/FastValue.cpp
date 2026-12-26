@@ -106,6 +106,7 @@ void ValueGraph::clear(size_t Expected) {
   Nodes.emplace_back();
   Watched.clear();
   LowEntryReads.clear();
+  Loads.clear();
   Pieces.clear();
   NamedLanes.clear();
   OnlyCounted.clear();
@@ -220,7 +221,12 @@ Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
 
 Value ValueGraph::load(Value Address, uint32_t Order, unsigned Size,
                        uint8_t Space) {
-  return make(ValueKind::Load, NdOp::NOP, Size, Space, Address, Order, 0);
+  const size_t Before = Nodes.size();
+  const Value Read =
+      make(ValueKind::Load, NdOp::NOP, Size, Space, Address, Order, 0);
+  if (Nodes.size() != Before)
+    Loads.push_back(Read);
+  return Read;
 }
 
 Value ValueGraph::result(uint32_t Statement, uint32_t Number, unsigned Size) {

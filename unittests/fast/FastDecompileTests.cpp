@@ -9127,6 +9127,34 @@ TEST(FastDecompile, KeepsASaveWhoseSlotsOwnAddressIsAValue) {
       << Text;
 }
 
+// A save whose slot the function also reads as a value is part of the text,
+// whatever is read of that slot and of others after it:
+//
+//   first:   push %rbx; push %r12; test %edi, %edi; je 1f; call nothing;
+//            1: mov 8(%rsp), %rax; add $1, %rax; mov %rax, (%rsi);
+//            pop %r12; pop %rbx; ret
+//   second:  as first, with mov (%rsp), %rax
+//   nothing: ret
+TEST(FastDecompile, KeepsASaveWhoseSlotIsReadAsAValueBeforeTheRestore) {
+  constexpr uint8_t Code[] = {
+      0x53, 0x41, 0x54, 0x85, 0xff, 0x74, 0x05, 0xe8, 0x34, 0x00, 0x00,
+      0x00, 0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x83, 0xc0, 0x01, 0x48,
+      0x89, 0x06, 0x41, 0x5c, 0x5b, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x53,
+      0x41, 0x54, 0x85, 0xff, 0x74, 0x05, 0xe8, 0x14, 0x00, 0x00, 0x00,
+      0x48, 0x8b, 0x04, 0x24, 0x48, 0x83, 0xc0, 0x01, 0x48, 0x89, 0x06,
+      0x41, 0x5c, 0x5b, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3,
+  };
+  const std::string Text = fasttest::decompile(
+      sysvCaller(Code, "puts"),
+      {{0x401000, "first"}, {0x401020, "second"}, {0x401040, "nothing"}});
+  const std::string First = functionText(Text, "first");
+  EXPECT_NE(First.find("local_8 = rbx;"), std::string::npos) << Text;
+  EXPECT_EQ(First.find("= r12;"), std::string::npos) << Text;
+  const std::string Second = functionText(Text, "second");
+  EXPECT_NE(Second.find("local_10 = r12;"), std::string::npos) << Text;
+  EXPECT_EQ(Second.find("= rbx;"), std::string::npos) << Text;
+}
+
 // The slot of a pushed register is hidden only if no access overlaps it,
 // other than its own restore. Test both ends and a shorter read at the
 // same offset, as well as adjacent reads and an ordinary restore.

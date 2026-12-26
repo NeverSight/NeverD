@@ -118,6 +118,8 @@ public:
   /// its low bytes were first read at: a cell no such value names is read
   /// whole wherever it is read.
   llvm::ArrayRef<Value> lowEntryReads() const { return LowEntryReads; }
+  /// The reads of memory, in the order they were made.
+  llvm::ArrayRef<Value> loads() const { return Loads; }
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
   /// The value the program counter, or the register a call leaves its
@@ -323,6 +325,7 @@ private:
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
   std::vector<Value> LowEntryReads;
+  std::vector<Value> Loads;
   std::vector<Value> Pieces;
   /// Each named operation, in the order they were made, with its lanes.
   std::vector<std::pair<Value, Value>> NamedLanes;

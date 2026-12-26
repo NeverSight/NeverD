@@ -818,6 +818,8 @@ private:
     /// Container on, Span bytes as the slot at Container records.
     bool Array = false;
     uint32_t Span = 0;
+    /// The first value that is a read of the slot, whole or not.
+    Value FirstLoad = UINT32_MAX;
     int64_t Container = 0;
     /// The cell, plus one, of the parameter the slot is: the function keeps
     /// it there from its start and the text names the slot as the parameter.
