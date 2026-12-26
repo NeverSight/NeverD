@@ -15,7 +15,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from check_docs_i18n import LOCALES
-from check_gui_i18n import PLACEHOLDER, messages
+from check_gui_i18n import messages, validate_entries
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 AGENT = REPOSITORY / "tools" / "neverd-harness"
@@ -56,7 +56,7 @@ def check(name, directory, stem, sources, lupdate, errors):
         errors.append(f"{name}: locale files missing {sorted(expected - actual)}, "
                       f"extra {sorted(actual - expected)}")
     try:
-        _, reference = messages(directory / f"{stem}_en.ts")
+        reference_root, reference = messages(directory / f"{stem}_en.ts")
     except (OSError, ET.ParseError, ValueError) as error:
         errors.append(f"{name}: {error}")
         return 0
@@ -67,7 +67,7 @@ def check(name, directory, stem, sources, lupdate, errors):
         if not path.exists():
             continue
         try:
-            root, entries = messages(path)
+            root, entries = (reference_root, reference) if locale == "en" else messages(path)
         except (OSError, ET.ParseError, ValueError) as error:
             errors.append(str(error))
             continue
@@ -76,24 +76,7 @@ def check(name, directory, stem, sources, lupdate, errors):
         if set(entries) != set(reference):
             errors.append(f"{path.name}: missing {sorted(set(reference) - set(entries))!r}; "
                           f"extra {sorted(set(entries) - set(reference))!r}")
-        for key, translation in entries.items():
-            source = key[1]
-            if translation is None or translation.get("type") == "unfinished":
-                errors.append(f"{path.name}: unfinished {key[:2]!r}")
-                continue
-            forms = translation.findall("numerusform") if key[3] == "yes" else [translation]
-            if not forms:
-                errors.append(f"{path.name}: empty plural forms {key[:2]!r}")
-            for form in forms:
-                value = "".join(form.itertext())
-                if not value.strip():
-                    errors.append(f"{path.name}: empty translation {key[:2]!r}")
-                if sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source)):
-                    errors.append(f"{path.name}: placeholder mismatch {key[:2]!r}")
-                if value.count("\n") != source.count("\n"):
-                    errors.append(f"{path.name}: multiline layout mismatch {key[:2]!r}")
-                if locale == "en" and key[3] != "yes" and value != source:
-                    errors.append(f"{path.name}: English catalog differs from source {key[:2]!r}")
+        validate_entries(path, entries, locale, errors, english_plurals=False)
     if lupdate:
         with tempfile.TemporaryDirectory(prefix="neverd-harness-i18n-") as temporary:
             catalog = Path(temporary) / "sources.ts"
