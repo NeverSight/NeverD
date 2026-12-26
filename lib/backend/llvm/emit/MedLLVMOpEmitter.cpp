@@ -30,6 +30,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
@@ -1249,16 +1250,17 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
              isEntryLiveInValue(*CurMedFunc, Saved, Saved.RegOff);
     }();
     const bool FrameAddress =
-        CallerFrame || Read != AArch64ReturnProtectionAddressReads.end();
+        CallerFrame || Read != AArch64ReturnProtectionAddressReads.end() ||
+        (PreserveUnknownSourceValues && Img && CurMedFunc &&
+         publishesX86LinuxFrame(*Img, *CurMedFunc, Op));
     llvm::Value *Val;
     if (FrameAddress) {
       auto *Frame = Builder.CreateIntrinsic(
           llvm::Intrinsic::frameaddress, {Builder.getPtrTy()},
           {Builder.getInt32(CallerFrame ? 1 : 0)});
       llvm_value_provenance::markSemanticProducer(*Frame);
-      Val = Builder.CreatePtrToInt(
-          Frame, CallerFrame ? Builder.getIntNTy(Op.Inputs[1].Size * 8)
-                             : Builder.getInt64Ty());
+      Val = Builder.CreatePtrToInt(Frame,
+                                   Builder.getIntNTy(Op.Inputs[1].Size * 8));
     } else {
       Val = GetInput(1);
     }

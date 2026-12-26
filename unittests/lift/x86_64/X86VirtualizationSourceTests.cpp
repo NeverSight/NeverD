@@ -17363,6 +17363,42 @@ TEST(X86LinuxKernelSource, StoresKeepTheIncomingStackPointerValueNotItsHome) {
   }
 }
 
+TEST(X86LinuxKernelSource, PublishedFramePointerNamesTheCurrentFrame) {
+  enum class Value { Frame, Local, Unframed };
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    for (Value V : {Value::Frame, Value::Local, Value::Unframed}) {
+      SCOPED_TRACE(static_cast<int>(V));
+      const bool Wide = A == Arch::X64;
+      std::vector<uint8_t> Code{0x55}; // push bp
+      auto Word = [&](std::initializer_list<uint8_t> Bytes) {
+        if (Wide)
+          Code.push_back(0x48);
+        Code.insert(Code.end(), Bytes);
+      };
+      if (V != Value::Unframed) {
+        Word({0x89, 0xe5});       // mov bp,sp
+        Word({0x83, 0xec, 0x10}); // sub sp,16
+      }
+      // mov [arg0+8],bp or mov [arg0+8],sp. The unframed case has
+      // precisely the same stack delta as the saved frame link.
+      const unsigned Reg = V == Value::Frame ? 5 : 4;
+      Word({0x89, uint8_t((Wide ? 0x47 : 0x40) | (Reg << 3)), 8});
+      Code.push_back(V == Value::Unframed ? 0x5d : 0xc9); // pop bp or leave
+      Code.push_back(0xc3);
+      auto I = linkedSiteImage(A, std::move(Code), ".data.rel", 8);
+      I.LoadsAtLinkAddress = true;
+      I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+      checkKernelProjection(I, [V](const MedFunc &, llvm::StringRef C) {
+        EXPECT_EQ(C.contains("__builtin_frame_address(0)"), V == Value::Frame)
+            << C.str();
+        EXPECT_TRUE(C.contains("*(volatile ")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, PublishedFrameAddressKeepsIntegerStoreType) {
   // Publish a stack address in a pointer-width field. LLVM can spell the
   // integer as &frame.member, which is not a C integer assignment.
@@ -17661,6 +17697,41 @@ TEST(X86LinuxKernelSource, StoredSuffixDoesNotBecomeAnAnonymousLiteral) {
     checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
       EXPECT_FALSE(C.contains("\"-* \\t\\n\" + 4")) << C.str();
       EXPECT_TRUE(C.contains("neverd.image:")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, RelocatedTablePreservesDistinctStringAddresses) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    // Return table[index]. Equal contents at two distinct addresses must
+    // not let the C compiler pool the two entries into a single literal.
+    const unsigned W = A == Arch::X64 ? 8 : 4;
+    std::vector<uint8_t> Code;
+    if (W == 8)
+      Code.push_back(0x48);
+    Code.insert(Code.end(),
+                {0x8b, 4, uint8_t(W == 8 ? 0xfd : 0x85), 0, 0, 0, 0, 0xc3});
+    llvm::support::endian::write32le(Code.data() + Code.size() - 5, SiteTable);
+    auto I = linkedSiteImage(A, std::move(Code), ".data.rel.ro", W * 2);
+    I.LoadsAtLinkAddress = true;
+    I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+    I.addSymbol("names", SiteTable, W * 2).Origin = NameOrigin::Stated;
+    I.Sections.back().Name = ".rodata";
+    I.Sections.back().Flags = I.Segments.back().Flags = SegmentFlags::Readable;
+    auto *Data = I.Segments.back().Data.data();
+    for (unsigned N : {0u, 1u}) {
+      constexpr char Text[] = "token";
+      std::copy_n(Text, sizeof(Text), Data + (SiteData - SiteTable) + N * 8);
+      llvm::support::endian::write32le(Data + N * W, SiteData + N * 8);
+      I.DataPtrRelocSlots.insert(SiteTable + N * W);
+    }
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      EXPECT_FALSE(C.contains("(uintptr_t)\"token\"")) << C.str();
+      EXPECT_TRUE(C.contains("original loaded image storage") ||
+                  C.count("[] = \"token\";") == 2)
+          << C.str();
       EXPECT_FALSE(C.contains("__builtin_trap"));
     });
   }

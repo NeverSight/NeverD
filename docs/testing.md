@@ -9294,7 +9294,13 @@ adjacent writes in reverse address order. Check the store widths, not
 only the final bytes. Exercise a pointer passed on the stack, a pointer
 returned by a call, and a frame save that is not an output. Publishing
 the address of a frame field through an integer store must still compile
-in all three views. On i386, compare EAX/EDX plus two stacked words with
+in all three views. Compare a published BP with the actual frame address
+at entry after the push, not just with any stack pointer. Exercise a local
+and an unframed push at the same depth as negative controls. For relocated
+string tables, put equal text at distinct targets and compare addresses
+as well as bytes.
+
+On i386, compare EAX/EDX plus two stacked words with
 the corresponding live-ECX case. Check both the wrapper definition and
 the omitted callee declaration; errors on both sides can cancel. With a
 biased table displacement, put an unrelated symbol before the array and

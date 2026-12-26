@@ -5374,8 +5374,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
 
   // A pointer slot the image relocates holds an address, not a number: a
   // table of functions or of data the code reaches through it.  Each target
-  // is declared, data whole, so the slot can name it; a string stays its
-  // literal.  A target table may hold slots of its own.
+  // is declared, data whole, so the slot can name it. A target table may
+  // hold slots of its own.
   const unsigned PointerBytes = pointerBytes(Opts.TheArch);
   // Those slots and the ones a data symbol binds, in address order.  The
   // image's sets and the bindings are read where they are: an image
@@ -5456,6 +5456,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
           noteObjectExternAddress(Target);
         } else if (sizedObjectAt(Target)) {
           NoteWhole(Target, nullptr, false);
+        } else if (Opts.Image->X86LinuxSites && !ImageObjects.count(Target)) {
+          // The address in a linked kernel table can escape through a load
+          // or a whole-record copy. Give equal strings at distinct addresses
+          // distinct storage instead of letting the compiler pool literals.
+          const Segment *Seg = Opts.Image->getSegmentFor(Target);
+          if (Seg && !Seg->isWritable() && stringLiteral(Target))
+            noteImageAddress(Target);
         }
         // Only a slot whose target C names gains from holding its address.
         Obj.HoldsPointers |=
@@ -5509,6 +5516,12 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         continue;
       const va_t Target =
           readPtr(Slot, PointerBytes == 8, archLittleEndian(Opts.TheArch));
+      // A relocated kernel slot must use that same object even if this
+      // unit only loads one pointer rather than indexing the whole table.
+      if (Opts.Image->X86LinuxSites &&
+          Opts.Image->DataPtrRelocSlots.count(Addr) &&
+          ImageObjects.count(Target))
+        continue;
       const Segment *Seg = Opts.Image->getSegmentFor(Target);
       if (!Seg || Seg->isWritable())
         continue;
