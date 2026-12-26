@@ -92,14 +92,19 @@ def check(name, directory, stem, sources, lupdate, errors):
             if result.returncode:
                 errors.append(f"{name}: lupdate failed: {result.stderr}")
             else:
-                _, found = messages(catalog)
-                if aliases:
-                    _, desktop = messages(AGENT / "i18n/neverd-harness_en.ts")
-                    found = {key: value for key, value in found.items() if key not in desktop or key in reference}
-                if set(found) != set(reference):
+                try:
+                    _, extracted = messages(catalog)
+                    found = set(extracted)
+                    if aliases:
+                        _, desktop = messages(AGENT / "i18n/neverd-harness_en.ts")
+                        found -= set(desktop) - set(reference)
+                except (OSError, ET.ParseError, ValueError) as error:
+                    errors.append(f"{name}: {error}")
+                    return len(reference)
+                if found != set(reference):
                     errors.append(f"{name}: English catalog is stale: missing "
-                                  f"{sorted(set(found) - set(reference))!r}; obsolete "
-                                  f"{sorted(set(reference) - set(found))!r}")
+                                  f"{sorted(found - set(reference))!r}; obsolete "
+                                  f"{sorted(set(reference) - found)!r}")
     return len(reference)
 
 

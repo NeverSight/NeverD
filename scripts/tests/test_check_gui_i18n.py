@@ -57,6 +57,40 @@ class TranslationCatalogTests(unittest.TestCase):
             self.assertTrue(any("test_ar.ts: missing translation context name" in e for e in errors))
             self.assertTrue(any("test_de.ts: empty translation" in e for e in errors))
 
+    def test_terminal_can_share_only_existing_desktop_keys(self):
+        def catalog(*contexts):
+            return '<TS language="en">' + "".join(
+                f"<context><name>{context}</name><message><source>Open</source>"
+                "<translation>Open</translation></message></context>" for context in contexts) + "</TS>"
+
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory) / "terminal"
+            agent = Path(directory) / "agent"
+            for root in (tui, agent):
+                (root / "i18n").mkdir(parents=True)
+            (tui / "i18n/test_en.ts").write_text(catalog("TerminalText"), encoding="utf-8")
+            desktop = agent / "i18n/neverd-harness_en.ts"
+            desktop.write_text(catalog("Main"), encoding="utf-8")
+
+            def extract(command, **kwargs):
+                self.assertIn("translate+=guiText", command)
+                path = Path(command[command.index("-ts") + 1])
+                path.write_text(catalog("TerminalText", "Main"), encoding="utf-8")
+                return harness.subprocess.CompletedProcess(command, 0)
+
+            def check():
+                errors = []
+                with (patch.object(harness, "HARNESS_TUI", tui), patch.object(harness, "AGENT", agent),
+                      patch.object(harness, "LOCALES", ()), patch.object(harness.subprocess, "run", extract)):
+                    harness.check("Terminal", tui / "i18n", "test", lambda: [], "lupdate", errors)
+                return errors
+
+            self.assertEqual(check(), [])
+            desktop.write_text(catalog("DifferentContext"), encoding="utf-8")
+            self.assertIn("Main", str(check()))
+            desktop.write_text("<broken", encoding="utf-8")
+            self.assertTrue(check())
+
     def test_valid_catalog_keeps_distinct_comment_and_plural_keys(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "catalog.ts"
