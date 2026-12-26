@@ -26,6 +26,7 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/ObjC/ObjCBlockCallHints.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -655,12 +656,14 @@ private:
       nullptr;
   const std::map<va_t, FormattedCall> *FormattedCalls = nullptr;
   const std::map<va_t, FormattedCall> *OwnFormattedCalls = nullptr;
-  /// Argument registers DispatchCallDefinedArgs tracks, one bit each.
+  /// Argument registers a CallSetupBytes tracks.
   static constexpr size_t kTrackedArgSlots = 8;
-  /// The calling convention's argument registers (bit I = its Ith integer
-  /// argument register) defined on every path to the dispatcher or variadic
-  /// call being converted.
-  uint8_t DispatchCallDefinedArgs = 0;
+  /// How many low bytes of each of the calling convention's integer argument
+  /// registers the function sets on every path to a call, after any earlier
+  /// call: 0 for none, 1 where some path only writes DL.
+  using CallSetupBytes = std::array<uint8_t, kTrackedArgSlots>;
+  /// Those of the dispatcher or variadic call being converted.
+  CallSetupBytes DispatchCallSetup{};
 
   /// GOT/pointer-slot VAs holding a stack-probe import; see setStackProbeSlots.
   /// Null/empty until the pipeline (which has the loaded import tables)

@@ -423,6 +423,9 @@ struct PipelineResult {
   SharedValue<std::map<va_t, GPRReadWidths>> CallEntryReadGPRs;
   /// Incoming GPR values proved unobserved independently of argument inference.
   SharedValue<std::map<va_t, GPRFamilyMask>> CallUnreadGPRs;
+  /// The instructions that store an argument register to its home slot where
+  /// nothing reads it there (LocalRegisterEffect::UnreadHomeSpills).
+  SharedValue<std::set<va_t>> UnreadHomeSpills;
   /// For each function-pointer variable a call may go through, by address,
   /// the key of the routine whose summary gives that call its arguments: the
   /// routine the variable starts at (collectPointerVariableCallees), or the

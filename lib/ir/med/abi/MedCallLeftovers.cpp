@@ -120,7 +120,7 @@ bool returnLeavesEntryValue(const MedFunc &Func, const MedBlock &Block,
   while (!Work.empty()) {
     const auto [Current, End] = Work.back();
     Work.pop_back();
-    if (!Current->ExceptionalPreds.empty())
+    if (Current->isRuntimeEntry())
       return false;
     for (size_t I = End; I-- > 0;) {
       const MedOp &Op = Current->Ops[I];
@@ -267,8 +267,9 @@ ValuesLeftByCalls::ValuesLeftByCalls(const MedFunc &Func,
   // A register SSA defines at the entry of a landing pad, which the unwinder
   // leaves unspecified (MedSSA: the 0 that stands for any value), holds what
   // no instruction set, as a call's clobber does: it supplies no argument.
+  // Nor does what the unwinder resumes the function with for a handler.
   auto padEntry = [](const MedBlock &Block, const MedOp &Op) {
-    return !Op.Dead && !Block.ExceptionalPreds.empty() && Op.OriginSeq < 0 &&
+    return !Op.Dead && Block.isRuntimeEntry() && Op.OriginSeq < 0 &&
            Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
            Op.Addr == Block.StartAddr && Op.Inputs[0].isConst() &&
            Op.Output.Kind == MedVar::Reg && Op.Output.Size;

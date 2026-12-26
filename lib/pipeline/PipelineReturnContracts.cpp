@@ -150,6 +150,10 @@ enum class ReturnedValue : uint8_t {
   /// A system call's result, which the call writes to the return register
   /// whatever the function means: a value where a caller reads it.
   SystemCallResult,
+  /// What the exception runtime leaves in the register where it resumes the
+  /// function for a termination handler (MedBlockRole::HandlerResume), whatever
+  /// the function means: a value where a caller reads it.
+  RuntimeResult,
   /// The GOT address reloaded from its spill: no value the function means,
   /// unless a caller reads what a call to it returns.  A read the stack model
   /// places on the spill slot by mistake looks the same: after a
@@ -211,7 +215,14 @@ struct ReturnClassification {
 };
 
 struct ReturnRegister {
-  enum class Origin : uint8_t { Unresolved, Definition, Entry, VoidCall };
+  enum class Origin : uint8_t {
+    Unresolved,
+    Definition,
+    Entry,
+    VoidCall,
+    /// Only the exception runtime sets it (ReturnedValue::RuntimeResult).
+    Runtime
+  };
 
   Origin From = Origin::Unresolved;
   const MedVar *Value = nullptr;
@@ -238,6 +249,8 @@ struct FunctionFacts {
   /// there: an explicitly void one, or one with a float result
   /// (returnsFloatElsewhere).
   std::set<ValueKey> VoidCallClobbers;
+  /// What the exception runtime leaves there (ReturnedValue::RuntimeResult).
+  std::set<ValueKey> RuntimeResults;
   using Join = return_contract::PhiSite;
   ValueMap<Join> Phis;
   /// How this function uses what its calls to one function of this image
@@ -406,6 +419,7 @@ public:
       return *Local;
 
     std::optional<ReturnRegister> Common;
+    bool Resumed = false;
     llvm::SmallPtrSet<const MedBlock *, 8> Visited;
     llvm::SmallVector<const MedBlock *, 8> Work;
     const auto Agree = [&](ReturnRegister Register) {
@@ -434,6 +448,12 @@ public:
       return {};
     while (!Work.empty()) {
       const MedBlock *Pred = Work.pop_back_val();
+      // Where the function's own code reaches the return as well, what that
+      // brings shows what the function means.
+      if (Pred->Role == MedBlockRole::HandlerResume) {
+        Resumed = true;
+        continue;
+      }
       if (const auto Known = Ends.find(Pred); Known != Ends.end()) {
         if (!Agree(Known->second))
           return {};
@@ -446,7 +466,7 @@ public:
       }
     }
     if (!Common)
-      return {};
+      return Resumed ? ReturnRegister{Origin::Runtime} : ReturnRegister{};
     // All reachable witnesses agreed, so each transparent block visited by
     // this walk has that same value at its end.
     for (const MedBlock *Pred : Visited)
@@ -705,6 +725,13 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
     }
     for (const MedOp &Op : Block.Ops) {
       Facts.HasScalarShift |= return_contract::isScalarShift(Op);
+      if (Block.Role == MedBlockRole::HandlerResume) {
+        if (writesReturnRegister(Op, Op.Output, TRI))
+          Facts.RuntimeResults.insert(keyOf(Op.Output));
+        Facts.Defs.try_emplace(keyOf(Op.Output), &Op);
+        Demand.define(Op);
+        continue;
+      }
       Facts.WritesReturnRegister |=
           writesReturnRegister(Op, Op.Output, TRI) ||
           llvm::any_of(Op.IntrinsicOutputs, [&](const MedVar &Output) {
@@ -2045,6 +2072,9 @@ private:
         case ReturnRegister::Origin::VoidCall:
           F.Paths.push_back(ReturnedValue::Nothing);
           break;
+        case ReturnRegister::Origin::Runtime:
+          F.Paths.push_back(ReturnedValue::RuntimeResult);
+          break;
         case ReturnRegister::Origin::Unresolved:
           if (!Site.Call && UnwrittenSEH) {
             F.Paths.push_back(ReturnedValue::Incoming);
@@ -2093,6 +2123,7 @@ private:
     F.Defs = ValueMap<const MedOp *>();
     F.IntrinsicOutputDefs = ValueMap<const MedOp *>();
     F.VoidCallClobbers.clear();
+    F.RuntimeResults.clear();
     F.Phis = decltype(F.Phis)();
     F.Returns = {};
   }
@@ -2591,6 +2622,8 @@ private:
     if (!F.VoidCallClobbers.empty() && F.VoidCallClobbers.count(Key)) {
       return Record(ReturnedValue::Nothing);
     }
+    if (F.RuntimeResults.count(Key))
+      return Record(ReturnedValue::RuntimeResult);
     // What a stack protector check leaves in the register shows the
     // function means no value: a compiler makes the check there only where
     // the register holds no result.
@@ -2913,6 +2946,7 @@ private:
       case ReturnedValue::Incoming:
       case ReturnedValue::ARMGuard:
       case ReturnedValue::SystemCallResult:
+      case ReturnedValue::RuntimeResult:
       case ReturnedValue::ReloadedGOTAddress:
         ++UnlessRead;
         break;

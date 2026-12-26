@@ -790,6 +790,28 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
       lowerCompareTreeSwitch(Func, Med, *Tree, PhiCopies, PhiArgVars);
     else
       insertPhiCopies(Func, CurBlock, BlkIdx, BlkBodyStart, PhiCopies);
+    // The `__finally` clause that jumps to the block the runtime resumes at
+    // sets what it brings there.  No other code runs this, and a jump from
+    // here would tie that block to the end of the function.
+    if (CurBlock.Role == MedBlockRole::HandlerResume) {
+      if (Func.Body.size() == BlkBodyStart)
+        continue;
+      const va_t Entry = sehResumeEntry(
+          medBlockCodeAddress(Med.Blocks[CurBlock.Succs.front()]));
+      for (size_t I = BlkBodyStart; I < Func.Body.size(); ++I)
+        Func.Body[I].Addr = Entry;
+      HighStmt Label;
+      Label.Kind = StmtKind::Block;
+      Label.Addr = Entry;
+      Func.Body.insert(Func.Body.begin() + static_cast<ptrdiff_t>(BlkBodyStart),
+                       std::move(Label));
+      HighStmt End;
+      End.Kind = StmtKind::Goto;
+      End.Addr = Entry;
+      End.GotoTarget = InvalidVA;
+      Func.Body.push_back(std::move(End));
+      continue;
+    }
     // The MedIR CFG may thread an empty branch block out of the false edge.
     // Its successor then need not be the next block in source order. Preserve
     // that transfer after the false-edge PHI copies, using the explicit taken
@@ -929,7 +951,7 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
   // A block no branch reaches is entered from outside the CFG (an __except
   // handler runs from the exception dispatcher); it needs the same anchor.
   for (size_t B = 1; B < Med.Blocks.size(); ++B)
-    if (Med.Blocks[B].Preds.empty())
+    if (!Med.hasOwnPredecessor(Med.Blocks[B]))
       BranchEntries.insert(Med.Blocks[B].StartAddr);
   if (std::none_of(MissingEntries.begin(), MissingEntries.end(),
                    [&](const std::pair<size_t, va_t> &Missing) {

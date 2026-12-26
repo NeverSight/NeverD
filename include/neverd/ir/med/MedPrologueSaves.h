@@ -230,8 +230,12 @@ bool judgesUnreadPushes(Arch Architecture, BinaryFormat Format);
 /// go: any other block may hold registers the dispatcher set.  A function that
 /// keeps the registers of the code it interrupted (keepsInterruptedRegisters)
 /// was not called: its scratch registers hold values, and every store stays.
+/// \p Unread names the instructions whose stores nothing reads as such a value,
+/// code handed an address in the slot included
+/// (PipelineResult::UnreadHomeSpills).
 void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
-                                BinaryFormat Format);
+                                BinaryFormat Format,
+                                const std::set<va_t> &Unread = {});
 
 /// The stores of \p Func into its own frame that leave nothing anyone reads
 /// back: no load on a path from the store, no stack variable, no access at an

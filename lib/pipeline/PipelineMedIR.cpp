@@ -183,7 +183,8 @@ void prepareMedStackAccesses(MedFunc &Func, const LowFunc &Source,
                              const MedCallReturnRanges *CallReturns,
                              bool WaitForCalleeFacts,
                              bool CallFreeMachineSource) {
-  Func.EntryKind = functionEntryKind(Func, Image.stackEntryKindAt(Func.Entry));
+  Func.EntryKind = functionEntryKind(Func, Image.stackEntryKindAt(Func.Entry),
+                                     Image.Arch, Image.abiFormat());
   // Tentative display bodies retain their physical operations. Native source
   // frame proofs cannot reject that view or turn it into an executable ABI.
   if (Projection != MedStackProjection::Source || Func.AnalysisOnly)
@@ -1260,7 +1261,8 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       markUnreadStackArgumentStores(Func, Image,
                                     Result.CallUserPrototypes.get());
     }
-    markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat());
+    markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat(),
+                               Result.UnreadHomeSpills.get());
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
     // Some lockdep builds never consume the historical nested argument
     // in x1, but still consume the return address in x2. Keep its position.

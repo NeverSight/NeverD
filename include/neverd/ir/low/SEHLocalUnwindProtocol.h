@@ -101,6 +101,19 @@ struct LowSEHLocalUnwind {
   bool OnlyExitsName = false;
 };
 
+/// What a function's termination handlers' own local unwinds of its frame name.
+struct LowSEHHandlerUnwinds {
+  /// By address in the function, the handlers that name it. Nothing but such
+  /// calls does: a handler's own local unwind names its target for no other
+  /// entry.
+  std::map<va_t, std::set<va_t>> Targets;
+  /// Each such handler that leaves by its local unwind on every way out, with
+  /// the one target it names, when no row of the table guards that target.
+  std::map<va_t, va_t> Resumes;
+  /// SEHLocalUnwindConvention::ResumeReturnValue.
+  std::optional<uint64_t> ResumeReturnValue;
+};
+
 /// A call of the routine that keeps its runtime form although the function's
 /// frame certifies, and why.
 struct LowSEHLocalUnwindRefusal {
@@ -188,19 +201,14 @@ sehLocalUnwindConvention(const LowFunc &Function, const TargetRegInfo &TRI,
 /// run on.  Any other shape refuses the function, and its calls keep their
 /// runtime form.  A call the conditions on the call itself exclude keeps its
 /// runtime form as well, with its reason in \p Refused when given.
-/// \p HandlerTargets, when given, receives the addresses in the function its
-/// out-of-line termination handlers pass the routine with this frame and that
-/// nothing but such calls names: a handler's own local unwind names its target
-/// for no other entry.  \p HandlerResumes, when given, receives each such
-/// termination handler that leaves by its local unwind on every way out, with
-/// the one target it names, when no row of the table guards that target.
+/// \p Handlers, when given, receives what the function's out-of-line
+/// termination handlers pass the routine with this frame.
 llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
     const LowFunc &Function, const BinaryImage &Image, const TargetRegInfo &TRI,
     const std::map<va_t, const LowFunc *> &Bodies, size_t &WorkRemaining,
     const std::map<va_t, GPRFamilyMask> *Unread = nullptr,
     std::vector<LowSEHLocalUnwindRefusal> *Refused = nullptr,
-    std::set<va_t> *HandlerTargets = nullptr,
-    std::map<va_t, va_t> *HandlerResumes = nullptr);
+    LowSEHHandlerUnwinds *Handlers = nullptr);
 
 } // namespace neverd
 

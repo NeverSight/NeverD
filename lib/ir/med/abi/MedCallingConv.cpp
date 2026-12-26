@@ -1172,6 +1172,41 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   llvm::DenseSet<ValueKey> ActiveTrace;
   llvm::DenseMap<std::pair<ValueKey, int>, std::optional<int64_t>> TraceMemo;
   unsigned CycleCuts = 0;
+  // The offset of each join found in a cycle, asked for once, and the values a
+  // frame address reaches: no other join has one.
+  llvm::DenseMap<ValueKey, std::optional<int64_t>> CyclicJoins;
+  std::optional<llvm::DenseSet<ValueKey>> FrameAddresses;
+  const auto holdsFrameAddress = [&](const MedVar &Value) {
+    const auto Holds = [&](const MedVar &V) {
+      return (V.Kind == MedVar::Reg && V.RegOff == SpOff) ||
+             FrameAddresses->contains(med_calling_conv_detail::valueKey(V));
+    };
+    if (FrameAddresses)
+      return Holds(Value);
+    FrameAddresses.emplace();
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      const auto Reach = [&](const MedVar &V) {
+        if (!V.isConst() && !Holds(V))
+          Changed |=
+              FrameAddresses->insert(med_calling_conv_detail::valueKey(V))
+                  .second;
+      };
+      for (const MedBlock &Block : Func.Blocks) {
+        for (const PhiNode &Phi : Block.Phis)
+          if (llvm::any_of(Phi.Args,
+                           [&](const auto &Arg) { return Holds(Arg.second); }))
+            Reach(Phi.Output);
+        for (const MedOp &Op : Block.Ops)
+          if (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ADD ||
+              Op.Opcode == NdOp::INT_SUB)
+            for (uint8_t K = 0; K < Op.NumInputs; ++K)
+              if (Holds(Op.Inputs[K]))
+                Reach(Op.Output);
+      }
+    }
+    return Holds(Value);
+  };
   std::function<std::optional<int64_t>(const MedVar &, int)> traceOff;
   auto traceDef = [&](const MedVar &V, const ValueKey &Key,
                       int Depth) -> std::optional<int64_t> {
@@ -1266,14 +1301,19 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
     // The active node may be a push *after* the SP join. Ask for the
     // join itself when unwinding a cycle. Solve interlocking SP updates
     // together; a path-local backedge assumption cannot prove those joins.
-    if (!Offset && CycleCuts != CutsBefore && V.Kind == MedVar::Reg &&
-        V.RegOff == SpOff && V.Size == Slot &&
-        (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
-        Fmt == BinaryFormat::ELF && UniquePhis.count(Key) && Image &&
-        isLinuxKernelTypeImage(*Image)) {
-      Offset = EntryOffsets.queryCyclicSP(V);
-      if (!Offset && TargetArch == Arch::X64)
-        Offset = EntryOffsets.query(V);
+    // One is in every loop whose body an exception handler rejoins: the
+    // handler starts with the frame's stack pointer, or its frame pointer.
+    if (!Offset && CycleCuts != CutsBefore && V.Size == TRI.PointerSize &&
+        UniquePhis.count(Key) && holdsFrameAddress(V)) {
+      const auto [Join, New] = CyclicJoins.try_emplace(Key);
+      if (New) {
+        Join->second = EntryOffsets.queryCyclicSP(V);
+        if (!Join->second && TargetArch == Arch::X64 &&
+            Fmt == BinaryFormat::ELF && V.RegOff == SpOff && Image &&
+            isLinuxKernelTypeImage(*Image))
+          Join->second = EntryOffsets.query(V);
+      }
+      Offset = Join->second;
     }
     if (CycleCuts == CutsBefore || Offset)
       TraceMemo.try_emplace({Key, Depth}, Offset);
@@ -2397,7 +2437,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           : std::nullopt;
   // A routine with fixed operands takes no stack word: a register stub writes
   // the slots it passes on itself, and a write barrier's frame is its own.
-  if (!Func.IsVariadic && !GoFixedOperands &&
+  // Nor does one a processor exception enters: those words are the machine
+  // frame's (MedFunc::EntryFrameWords).
+  if (!Func.IsVariadic && !GoFixedOperands && !Func.EntryMachineFrameBytes &&
       (!BoundRegisters || BoundStackWords || InterruptFrame)) {
     // A hidden-result wrapper still sees a physical entry body. Its callee
     // declaration gives the object boundaries even without typed parameters.

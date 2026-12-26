@@ -9179,6 +9179,384 @@ TEST(Win64CallContract, ASelectedCallerUsesTheOmittedRoutinesWin64WordPair) {
   }
 }
 
+TEST(Win64CallContract, ADeclaredRoutineReturnsWhatItsPrototypeSays) {
+  // The routine writes RDX on every way out, as IoGetRelatedDeviceObject does
+  // with the device it looks at last, and use() reads RDX behind a call of it.
+  // Two words are its result only where no prototype says it returns a
+  // pointer.
+  constexpr va_t Next = Text + 0x20;
+  std::vector<uint8_t> Code(0x30, 0xCC);
+  std::vector<uint8_t> Use = {0x48, 0x83, 0xEC, 0x28, 0xE8}; // call next
+  for (uint8_t B : rel32(Text + 9, Next))
+    Use.push_back(B);
+  Use.insert(Use.end(), {0x48, 0x01, 0xD0, // add rax, rdx
+                         0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Text, Use);
+  put(Code, Next,
+      {0x48, 0x8B, 0x01,       // mov rax, [rcx]
+       0x48, 0x8B, 0x50, 0x08, // mov rdx, [rax+8]
+       0xC3});
+  for (const char *Name : {"next", "IoGetRelatedDeviceObject"}) {
+    SCOPED_TRACE(Name);
+    const BinaryImage Img = makeImage(Code, {{Text, "use"}, {Next, Name}}, {});
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    const auto Body = llvm::find_if(
+        Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Next; });
+    ASSERT_NE(Body, Result.MedFuncs.end());
+    EXPECT_EQ(Body->MultiReturn.size(),
+              llvm::StringRef(Name) == "next" ? 2u : 0u);
+  }
+}
+
+TEST(Win64CallContract, AnArgumentSetInItsLowByteIsThatByte) {
+  // `mov dl, 1` before a call leaves the rest of RDX as the last call left
+  // it.  The compiler passes a BOOLEAN there, so the callback behind the
+  // control-flow-guard dispatcher takes one byte, not a word whose upper
+  // bytes nothing set.  pick() writes the whole register on one of the two
+  // ways to its call, and the callback reads no more there.
+  constexpr va_t Pick = Text + 0x40, Dispatch = Text + 0x80;
+  std::vector<uint8_t> Code(0x90, 0xCC);
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup) {
+    std::vector<uint8_t> F = {0x53,                   // push rbx
+                              0x48, 0x83, 0xEC, 0x20, // sub rsp, 20h
+                              0x48, 0x89, 0xCB};      // mov rbx, rcx
+    const auto Value = throughSlot(At + F.size(), slot(0));
+    F.insert(F.end(), Value.begin(), Value.end()); // call [value_of]
+    F.insert(F.end(), Setup.begin(), Setup.end());
+    F.insert(F.end(), {0x48, 0x89, 0xC1, // mov rcx, rax
+                       0x48, 0x8B, 0x03, // mov rax, [rbx]
+                       0xE8});           // call _guard_dispatch_icall
+    for (uint8_t B : rel32(At + F.size() + 4, Dispatch))
+      F.push_back(B);
+    F.insert(F.end(), {0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+    put(Code, At, F);
+  };
+  Calls(Text, {0xB2, 0x01});                 // mov dl, 1
+  Calls(Pick, {0x83, 0xF8, 0x29,             // cmp eax, 41
+               0x74, 0x07,                   // je past the next two
+               0xBA, 0x02, 0x00, 0x00, 0x00, // mov edx, 2
+               0xEB, 0x02,                   // jmp past the next
+               0xB2, 0x01});                 // mov dl, 1
+  put(Code, Dispatch, {0xFF, 0xE0});         // jmp rax
+  const BinaryImage Img = makeImage(
+      std::move(Code),
+      {{Text, "notify"}, {Pick, "pick"}, {Dispatch, "_guard_dispatch_icall"}},
+      {"value_of"});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text, Pick};
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    OS.flush();
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    // The LLVM C view declares no import it has no prototype for.
+    source_call_execution_test::compileAndRun(
+        (LLVM ? "#include <stdint.h>\nuint64_t value_of(uint64_t) "
+                "__asm__(\"value_of\");\n"
+              : "") +
+        Source + R"C(
+static uint64_t value;
+uint64_t value_provider(void) __asm__("value_of");
+uint64_t value_provider(void) { return value; }
+static uint64_t callback(uint64_t first, uint8_t flag) { return first + flag; }
+int main(void) {
+  uintptr_t object = (uintptr_t)&callback;
+  value = 41;
+  if ((uint32_t)((uint64_t (*)(void *))notify)(&object) != 42 ||
+      (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42)
+    return 1;
+  value = 40;
+  return (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42;
+}
+)C");
+  }
+}
+
+TEST(Win64CallContract, ALocalInAnArgumentsHomeSlotIsNoParameter) {
+  // MSVC gives wait()'s counter the home slot of R8, which the function does
+  // not take, and stores the register there first:
+  //   wait(cell): mov [rsp+18h], r8; ...; and dword [rsp+40h], 0
+  //               lea rcx, [rsp+40h]; call spin; return *cell + counter
+  // spin() counts in the four bytes, so nothing reads what R8 held.  use()
+  // calls an import before it, which leaves nothing in R8 to pass.  In both()
+  // a structure of two ints comes by value and has its second member set to
+  // 0, one its routine reads: that one is a parameter.
+  constexpr va_t Wait = Text + 0x40, Spin = Text + 0x80;
+  constexpr va_t Both = Text + 0x90, Sum = Text + 0xC0;
+  std::vector<uint8_t> Code(0xD0, 0xCC);
+  std::vector<uint8_t> Use = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+  const auto Cell = throughSlot(Text + 4, slot(0));    // call [cell_of]
+  Use.insert(Use.end(), Cell.begin(), Cell.end());
+  Use.insert(Use.end(), {0x48, 0x89, 0xC1, 0xE8}); // mov rcx, rax; call wait
+  for (uint8_t B : rel32(Text + Use.size() + 4, Wait))
+    Use.push_back(B);
+  Use.insert(Use.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Text, Use);
+  std::vector<uint8_t> W = {0x4C, 0x89, 0x44, 0x24, 0x18, // mov [rsp+18h], r8
+                            0x53,                         // push rbx
+                            0x48, 0x83, 0xEC, 0x20,       // sub rsp, 20h
+                            0x48, 0x89, 0xCB,             // mov rbx, rcx
+                            0x83, 0x64, 0x24, 0x40,       // and dword
+                            0x00,                         //   [rsp+40h], 0
+                            0x48, 0x8D, 0x4C, 0x24, 0x40, // lea rcx, [rsp+40h]
+                            0xE8};                        // call spin
+  for (uint8_t B : rel32(Wait + W.size() + 4, Spin))
+    W.push_back(B);
+  W.insert(W.end(), {0x8B, 0x03,             // mov eax, [rbx]
+                     0x03, 0x44, 0x24, 0x40, // add eax, [rsp+40h]
+                     0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+  put(Code, Wait, W);
+  put(Code, Spin, {0xFF, 0x01, 0xC3}); // inc dword [rcx]; ret
+  std::vector<uint8_t> S = {0x48, 0x89, 0x4C, 0x24, 0x08, // mov [rsp+8], rcx
+                            0x48, 0x83, 0xEC, 0x28,       // sub rsp, 28h
+                            0x83, 0x64, 0x24, 0x34, 0x00, // and dword [rsp+34h]
+                            0x48, 0x8D, 0x4C, 0x24, 0x30, // lea rcx, [rsp+30h]
+                            0xE8};                        // call sum
+  for (uint8_t B : rel32(Both + S.size() + 4, Sum))
+    S.push_back(B);
+  S.insert(S.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Both, S);
+  // mov eax, [rcx]; add eax, [rcx+4]; ret
+  put(Code, Sum, {0x8B, 0x01, 0x03, 0x41, 0x04, 0xC3});
+  const BinaryImage Img = makeImage(std::move(Code),
+                                    {{Text, "use"},
+                                     {Wait, "wait_for"},
+                                     {Spin, "spin"},
+                                     {Both, "both"},
+                                     {Sum, "sum"}},
+                                    {"cell_of"});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    OS.flush();
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    const auto Parameters = [&](const char *Name) {
+      const std::string Text = body(Source, Name);
+      const std::string Head = Text.substr(0, Text.find('\n'));
+      return Head.find("(void)") != std::string::npos
+                 ? 0
+                 : 1 + llvm::count(Head.substr(Head.find('(')), ',');
+    };
+    EXPECT_EQ(Parameters("wait_for"), 1) << Source;
+    EXPECT_EQ(Parameters("both"), 1) << Source;
+    // The LLVM C view declares no import it has no prototype for.
+    source_call_execution_test::compileAndRun(
+        (LLVM ? "#include <stdint.h>\nuint64_t cell_of(void) "
+                "__asm__(\"cell_of\");\n"
+              : "") +
+        Source + R"C(
+static int32_t cell = 41;
+uint64_t cell_provider(void) __asm__("cell_of");
+uint64_t cell_provider(void) { return (uintptr_t)&cell; }
+int main(void) {
+  return (uint32_t)use() != 42 ||
+         (uint32_t)both(UINT64_C(0x2A00000007)) != 7;
+}
+)C");
+  }
+}
+
+TEST(Win64CallContract, ALocalInAHomeSlotMakesNoVariadicRoutine) {
+  // reuse() is done with R9 and keeps a local in its home slot, whose address
+  // it passes on; its fifth and sixth arguments lie right behind.  A caller
+  // that leaves R9 unset still passes both.
+  //   caller(n):  sub rsp, 38h; mov qword [rsp+28h], 70
+  //               mov qword [rsp+20h], 5; mov r8d, 3; mov edx, 2; call reuse
+  //               add rsp, 38h; ret
+  //   reuse:      mov [rsp+20h], r9; sub rsp, 28h; (the local is zero)
+  //               lea r9, [rsp+48h]; mov r8, [rsp+50h]; call sum
+  //               mov eax, [rsp+48h]; add rax, [rsp+58h]; add rsp, 28h; ret
+  //   sum:        lea rax, [rcx+rdx*2]; add rax, r8; add [r9], eax; ret
+  constexpr va_t Reuse = Text + 0x40, Sum = Text + 0x80;
+  const std::vector<uint8_t> Zeroes[] = {
+      {0x48, 0x83, 0x64, 0x24, 0x48, 0x00},  // and qword ptr [rsp+48h], 0
+      {0x31, 0xC0, 0x89, 0x44, 0x24, 0x48}}; // xor eax, eax; mov [rsp+48h], eax
+  for (const std::vector<uint8_t> &Zero : Zeroes) {
+    SCOPED_TRACE(Zero.front() == 0x31 ? "the low half" : "the whole slot");
+    std::vector<uint8_t> Code(0xA0, 0xCC);
+    const auto Calls = [&](va_t At, std::vector<uint8_t> F, va_t To,
+                           std::vector<uint8_t> Rest) {
+      F.push_back(0xE8);
+      for (uint8_t B : rel32(At + F.size() + 4, To))
+        F.push_back(B);
+      F.insert(F.end(), Rest.begin(), Rest.end());
+      put(Code, At, F);
+    };
+    Calls(Text, {0x48, 0x83, 0xEC, 0x38,                    // sub rsp, 38h
+                 0x48, 0xC7, 0x44, 0x24, 0x28, 70, 0, 0, 0, // mov [rsp+28h], 70
+                 0x48, 0xC7, 0x44, 0x24, 0x20, 5,  0, 0, 0, // mov [rsp+20h], 5
+                 0x41, 0xB8, 3,    0,    0,    0,           // mov r8d, 3
+                 0xBA, 2,    0,    0,    0},                // mov edx, 2
+          Reuse, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+    std::vector<uint8_t> Body = {0x4C, 0x89, 0x4C, 0x24,
+                                 0x20,                    // mov [rsp+20h], r9
+                                 0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+    Body.insert(Body.end(), Zero.begin(), Zero.end());
+    Body.insert(Body.end(),
+                {0x4C, 0x8D, 0x4C, 0x24, 0x48,   // lea r9, [rsp+48h]
+                 0x4C, 0x8B, 0x44, 0x24, 0x50}); // mov r8, [rsp+50h]
+    Calls(Reuse, Body, Sum,
+          {0x8B, 0x44, 0x24, 0x48,         // mov eax, [rsp+48h]
+           0x48, 0x03, 0x44, 0x24, 0x58,   // add rax, [rsp+58h]
+           0x48, 0x83, 0xC4, 0x28, 0xC3}); // add rsp, 28h; ret
+    put(Code, Sum,
+        {0x48, 0x8D, 0x04, 0x51, 0x4C, 0x01, 0xC0, 0x41, 0x01, 0x01, 0xC3});
+    const BinaryImage Img =
+        makeImage(std::move(Code),
+                  {{Text, "caller"}, {Reuse, "reuse"}, {Sum, "sum"}}, {});
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.SourceProjection = true;
+      Options.LiftMode = LLVM;
+      const PipelineResult Result = Pipeline().run(Img, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      CEmitterOptions COptions;
+      COptions.TheArch = Img.Arch;
+      COptions.Format = Img.Format;
+      COptions.Image = &Img;
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                             nullptr, &Img)
+                       : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+      OS.flush();
+      EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return (uint32_t)caller(1) != 80 || "
+                   "(uint32_t)caller(100) != 179; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
+TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
+  // kept() has its counter in the first stack slot, and calls add() on either
+  // way out with RCX and EDX alone, long after an import changed R8 and R9:
+  //   kept(n):  sub rsp, 38h; mov [rsp+20h], ecx; call [rand]
+  //             mov edx, [rsp+20h]; inc edx; mov [rsp+20h], edx
+  //             cmp edx, 4; je at; mov ecx, 1; call add; jmp out
+  //        at:  mov ecx, 1; call add; add eax, 100
+  //       out:  add rsp, 38h; ret
+  // The slot follows R8's and R9's positions, so it is no argument of those
+  // calls.  all() passes one there, behind the four registers.  add() homes
+  // the registers of its `...` and sums the count's many words behind them.
+  constexpr va_t All = Text + 0x40, Add = Text + 0x80, Sum = Text + 0xB0;
+  std::vector<uint8_t> Code(0xD0, 0xCC);
+  const auto Calls = [&](va_t At, std::vector<uint8_t> F, va_t To,
+                         std::vector<uint8_t> Rest) {
+    F.push_back(0xE8);
+    for (uint8_t B : rel32(At + F.size() + 4, To))
+      F.push_back(B);
+    F.insert(F.end(), Rest.begin(), Rest.end());
+    put(Code, At, F);
+  };
+  std::vector<uint8_t> Kept = {0x48, 0x83, 0xEC, 0x38,  // sub rsp, 38h
+                               0x89, 0x4C, 0x24, 0x20}; // mov [rsp+20h], ecx
+  const auto Rand = throughSlot(Text + Kept.size(), slot(0)); // call [rand]
+  Kept.insert(Kept.end(), Rand.begin(), Rand.end());
+  Kept.insert(Kept.end(), {0x8B, 0x54, 0x24, 0x20,      // mov edx, [rsp+20h]
+                           0xFF, 0xC2,                  // inc edx
+                           0x89, 0x54, 0x24, 0x20,      // mov [rsp+20h], edx
+                           0x83, 0xFA, 0x04,            // cmp edx, 4
+                           0x74, 0x0C,                  // je at
+                           0xB9, 1,    0,    0,    0}); // mov ecx, 1
+  Calls(Text, Kept, Add, {0xEB, 0x0D});                 // jmp out
+  Calls(Text + 0x29, {0xB9, 1, 0, 0, 0}, Add,
+        {0x83, 0xC0, 0x64,                     // add eax, 100
+         0x48, 0x83, 0xC4, 0x38, 0xC3});       // add rsp, 38h; ret
+  Calls(All, {0x48, 0x83, 0xEC, 0x38,          // sub rsp, 38h
+              0x48, 0x8D, 0x04, 0x09,          // lea rax, [rcx+rcx]
+              0x48, 0x89, 0x44, 0x24, 0x20,    // mov [rsp+20h], rax
+              0x49, 0x89, 0xC9,                // mov r9, rcx
+              0x41, 0xB8, 7,    0,    0,    0, // mov r8d, 7
+              0xBA, 5,    0,    0,    0,       // mov edx, 5
+              0xB9, 4,    0,    0,    0},      // mov ecx, 4
+        Add, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+  Calls(Add, {0x48, 0x89, 0x54, 0x24, 0x10,  // mov [rsp+10h], rdx
+              0x4C, 0x89, 0x44, 0x24, 0x18,  // mov [rsp+18h], r8
+              0x4C, 0x89, 0x4C, 0x24, 0x20,  // mov [rsp+20h], r9
+              0x48, 0x83, 0xEC, 0x28,        // sub rsp, 28h
+              0x48, 0x8D, 0x54, 0x24, 0x38}, // lea rdx, [rsp+38h]
+        Sum, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  // xor eax, eax; add rax, [rdx]; add rdx, 8; dec ecx; jnz to the add; ret
+  put(Code, Sum,
+      {0x31, 0xC0, 0x48, 0x03, 0x02, 0x48, 0x83, 0xC2, 0x08, 0xFF, 0xC9, 0x75,
+       0xF5, 0xC3});
+  const BinaryImage Img = makeImage(
+      std::move(Code),
+      {{Text, "kept"}, {All, "all"}, {Add, "add"}, {Sum, "sum"}}, {"rand"});
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.LiftMode = LLVM;
+    const PipelineResult Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+    OS.flush();
+    const std::string Caller = body(Source, "kept");
+    size_t Sites = 0;
+    for (size_t At = Caller.find("add(1, "); At != std::string::npos;
+         At = Caller.find("add(1, ", At + 1), ++Sites)
+      EXPECT_TRUE(llvm::StringRef(Caller).substr(At).split('\n').first.contains(
+          ", 0, 0, 0)"))
+          << Source;
+    EXPECT_GT(Sites, 0u) << Source;
+    source_call_execution_test::compileAndRun(Source + R"C(
+int main(void) {
+  return (uint32_t)kept(7) != 8 || (uint32_t)kept(3) != 104 || all(100) != 312;
+}
+)C",
+                                              {"-O2", "-fno-strict-aliasing"});
+  }
+}
+
 TEST(Win64CallContract, ARegisterPairAnImageRoutineReturnsIsItsCallsResult) {
   // pair() returns what an import gives in RAX and that plus 2 in RDX on
   // every path, as rustc's internal ABI returns a scalar pair on Windows
@@ -9794,6 +10172,93 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
       });
     });
     EXPECT_EQ(IndirectCalls, 1u);
+  }
+}
+
+TEST(SummarizedCallArguments, ALoopsLastCallPassesItsNextCallbackNothing) {
+  // `for (...) { fn_t f = handler; f(17); log(); }` with `f` in the frame at
+  // [rsp+0x28], where a sixth argument would lie. RDX comes to the loop's head
+  // from the caller on the first turn and from `log` on every other, and
+  // nothing sets it for the handler. A write before the loop does.
+  for (bool SetBefore : {false, true}) {
+    SCOPED_TRACE(SetBefore);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits64;
+    MedFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "callback_loop";
+    Function.CC = CallingConv::Win64;
+    Function.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      Function.Blocks[I].Id = I;
+      Function.Blocks[I].StartAddr = Function.Entry + 0x20 * I;
+    }
+    Function.Blocks[0].Succs = {1};
+    Function.Blocks[1].Preds = {0, 2};
+    Function.Blocks[1].Succs = {2};
+    Function.Blocks[2].Preds = {1};
+    Function.Blocks[2].Succs = {1, 3};
+    Function.Blocks[3].Preds = {2};
+    auto Register = [](int Id, int Version, uint64_t Offset) {
+      MedVar V;
+      V.Kind = MedVar::Reg;
+      V.Id = Id;
+      V.SSAVer = Version;
+      V.RegOff = Offset;
+      V.Size = 8;
+      V.TheArch = Arch::X64;
+      return V;
+    };
+    auto Add = [&](int BlockIndex, NdOp Opcode, MedVar Out,
+                   std::initializer_list<MedVar> Inputs) -> MedOp & {
+      auto &Block = Function.Blocks[BlockIndex];
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Out;
+      Op.Addr = Block.StartAddr + Block.Ops.size();
+      for (const auto &In : Inputs)
+        Op.addInput(In);
+      Block.Ops.push_back(Op);
+      return Block.Ops.back();
+    };
+    const auto Temporary = [&](int Id) {
+      MedVar V = Register(Id, 1, 0);
+      V.Kind = MedVar::Temp;
+      return V;
+    };
+    const MedVar Frame = Register(70, 1, x86reg::RSP);
+    Add(0, NdOp::INT_SUB, Frame,
+        {Register(70, 0, x86reg::RSP), MedVar::makeConst(0x38, 8)});
+    // Version -1 is the register as the function was entered.
+    const MedVar Before = Register(60, SetBefore ? 3 : -1, x86reg::RDX);
+    if (SetBefore)
+      Add(0, NdOp::COPY, Before, {MedVar::makeConst(29, 8)});
+    PhiNode Head;
+    Head.Output = Register(60, 4, x86reg::RDX);
+    Head.Args = {{0, Before}, {2, Register(60, 2, x86reg::RDX)}};
+    Function.Blocks[1].Phis = {Head};
+    Add(1, NdOp::INT_ADD, Temporary(80), {Frame, MedVar::makeConst(0x28, 8)});
+    Add(1, NdOp::STORE, {}, {Temporary(80), MedVar::makeConst(0x3000, 8)});
+    Add(2, NdOp::COPY, Register(50, 1, x86reg::RCX),
+        {MedVar::makeConst(17, 8)});
+    Add(2, NdOp::LOAD, Temporary(81), {Temporary(80)});
+    auto &Handler =
+        Add(2, NdOp::INDIR_CALL, Register(10, 1, x86reg::RAX), {Temporary(81)});
+    Handler.CallSiteId = 1;
+    Function.CallClobbers.push_back({Register(60, 1, x86reg::RDX), 1});
+    auto &Log = Add(2, NdOp::CALL, Register(10, 2, x86reg::RAX),
+                    {MedVar::makeConst(0x2000, 8)});
+    Log.CallSiteId = 2;
+    Log.CalleeRegisterArgs = Log.CalleeStackArgs = 0;
+    Function.CallClobbers.push_back({Register(60, 2, x86reg::RDX), 2});
+    Add(2, NdOp::COND_BR, {},
+        {MedVar::makeConst(0x1020, 8), Register(10, 2, x86reg::RAX)});
+    Add(3, NdOp::RETURN, {}, {});
+    recoverCallAbi(Function, Arch::X64, {}, &Image);
+    ASSERT_EQ(Function.CallInfos.size(), 2u);
+    EXPECT_EQ(Function.CallInfos.front().Args.size(), SetBefore ? 2u : 1u);
   }
 }
 

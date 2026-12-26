@@ -52,6 +52,7 @@
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/support/Diagnostic.h"
 
@@ -1726,9 +1727,9 @@ std::set<va_t> MedToHighConverter::dispatcherEntries() const {
         Block.StartAddr != InvalidVA)
       Entries.insert(Block.StartAddr);
   // A termination handler's own local unwind lands here too, as the `goto` its
-  // `__finally` clause makes of it.
-  Entries.insert(CurMed->SEHHandlerUnwindTargets.begin(),
-                 CurMed->SEHHandlerUnwindTargets.end());
+  // `__finally` clause makes of it, once that has run what the runtime brings.
+  for (va_t Target : CurMed->SEHHandlerUnwindTargets)
+    Entries.insert({Target, sehResumeEntry(Target)});
   for (const MedSEHLocalUnwindExit &Exit : CurMed->SEHLocalUnwindExits)
     Entries.insert(Exit.Target);
   // So does the runtime, at a continuation, once a catch returns.
@@ -1868,7 +1869,8 @@ void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
           Anchor.Addr = Target;
           for (size_t I = 0; I < Stmts.size(); ++I) {
             HighStmt &S = Stmts[I];
-            if (S.Addr > Target && S.Addr != InvalidVA) {
+            if (S.Addr > Target && S.Addr != InvalidVA &&
+                !Func.SEHHandlerUnwindTargets.count(sehResumeEntry(S.Addr))) {
               Stmts.insert(Stmts.begin() + static_cast<ptrdiff_t>(I),
                            std::move(Anchor));
               return true;
@@ -2421,9 +2423,11 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // home with its parameter at entry, as the LLVM emitter does, so the first
   // read sees the argument rather than an uninitialized local.  A variadic
   // function's va_arg walk reads its overflow arguments in place the same
-  // way: finalizeVariadicCallees gives each a trailing parameter.
+  // way: finalizeVariadicCallees gives each a trailing parameter.  The words
+  // of a machine frame the function is entered below come from the stack.
   auto SeedMutableStackParamHomes = [&] {
-    if (IncomingStackHomes.empty() || Med.SourceTypeHint)
+    if ((IncomingStackHomes.empty() && Med.EntryFrameWords.empty()) ||
+        Med.SourceTypeHint)
       return;
     std::optional<MedVar> EntrySP;
     for (const MedBlock &Block : Med.Blocks) {
@@ -2439,21 +2443,68 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     if (!EntrySP)
       return;
     std::vector<HighStmt> Seeds;
-    for (const auto &[ParamIdx, Offset] : IncomingStackHomes) {
-      if (ParamIdx < 0 || static_cast<size_t>(ParamIdx) >= Med.Params.size())
-        continue;
+    const auto Store = [&](int64_t Offset, ExprPtr Value) {
       HighStmt Seed;
       Seed.Kind = StmtKind::Store;
       Seed.Addr = SeedAddr;
       Seed.StoreAddr = HighExpr::makeBinop(
           NdOp::INT_ADD, HighExpr::makeVar(*EntrySP),
           HighExpr::makeConst(static_cast<uint64_t>(Offset), EntrySP->Size));
+      Seed.StoreVal = std::move(Value);
+      Seeds.push_back(std::move(Seed));
+    };
+    for (const auto &[ParamIdx, Offset] : IncomingStackHomes) {
+      if (ParamIdx < 0 || static_cast<size_t>(ParamIdx) >= Med.Params.size())
+        continue;
       // The parameter keeps its own id: its index can be another's id, as
       // ARM32's r1 carries id 8, the ninth parameter's index.
       MedVar Param = Med.Params[ParamIdx];
       Param.Kind = MedVar::Param;
-      Seed.StoreVal = medvarToExpr(Param);
-      Seeds.push_back(std::move(Seed));
+      Store(Offset, medvarToExpr(Param));
+    }
+    const auto At = [&](ExprPtr Base, int64_t Offset) {
+      if (!Offset)
+        return Base;
+      auto Address = HighExpr::makeBinop(
+          NdOp::INT_ADD, std::move(Base),
+          HighExpr::makeConst(static_cast<uint64_t>(Offset), EntrySP->Size,
+                              ConstantAddressProvenance::Scalar));
+      Address->Type = NdType::makeInt(EntrySP->Size, false);
+      return Address;
+    };
+    const auto Incoming = [&](int64_t Offset) {
+      auto Stack = std::make_shared<HighExpr>();
+      Stack->Kind = ExprKind::IncomingStack;
+      Stack->Type = NdType::makeInt(EntrySP->Size, false);
+      return At(std::move(Stack), Offset);
+    };
+    for (const auto &[Offset, Bytes] : Med.entryFrameRuns(EntrySP->Size)) {
+      if (Bytes <= kX64MachineFrameBytes + kX64ErrorCodeBytes) {
+        for (int64_t Word = Offset; Word < Offset + int64_t(Bytes);
+             Word += EntrySP->Size)
+          Store(Word,
+                HighExpr::makeLoad(Incoming(Word),
+                                   NdType::makeInt(EntrySP->Size, false)));
+        continue;
+      }
+      const auto Pointer = [](ExprPtr Address) {
+        auto Cast = std::make_shared<HighExpr>();
+        Cast->Kind = ExprKind::Cast;
+        Cast->Type = Cast->CastTo = NdType::makePtr(NdType::makeVoid());
+        Cast->Operands.push_back(std::move(Address));
+        return Cast;
+      };
+      HighStmt Copy;
+      Copy.Kind = StmtKind::Call;
+      Copy.Addr = SeedAddr;
+      Copy.CallExpr = HighExpr::makeCall(
+          "__builtin_memcpy", 0,
+          {Pointer(At(HighExpr::makeVar(*EntrySP), Offset)),
+           Pointer(Incoming(Offset)),
+           HighExpr::makeConst(Bytes, EntrySP->Size,
+                               ConstantAddressProvenance::Scalar)});
+      Copy.CallExpr->Type = NdType::makePtr(NdType::makeVoid());
+      Seeds.push_back(std::move(Copy));
     }
     Func.Body.insert(Func.Body.begin(), Seeds.begin(), Seeds.end());
   };

@@ -1289,7 +1289,7 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
     const std::map<va_t, const LowFunc *> &Bodies, size_t &WorkRemaining,
     const std::map<va_t, GPRFamilyMask> *Unread,
     std::vector<LowSEHLocalUnwindRefusal> *Refused,
-    std::set<va_t> *HandlerTargets, std::map<va_t, va_t> *HandlerResumes) {
+    LowSEHHandlerUnwinds *Handlers) {
   if (!Function.ExceptionMetadata || !Function.ExceptionMetadata->SEH ||
       Function.Blocks.empty() || !Function.hasCompleteLiftCoverage())
     return refuse("no complete SEH body");
@@ -1487,7 +1487,7 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
                         " runs on another stack pointer");
     }
     // Every handler this frame passes its EstablisherFrame to.
-    std::set<va_t> Handlers;
+    std::set<va_t> Callbacks;
     for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
       if (Scope.Kind != SEHScopeKind::Filter &&
           Scope.Kind != SEHScopeKind::Finally)
@@ -1495,9 +1495,9 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
       if (!Scope.FilterOrFinallyVA || EH.ownsCode(Scope.FilterOrFinallyVA))
         return refuse("a handler of " + hex(Function.Entry) +
                       " is not out of line");
-      Handlers.insert(Scope.FilterOrFinallyVA);
+      Callbacks.insert(Scope.FilterOrFinallyVA);
     }
-    for (va_t Handler : Handlers) {
+    for (va_t Handler : Callbacks) {
       const auto Body = Bodies.find(Handler);
       if (Body == Bodies.end() || !Body->second)
         return refuse("handler " + hex(Handler) + " is not available");
@@ -1783,15 +1783,16 @@ llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
   }
   for (LowSEHLocalUnwind &Site : Sites)
     Site.OnlyExitsName = Alone[Site.Target];
-  if (HandlerTargets)
+  if (Handlers) {
     for (const auto &[Handler, Targets] : HandlerUnwinds)
       for (const auto &[Target, Calls] : Targets)
         if (Alone[Target])
-          HandlerTargets->insert(Target);
-  if (HandlerResumes)
+          Handlers->Targets[Target].insert(Handler);
     for (const auto &[Handler, Target] : AlwaysResumes)
       if (Alone[Target])
-        HandlerResumes->emplace(Handler, Target);
+        Handlers->Resumes.emplace(Handler, Target);
+    Handlers->ResumeReturnValue = Convention->ResumeReturnValue;
+  }
   return Sites;
 }
 

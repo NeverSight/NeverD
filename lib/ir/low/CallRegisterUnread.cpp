@@ -126,11 +126,12 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
       if (!charge(Budget))
         return false;
       Local.Reads |= readFamilies(Step.Reads) & Live;
-      // A pushed argument a call may read as a stack argument
+      // An argument register in a frame slot some other routine may read
       // (RegisterStep::SlotRead) is read for this proof.
       if (Step.SlotRead >= 0)
-        Local.Reads |=
-            (GPRFamilyMask{1} << Effect.SlotReads[Step.SlotRead].Family) & Live;
+        if (const StackSlotArgumentRead &Slot = Effect.SlotReads[Step.SlotRead];
+            !Slot.Observers.empty() || !Slot.Readers.empty())
+          Local.Reads |= (GPRFamilyMask{1} << Slot.Family) & Live;
       if (Step.UnknownCall || Step.UnknownTailCall || Step.FixedArguments ||
           Step.FixedTailCall) {
         Local.Reads |= Live;

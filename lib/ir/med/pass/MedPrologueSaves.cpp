@@ -3202,6 +3202,63 @@ void markCalleeSavesNoCalleeReads(
   forwardCalleeSaveReads(BodyReads);
 }
 
+namespace {
+/// The words of the stack \p Func is entered on that its own frame must hold
+/// (MedFunc::EntryFrameWords), where a processor exception or a jump entered
+/// it: one a load reads, and, where an address of the frame leaves the
+/// function's own accesses, each word whoever has it may reach, as a routine
+/// handed the trap frame does. The word at the stack pointer stands where a
+/// call leaves its return address, which with \p ReturnSlot loads of the whole
+/// word name without it.
+std::vector<int64_t> entryFrameWords(const MedFunc &Func, Arch Architecture,
+                                     BinaryFormat Format, StackEntryKind Entry,
+                                     bool ReturnSlot,
+                                     llvm::ArrayRef<FrameAccess> Loads,
+                                     llvm::ArrayRef<FrameAccess> Stores) {
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const int64_t Width = TRI.PointerSize;
+  // Where nothing called the function, no home slots lie above the stack
+  // pointer either, but what whoever jumped to it left there.
+  int64_t Held = Func.EntryMachineFrameBytes;
+  const IntegerArgumentLayout Layout = TRI.integerArgumentLayout(Format);
+  if (Architecture == Arch::X64 && Entry == StackEntryKind::ProcessEntry &&
+      Layout.CallStackBase)
+    Held = std::max(Held, Layout.EntryStackBase);
+  if (!Held || Func.SkippedSSA || Func.SourceTypeHint || Func.AnalystStackFrame)
+    return {};
+  // Past a machine frame lies the stack of the code it interrupted, which a
+  // handler may read in place too. The other words up there are parameters,
+  // whose homes MutableStackParamHomes seeds.
+  const int64_t End =
+      Func.EntryMachineFrameBytes ? std::max(Held, Func.FrameHeadroom) : Held;
+  std::set<int64_t> Words;
+  for (const FrameAccess &Read : Loads) {
+    if (Read.Op->Dead || !Read.Size || Read.Offset >= End ||
+        Read.Offset + Read.Size <= 0)
+      continue;
+    const int64_t Last = std::min(End, Read.Offset + int64_t(Read.Size)) - 1;
+    for (int64_t Word = std::max<int64_t>(Read.Offset, 0) / Width * Width;
+         Word <= Last; Word += Width)
+      if (Word || !ReturnSlot || Read.Offset || Read.Size != Width ||
+          llvm::any_of(Stores, [&](const FrameAccess &Write) {
+            return Write.overlaps(0, Width);
+          }))
+        Words.insert(Word);
+  }
+  const auto Observers = calleeSaveObservers(Func, Architecture, Format, Entry,
+                                             TRI, Loads, Stores);
+  for (int64_t Word = 0; Word < Held; Word += Width)
+    if (!Observers || llvm::any_of(*Observers, [&](const FrameObserver &O) {
+          return !O.Reach || (O.Address + O.Reach->first < Word + Width &&
+                              Word < O.Address + O.Reach->second);
+        }))
+      Words.insert(Word);
+  for (const auto &[Parameter, Home] : Func.MutableStackParamHomes)
+    Words.erase(Home);
+  return {Words.begin(), Words.end()};
+}
+} // namespace
+
 void markReturnAddressReads(MedFunc &Func, Arch Architecture,
                             BinaryFormat Format, StackEntryKind Entry) {
   if (!hasStackReturnAddress(Func, Architecture, Entry))
@@ -3233,7 +3290,16 @@ void markSourceStackAccesses(MedFunc &Func, Arch Architecture,
                               Reads, BodyReads, &NeutralAtomics, Image);
   // Annotate before source-only replacement. No access proof survives the
   // replacements at the end of this preparation.
-  if (hasStackReturnAddress(Func, Architecture, Entry))
+  const bool ReturnSlot = hasStackReturnAddress(Func, Architecture, Entry);
+  Func.EntryFrameWords = entryFrameWords(Func, Architecture, Format, Entry,
+                                         ReturnSlot, Loads, Stores);
+  if (!Func.EntryFrameWords.empty())
+    Func.FrameHeadroom =
+        std::max(Func.FrameHeadroom,
+                 Func.EntryFrameWords.back() +
+                     int64_t(getTargetRegInfo(Architecture).PointerSize));
+  // A word others may write is read from the frame, not as it was at entry.
+  if (ReturnSlot && !llvm::is_contained(Func.EntryFrameWords, 0))
     markReturnAddressReads(getTargetRegInfo(Architecture).PointerSize, Loads,
                            Stores);
   markNeutralReturnSlotTransactions(Func, Architecture, Entry, NeutralAtomics,
@@ -5226,16 +5292,27 @@ void markUnreadPushes(MedFunc &Func, Arch Architecture, BinaryFormat Format) {
 }
 
 void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
-                                BinaryFormat Format) {
+                                BinaryFormat Format,
+                                const std::set<va_t> &Unread) {
   // A variadic prologue spills what its callers pass in argument registers,
   // AL's vector count among them.
   if (Func.Blocks.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
-      Func.FrameSize <= 0 || Func.IsVariadic)
+      Func.IsVariadic)
     return;
   const CallArgumentConvention *Convention =
       callArgumentConvention(Architecture, Format);
   if (!Convention || !Convention->UndefinedIncomingScratchRegisters ||
       keepsInterruptedRegisters(Func, Architecture, Format))
+    return;
+  if (!Unread.empty())
+    for (MedOp &Op : Func.Blocks.front().Ops)
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          Unread.count(Op.Addr) &&
+          isEntryLiveInValue(Func, Op.Inputs[1], Op.Inputs[1].RegOff) &&
+          isUnknownSourceInput(Func, getTargetRegInfo(Architecture),
+                               Architecture, Format, Op.Inputs[1]))
+        Op.PrologueSave = true;
+  if (Func.FrameSize <= 0)
     return;
   // An exception dispatcher enters blocks with registers no predecessor
   // sets. Where one may, only the block the function begins in still holds

@@ -1077,4 +1077,108 @@ TEST(SEHExitRouting, ExceptionsAndHandlersThatJumpMeetTheSameHandlers) {
     compare(Rare, 1, /*Raises=*/true);
 }
 
+// What the runtime brings to the place a handler resumes stands in a run of
+// statements behind the function's body.  A loop that takes the rest of that
+// body takes the run with it.
+TEST(SEHExitRouting, AClauseSetsWhatTheRuntimeBringsFromInsideALoop) {
+  constexpr va_t Place = ParentVA + 0x40;
+  MedVar Result;
+  Result.Kind = MedVar::Reg;
+  Result.TheArch = Arch::X64;
+  Result.Id = 1;
+  Result.RegOff = x86reg::RAX;
+  Result.Size = 4;
+  const auto At = [](StmtKind Kind, va_t Addr) {
+    HighStmt S;
+    S.Kind = Kind;
+    S.Addr = Addr;
+    return S;
+  };
+  const auto Set = [&](va_t Addr, uint64_t Value) {
+    HighStmt S = At(StmtKind::Assign, Addr);
+    S.Dst = HighExpr::makeVar(Result, NdType::makeInt(4));
+    S.Val = number(Value);
+    return S;
+  };
+  SEHScopeRecord Row;
+  Row.GuardedRange = {ParentVA, ParentVA + 0x10};
+  Row.Kind = SEHScopeKind::Finally;
+  Row.FilterOrFinallyVA = HandlerVA;
+  ExceptionFunction EH;
+  EH.CodeRange = {ParentVA, ParentVA + 0x100};
+  EH.Encoding = ExceptionEncoding::X64UnwindV1;
+  EH.ParseStatus = ExceptionParseStatus::Complete;
+  EH.Personality = ExceptionPersonality::CSpecificHandler;
+  EH.SEH.emplace();
+  EH.SEH->Scopes = {Row};
+
+  HighFunc Handler;
+  Handler.Name = "handler";
+  Handler.Entry = HandlerVA;
+  Handler.ReturnType = NdType::makeVoid();
+  Handler.Params = {
+      {"abnormal", NdType::makeInt(4), x86reg::RCX, 0},
+      {"frame", NdType::makePtr(NdType::makeVoid()), x86reg::RDX, 1}};
+  HighStmt Unwind = At(StmtKind::Call, HandlerVA + 4);
+  Unwind.CallExpr = HighExpr::makeCall(
+      "_local_unwind", 0, {number(0), HighExpr::makeConst(Place, 8)});
+  Unwind.CallExpr->IsLocalUnwind = true;
+  Handler.Body = {Unwind, At(StmtKind::Return, HandlerVA + 8)};
+
+  for (const bool Looped : {false, true}) {
+    SCOPED_TRACE(Looped);
+    HighFunc Parent;
+    Parent.Name = "parent";
+    Parent.Entry = ParentVA;
+    Parent.ReturnType = NdType::makeInt(4);
+    Parent.ExceptionMetadata = EH;
+    Parent.SEHHandlerUnwindTargets = {Place, sehResumeEntry(Place)};
+    HighStmt Try = At(StmtKind::SEHTry, ParentVA);
+    Try.EHIsReducible = true;
+    HighEHClause Clause;
+    Clause.Kind = HighEHClauseKind::SEHFinally;
+    Clause.FilterOrActionVA = HandlerVA;
+    Try.EHClauses = {Clause};
+    Try.EHClauseBodies.emplace_back();
+    Try.Body = {Set(ParentVA + 4, 3)};
+    HighStmt Back = At(StmtKind::Return, Place);
+    Back.RetVal = HighExpr::makeVar(Result, NdType::makeInt(4));
+    HighStmt Leave = At(StmtKind::Goto, sehResumeEntry(Place));
+    Leave.GotoTarget = InvalidVA;
+    std::vector<HighStmt> Rest = {Set(ParentVA + 0x20, 9), Back,
+                                  At(StmtKind::Block, sehResumeEntry(Place)),
+                                  Set(sehResumeEntry(Place), 7), Leave};
+    if (Looped) {
+      HighStmt Loop = At(StmtKind::While, ParentVA + 0x20);
+      Loop.Cond = number(1);
+      Loop.Body = std::move(Rest);
+      Parent.Body = {Try, Loop};
+    } else {
+      Parent.Body = {Try};
+      llvm::append_range(Parent.Body, Rest);
+    }
+    std::vector<HighFunc> Unit{Parent, Handler};
+    attachSEHFinallyBodies(Unit, Arch::X64);
+
+    // The clause sets the 7 and jumps there; the run itself is gone.
+    const HighStmt &Filled = Unit.front().Body.front();
+    ASSERT_EQ(Filled.Kind, StmtKind::SEHTry);
+    EXPECT_NE(Filled.EHClauses.front().FinallyKind,
+              HighEHClause::FinallyBody::OutOfLine);
+    std::vector<uint64_t> Brought;
+    unsigned Jumps = 0;
+    walkStmts(Filled.EHClauseBodies.front(), [&](const HighStmt &S) {
+      if (S.Kind == StmtKind::Assign && S.Val->Kind == ExprKind::Const)
+        Brought.push_back(S.Val->ConstVal);
+      Jumps += S.Kind == StmtKind::Goto && S.GotoTarget == Place;
+      EXPECT_FALSE(S.CallExpr && S.CallExpr->IsLocalUnwind);
+    });
+    EXPECT_EQ(Brought, std::vector<uint64_t>{7});
+    EXPECT_EQ(Jumps, 1u);
+    walkStmts(Unit.front().Body, [&](const HighStmt &S) {
+      EXPECT_NE(S.Addr, sehResumeEntry(Place));
+    });
+  }
+}
+
 } // namespace

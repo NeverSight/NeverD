@@ -580,11 +580,8 @@ TEST(WindowsEHModesCorpus, Win32CxxStderrForwardsAllWords) {
       const unsigned Words = Offset == 0 ? 6 : Offset == 3 ? 2 : 3;
       EXPECT_EQ(Call.count(',') + 1, Words);
       EXPECT_EQ(Text.contains(".var_18 = arg5;"), Offset == 0);
-      if (!Offset) {
+      if (!Offset)
         EXPECT_FALSE(Call.contains("no recovered"));
-        if (LLVM)
-          EXPECT_TRUE(Text.contains("frame0.var_m24 = 2;"));
-      }
     }
   }
 }
@@ -751,15 +748,22 @@ TEST(WindowsEHModesCorpus, ObservedStoreAcrossPointerRoundTrip) {
           .split("neverd_startup_sub_4016E8(uint32_t neverd_startup_reg) {")
           .second.split("\n}\n")
           .first;
-  const auto Call = Body.split("exit((uint32_t)(void*)ESI_");
-  ASSERT_FALSE(Call.second.empty());
   // The store and exit use the very same word. Both are defined, even if
   // the reporter returns before main has assigned its result.
-  const auto Stored = Call.first.rtrim().rsplit('\n').second;
-  const auto Index = Call.second.split(')').first;
-  EXPECT_TRUE(Stored.ends_with((" = ESI_" + Index + ";").str()));
-  EXPECT_TRUE(Body.contains(" = ((uint32_t)neverd_startup_reg);"));
-  EXPECT_TRUE(Body.contains("exit((uint32_t)(void*)v0);"));
+  SmallVector<StringRef> Pieces;
+  Body.split(Pieces, " exit(");
+  unsigned Results = 0, Entered = 0;
+  for (size_t I = 1; I < Pieces.size(); ++I) {
+    StringRef Word = Pieces[I].split(");").first;
+    Word = Word.substr(Word.rfind(')') + 1);
+    const auto Stored = Pieces[I - 1].rtrim().rsplit('\n').second;
+    EXPECT_TRUE(Stored.ends_with((" = " + Word + ";").str())) << Stored.str();
+    Results += Word.starts_with("ESI_");
+    Entered += Word == "v0";
+  }
+  EXPECT_EQ(Results, 1u);
+  EXPECT_EQ(Entered, 1u);
+  EXPECT_TRUE(Body.contains("v0 = ((uint32_t)neverd_startup_reg);"));
   EXPECT_FALSE(Body.contains("_known"));
 }
 
@@ -2182,8 +2186,9 @@ TEST(WindowsEHModesCorpus, Win32StandalonePrintKeepsOnlyStackWords) {
   }
 }
 
-// The frame pointer names the saved register area. The nine termination
-// handlers instead update the word at the bottom of the parent's frame.
+// The runtime passes a handler its parent's frame pointer, which names the
+// saved register area. The nine termination handlers instead update the word
+// at the bottom of that frame, which the parent keeps in X25, 400 bytes below.
 TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
   auto Expectations = loadExpectations();
   ASSERT_TRUE(static_cast<bool>(Expectations))
@@ -2205,14 +2210,14 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
       SCOPED_TRACE(Address.str());
       const std::string Name = "sub_" + Address.str() + "(";
       const std::string Site =
-          LLVMC ? Name + "1, (uint64_t)(uintptr_t)(&frame0.var_m1E0));"
+          LLVMC ? Name + "1, (uint64_t)(uintptr_t)(((char*)&frame0 + 400)));"
                 : "/* finally handler @ 0x" + Address.str() + " */";
       EXPECT_TRUE(StringRef(*Source).contains(Site));
       EXPECT_TRUE(StringRef(*Parent).contains(Site));
       const auto At = Source->rfind(Name);
       ASSERT_NE(At, std::string::npos);
       const StringRef Body = StringRef(*Source).substr(At).split("\n}").first;
-      EXPECT_TRUE(Body.contains("parent_X25"));
+      EXPECT_TRUE(Body.contains("(arg1 - 400)"));
       EXPECT_FALSE(Body.contains("__builtin_trap"));
     }
     // These filters use the same word as the termination handlers.
@@ -2227,14 +2232,15 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
           ASSERT_NE(At, StringRef::npos);
           const auto Clause = Text.substr(At).split('\n').first;
           EXPECT_TRUE(Clause.contains("GetExceptionInformation()"));
-          EXPECT_TRUE(Clause.contains("(void *)((char *)&frame0 + 0)"));
+          EXPECT_TRUE(Clause.contains("(void *)((char *)&frame0 + 400)"));
         }
-        // Which is the address of the word that the handlers update.
+        // Which the word that the handlers update lies 400 bytes below.
         EXPECT_TRUE(Text.contains("struct {\n        uint32_t var_m1E0;"));
       } else {
         EXPECT_TRUE(Text.contains("__except (stack_storage.var_m1E0 - 3)"));
       }
     }
+    // Without the parent, its register is the handler's parameter.
     auto Filter = decompileToSource(Input, 120, {"--func=0x140005C84"}, LLVMC);
     ASSERT_TRUE(static_cast<bool>(Filter)) << toString(Filter.takeError());
     EXPECT_TRUE(StringRef(*Filter).contains("parent_X25"));
@@ -2495,8 +2501,9 @@ TEST(WindowsEHModesCorpus, Win32OnexitInitializationSkipsResumedInputs) {
   }
 }
 
-// Neither literal asks vfprintf for an argument. R9 reaches the first
-// print only through a caller whose other parameters remain observable.
+// Every print of a count sets RCX and EDX alone. The local in the first stack
+// slot, which follows R9's, is no argument of theirs whatever the format reads,
+// and test43's is not even stored on the way that its handler resumes.
 TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
   const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                      "corpus/windows-eh/msvc/vs2026/x86_64/fh3/gs/o2/"
@@ -2504,8 +2511,6 @@ TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
   auto File = MemoryBuffer::getFile(Input.string());
   ASSERT_TRUE(File);
   auto Patched = (*File)->getBuffer().str();
-  // The two branches of test43 print a fixed string or the reloaded count.
-  // A format that reaches the first stack slot invalidates that proof.
   constexpr size_t Format = 0x5870;
   ASSERT_EQ(StringRef(Patched).substr(Format, 19), "failed, count = %d\n");
   Patched.replace(Format, 15, "%d %d %d %d %d\n\0", 15);
@@ -2532,9 +2537,8 @@ TEST(WindowsEHModesCorpus, Win64PrintDoesNotReuseTheBypassedLocal) {
               .second.split('\n')
               .first;
       ASSERT_FALSE(Print.empty());
-      EXPECT_EQ(Print.contains(", 0, 0);"), !Extra) << Print.str();
-      if (LLVM)
-        EXPECT_EQ(Print.contains("no recovered"), Extra) << Print.str();
+      EXPECT_TRUE(Print.contains(", 0, 0);")) << Print.str();
+      EXPECT_FALSE(Print.contains("no recovered")) << Print.str();
     }
   }
 }
@@ -3494,12 +3498,28 @@ TEST(WindowsEHModesCorpus, LLVMCHandlersReturnWhereTheirOwnUnwindWent) {
   EXPECT_FALSE(Handler.contains("local_unwind")) << Handler.str();
   EXPECT_EQ(Handler.count("return 0x140003B0D;"), 1u) << Handler.str();
   EXPECT_EQ(Handler.count("return 0;"), 1u) << Handler.str();
-  EXPECT_TRUE(
-      holdsInOrder(functionIn(Source, "140003A60"),
-                   {"} __finally {\n                if (!neverd_seh_normal) {\n"
-                    "                    v7 = sub_1400073C4(1, ",
-                    "if (((uint64_t)(v7) == 0x140003B0D)) {", "goto L_bb_12;",
-                    "} __finally {", "sub_140007418(1, ", "L_bb_12:\n"}));
+  // The parent goes on there as the runtime resumes it, with RAX 0, which it
+  // returns.
+  const std::string Parent = functionIn(Source, "140003A60").str();
+  std::smatch Call, Jump;
+  ASSERT_TRUE(std::regex_search(Parent, Call,
+                                std::regex(R"((v\d+) = sub_1400073C4\(1, )")))
+      << Parent;
+  const std::string Rest = Call.suffix();
+  ASSERT_TRUE(std::regex_search(Rest, Jump, std::regex(R"(goto (L_bb_\d+);)")))
+      << Parent;
+  const std::string Clause = "} __finally {\n                if "
+                             "(!neverd_seh_normal) {\n                    " +
+                             Call.str();
+  const std::string Test =
+      "if (((uint64_t)(" + Call.str(1) + ") == 0x140003B0D)) {";
+  const std::string Goto = Jump.str(), Label = "\n" + Jump.str(1) + ":\n";
+  EXPECT_TRUE(holdsInOrder(Parent, {Clause, Test, Goto, "} __finally {",
+                                    "sub_140007418(1, ", Label}));
+  const std::string Resumed =
+      StringRef(Parent).split(Label).second.split("\n    goto ").first.str();
+  EXPECT_TRUE(std::regex_search(Resumed, std::regex(R"(\n    RAX\w+ = 0;)")))
+      << Resumed;
 }
 
 // clang-cl ends a scope one byte past the return address of its last call,

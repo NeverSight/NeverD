@@ -173,24 +173,72 @@ x64UnwindMachineFrameAt(const ExceptionFunction &EH, va_t PC) {
   return Result;
 }
 
-bool x64EntersBelowAnErrorCode(const ExceptionFunction &EH) {
+std::optional<X64EntryMachineFrame>
+x64EntryMachineFrame(const ExceptionFunction &EH) {
   if ((EH.Encoding != ExceptionEncoding::X64UnwindV1 &&
        EH.Encoding != ExceptionEncoding::X64UnwindV2) ||
       EH.UnwindOperations.empty())
-    return false;
-  // The machine frame precedes the prologue: the last code, at offset 0, and
-  // the only operation there. Where others share the offset, a stub built
-  // what the codes describe before it jumped to the function, or the codes
-  // lay a saved context out: neither says where the stack pointer stood when
-  // the processor was done.
-  auto Ops = llvm::ArrayRef(EH.UnwindOperations);
-  const UnwindOperation &First = Ops.back();
-  return First.Kind == UnwindOperationKind::PushMachineFrame &&
-         !First.CodeOffset && First.OpInfo == 1 &&
-         llvm::none_of(Ops.drop_back(), [](const UnwindOperation &Op) {
-           return !Op.CodeOffset && Op.Kind != UnwindOperationKind::Epilog &&
-                  Op.Kind != UnwindOperationKind::Spare;
-         });
+    return std::nullopt;
+  // The codes run from the prologue's last instruction back to its first, so
+  // the frame, which the prologue builds on, comes last.
+  const auto Ops = llvm::ArrayRef(EH.UnwindOperations);
+  const UnwindOperation &Machine = Ops.back();
+  if (Machine.Kind != UnwindOperationKind::PushMachineFrame ||
+      Machine.OpInfo > 1)
+    return std::nullopt;
+  X64EntryMachineFrame Frame;
+  Frame.HasErrorCode = Machine.OpInfo == 1;
+  Frame.DeclaredAt = Machine.CodeOffset;
+  uint64_t Stub = 0;
+  for (const UnwindOperation &Op : Ops.drop_back()) {
+    if (Op.Kind == UnwindOperationKind::Epilog ||
+        Op.Kind == UnwindOperationKind::Spare ||
+        Op.CodeOffset > Machine.CodeOffset)
+      continue;
+    // An instruction of the prologue declares one operation. Before the
+    // first, the codes describe what a stub did.
+    if (Machine.CodeOffset || Op.CodeOffset)
+      return std::nullopt;
+    switch (Op.Kind) {
+    case UnwindOperationKind::PushNonVolatile:
+      Stub += sizeof(uint64_t);
+      break;
+    case UnwindOperationKind::AllocateSmall:
+    case UnwindOperationKind::AllocateLarge:
+      if (Op.StackOffset > std::numeric_limits<int32_t>::max())
+        return std::nullopt;
+      Stub += Op.StackOffset;
+      break;
+    case UnwindOperationKind::SetFramePointer:
+    case UnwindOperationKind::SaveNonVolatile:
+    case UnwindOperationKind::SaveNonVolatileFar:
+    case UnwindOperationKind::SaveXMM128:
+    case UnwindOperationKind::SaveXMM128Far:
+      break;
+    default:
+      return std::nullopt;
+    }
+    if (Stub > std::numeric_limits<int32_t>::max())
+      return std::nullopt;
+  }
+  Frame.StubBytes = static_cast<uint32_t>(Stub);
+  Frame.Bytes = Frame.StubBytes + kX64MachineFrameBytes +
+                (Frame.HasErrorCode ? kX64ErrorCodeBytes : 0);
+  return Frame;
+}
+
+bool x64EntersBelowAnErrorCode(const ExceptionFunction &EH) {
+  // Where a stub built what the codes describe before it jumped to the
+  // function, or the codes lay a saved context out, neither says where the
+  // stack pointer stood when the processor was done.
+  const auto Frame = x64EntryMachineFrame(EH);
+  return Frame && Frame->HasErrorCode && !Frame->DeclaredAt &&
+         llvm::none_of(llvm::ArrayRef(EH.UnwindOperations).drop_back(),
+                       [](const UnwindOperation &Op) {
+                         return !Op.CodeOffset &&
+                                Op.Kind != UnwindOperationKind::Epilog &&
+                                Op.Kind != UnwindOperationKind::Spare;
+                       });
 }
 
 } // namespace neverd

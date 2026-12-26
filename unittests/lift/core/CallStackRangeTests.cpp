@@ -267,6 +267,47 @@ TEST(CallStackRange, HomeSpillsAnSEHCallbackCanReadAreArgumentReads) {
   }
 }
 
+TEST(CallStackRange, ASpillNoCallbackCanSeeReadsNoArgument) {
+  // MSVC stores an argument it has no use for to its home slot and then a
+  // local over it.  The filter finds the local, unless a fault between the
+  // two stores enters it.
+  for (const va_t Guarded : {va_t(0x100a), va_t(0x1005)}) {
+    SCOPED_TRACE(Guarded);
+    auto Image = image();
+    Segment Code;
+    Code.VA = Image.Entry = 0x1000;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data = {0x4c, 0x89, 0x4c, 0x24, 0x20, // mov [rsp+32],r9
+                 0x4c, 0x89, 0x64, 0x24, 0x20, // mov [rsp+32],r12
+                 0x31, 0xc0, 0xc3};            // xor eax,eax; ret
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Segments.push_back(std::move(Code));
+    ExceptionFunction EH;
+    EH.CodeRange = {0x1000, 0x100d};
+    EH.Encoding = ExceptionEncoding::X64UnwindV1;
+    EH.UnwindVersion = 1;
+    EH.Personality = ExceptionPersonality::CSpecificHandler;
+    EH.SEH.emplace();
+    SEHScopeRecord Record;
+    Record.GuardedRange = {Guarded, 0x100c};
+    Record.Kind = SEHScopeKind::Filter;
+    Record.FilterOrFinallyVA = 0x2000;
+    Record.HandlerVA = 0x100c;
+    EH.SEH->Scopes.push_back(Record);
+    Image.ExceptionMetadata.Functions.push_back(std::move(EH));
+    Image.ExceptionMetadata.rebuildIndex();
+    Decoder Decode;
+    ASSERT_TRUE(Decode.init(Image));
+    const auto Function = CFGBuilder().build(Image, Decode, Image.Entry);
+    ASSERT_TRUE(Function.hasCompleteLiftCoverage());
+    const auto Effect = localRegisterEffect(Image, Function);
+    const auto Solved =
+        solveCallRegisterEffects({{Function.Entry, Effect}}, 0xF07, 0x306);
+    EXPECT_EQ(Solved.EntryReads.at(Function.Entry)[x86reg::R9 / 8],
+              Guarded < 0x100a ? 8u : 0u);
+  }
+}
+
 TEST(CallStackRange, NarrowHomeReadsRetainTheirIncomingBytes) {
   for (const unsigned Bytes : {1u, 2u, 4u, 8u}) {
     SCOPED_TRACE(Bytes);
@@ -297,7 +338,8 @@ TEST(CallStackRange, VariadicSaveAreasRequireWholeArgumentWords) {
     const auto Effect = localRegisterEffect(image(), Function);
     EXPECT_TRUE(Effect.UnknownStackReads);
     EXPECT_EQ(Effect.VariadicFrom, Bytes == 8 ? 1 : -1);
-    EXPECT_EQ(Effect.Blocks.front().Steps.front().Reads[x86reg::R8 / 8],
+    EXPECT_EQ(solveCallRegisterEffects({{Function.Entry, Effect}}, 0xF07, 0x306)
+                  .EntryReads.at(Function.Entry)[x86reg::R8 / 8],
               Bytes == 8 ? 0u : Bytes);
 
     // Returning the same address lets the caller observe the saved bytes;
@@ -312,6 +354,57 @@ TEST(CallStackRange, VariadicSaveAreasRequireWholeArgumentWords) {
     const auto Solved =
         solveCallRegisterEffects({{Function.Entry, Returned}}, 0xF07, 0x306);
     EXPECT_EQ(Solved.EntryReads.at(Function.Entry)[x86reg::R8 / 8], Bytes);
+  }
+}
+
+TEST(CallStackRange, ALocalInAHomeSlotIsNoVaList) {
+  // MSVC keeps a local in the home slot of an argument it is done with, whole
+  // or in its low bytes, and passes the local's address on as a variadic
+  // prologue passes its va_list.  va_arg writes to no slot.
+  struct Case {
+    const char *Name;
+    unsigned Bytes;
+    bool AfterTheCall, SomewhereInTheFrame;
+    int VariadicFrom;
+  };
+  for (const Case &C :
+       {Case{"nothing written", 0, false, false, 3},
+        Case{"a whole local", 8, false, false, -1},
+        Case{"a local in the low half", 4, false, false, -1},
+        Case{"a local first written later", 8, true, false, -1},
+        Case{"a fifth argument read in its place", 0, true, false, -1},
+        // Where in the frame an indexed store writes is not known.
+        Case{"an indexed store", 4, false, true, 3}}) {
+    SCOPED_TRACE(C.Name);
+    auto Function = indexedLoad(0x10);
+    auto &Block = Function.Blocks.front();
+    Block.Ops.clear();
+    append(Block, NdOp::INT_ADD, Address, {SP, NdVar::cst(0x20, 8)});
+    append(Block, NdOp::STORE, {}, {Address, NdVar::reg(x86reg::R9, 8)});
+    const auto Write = [&] {
+      const auto At = NdVar::tmp(8, 8);
+      append(Block, NdOp::INT_ADD, At, {SP, NdVar::cst(0x20, 8)});
+      if (C.SomewhereInTheFrame) {
+        append(Block, NdOp::INT_AND, Index, {Index, NdVar::cst(1, 8)});
+        append(Block, NdOp::INT_MULT, Index, {Index, NdVar::cst(4, 8)});
+        append(Block, NdOp::INT_ADD, At, {At, Index});
+      }
+      append(Block, NdOp::STORE, {}, {At, NdVar::cst(0, C.Bytes)});
+    };
+    if (C.Bytes && !C.AfterTheCall)
+      Write();
+    append(Block, NdOp::INT_ADD, Index, {SP, NdVar::cst(0x20, 8)});
+    append(Block, NdOp::CALL, {}, {NdVar::cst(0x2000, 8)});
+    if (C.AfterTheCall && C.Bytes) {
+      Write();
+    } else if (C.AfterTheCall) {
+      append(Block, NdOp::INT_ADD, Address, {SP, NdVar::cst(0x28, 8)});
+      append(Block, NdOp::LOAD, NdVar::reg(x86reg::RBX, 8), {Address});
+    }
+    append(Block, NdOp::RETURN, {}, {NdVar::reg(x86reg::RAX, 8)});
+    const auto Effect = localRegisterEffect(image(), Function);
+    EXPECT_TRUE(Effect.UnknownStackReads);
+    EXPECT_EQ(Effect.VariadicFrom, C.VariadicFrom);
   }
 }
 

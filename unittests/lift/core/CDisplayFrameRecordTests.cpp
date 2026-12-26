@@ -1274,10 +1274,11 @@ TEST(CDisplayFrameRecord, AliasAndParentFrameRebasesCannotOverflow) {
 TEST(CDisplayFrameRecord,
      DisplayFrameNeighborsDoNotOverflowOrAuthorizeStorage) {
   FrameDisplacementCase C;
-  // A Windows x64 funclet is entered with its parent's frame pointer, whose
-  // display neighbors this walk names.
+  // An `__except` body printed inside its parent runs with the parent's frame
+  // pointer, whose display neighbors this walk names.
   C.Function.ExceptionMetadata.emplace();
   C.Function.ExceptionMetadata->Encoding = ExceptionEncoding::X64UnwindV1;
+  C.Writer.InEHClauseBody = true;
   MedVar FP = C.Stack->Var;
   FP.RegOff = getTargetRegInfo(Arch::X64).FramePointer;
   const auto Root = HighExpr::makeVar(FP, C.Stack->Type);
@@ -1295,6 +1296,7 @@ TEST(CDisplayFrameRecord,
 // pointer.  Where the table lands in the function itself (DWARF, compact
 // unwind, ARM EHABI) or Go calls no handler, a function that reads a frame
 // pointer it never set holds its caller's, and no slot of its own is there.
+// The x64 Windows runtime passes a funclet that frame in RDX, never in RBP.
 TEST(CDisplayFrameRecord, TheEntryFramePointerIsTheParentsOnlyInFunclets) {
   FrameDisplacementCase C;
   MedVar FP = C.Stack->Var;
@@ -1305,13 +1307,17 @@ TEST(CDisplayFrameRecord, TheEntryFramePointerIsTheParentsOnlyInFunclets) {
   C.Function.ExceptionMetadata.emplace();
   for (ExceptionEncoding Encoding :
        {ExceptionEncoding::DwarfFDE, ExceptionEncoding::CompactUnwind,
-        ExceptionEncoding::ARMEHABIGeneric, ExceptionEncoding::GoFuncTable}) {
+        ExceptionEncoding::ARMEHABIGeneric, ExceptionEncoding::GoFuncTable,
+        ExceptionEncoding::X64UnwindV1, ExceptionEncoding::X64UnwindV2}) {
     C.Function.ExceptionMetadata->Encoding = Encoding;
     EXPECT_FALSE(C.Writer.frameDisplacement(*Address))
         << getExceptionEncodingName(Encoding);
+    // The body of a clause runs in the function's own frame.
+    C.Writer.InEHClauseBody = true;
+    EXPECT_EQ(C.Writer.frameDisplacement(*Address), -8)
+        << getExceptionEncodingName(Encoding);
+    C.Writer.InEHClauseBody = false;
   }
-  C.Function.ExceptionMetadata->Encoding = ExceptionEncoding::X64UnwindV1;
-  EXPECT_EQ(C.Writer.frameDisplacement(*Address), -8);
 }
 
 TEST(CDisplayFrameRecord, OffsetWalkStopsAtTheExistingBound) {

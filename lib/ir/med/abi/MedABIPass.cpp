@@ -1307,33 +1307,6 @@ bool win64LiteralPrint(const BinaryImage &Image, const MedCallInfo &Call,
          formatIntegerArguments(Image, *Formats->begin(), true) == 0u;
 }
 
-// The count is reloaded at a local unwind destination. A value stored
-// on the ordinary predecessor is unavailable to the resuming handler.
-// Require both the va_list transfer and a read-only format that cannot
-// read beyond the two supplied words.
-bool win64ResumedPrintLocal(const BinaryImage &Image, const MedFunc &F,
-                            const MedBlock &Call, va_t Target,
-                            const MedVar &Format, const MedVar &Count,
-                            const MedVar &Slot, MedDefSiteIndex &Defs) {
-  if (Call.Preds.size() != 1 || Image.functionHasBytePatch(F.Entry))
-    return false;
-  const auto Reload = Defs.find(Count);
-  const auto Stored = Defs.find(Slot);
-  if (Reload.Ambiguous || !Reload.Block || !Reload.Op || Stored.Ambiguous ||
-      !Stored.Block || !Stored.Op || Reload.Block->Id != Call.Preds.front() ||
-      !F.SEHHandlerUnwindTargets.contains(Reload.Block->StartAddr) ||
-      Reload.Block->Preds.size() != 1 ||
-      Stored.Block->Id != Reload.Block->Preds.front() ||
-      !med_calling_conv_detail::win64PrintForwarder(Image, Target))
-    return false;
-  const auto Formats = constantsHeld(Format, Defs);
-  if (!Formats || Formats->size() != 1)
-    return false;
-  const auto Words = formatIntegerArguments(Image, *Formats->begin(),
-                                            /*SingleWord=*/true);
-  return Words && *Words <= 1;
-}
-
 // A selected caller may omit the forwarding body. When it is present,
 // prove that the incoming register has no observer except the one slot
 // in the first print. This includes exceptional phi arguments.
@@ -1982,6 +1955,11 @@ findReachingStackPtr(const MedFunc &Func, const TargetRegInfo &TRI, int BlockId,
       continue;
     }
 
+    // The runtime resumes the function on the frame it left, which its own
+    // code reaches the resumed block with as well.
+    if (Block.Role == MedBlockRole::HandlerResume)
+      continue;
+
     if (Block.Preds.empty()) {
       CommonBasis.reset();
       BasisExact = false;
@@ -2125,7 +2103,7 @@ sourceCallStackPointers(const MedFunc &Func, Arch Architecture,
         // inherits the source block's final SP unless an SP PHI owns it.
         for (const auto &Edge : Block.ExceptionalPreds)
           Predecessor(Edge.BlockId);
-      } else {
+      } else if (Block.Role != MedBlockRole::HandlerResume) {
         Entries[I].State = Basis::Unknown;
       }
     }
@@ -6548,7 +6526,12 @@ void recoverCallAbi(
           const bool LeftByCall =
               PartialSetup ||
               callLeftovers().containsForRegister(Argument, Register) ||
-              (LoggerBank && leftOnlyGarbage(Argument, Register));
+              // A register no way into an indirect call sets passes nothing
+              // to it, whatever joins bring its leftovers there: a loop
+              // whose last call leaves RDX passes no RDX to the callback at
+              // its head.
+              ((LoggerBank || UnboundIndirect) &&
+               leftOnlyGarbage(Argument, Register));
           // A compiler sets each argument of a call on every way to it, so a
           // direct callee nothing describes reads no register that every way
           // into the call leaves holding only what an earlier call left
@@ -7134,22 +7117,13 @@ void recoverCallAbi(
                                    NdType::makeInt(4, false)));
         }
       }
-      // Win64 stack arguments start after all four register homes.
-      // A local that shares the first stack slot is not R8. Keep the
-      // stores and both explicit register arguments.
-      if (Win64Stack && Img && PositionalSlots &&
-          !Func.SEHHandlerUnwindTargets.empty() && !CI.IsIndirect &&
-          !CI.ArgumentsFromPrototype && !CI.SourceCalleeType &&
-          !Op.SourceCallHint && !HasResultPointer &&
-          !CI.ArgumentsInCalleeRegisterOrder && !HeaderVariadic &&
-          FoundFP.empty() && Op.CalleeRegisterArgs == 2 &&
-          IntPart.size() == 2 && Op.NumInputs == 3 && Op.Inputs[0].isConst() &&
-          Op.Inputs[0].ConstVal == CI.TargetAddr &&
-          Op.Inputs[1] == IntPart[0] && Op.Inputs[2] == IntPart[1] &&
-          StackPart.size() == 1 && StackPart.front().Size == sizeof(uint32_t) &&
-          StackPartOffsets.size() == 1 && StackPartOffsets.front() == 0 &&
-          win64ResumedPrintLocal(*Img, Func, Blk, CI.TargetAddr, IntPart[0],
-                                 IntPart[1], StackPart.front(), DefSites)) {
+      // The first stack slot follows all four register positions.  Where one
+      // of them is unset, what lies there is no argument in its place: it is a
+      // local that the caller keeps across the variadic call.
+      if (Win64Stack && PositionalSlots && OpenVariadicArity &&
+          !CI.IsIndirect && !CI.ArgumentsInCalleeRegisterOrder &&
+          !HasResultPointer && FoundFP.empty() &&
+          IntPart.size() < IntParamRegs.size()) {
         StackPart.clear();
         StackPartOffsets.clear();
       }

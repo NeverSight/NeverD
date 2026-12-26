@@ -1833,6 +1833,9 @@ HighSourceFlowReport analyzeHighSourceFlow(const HighFunc &Function,
   return Result;
 }
 bool eliminateHighDeadPhiCopies(HighFunc &Function) {
+  // The exception runtime resumes there along no jump of the body.
+  if (!Function.SEHHandlerUnwindTargets.empty())
+    return false;
   std::vector<HighStmt *> Statements;
   std::vector<std::pair<HighStmt *, unsigned>> Pending;
   for (auto &S : Function.Body)
@@ -1877,7 +1880,8 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function) {
 }
 bool coalesceHighPhiCopies(HighFunc &Function) {
   if (Function.StructuredExceptionRegions ||
-      Function.UnstructuredExceptionRegions)
+      Function.UnstructuredExceptionRegions ||
+      !Function.SEHHandlerUnwindTargets.empty())
     return false;
   bool HasPhiCopy = false;
   walkStmts(Function.Body, [&](const HighStmt &S) {

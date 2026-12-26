@@ -19,6 +19,7 @@
 #include "../X86/RegistrationPrologue.h"
 #include "../X86/RegistrationRoots.h"
 #include "../X86/RegistrationSEH4PhysicalFrame.h"
+#include "../pass/MedHandlerResumes.h"
 #include "AArch64ShadowCallStack.h"
 #include "ComputedBranchScalars.h"
 #include "GoCurrentGoroutine.h"
@@ -62,6 +63,7 @@
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
+#include "neverd/ir/low/X86/X64EntryFrame.h"
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
@@ -1995,7 +1997,7 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
           Convention->RegparmOnlyForInternalCalls ? 0 : Slots;
       int8_t Count = std::min<int>(Prefix.size(), RegisterSlots);
       for (int8_t I = Count; I < RegisterSlots; ++I)
-        if ((DispatchCallDefinedArgs >> I) & 1)
+        if (DispatchCallSetup[I])
           Count = I + 1;
       for (int8_t I = 0; I < Count; ++I)
         MOp.addInput(ndVarToMedVar(NdVar::reg(
@@ -2064,6 +2066,14 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
   // bound above from its own list (goRegisterStubArguments).
   const bool GoStackCallee = Image && ConstantTarget && !GoCallee &&
                              goRecordsStackArguments(*Image, Key);
+  // The bytes of an argument register that a callee nothing describes may
+  // read: a compiler sets every byte of an argument on every path, and where
+  // a path only writes DL for a BOOLEAN, the rest of RDX is what the last
+  // call left there.
+  const auto SetupBytes = [&](int8_t I) -> uint16_t {
+    const uint8_t Bytes = DispatchCallSetup[I];
+    return Bytes == 1 || Bytes == 2 ? Bytes : TRI.PointerSize;
+  };
   // An indirect-call dispatcher calls the function in its target register.
   // Its arguments are the registers this function set before the call, the
   // rule IDA uses; a register only passed through from this function's
@@ -2074,13 +2084,13 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       CallDispatchThunks->count(Key)) {
     int8_t Count = 0;
     for (int8_t I = 0; I < Slots; ++I)
-      if ((DispatchCallDefinedArgs >> I) & 1)
+      if (DispatchCallSetup[I])
         Count = I + 1;
     MOp.Opcode = NdOp::INDIR_CALL;
     MOp.Inputs[0] = ndVarToMedVar(
         NdVar::reg(*Convention->DispatcherTargetRegister, TRI.PointerSize));
     for (int8_t I = 0; I < Count; ++I)
-      MOp.addInput(ndVarToMedVar(NdVar::reg(ArgRegs[I], TRI.PointerSize)));
+      MOp.addInput(ndVarToMedVar(NdVar::reg(ArgRegs[I], SetupBytes(I))));
     MOp.CalleeRegisterArgs = Count;
   } else if (!MOp.IntegerCallSignature && Convention &&
              Convention->RegisterArgumentsFromCalleeSummary &&
@@ -2139,9 +2149,9 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
         if (Width == 0) {
           const bool CallerSet = CallArgumentsFrom &&
                                  static_cast<size_t>(I) < kTrackedArgSlots &&
-                                 ((DispatchCallDefinedArgs >> I) & 1);
+                                 DispatchCallSetup[I];
           MOp.addInput(
-              CallerSet ? ndVarToMedVar(NdVar::reg(ArgRegs[I], TRI.PointerSize))
+              CallerSet ? ndVarToMedVar(NdVar::reg(ArgRegs[I], SetupBytes(I)))
                         : MedVar::makeConst(0, TRI.PointerSize));
           continue;
         }
@@ -2167,7 +2177,7 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       if (VariadicFrom) {
         int8_t Passed = Count;
         for (int8_t I = static_cast<int8_t>(*VariadicFrom); I < Slots; ++I)
-          if ((DispatchCallDefinedArgs >> I) & 1)
+          if (DispatchCallSetup[I])
             Passed = I + 1;
         for (int8_t I = Count; I < Passed; ++I)
           MOp.addInput(I < *VariadicFrom ? MedVar::makeConst(0, TRI.PointerSize)
@@ -2776,6 +2786,7 @@ MedFunc LowToMedConverter::convertFunction(
   Func.ExceptionMetadata = Low.ExceptionMetadata;
   Func.SEHTerminationFrameBytes = collectLowSEHTerminationFrames(Low, TheArch);
   Func.SEHHomedArguments = collectLowSEHHomedArguments(Low, TheArch);
+  Func.EntryMachineFrameBytes = x64EntryMachineFrameBytes(Low, TheArch);
   Func.RegistrationStates = Low.RegistrationStates;
   Func.RegistrationPhysicalFrame = PhysicalFrame;
   if (SEHPhysical)
@@ -2821,16 +2832,18 @@ MedFunc LowToMedConverter::convertFunction(
     Func.ClassGetterCallFacts = sourceClassGetterCalls(*Image, Low);
   }
 
-  // Argument registers written on every path from entry, per block, for
-  // dispatcher and variadic calls of conventions that pass them
+  // The bytes of argument registers written on every path from entry, per
+  // block, for dispatcher and variadic calls of conventions that pass them
   // (MedCallConvention.h).  A call clobbers them.
-  std::vector<uint8_t> DispatchDefinedIn;
+  std::vector<CallSetupBytes> CallSetupIn;
   const CallArgumentConvention *Convention =
       callArgumentConvention(TheArch, Fmt);
   const TargetRegInfo &ConventionRegs = getTargetRegInfo(TheArch);
   const llvm::ArrayRef<uint64_t> ArgRegs = ConventionRegs.integerParamRegs(Fmt);
   const size_t ArgSlots = std::min<size_t>(ArgRegs.size(), kTrackedArgSlots);
-  const uint8_t AllArgs = static_cast<uint8_t>((1u << ArgSlots) - 1);
+  CallSetupBytes AllArgs{};
+  std::fill_n(AllArgs.begin(), ArgSlots,
+              static_cast<uint8_t>(ConventionRegs.FullRegWidth));
   const bool TrackDispatchArgs =
       Convention &&
       ((Convention->DispatcherTargetRegister && CallDispatchThunks &&
@@ -2842,46 +2855,50 @@ MedFunc LowToMedConverter::convertFunction(
        // A call through a function-pointer variable passes what its caller
        // set in a slot the variable's first routine ignores (bindCall).
        (CallArgumentSources && !CallArgumentSources->empty()));
-  auto ArgBit = [&](const NdVar &V) -> uint8_t {
+  const auto StepCallSetup = [&](CallSetupBytes &Setup, const LowOp &Op) {
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+      Setup = {};
+      return;
+    }
+    const NdVar &V = Op.Output;
     if (!V.isReg())
-      return 0;
+      return;
     for (size_t I = 0; I < ArgSlots; ++I)
       if (V.Offset >= ArgRegs[I] &&
-          V.Offset < ArgRegs[I] + ConventionRegs.FullRegWidth)
-        return uint8_t(1u << I);
-    return 0;
-  };
-  auto StepDefined = [&](uint8_t Defined, const LowOp &Op) {
-    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
-      return uint8_t(0);
-    return uint8_t(Defined | ArgBit(Op.Output));
+          V.Offset < ArgRegs[I] + ConventionRegs.FullRegWidth) {
+        Setup[I] = static_cast<uint8_t>(std::max<uint64_t>(
+            Setup[I], std::min<uint64_t>(V.Offset - ArgRegs[I] + V.Size,
+                                         ConventionRegs.FullRegWidth)));
+        return;
+      }
   };
   if (TrackDispatchArgs) {
     std::map<int, size_t> IndexOf;
     for (size_t B = 0; B < Low.Blocks.size(); ++B)
       IndexOf[Low.Blocks[B].Id] = B;
-    DispatchDefinedIn.assign(Low.Blocks.size(), AllArgs);
-    if (!DispatchDefinedIn.empty())
-      DispatchDefinedIn[0] = 0;
+    CallSetupIn.assign(Low.Blocks.size(), AllArgs);
+    if (!CallSetupIn.empty())
+      CallSetupIn[0] = {};
     for (bool Changed = true; Changed;) {
       Changed = false;
       for (size_t B = 0; B < Low.Blocks.size(); ++B) {
-        uint8_t In = B == 0 ? 0 : AllArgs;
+        CallSetupBytes In = B == 0 ? CallSetupBytes{} : AllArgs;
         bool AnyPred = false;
         for (int P : Low.Blocks[B].Preds) {
           auto It = IndexOf.find(P);
           if (It == IndexOf.end())
             continue;
-          uint8_t Out = DispatchDefinedIn[It->second];
+          CallSetupBytes Out = CallSetupIn[It->second];
           for (const LowOp &Op : Low.Blocks[It->second].Ops)
-            Out = StepDefined(Out, Op);
-          In &= Out;
+            StepCallSetup(Out, Op);
+          for (size_t I = 0; I < ArgSlots; ++I)
+            In[I] = std::min(In[I], Out[I]);
           AnyPred = true;
         }
         if (B != 0 && !AnyPred)
-          In = 0;
-        if (In != DispatchDefinedIn[B]) {
-          DispatchDefinedIn[B] = In;
+          In = {};
+        if (In != CallSetupIn[B]) {
+          CallSetupIn[B] = In;
           Changed = true;
         }
       }
@@ -3002,8 +3019,8 @@ MedFunc LowToMedConverter::convertFunction(
   std::optional<std::map<const LowOp *, uint64_t>> XenSelectors;
   auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
-    uint8_t DispatchDefined =
-        TrackDispatchArgs ? DispatchDefinedIn[LowBlockIndex] : 0;
+    CallSetupBytes CallSetup =
+        TrackDispatchArgs ? CallSetupIn[LowBlockIndex] : CallSetupBytes{};
     ++LowBlockIndex;
     MedBlock MB;
     MB.Id = LB.Id;
@@ -3535,7 +3552,7 @@ MedFunc LowToMedConverter::convertFunction(
                              : ndVarToMedVar(NdVar::reg(Register, Size)));
         }
       }
-      DispatchCallDefinedArgs = DispatchDefined;
+      DispatchCallSetup = CallSetup;
       // A register an indirect call goes through, loaded from an import's
       // slot, names that import as the slot would (`mov rax, [rip+slot];
       // test rax, rax; je; jmp rax` in register_tm_clones).
@@ -4053,7 +4070,7 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.PreservesCallerSaved = true;
       }
       if (TrackDispatchArgs)
-        DispatchDefined = StepDefined(DispatchDefined, LOp);
+        StepCallSetup(CallSetup, LOp);
 
       if (LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs > 0 &&
           LOp.Inputs[0].isConst()) {
@@ -4629,6 +4646,8 @@ MedFunc LowToMedConverter::convertFunction(
 
     splitEntryLoopHeader(Func);
     debugVerifyMedFunc(Func, "splitEntryLoopHeader");
+    splitSEHHandlerResumes(Func);
+    debugVerifyMedFunc(Func, "splitSEHHandlerResumes");
     const bool PPC32PIC =
         Image && (TheArch == Arch::PPC32 || TheArch == Arch::PPC32LE) &&
         (!Image->PPC32PLTGOTDisplacements.empty() ||

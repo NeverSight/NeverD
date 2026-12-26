@@ -37,6 +37,7 @@
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallTarget.h"
@@ -4237,6 +4238,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::CallArgumentTransfers) ArgumentTransfers;
   decltype(PipelineResult::CallEntryReadGPRs) EntryReads;
   decltype(PipelineResult::CallUnreadGPRs) Unread;
+  decltype(PipelineResult::UnreadHomeSpills) UnreadHomeSpills;
   decltype(PipelineResult::CallEntryStackArgs) EntryStackArgs;
   decltype(PipelineResult::CallVariadicFrom) VariadicFrom;
   /// The entries of EntryStackArgs at an import whose count is not negative
@@ -4266,6 +4268,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.ArgumentTransfers = std::move(Solved.CallArgumentTransfers);
   Image.EntryReads = std::move(Solved.CallEntryReadGPRs);
   Image.Unread = std::move(Solved.CallUnreadGPRs);
+  Image.UnreadHomeSpills = std::move(Solved.UnreadHomeSpills);
   Image.EntryStackArgs = std::move(Solved.CallEntryStackArgs);
   Image.VariadicFrom = std::move(Solved.CallVariadicFrom);
   // An image's summaries hold every function: listing their imports once
@@ -4296,6 +4299,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallArgumentTransfers = Image.ArgumentTransfers;
   Result.CallEntryReadGPRs = Image.EntryReads;
   Result.CallUnreadGPRs = Image.Unread;
+  Result.UnreadHomeSpills = Image.UnreadHomeSpills;
   Result.CallEntryStackArgs = Image.EntryStackArgs;
   Result.CallEntryStackArgImports = Image.StackArgImports;
   Result.CallVariadicFrom = Image.VariadicFrom;
@@ -5964,6 +5968,45 @@ bool computeCallRegisterEffects(
               goRegisterStubArguments(Img, Entry, Body.Blocks))
         ListedGoStubs.emplace(Entry, std::move(*Stub));
     }
+  }
+  if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF) {
+    // MSVC homes an argument register first where a local takes over its slot.
+    // That is an argument only where a routine handed the slot's address reads
+    // the register there.
+    std::map<va_t, const LowFunc *> OwnBodies;
+    std::optional<Decoder> ReaderDec;
+    X64ArgumentReads Reads(
+        Img,
+        [&](va_t Entry, llvm::function_ref<void(CallRegisterBodyView)> Visit) {
+          if (OwnBodies.empty())
+            for (const LowFunc &LF : Result.LowFuncs)
+              OwnBodies.emplace(LF.Entry, &LF);
+          if (const auto Body = OwnBodies.find(Entry); Body != OwnBodies.end())
+            return Visit(CallRegisterBodyView(*Body->second));
+          if (!Img.hasExecutableCodeOwnerAt(Entry))
+            return;
+          if (const auto Cached = CFGBuilder::cachedCallRegisterBody(
+                  X87Graphs, Img, Entry, &FuncEntries, &NoReturnTargets,
+                  &NoReturnCallees, &AbsoluteRelocationRoots, CodeOwnerIndex))
+            return Visit(CallRegisterBodyView(*Cached));
+          if (!ReaderDec && !ReaderDec.emplace().init(Img)) {
+            ReaderDec.reset();
+            return;
+          }
+          const LowFunc Body = BuildCallee(*ReaderDec, Entry);
+          Visit(CallRegisterBodyView(Body));
+        });
+    for (auto &[Entry, Effect] : settleX64HomeSpills(Effects, Reads)) {
+      auto Settled =
+          std::make_shared<const LocalRegisterEffect>(std::move(Effect));
+      Effects[Entry] = Settled.get();
+      Kept.push_back(std::move(Settled));
+    }
+    std::set<va_t> Unread;
+    for (const auto &[Entry, Effect] : Effects)
+      Unread.insert(Effect->UnreadHomeSpills.begin(),
+                    Effect->UnreadHomeSpills.end());
+    Result.UnreadHomeSpills = std::move(Unread);
   }
   if (SummarizeCallWritesOnly) {
     // X0-X15 are caller-saved. The x86 volatile set omits X3-X5 and X12-X15,
