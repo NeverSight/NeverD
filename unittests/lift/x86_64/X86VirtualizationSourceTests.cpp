@@ -9170,7 +9170,14 @@ TEST(X86LinuxKernelSource, I386DevresRelocatesOnlyTheCallbackAndStackName) {
 
 enum class ParameterOrigin { Direct, Inherited, Reordered };
 
-enum class DefaultSource { None, SameSlot, OtherSlot, Select };
+enum class DefaultSource {
+  None,
+  SameSlot,
+  OtherSlot,
+  Select,
+  ScheduledSelect,
+  Join
+};
 
 static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
                                    DefaultSource Source = DefaultSource::None) {
@@ -9185,7 +9192,8 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
              : std::vector<uint8_t>{0xb8, 0, 0x20, 0, 0, 0xba, 0, 0x20, 0, 0};
     const bool Cached =
         Source == DefaultSource::SameSlot || Source == DefaultSource::OtherSlot;
-    if (Source == DefaultSource::Select) {
+    if (Source == DefaultSource::Select ||
+        Source == DefaultSource::ScheduledSelect) {
       // Set the scalar to the same bits, then use a conditional move to
       // select the first argument's default without a control-flow join.
       Code =
@@ -9193,6 +9201,19 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
                                       0x48, 0x85, 0xff, 0x48, 0x0f, 0x44, 0xfe}
                : std::vector<uint8_t>{0xba, 0,    0x20, 0,    0,
                                       0x85, 0xc0, 0x0f, 0x44, 0xc2};
+      if (Source == DefaultSource::ScheduledSelect) {
+        // Another argument is materialized between the CMOV and the call.
+        if (Wide)
+          Code.insert(Code.end(), {0x48, 0xc7, 0xc6, 0, 0x20, 0, 0});
+        else
+          Code.insert(Code.end(), {0xba, 0, 0x20, 0, 0});
+      }
+    } else if (Source == DefaultSource::Join) {
+      // A branch selects a default without publishing it to a cache.
+      if (Wide)
+        Code.insert(Code.begin(), {0x48, 0x85, 0xff, 0x75, 7});
+      else
+        Code.insert(Code.begin(), {0x85, 0xc0, 0x75, 5});
     } else if (Cached) {
       // Load a cached word. On the null edge publish the default and pass
       // it to consume. The same immediate also occurs as a scalar argument.
@@ -9361,15 +9382,15 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
             }
           }
           ASSERT_NE(Default, nullptr) << C.str();
-          const bool Bound = Match && Source != DefaultSource::OtherSlot;
-          EXPECT_EQ(Default->Provenance == Role::DataAddress, Bound) << C.str();
+          EXPECT_EQ(Default->Provenance == Role::DataAddress, Match) << C.str();
           if (Cached) {
             ASSERT_NE(Stored, nullptr) << C.str();
-            EXPECT_EQ(Stored->Provenance == Role::DataAddress, Bound)
+            EXPECT_EQ(Stored->Provenance == Role::DataAddress,
+                      Match && Source == DefaultSource::SameSlot)
                 << C.str();
           }
           EXPECT_NE(Args[1].Provenance, Role::DataAddress);
-          if (Bound)
+          if (Match)
             EXPECT_EQ(Default->AddressOwnerVA, SiteTable);
           return;
         }
@@ -9404,6 +9425,12 @@ TEST(X86LinuxKernelSource, PointerDefaultRelocatesAtJoinAndInSameSlot) {
 
 TEST(X86LinuxKernelSource, PointerDefaultRelocatesOnlyTheSelectedOperand) {
   checkPointerOccurrence(ParameterOrigin::Direct, false, DefaultSource::Select);
+}
+
+TEST(X86LinuxKernelSource, PointerDefaultSurvivesScheduledArgumentSetup) {
+  checkPointerOccurrence(ParameterOrigin::Direct, false,
+                         DefaultSource::ScheduledSelect);
+  checkPointerOccurrence(ParameterOrigin::Direct, false, DefaultSource::Join);
 }
 
 TEST(X86LinuxKernelSource, EmbeddedDwarfRelocatesOnlyThePointerOccurrence) {

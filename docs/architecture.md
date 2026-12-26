@@ -20268,13 +20268,12 @@ add the CPU base, as in `this_cpu_ptr`.
 Explicit provenance and user declarations take precedence. This lookup
 uses the CU address index for the selection, not a full debug import.
 
-The same check applies to a full-width constant selected immediately
-before a call, or a cached pointer initialized on one incoming edge.
-For a cached default, require a two-input SSA join: the other edge loads
-the slot and the initializer writes that exact constant back to the same
-slot. Bind the incoming constant and that store together. Do not type
-the condition, a different slot, or a duplicate numeric argument by
-association.
+The same check applies to a full-width constant selected in the current
+call's argument setup or passed through a two-input SSA join. Match the
+actual SSA argument, not the instruction immediately preceding the call.
+Only bind a second occurrence in a cache store if the other edge supplies
+the value loaded from the same slot. Do not type the condition, a different
+slot, or a duplicate numeric argument by association.
 
 An unused formal is still passed. Without lockdep the initializers of a
 mutex, rwsem or wait queue still take the name and class key. On i386

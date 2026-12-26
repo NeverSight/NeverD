@@ -2836,42 +2836,18 @@ static MedBlock *callBlock(MedFunc &F, int Id) {
   return I == F.Blocks.end() ? nullptr : &*I;
 }
 
-// A conditional move immediately feeding the call can select a default
-// without a CFG join. Only the value arm can carry pointer provenance.
-static MedVar *selectedDefault(MedOp &Select, const MedVar &Arg) {
-  if (Select.Dead || Select.Output != Arg || Select.Output.Size != Arg.Size)
-    return nullptr;
-  auto &OnTrue = Select.Inputs[1];
-  auto &OnFalse = Select.Inputs[2];
-  if (OnTrue.Size != Arg.Size || OnFalse.Size != Arg.Size ||
-      OnTrue.isConst() == OnFalse.isConst())
-    return nullptr;
-  return OnTrue.isConst() ? &OnTrue : &OnFalse;
-}
-
-// A lazy default can reach a call twice: once via the join, and later
-// through the global slot. Bind these two occurrences together only if
-// the other edge supplies the word loaded from that very slot.
-static std::pair<MedVar *, MedVar *>
-cachedPointerDefault(const BinaryImage &Img, MedFunc &F, MedBlock &Join,
-                     const MedVar &Arg) {
-  if (Join.Preds.size() != 2)
-    return {};
-  auto Phi = llvm::find_if(Join.Phis, [&](const PhiNode &P) {
-    return P.Output == Arg && P.Output.Size == Arg.Size;
-  });
-  if (Phi == Join.Phis.end() || Phi->ExceptionalEntry || Phi->Args.size() != 2)
-    return {};
-  const unsigned I = Phi->Args[0].second.isConst() ? 0 : 1;
-  auto &[InitId, Default] = Phi->Args[I];
-  const auto &[ReadId, Value] = Phi->Args[1 - I];
-  if (!Default.isConst() || Default.Size != Arg.Size || Value.isConst() ||
-      Value.Size != Arg.Size)
-    return {};
+// A pointer formal proves the constant coming into the join, not every
+// occurrence of that number. To bind a second occurrence in a cache store,
+// require that the other edge supplies the word read from the same slot.
+static MedVar *cachedPointerStore(const BinaryImage &Img, MedFunc &F,
+                                  const MedBlock &Join, const PhiNode &Phi,
+                                  unsigned I) {
+  const auto &[InitId, Default] = Phi.Args[I];
+  const auto &[ReadId, Value] = Phi.Args[1 - I];
   auto *Init = callBlock(F, InitId);
   if (!Init || Init->Preds.size() != 1 || Init->Preds.front() != ReadId ||
       Init->Succs.size() != 1 || Init->Succs.front() != Join.Id)
-    return {};
+    return nullptr;
   // A RIP-relative memory operand can still have the instruction's
   // address COPY. Match the full operand, not the temporary number.
   auto SlotAddress = [](const MedBlock &B, const MedOp &Mem) -> const MedVar & {
@@ -2890,34 +2866,52 @@ cachedPointerDefault(const BinaryImage &Img, MedFunc &F, MedBlock &Join,
     if (Op.Dead || Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::BRANCH)
       continue;
     if (Stored || Op.Opcode != NdOp::STORE || Op.Inputs[1] != Default)
-      return {};
+      return nullptr;
     Slot = &SlotAddress(*Init, Op);
     if (!Slot->isConst() || !isExactAddressProvenance(Slot->Provenance) ||
         isCodeAddressProvenance(Slot->Provenance))
-      return {};
+      return nullptr;
     const auto *Segment = Img.getSegmentFor(Slot->ConstVal);
     if (!Segment || !Segment->isWritable() ||
-        !Segment->contains(Slot->ConstVal + Arg.Size - 1))
-      return {};
+        !Segment->contains(Slot->ConstVal + Default.Size - 1))
+      return nullptr;
     Stored = &Op.Inputs[1];
   }
   const auto *Read = callBlock(F, ReadId);
   if (!Stored || !Read)
-    return {};
+    return nullptr;
   auto Source = Value;
   for (const auto &Op : llvm::reverse(Read->Ops)) {
     if (Op.Dead || Op.Output != Source)
       continue;
-    if (Op.Opcode == NdOp::COPY && Op.Inputs[0].Size == Arg.Size) {
+    if (Op.Opcode == NdOp::COPY && Op.Inputs[0].Size == Default.Size) {
       Source = Op.Inputs[0];
       continue;
     }
-    if (Op.Opcode == NdOp::LOAD && Op.Output.Size == Arg.Size &&
+    if (Op.Opcode == NdOp::LOAD && Op.Output.Size == Default.Size &&
         SlotAddress(*Read, Op) == *Slot)
-      return {&Default, Stored};
+      return Stored;
     break;
   }
-  return {};
+  return nullptr;
+}
+
+// Search the argument setup once, rather than rescanning a block for
+// every formal. Register allocation can schedule unrelated instructions
+// between a conditional move and the consuming call.
+static void collectPointerDefaults(MedBlock &B, size_t Index, unsigned Word,
+                                   llvm::SmallVectorImpl<MedOp *> &Selects) {
+  for (auto &Op :
+       llvm::reverse(llvm::MutableArrayRef<MedOp>(B.Ops).take_front(Index))) {
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      break;
+    if (Op.Opcode == NdOp::SELECT && Op.Output.Size == Word &&
+        Op.Inputs[1].Size == Word && Op.Inputs[2].Size == Word &&
+        Op.Inputs[1].isConst() != Op.Inputs[2].isConst())
+      Selects.push_back(&Op);
+  }
 }
 
 // A linked kernel can encode a pointer to static data as a plain
@@ -2944,9 +2938,6 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
         !Op.NumInputs || !Op.Inputs[0].isConst())
       return;
     const auto Target = Op.Inputs[0].ConstVal;
-    auto *Select = Index && B.Ops[Index - 1].Opcode == NdOp::SELECT
-                       ? &B.Ops[Index - 1]
-                       : nullptr;
     auto Inputs = llvm::MutableArrayRef<MedVar>(Op.Inputs)
                       .take_front(Op.NumInputs)
                       .drop_front();
@@ -2954,6 +2945,11 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
     if ((CI && CI->TargetAddr != Target) ||
         (!Inputs.empty() && Inputs.size() != Args.size()))
       return;
+    llvm::SmallVector<MedOp *, 2> Selects;
+    if (!F.SkippedSSA && llvm::any_of(Args, [&](const MedVar &V) {
+          return !V.isConst() && V.Size == Word;
+        }))
+      collectPointerDefaults(B, Index, Word, Selects);
     for (size_t I = 0; I < Args.size(); ++I) {
       if (Args[I].Size != Word || (!Inputs.empty() && Inputs[I] != Args[I]))
         continue;
@@ -2964,12 +2960,28 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
         if (F.SkippedSSA)
           continue;
         Operand = nullptr;
-        Candidate = Select ? selectedDefault(*Select, Args[I]) : nullptr;
-        if (!Candidate)
-          std::tie(Candidate, Operand) =
-              cachedPointerDefault(Img, F, B, Args[I]);
-        if (!Candidate)
-          continue;
+        auto Sel = llvm::find_if(
+            Selects, [&](const MedOp *S) { return S->Output == Args[I]; });
+        if (Sel != Selects.end()) {
+          auto &Arms = (*Sel)->Inputs;
+          Candidate = Arms[1].isConst() ? &Arms[1] : &Arms[2];
+        } else {
+          if (B.Preds.size() != 2)
+            continue;
+          auto Phi = llvm::find_if(B.Phis, [&](const PhiNode &P) {
+            return P.Output == Args[I] && P.Output.Size == Word;
+          });
+          if (Phi == B.Phis.end() || Phi->ExceptionalEntry ||
+              Phi->Args.size() != 2)
+            continue;
+          const unsigned K = Phi->Args[0].second.isConst() ? 0 : 1;
+          Candidate = &Phi->Args[K].second;
+          const auto &Other = Phi->Args[1 - K].second;
+          if (!Candidate->isConst() || Candidate->Size != Word ||
+              Other.isConst() || Other.Size != Word)
+            continue;
+          Operand = cachedPointerStore(Img, F, B, *Phi, K);
+        }
       }
       auto &Arg = *Candidate;
       if (!Arg.ConstVal ||
@@ -3013,13 +3025,6 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
         continue;
       auto *B = callBlock(F, CI.BlockId);
       if (!B || size_t(CI.OpIdx) >= B->Ops.size())
-        continue;
-      if (B->Phis.empty() &&
-          (!CI.OpIdx || B->Ops[CI.OpIdx - 1].Opcode != NdOp::SELECT) &&
-          !llvm::any_of(CI.Args, [&](const MedVar &Arg) {
-            return Arg.isConst() && Arg.Size == Word && Arg.ConstVal &&
-                   Arg.Provenance == ConstantAddressProvenance::Unknown;
-          }))
         continue;
       // Local i386 calls use the alternate (regparm) bank even when
       // the callee wasn't selected. Don't assume a custom order.
