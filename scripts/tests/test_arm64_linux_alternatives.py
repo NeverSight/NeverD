@@ -1165,10 +1165,24 @@ def check_flat_sections(neverd, folder):
     guesses = bytearray(data)
     struct.pack_into("<7I", guesses, 0x1FBC, NOP, PUSH_LR, NOP, PUSH_LR, RET, 0, PUSH_LR)
     struct.pack_into("<2Q", guesses, 0x2400, 0x1FC0, 0x1FC8)
-    path.write_bytes(guesses)
-    entries = {int(f["addr"], 16) for f in json.loads(subprocess.check_output(
-        [neverd, "funcs", str(path), *raw, "--json"]))}
-    assert 0x1FC0 in entries and not entries.intersection({0x1FC8, 0x1FD4}), entries
+    # A bare frame save after padding is weak evidence in both the loader
+    # and the instruction scan. BTI, PAC and a direct call stand on their own.
+    candidate = enable + 0x80
+    struct.pack_into("<4I", guesses, candidate - 4, 0, PUSH_LR, POP_LR, RET)
+    struct.pack_into("<4I", guesses, candidate + 12, 0, BTI, NOP, RET)
+    struct.pack_into("<4I", guesses, candidate + 28, 0, PACIASP, AUTIASP, RET)
+    for called in (False, True):
+        if called:
+            # Issue BL on a code page, not the page holding kallsyms.
+            caller = init + 0x80
+            call = branch(caller + 4, candidate) | 0x80000000
+            struct.pack_into("<4I", guesses, caller, PUSH_LR, call, POP_LR, RET)
+        path.write_bytes(guesses)
+        entries = {int(f["addr"], 16) for f in json.loads(subprocess.check_output(
+            [neverd, "funcs", str(path), *raw, "--json"]))}
+        assert 0x1FC0 in entries and not entries.intersection({0x1FC8, 0x1FD4}), entries
+        assert (candidate in entries) == called, entries
+        assert {candidate + 16, candidate + 32} <= entries, entries
 
     stripped = image(stripped=True)
     assert regions(stripped, "--loader=auto") == expected
