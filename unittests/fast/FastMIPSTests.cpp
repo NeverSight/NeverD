@@ -528,6 +528,46 @@ TEST(FastMIPS, N32ReturnsItsFullWidthFifthArgument) {
   EXPECT_NE(Text.find("return a4 + 1;"), std::string::npos) << Text;
 }
 
+// The last function's call through a register is the last code of the image:
+// nothing lies where it would come back to. The function's values show that it
+// goes to abort, which ends its path. With one that comes back in the slot
+// the function is left out for what its path reaches.
+//
+//   ends: addiu sp, sp, -24; sw ra, 20(sp); lui v0, 0x40;
+//         lw t9, 0x2010(v0); jalr t9; nop
+TEST(FastMIPS, EndsAPathAtTheCallThatEndsTheCode) {
+  const uint8_t Text[] = {0xe8, 0xff, 0xbd, 0x27, 0x14, 0x00, 0xbf, 0xaf,
+                          0x40, 0x00, 0x02, 0x3c, 0x10, 0x20, 0x59, 0x8c,
+                          0x09, 0xf8, 0x20, 0x03, 0x00, 0x00, 0x00, 0x00};
+  const uint8_t Slots[32] = {};
+  const auto Read = [&](const char *Called) {
+    BinaryImage Image;
+    Image.Arch = Arch::MIPS32EL;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    Image.LoadsAtLinkAddress = true;
+    Image.Base = 0x400000;
+    Image.Entry = 0x401000;
+    fasttest::mapBytes(Image, ".text", 0x401000,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Text), std::end(Text));
+    fasttest::mapBytes(Image, ".got", 0x402000,
+                       SegmentFlags::Readable | SegmentFlags::Writable,
+                       std::begin(Slots), std::end(Slots));
+    fasttest::bindImport(Image, Called, 0x402010);
+    return fasttest::decompile(Image, {{0x401000, "ends"}});
+  };
+  const std::string Ends = Read("abort");
+  EXPECT_NE(functionText(Ends, "ends").find("abort(); // does not return"),
+            std::string::npos)
+      << Ends;
+  const std::string Returns = Read("puts");
+  EXPECT_NE(Returns.find("// ends at 0x401000 is left out: the path reaches "
+                         "0x401018, which is not code"),
+            std::string::npos)
+      << Returns;
+}
+
 } // namespace
 
 // A 64-bit switch goes through offsets as wide as an address from gp. Its

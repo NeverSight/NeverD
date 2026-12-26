@@ -1043,6 +1043,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   // jump tables name, and again until nothing is new.
   CaseTargets.clear();
   va_t OpenDispatch = InvalidVA;
+  bool FollowEnds = true;
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
     // A register stack's registers named in the order control reaches
@@ -1236,7 +1237,14 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       // With the function's computed jumps known, the walk goes on after
       // the calls only a finding says never return, to the code the
       // compiler put after them, and the function is read again.
-      if (Explorer.followInferredEnds(Function)) {
+      if (FollowEnds && Explorer.followInferredEnds(Function)) {
+        // What cannot be read is no code the compiler put there: the calls
+        // end their paths, as they were found to.
+        if (!Function.Refusal.empty()) {
+          FollowEnds = false;
+          CaseTargets.clear();
+          Explorer.explore(Entry, Function);
+        }
         WalkFailed = !Function.Refusal.empty();
         if (WalkFailed)
           break;

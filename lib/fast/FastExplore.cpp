@@ -1018,6 +1018,12 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                    "view does not read; its x64 view (hybrid_view x64) does");
         if (EndPath(Why))
           break;
+        // A call through a register at the end of the code may be one that
+        // does not come back, which the function's values show.
+        if (AfterCall) {
+          LeaveUnread(std::move(Why));
+          break;
+        }
         return Refuse(std::move(Why));
       }
       if (stopsBeforeStackUse(Cur) &&

@@ -645,6 +645,38 @@ TEST(FastARM, FillerAfterACallFoundNeverToReturnEndsThere) {
   EXPECT_EQ(Caller.find("next"), std::string::npos) << Whole;
 }
 
+// LLD fills up to the next function with halfwords of 0xd4d4, which decode
+// as conditional jumps to where they please. What cannot be read as code of
+// the caller is none the compiler put after the call.
+//
+//   forever: b forever; 7 x nop
+//   caller:  push {r3, lr}; bl forever; 5 x .hword 0xd4d4
+//   next:    bx lr
+TEST(FastARM, WhatDoesNotReadAsCodeAfterACallFoundNeverToReturnIsNone) {
+  const uint8_t Text[] = {0xfe, 0xe7, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00,
+                          0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x08, 0xb5,
+                          0xff, 0xf7, 0xf5, 0xff, 0xd4, 0xd4, 0xd4, 0xd4, 0xd4,
+                          0xd4, 0xd4, 0xd4, 0xd4, 0xd4, 0x70, 0x47};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401020;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string Whole = fasttest::decompile(
+      Image, {{0x401000, "forever"}, {0x401010, "caller"}, {0x401020, "next"}});
+  EXPECT_NE(Whole.find("3 functions, 0 left out; 4 instructions."),
+            std::string::npos)
+      << Whole;
+  EXPECT_NE(functionText(Whole, "caller").find("forever(); // does not return"),
+            std::string::npos)
+      << Whole;
+}
+
 // The code the compiler put after a call of a function found never to
 // return is the caller's own.
 //
