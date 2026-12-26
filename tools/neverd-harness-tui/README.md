@@ -171,11 +171,22 @@ starts in the project that owns the conversation.
 
 ## Files and Git
 
-Open a project file with `/open notes.md:12:4` or create a file with
-`/create notes.md`. A file preview is read-only. Select **Edit file** to
-change it, or **Attach as reference** to use it in chat. In the editor,
-Esc returns to chat and leaves the buffer open. **Ctrl-O** from chat
-returns to the open buffers.
+Use `/files` to read a project file without opening an editor. Enter expands
+a folder. Type parts of a path in any order to narrow the list. For example,
+`/files chapter notes:12-18` shows the matching files in expanded folders.
+Press Enter to highlight the lines, then Enter again to attach just that
+range or edit the file. Esc returns to the filtered list. In a trusted Git
+project, the two marks beside a changed file show staged and working-tree
+status. **F6** opens file actions, including either diff when available.
+Status comes from the last Git refresh. Opening the file picker never runs Git.
+
+Open an editor directly with `/open notes.md:12:4` or create a file with
+`/create notes.md`. **Ctrl-P** in the editor searches the listed files and
+open buffers. Type a path or a few words and an optional line, line and column,
+or range. Enter jumps to that location. If a file name itself ends with a
+colon and digits, an exact file name takes precedence. Esc cancels the picker
+without changing the current buffer. Esc in the editor returns to chat and
+leaves the buffer open. **Ctrl-O** from chat returns to the open buffers.
 
 The editor detects the language from the file name and the beginning of the
 file. Use **Ctrl-O → Select language mode** to pick another language, turn

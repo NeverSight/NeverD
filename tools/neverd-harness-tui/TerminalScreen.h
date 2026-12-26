@@ -19,6 +19,7 @@
 #include "client/WorkspaceClient.h"
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QMap>
 #include <QObject>
 #include <QPointer>
@@ -193,6 +194,9 @@ private:
     std::vector<size_t> Items;
   };
   std::vector<Choice> Choices;
+  // Freeze the listed file names until the user expands a directory. A
+  // filter (including a pasted location) must never crawl the project.
+  std::optional<QHash<QString, size_t>> ListedFiles;
   std::vector<PickerSection> Sections;
   size_t Section = 0;
   std::function<bool(QString)> AcceptField;
@@ -216,6 +220,7 @@ private:
   std::vector<Line> ReaderLines;
   int ReaderWidth = 0;
   bool ReaderFinding = false;
+  std::optional<std::pair<qsizetype, qsizetype>> ReaderSelection;
   int ReaderStart = 0;
   // Half-open UTF-8 byte ranges in the displayed reader body.
   QList<std::pair<qsizetype, qsizetype>> ReaderHits;
@@ -467,7 +472,7 @@ private:
   void rememberFile();
   void fileUndo(bool redo);
   void fileMatch(int direction, bool replace, bool all);
-  void openLocation(const QString &input, bool create, int targetLine = 0);
+  void openLocation(const QString &input, bool create, QString location = {});
   void fileHistory(bool next);
   void selectFile(const QString &path, int cursor);
   void fileSelection(QString range = {});
@@ -485,9 +490,11 @@ private:
   void reloadBuffer();
   bool handleFile(Event event);
   void changeLine(int direction, bool duplicate);
-  void files(QString query = {});
+  std::pair<QString, QString> fileQuery() const;
+  void files(QString query = {}, bool edit = false, int selected = 0);
   void editFile(QString path, bool create);
-  void filePage(const QString &path, QString mode = {}, int top = 0);
+  void filePage(const QString &path, const QString &location, Action back,
+                QString mode = {}, int top = -1);
 
   // Git change review and history.
   void gitSelection();

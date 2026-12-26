@@ -431,7 +431,7 @@ void WorkspaceScreen::gitKeys(int row, Action back) {
         {Event::CtrlO,
          "Ctrl-O " + guiText("EditorWorkspace", "Line %1").arg(target),
          [this, target, row, back] {
-           openLocation(Git.diffPath(), false, target);
+           openLocation(Git.diffPath(), false, QString::number(target));
            if (Current == Page::File)
              Back = [this, row, back] { gitBlock(row, back); };
          }});

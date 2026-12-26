@@ -64,12 +64,24 @@ def exercise(tui, cli, root, server):
     name.write_bytes(source.encode())
     script = ws.book / "launch"
     script.write_bytes(b"#!/usr/bin/env python3\nprint('hello')\n")
+    tabbed = ws.book / "tabbed.txt"
+    tabbed.write_bytes(("\tPrevious\r\n" * 60 + "\tA😀界Z\r\nNext\r\n").encode())
     with patch.dict(os.environ, COLORTERM="truecolor", NO_COLOR=""):
         with terminal(tui, root, columns=94, rows=22) as view:
             data = capture(view, b"", "Draft survives", "中文", "return 42;")
             colored(data, b"return")
             assert "中文 uses answer() and more. x*y*z" in view.screen.text()
             assert "## A small" not in view.screen.text()
+            # Offsets in a preview follow the terminal's CRLF and tab
+            # expansion. A supplementary character still occupies one column
+            # in the source location, even when displayed at double width.
+            command(view, "files tabbed:61:4", "Project files", "tabbed.txt:61:4")
+            hit = capture(view, b"\r", "tabbed.txt:61:4", "A😀界Z")
+            highlighted(hit, "界".encode())
+            view.write(ESC)
+            view.expect("Project files", "tabbed:61:4")
+            view.write(ESC)
+            view.expect("Draft survives")
             command(view, "files small.cpp", "Project files", "small.cpp")
             data = capture(view, b"\r", "const char", "中文", "return 42;")
             colored(data, b"42")

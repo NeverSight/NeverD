@@ -1012,8 +1012,10 @@ void WorkspaceScreen::wrapReader(int width) {
   if (width == ReaderWidth && sameBody)
     return;
   qsizetype anchor = -1;
-  if (sameBody && ReaderTop >= 0 &&
-      static_cast<size_t>(ReaderTop) < ReaderLines.size())
+  if (ReaderSelection && ReaderTop < 0)
+    anchor = ReaderSelection->first;
+  else if (sameBody && ReaderTop >= 0 &&
+           static_cast<size_t>(ReaderTop) < ReaderLines.size())
     anchor = ReaderLines[ReaderTop].SourceOffset;
   ReaderLines.clear();
   const auto kind = ReaderLanguage == "markdown" ? LineKind::Prose
@@ -1932,9 +1934,13 @@ Element WorkspaceScreen::pickerView(int width, int height) {
   }
   const int reserve = notes.isEmpty() ? 0 : static_cast<int>(notes.size()) + 1;
   PageRows = std::max(1, height - static_cast<int>(rows.size()) - reserve);
+  const auto [term, location] = fileQuery();
   if (count == 0 && (!finding || !Filter.isEmpty()))
     rows.push_back(
-        label(FetchingModels ? TerminalText::tr("Fetching models…")
+        label(ListedFiles
+                  ? guiText("Main",
+                            "No matches. Expand folders in Project files.")
+              : FetchingModels ? TerminalText::tr("Fetching models…")
               : finding || Current == Page::ProviderModels || !Choices.empty()
                   ? TerminalText::tr("No matches.")
                   : TerminalText::tr("No pending items.")) |
@@ -1952,11 +1958,13 @@ Element WorkspaceScreen::pickerView(int width, int height) {
     const auto space = std::max(5, column - columns(token));
     const auto query = Current == Page::Commands && Filter.startsWith('/')
                            ? Filter.mid(1)
-                           : Filter;
+                           : term;
     const bool argument = !command.isEmpty() &&
                           (Slash || Filter.startsWith('/')) &&
                           query.startsWith(command + " ", Qt::CaseInsensitive);
-    const auto caption = finding ? searchLabel(i, column) : choice->Label;
+    auto caption = finding ? searchLabel(i, column) : choice->Label;
+    if (!location.isEmpty())
+      caption += ":" + location;
     auto row = menuRow(caption, Selected == i, argument ? QString{} : query,
                        space, Current == Page::Commands);
     if (!token.isEmpty()) {
@@ -1965,7 +1973,10 @@ Element WorkspaceScreen::pickerView(int width, int height) {
       if (Selected == i)
         row |= bgcolor(Selection);
     }
-    rows.push_back(listItem(std::move(row), i, caption));
+    // Mouse activation checks the stable label of the underlying choice.
+    // A typed line number is a suffix for display, not part of its name.
+    rows.push_back(
+        listItem(std::move(row), i, choice ? choice->Label : caption));
   }
   if (count > PageRows && columns(Title) + columns(prompt) +
                                   QString::number(count).size() * 2 + 5 <=
@@ -2034,13 +2045,19 @@ Element WorkspaceScreen::readerView(int width, int height) {
                                                     100 / ReaderLines.size())) |
                               color(Muted)});
   }
+  auto selection = ReaderSelection;
+  if (ReaderFinding) {
+    selection.reset();
+    if (ReaderMatch >= 0 && ReaderMatch < ReaderHits.size())
+      selection = ReaderHits[ReaderMatch];
+  }
   for (int i = ReaderTop;
        i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
        ++i) {
     const auto &line = ReaderLines[i];
     qsizetype begin = 0, end = 0;
-    if (ReaderFinding && ReaderMatch >= 0 && ReaderMatch < ReaderHits.size()) {
-      const auto [start, finish] = ReaderHits[ReaderMatch];
+    if (selection) {
+      const auto [start, finish] = *selection;
       const auto length = static_cast<qsizetype>(line.Text.size());
       begin = std::clamp(start - line.SourceOffset, qsizetype{0}, length);
       end = std::clamp(finish - line.SourceOffset, qsizetype{0}, length);
@@ -2351,6 +2368,12 @@ Element WorkspaceScreen::render() {
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Back");
     if (Browsing)
       hint = "F6 " + guiText("PathDialog", "Locations") + "   " + hint;
+    if (ListedFiles) {
+      const auto matching = matches();
+      if (static_cast<size_t>(Selected) < matching.size() &&
+          Choices[matching[Selected]].Details)
+        hint = "F6 " + guiText("ExecutionView", "Details") + "   " + hint;
+    }
     break;
   case Page::ProviderModels:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Model settings");
@@ -2511,6 +2534,8 @@ bool WorkspaceScreen::handleList(Event event) {
     return true;
   }
   if (editFilter(Filter, event, Current == Page::Commands)) {
+    if (ListedFiles)
+      Feedback.clear();
     Selected = 0;
     return true;
   }
@@ -2523,6 +2548,12 @@ bool WorkspaceScreen::handleList(Event event) {
   if (count == 0)
     return true;
   Selected = std::clamp(Selected, 0, count - 1);
+  if (ListedFiles && event == Event::F6 && !Ticket) {
+    auto show = Choices[matching[Selected]].Details;
+    if (show)
+      show();
+    return true;
+  }
   if (event == Event::ArrowUp)
     --Selected;
   else if (event == Event::ArrowDown)

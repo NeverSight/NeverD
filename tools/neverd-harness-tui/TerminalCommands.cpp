@@ -134,6 +134,7 @@ void WorkspaceScreen::resetActions() {
   ReaderWidth = 0;
   LayoutWidth = 0;
   ReaderFinding = false;
+  ReaderSelection.reset();
   ReaderHits.clear();
   ReaderMatch = -1;
   ReaderQuery.clear();
@@ -158,6 +159,7 @@ void WorkspaceScreen::resetActions() {
   FieldPath = PathKind::None;
   FieldBase.clear();
   Browsing = false;
+  ListedFiles.reset();
   Choices.clear();
   Sections.clear();
   Section = 0;
@@ -270,8 +272,16 @@ bool matchesToken(const Choice &choice, const QString &token) {
 std::vector<size_t> WorkspaceScreen::matches() const {
   std::vector<size_t> matching;
   if (Current != Page::Commands) {
-    const auto words = Filter.simplified().split(' ', Qt::SkipEmptyParts);
+    const auto [filter, location] = fileQuery();
+    if (ListedFiles && (!location.isEmpty() || filter.contains(':'))) {
+      const auto exact = ListedFiles->constFind(filter);
+      if (exact != ListedFiles->cend())
+        return {*exact};
+    }
+    const auto words = filter.simplified().split(' ', Qt::SkipEmptyParts);
     const auto match = [&](size_t i) {
+      if (!location.isEmpty() && !ListedFiles->contains(Choices[i].Aliases))
+        return false;
       return std::all_of(
           words.cbegin(), words.cend(), [&](const QString &word) {
             return Choices[i].Label.contains(word, Qt::CaseInsensitive) ||
@@ -413,6 +423,8 @@ void WorkspaceScreen::help() {
       guiText("EditorWorkspace", "Code editor"),
       QStringList{"Ctrl-O   " + guiText("EditorWorkspace", "Code editor"),
                   "Ctrl-P   " + guiText("Main", "Search listed files"),
+                  "F6   " + guiText("Main", "Project files") + " · " +
+                      guiText("ExecutionView", "Details"),
                   "Ctrl-T   " + guiText("Main", "Project files"),
                   "Ctrl-N   " + guiText("EditorWorkspace", "New file"),
                   "Ctrl-W   " + guiText("SidebarTabs", "Close tab"),

@@ -28,7 +28,7 @@ bool safeForInput(const QString &value) {
   });
 }
 
-int fileOffset(const QString &text, int line, int column) {
+qsizetype filePosition(const QString &text, int line, int column) {
   if (line <= 0 || column <= 0)
     return -1;
   qsizetype start = 0;
@@ -44,7 +44,14 @@ int fileOffset(const QString &text, int line, int column) {
       return -1;
     pos += text[pos].isHighSurrogate() ? 2 : 1;
   }
-  return static_cast<int>(QStringView(text).first(pos).toUtf8().size());
+  return pos;
+}
+
+int fileOffset(const QString &text, int line, int column) {
+  const auto pos = filePosition(text, line, column);
+  return pos < 0
+             ? -1
+             : static_cast<int>(QStringView(text).first(pos).toUtf8().size());
 }
 
 // The terminal selection is an inclusive line range, just like Go to line.
@@ -73,38 +80,156 @@ selectionBounds(const QString &text, const QString &range) {
   }
   return std::pair{start, end < 0 ? text.size() : end};
 }
+// Match the desktop file picker: colons are legal file-name characters on
+// Unix. Prefer the longest literal path over a location suffix.
+template <typename Exists>
+std::pair<QString, QString> splitLocation(const QString &name, Exists exists) {
+  static const QRegularExpression suffix(R"(:(\d+(?:[-:]\d+)?)$)");
+  const auto match = suffix.match(name);
+  if (!match.hasMatch() || exists(name))
+    return {name, {}};
+  auto separator = match.capturedStart();
+  if (match.capturedView(1).contains(':')) {
+    const auto last = name.lastIndexOf(':');
+    if (exists(name.left(last)))
+      separator = last;
+  }
+  return {name.left(separator), name.mid(separator + 1)};
+}
+
+// Return UTF-16 offsets for the selected lines, or one Unicode character
+// for a line:column jump. Convert to UTF-8 only at the terminal boundary.
+std::optional<std::pair<qsizetype, qsizetype>>
+locationBounds(const QString &text, const QString &location) {
+  if (!location.contains(':'))
+    return selectionBounds(text, location);
+  const int line = location.section(':', 0, 0).toInt();
+  const int column = location.section(':', 1, 1).toInt();
+  const auto pos = filePosition(text, line, column);
+  if (pos < 0)
+    return {};
+  auto end = pos;
+  if (pos < text.size() && text[pos] != '\n')
+    end += text[pos].isHighSurrogate() ? 2 : 1;
+  return std::pair{pos, end};
+}
 } // namespace
 
-void WorkspaceScreen::files(QString query) {
+std::pair<QString, QString> WorkspaceScreen::fileQuery() const {
+  if (!ListedFiles)
+    return {Filter, {}};
+  auto name = QDir::fromNativeSeparators(Filter.trimmed());
+  if (QDir::isAbsolutePath(name) && !isRemotePath(name))
+    name = QDir(rootPath(Client)).relativeFilePath(name);
+  return splitLocation(name, [this](const QString &path) {
+    return ListedFiles->contains(path);
+  });
+}
+
+void WorkspaceScreen::files(QString query, bool edit, int selected) {
   Client.refreshFiles();
   picker(guiText("Main", "Project files"));
+  ListedFiles.emplace();
   const auto root = rootPath(Client);
+  if (edit)
+    Back = [this] { openBuffer(BufferPath); };
+
+  // Do not invoke Git on opening a picker. Use the last status snapshot
+  // only after the user explicitly trusted this same project.
+  struct Status {
+    QString Mark = "··";
+    bool Working = false, Staged = false;
+  };
+  QHash<QString, Status> changes;
+  if (!GitRoot.isEmpty() && !Git.busy() && GitRoot == Git.directory() &&
+      QFileInfo(root).canonicalFilePath() == GitRoot) {
+    for (const bool staged : {true, false}) {
+      const auto rows = staged ? Git.staged() : Git.changes();
+      for (const auto &entry : rows) {
+        const auto row = entry.toMap();
+        if (!row.value("available").toBool())
+          continue;
+        auto &status = changes[field(row, "path")];
+        (staged ? status.Staged : status.Working) = true;
+        status.Mark.replace(staged ? 0 : 1, 1, field(row, "status"));
+      }
+    }
+  }
+
+  auto resume = [this, edit] {
+    return [this, edit, query = Filter, index = Selected] {
+      files(query, edit, index);
+    };
+  };
+  auto add = [&](const QString &path, const QString &label) {
+    const auto relative = QDir(root).relativeFilePath(path);
+    if (ListedFiles->contains(relative))
+      return;
+    ListedFiles->insert(relative, Choices.size());
+    choose(label, [this, edit, path, resume] {
+      const auto location = fileQuery().second;
+      if (edit)
+        openLocation(path, false, location);
+      else
+        filePage(path, location, resume());
+    });
+    auto &choice = Choices.back();
+    choice.Aliases = choice.Summary = relative;
+    const auto status = changes.value(relative);
+    if (status.Working || status.Staged)
+      choice.Trailing = status.Mark;
+    choice.Details = [this, path, relative, status, resume] {
+      const auto location = fileQuery().second;
+      const auto back = resume();
+      picker(location.isEmpty() ? relative : relative + ":" + location);
+      Back = back;
+      choose(guiText("EditorWorkspace", "Edit file"),
+             [this, path, location] { openLocation(path, false, location); });
+      for (const bool staged : {false, true}) {
+        if (!(staged ? status.Staged : status.Working))
+          continue;
+        choose(staged ? guiText("GitPanel", "Staged")
+                      : guiText("GitPanel", "Changes"),
+               [this, relative, staged] {
+                 Git.showDiff(relative, staged);
+                 gitWait([this] { gitDiff(); });
+               });
+      }
+      choose(guiText("EditorWorkspace", "Copy relative path"),
+             [this, relative] { copyText(relative); });
+    };
+  };
   for (const auto &entry : Client.files()) {
     const auto item = entry.toMap();
     const auto path = field(item, "path");
     const auto depth = std::clamp(item.value("depth").toInt(), 0, 12);
-    const bool directory = item.value("directory").toBool();
-    const auto prefix =
-        directory ? (item.value("expanded").toBool() ? "▾  " : "▸  ") : "   ";
+    const auto indent = QString(depth * 2, ' ');
     const auto name = field(item, "name");
-    choose(QString(depth * 2, ' ') + prefix + name, [this, path, directory] {
-      if (directory) {
-        const int index = Selected;
-        Client.toggleDirectory(path);
-        files();
-        Selected = index;
-      } else
-        filePage(path);
+    if (!item.value("directory").toBool()) {
+      add(path, indent + "   " + name);
+      continue;
+    }
+    const auto prefix = item.value("expanded").toBool() ? "▾  " : "▸  ";
+    choose(indent + prefix + name, [this, path, resume] {
+      auto back = resume();
+      Client.toggleDirectory(path);
+      back();
     });
     Choices.back().Aliases = QDir(root).relativeFilePath(path);
   }
+  if (edit)
+    for (auto it = Buffers.cbegin(); it != Buffers.cend(); ++it)
+      if (it->Document.root() == root)
+        add(it.key(), "   " + QFileInfo(it.key()).fileName());
   choose(guiText("EditorWorkspace", "Open file"),
          [this] { editFile({}, false); });
   choose(guiText("EditorWorkspace", "New file"),
          [this] { editFile({}, true); });
   choose(guiText("EditorWorkspace", "Code editor"), [this] { fileTabs(); });
-  choose(guiText("ReviewView", "Refresh"), [this] { files(); });
+  choose(guiText("ReviewView", "Refresh"),
+         [this, edit] { files(Filter, edit, Selected); });
   Filter = std::move(query);
+  Selected = selected;
 }
 
 QString codeModeName(const QString &language) {
@@ -148,7 +273,8 @@ void WorkspaceScreen::codeModes(const QString &detected,
   }
 }
 
-void WorkspaceScreen::filePage(const QString &path, QString mode, int top) {
+void WorkspaceScreen::filePage(const QString &path, const QString &location,
+                               Action back, QString mode, int top) {
   const auto root = rootPath(Client);
   const auto relative = QDir(root).relativeFilePath(path);
   if (!isProjectFile(root, relative, objectPaths())) {
@@ -161,35 +287,62 @@ void WorkspaceScreen::filePage(const QString &path, QString mode, int top) {
   Client.previewFile(path);
   if (Client.previewPath() != QFileInfo(path).absoluteFilePath())
     return;
-  const auto detected = syntax::detect(relative, Client.previewText());
+  auto preview = Client.previewText();
+  preview.replace("\r\n", "\n");
+  const auto bounds = locationBounds(preview, location);
+  if (!location.isEmpty() && !bounds) {
+    Feedback = guiText("CodeEditor", "No such line or column");
+    return;
+  }
+  const auto title = location.isEmpty() ? relative : relative + ":" + location;
+  const auto detected = syntax::detect(relative, preview);
   const auto language = mode.isEmpty() ? detected : mode;
   const auto changeMode = guiText("Conversation", "Select language mode: %1")
                               .arg(codeModeName(language));
   details(
-      relative, Client.previewText(), guiText("Main", "Project files"),
-      [this, path, relative, mode, detected, changeMode] {
+      title, preview, guiText("Main", "Project files"),
+      [this, path, title, relative, location, back, mode, detected, changeMode,
+       preview, bounds] {
         const auto top = ReaderTop;
-        picker(relative);
-        Back = [this, path, mode, top] { filePage(path, mode, top); };
-        choose(guiText("EvidenceView", "Attach as reference"), [this] {
-          Client.attachPreview(isSide());
-          chat();
-        });
+        auto reopen = [this, path, location, back, top](QString language) {
+          filePage(path, location, back, language, top);
+        };
+        picker(title);
+        Back = [reopen, mode] { reopen(mode); };
+        const bool excerpt = bounds && !location.contains(':');
+        const auto label = guiText("EvidenceView", "Attach as reference");
+        choose(label + "   ·   " + (excerpt ? title : relative),
+               [this, preview, excerpt, title, bounds] {
+                 if (excerpt)
+                   Client.attachSelection(
+                       preview.sliced(bounds->first,
+                                      bounds->second - bounds->first),
+                       title, isSide());
+                 else
+                   Client.attachPreview(isSide());
+                 chat();
+               });
         choose(guiText("EditorWorkspace", "Edit file"),
-               [this, path] { editFile(path, false); });
-        choose(changeMode, [this, detected, mode, path, top] {
-          codeModes(
-              detected, mode,
-              [this, path, top](QString next) { filePage(path, next, top); },
-              [this, path, mode, top] { filePage(path, mode, top); });
+               [this, path, location] { openLocation(path, false, location); });
+        choose(changeMode, [this, detected, mode, reopen] {
+          codeModes(detected, mode, reopen, [reopen, mode] { reopen(mode); });
         });
         choose(guiText("EditorWorkspace", "Copy relative path"),
                [this, relative] { copyText(relative); });
-        choose(guiText("Main", "Project files"), [this] { files(); });
+        choose(guiText("Main", "Project files"), back);
       });
   ReaderLanguage = language;
-  ReaderTop = top;
-  Back = [this] { files(); };
+  if (bounds) {
+    const auto [start, end] = *bounds;
+    // appendLines expands tabs for display. Keep the actual excerpt
+    // intact when attaching it to a draft.
+    const auto first = plain(preview.left(start), true).toUtf8().size();
+    const auto size =
+        plain(preview.sliced(start, end - start), true).toUtf8().size();
+    ReaderSelection.emplace(first, first + size);
+  }
+  ReaderTop = bounds ? top : std::max(0, top);
+  Back = std::move(back);
 }
 
 void WorkspaceScreen::editFile(QString path, bool create) {
@@ -208,7 +361,7 @@ void WorkspaceScreen::editFile(QString path, bool create) {
 }
 
 void WorkspaceScreen::openLocation(const QString &input, bool create,
-                                   int targetLine) {
+                                   QString location) {
   const auto root = rootPath(Client);
   // Reject UNC and device paths before even testing existence. File links
   // may come from a reply or a pasted path.
@@ -219,14 +372,15 @@ void WorkspaceScreen::openLocation(const QString &input, bool create,
     return;
   }
   QString name = QDir::fromNativeSeparators(input);
-  static const QRegularExpression pattern(R"(:(\d+)(?::(\d+))?$)");
-  const auto match = pattern.match(name);
-  const bool location = !create && !targetLine && match.hasMatch() &&
-                        !QFileInfo::exists(QDir(root).absoluteFilePath(name));
-  if (location)
-    name.truncate(match.capturedStart());
+  if (!create && location.isEmpty())
+    std::tie(name, location) =
+        splitLocation(name, [&](const QString &candidate) {
+          const auto path = QDir(root).absoluteFilePath(candidate);
+          return Buffers.contains(path) || QFileInfo::exists(path);
+        });
   const auto path = QDir::cleanPath(QDir(root).absoluteFilePath(name));
-  if (!Buffers.contains(path) || create) {
+  const bool opened = Buffers.contains(path);
+  if (!opened || create) {
     OpenFile file;
     QString content;
     file.Objects = objectPaths();
@@ -252,17 +406,21 @@ void WorkspaceScreen::openLocation(const QString &input, bool create,
   }
   auto &file = Buffers[path];
   int cursor = file.Cursor;
-  if (location || targetLine) {
-    cursor = fileOffset(
-        QString::fromStdString(file.Text),
-        targetLine ? targetLine : match.captured(1).toInt(),
-        location && match.hasCaptured(2) ? match.captured(2).toInt() : 1);
-    if (cursor < 0) {
+  if (!location.isEmpty()) {
+    const auto text = QString::fromStdString(file.Text);
+    const auto bounds = locationBounds(text, location);
+    if (!bounds) {
+      if (!opened)
+        Buffers.remove(path);
       Feedback = guiText("CodeEditor", "No such line or column");
       return;
     }
+    cursor = static_cast<int>(
+        QStringView(text).first(bounds->first).toUtf8().size());
   }
   selectFile(path, cursor);
+  if (Current == Page::File && location.contains('-'))
+    fileSelection(location);
 }
 
 void WorkspaceScreen::selectFile(const QString &path, int cursor) {
@@ -743,10 +901,9 @@ bool WorkspaceScreen::handleFile(Event event) {
     saveBuffer();
   else if (event == Event::CtrlT)
     fileTabs();
-  else if (event == Event::CtrlP) {
-    files();
-    Back = [this] { openBuffer(BufferPath); };
-  } else if (event == Event::CtrlN) {
+  else if (event == Event::CtrlP)
+    files({}, true);
+  else if (event == Event::CtrlN) {
     editFile({}, true);
     Back = [this] { openBuffer(BufferPath); };
   } else if (event == Event::CtrlW)
