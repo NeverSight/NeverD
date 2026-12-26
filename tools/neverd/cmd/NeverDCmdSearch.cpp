@@ -12,13 +12,13 @@
 //===----------------------------------------------------------------------===//
 
 #include "../NeverDCLI.h"
+#include "../NeverDSignatureFetch.h"
 #include "../ResourceLimits.h"
 
 #include "neverd/sigs/SignatureInstall.h"
 #include "neverd/support/FilePath.h"
 
 #include "llvm/ADT/StringExtras.h"
-#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/WithColor.h"
@@ -232,16 +232,10 @@ Expected<int> applyRequestedSignatures(neverd_session_t Sess,
     // installations and source checkouts.
     std::filesystem::path Base = SigBase.getValue();
     if (Base.empty()) {
-      static int Anchor;
-      neverd::sigs::SignatureTreeQuery Query;
-      Query.ExecutableDir =
-          std::filesystem::u8path(sys::fs::getMainExecutable(Argv0, &Anchor))
-              .parent_path();
-      Query.LegacyCliPaths = true;
-      Query.WorkingDirectory = std::filesystem::current_path();
+      const auto Query = cliSignatureTreeQuery(Argv0);
       Base = neverd::sigs::resolveSignatureTree(Query);
       if (Base.empty())
-        Base = Query.ExecutableDir / "signature";
+        Base = neverd::sigs::signatureInstallDirectory(Query);
     }
     MatchCount =
         neverd_auto_apply_signatures(Sess, neverd::pathToUTF8(Base).c_str());

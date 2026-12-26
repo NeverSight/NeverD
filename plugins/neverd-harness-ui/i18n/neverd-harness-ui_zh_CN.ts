@@ -589,6 +589,10 @@
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
     <message>
+        <source>Back to chat</source>
+        <translation>返回对话</translation>
+    </message>
+    <message>
         <source>Working…</source>
         <translation>正在处理…</translation>
     </message>
@@ -1174,6 +1178,25 @@
     <message>
         <source>Follow global</source>
         <translation>跟随全局</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatEvidence</name>
+    <message>
+        <source>Open in workbench</source>
+        <translation>在工作台打开</translation>
+    </message>
+    <message>
+        <source>Close preview</source>
+        <translation>关闭预览</translation>
+    </message>
+    <message>
+        <source>First page</source>
+        <translation>首页</translation>
+    </message>
+    <message>
+        <source>No text was saved for this evidence.</source>
+        <translation>这条证据没有保存文本。</translation>
     </message>
 </context>
 </TS>

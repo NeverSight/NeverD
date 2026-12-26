@@ -16383,8 +16383,16 @@ Your previous graph is still available.</source>
         <translation>حجم غير معروف</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>جارٍ تنزيل التحديث…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>تخطي هذا الإصدار</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16433,6 +16441,10 @@ Your previous graph is still available.</source>
     <message>
         <source>You are up to date.</source>
         <translation>أنت تستخدم أحدث إصدار.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>تعذّر البحث عن تحديثات: %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16504,8 +16516,12 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
         <translation>تعذر إنشاء %1</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>تعذر تحديد دليل توقيعات المستخدم.</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>تعذر تثبيت التوقيعات في %1.</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>تعذر تحديد مجلد التوقيعات.</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16520,8 +16536,8 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
         <translation>أرشيف التوقيعات يتجاوز حد التنزيل.</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>فشل تنزيل التوقيعات برمز HTTP %1.</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>تعذّر تنزيل التوقيعات: %1</translation>
     </message>
 </context>
 <context>
@@ -16539,12 +16555,32 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
         <translation>جارٍ تنزيل التوقيعات…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها إلى %1؟</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>جارٍ البحث عن أحدث مكتبة توقيعات…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>تنزيل التوقيعات</translation>
+        <source>Fetching checksum information…</source>
+        <translation>جارٍ جلب معلومات التحقق…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها هنا؟</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>جارٍ استخراج التوقيعات وتثبيتها…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>متابعة في الخلفية</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>تنزيل</translation>
     </message>
 </context>
 </TS>

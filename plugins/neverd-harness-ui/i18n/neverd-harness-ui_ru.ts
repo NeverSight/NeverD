@@ -589,6 +589,10 @@
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
     <message>
+        <source>Back to chat</source>
+        <translation>Вернуться в чат</translation>
+    </message>
+    <message>
         <source>Working…</source>
         <translation>Обработка…</translation>
     </message>
@@ -1174,6 +1178,25 @@
     <message>
         <source>Follow global</source>
         <translation>Общая настройка</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatEvidence</name>
+    <message>
+        <source>Open in workbench</source>
+        <translation>Открыть в рабочей среде</translation>
+    </message>
+    <message>
+        <source>Close preview</source>
+        <translation>Закрыть предпросмотр</translation>
+    </message>
+    <message>
+        <source>First page</source>
+        <translation>Первая страница</translation>
+    </message>
+    <message>
+        <source>No text was saved for this evidence.</source>
+        <translation>Для этого источника не сохранён текст.</translation>
     </message>
 </context>
 </TS>

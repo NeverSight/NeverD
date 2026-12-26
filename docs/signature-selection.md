@@ -11,26 +11,34 @@ Both use the same library stems and numbered parts. The latter carries explicit
 context constraints; older readers ignore those files and retain ordinary packs.
 
 The workbench does not apply bundled signatures on open unless enabled in
-**Options → General**. Lookup prefers the executable-relative `signature/`
-directory. A dangling symlink there counts as missing. If that tree is absent,
-NeverD tries `NEVERD_SIGNATURE_DIR`, then the user data directory
-(`~/Library/Application Support/NeverD/signature` on macOS, with
-`/Library/Application Support/NeverD/signature` when that system tree exists).
-The CLI's `--auto` uses the same fallback after `signature/` beside `neverd`
-and the legacy `signatures/` directories; `--sig-base` overrides the search.
-Fallback directories must contain `pe`, `elf`, `macho` and `features`.
-macOS release packages omit the signature tree so the signed app stays small.
+**Options → General**. A local build and the matching CLI share the
+`signature/` directory beside the executable. For `bin/neverd-gui.app`
+this is `bin/signature/`, not the shell's working directory and not a new
+directory inside the app. A bundled tree still takes precedence. If the
+build's `Contents/MacOS/signature` link dangles, a download creates its
+external target. The adjacent tree also works without that link.
+
+The CLI's `--auto` also tries legacy `signatures/` directories beside
+`neverd` and in the working directory. `--sig-base` overrides the search.
+Next, both clients try `NEVERD_SIGNATURE_DIR`, a read override, not a
+download destination. Only certificate-signed macOS releases then check
+`~/Library/Application Support/NeverD/signature` and
+`/Library/Application Support/NeverD/signature`. Local ad-hoc signatures
+do not select this layout. The override and data directories must contain
+`pe`, `elf`, `macho` and `features`.
+
 `neverd sigs --fetch` queries NeverSight/NeverD GitHub Releases and downloads
 the newest `*-signatures.tar.xz` archive, including daily nightly prereleases.
-It checks `SHA256SUMS` when that release publishes it, and installs the tree
-into the user data directory. The workbench offers the same download when
+It checks `SHA256SUMS` when that release publishes it. Local and unsigned
+builds install alongside the program; a signed macOS release writes only
+to the user's Application Support. The workbench offers the same download when
 **Apply bundled signatures** or automatic application finds no local tree.
 `NEVERD_SIGNATURE_URL` and `NEVERD_SIGNATURE_TAG` pin a specific archive.
 `NEVERD_SIGNATURE_SUMS_URL`, `NEVERD_SIGNATURE_SHA256` and
 `NEVERD_SIGNATURE_RELEASES_API_URL` override the checksum listing and the
 releases query for tests. If the releases listing cannot be read, NeverD
 falls back to `neverd-<version>-signatures.tar.xz` on the `v<version>`
-release. Offline users can extract the archive into that user data directory
+release. Offline users can extract the archive into the indicated directory
 themselves.
 
 Selection proceeds through three independent dimensions:

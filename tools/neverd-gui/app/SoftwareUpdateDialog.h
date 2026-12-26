@@ -12,12 +12,14 @@
 #ifndef NEVERD_TOOLS_NEVERD_GUI_APP_SOFTWAREUPDATEDIALOG_H
 #define NEVERD_TOOLS_NEVERD_GUI_APP_SOFTWAREUPDATEDIALOG_H
 
+#include "WrappingDialog.h"
+
 #include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
-#include <QDialog>
 #include <QElapsedTimer>
 #include <QString>
+#include <QTimer>
 #include <memory>
 #include <optional>
 
@@ -30,7 +32,7 @@ class QTextBrowser;
 
 namespace neverd::gui {
 
-class SoftwareUpdateDialog final : public QDialog {
+class SoftwareUpdateDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   explicit SoftwareUpdateDialog(
@@ -48,7 +50,15 @@ signals:
   void installRequested(const QString &packagePath);
 
 private:
-  enum class State { Idle, Checking, Ready, Downloading, Downloaded, Failed };
+  enum class State {
+    Idle,
+    Checking,
+    UpToDate,
+    Ready,
+    Downloading,
+    Downloaded,
+    Failed
+  };
 
   void setState(State state);
   void fetchManifest();
@@ -95,6 +105,7 @@ private:
   bool manual_ = true;
   bool modeReady_ = false;
   bool modeDetectStarted_ = false;
+  QTimer copyFeedback_;
   QElapsedTimer speedClock_;
   QElapsedTimer progressClock_;
   qint64 lastReceived_ = 0;

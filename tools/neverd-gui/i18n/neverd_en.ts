@@ -16235,8 +16235,16 @@ Your previous graph is still available.</translation>
         <translation>unknown size</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>Downloading the update…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>Skip this version</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16285,6 +16293,10 @@ Your previous graph is still available.</translation>
     <message>
         <source>You are up to date.</source>
         <translation>You are up to date.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>Could not check for updates: %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16356,8 +16368,12 @@ Install with: %2</translation></message></context>
         <translation>Cannot create %1</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>Cannot resolve the user signature directory.</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>Cannot install signatures in %1.</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>Cannot resolve the signature directory.</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16372,8 +16388,8 @@ Install with: %2</translation></message></context>
         <translation>The signature archive exceeds the download limit.</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>The signature download failed with HTTP %1.</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>Could not download signatures: %1</translation>
     </message>
 </context>
 <context>
@@ -16391,12 +16407,32 @@ Install with: %2</translation></message></context>
         <translation>Downloading signatures…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>No signature library was found. Download it into %1?</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>Looking for the latest signature library…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>Signature download</translation>
+        <source>Fetching checksum information…</source>
+        <translation>Fetching checksum information…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>No signature library was found. Download it here?</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>Extracting and installing signatures…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>Run in background</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Download</translation>
     </message>
 </context>
 </TS>

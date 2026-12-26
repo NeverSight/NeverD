@@ -21,6 +21,15 @@ Pass `--bundle-signatures` to `package_macos.py`, or
 in-bundle layout. Automatic application on open is opt-in under
 **Options → General**.
 
+Initialize `signatures` in **each worktree** that should stage its own data.
+After initialization, build `copy_sigs` via `scripts/build.py`. The build
+tree's `bin/signature/` is a real directory; a local `.app` links to it as
+`Contents/MacOS/signature -> ../../../signature`. Without the submodule,
+a local download repairs the target, not the link. A local ad-hoc signature
+uses the same layout. A certificate-signed macOS build without bundled data
+downloads into `~/Library/Application Support/NeverD/signature/` instead.
+See [signature lookup](../../docs/signature-selection.md).
+
 Harness-enabled installs include `bin/neverd-harness`, which serves both the
 standalone Harness window and the native chat plugin. On Windows and Linux the
 plugin module and `plugin.json` are in `bin/plugins/neverd-harness-ui/`. The

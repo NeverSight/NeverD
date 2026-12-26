@@ -2970,15 +2970,17 @@ private slots:
     const auto delegated = outputFor(model.Requests.at(4), "delegate");
     QVERIFY(delegated["evidence_ids"].toArray().contains(evidence));
     const auto result =
-        QString("Verified the [listing](%1).\n\n"
-                "**Selection**\n\nThe two rows are adjacent. Each contains "
-                "one `nop` instruction.\n\n"
-                "**所选范围**\n\n这两行共占 2 个字节。点击上面的链接，可以回到"
-                "工作台中的原始位置。\n\n"
+        QString("Verified the listing. [1](%1)\n\n"
+                "**Selection**\n\nThe two rows are adjacent. "
+                "Compare their addresses in the preview.\n\n"
+                "**所选范围**\n\n点击上面的证据编号，在这里对照原文。"
+                "需要操作时，再在工作台打开。\n\n"
                 "**Addresses**\n\n`0xffff800012340000`  ·  first row\n\n"
                 "`0xffff800012340001`  ·  second row.")
             .arg(link) +
-        QStringLiteral("\n\nMore listing details.").repeated(24);
+        QStringLiteral("\n\nMore listing details.").repeated(12) +
+        QStringLiteral(" [1](%1)").arg(link) +
+        QStringLiteral("\n\nMore listing details.").repeated(12);
     model.respond(4, submit("project-result", result));
     const auto replyText = [&] {
       auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
@@ -3005,27 +3007,165 @@ private slots:
       scroll->setValue(scroll->maximum());
     }
     QVERIFY(rows->isVisible());
+    const auto draftBefore = prompt->toPlainText();
+    const auto caretBefore = prompt->textCursor().position();
+    const auto launcherName = ball->accessibleName();
+    const auto placement = panel->geometry();
+    const auto evidenceText = [&] {
+      return panel->findChild<QPlainTextEdit *>("NeverDHarnessEvidenceText");
+    };
     emit rows->itemActivated(rows->topLevelItem(2), 0);
+    QTRY_VERIFY(evidenceText() && evidenceText()->isVisible());
+    QVERIFY(evidenceText()->isReadOnly() &&
+            !evidenceText()->toPlainText().isEmpty());
+    QVERIFY(navigated.isEmpty());
+    QCOMPARE(panel->geometry(), placement);
+    QVERIFY(history->isVisible() && composer->isVisible());
+    auto *open = panel->findChild<QToolButton *>("NeverDHarnessOpenEvidence");
+    auto *hint = panel->findChild<QLabel *>("NeverDHarnessEvidenceHint");
+    QVERIFY(open && hint);
+    capture(panel, "peek-row");
     if (native) {
+      QVERIFY(open->isVisible() && open->isEnabled());
+      const auto text = evidenceText()->toPlainText();
+      QTest::mouseClick(open, Qt::LeftButton);
       QTRY_VERIFY(addressValue(navigated));
+      QTRY_VERIFY(!panel->isVisible());
+      QVERIFY(ball->isVisible() && !ball->isChecked());
+      QCOMPARE(ball->accessibleName(), "Back to chat");
+      capture(ball, "return-to-chat");
+      ball->click();
+      QTRY_VERIFY(panel->isVisible());
+      QVERIFY(!evidenceText()->isVisible());
+      QCOMPARE(ball->accessibleName(), launcherName);
+      QCOMPARE(panel->geometry(), placement);
+      QCOMPARE(prompt->toPlainText(), draftBefore);
+      QCOMPARE(prompt->textCursor().position(), caretBefore);
       const auto resolved = navigated;
       navigated.clear();
-      emit replyText() -> anchorClicked(QUrl(link));
-      QTRY_COMPARE(navigated, resolved);
 
-      // The provider still owns this session, but the host has advanced.
+      // The floating and embedded views use the same peek/return path.
+      pullChatIntoWindow(*panel);
+      const auto floating = panel->geometry();
+      scroll->setValue(0);
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+      const auto fullHeight = history->viewport()->height();
+      // Exercise the rendered citation, including mouse hit testing, rather
+      // than emitting a navigation signal on behalf of the browser.
+      auto *answer = replyText();
+      const auto citation = answer->document()->find("1");
+      QVERIFY(citation.hasSelection());
+      const auto point = [&] {
+        auto cursor = citation;
+        cursor.setPosition(citation.selectionStart());
+        return (answer->cursorRect(cursor).center() +
+                answer->cursorRect(citation).center()) /
+               2;
+      };
+      QTRY_COMPARE(answer->anchorAt(point()), link);
+      QVERIFY(history->viewport()->rect().contains(
+          answer->viewport()->mapTo(history->viewport(), point())));
+      QTest::mouseClick(answer->viewport(), Qt::LeftButton, {}, point());
+      QTRY_VERIFY(evidenceText()->isVisible());
+      QCOMPARE(evidenceText()->toPlainText(), text);
+      QCOMPARE(answer->extraSelections().size(), 1);
+      QCOMPARE(answer->extraSelections().first().cursor.selectedText(), "1");
+      auto *title = panel->findChild<QLabel *>("NeverDHarnessEvidenceTitle");
+      QVERIFY(title && title->accessibleName().contains("Evidence 1"));
+      QCOMPARE(scroll->value(), 0);
+      QVERIFY(navigated.isEmpty());
+      capture(panel, "peek-link");
+      evidenceText()->setFocus();
+      QTest::keyClick(evidenceText(), Qt::Key_Escape);
+      QTRY_VERIFY(!evidenceText()->isVisible());
+      QVERIFY(panel->isVisible() && navigated.isEmpty());
+      QCOMPARE(scroll->value(), 0);
+      QVERIFY(answer->extraSelections().isEmpty());
+      QTest::mouseClick(answer->viewport(), Qt::LeftButton, {}, point());
+      QTRY_VERIFY(evidenceText()->isVisible());
+      QTest::mouseClick(answer->viewport(), Qt::LeftButton, {}, point());
+      QTRY_VERIFY(!evidenceText()->isVisible());
+      QVERIFY(answer->extraSelections().isEmpty() && navigated.isEmpty());
+
+      // Wait for the transcript to reclaim the shelf before placing the
+      // next link. The same evidence can appear much later in the reply.
+      QTRY_COMPARE(history->viewport()->height(), fullHeight);
+      auto bottom = answer->document()->find("More listing details. 1");
+      QVERIFY(bottom.hasSelection());
+      const auto right = answer->cursorRect(bottom).center();
+      bottom.setPosition(bottom.selectionEnd() - 1);
+      const auto last = (right + answer->cursorRect(bottom).center()) / 2;
+      QCOMPARE(answer->anchorAt(last), link);
+      const auto inChat = [&] {
+        return answer->viewport()->mapTo(history->viewport(), last);
+      };
+      scroll->setValue(scroll->value() + inChat().y() -
+                       history->viewport()->height() +
+                       answer->fontMetrics().height());
+      const auto reading = scroll->value();
+      QVERIFY(history->viewport()->rect().contains(inChat()));
+      QTest::mouseClick(answer->viewport(), Qt::LeftButton, {}, last);
+      QTRY_VERIFY(evidenceText()->isVisible());
+      QTRY_VERIFY(history->viewport()->height() < fullHeight);
+      capture(panel, "peek-low");
+      QTRY_VERIFY(history->viewport()->rect().contains(inChat()));
+      QCOMPARE(answer->extraSelections().first().cursor.selectionStart(),
+               bottom.position());
+      QTest::keyClick(answer, Qt::Key_Escape);
+      QTRY_VERIFY(!evidenceText()->isVisible());
+      QTRY_COMPARE(scroll->value(), reading);
+      QTRY_COMPARE(history->viewport()->height(), fullHeight);
+      QTest::mouseClick(answer->viewport(), Qt::LeftButton, {}, last);
+      QTRY_VERIFY(evidenceText()->isVisible() && scroll->value() > reading);
+      const int adjusted = scroll->value();
+      scroll->setValue(adjusted - answer->fontMetrics().height());
+      const int manual = scroll->value();
+      QVERIFY(manual != reading);
+      QTest::keyClick(answer, Qt::Key_Escape);
+      QTRY_VERIFY(!evidenceText()->isVisible());
+      QTRY_COMPARE(history->viewport()->height(), fullHeight);
+      QCOMPARE(scroll->value(), manual);
+
+      scroll->setValue(0);
+      QTest::mouseClick(answer->viewport(), Qt::LeftButton, {}, point());
+      QTRY_VERIFY(evidenceText()->isVisible());
+      QVERIFY(open->isVisible());
+      open->click();
+      QTRY_COMPARE(navigated, resolved);
+      QTRY_VERIFY(!panel->isVisible());
+      ball->click();
+      QTRY_VERIFY(panel->isWindow() && panel->isVisible());
+      QCOMPARE(panel->geometry(), floating);
+      QCOMPARE(prompt->toPlainText(), draftBefore);
+      QCOMPARE(prompt->textCursor().position(), caretBefore);
+      QCOMPARE(scroll->value(), 0);
+
+      // A visible preview isn't a permission to jump after a change.
       navigated.clear();
+      emit replyText() -> anchorClicked(QUrl(link));
+      QTRY_VERIFY(evidenceText()->isVisible() && open->isVisible());
       const auto revision = session.revision();
       session.rename(*addressValue(resolved), QStringLiteral("renamed"));
       QTRY_VERIFY(session.revision() != revision);
-      emit replyText() -> anchorClicked(QUrl(link));
-      QTRY_VERIFY(status->text().contains("closed analysis session"));
-      QVERIFY(navigated.isEmpty());
+      if (open->isVisible())
+        open->click();
+      QTRY_VERIFY(hint->isVisible() &&
+                  hint->accessibleName().contains("closed analysis session"));
+      QVERIFY(!open->isVisible() && navigated.isEmpty());
+      QVERIFY(panel->isVisible() && evidenceText()->isVisible());
+      QCOMPARE(evidenceText()->toPlainText(), text);
+      capture(panel, "peek-stale");
+      clickChatAction(panel, "NeverDHarnessFloat");
+      QTRY_VERIFY(!panel->isWindow());
+      QVERIFY(evidenceText()->isVisible() && !open->isVisible());
     } else {
       // A numeric argument is not a resolved location from a native read.
-      QTRY_VERIFY(status->text().contains("Historical evidence only"));
-      QVERIFY(navigated.isEmpty());
+      QTRY_VERIFY(hint->isVisible() &&
+                  hint->accessibleName().contains("Historical evidence only"));
+      QVERIFY(!open->isVisible() && navigated.isEmpty());
     }
+    QCOMPARE(prompt->toPlainText(), draftBefore);
+    QCOMPARE(model.Requests.size(), 5);
 
     QPointer<QWidget> oldPanel(panel);
     QVERIFY(jobs.catalog().setEnabled("neverd.harness-ui", false, diagnostic));
@@ -3148,10 +3288,24 @@ private slots:
     savedRows->setCurrentItem(savedRows->topLevelItem(2));
     QTRY_VERIFY(!errorLine->isVisible());
     navigated.clear();
-    auto *savedStatus = reopened->findChild<QLabel *>("NeverDHarnessStatus");
-    QVERIFY(savedStatus);
+    savedRows->setFocus();
+    QTRY_VERIFY(savedRows->hasFocus());
     emit savedRows->itemActivated(savedRows->topLevelItem(2), 0);
-    QTRY_VERIFY(savedStatus->text().contains("Historical evidence only"));
+    auto *savedHint =
+        reopened->findChild<QLabel *>("NeverDHarnessEvidenceHint");
+    auto *savedPreview =
+        reopened->findChild<QPlainTextEdit *>("NeverDHarnessEvidenceText");
+    auto *savedOpen =
+        reopened->findChild<QToolButton *>("NeverDHarnessOpenEvidence");
+    QTRY_VERIFY(savedPreview && savedPreview->isVisible());
+    QVERIFY(!savedPreview->toPlainText().isEmpty());
+    QVERIFY(savedHint && savedHint->isVisible() &&
+            savedHint->accessibleName().contains("Historical evidence only"));
+    QVERIFY(savedOpen && !savedOpen->isVisible());
+    capture(reopened, "peek-saved");
+    QVERIFY(savedRows->hasFocus());
+    QTest::keyClick(savedRows, Qt::Key_Escape);
+    QTRY_VERIFY(!savedPreview->isVisible());
     QVERIFY(navigated.isEmpty());
     QCOMPARE(model.Requests.size(), 5);
 
@@ -3283,8 +3437,14 @@ private slots:
     QTRY_VERIFY(passages->isVisible() && passages->count() == 1);
     capture(reopened, "evidence");
     QTest::keyClick(filter, Qt::Key_Return);
-    QTRY_VERIFY(savedStatus->text().contains("Historical evidence only"));
+    QTRY_VERIFY(savedPreview->isVisible());
+    QVERIFY(savedHint->isVisible() && !savedOpen->isVisible());
     QVERIFY(navigated.isEmpty());
+    auto *closePeek =
+        reopened->findChild<QToolButton *>("NeverDHarnessCloseEvidence");
+    QVERIFY(closePeek && closePeek->isVisible());
+    closePeek->click();
+    QTRY_VERIFY(!savedPreview->isVisible());
     QCOMPARE(reopenedPrompt->toPlainText(), "Keep this draft");
     QCOMPARE(model.Requests.size(), 6);
     showPicker("Ctrl+Shift+J");

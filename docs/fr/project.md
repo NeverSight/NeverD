@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
+<!-- i18n-source: c3f0c988850ed2d2afdd846da3a145590bb50e9f53bfb17540e7cb22c009716e -->
 
 <div align="center">
 
@@ -275,7 +275,7 @@ Une déclaration en conflit avec les métadonnées vérifiées du binaire fait �
 | `export` | Exporter les résultats |
 | `plugins` | Lister ou exécuter des plugins |
 
-La plupart des commandes d’analyse acceptent `--json`. `sigs --auto` choisit le jeu de signatures fourni qui correspond au format, à l’architecture et à la largeur en bits (voir la [sélection des signatures](signature-selection.md)). `sigs --fetch` télécharge cette bibliothèque dans le répertoire utilisateur lorsqu’un paquet macOS ne l’embarque pas. Les grandes bibliothèques analysées sont mises en cache dans le répertoire de cache de l’utilisateur ; `NEVERD_SIGNATURE_CACHE` désigne un autre répertoire, et `off` désactive le cache.
+La plupart des commandes d’analyse acceptent `--json`. `sigs --auto` choisit le jeu de signatures fourni qui correspond au format, à l’architecture et à la largeur en bits (voir la [sélection des signatures](signature-selection.md)). `sigs --fetch` installe la bibliothèque dans `signature/` à côté du programme ou de l’`.app`. Seuls les paquets macOS signés avec un certificat utilisent le dossier Application Support de l’utilisateur. Les grandes bibliothèques analysées sont mises en cache dans le répertoire de cache de l’utilisateur ; `NEVERD_SIGNATURE_CACHE` désigne un autre répertoire, et `off` désactive le cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

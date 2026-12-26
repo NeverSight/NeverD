@@ -9,6 +9,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
+#include "FlowLayout.h"
 #include "HashingDownload.h"
 #include "Icons.h"
 #include "SettingsKeys.h"
@@ -60,7 +61,7 @@ QString formatBytes(qint64 bytes) {
 SoftwareUpdateDialog::SoftwareUpdateDialog(
     QWidget *parent, QNetworkAccessManager *network,
     std::optional<update::InstallMode> mode)
-    : QDialog(parent),
+    : WrappingDialog(parent),
       network_(network ? network : new QNetworkAccessManager(this)),
       mode_(mode ? *mode : update::InstallMode::Unknown),
       modeReady_(mode.has_value()) {
@@ -68,19 +69,25 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
     beginInstallModeDetect();
   setObjectName(QStringLiteral("softwareUpdateDialog"));
   setWindowTitle(tr("Software Update"));
-  setWindowIcon(icon(QStringLiteral("sync")));
-  setFixedWidth(config::kPdbPromptDialogDialogWidth + 80);
-
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(
-      config::kPdbPromptDialogMargin, config::kPdbPromptDialogMargin,
-      config::kPdbPromptDialogMargin, config::kPdbPromptDialogMargin);
-  layout->setSpacing(config::kPdbPromptDialogLineSpacing);
+  layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
+  const int margin = config::kPdbPromptDialogMargin;
+  layout->setContentsMargins(margin, margin, margin, margin);
+  layout->setSpacing(config::kPdbPromptDialogGroupSpacing);
+
+  status_ = new QLabel(this);
+  status_->setObjectName(QStringLiteral("updateStatus"));
+  status_->setWordWrap(true);
+  status_->setTextFormat(Qt::PlainText);
+  status_->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                   Qt::TextSelectableByKeyboard);
+  layout->addWidget(status_);
 
   versions_ = new QLabel(this);
   versions_->setObjectName(QStringLiteral("updateVersions"));
   versions_->setTextFormat(Qt::PlainText);
   versions_->setWordWrap(true);
+  versions_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   layout->addWidget(versions_);
 
   detail_ = new QLabel(this);
@@ -88,13 +95,13 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   detail_->setProperty("statusLine", true);
   detail_->setTextFormat(Qt::PlainText);
   detail_->setWordWrap(true);
+  detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   layout->addWidget(detail_);
-  layout->addSpacing(config::kPdbPromptDialogGroupSpacing);
 
   notes_ = new QTextBrowser(this);
   notes_->setObjectName(QStringLiteral("updateNotes"));
-  notes_->setOpenExternalLinks(true);
-  notes_->setMinimumHeight(140);
+  notes_->setFrameStyle(QFrame::NoFrame);
+  notes_->document()->setDocumentMargin(config::kPdbPromptDialogGroupSpacing);
   layout->addWidget(notes_, 1);
 
   progress_ = new QProgressBar(this);
@@ -107,19 +114,14 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   progressText_->setObjectName(QStringLiteral("updateProgressText"));
   progressText_->setProperty("statusLine", true);
   progressText_->setTextFormat(Qt::PlainText);
+  progressText_->setWordWrap(true);
   layout->addWidget(progressText_);
 
-  status_ = new QLabel(this);
-  status_->setObjectName(QStringLiteral("updateStatus"));
-  status_->setWordWrap(true);
-  status_->setTextFormat(Qt::PlainText);
-  layout->addWidget(status_);
-  layout->addSpacing(config::kPdbPromptDialogGroupSpacing);
-
-  auto *buttons = new QHBoxLayout;
+  auto *buttons = new FlowLayout;
+  buttons->setSpacing(config::kPdbPromptDialogGroupSpacing);
   skip_ = new QPushButton(tr("Skip this version"), this);
   skip_->setObjectName(QStringLiteral("updateSkip"));
-  later_ = new QPushButton(tr("Later"), this);
+  later_ = new QPushButton(this);
   later_->setObjectName(QStringLiteral("updateLater"));
   retry_ = new QPushButton(tr("Retry"), this);
   retry_->setObjectName(QStringLiteral("updateRetry"));
@@ -129,16 +131,32 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   copyCommand_->setObjectName(QStringLiteral("updateCopyCommand"));
   primary_ = new QPushButton(tr("Download"), this);
   primary_->setObjectName(QStringLiteral("updatePrimary"));
+  skip_->setFlat(true);
+  styleCommandButton(*copyCommand_, QStringLiteral("copy"));
   buttons->addWidget(skip_);
-  buttons->addStretch();
-  buttons->addWidget(later_);
-  buttons->addWidget(retry_);
-  buttons->addWidget(cancel_);
   buttons->addWidget(copyCommand_);
-  buttons->addWidget(primary_);
+  // Let supplementary commands wrap first. Keep the final choice together
+  // and aligned to the reading edge even when it needs a separate row.
+  auto *choice = new QHBoxLayout;
+  choice->addWidget(later_);
+  choice->addWidget(retry_);
+  choice->addWidget(cancel_);
+  choice->addWidget(primary_);
+  buttons->addLayout(choice);
+  buttons->setAlignment(choice, Qt::AlignTrailing);
+  // Keep the status and version together when retrying in a window
+  // previously enlarged for long release notes.
+  layout->addStretch();
   layout->addLayout(buttons);
 
+  leaveWithoutDefaultButton(*this);
   showAsMainAction(*primary_);
+  showAsMainAction(*retry_);
+  copyFeedback_.setSingleShot(true);
+  connect(&copyFeedback_, &QTimer::timeout, this, [this] {
+    copyCommand_->setText(tr("Copy Install Command"));
+    copyCommand_->setMinimumWidth(0);
+  });
   connect(later_, &QPushButton::clicked, this, &QDialog::reject);
   connect(skip_, &QPushButton::clicked, this,
           &SoftwareUpdateDialog::skipVersion);
@@ -157,9 +175,14 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   });
 
   setState(State::Idle);
+  resize(config::kPdbPromptDialogDialogWidth + 80, minimumSizeHint().height());
 }
 
 void SoftwareUpdateDialog::startCheck(bool manual) {
+  if (state_ == State::Checking || state_ == State::Downloading) {
+    manual_ |= manual;
+    return;
+  }
   manual_ = manual;
   available_.reset();
   packagePath_.clear();
@@ -202,7 +225,8 @@ void SoftwareUpdateDialog::fetchReleases() {
     reply_ = nullptr;
     reply->deleteLater();
     if (reply->error() != QNetworkReply::NoError) {
-      fail(reply->errorString());
+      fail(tr("Could not check for updates: %1")
+               .arg(downloadErrorDetail(*reply)));
       return;
     }
     handlePayload(reply->readAll(), false);
@@ -223,7 +247,8 @@ void SoftwareUpdateDialog::handlePayload(const QByteArray &body,
       fetchReleases();
       return;
     }
-    fail(QString::fromStdString(error));
+    fail(tr("Could not check for updates: %1")
+             .arg(QString::fromStdString(error)));
     return;
   }
 
@@ -261,7 +286,10 @@ void SoftwareUpdateDialog::showRelease() {
   detail_->setText(tr("Commit %1 · %2 · %3")
                        .arg(commit.isEmpty() ? tr("unknown") : commit, size,
                             installModeLabel()));
-  notes_->setPlainText(QString::fromStdString(available_->Notes));
+  notes_->setPlainText(QString::fromStdString(available_->Notes).trimmed());
+  const int lines = std::clamp(notes_->document()->blockCount(), 2, 9);
+  notes_->setMinimumHeight(lines * notes_->fontMetrics().lineSpacing() +
+                           2 * config::kPdbPromptDialogGroupSpacing);
   status_->setText(tr("A newer NeverD is available."));
   setState(State::Ready);
 }
@@ -271,7 +299,7 @@ void SoftwareUpdateDialog::showUpToDate() {
   detail_->clear();
   notes_->clear();
   status_->setText(tr("You are up to date."));
-  setState(State::Idle);
+  setState(State::UpToDate);
   emit upToDate();
 }
 
@@ -314,6 +342,9 @@ void SoftwareUpdateDialog::download() {
   lastProgressMs_ = 0;
   smoothedSpeed_ = 0;
   downloadDigest_.clear();
+  status_->setText(tr("Downloading the update…"));
+  progress_->setRange(0, 0);
+  progressText_->clear();
   setState(State::Downloading);
   connect(reply_, &QNetworkReply::readyRead, this,
           &SoftwareUpdateDialog::consumeDownload);
@@ -335,7 +366,7 @@ void SoftwareUpdateDialog::download() {
     }
     if (reply->error() != QNetworkReply::NoError) {
       QFile::remove(packagePath_);
-      fail(tr("The download failed: %1").arg(reply->errorString()));
+      fail(tr("The download failed: %1").arg(downloadErrorDetail(*reply)));
       return;
     }
     if (downloadDigest_.isEmpty()) {
@@ -440,7 +471,7 @@ void SoftwareUpdateDialog::verifyDownload() {
     reply->deleteLater();
     if (reply->error() != QNetworkReply::NoError) {
       QFile::remove(packagePath_);
-      fail(reply->errorString());
+      fail(tr("The download failed: %1").arg(downloadErrorDetail(*reply)));
       return;
     }
     const auto digest = update::sha256FromSums(
@@ -473,10 +504,10 @@ void SoftwareUpdateDialog::copyInstallCommand() {
   if (command.isEmpty())
     return;
   QGuiApplication::clipboard()->setText(command);
+  // Do not reflow the footer under the pointer for a short confirmation.
+  copyCommand_->setMinimumWidth(copyCommand_->width());
   copyCommand_->setText(tr("Copied"));
-  QTimer::singleShot(1500, copyCommand_, [this] {
-    copyCommand_->setText(tr("Copy Install Command"));
-  });
+  copyFeedback_.start(1500);
 }
 
 void SoftwareUpdateDialog::skipVersion() {
@@ -534,17 +565,32 @@ void SoftwareUpdateDialog::ensureInstallMode() {
 
 void SoftwareUpdateDialog::setState(State state) {
   state_ = state;
-  const bool checking = state == State::Checking;
+  const bool offered = state == State::Ready || state == State::Downloaded;
   const bool downloading = state == State::Downloading;
+  const bool package =
+      state == State::Downloaded && update::installModeIsSystemPackage(mode_);
+  const bool done = state == State::UpToDate || state == State::Downloaded;
+  const auto mark = state == State::Failed ? "message_critical"
+                    : package              ? "package"
+                    : done                 ? "check"
+                                           : "sync";
+  setWindowIcon(icon(QString::fromLatin1(mark)));
+  auto heading = font();
+  if (!package && state != State::Failed)
+    heading.setWeight(QFont::DemiBold);
+  status_->setFont(heading);
+  detail_->setVisible(!detail_->text().isEmpty());
+  notes_->setVisible(!notes_->document()->isEmpty());
   progress_->setVisible(downloading);
   progressText_->setVisible(downloading);
   cancel_->setVisible(downloading);
   retry_->setVisible(state == State::Failed);
-  skip_->setVisible(state == State::Ready || state == State::Downloaded);
+  skip_->setVisible(offered);
   later_->setVisible(!downloading);
-  primary_->setVisible(!checking && !downloading && state != State::Failed);
-  copyCommand_->setVisible(state == State::Downloaded &&
-                           update::installModeIsSystemPackage(mode_));
+  later_->setText(offered ? tr("Later") : tr("Close"));
+  showAsMainAction(*later_, state == State::UpToDate);
+  primary_->setVisible(offered);
+  copyCommand_->setVisible(package);
   if (state == State::Ready) {
     if (update::installModeCanDownload(mode_) && available_ &&
         update::assetForMode(*available_, mode_))
@@ -558,14 +604,10 @@ void SoftwareUpdateDialog::setState(State state) {
       primary_->setText(tr("Open Package"));
     else
       primary_->setText(tr("Open Release Page"));
-    if (update::installModeIsSystemPackage(mode_)) {
+    if (package) {
       status_->setText(tr("Downloaded package: %1\nInstall with: %2")
                            .arg(packagePath_, installCommand()));
     }
-  } else if (state == State::Idle) {
-    primary_->setVisible(false);
-    skip_->setVisible(false);
-    copyCommand_->setVisible(false);
   }
 }
 

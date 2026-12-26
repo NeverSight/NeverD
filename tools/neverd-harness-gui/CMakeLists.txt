@@ -227,7 +227,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
   target_link_libraries(NeverDHarnessUpdateTests PRIVATE Qt6::Core Qt6::Gui
-    Qt6::Network Qt6::Concurrent Qt6::Test NeverDUpdate)
+    Qt6::Network Qt6::Concurrent Qt6::Test NeverDUpdate neverd-harness-translations)
   add_test(NAME NeverDHarness.Update COMMAND NeverDHarnessUpdateTests)
   set_tests_properties(NeverDHarness.Update PROPERTIES
     LABELS "NeverDHarness;Update" TIMEOUT 30

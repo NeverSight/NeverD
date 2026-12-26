@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Fetch a signature archive from a local HTTP server into a temporary HOME."""
+"""Fetch a signature archive into an isolated, relocatable copy of the CLI."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -15,15 +16,6 @@ import unittest
 
 
 CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
-
-
-def installed_marker(home, env):
-    if sys.platform == "darwin":
-        return home / "Library/Application Support/NeverD/signature/pe/marker"
-    if sys.platform == "win32":
-        local = Path(env.get("LOCALAPPDATA", home / "AppData/Local"))
-        return local / "NeverD/signature/pe/marker"
-    return home / ".local/share/NeverD/signature/pe/marker"
 
 
 def write_archive(root, name):
@@ -41,7 +33,23 @@ def write_archive(root, name):
 
 class SignatureFetch(unittest.TestCase):
     def run_fetch(self, env):
-        return subprocess.run([CLI, "sigs", "--fetch"], env=env,
+        # Never test --fetch next to the real executable: it may already
+        # have a multi-gigabyte production tree. Run from a different cwd.
+        home = Path(env["HOME"])
+        portable = home / "bin" / CLI.name
+        portable.parent.mkdir()
+        shutil.copy2(CLI, portable)
+        search = {"win32": "PATH", "darwin": "DYLD_LIBRARY_PATH"}.get(
+            sys.platform, "LD_LIBRARY_PATH")
+        dirs = [str(CLI.parent), str(CLI.parent.parent / "lib")]
+        if env.get(search):
+            dirs.append(env[search])
+        env[search] = os.pathsep.join(dirs)
+        env["LOCALAPPDATA"] = str(home / "local")
+        env["XDG_DATA_HOME"] = str(home / "data")
+        env.pop("NEVERD_SIGNATURE_SHA256", None)
+        env.pop("NEVERD_SIGNATURE_DIR", None)
+        return subprocess.run([portable, "sigs", "--fetch"], env=env, cwd=home,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True)
 
@@ -86,7 +94,9 @@ class SignatureFetch(unittest.TestCase):
             env["NEVERD_SIGNATURE_SUMS_URL"] = f"{base}/SHA256SUMS"
             result = self.run_fetch(env)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(installed_marker(home, env).read_text(), "ok")
+            marker = home / "bin/signature/pe/marker"
+            self.assertEqual(marker.read_text(), "ok")
+            self.assertEqual(list(home.rglob("marker")), [marker])
 
     def test_fetch_discovers_newest_nightly_release(self):
         self.assertIsNotNone(CLI)
@@ -146,7 +156,9 @@ class SignatureFetch(unittest.TestCase):
                 f"{base}/releases?per_page=20")
             result = self.run_fetch(env)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(installed_marker(home, env).read_text(), "ok")
+            marker = home / "bin/signature/pe/marker"
+            self.assertEqual(marker.read_text(), "ok")
+            self.assertEqual(list(home.rglob("marker")), [marker])
             self.assertEqual(seen["accept"], "application/vnd.github+json")
             self.assertTrue(seen["agent"])
             self.assertIn("nightly.20261224-signatures.tar.xz", result.stderr)

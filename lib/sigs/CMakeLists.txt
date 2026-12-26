@@ -29,3 +29,6 @@ add_neverd_component_library(NeverDSigs
   nlohmann_json::nlohmann_json
 )
 target_link_libraries(NeverDSigs PUBLIC NeverDChecksum)
+if(APPLE)
+  target_link_libraries(NeverDSigs PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()

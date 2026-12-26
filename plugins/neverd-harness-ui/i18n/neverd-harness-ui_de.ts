@@ -589,6 +589,10 @@
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
     <message>
+        <source>Back to chat</source>
+        <translation>Zurück zum Chat</translation>
+    </message>
+    <message>
         <source>Working…</source>
         <translation>Arbeitet…</translation>
     </message>
@@ -1174,6 +1178,25 @@
     <message>
         <source>Follow global</source>
         <translation>Globale Vorgabe</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatEvidence</name>
+    <message>
+        <source>Open in workbench</source>
+        <translation>In der Workbench öffnen</translation>
+    </message>
+    <message>
+        <source>Close preview</source>
+        <translation>Vorschau schließen</translation>
+    </message>
+    <message>
+        <source>First page</source>
+        <translation>Erste Seite</translation>
+    </message>
+    <message>
+        <source>No text was saved for this evidence.</source>
+        <translation>Für diesen Beleg wurde kein Text gespeichert.</translation>
     </message>
 </context>
 </TS>

@@ -5,7 +5,7 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.135"
+  version: "1.136"
   qt-version: "6.x"
   category: conceptual
   changelog: "Match caption faces to adjacent tools. Test reopened chat, its anchored history menu and model picker. Check syntax on active and linked lines."
@@ -34,6 +34,11 @@ outside. Close under the pointer and reopen from the launcher. Check
 that the idle cross is neutral and right-clicking a chat keeps the list
 beside its actions. Try a model refresh with an unsaved draft and only
 the keyboard. Check [the compact chat rules](references/neverd-desktop.md#plugin-views-and-the-agent).
+Click a citation near the bottom of a long reply. Can you read both the
+reference and the excerpt, open the workbench and return to your draft?
+For a framed transfer, capture the unknown-size and extraction stages too.
+Check the title, path, progress and action in the actual frame, not just
+the progress bar in isolation.
 In Harness, open side chat and resize until it floats. Fold the projects
 pane. Can you send from the main conversation when both columns now fit?
 Check **Reset desktop** with an open pane and with its closed placeholder.

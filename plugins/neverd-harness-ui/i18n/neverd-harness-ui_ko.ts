@@ -589,6 +589,10 @@
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
     <message>
+        <source>Back to chat</source>
+        <translation>채팅으로 돌아가기</translation>
+    </message>
+    <message>
         <source>Working…</source>
         <translation>처리 중…</translation>
     </message>
@@ -1174,6 +1178,25 @@
     <message>
         <source>Follow global</source>
         <translation>전역 설정 사용</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatEvidence</name>
+    <message>
+        <source>Open in workbench</source>
+        <translation>워크벤치에서 열기</translation>
+    </message>
+    <message>
+        <source>Close preview</source>
+        <translation>미리 보기 닫기</translation>
+    </message>
+    <message>
+        <source>First page</source>
+        <translation>첫 페이지</translation>
+    </message>
+    <message>
+        <source>No text was saved for this evidence.</source>
+        <translation>이 근거에 저장된 텍스트가 없습니다.</translation>
     </message>
 </context>
 </TS>

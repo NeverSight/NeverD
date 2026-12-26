@@ -589,6 +589,10 @@
 <context>
     <name>neverd::gui::pluginui::Launcher</name>
     <message>
+        <source>Back to chat</source>
+        <translation>チャットに戻る</translation>
+    </message>
+    <message>
         <source>Working…</source>
         <translation>処理中…</translation>
     </message>
@@ -1174,6 +1178,25 @@
     <message>
         <source>Follow global</source>
         <translation>全体設定に従う</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatEvidence</name>
+    <message>
+        <source>Open in workbench</source>
+        <translation>ワークベンチで開く</translation>
+    </message>
+    <message>
+        <source>Close preview</source>
+        <translation>プレビューを閉じる</translation>
+    </message>
+    <message>
+        <source>First page</source>
+        <translation>最初のページ</translation>
+    </message>
+    <message>
+        <source>No text was saved for this evidence.</source>
+        <translation>この証拠には保存されたテキストがありません。</translation>
     </message>
 </context>
 </TS>

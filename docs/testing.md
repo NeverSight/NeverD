@@ -7863,7 +7863,27 @@ only a `stable` stamp or request selects Stable. `NeverDGuiUpdate` covers the So
 dialog against local HTTP fixtures, including Debian Open Package / Copy
 Install Command and a portable archive download. `NeverDUpdateCLI` checks
 `neverd --check-update` and `neverd update` against the same kind of local
-HTTP fixture. `NeverDHarness.Update` covers the Harness update bridge.
+HTTP fixture. `NeverDHarness.Update` covers the Harness update bridge and
+resolves its status messages against the compiled translation catalog.
+`NeverDHarness.Appearance` checks the update sheet and copy action with a
+large interface font. Close and reopen Software Update in the workbench:
+a closed dialog must not be reused.
+
+`NeverDHarness.Handoff` uses a local test conversation to check that
+preview and explicit open are separate, session-scoped operations, including
+records from another run and stale locations. `NeverDGuiNativeUi` clicks a
+rendered citation in the compact chat, checks the inline preview and follows
+a verified address back to the workbench, then returns to the draft.
+
+`NeverDGuiSignatureDownload` uses loopback HTTP and a temporary destination
+to exercise the real framed download prompt, known and unknown transfer
+lengths, cancel, verification failure, retry and background extraction.
+`NeverDSignatureFetchCLI` runs a copy of the CLI outside the build tree, from a
+different working directory. Do not test `--fetch` next to a real library.
+`SignatureInstallTest` covers portable and signed layouts, missing bundle
+link targets, read overrides and atomic publication. The two
+`bundledSignatures` cases in `NeverDGuiController` exercise the menu and
+open-time opt-in with or without a staged tree.
 
 `generationCreatesIndependentWindows` checks the shared desktop controller's
 F5/Tab and IR commands: independent functions, repeated generation of the same

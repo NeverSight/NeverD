@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "app/HarnessUpdate.h"
+#include "HarnessUpdate.h"
 
 #include "HashingDownload.h"
 
@@ -93,8 +93,21 @@ void HarnessUpdate::setAutoCheck(bool enabled) {
 void HarnessUpdate::setChannel(const QString &channel) {
   if (channel != QLatin1String("stable") && channel != QLatin1String("nightly"))
     return;
+  if (channel == this->channel() || busy())
+    return;
   workbenchSettings().setValue(QLatin1String(ChannelKey), channel);
-  emit changed();
+  // A badge for another channel is not a current download offer.
+  clearOffer();
+  setStatus({});
+}
+
+void HarnessUpdate::clearOffer() {
+  release_.reset();
+  available_ = false;
+  availableReleaseId_.clear();
+  installCommand_.clear();
+  releaseUrl_.clear();
+  packagePath_.clear();
 }
 
 update::Channel HarnessUpdate::selectedChannel() const {
@@ -113,7 +126,8 @@ bool HarnessUpdate::skipped(const QString &tag) const {
   return workbenchSettings().value(QLatin1String(SkippedKey)).toString() == tag;
 }
 
-void HarnessUpdate::setStatus(const QString &text) {
+void HarnessUpdate::setStatus(const QString &text, State state) {
+  state_ = state;
   status_ = text;
   emit changed();
 }
@@ -126,15 +140,15 @@ void HarnessUpdate::maybeCheckAtStartup() {
 }
 
 void HarnessUpdate::check(bool manual) {
+  // The settings page and the title bar share one transfer. Raising the
+  // sheet must never replace the reply still delivering a package.
+  if (busy()) {
+    manual_ |= manual;
+    return;
+  }
   manual_ = manual;
-  available_ = false;
-  availableReleaseId_.clear();
-  release_.reset();
-  packagePath_.clear();
-  installCommand_.clear();
-  releaseUrl_.clear();
-  busy_ = true;
-  setStatus(tr("Checking for updates…"));
+  clearOffer();
+  setStatus(tr("Checking for updates…"), State::Busy);
   fetchManifest();
 }
 
@@ -169,8 +183,9 @@ void HarnessUpdate::fetchReleases() {
     reply_ = nullptr;
     reply->deleteLater();
     if (reply->error() != QNetworkReply::NoError) {
-      busy_ = false;
-      setStatus(reply->errorString());
+      setStatus(tr("Could not check for updates: %1")
+                    .arg(neverd::gui::downloadErrorDetail(*reply)),
+                State::Failed);
       emit checkFinished(false);
       return;
     }
@@ -191,16 +206,16 @@ void HarnessUpdate::handlePayload(const QByteArray &body, bool fromManifest) {
       fetchReleases();
       return;
     }
-    busy_ = false;
-    setStatus(QString::fromStdString(error));
+    setStatus(tr("Could not check for updates: %1")
+                  .arg(QString::fromStdString(error)),
+              State::Failed);
     emit checkFinished(false);
     return;
   }
 
   auto installed = update::installedRelease();
   if (!installed) {
-    busy_ = false;
-    setStatus(tr("This build has no valid release identity."));
+    setStatus(tr("This build has no valid release identity."), State::Failed);
     emit checkFinished(false);
     return;
   }
@@ -208,7 +223,6 @@ void HarnessUpdate::handlePayload(const QByteArray &body, bool fromManifest) {
   if (!update::isNewerRelease(*installed, parsed->Version) ||
       (!manual_ && skipped(QString::fromStdString(parsed->Tag)))) {
     available_ = false;
-    busy_ = false;
     setStatus(tr("You are up to date."));
     emit checkFinished(false);
     return;
@@ -218,7 +232,6 @@ void HarnessUpdate::handlePayload(const QByteArray &body, bool fromManifest) {
   available_ = true;
   availableReleaseId_ = QString::fromStdString(release_->Version.ReleaseId);
   releaseUrl_ = QString::fromStdString(release_->HtmlUrl);
-  busy_ = false;
   setStatus(tr("A newer NeverD is available."));
   emit checkFinished(true);
 }
@@ -231,6 +244,8 @@ void HarnessUpdate::copyInstallCommand() {
 }
 
 void HarnessUpdate::skipAvailable() {
+  if (busy())
+    return;
   if (release_)
     workbenchSettings().setValue(QLatin1String(SkippedKey),
                                  QString::fromStdString(release_->Tag));
@@ -239,6 +254,8 @@ void HarnessUpdate::skipAvailable() {
 }
 
 void HarnessUpdate::downloadAndApply() {
+  if (busy())
+    return;
   if (!release_) {
     check(true);
     return;
@@ -256,8 +273,7 @@ void HarnessUpdate::downloadAndApply() {
   downloadFile_ = std::make_unique<neverd::support::Sha256FileWriter>(
       neverd::pathFromUTF8(packagePath_.toStdString()));
   if (!downloadFile_->ok()) {
-    busy_ = false;
-    setStatus(tr("The download failed: %1").arg(packagePath_));
+    setStatus(tr("The download failed: %1").arg(packagePath_), State::Failed);
     return;
   }
   QNetworkRequest request(QUrl(QString::fromStdString(asset->Url)));
@@ -266,8 +282,7 @@ void HarnessUpdate::downloadAndApply() {
   reply_ = network_->get(request);
   reply_->setReadBufferSize(neverd::limits::gui::kArchiveDownloadReadBytes);
   downloadDigest_.clear();
-  busy_ = true;
-  setStatus(tr("Downloading the update…"));
+  setStatus(tr("Downloading the update…"), State::Busy);
   connect(reply_, &QNetworkReply::readyRead, this,
           [this] { consumeDownload(); });
   connect(reply_, &QNetworkReply::finished, this, [this] {
@@ -281,15 +296,15 @@ void HarnessUpdate::downloadAndApply() {
     }
     if (!wrote || reply->error() != QNetworkReply::NoError) {
       QFile::remove(packagePath_);
-      busy_ = false;
       setStatus(tr("The download failed: %1")
-                    .arg(wrote ? reply->errorString() : packagePath_));
+                    .arg(wrote ? neverd::gui::downloadErrorDetail(*reply)
+                               : packagePath_),
+                State::Failed);
       return;
     }
     if (downloadDigest_.isEmpty()) {
       QFile::remove(packagePath_);
-      busy_ = false;
-      setStatus(tr("The download failed: %1").arg(packagePath_));
+      setStatus(tr("The download failed: %1").arg(packagePath_), State::Failed);
       return;
     }
     verifyDownload();
@@ -340,8 +355,8 @@ void HarnessUpdate::verifyDownload() {
     if (digest.isEmpty() || actual.isEmpty() ||
         actual.compare(digest, Qt::CaseInsensitive) != 0) {
       QFile::remove(packagePath_);
-      busy_ = false;
-      setStatus(tr("The downloaded file does not match SHA256SUMS."));
+      setStatus(tr("The downloaded file does not match SHA256SUMS."),
+                State::Failed);
       return;
     }
 #ifdef Q_OS_MACOS
@@ -354,8 +369,8 @@ void HarnessUpdate::verifyDownload() {
                                             signature.readAllStandardError());
       if (!update::macPackageSignatureAccepted(output.toStdString())) {
         QFile::remove(packagePath_);
-        busy_ = false;
-        setStatus(tr("The package signature could not be verified."));
+        setStatus(tr("The package signature could not be verified."),
+                  State::Failed);
         return;
       }
       QProcess stapler;
@@ -365,14 +380,13 @@ void HarnessUpdate::verifyDownload() {
       stapler.waitForFinished(30000);
       if (stapler.exitCode() != 0) {
         QFile::remove(packagePath_);
-        busy_ = false;
-        setStatus(tr("The package signature could not be verified."));
+        setStatus(tr("The package signature could not be verified."),
+                  State::Failed);
         return;
       }
     }
 #endif
-    busy_ = false;
-    setStatus(tr("The update is ready to install."));
+    setStatus(tr("The update is ready to install."), State::Busy);
     applyVerified();
   };
 
@@ -385,8 +399,8 @@ void HarnessUpdate::verifyDownload() {
   const auto *sums = release_ ? update::sumsAsset(*release_) : nullptr;
   if (!sums) {
     QFile::remove(packagePath_);
-    busy_ = false;
-    setStatus(tr("The downloaded file does not match SHA256SUMS."));
+    setStatus(tr("The downloaded file does not match SHA256SUMS."),
+              State::Failed);
     return;
   }
   QNetworkRequest request{QUrl(QString::fromStdString(sums->Url))};
@@ -397,8 +411,9 @@ void HarnessUpdate::verifyDownload() {
     reply->deleteLater();
     if (reply->error() != QNetworkReply::NoError) {
       QFile::remove(packagePath_);
-      busy_ = false;
-      setStatus(reply->errorString());
+      setStatus(tr("The download failed: %1")
+                    .arg(neverd::gui::downloadErrorDetail(*reply)),
+                State::Failed);
       return;
     }
     const auto digest = update::expectedAssetDigest(
@@ -446,7 +461,7 @@ void HarnessUpdate::applyVerified() {
     const auto helper = update::writePortableApplyHelper(request, &error);
     const auto plan = update::planPortableApply(request, &error);
     if (!helper || !plan) {
-      setStatus(QString::fromStdString(error));
+      setStatus(QString::fromStdString(error), State::Failed);
       return;
     }
     QStringList arguments;

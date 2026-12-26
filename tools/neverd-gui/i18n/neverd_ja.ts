@@ -16198,8 +16198,16 @@ Your previous graph is still available.</source>
         <translation>サイズ不明</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>更新をダウンロードしています…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>このバージョンをスキップ</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16248,6 +16256,10 @@ Your previous graph is still available.</source>
     <message>
         <source>You are up to date.</source>
         <translation>最新の状態です。</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>更新を確認できませんでした：%1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16319,8 +16331,12 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
         <translation>%1 を作成できません</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>ユーザーのシグネチャディレクトリを解決できません。</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>%1 にシグネチャをインストールできません。</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>シグネチャの保存先を特定できません。</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16335,8 +16351,8 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
         <translation>シグネチャアーカイブがダウンロード上限を超えています。</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>シグネチャのダウンロードが HTTP %1 で失敗しました。</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>シグネチャライブラリをダウンロードできませんでした：%1</translation>
     </message>
 </context>
 <context>
@@ -16354,12 +16370,32 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
         <translation>シグネチャをダウンロードしています…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>シグネチャライブラリが見つかりません。%1 にダウンロードしますか？</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>最新のシグネチャライブラリを検索中…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>シグネチャのダウンロード</translation>
+        <source>Fetching checksum information…</source>
+        <translation>チェックサムを取得中…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>シグネチャライブラリが見つかりません。以下の場所にダウンロードしますか？</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>シグネチャを展開してインストール中…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>バックグラウンドで続行</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>再試行</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>ダウンロード</translation>
     </message>
 </context>
 </TS>

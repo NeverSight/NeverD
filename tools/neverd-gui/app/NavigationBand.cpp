@@ -14,6 +14,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QStyle>
+#include <QTextDocument>
 #include <QToolTip>
 #include <array>
 #include <cmath>
@@ -114,6 +115,7 @@ NavigationBand::NavigationBand(Session &session, AddressSpace &space,
     classes_.clear();
     space_.clear();
     current_.reset();
+    hoverX_.reset();
     emit spaceChanged();
     update();
   });
@@ -173,6 +175,7 @@ std::optional<Address> NavigationBand::addressAtX(int x) const {
 void NavigationBand::resizeEvent(QResizeEvent *event) {
   QWidget::resizeEvent(event);
   if (event->size().width() != event->oldSize().width()) {
+    setHover(std::nullopt);
     updateGeometry();
     refresh_.start();
   }
@@ -200,6 +203,19 @@ void NavigationBand::paintEvent(QPaintEvent *) {
                               (i - start) * step, band.height()),
                        theme.navigationColor(cls));
       start = i;
+    }
+  }
+  // A quiet tick points to the tentative location. Draw the real cursor
+  // last so it stays unmistakable even when they coincide.
+  const auto hover = hoverX_ ? addressAtX(*hoverX_) : std::nullopt;
+  std::optional<AddressClass> highlight;
+  const auto strong = theme.chrome("Text");
+  if (hover) {
+    painter.fillRect(QRect(*hoverX_ - 1, band.top() - 4, 2, 4), strong);
+    if (!classes_.isEmpty()) {
+      const auto bucket =
+          (*hoverX_ - band.left()) * classes_.size() / band.width();
+      highlight = static_cast<AddressClass>(classes_[bucket] - '0');
     }
   }
   if (current_ && !space_.empty()) {
@@ -238,12 +254,54 @@ void NavigationBand::paintEvent(QPaintEvent *) {
         QStyle::visualRect(layoutDirection(), rect(), swatch),
         config::kNavigationBandSwatchRadius,
         config::kNavigationBandSwatchRadius);
-    painter.setPen(ink);
+    const bool active = highlight == Legend[i].addressClass;
+    painter.setPen(active ? strong : ink);
+    if (active) {
+      painter.setBrush(Qt::NoBrush);
+      painter.drawRoundedRect(QStyle::visualRect(layoutDirection(), rect(),
+                                                 swatch.adjusted(-2, -2, 2, 2)),
+                              config::kNavigationBandSwatchRadius + 2,
+                              config::kNavigationBandSwatchRadius + 2);
+    }
     painter.drawText(
         QStyle::visualRect(layoutDirection(), rect(), label),
         QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft) |
             Qt::AlignVCenter,
         metrics.elidedText(cell.text, Qt::ElideRight, label.width()));
+  }
+  // Only borrow genuinely spare room. Never displace a legend entry,
+  // elide address digits or mirror the byte order in a right-to-left UI.
+  const auto &last = cells.back().slot;
+  if (hover && cells.front().slot.top() == last.top()) {
+    auto room = track;
+    room.setTop(last.top());
+    room.setBottom(last.bottom());
+    room.setLeft(last.right() + 1 + config::kNavigationBandLegendEntryGap);
+    const auto text = location(*hover);
+    if (metrics.horizontalAdvance(text) <= room.width()) {
+      painter.setPen(strong);
+      painter.drawText(
+          QStyle::visualRect(layoutDirection(), rect(), room),
+          QStyle::visualAlignment(layoutDirection(), Qt::AlignRight) |
+              Qt::AlignVCenter | Qt::TextForceLeftToRight | Qt::TextSingleLine,
+          text);
+    }
+  }
+}
+
+QString NavigationBand::location(Address address) const {
+  const auto *region = space_.regionOf(address);
+  const auto digits =
+      displayAddress(address, session_.bitness() == 64 ? 16 : 8);
+  return region && !region->name.isEmpty()
+             ? region->name + QLatin1Char(':') + digits
+             : digits;
+}
+
+void NavigationBand::setHover(std::optional<int> x) {
+  if (hoverX_ != x) {
+    hoverX_ = x;
+    update();
   }
 }
 
@@ -254,22 +312,23 @@ void NavigationBand::mousePressEvent(QMouseEvent *event) {
 }
 
 void NavigationBand::mouseMoveEvent(QMouseEvent *event) {
-  if ((event->buttons() & Qt::LeftButton) && trackRect().contains(event->pos()))
+  const bool over = !space_.empty() && trackRect().contains(event->pos());
+  setHover(over && !event->buttons() ? std::optional(event->pos().x())
+                                     : std::nullopt);
+  if (over && (event->buttons() & Qt::LeftButton))
     if (const auto address = addressAtX(event->pos().x()))
       emit navigateRequested(*address);
 }
 
 bool NavigationBand::event(QEvent *event) {
+  if (event->type() == QEvent::Leave || event->type() == QEvent::Hide)
+    setHover(std::nullopt);
   if (event->type() == QEvent::ToolTip) {
     auto *help = static_cast<QHelpEvent *>(event);
     if (trackRect().contains(help->pos()))
       if (const auto address = addressAtX(help->pos().x())) {
-        const auto *region = space_.regionOf(*address);
-        QToolTip::showText(
-            help->globalPos(),
-            (region ? region->name + QLatin1Char(':') : QString()) +
-                displayAddress(*address, session_.bitness() == 64 ? 16 : 8),
-            this);
+        QToolTip::showText(help->globalPos(),
+                           Qt::convertFromPlainText(location(*address)), this);
         return true;
       }
     if (help->pos().y() > trackRect().bottom()) {

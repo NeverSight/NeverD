@@ -34,6 +34,7 @@ class HarnessUpdate final : public QObject {
   Q_PROPERTY(QString channel READ channel NOTIFY changed)
   Q_PROPERTY(bool autoCheck READ autoCheck WRITE setAutoCheck NOTIFY changed)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
+  Q_PROPERTY(bool failed READ failed NOTIFY changed)
   Q_PROPERTY(QString packagePath READ packagePath NOTIFY changed)
   Q_PROPERTY(QString installCommand READ installCommand NOTIFY changed)
   Q_PROPERTY(QString releaseUrl READ releaseUrl NOTIFY changed)
@@ -50,7 +51,8 @@ public:
   QString channel() const;
   bool autoCheck() const;
   void setAutoCheck(bool enabled);
-  bool busy() const { return busy_; }
+  bool busy() const { return state_ == State::Busy; }
+  bool failed() const { return state_ == State::Failed; }
   QString packagePath() const { return packagePath_; }
   QString installCommand() const { return installCommand_; }
   QString releaseUrl() const { return releaseUrl_; }
@@ -67,7 +69,9 @@ signals:
   void checkFinished(bool newer);
 
 private:
-  void setStatus(const QString &text);
+  enum class State { Idle, Busy, Failed };
+  void clearOffer();
+  void setStatus(const QString &text, State state = State::Idle);
   void fetchManifest();
   void fetchReleases();
   void handlePayload(const QByteArray &body, bool fromManifest);
@@ -89,7 +93,7 @@ private:
   std::unique_ptr<neverd::support::Sha256FileWriter> downloadFile_;
   std::optional<neverd::update::UpdateRelease> release_;
   bool available_ = false;
-  bool busy_ = false;
+  State state_ = State::Idle;
   bool manual_ = true;
   bool startupStarted_ = false;
   QString availableReleaseId_;

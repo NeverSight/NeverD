@@ -279,7 +279,7 @@ An assertion that conflicts with verified binary metadata fails loading; a valid
 | `export` | Export results |
 | `plugins` | List or run plugins |
 
-Most analysis commands accept `--json`. `sigs --auto` picks the bundled signature set that matches the format, architecture and bitness (see [signature selection](docs/signature-selection.md)). `sigs --fetch` downloads that library into the user data directory when a macOS package does not ship it. Large parsed libraries are cached under the user cache directory; `NEVERD_SIGNATURE_CACHE` names another directory, or `off` disables the cache.
+Most analysis commands accept `--json`. `sigs --auto` picks the bundled signature set that matches the format, architecture and bitness (see [signature selection](docs/signature-selection.md)). `sigs --fetch` installs it in `signature/` beside the program (beside the `.app` on macOS). Only certificate-signed macOS releases install into Application Support. Large parsed libraries are cached under the user cache directory; `NEVERD_SIGNATURE_CACHE` names another directory, or `off` disables the cache.
 
 <!-- i18n-section: sdk-and-plugins -->
 

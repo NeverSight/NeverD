@@ -119,7 +119,8 @@ public:
       item->setObjectName("NeverDHarnessBranch");
     };
     layout->addWidget(Body);
-    connect(Body, &QTextBrowser::anchorClicked, this, owner.Navigate);
+    connect(Body, &QTextBrowser::anchorClicked, this,
+            [this](const QUrl &url) { Owner.Navigate(url, Body); });
   }
 
   bool User;
@@ -506,7 +507,10 @@ void ChatTranscript::layoutNavigation() {
     latest = measure(Latest);
   if (back && width >= 400 && measure(Back) + latest <= room)
     back = measure(Back);
-  int x = (width - latest - gap - back) / 2;
+  // While comparing a citation, keep a lone arrow off the middle of
+  // the line directly above the excerpt.
+  int x = Citation && !back ? std::max(0, width - latest - 6)
+                            : (width - latest - gap - back) / 2;
   for (auto *button : {Back, Latest}) {
     const int size = button == Back ? back : latest;
     if (!size)
@@ -814,6 +818,82 @@ void ChatTranscript::browseRuns(ChatPicker &picker, const QString &query) {
   picker.browse(std::move(rows), tr("Tool execution records"), query);
 }
 
+void ChatTranscript::clearCitation() {
+  auto *bar = verticalScrollBar();
+  const bool restore = Citation && bar->value() == AfterPreview;
+  AfterPreview = -1;
+  if (!Citation)
+    return;
+  Citation->setExtraSelections({});
+  Citation.clear();
+  // Undo only our automatic adjustment. If the reader scrolled to a
+  // different paragraph in the meantime, leave them there.
+  if (restore)
+    bar->setValue(BeforePreview);
+  layoutNavigation();
+}
+
+void ChatTranscript::markCitation(QTextBrowser *body, const QUrl &url) {
+  // Switching between nearby citations must not rewind the transcript.
+  AfterPreview = -1;
+  clearCitation();
+  if (!body)
+    return;
+  // Mark just the anchor that was activated, not every occurrence of the
+  // evidence ID. Extra selections do not replace the user's text selection.
+  const auto cursor = body->textCursor();
+  const auto block = cursor.block();
+  for (auto it = block.begin(); !it.atEnd(); ++it) {
+    const auto part = it.fragment();
+    const int end = part.position() + part.length();
+    if (cursor.position() < part.position() || cursor.position() > end ||
+        QUrl(part.charFormat().anchorHref()) != url)
+      continue;
+    QTextEdit::ExtraSelection mark;
+    mark.cursor = cursor;
+    mark.cursor.setPosition(part.position());
+    mark.cursor.setPosition(end, QTextCursor::KeepAnchor);
+    const Colors color(Appearance);
+    if (!color.highContrast())
+      mark.format.setBackground(mix(color.paper(), color("Link"), 0.15f));
+    mark.format.setFontUnderline(true);
+    body->setExtraSelections({mark});
+    Citation = body;
+    BeforePreview = verticalScrollBar()->value();
+    return;
+  }
+}
+
+void ChatTranscript::revealCitation() {
+  if (!Citation)
+    return;
+  // The shelf occupies the bottom of the old viewport. Move the text
+  // only as far as needed to keep the clicked line above the controls.
+  layoutNavigation();
+  const auto cursor = Citation->extraSelections().value(0).cursor;
+  if (!cursor.hasSelection())
+    return;
+  const auto line = Citation->cursorRect(cursor);
+  const auto y = Citation->viewport()->mapTo(widget(), line.center()).y();
+  int margin = line.height();
+  for (const auto *button : {Back, Latest})
+    if (!button->isHidden())
+      margin =
+          std::max(margin, viewport()->height() - button->y() + line.height());
+  ensureVisible(0, y, 0, std::min(margin, viewport()->height() / 2));
+  AfterPreview = verticalScrollBar()->value();
+}
+
+QString ChatTranscript::citationNumber() const {
+  if (!Citation)
+    return {};
+  const auto text = Citation->extraSelections().value(0).cursor.selectedText();
+  if (std::all_of(text.cbegin(), text.cend(),
+                  [](QChar ch) { return ch.isDigit(); }))
+    return text;
+  return {};
+}
+
 void ChatTranscript::browseEvidence(ChatPicker &picker, const QString &query) {
   // Use the rendered links, not a second Markdown parser or a scan for
   // address-like text. Selecting one uses the same verification as a click.
@@ -841,7 +921,7 @@ void ChatTranscript::browseEvidence(ChatPicker &picker, const QString &query) {
         rows.append({title,
                      "link",
                      "RowIconLibrary",
-                     [this, url](const QString &) { Navigate(url); },
+                     [this, url](const QString &) { Navigate(url, nullptr); },
                      {},
                      {},
                      title == text ? QString{} : text});

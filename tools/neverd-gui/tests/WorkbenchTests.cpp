@@ -7177,21 +7177,16 @@ private slots:
     if (QFileInfo(directory).isDir())
       QVERIFY(data.contains("signature_matches"));
     else {
-      QTimer dismiss;
-      connect(&dismiss, &QTimer::timeout, this, [] {
-        if (auto *box =
-                qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            box &&
-            box->objectName() == QLatin1String("signatureDownloadPrompt"))
-          box->done(QMessageBox::No);
-      });
-      dismiss.start(5);
-      QTest::qWait(50);
+      auto *prompt =
+          bench.window->findChild<QDialog *>("signatureDownloadProgress");
+      QVERIFY(prompt);
+      QTRY_VERIFY(prompt->isVisible());
+      QTest::keyClick(prompt, Qt::Key_Escape);
+      QTRY_VERIFY(!prompt->isVisible());
       const auto warnings = data.value("warnings").toArray();
       QVERIFY(std::any_of(warnings.begin(), warnings.end(), [&](const auto &w) {
         return w.toString().contains(directory);
       }));
-      dismiss.stop();
     }
     QCOMPARE(choose(false, true), std::make_pair(true, true));
     QVERIFY(!QSettings().value(settings::AutoSignatures).toBool());
@@ -16050,10 +16045,10 @@ private slots:
       // The download prompt opens asynchronously. Declining it reports
       // the missing tree without starting a download.
       auto *prompt =
-          bench.window->findChild<QMessageBox *>("signatureDownloadPrompt");
+          bench.window->findChild<QDialog *>("signatureDownloadProgress");
       QVERIFY(prompt && prompt->isVisible());
-      auto *decline = prompt->button(QMessageBox::No);
-      QVERIFY(decline);
+      auto *decline = prompt->findChild<QPushButton *>("signatureCancel");
+      QVERIFY(decline && decline->isVisible() && !decline->isDefault());
       decline->click();
       QTRY_VERIFY_WITH_TIMEOUT(
           log->toPlainText().contains(
@@ -16479,6 +16474,35 @@ private slots:
     QTest::keyClick(history, Qt::Key_Delete);
     QVERIFY(total->text().isEmpty());
     QVERIFY(newFile->isDefault());
+  }
+
+  void checkForUpdatesReopensAfterClosingTheModelessWindow() {
+    QTemporaryDir directory;
+    QFile manifest(directory.filePath("manifest.json"));
+    QVERIFY(manifest.open(QIODevice::WriteOnly));
+    manifest.write(
+        R"({"tag":"v1.0.0","release_id":"1.0.0","commit":"old","assets":[]})");
+    manifest.close();
+    constexpr auto key = "NEVERD_UPDATE_MANIFEST_URL";
+    const auto previous = qgetenv(key);
+    auto restore = qScopeGuard([&] {
+      if (previous.isNull())
+        qunsetenv(key);
+      else
+        qputenv(key, previous);
+    });
+    qputenv(key, QUrl::fromLocalFile(manifest.fileName()).toEncoded());
+    Workbench bench;
+    for (int visit = 0; visit < 2; ++visit) {
+      bench.action(ActionId::HelpCheckUpdates)->trigger();
+      QPointer<QDialog> dialog = visibleDialog("softwareUpdateDialog");
+      QVERIFY(dialog);
+      auto *status = dialog->findChild<QLabel *>("updateStatus");
+      QVERIFY(status);
+      QTRY_COMPARE(status->text(), QStringLiteral("You are up to date."));
+      dialog->close();
+      QTRY_VERIFY(!dialog);
+    }
   }
 
   void aboutShowsCreditsAndCopiesOnlyBuildInfo() {

@@ -22,15 +22,6 @@ QString HarnessController::historicalEvidence() {
             "workbench project.");
 }
 
-QJsonObject HarnessController::attachedEvidenceLocation() const {
-  const auto *runtime = Runtimes.value(activeSession());
-  if (!runtime || WorkbenchAttachment.isEmpty() ||
-      !runtime->ownsAttachedSession(Evidence["objectId"].toString(),
-                                    Evidence["analysisSession"].toString()))
-    return {};
-  return workbench::attachedLocation(Evidence);
-}
-
 void HarnessController::openEvidenceInGui(const QString &id, int choice) {
   const auto session = activeSession();
   const auto *project = findProject(ActiveId);
