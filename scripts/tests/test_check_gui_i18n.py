@@ -7,6 +7,7 @@ import io
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 # These validators are also used as standalone scripts.
@@ -88,16 +89,49 @@ class TranslationCatalogTests(unittest.TestCase):
                     "</message></context></TS>", encoding="utf-8")
 
             errors = []
-            self.assertEqual(harness.check("Test", catalogs, "neverd", lambda: [], None, errors), 1)
+            with patch.object(harness, "messages", wraps=harness.messages) as reader:
+                self.assertEqual(harness.check("Test", catalogs, "neverd", lambda: [], None, errors), 1)
+            self.assertEqual(reader.call_count, len(locales))
             self.assertEqual(len(errors), 2, errors)
             self.assertTrue(any("neverd_de.ts: placeholder mismatch" in e for e in errors))
             self.assertTrue(any("neverd_fr.ts: placeholder mismatch" in e for e in errors))
 
             stderr = io.StringIO()
             with patch.object(gui, "GUI", root), patch.object(gui, "menu_entries", return_value={}), \
-                 patch.object(sys, "argv", ["check_gui_i18n.py"]), contextlib.redirect_stderr(stderr):
+                 patch.object(sys, "argv", ["check_gui_i18n.py"]), contextlib.redirect_stderr(stderr), \
+                 patch.object(gui, "messages", wraps=gui.messages) as reader:
                 self.assertEqual(gui.main(), 1)
+            self.assertEqual(reader.call_count, len(locales))
             self.assertEqual(stderr.getvalue().splitlines(), errors)
+
+
+    def test_shared_checks_keep_extra_keys_and_english_plural_policy(self):
+        path = Path("catalog.ts")
+        plural = ("Context", "%n item", "", "yes")
+        extra = ("Context", "%1\nextra", "", "no")
+        entries = {
+            plural: ET.fromstring(
+                "<translation><numerusform>%n items</numerusform></translation>"),
+            extra: ET.fromstring("<translation>%2 extra</translation>"),
+        }
+        gui_errors, harness_errors = [], []
+        gui.validate_entries(path, entries, "en", gui_errors)
+        gui.validate_entries(path, entries, "en", harness_errors,
+                             english_plurals=False)
+        self.assertEqual(gui_errors, [
+            "catalog.ts: English catalog differs from source ('Context', '%n item')",
+            "catalog.ts: placeholder mismatch ('Context', '%1\\nextra')",
+            "catalog.ts: multiline layout mismatch ('Context', '%1\\nextra')",
+            "catalog.ts: English catalog differs from source ('Context', '%1\\nextra')",
+        ])
+        self.assertEqual(harness_errors, gui_errors[1:])
+
+    def test_equal_but_empty_translation_is_still_rejected(self):
+        errors = []
+        gui.validate_entries(Path("catalog.ts"),
+                             {("Context", "", "", "no"): ET.fromstring("<translation/>")},
+                             "en", errors)
+        self.assertEqual(errors, ["catalog.ts: empty translation ('Context', '')"])
 
 
 if __name__ == "__main__":
