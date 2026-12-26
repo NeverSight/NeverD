@@ -14,10 +14,14 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallClobber.h"
+
+#include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -68,6 +72,73 @@ std::set<ValueKey> valuesFeedingControl(const MedFunc &Func) {
   }
   return Seen;
 }
+
+/// The bytes scalar writes keep of the vector return register above the ones
+/// they write: `cvtsi2sd xmm0, eax` leaves bytes 8 to 15 as they were, which
+/// after a call to `atoi` is whatever that call left there.  Keeping them
+/// takes a floating result from a call only where something reads them.
+class KeptVectorBytes {
+public:
+  KeptVectorBytes(const MedFunc &Func, const TargetRegInfo &TRI)
+      : Func(Func), TRI(TRI) {}
+
+  /// Whether \p Op takes bytes above the lowest from a register that \p Call
+  /// left, and shows no floating result of the call by it: nothing the
+  /// function does or returns depends on them, or something reads the call's
+  /// integer result.
+  bool showNoResult(const MedOp &Op, const MedOp &Call) {
+    if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+        !Op.Inputs[1].isConst() || !Op.Inputs[1].ConstVal)
+      return false;
+    if (!Demand)
+      settle();
+    if (!Demand->reads(Op.Output))
+      return true;
+    const auto IntegerRead = [&](const MedVar &Value) {
+      return Value.Kind == MedVar::Reg && Value.RegOff == TRI.IntReturnReg &&
+             Demand->reads(Value);
+    };
+    return IntegerRead(Call.Output) ||
+           (Call.CallSiteId &&
+            llvm::any_of(Func.CallClobbers, [&](const MedCallClobber &Clobber) {
+              return Clobber.CallSiteId == Call.CallSiteId &&
+                     IntegerRead(Clobber.Value);
+            }));
+  }
+
+private:
+  void settle() {
+    Demand.emplace(TRI, /*OtherRegistersRead=*/false);
+    for (const MedBlock &Block : Func.Blocks) {
+      for (const PhiNode &Phi : Block.Phis)
+        Demand->define(Phi);
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode != NdOp::RETURN)
+          Demand->define(Op);
+        else if (Op.NumInputs)
+          Demand->handBack(Op.Inputs[0]);
+    }
+    // A vector the function computes for nothing it does itself is what it
+    // returns, its upper bytes included for all that shows here.
+    const auto Returned = [&](const MedVar &Value) {
+      if (Value.Kind == MedVar::Reg && Value.Size &&
+          Value.RegOff == TRI.FPReturnReg && !Demand->used(Value))
+        Demand->need(Value, medBytesOf(Value));
+    };
+    for (const MedBlock &Block : Func.Blocks) {
+      for (const PhiNode &Phi : Block.Phis)
+        Returned(Phi.Output);
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+          Returned(Op.Output);
+    }
+    Demand->settle();
+  }
+
+  const MedFunc &Func;
+  const TargetRegInfo &TRI;
+  std::optional<MedByteDemand> Demand;
+};
 } // namespace
 
 void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
@@ -208,7 +279,8 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
   // actually returns an integer in the int register) leaves the PHI dead —
   // routing the call's output there would steal it from the live integer return
   // and drop the result.
-  auto fpRetPhiLiveInSucc = [&](int BlockId) -> bool {
+  KeptVectorBytes Kept(Func, TRI);
+  auto fpRetPhiLiveInSucc = [&](int BlockId, const MedOp &Call) -> bool {
     std::set<int> SuccIds;
     if (const auto Found = BlocksById.find(BlockId); Found != BlocksById.end())
       for (const MedBlock *Cur : Found->second)
@@ -231,7 +303,8 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
             for (uint8_t I = 0; I < Nx.NumInputs; ++I)
               if (Nx.Inputs[I].Kind == MedVar::Reg &&
                   Nx.Inputs[I].RegOff == FPRet && Nx.Inputs[I].Id == PV.Id &&
-                  Nx.Inputs[I].SSAVer == PV.SSAVer)
+                  Nx.Inputs[I].SSAVer == PV.SSAVer &&
+                  !Kept.showNoResult(Nx, Call))
                 return true; // genuine consumer of the carried FP value
           if (clobbersFPRet(Nx))
             break;
@@ -251,7 +324,7 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
   // resolves to the stale pre-call register value.  Bounded to single-pred
   // successors (provably dominated); a value carried through a PHI is the
   // succHasFPRetPhi path instead.
-  auto fpRetReadInDominatedSucc = [&](int BlockId) -> bool {
+  auto fpRetReadInDominatedSucc = [&](int BlockId, const MedOp &Call) -> bool {
     std::set<int> Seen{BlockId};
     std::vector<int> Work;
     if (const auto Found = BlocksById.find(BlockId); Found != BlocksById.end())
@@ -276,7 +349,7 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
         if (!isFPRetSelfZero(Nx))
           for (uint8_t I = 0; I < Nx.NumInputs; ++I)
             if (Nx.Inputs[I].Kind == MedVar::Reg &&
-                Nx.Inputs[I].RegOff == FPRet)
+                Nx.Inputs[I].RegOff == FPRet && !Kept.showNoResult(Nx, Call))
               return true;
         if (clobbersFPRet(Nx)) {
           Redef = true;
@@ -343,7 +416,7 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
         if (!SelfZero)
           for (uint8_t I = 0; I < Nx.NumInputs; ++I)
             if (Nx.Inputs[I].Kind == MedVar::Reg &&
-                Nx.Inputs[I].RegOff == FPRet) {
+                Nx.Inputs[I].RegOff == FPRet && !Kept.showNoResult(Nx, Op)) {
               ReadAfter = true;
               break;
             }
@@ -361,8 +434,8 @@ void LowToMedConverter::modelCallFPReturn(MedFunc &Func) {
       bool Consumed =
           ReadAfter ||
           (!RedefAfter &&
-           (fpRetReadInDominatedSucc(Blk.Id) ||
-            (succHasFPRetPhi(Blk.Id) && fpRetPhiLiveInSucc(Blk.Id))));
+           (fpRetReadInDominatedSucc(Blk.Id, Op) ||
+            (succHasFPRetPhi(Blk.Id) && fpRetPhiLiveInSucc(Blk.Id, Op))));
       if (!Consumed)
         continue;
 

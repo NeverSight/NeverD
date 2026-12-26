@@ -7264,6 +7264,10 @@ values no PHI merges, the read stays as it was. This is x86-64's: on
 AArch64 and in Go's register ABI the return register is also the first
 argument's, and a callee that never writes it hands that argument back,
 which the return contracts settle.
+A scalar operation keeps the lanes above its own, so `cvtsi2sd xmm0, eax` after
+`call atoi` reads the upper lane the call left. That makes no float of the
+call's result unless something depends on the lane and nothing reads the
+integer (`KeptVectorBytes`).
 An inferred integer result is as wide as the widest value some return path
 is seen to leave (`inferReturnType`). The write in the return's own block,
 the writes that reach a return without one from the blocks before it, and the

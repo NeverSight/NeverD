@@ -4172,6 +4172,41 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, AnUpperLaneACallLeavesIsNoFloatResult) {
+  // scaled(text): `call atoi; cvtsi2sd xmm0, eax; addsd xmm0, xmm0`.  The
+  // conversion writes the low lane and keeps what the call left above it,
+  // which nothing reads: atoi returns an int, and scaled a double.
+  constexpr va_t Scaled = Text, Run = Text + 0x20, Atoi = Text + 0x40;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  put(Code, Scaled, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                     0xE8, 0x37, 0x00, 0x00, 0x00, // call atoi
+                     0xF2, 0x0F, 0x2A, 0xC0,       // cvtsi2sd xmm0, eax
+                     0xF2, 0x0F, 0x58, 0xC0,       // addsd xmm0, xmm0
+                     0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                     0xC3});                       // ret
+  put(Code, Run,
+      {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+       0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call scaled
+       0xF2, 0x0F, 0x2C, 0xC0,       // cvttsd2si eax, xmm0
+       0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+       0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(
+      std::move(Code), {{Scaled, "scaled"}, {Run, "run"}}, {{Atoi, "atoi"}});
+  const std::set<va_t> Entries = {Scaled, Run};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_NE(High.find("\ndouble scaled("), std::string::npos) << High;
+  EXPECT_EQ(High.find("__builtin_trap"), std::string::npos) << High;
+  EXPECT_EQ(liftLLVMCEntries(Img, Entries).find("__builtin_trap"),
+            std::string::npos);
+  SCOPED_TRACE(High);
+  compileAndRun(High + R"(
+int main(void) {
+  char text[] = "15";
+  return run((intptr_t)text) == 30 ? 0 : 1;
+}
+)");
+}
+
 TEST(SysVCallContract, ACalleeThatLeavesForUnknownCodeStillReadsItsArguments) {
   // size(db, p): `cmp rsi, [rdi+8]; jae other; mov eax, 0x80; ret; other:
   // mov rax, [rdi+0x18]; mov rdi, rsi; jmp rax`, as sqlite3DbMallocSize
