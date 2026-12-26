@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,7 +11,50 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from archive_capstone_benchmark_reports import archive_reports, share_identical_reviews
+from archive_capstone_benchmark_reports import archive_reports, report_files, share_identical_reviews
+
+
+class ReportFilesTest(unittest.TestCase):
+    def test_only_regular_files_are_returned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nested = root / "nested"
+            nested.mkdir()
+            files = [root / "first", nested / "second"]
+            for path in files:
+                path.write_text("fixture")
+            self.assertCountEqual(report_files(root), files)
+            with self.assertRaisesRegex(ValueError, "unexpected report entry"):
+                report_files(root / "missing")
+
+    def test_symlink_is_rejected_without_following_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "target"
+            target.mkdir()
+            (target / "text").write_text("fixture")
+            link = root / "link"
+            try:
+                link.symlink_to(target, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable")
+            with self.assertRaisesRegex(ValueError, "unexpected report entry"):
+                report_files(root)
+            with self.assertRaisesRegex(ValueError, "unexpected report entry"):
+                report_files(link)
+            self.assertEqual((target / "text").read_text(), "fixture")
+            link.unlink()
+            link.symlink_to(target / "missing")
+            with self.assertRaisesRegex(ValueError, "unexpected report entry"):
+                report_files(root)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO requires a POSIX filesystem")
+    def test_non_regular_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            os.mkfifo(root / "fifo")
+            with self.assertRaisesRegex(ValueError, "unexpected report entry"):
+                report_files(root)
 
 
 @unittest.skipUnless(shutil.which("zstd"), "zstd is required for benchmark report archives")

@@ -7,6 +7,7 @@ The recovery index next to each .tar.zst records how to restore it from the roun
 
 import argparse
 import hashlib
+from itertools import chain
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -32,11 +33,13 @@ def file_digest(path):
 
 def report_files(source):
     files = []
-    for path in [source, *source.rglob("*")]:
-        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+    for path in chain((source,), source.rglob("*")):
+        if path.is_symlink():
             raise ValueError(f"unexpected report entry {path}")
         if path.is_file():
             files.append(path)
+        elif not path.is_dir():
+            raise ValueError(f"unexpected report entry {path}")
     return files
 
 
