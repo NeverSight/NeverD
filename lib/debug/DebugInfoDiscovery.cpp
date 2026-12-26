@@ -67,11 +67,20 @@ void dropDebugDataBoundaryGuesses(BinaryImage &Img, const DebugContext &Dbg,
   const auto IsGuess = [](const Symbol &Sym) {
     return Sym.IsFunc && Sym.IsBoundaryGuess && isSynthesizedFuncName(Sym.Name);
   };
-  // What else says a function begins there, which the data does not refute.
-  std::set<va_t> Confirmed;
+  // The guesses the data refutes, few of them where there are any.
+  std::set<va_t> Refuted;
   for (const Symbol &Sym : Img.Symbols)
-    if (Sym.IsFunc && !IsGuess(Sym) && !Img.isFunctionContinuationAt(Sym.Addr))
-      Confirmed.insert(Sym.Addr);
+    if (IsGuess(Sym) &&
+        (DataByAddr.count(Sym.Addr) != 0 ||
+         (Dbg.resolveDataObject(Sym.Addr) && !Dbg.resolveFunction(Sym.Addr))))
+      Refuted.insert(Sym.Addr);
+  if (Refuted.empty())
+    return;
+  // Where something else says a function begins, the data refutes nothing.
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.IsFunc && !IsGuess(Sym) && Refuted.count(Sym.Addr) != 0 &&
+        !Img.isFunctionContinuationAt(Sym.Addr))
+      Refuted.erase(Sym.Addr);
   // KnownCodeRanges is sorted by start. An earlier range contains a start
   // when the maximum end seen so far passes it, which is what
   // hasKnownFunctionEntryAt walks for one address. Repeating that walk for
@@ -85,9 +94,11 @@ void dropDebugDataBoundaryGuesses(BinaryImage &Img, const DebugContext &Dbg,
     while (Next < Count && Ranges[Next].first == Start)
       ++Next;
     const va_t Normalized = normalizeCodeAddress(Start, Img.Arch, Img.Mode);
-    if (Start != Normalized) {
+    if (Refuted.count(Start) == 0) {
+      // No guess is there to keep.
+    } else if (Start != Normalized) {
       if (Img.hasKnownFunctionEntryAt(Start))
-        Confirmed.insert(Start);
+        Refuted.erase(Start);
     } else {
       const bool InsideEarlier = EarlierReach > Normalized;
       const bool ProvedByRange =
@@ -97,21 +108,13 @@ void dropDebugDataBoundaryGuesses(BinaryImage &Img, const DebugContext &Dbg,
            Img.ExceptionMetadata.hasPrimaryFunctionEntry(Normalized) ||
            Img.hasPdataFunctionEntryAt(Start) ||
            Img.hasPdataFunctionEntryAt(Normalized)))
-        Confirmed.insert(Start);
+        Refuted.erase(Start);
     }
     for (size_t Range = Index; Range < Next; ++Range)
       if (Ranges[Range].second > EarlierReach)
         EarlierReach = Ranges[Range].second;
     Index = Next;
   }
-  std::set<va_t> Refuted;
-  for (const Symbol &Sym : Img.Symbols)
-    if (IsGuess(Sym) && !Confirmed.count(Sym.Addr) &&
-        (DataByAddr.count(Sym.Addr) != 0 ||
-         (Dbg.resolveDataObject(Sym.Addr) && !Dbg.resolveFunction(Sym.Addr))))
-      Refuted.insert(Sym.Addr);
-  if (Refuted.empty())
-    return;
   llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {
     return IsGuess(Sym) && Refuted.count(Sym.Addr) != 0;
   });
