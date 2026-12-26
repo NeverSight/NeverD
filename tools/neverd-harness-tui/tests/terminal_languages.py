@@ -64,6 +64,16 @@ def exercise(tui, cli, root, server):
             view.write(F9)
             view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
                         "https://api.openai.com/v1", "F5", "Esc")
+            # A short split still shows the entire URL and longest protocol.
+            view.resize(28, 8)
+            view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
+                        "responses", "https://api.openai.com/v1", "F5", "Esc")
+            view.write(b"\x1b[A\x1b[C")
+            view.expect("chat-completions", "https://api.openai.com/v1", "F5")
+            view.write(b"\x1b[D\t")
+            view.expect("responses", "https://api.openai.com/v1")
+            view.resize(42, 12)
+            view.expect("https://api.openai.com/v1", "F5")
             view.write(b"\x15" + F5)
             view.expect(labels["Enter the API URL and model ID."])
             view.write(b"\tfixture" + F5)
@@ -79,6 +89,14 @@ def exercise(tui, cli, root, server):
             # Reduce padding before scrolling a focused URL off the left edge.
             view.resize(32, 12)
             view.expect("https://resume.invalid/v1")
+            # Even an eight-row split must keep all four fields usable.
+            # A long localized URL caption must not touch the input.
+            view.resize(28, 8)
+            view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
+                        "F5", "Esc")
+            view.write(b"\t\tmask")
+            masked = view.expect(labels["API key"], "••••")
+            assert "mask" not in masked
             view.quit()
         assert preferences.read_text(encoding="utf-8") == settings
 

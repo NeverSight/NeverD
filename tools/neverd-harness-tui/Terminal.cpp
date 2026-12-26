@@ -1615,27 +1615,27 @@ Element WorkspaceScreen::home(int width, int height) {
 }
 
 Element WorkspaceScreen::providerView(int width, int height) {
-  // A focused address needs a cell for the caret. Give up padding
-  // before clipping a URL of the same length as the suggestion.
-  static const int suggestedWidth = columns(ModelProfile{}.BaseUrl) + 1;
-  const int column = std::min({width, 66, std::max(width - 4, suggestedWidth)});
-  const int inset = std::clamp(column - suggestedWidth, 0, 3);
-  const bool spacious = height >= 10;
   const std::array names{
       TerminalText::tr("Protocol"), TerminalText::tr("API URL"),
       TerminalText::tr("Model ID"), TerminalText::tr("API key")};
-  // The compact layout shares a column across translated field names.
-  // Leave room for the focus marker, one space and at least "https://".
+  // Give up the outer margins before clipping a translated field label,
+  // the URL caret or the first eight cells of a short address.
+  static const int suggestedWidth = columns(ModelProfile{}.BaseUrl) + 1;
   int captionWidth = 0;
-  if (!spacious) {
-    for (const auto &name : names)
-      captionWidth = std::max(captionWidth, columns(name) + 4);
-    captionWidth = std::min(captionWidth, std::max(1, column - 8));
-  }
+  for (const auto &name : names)
+    captionWidth = std::max(captionWidth, columns(name) + 4);
+  const int minWidth = std::max(suggestedWidth, captionWidth + 8);
+  const int column = std::min({width, 66, std::max(width - 4, minWidth)});
+  const int inset = std::clamp(column - suggestedWidth, 0, 3);
+  captionWidth = std::min(captionWidth, std::max(1, column - 8));
+  const bool spacious = height >= 10;
   // Keep the compact layout stable when switching fields or accepting
   // a suggestion. Field labels vary in width with the interface language.
-  const bool stackUrl =
-      !spacious && height >= 6 && column - captionWidth < suggestedWidth;
+  const int beside = column - captionWidth;
+  const bool stackUrl = !spacious && height >= 5 && beside < suggestedWidth;
+  static const int protocolWidth = columns("chat-completions") + 1;
+  const bool stackProtocol = !spacious && height >= 6 && beside < protocolWidth;
+  const int fieldRows = 4 + stackUrl + stackProtocol;
   const bool savedKey =
       Client.modelSettings().value("hasKey").toBool() && !ClearKey;
   std::array hints{
@@ -1649,14 +1649,22 @@ Element WorkspaceScreen::providerView(int width, int height) {
   if (columns(hints[3]) > hintWidth)
     hints[3] = savedKey ? TerminalText::tr("Blank keeps key")
                         : TerminalText::tr("If required");
+  if (columns(hints[2]) > hintWidth)
+    hints[2] = "F3";
+  if (columns(hints[3]) > hintWidth)
+    hints[3] = QString::fromStdString(clipped(hints[3], hintWidth));
   const auto editHint = ReplaceDefaultUrl && ProviderInputs[1]->Active()
                             ? TerminalText::tr("Type to replace")
                             : TerminalText::tr("Ctrl-U Clear");
-  Elements form{label(TerminalText::tr("Model provider")) | bold};
-  if (height >= 6 + stackUrl)
+  Elements form;
+  if (height > fieldRows)
+    form.push_back(label(TerminalText::tr("Model provider")) | bold);
+  if (height >= fieldRows + 2)
     form.push_back(separator() | color(Rule));
   for (size_t i = 0; i < names.size(); ++i) {
     const bool active = ProviderInputs[i]->Active();
+    if (height < 4 && !active)
+      continue;
     auto caption = hbox({text(active ? " › " : "   "), label(names[i])});
     auto focus = [this, i] { ProviderInputs[i]->TakeFocus(); };
     if (active)
@@ -1670,7 +1678,8 @@ Element WorkspaceScreen::providerView(int width, int height) {
     input |= xflex;
     if (active)
       input |= bgcolor(Panel);
-    if (spacious || (i == 1 && stackUrl)) {
+    if (spacious || (i == 0 && stackProtocol) || (i == 1 && stackUrl) ||
+        (height >= 2 && height < 4)) {
       if (height >= 14)
         form.push_back(text(""));
       auto detail = i == 0   ? TerminalText::tr("← → Switch")
@@ -1689,8 +1698,9 @@ Element WorkspaceScreen::providerView(int width, int height) {
                     names[i], focus));
     }
   }
-  if (!spacious && height >= 7 + stackUrl &&
-      !(stackUrl && ProviderInputs[1]->Active()))
+  if (!spacious && height >= fieldRows + 3 &&
+      !(stackUrl && ProviderInputs[1]->Active()) &&
+      !(stackProtocol && ProviderInputs[0]->Active()))
     form.push_back(label(ProviderInputs[0]->Active()
                              ? TerminalText::tr("← → Switch")
                              : editHint) |
@@ -2327,14 +2337,21 @@ Element WorkspaceScreen::render() {
   const auto statusColor = setup || !Client.connected() ? Gold
                            : running() || Ticket        ? Accent
                                                         : Ready;
-  Elements view{hbox({text(width < 54 ? " ND  " : "  NeverD Harness  ") | bold,
-                      label(heading) | xflex, text("  "),
-                      label(state) | bold | color(statusColor), text(" ")}),
-                separator() | color(Rule)};
-  // A delayed acknowledgement must not move the composer or its click
-  // targets. In chat the notice temporarily replaces the footer rule.
-  const bool showRule = Feedback.isEmpty() || Current != Page::Chat;
-  const int height = dims.dimy - 3 - showRule - !Feedback.isEmpty();
+  // A short split needs the two heading rows for the protocol and URL.
+  Elements view;
+  if (Current != Page::Provider || dims.dimy >= 10) {
+    view.push_back(
+        hbox({text(width < 54 ? " ND  " : "  NeverD Harness  ") | bold,
+              label(heading) | xflex, text("  "),
+              label(state) | bold | color(statusColor), text(" ")}));
+    view.push_back(separator() | color(Rule));
+  }
+  // A delayed notice replaces the footer rule to keep the composer, the
+  // setup fields and their click targets in place.
+  const bool showRule = Feedback.isEmpty() ||
+                        (Current != Page::Chat && Current != Page::Provider);
+  const int height = dims.dimy - static_cast<int>(view.size()) - 1 - showRule -
+                     !Feedback.isEmpty();
   if (Current == Page::Chat) {
     view.push_back(conversation(width, height, setup));
   } else if (Current == Page::File) {
@@ -2472,6 +2489,8 @@ Element WorkspaceScreen::render() {
       hint = TerminalText::tr("F3 Models  F5 Save  Tab Next  Esc Back");
     if (columns(hint) > width)
       hint = TerminalText::tr("F3 Models  F5 Save  Esc Back");
+    if (columns(hint) > width)
+      hint = "F3  F5 " + guiText("FunctionModesEditor", "Save") + "  Esc";
     break;
   }
   case Page::Activity:
