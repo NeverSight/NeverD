@@ -110,8 +110,21 @@ Slice readSlice(const SymContext &Ctx, SymRef R, WorkBudget &Budget) {
 // any live sign padding or disconnected selection.
 Slice checkedField(const SymContext &Ctx, SymRef V, WorkBudget &Budget) {
   const unsigned Width = Ctx.width(V);
-  if (Ctx.isVar(V))
+  // An isolated zero-extended digit needs no temporary full-width
+  // mask. Read its exact endpoints from the extract. Do not stop here
+  // when the source is itself a projected expression.
+  const auto Root = Ctx.op(V);
+  if (Root == SymOp::ZExt) {
+    auto E = Ctx.operand(V, 0);
+    if (Ctx.op(E) == SymOp::Extract) {
+      auto X = Ctx.operand(E, 0);
+      if (Ctx.isVar(X) && Ctx.width(X) == Width)
+        return readSlice(Ctx, V, Budget);
+    }
+  } else if (Root != SymOp::And && Root != SymOp::SExt && Root != SymOp::LShr &&
+             Root != SymOp::AShr) {
     return {V, 0, Width, 0, false};
+  }
   Slice Whole{V, 0, Width, 0, false};
   llvm::APInt Mask = llvm::APInt::getAllOnes(Width);
   unsigned Right = 0;
