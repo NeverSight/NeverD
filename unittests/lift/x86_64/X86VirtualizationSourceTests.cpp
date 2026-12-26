@@ -16407,13 +16407,11 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
       const auto Field = Entry + Code.size();
       Code.insert(Code.end(), {0x10, 0x20, 0, 0});
       if (Wide)
-        Code.insert(Code.end(), {0x48, 0x89, 0xe7, 0x48, 0xbe});
+        Code.insert(Code.end(), {0x48, 0x89, 0xe7, 0x48, 0xc7, 0xc6});
       else
         Code.insert(Code.end(), {0x89, 0xe0, 0xba});
       const auto Argument = Entry + Code.size();
       Code.insert(Code.end(), {0x10, 0x20, 0, 0});
-      if (Wide)
-        Code.insert(Code.end(), 4, 0); // movabs rsi, imm64
       Code.insert(Code.end(), {0xe8, uint8_t(Wide ? 5 : 4), 0, 0, 0});
       if (Wide)
         Code.insert(Code.end(), {0x48, 0x83, 0xc4, 8, 0xc3});
@@ -16439,7 +16437,7 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
         R.Address = K == Register ? Argument : Field + (K == OtherField);
         R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
                       : unsigned(llvm::ELF::R_386_32);
-        if (K == WrongWidth || (K == Register && Wide))
+        if (K == WrongWidth)
           R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_64)
                         : unsigned(llvm::ELF::R_386_16);
         R.Addend = Wide ? 16 + (K == WrongAddend) : 0;
@@ -16459,16 +16457,12 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
       Decoder D;
       ASSERT_TRUE(D.init(I));
       DecodedInsn DI;
-      const auto Move = Argument - (Wide ? 2 : 1);
-      const unsigned Size = Wide ? 10 : 5;
+      const auto Move = Argument - (Wide ? 3 : 1);
+      const unsigned Size = Wide ? 7 : 5;
       ASSERT_EQ(D.decodeOne(I.readVA(Move, Size), Size, Move, DI), Size);
       const auto Fields = instructionRelocations(I, DI);
-      ASSERT_EQ(Fields.Addresses.size(), unsigned(K == Register));
-      if (K == Register) {
-        EXPECT_EQ(Fields.Addresses.front().FieldVA, Argument);
-        EXPECT_EQ(Fields.Addresses.front().TargetOwnerVA, SiteTable);
-      }
-
+      // Register-only materialization still needs a use-site proof.
+      EXPECT_TRUE(Fields.Addresses.empty());
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
         bool Found = false;
         const bool Cursor = K == Match || K == Push;

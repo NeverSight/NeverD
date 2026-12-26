@@ -20441,15 +20441,18 @@ slot, or a duplicate numeric argument by association.
 
 A pointer written to a local cursor can escape through a pointer-to-pointer
 argument. Match retained Linux ELF relocations at the decoded immediate of
-a pointer-width MOV or PUSH, before the store loses its field identity.
+a pointer-width MOV to memory or PUSH, before the store loses its field
+identity.
 The same evidence applies when CMP tests a pointer field in memory
 directly against an immediate, without a separate register load.
 Use sorted slices of the original code relocation tables. Check the linked
-word on i386 and the signed 32-bit or full 64-bit field and explicit addend
+word on i386 and the sign-extended 32-bit field and explicit addend
 on x86-64. Require a readable, non-code section and a matching section
 symbol or bounded object. A per-CPU template can supply a segment offset
 even with a nonzero link address. Leave it to the segment-offset proof.
-Do not extend the match to other operands with the same value.
+Do not extend the match to other operands with the same value. Register
+seeds need separate use-site evidence: moving a base without its matching
+subtrahend would corrupt a segment index derived from their difference.
 
 An unused formal is still passed. Without lockdep the initializers of a
 mutex, rwsem or wait queue still take the name and class key. On i386

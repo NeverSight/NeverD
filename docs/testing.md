@@ -9333,7 +9333,7 @@ both. A scalar argument with the same bits must remain numeric throughout.
 
 For a retained absolute relocation, initialize a stack cursor and pass its
 address alongside a second immediate with identical bits. Move the record
-between the two fields. Check the STORE and CALL inputs independently in
+between the two fields. Check the STORE and the register field independently in
 HighC, LLVMC and LLVMC-O0. Cover missing, duplicate, wrong-width, displaced,
 wrong-owner and mismatched-addend records, and a nonzero per-CPU template.
 For an in-memory comparison, vary whether the referenced object fits its

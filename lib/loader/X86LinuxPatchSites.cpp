@@ -857,8 +857,7 @@ X86LinuxPatchSites::dataImmediateOwner(const BinaryImage &Image, va_t At,
   // dereferencing the immediate. Match only the retained field, not other
   // uses of its bits (including an adjacent displacement).
   const bool Wide = Image.Arch == Arch::X64;
-  if (Size <= Width || (Width != 4 && (!Wide || Width != 8)) ||
-      !Image.isDataAddress(Target))
+  if (Width != 4 || Size <= Width || !Image.isDataAddress(Target))
     return std::nullopt;
   const auto *Text = Image.getSectionFor(At);
   if (!Text || Size > Text->Size - (At - Text->VA) ||
@@ -872,9 +871,8 @@ X86LinuxPatchSites::dataImmediateOwner(const BinaryImage &Image, va_t At,
       llvm::ArrayRef(Image.Relocations).slice(Run.First, Run.Count);
   const auto It = llvm::lower_bound(
       Fields, Field, [](const auto &R, va_t PC) { return R.Address < PC; });
-  const unsigned Type = !Wide        ? unsigned(llvm::ELF::R_386_32)
-                        : Width == 4 ? unsigned(llvm::ELF::R_X86_64_32S)
-                                     : unsigned(llvm::ELF::R_X86_64_64);
+  const unsigned Type =
+      Wide ? unsigned(llvm::ELF::R_X86_64_32S) : unsigned(llvm::ELF::R_386_32);
   if (It == Fields.end() || It->Address != Field || It->Type != Type ||
       !It->ELF->Symbol ||
       (It + 1 != Fields.end() && (It + 1)->Address < At + Size))
@@ -885,9 +883,8 @@ X86LinuxPatchSites::dataImmediateOwner(const BinaryImage &Image, va_t At,
   const auto *Bytes = Image.readVA(Field, Width);
   if (!Bytes)
     return std::nullopt;
-  const va_t Linked = Width == 8 ? readLE<uint64_t>(Bytes)
-                      : Wide ? llvm::SignExtend64<32>(readLE<uint32_t>(Bytes))
-                             : va_t(readLE<uint32_t>(Bytes));
+  const auto Bits = readLE<uint32_t>(Bytes);
+  const va_t Linked = Wide ? llvm::SignExtend64<32>(Bits) : va_t(Bits);
   const auto &Sym = *It->ELF->Symbol;
   if (Linked != Target || !Sym.isDefined() ||
       Sym.SectionIndex >= llvm::ELF::SHN_LORESERVE || Target < Sym.Value ||

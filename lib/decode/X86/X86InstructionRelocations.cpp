@@ -97,17 +97,19 @@ void addFixedImageDisplacement(const BinaryImage &Img, const DecodedInsn &DI,
 
 void addLinkedDataImmediate(const BinaryImage &Img, const DecodedInsn &DI,
                             InstructionRelocations &Result) {
+  // Only direct pointer-width storage and in-place comparisons. A
+  // register seed can participate in address subtraction to form a
+  // segment offset: relocating just the seed would corrupt the index.
   const bool Push = DI.Id == X86_INS_PUSH;
-  if ((!Push && DI.Id != X86_INS_MOV && DI.Id != X86_INS_MOVABS &&
-       DI.Id != X86_INS_CMP) ||
-      !DI.Raw || !DI.Raw->detail)
+  if ((!Push && DI.Id != X86_INS_MOV && DI.Id != X86_INS_CMP) || !DI.Raw ||
+      !DI.Raw->detail)
     return;
   const auto &X86 = DI.Raw->detail->x86;
   const unsigned Operand = Push ? 0 : 1;
   const auto &Encoding = X86.encoding;
   if (X86.op_count != Operand + 1 || X86.operands[Operand].type != X86_OP_IMM ||
       X86.operands[0].size != Img.getPointerSize() ||
-      (DI.Id == X86_INS_CMP && X86.operands[0].type != X86_OP_MEM) ||
+      (!Push && X86.operands[0].type != X86_OP_MEM) ||
       Encoding.imm_offset + Encoding.imm_size != DI.Size)
     return;
   const auto Field = DI.Addr + Encoding.imm_offset;
@@ -118,10 +120,10 @@ void addLinkedDataImmediate(const BinaryImage &Img, const DecodedInsn &DI,
   const va_t Target = Img.Arch == Arch::X86 ? uint32_t(Bits) : Bits;
   if (const auto Owner = Img.X86LinuxSites->dataImmediateOwner(
           Img, DI.Addr, DI.Size, Encoding.imm_size, Target))
-    Result.Addresses.push_back(
-        {Field, Encoding.imm_size == 4 ? uint32_t(Bits) : Bits, Target,
-         Encoding.imm_size, ConstantAddressProvenance::DataAddress, *Owner,
-         /*PCRelativeFromInstructionEnd=*/false});
+    Result.Addresses.push_back({Field, uint32_t(Bits), Target,
+                                Encoding.imm_size,
+                                ConstantAddressProvenance::DataAddress, *Owner,
+                                /*PCRelativeFromInstructionEnd=*/false});
 }
 
 /// An unlinked ELF object's immediate field no relocation writes: every
