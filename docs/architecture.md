@@ -26378,6 +26378,23 @@ wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 
+Different words may be split at unrelated cuts, even when later cuts
+depend on the earlier fields in a product. Each aligned product then
+covers a box of bit positions. If the box at the origin has scale `K`,
+each other scale must match `K` shifted by the sum of its lower endpoints,
+including the last partial limb. The simplifier keeps common factors
+with their multiplicities and expands just the box corners: taking an
+upper endpoint reverses the sign. Corners vanish once their coordinates
+and the trailing zeros of `K` reach the word width. Only a unit balance
+at the origin and zero everywhere else reconstruct the whole product.
+The work budget covers the operand index, streamed blocks of coefficients
+and masks, and each live corner. The table limit bounds the corner map.
+
+For this direct reading only, a separate check expands the actual
+coefficients into suffix products and subtracts the proposed result.
+The general suffix solver cannot certify its own answers this way.
+An incomplete check keeps the entire requested assignment stream.
+
 For a split word `Y = L + S`, let `S = 2^a M + 2^b H` with an unsigned
 middle digit. After removing the same multiset of factors from each
 product, the two squares `K L^2` and `J S^2` may have different weights.

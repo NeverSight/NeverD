@@ -991,6 +991,103 @@ TEST(SymMBAObservedWindow, ChecksLiveRemaindersOnUnequalSquares) {
   }
 }
 
+TEST(SymMBAObservedWindow, JoinsRaggedProductBands) {
+  for (unsigned W : {65u, 257u, 4097u, 16387u, 65536u, 262147u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto P = C.mkXor(Y, Z);
+    // A dense, even scale: whole products can vanish before the last bit.
+    auto K = llvm::APInt::getBitsSet(W, 3, W / 2);
+    auto Expected = C.mkMul({C.mkConst(K), X, P, X, Y, Z});
+    auto Digit = [&](SymRef V, unsigned A, unsigned B) {
+      if (!A)
+        return C.mkAnd(V, C.mkConst(llvm::APInt::getLowBitsSet(W, B)));
+      if (B == W)
+        return C.mkAShr(V, C.mkConst(W, A));
+      return C.mkZExt(C.mkExtract(V, A, B - A), W);
+    };
+    llvm::SmallVector<SymRef, 32> Terms;
+    for (unsigned I = 0, A = 0; A < W; ++I) {
+      const unsigned B = I == 2 ? W : (I + 1) * W / 3;
+      const unsigned Cut = W / 4 + 2 * I;
+      for (unsigned J = 0, D = 0; D < W; ++J) {
+        const unsigned E = J == 2 ? W : (J + 1) * Cut;
+        const unsigned F = W / 3 + I + J;
+        for (unsigned G : {0u, F}) {
+          const unsigned Shift = A + D + G;
+          if (Shift >= W - K.countr_zero())
+            continue;
+          Terms.push_back(
+              C.mkMul({C.mkConst(K.shl(Shift)), X, P, Digit(X, A, B),
+                       Digit(Y, D, E), Digit(Z, G, G ? W : F)}));
+        }
+        D = E;
+      }
+      A = B;
+    }
+    auto Source = C.mkAdd(Terms);
+    MBAOptions Opts;
+    Opts.MaxWork = W > 65536 ? 10000 : 512;
+    ASSERT_TRUE(detail::proveBandProduct(C, Source, Expected, Opts));
+    for (unsigned Samples : {0u, 64u}) {
+      Opts.VerifySamples = Samples;
+      const auto R = simplifyMBADeep(C, Source, Opts);
+      EXPECT_EQ(R.Expr, Expected);
+      EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+      EXPECT_LT(R.Work, Opts.MaxWork);
+    }
+    Terms.pop_back();
+    EXPECT_FALSE(detail::proveBandProduct(C, C.mkAdd(Terms), Expected, Opts));
+    Opts.MaxTableBytes = 0;
+    EXPECT_FALSE(detail::proveBandProduct(C, Source, Expected, Opts));
+  }
+}
+
+TEST(SymMBAObservedWindow, RejectsDamagedProductBands) {
+  constexpr unsigned W = 257, A = 67, B = 128;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Low = [&](SymRef V, unsigned Count) {
+    return C.mkAnd(V, C.mkConst(llvm::APInt::getLowBitsSet(W, Count)));
+  };
+  auto XL = Low(X, A), YL = Low(Y, B);
+  auto XH = C.mkAShr(X, C.mkConst(W, A)), YH = C.mkLShr(Y, C.mkConst(W, B));
+  auto Term = [&](unsigned Shift, SymRef U, SymRef V) {
+    return C.mkMul({C.mkConst(llvm::APInt::getOneBitSet(W, Shift)), U, V});
+  };
+  auto Base = C.mkMul(XL, YL), Side = Term(A, XH, YL);
+  auto Top = Term(B, XL, YH), Both = Term(A + B, XH, YH);
+  auto Full = C.mkMul(X, Y);
+  MBAOptions Opts;
+  Opts.MaxWork = 128;
+  auto Source = C.mkAdd({Base, Side, Top, Both});
+  ASSERT_TRUE(detail::proveBandProduct(C, Source, Full, Opts));
+  EXPECT_EQ(simplifyMBADeep(C, Source, Opts).Expr, Full);
+  auto BrokenMask = llvm::APInt::getLowBitsSet(W, A);
+  BrokenMask.setBit(W - 2);
+  auto WrongLow = C.mkAnd(X, C.mkConst(BrokenMask));
+  auto Extra = llvm::APInt::getOneBitSet(W, A + B);
+  Extra.setBit(W - 1);
+  for (auto Broken :
+       {C.mkAdd({Base, Side, Top}),
+        C.mkAdd({Base, Side, Top, C.mkMul({C.mkConst(Extra), XH, YH})}),
+        C.mkAdd({C.mkMul(WrongLow, YL), Side, Top, Both}),
+        C.mkAdd({C.mkMul(Low(X, A + 1), YL), Side, Top, Both}),
+        C.mkAdd({Base, Term(A - 1, XH, YL), Top, Both})}) {
+    EXPECT_FALSE(detail::proveBandProduct(C, Broken, Full, Opts));
+    Opts.VerifySamples = 0;
+    const auto R = simplifyMBADeep(C, Broken, Opts);
+    EXPECT_NE(R.Expr, Full);
+    auto VX = llvm::APInt::getAllOnes(W), VY = llvm::APInt(W, 1);
+    VY.setBit(B);
+    auto Eval = [&](SymRef E) { return SymEvalPlan(C, E).eval({VX, VY}); };
+    EXPECT_NE(Eval(Broken), Eval(Full));
+    EXPECT_EQ(Eval(R.Expr), Eval(Broken));
+    Opts.VerifySamples = 64;
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

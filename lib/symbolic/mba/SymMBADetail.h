@@ -585,11 +585,18 @@ SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
                        llvm::DenseMap<uint32_t, SymRef> &Widened,
                        WorkBudget &Budget, size_t &Storage);
 
+/// Only the direct band fold can use general suffix expansion as an
+/// independent check. A result of that expansion must not verify itself.
+enum class ProductFold { Partial, Complete, Bands };
+
+bool proveBandProduct(SymContext &Ctx, SymRef Before, SymRef After,
+                      const MBAOptions &Opts);
+
 /// Recover whole-word products from scaled and signed partial products.
 /// Accepts a sum or a product with a leading literal and at least two other
-/// factors. Complete is set on success if no nested search is needed.
+/// factors. Partial leaves the result open to nested search.
 SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
-                         WorkBudget &Budget, bool &Complete);
+                         WorkBudget &Budget, ProductFold &Status);
 
 /// Combine signed per-bit weights and identify the shared word on success.
 SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
