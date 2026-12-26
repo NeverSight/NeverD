@@ -116,6 +116,8 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **4 rondas, 256 turnos (lectura secuencial → referencia al generar la respuesta).** No se repitió ningún turno. Antes de corregir el registro de auditoría (5 pares): 4 → 5 respuestas exactas, 4 → 3 validaciones estrictas superadas, P90 de 5,643 → 4,341 s y 10 556 → 10 772 tokens. Después de la corrección (123 pares): 104 → 116 respuestas exactas, 98 → 104 validaciones estrictas superadas, P90 de 12,784 → 13,880 s y 370 043 → 388 597 tokens. En los 30 pares de consultas directas posteriores, las validaciones estrictas superadas bajaron de 23 a 22. El experimento sigue desactivado por defecto.
 
+**Referencias a partir de la pregunta (desactivadas por defecto).** [`--anchor-read-study`](../../tools/neverd-harness/README.md#building-a-citation-from-the-query) copia los dos nombres de campo y la clave exacta de la pregunta. El modelo debe localizar el número de registro y el valor. Harness comprueba los cinco datos y el texto de la respuesta. Una referencia no válida impide superar la evaluación estricta aunque la respuesta sea correcta. Solo una contradicción demostrada permite una revisión.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

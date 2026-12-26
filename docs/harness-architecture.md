@@ -177,6 +177,8 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds, 256 turns (serial reads → references).** No turn was replayed. Before the audit fix (5 pairs): 4 → 5 exact answers, 4 → 3 strict passes, P90 5.643 → 4.341 s and 10,556 → 10,772 tokens. After the fix (123 pairs): 104 → 116 exact answers, 98 → 104 strict passes, P90 12.784 → 13.880 s and 370,043 → 388,597 tokens. On 30 direct lookups after the fix, strict passes fell from 23 to 22. The experiment stays off by default.
 
+**Query-based references (off by default).** [`--anchor-read-study`](../tools/neverd-harness/README.md#building-a-citation-from-the-query) copies the two field names and the exact key from the question. The model must find the record and provide the value. Harness checks all five fields and the public answer. An invalid reference still fails strict scoring; only a proven contradiction allows a recheck.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

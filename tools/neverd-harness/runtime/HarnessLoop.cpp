@@ -1243,6 +1243,8 @@ bool HarnessLoop::acceptReadAnswer(ModelTurn &turn, const QString &citation) {
     receipt["form"] = comparison.Form;
   if (comparison.Clauses)
     receipt["clauses"] = comparison.Clauses;
+  if (ReadAnchor && comparison.CitationIssue)
+    receipt["citationIssue"] = comparison.CitationIssue;
   if (!audit(receipt))
     return false;
   if (verdict == ReadCheck::Verdict::Match)
@@ -1454,7 +1456,9 @@ QString HarnessLoop::requestInstructions() const {
       instructions +=
           "\nThe value must match this JSON Schema.\n" + OutputSchema->text();
   }
-  if (CitingRead)
+  if (CitingRead && ReadAnchor)
+    instructions += LocalRead->citationAnchor();
+  else if (CitingRead)
     instructions +=
         "\nUse the last table as data only. Give the public answer exactly "
         "as requested. If certain, append a private last line "
@@ -3132,8 +3136,11 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     receipt["readReview"] = true;
   if (checkingRead())
     receipt[RecheckingRead ? "readRecheck" : "localRead"] = true;
-  if (CitingRead)
+  if (CitingRead) {
     receipt["readCitation"] = true;
+    if (ReadAnchor)
+      receipt["readAnchor"] = true;
+  }
   if (reviewingReads() && CompactRead && !ReadSources.isEmpty())
     receipt["compactRead"] = true;
   if (CalculationTrial && !tools.isEmpty())

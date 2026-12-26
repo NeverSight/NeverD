@@ -25,6 +25,7 @@ public:
     Verdict Status;
     const char *Form;
     qsizetype Clauses = 0;
+    const char *CitationIssue = nullptr;
   };
   static std::unique_ptr<ReadCheck> parse(QStringView prompt);
   static std::unique_ptr<ReadCheck> parseRelation(QStringView prompt,
@@ -94,6 +95,9 @@ public:
   /// Only an explicit single-key lookup can identify a receipt without
   /// trusting a reference supplied by the model.
   bool canCite() const { return ExplicitKey && graph(); }
+  /// Only the three literal query terms and table dimensions. The
+  /// model must still locate the record and supply the claimed value.
+  QString citationAnchor() const;
   Comparison citedConclusion(const QString &answer,
                              const QString &citation) const;
   static QString previousValue(const QString &answer);

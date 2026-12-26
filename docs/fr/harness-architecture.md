@@ -116,6 +116,8 @@ Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation d
 
 **4 séries, 256 tours (lecture séquentielle → référence à la génération).** Aucun tour n’a été rejoué. Avant la correction du journal d’audit (5 paires) : 4 → 5 réponses exactes, 4 → 3 validations strictes, P90 de 5,643 → 4,341 s et 10 556 → 10 772 jetons. Après la correction (123 paires) : 104 → 116 réponses exactes, 98 → 104 validations strictes, P90 de 12,784 → 13,880 s et 370 043 → 388 597 jetons. Sur les 30 paires de recherches directes après correction, les validations strictes sont passées de 23 à 22. L’expérience reste désactivée par défaut.
 
+**Référence tirée de la question (désactivée par défaut).** [`--anchor-read-study`](../../tools/neverd-harness/README.md#building-a-citation-from-the-query) reprend les deux noms de champ et la clé exacte de la question. Le modèle doit trouver le numéro d’enregistrement et la valeur. Harness vérifie les cinq éléments et la réponse visible. Une référence invalide fait échouer le contrôle strict même si la réponse est juste. Seule une contradiction prouvée autorise un réexamen.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet
