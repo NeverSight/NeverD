@@ -14,6 +14,51 @@ F1, F6 = b"\x1bOP", b"\x1b[17~"
 LEFT, RIGHT = b"\x1b[D", b"\x1b[C"
 
 
+def check_preview(tui, root, book, draft):
+    rows = [f"start-{n:02} " + "." * 122 + f" 界 tail-{n:02}-end" for n in range(1, 71)]
+    path = book / "columns.txt"
+    path.write_text("\n".join(rows), encoding="utf-8")
+    with terminal(tui, root, columns=86, rows=20, mouse=True) as view:
+        view.expect(draft)
+        command(view, "files columns:36", "columns.txt:36")
+        view.write(b"\r")
+        view.expect("36  start-36", "Alt-Z Word wrap", "Ctrl-F Find")
+        click(view, "Alt-Z Word wrap")
+        first = view.expect("Word wrap [ ]", "36  start-36")
+        assert "tail-36-end" not in first
+        view.write(RIGHT * 3)
+        panned = view.expect("tail-36-end", "Word wrap [ ]")
+        assert "start-36" not in panned
+        view.write(CTRL_Y)
+        view.expect("OSC 52", ":36", "Y Confirm")
+        view.write(ESC)
+        view.expect("tail-36-end")
+        # Neither the fixed number column nor the hidden prefix belongs
+        # to the selection, even across a double-width character.
+        start = point(view, "界 tail-36")
+        finish = point(view, "6-end")
+        view.write(mouse(start) + mouse(finish, 32) + mouse(finish, release=True))
+        view.expect("Enter Quote")
+        view.write(b"\r")
+        reviewed = view.expect("界 tail-36", "Y Confirm")
+        assert "-end" not in reviewed
+        view.write(ESC)
+        view.expect("Enter Quote", "tail-36-end")
+        view.write(ESC)
+        view.expect("Word wrap [ ]")
+        # Line jumps, find and rewrapping keep their target in view.
+        view.write(b"\x0c37:140\r")
+        view.expect("columns.txt:37:140", "tail-37-end")
+        view.write(CTRL_F + b"start-11")
+        view.expect("1/1", "11  start-11")
+        view.write(ESC)
+        view.expect("Word wrap [ ]")
+        view.write(b"\x1bz")
+        view.expect("Word wrap [✓]", "start-11", "tail-11-end")
+        view.quit()
+    assert path.read_text(encoding="utf-8") == "\n".join(rows)
+
+
 def exercise(tui, cli, root, server):
     prefix = "## Marker reply\n\nFOLIO界 first\n\n📝 next\t"
     quote = "FOLIO界"
@@ -37,6 +82,18 @@ def exercise(tui, cli, root, server):
         command(view, "messages Marker", "Message actions", "Marker reply")
         view.write(b"\rdetails\r")
         view.expect("F6 Select text", "FOLIO", "Ctrl-F Find")
+        # A hidden Markdown heading marker must not shift the drag target.
+        start = point(view, "Marker reply")
+        end = (start[0] + 5, start[1])
+        view.write(mouse(start) + mouse(end, 32) + mouse(end, release=True))
+        view.expect("Enter Quote")
+        view.write(CTRL_Y)
+        label = view.expect("OSC 52", "Marker", "Y Confirm")
+        assert "Marker reply" not in label
+        view.write(ESC)
+        view.expect("Enter Quote")
+        view.write(ESC)
+        view.expect("F6 Select text")
         # Find the second occurrence, then include the adjacent wide glyph.
         view.write(CTRL_F + b"folio\r")
         view.expect("2/2", "F6 Select text")
@@ -97,6 +154,7 @@ def exercise(tui, cli, root, server):
         context = ws.state["draftContext"]
         assert context[-1]["text"] == excerpt and "passage" not in context[-1], context
         assert context[-1]["kind"] == "selection"
+        assert context[-1]["title"] == "section.txt:1-2", context[-1]
         assert ws.state["draft"] == draft
     finally:
         ws.close()
@@ -122,6 +180,7 @@ def exercise(tui, cli, root, server):
         view.write(ESC)
         view.expect(draft, "2 attached")
         view.quit()
+    check_preview(tui, root, ws.book, draft)
     assert len(server.requests) == 1, server.requests
 
 

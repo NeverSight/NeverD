@@ -330,37 +330,52 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
       filePage(path, location, back, mode, top);
     };
   };
-  details(
-      title, preview, guiText("Main", "Project files"),
-      [this, path, title, relative, location, back, mode, detected, changeMode,
-       attach, edit, go] {
-        const auto top = ReaderTop;
-        auto reopen = [this, path, location, back, top](QString language) {
-          filePage(path, location, back, language, top);
-        };
-        picker(title);
-        Back = [reopen, mode] { reopen(mode); };
-        choose(guiText("EvidenceView", "Attach as reference") + "   ·   " +
-                   title,
-               attach);
-        choose(guiText("EditorWorkspace", "Edit file"), edit);
-        choose(guiText("SourceBar", "Go to line"), go);
-        if (!location.isEmpty())
-          choose(guiText("SourceBar", "Copy file location"),
-                 [this, path, location] { copyText(path + ":" + location); });
-        choose(changeMode, [this, detected, mode, reopen] {
-          codeModes(detected, mode, reopen, [reopen, mode] { reopen(mode); });
-        });
-        choose(guiText("EditorWorkspace", "Copy relative path"),
-               [this, relative] { copyText(relative); });
-        choose(guiText("Main", "Project files"), back);
-      });
+  details(title, preview, guiText("Main", "Project files"),
+          [this, path, title, relative, location, back, mode, detected,
+           changeMode, attach, edit, go] {
+            const auto top = ReaderTop;
+            const auto here = previewLocation();
+            auto reopen = [this, path, location, back, top,
+                           left = Preview->Left](QString language) {
+              filePage(path, location, back, language, top);
+              if (Preview)
+                Preview->Left = left;
+            };
+            picker(title);
+            Back = [reopen, mode] { reopen(mode); };
+            choose(guiText("EvidenceView", "Attach as reference") + "   ·   " +
+                       title,
+                   attach);
+            choose(guiText("EditorWorkspace", "Edit file"), edit);
+            choose(guiText("SourceBar", "Go to line"), go);
+            choose(guiText("SourceBar", "Copy file location"),
+                   [this, here, reopen, mode] {
+                     copyText(here, [reopen, mode] { reopen(mode); });
+                   });
+            choose("Alt-Z  " + guiText("SourceBar", "Word wrap") +
+                       (WrapPreview ? "  [✓]" : "  [ ]"),
+                   [this, reopen, mode] {
+                     reopen(mode);
+                     if (Preview)
+                       togglePreviewWrap();
+                   });
+            choose(changeMode, [this, detected, mode, reopen] {
+              codeModes(detected, mode, reopen,
+                        [reopen, mode] { reopen(mode); });
+            });
+            choose(guiText("EditorWorkspace", "Copy relative path"),
+                   [this, relative] { copyText(relative); });
+            choose(guiText("Main", "Project files"), back);
+          });
   ReaderKeys.push_back({Event::a, TerminalText::tr("A Attach"), attach});
   ReaderKeys.push_back(
       {Event::CtrlG, "Ctrl-G " + guiText("SourceBar", "Go to line"), go});
   ReaderKeys.push_back({Event::CtrlO,
                         "Ctrl-O " + guiText("EditorWorkspace", "Edit file"),
                         edit});
+  Preview = PreviewPane{
+      path, location,
+      static_cast<int>(QString::number(preview.count('\n') + 1).size())};
   ReaderLanguage = language;
   if (!preview.isEmpty())
     Passage = PassageSource{relative, [this, path, location, back, mode] {
@@ -374,8 +389,10 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
     const auto size =
         plain(preview.sliced(start, end - start), true).toUtf8().size();
     ReaderSelection.emplace(first, first + size);
-    if (top < 0)
+    if (top < 0) {
       ReaderAnchor = first;
+      Preview->Reveal = first;
+    }
   }
   ReaderTop = std::max(0, top);
   Back = std::move(back);

@@ -6,6 +6,7 @@
 /// \file
 /// Keep a reader selection local until the user reviews its destination.
 
+#include "TerminalLine.h"
 #include "TerminalScreen.h"
 
 #include <QTextBoundaryFinder>
@@ -94,12 +95,68 @@ Span sourceRange(const QString &source, Span range) {
 }
 } // namespace
 
+QString WorkspaceScreen::previewLocation() const {
+  const auto top = std::clamp(
+      ReaderTop, 0, std::max(0, static_cast<int>(ReaderLines.size()) - 1));
+  QString location = Preview->Location;
+  if (location.isEmpty() ||
+      (ReaderSelection &&
+       (lineAt(ReaderLines, ReaderSelection->first) < top ||
+        lineAt(ReaderLines, ReaderSelection->first) >= top + PageRows)))
+    location =
+        QString::number(ReaderLines.empty() ? 1 : ReaderLines[top].Number);
+  return Preview->Path + ":" + location;
+}
+
+void WorkspaceScreen::togglePreviewWrap() {
+  if (!ReaderLines.empty() && WrappedReaderBody == Body) {
+    const auto top =
+        std::clamp(ReaderTop, 0, static_cast<int>(ReaderLines.size()) - 1);
+    const auto &line = ReaderLines[top];
+    if (WrapPreview)
+      Preview->Reveal = line.SourceOffset;
+    else
+      ReaderAnchor = cellAt(line, Preview->Left).first;
+  }
+  WrapPreview = !WrapPreview;
+  ReaderWidth = 0;
+}
+
+void WorkspaceScreen::positionPreview(int width) {
+  auto &pane = *Preview;
+  auto reveal = std::exchange(pane.Reveal, std::nullopt);
+  if (WrapPreview || ReaderLines.empty()) {
+    pane.Left = 0;
+    return;
+  }
+  if (ReaderFinding && ReaderMatch >= 0 && ReaderMatch < ReaderHits.size())
+    reveal = ReaderHits[ReaderMatch].first;
+  if (Mark)
+    reveal = Mark->Cursor.first;
+  if (reveal) {
+    const auto &line = ReaderLines[lineAt(ReaderLines, *reveal)];
+    const auto x = ftxui::string_width(std::string_view(line.Text).substr(
+        0, static_cast<size_t>(*reveal - line.SourceOffset)));
+    if (x < pane.Left || x + 2 > pane.Left + width)
+      pane.Left = std::max(0, x - width / 3);
+  }
+  pane.Left = std::clamp(pane.Left, 0, std::max(0, pane.Longest - width));
+}
+
 void WorkspaceScreen::passageAction(const Event &event) {
   const auto [start, end] = sourceRange(Body, Mark->range());
   const auto quote = Body.sliced(start, end - start);
   if (quote.trimmed().isEmpty())
     return;
-  const auto source = *Passage;
+  auto source = *Passage;
+  if (Preview) {
+    const auto [first, last] = Mark->range();
+    const auto from = ReaderLines[lineAt(ReaderLines, first)].Number;
+    const auto to = ReaderLines[lineAt(ReaderLines, last - 1)].Number;
+    source.Title += ":" + QString::number(from);
+    if (to != from)
+      source.Title += "-" + QString::number(to);
+  }
   const auto top =
       ReaderLines[std::clamp(ReaderTop, 0,
                              static_cast<int>(ReaderLines.size()) - 1)]
@@ -132,6 +189,35 @@ void WorkspaceScreen::passageAction(const Event &event) {
 }
 
 bool WorkspaceScreen::handlePassage(const Event &event) {
+  if (Preview && event == Event::AltZ) {
+    togglePreviewWrap();
+    return true;
+  }
+  if (Preview && !Mark && !ReaderFinding) {
+    if (event == Event::CtrlY && Client.connected()) {
+      const auto top = ReaderTop, left = Preview->Left;
+      auto reopen = Passage ? Passage->Reopen : Back;
+      copyText(previewLocation(), [this, reopen, top, left] {
+        if (reopen)
+          reopen();
+        if (Preview) {
+          ReaderTop = top;
+          Preview->Left = left;
+          Preview->Reveal.reset();
+          ReaderAnchor.reset();
+        }
+      });
+      return true;
+    }
+    if (!WrapPreview &&
+        (event == Event::ArrowLeft || event == Event::ArrowRight)) {
+      const int step = std::max(1, ReaderWidth / 2);
+      Preview->Left += event == Event::ArrowLeft ? -step : step;
+      Preview->Left = std::clamp(Preview->Left, 0,
+                                 std::max(0, Preview->Longest - ReaderWidth));
+      return true;
+    }
+  }
   if (!Passage || ReaderLines.empty() || ReaderWidth == 0)
     return false;
   if (!Mark) {
@@ -146,7 +232,7 @@ bool WorkspaceScreen::handlePassage(const Event &event) {
     }
     const auto top =
         std::clamp(ReaderTop, 0, static_cast<int>(ReaderLines.size()) - 1);
-    auto first = cellAt(ReaderLines[top], 0);
+    auto first = cellAt(ReaderLines[top], Preview ? Preview->Left : 0);
     auto last = first;
     if (initial && initial->second > initial->first &&
         lineAt(ReaderLines, initial->first) >= top &&
@@ -239,7 +325,17 @@ bool WorkspaceScreen::dragPassage(const ftxui::Mouse &mouse) {
     const auto row = static_cast<size_t>(ReaderTop) + i;
     if (row >= ReaderLines.size())
       return true;
-    auto point = cellAt(ReaderLines[row], mouse.x - box.x_min);
+    const auto &line = ReaderLines[row];
+    const int column = mouse.x - box.x_min + (Preview ? Preview->Left : 0);
+    auto point = cellAt(line, column);
+    if (!Preview && EvidenceId.isEmpty() && line.Colors.empty()) {
+      if (const auto logical = terminalByteAt(line.Text, column)) {
+        const auto cells = glyphs(line);
+        point = cells[glyphAt(cells, line.SourceOffset +
+                                         static_cast<qsizetype>(*logical))]
+                    .Bytes;
+      }
+    }
     if (!dragging) {
       Press.reset();
       Mark = PassageMark{point, point, Body};

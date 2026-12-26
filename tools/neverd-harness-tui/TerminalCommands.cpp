@@ -136,6 +136,7 @@ void WorkspaceScreen::resetActions() {
   ReaderFinding = false;
   ReaderSelection.reset();
   Passage.reset();
+  Preview.reset();
   Mark.reset();
   ReaderBoxes.clear();
   ReaderAnchor.reset();
@@ -460,6 +461,15 @@ void WorkspaceScreen::help() {
                                             : 0;
   std::rotate(guide.Groups.begin(), guide.Groups.begin() + first,
               guide.Groups.end());
+  if (Preview) {
+    guide.Groups.insert(
+        guide.Groups.begin(),
+        {guiText("Main", "Project files"),
+         {"Ctrl-G / Ctrl-L   " + guiText("SourceBar", "Go to line"),
+          "Alt-Z   " + guiText("SourceBar", "Word wrap"),
+          "Ctrl-Y   " + guiText("SourceBar", "Copy file location"),
+          "Ctrl-O   " + guiText("EditorWorkspace", "Edit file")}});
+  }
   if (Passage) {
     QStringList keys{"F6   " + TerminalText::tr("Select text"),
                      "← → ↑ ↓   " + TerminalText::tr("Extend selection"),

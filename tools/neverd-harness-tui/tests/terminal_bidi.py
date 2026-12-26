@@ -8,7 +8,9 @@ import unicodedata
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from terminal_mouse import mouse
 from terminal_session import Workspace, run_fixture, stream, terminal
+from terminal_workspace import command
 
 SHAPED = re.compile(r"[\ufe70-\ufefc]{2,}")
 
@@ -38,6 +40,37 @@ def exercise(tui, cli, root, server):
             screen = view.expect("Ctrl-F", "Esc", answer)
             assert "لمعلا ةحاسم" in unicodedata.normalize("NFKC", screen)
             view.quit()
+        # Drag over the first visual word. It is the second stored word.
+        with terminal(tui, root, mouse=True) as view:
+            view.expect(answer, SHAPED)
+            command(view, "messages " + question, "Message actions", SHAPED)
+            view.write(b"\rdetails\r")
+            view.expect("F6 Select text", SHAPED)
+            displayed = unicodedata.normalize("NFKC", view.screen.text())
+            assert "لمعلا ةحاسم" in displayed, displayed
+            # The session title can also contain the question.
+            for y, row in enumerate(view.screen.cells, 1):
+                if unicodedata.normalize("NFKC", "".join(row)).strip() == "لمعلا ةحاسم":
+                    column = next(i for i, cell in enumerate(row, 1) if cell.strip())
+                    break
+            else:
+                raise AssertionError(displayed)
+            start, end = (column, y), (column + 4, y)
+            view.write(mouse(start) + mouse(end, 32) + mouse(end, release=True))
+            selected = view.expect("Enter Quote")
+            assert "لمعلا ةحاسم" in unicodedata.normalize("NFKC", selected)
+            view.write(b"\r")
+            view.expect("Y Confirm", SHAPED)
+            view.write(b"y")
+            view.expect("1 attached")
+            view.quit()
+    try:
+        workspace.open()
+        selection = workspace.state["draftContext"][-1]
+        assert selection["text"] == "العمل", selection
+        assert selection["passage"]["start"] == len("مساحة "), selection
+    finally:
+        workspace.close()
     assert len(server.requests) == 1
     assert question in server.requests[0]["messages"][-1]["content"]
 

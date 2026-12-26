@@ -35,6 +35,7 @@
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -79,7 +80,9 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
   qsizetype offset = 0;
   MarkdownBlocks blocks;
   syntax::State state;
+  int number = 0;
   for (const auto &paragraph : plain(value, true).split('\n')) {
+    ++number;
     const auto kind =
         style == LineKind::Prose ? blocks.consume(paragraph) : style;
     if (kind == LineKind::Fence) {
@@ -96,7 +99,8 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
     auto start = offset;
     const auto emitRow = [&] {
       auto colors = sliceRanges(ranges, start - paragraphStart, line.size());
-      lines.push_back({std::move(line), kind, start, std::move(colors)});
+      lines.push_back(
+          {std::move(line), kind, start, std::move(colors), number});
     };
     for (size_t i = 0; i < cells.size(); ++i) {
       if (cells[i].empty())
@@ -1019,7 +1023,26 @@ void WorkspaceScreen::wrapReader(int width) {
   const auto kind = ReaderLanguage == "markdown" ? LineKind::Prose
                     : ReaderLanguage.isEmpty()   ? LineKind::Text
                                                  : LineKind::Code;
-  appendLines(ReaderLines, Body, width, kind, ReaderLanguage);
+  const bool unwrapped = Preview && !WrapPreview;
+  appendLines(ReaderLines, Body,
+              unwrapped ? std::numeric_limits<int>::max() : width, kind,
+              ReaderLanguage);
+  if (Preview)
+    Preview->Longest = 0;
+  if (Passage || unwrapped)
+    for (auto &line : ReaderLines) {
+      if (unwrapped)
+        Preview->Longest = std::max(Preview->Longest, string_width(line.Text));
+      // In Details the pointer, search result and stored passage must all
+      // refer to the same characters. Keep original Markdown signs dim.
+      if (line.Kind == LineKind::Fence)
+        line.Kind = LineKind::Code;
+      for (auto &part : line.Colors)
+        if (part.Style == Face::Marker) {
+          part.Style = Face::Normal;
+          part.Ink = Muted;
+        }
+    }
   WrappedReaderBody = Body;
   ReaderWidth = width;
   if (anchor >= 0) {
@@ -2003,7 +2026,10 @@ Element WorkspaceScreen::readerView(int width, int height) {
   const bool evidence = Current == Page::Reader && !EvidenceId.isEmpty();
   const bool split = evidence && width >= 100;
   const int margin = width >= 60 ? 2 : 0;
-  const int bodyWidth = (split ? width - width / 2 - 1 : width) - 2 * margin;
+  const int paneWidth = (split ? width - width / 2 - 1 : width) - 2 * margin;
+  const int numbers =
+      Preview && paneWidth >= Preview->Digits + 20 ? Preview->Digits + 2 : 0;
+  const int bodyWidth = paneWidth - numbers;
   PageRows = std::max(1, height - 2);
   const bool resized = ReaderWidth != bodyWidth;
   const bool reflow = ReaderLayout && LayoutWidth != bodyWidth;
@@ -2047,6 +2073,8 @@ Element WorkspaceScreen::readerView(int width, int height) {
   // Keep the selection off a file that changed while confirmation was open.
   if (Mark && Mark->Body != Body)
     Mark.reset();
+  if (Preview)
+    positionPreview(bodyWidth);
   auto selection = ReaderSelection;
   if (Mark) {
     selection = Mark->range();
@@ -2057,10 +2085,21 @@ Element WorkspaceScreen::readerView(int width, int height) {
     selection.reset();
     if (ReaderMatch >= 0 && ReaderMatch < ReaderHits.size())
       selection = ReaderHits[ReaderMatch];
-  } else if (Passage) {
-    rows[1] = shortcuts(TerminalText::tr("Ctrl-F Find") + "   F6 " +
-                            TerminalText::tr("Select text"),
-                        bodyWidth);
+  } else if (Passage || Preview) {
+    QStringList tools{TerminalText::tr("Ctrl-F Find")};
+    if (Passage)
+      tools << "F6 " + TerminalText::tr("Select text");
+    if (Preview) {
+      if (!WrapPreview && Preview->Longest > bodyWidth)
+        tools.prepend(QString("← → %1–%2/%3")
+                          .arg(Preview->Left + 1)
+                          .arg(Preview->Left + bodyWidth)
+                          .arg(Preview->Longest));
+      tools << "Alt-Z " + guiText("SourceBar", "Word wrap") +
+                   (WrapPreview ? " [✓]" : " [ ]")
+            << "Ctrl-Y " + guiText("SourceBar", "Copy file location");
+    }
+    rows[1] = shortcuts(tools.join("  "), paneWidth);
   }
   ReaderBoxes.clear();
   for (int i = ReaderTop;
@@ -2074,24 +2113,41 @@ Element WorkspaceScreen::readerView(int width, int height) {
       begin = std::clamp(start - line.SourceOffset, qsizetype{0}, length);
       end = std::clamp(finish - line.SourceOffset, qsizetype{0}, length);
     }
-    auto row = evidence && line.Colors.empty()
-                   ? sourceLine(line.Text, begin, end)
-                   : readingRow(line, begin, end);
-    // A persistent excerpt can span the whole viewport. Reserve the
-    // stronger inverse video for search hits and low-color terminals.
-    if (begin < end && !ReaderFinding &&
-        Terminal::ColorSupport() >= Terminal::Color::Palette256) {
-      const std::string_view source(line.Text);
-      row = hbox({text(source.substr(0, begin)),
-                  text(source.substr(begin, end - begin)) | color(Accent) |
-                      bgcolor(Selection),
-                  text(source.substr(end))});
+    Element row;
+    if (begin < end) {
+      // Keep selections in the same visual order as the unselected text.
+      Decorator highlight = inverted;
+      if (!ReaderFinding &&
+          Terminal::ColorSupport() >= Terminal::Color::Palette256)
+        highlight = color(Accent) | bgcolor(Selection);
+      row = (evidence || Preview)
+                ? sourceLine(line.Text, begin, end, highlight)
+                : terminalLine(line.Text, begin, end, highlight);
+    } else {
+      row = (evidence || Preview) && line.Colors.empty()
+                ? sourceLine(line.Text, 0, 0)
+                : readingRow(line);
     }
     if (evidence && i == 0)
       row |= bold;
+    if (Preview && !WrapPreview && Preview->Longest > bodyWidth) {
+      // Use a common horizontal origin, including for short lines. Keep
+      // clipping outside the source bytes used for selection and search.
+      row = row | size(WIDTH, EQUAL, Preview->Longest) |
+            focusPosition(Preview->Left + (bodyWidth - 1) / 2, 0) | xframe |
+            size(WIDTH, EQUAL, bodyWidth);
+    }
     if (Passage && State.mouse)
       row = row | xflex | reflect(ReaderBoxes.emplace_back());
-    rows.push_back(std::move(row));
+    if (numbers) {
+      const bool first =
+          i == ReaderTop || ReaderLines[i - 1].Number != line.Number;
+      const auto number = first ? QString::number(line.Number) : QString{};
+      rows.push_back(hbox({label(number.rightJustified(numbers - 2) + "  ") |
+                               color(begin < end ? Accent : Muted),
+                           row | xflex}));
+    } else
+      rows.push_back(std::move(row));
   }
   const std::string gutter(margin, ' ');
   auto pane =
@@ -2697,6 +2753,9 @@ bool WorkspaceScreen::handle(Event event) {
       quit();
     return true;
   }
+  if (Current == Page::Reader && Preview && !ReaderFinding &&
+      event == Event::CtrlL)
+    event = Event::CtrlG;
   if (Current == Page::Reader && handlePassage(event))
     return true;
   if (ReaderFinding && handleReaderSearch(event))

@@ -132,6 +132,7 @@ struct Line {
   LineKind Kind = LineKind::Text;
   qsizetype SourceOffset = -1;
   TextRanges Colors = {};
+  int Number = 0;
   bool isBody() const {
     return Kind != LineKind::UserHeading && Kind != LineKind::ReplyHeading;
   }
@@ -261,6 +262,19 @@ private:
   void showMessageText(const QVariantMap &row, const QString &title,
                        const QString &text, const QString &language,
                        qsizetype offset = 0);
+  // Files can be read without opening a writable buffer. Keep horizontal
+  // movement independent of wrapping and scroll state in the editor.
+  struct PreviewPane {
+    QString Path, Location;
+    int Digits;
+    int Left = 0, Longest = 0;
+    std::optional<qsizetype> Reveal = {};
+  };
+  std::optional<PreviewPane> Preview;
+  bool WrapPreview = true;
+  QString previewLocation() const;
+  void togglePreviewWrap();
+  void positionPreview(int width);
   int ReaderStart = 0;
   // Half-open UTF-8 byte ranges in the displayed reader body.
   QList<std::pair<qsizetype, qsizetype>> ReaderHits;

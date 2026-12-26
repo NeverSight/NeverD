@@ -135,7 +135,9 @@ to the draft or attach it with a link to the original message. **Details** opens
 the whole block. In the conversation, headings, emphasis, links and fenced
 code use the reading theme. Search shows the original Markdown for matching
 the exact text. The terminal uses the GUI's language names and fenced code
-aliases. Copy and quote use the stored text, including any original Markdown.
+aliases. In **Details**, Markdown markers stay visible in a quieter color
+so that selection, copying and quoting all use the same source text.
+
 ### Select part of a reply, file or evidence record
 
 Open **Details** on a message or code block, preview a file, or read a saved
@@ -196,10 +198,17 @@ Use `/files` to read a project file without opening an editor. Enter expands
 a folder. Type parts of a path in any order to narrow the list. For example,
 `/files chapter notes:12-18` shows the matching files in expanded folders.
 Press Enter to highlight the lines. Use **A** to attach the displayed range,
-**Ctrl-G** to move to another location or **Ctrl-O** to edit at that line.
+**Ctrl-G** or **Ctrl-L** to jump to another location and **Ctrl-O** to edit
+at that line.
 At a specific column, the preview highlights one character and **A** attaches
 the line containing it. Without a location, **A** attaches the file. Enter
 lists all actions. Esc returns to the filtered list.
+
+The preview keeps line numbers visible as you scroll. Press **Alt-Z** to
+turn wrapping off and use Left and Right to pan across long lines. **Ctrl-F**
+brings a match into view. **Ctrl-Y** offers to copy the file location. With
+text selected, it offers to copy the text instead. Quoting part of a file
+includes the relative path and line range in the attachment title.
 
 In a trusted Git project, the two marks beside a changed file show staged and
 working-tree status. **F6** opens file actions, including either diff when available.
