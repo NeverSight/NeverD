@@ -14,6 +14,7 @@
 #include "KeepTranslated.h"
 #include "Language.h"
 #include "ModelessDialog.h"
+#include "ReportTable.h"
 #include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "ShortcutHint.h"
@@ -26,7 +27,6 @@
 #include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFontInfo>
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGridLayout>
@@ -38,6 +38,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QStyle>
@@ -75,10 +76,11 @@ bool codeFormat(ChooserModel::Format format) {
          format == ChooserModel::Format::SegmentAddress;
 }
 
-/// Align a column and its title alike. Center an encoding so a short
-/// spelling such as C does not read as another digit of a hex length.
+/// Center short types with their headings so a letter like C cannot
+/// read as another digit of a neighboring address or length.
 QVariant columnAlignment(ChooserModel::Format format) {
-  if (format == ChooserModel::Format::Encoding)
+  if (format == ChooserModel::Format::Encoding ||
+      format == ChooserModel::Format::Letter)
     return int(Qt::AlignCenter);
   if (format == ChooserModel::Format::Hex ||
       format == ChooserModel::Format::Decimal)
@@ -109,12 +111,6 @@ bool leftToRightFormat(ChooserModel::Format format) {
     return false;
   }
   return false;
-}
-
-QFont codeColumnFont() {
-  QFont font = Theme::instance().codeFont();
-  font.setPointSizeF(QFontInfo(QApplication::font()).pointSizeF());
-  return font;
 }
 
 int columnChars(ChooserModel::Format format) {
@@ -154,6 +150,16 @@ QVector<ChooserModel::Column> columnsOf(ChooserKind kind) {
       columns.append({QString::fromLatin1(spec.field), spec.title, spec.format,
                       QString::fromLatin1(spec.sortField)});
   return columns;
+}
+
+enum class ReferenceDirection { Up, Down, Unspecified };
+
+ReferenceDirection referenceDirection(const QJsonObject &row) {
+  const auto from = addressValue(row.value("from"));
+  const auto to = addressValue(row.value("to"));
+  if (!from || !to || *from == *to)
+    return ReferenceDirection::Unspecified;
+  return *from < *to ? ReferenceDirection::Up : ReferenceDirection::Down;
 }
 
 // Names receives the kind directly. Apply the same priority in Functions
@@ -229,6 +235,11 @@ QString ChooserModel::iconName() const {
 }
 bool ChooserModel::filterable() const {
   return Specs[static_cast<int>(kind_)].filterable;
+}
+
+bool ChooserModel::hasSortColumn() const {
+  return std::any_of(columns_.cbegin(), columns_.cend(),
+                     [](const Column &c) { return !c.sortField.isEmpty(); });
 }
 
 void ChooserModel::setFilter(const QString &filter) {
@@ -787,11 +798,10 @@ QString ChooserModel::display(const QJsonObject &row,
   case Format::FlagExecute:
     return flagLetter(value.toString(), 2, QLatin1Char('X'));
   case Format::Direction: {
-    const auto from = addressValue(row.value("from"));
-    const auto to = addressValue(row.value("to"));
-    if (!from || !to)
-      return {};
-    return *from < *to ? tr("Up") : *from > *to ? tr("Down") : QString();
+    const auto direction = referenceDirection(row);
+    return direction == ReferenceDirection::Up     ? tr("Up")
+           : direction == ReferenceDirection::Down ? tr("Down")
+                                                   : QString();
   }
   }
   return {};
@@ -802,6 +812,14 @@ namespace {
 /// keeps its full tone among the ordinary rows.
 QIcon itemIcon(const ChooserModel &list, const QJsonObject &row) {
   switch (list.kind()) {
+  case ChooserKind::CrossReferences: {
+    const auto direction = referenceDirection(row);
+    if (direction == ReferenceDirection::Up)
+      return rowIcon(QStringLiteral("up"));
+    if (direction == ReferenceDirection::Down)
+      return rowIcon(QStringLiteral("down"));
+    break;
+  }
   case ChooserKind::Functions:
   case ChooserKind::Names: {
     const QString what = symbolKind(list.kind(), row);
@@ -881,7 +899,7 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
       return Theme::instance().color(ColorRole::ListingLibraryName);
     if (codeFormat(column.format) || column.format == Format::Decimal ||
         column.format == Format::SegmentOf ||
-        column.format == Format::Encoding ||
+        column.format == Format::Encoding || column.format == Format::Letter ||
         (kind_ == ChooserKind::Names && column.field == QLatin1String("kind")))
       return Theme::instance().color(ColorRole::ChooserMetadata);
     return {};
@@ -965,7 +983,7 @@ public:
         (format == Format::Name || format == Format::Literal ||
          format == Format::Text) &&
         item.text.contains(words_.front(), Qt::CaseInsensitive)) {
-      const auto slot = textSlot(item);
+      const auto slot = cellTextRect(item, *table_);
       auto label = filterExcerpt(item.text, words_, QFontMetricsF(item.font),
                                  slot.width(), item.textElideMode);
       // Isolate after cutting so a suffix keeps both direction marks.
@@ -993,7 +1011,7 @@ public:
       initStyleOption(&item, index);
       const QString &text = item.text;
       const bool clipped = QFontMetricsF(item.font).horizontalAdvance(text) >
-                           textSlot(item).width();
+                           cellTextRect(item, *table_).width();
       if (model_.column(index.column()).format ==
               ChooserModel::Format::Literal &&
           (clipped || table_->header()->hiddenSectionCount())) {
@@ -1055,14 +1073,6 @@ protected:
 private:
   bool matchesPage() const {
     return !words_.isEmpty() && words_.front() == model_.filter();
-  }
-
-  QRect textSlot(const QStyleOptionViewItem &item) const {
-    const auto *style = table_->style();
-    const int inset =
-        style->pixelMetric(QStyle::PM_FocusFrameHMargin, &item, table_) + 1;
-    return style->subElementRect(QStyle::SE_ItemViewItemText, &item, table_)
-        .adjusted(inset, 0, -inset, 0);
   }
 
   const ChooserModel &model_;
@@ -1175,9 +1185,11 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
   table_->setSelectionBehavior(QAbstractItemView::SelectRows);
   table_->setSortingEnabled(false);
-  table_->header()->setSectionsClickable(true);
-  // Rows start in address order with no sort column, as the worker sends them.
-  table_->header()->setSortIndicatorShown(true);
+  // Fixed-order lists have no sort operation. A clickable header would
+  // still paint a chevron on click and reserve space for it in every cell.
+  const bool sortable = model_->hasSortColumn();
+  table_->header()->setSectionsClickable(sortable);
+  table_->header()->setSortIndicatorShown(sortable);
   table_->header()->setSortIndicator(-1, Qt::AscendingOrder);
   table_->header()->setStretchLastSection(true);
   table_->header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -1320,24 +1332,41 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
       table_->fontMetrics().horizontalAdvance(QLatin1Char('0'));
   const int codeDigit =
       QFontMetrics(codeColumnFont()).horizontalAdvance(QLatin1Char('0'));
+  const int cellPadding =
+      2 *
+      (style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, table_) + 1);
   const int iconRoom =
       style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, table_) +
-      2 * (style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, table_) +
-           1);
+      cellPadding;
   auto *header = table_->header();
   // Titles measure with the style sheet's padding.
   header->ensurePolished();
   const auto startWidth = [&](int column) {
     const auto format = model_->column(column).format;
-    // A column is never narrower than its title.
+    int width =
+        columnChars(format) * (codeFormat(format) ? codeDigit : textDigit);
+    // A translated direction can be wider than the heading, even before
+    // adding the arrow. Size the two labels, not a page of results.
+    if (format == ChooserModel::Format::Direction) {
+      const auto metrics = table_->fontMetrics();
+      width = std::max(
+          {width,
+           metrics.horizontalAdvance(ChooserModel::tr("Up")) + cellPadding,
+           metrics.horizontalAdvance(ChooserModel::tr("Down")) + cellPadding});
+    }
     return std::max(header->sectionSizeHint(column),
-                    columnChars(format) *
-                            (codeFormat(format) ? codeDigit : textDigit) +
-                        (column == 0 ? iconRoom : 0));
+                    width + (column == 0 ? iconRoom : 0));
   };
   const int last = model_->columnCount() - 1;
-  const int primary = kind == ChooserKind::Functions ? 0 : last;
-  if (kind == ChooserKind::Functions) {
+  const int primary = kind == ChooserKind::Functions         ? 0
+                      : kind == ChooserKind::CrossReferences ? last - 1
+                                                             : last;
+  if (kind == ChooserKind::CrossReferences) {
+    // Let the final column shrink to its heading before scrolling.
+    // The delegate elides the high digits; the footer keeps them all.
+    referenceText_ = TableTextWidths{primary};
+    referenceAddressWidth_ = startWidth(last);
+  } else if (kind == ChooserKind::Functions) {
     primaryLeast_ =
         std::max(header->sectionSizeHint(0),
                  ::neverd::limits::gui_config::kChooserViewFunctionNameDigits *
@@ -1381,7 +1410,9 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   for (int i = 0; i <= last; ++i) {
     if (i == primary)
       continue;
-    const int width = startWidth(i);
+    const int width = i == last && kind == ChooserKind::CrossReferences
+                          ? header->sectionSizeHint(i)
+                          : startWidth(i);
     header->resizeSection(i, width);
     if (!keptColumns_.isEmpty())
       columnWidths_[i] = width;
@@ -1564,9 +1595,16 @@ QString ChooserView::selectedText() const {
 }
 
 void ChooserView::fitColumns() {
+  auto *header = table_->header();
+  if (model_->kind() == ChooserKind::CrossReferences) {
+    // Reserve the natural address width, not its current stretched width.
+    const int stretched = header->sectionSize(header->count() - 1);
+    referenceText_.fit(*header, table_->viewport()->width() + stretched -
+                                    referenceAddressWidth_);
+    return;
+  }
   if (keptColumns_.isEmpty())
     return;
-  auto *header = table_->header();
   // A list in an order it does not show reads as no order at all, so the
   // column it is sorted by is the first to stay.
   QVector<int> order = keptColumns_;
@@ -1847,6 +1885,8 @@ bool ChooserView::eventFilter(QObject *object, QEvent *event) {
   }
   if (object == table_->viewport() && event->type() == QEvent::Resize) {
     fitColumns();
+    if (model_->kind() == ChooserKind::CrossReferences)
+      keepVisibleRow(*table_, *static_cast<QResizeEvent *>(event));
     if (!empty_->isHidden())
       placeEmptyState();
   }

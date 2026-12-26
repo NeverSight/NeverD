@@ -39,7 +39,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 ## Options et résultats
 
-Les options sont un objet JSON de 64 KiB maximum. Champs inconnus/null, types incorrects, NUL intégrés aux chaînes et limites non positives sont rejetés.
+L’objet JSON des options admet au plus 64 KiB de métadonnées et 34880 KiB au total. Les métadonnées excluent deux caractères hexadécimaux par octet validé des images DEX et des écritures de journal Android, des fichiers ordinaires et de l’entrée standard Linux, ainsi que des données TCP/UDP hors ligne. TCP et UDP se partagent une limite de 1 MiB de données décodées. Les adresses des pairs et le surcoût des échappements JSON restent des métadonnées. Champs inconnus/null, types incorrects, NUL intégrés aux chaînes et limites non positives sont rejetés.
 
 | Option | Défaut | Contrat |
 |---|---|---|
@@ -179,7 +179,7 @@ Le TID propre à la tâche courante désigne aussi son groupe, y compris avec le
 
 Chaque ouverture possède son curseur ; Bionic, `syscall`, les traps et les threads invités partagent les descripteurs. La fermeture libère le plus petit numéro réutilisable. Sont admis `open/openat` en lecture seule, `read/close`, `lseek` ordinaire, `O_CLOEXEC` et le `O_LARGEFILE` de l’architecture. Bionic seul convertit errno. Un défaut de lecture conserve le préfixe copié. stdin ne contient que ce que déclare `stdin_hex`. Les noms relatifs partent du `working_directory` déclaré : `open`/`openat` les parcourent comme depuis un FD de répertoire, `.` et `..` compris, et les autres services de chemin y joignent des noms sans `..` ; sans lui, ils s’arrêtent. Répertoires, écritures et liens exigent leurs déclarations explicites.
 
-C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
+C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; Métadonnées JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 
 Une lecture de longueur nulle peut commencer à la limite de l’espace utilisateur. Après validation de la plage d’adresses initiale, une position de fichier augmentée de la longueur demandée dépassant `INT64_MAX` renvoie `EINVAL`, même à EOF, sans modifier le curseur.
 

@@ -56,6 +56,13 @@ success. A failed connection cannot carry stream data, and its socket must be
 closed before retry. There are at most 4,096 stored TCP/UDP entries and 1 MiB of
 payload bytes combined. Counted failures use separate finite counters.
 
+For process JSON, each validated payload byte contributes two hex characters
+outside the 64 KiB metadata budget. This covers TCP `expected_send_hex` and
+`receive_hex`, UDP `expected_datagrams` and both protocols' receive-event
+`receive_hex`. Addresses (`peer_hex`), event fields, whitespace and extra
+characters from JSON escapes still count as metadata. The 1 MiB decoded
+payload limit and the total process JSON limit both still apply.
+
 When a decoded connection fails semantic validation, the diagnostic includes
 its protocol and zero-based index in `connections` or `datagram_connections`.
 For example, `(TCP connection index 1)` identifies the second stored TCP entry,

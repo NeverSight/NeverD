@@ -1107,6 +1107,35 @@ TEST(SymMBAObservedWindow, ReassemblesRepeatedProductBands) {
   }
 }
 
+TEST(SymMBAObservedWindow, ChecksWidePowersWithinTheProofBudget) {
+  constexpr unsigned W = 257;
+  SymContext C;
+  auto X = C.mkVar("x", W);
+  auto Mask = llvm::APInt::getLowBitsSet(W, 21);
+  auto Low = C.mkAnd(X, C.mkConst(Mask));
+  auto High = C.mkAnd(X, C.mkConst(~Mask));
+  auto K = llvm::APInt::getOneBitSet(W, 128) + 11;
+  auto Expected = C.mkMul({C.mkConst(K), X, X, X, X, X, X, X, X});
+  // Write the multiplicities independently of either expansion. The first
+  // term alone would otherwise visit 256 permutations of just nine keys.
+  const unsigned Counts[] = {1, 8, 28, 56, 70, 56, 28, 8, 1};
+  llvm::SmallVector<SymRef, 9> Terms;
+  for (unsigned I = 0; I <= 8; ++I) {
+    llvm::SmallVector<SymRef, 9> Factors(I, High);
+    Factors.append(8 - I, Low);
+    Factors.push_back(C.mkConst(K * Counts[I]));
+    Terms.push_back(C.mkMul(Factors));
+  }
+  MBAOptions Opts;
+  Opts.VerifySamples = 2;
+  auto Source = C.mkAdd(Terms);
+  ASSERT_TRUE(detail::proveBandProduct(C, Source, Expected, Opts));
+  // A coefficient defect above the low limb is still observable.
+  auto Wrong = C.mkConst(K + llvm::APInt::getOneBitSet(W, 190));
+  EXPECT_FALSE(detail::proveBandProduct(
+      C, Source, C.mkMul({Wrong, X, X, X, X, X, X, X, X}), Opts));
+}
+
 TEST(SymMBAObservedWindow, ChecksRepeatedProductBands) {
   // At width 11, four copies of the term starting at bit 9 disappear.
   constexpr unsigned W = 11;
@@ -1138,6 +1167,152 @@ TEST(SymMBAObservedWindow, ChecksRepeatedProductBands) {
       Different |= V != Reference.eval({Arg});
     }
     EXPECT_EQ(Different, E != Source);
+  }
+}
+
+TEST(SymMBAObservedWindow, ReassemblesPartiallyAlignedProductBands) {
+  for (unsigned W : {65u, 257u, 4097u, 65536u, 1048583u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    const unsigned Cut[] = {0, W / 5, W / 3, W * 2 / 3, W};
+    auto K = llvm::APInt::getHighBitsSet(W, W - W / 19);
+    K.clearBit(W / 19 + 2);
+    auto Expected = C.mkMul({C.mkConst(K), X, X, Y, Z});
+    llvm::SmallVector<SymRef, 32> Terms;
+    auto Mask = [&](SymRef V, unsigned A, unsigned B) {
+      return C.mkAnd(V, C.mkConst(llvm::APInt::getBitsSet(W, A, B)));
+    };
+    // Leave one digit in place. Shift the other two by *part* of their
+    // offset, masking before and after the shift respectively.
+    for (unsigned I = 0; I < 4; ++I)
+      for (unsigned J = I; J < 4; ++J)
+        for (unsigned L = 0; L < 4; ++L) {
+          unsigned Start = Cut[I] + Cut[J] + Cut[L];
+          if (Start >= W - K.countr_zero())
+            continue;
+          unsigned A = Cut[J] / 2, B = Cut[L] / 3;
+          auto Left = Mask(X, Cut[I], Cut[I + 1]);
+          auto Right = C.mkAShr(Mask(X, Cut[J], Cut[J + 1]), C.mkConst(W, A));
+          auto Part =
+              Mask(C.mkLShr(Y, C.mkConst(W, B)), Cut[L] - B, Cut[L + 1] - B);
+          auto Scale = C.mkConst((K * (I == J ? 1 : 2)).shl(A + B));
+          auto Append = [&](SymRef Last) {
+            Terms.push_back(C.mkMul({Scale, Left, Right, Part, Last}));
+          };
+          // Some rows consume Z whole, others have their own partition.
+          if ((I + J + L) % 2) {
+            unsigned Split = W / 7 + I + L;
+            Append(Mask(Z, 0, Split));
+            if (Start + Split < W - K.countr_zero())
+              Append(Mask(Z, Split, W));
+          } else
+            Append(Z);
+        }
+    auto Source = C.mkAdd(Terms);
+    MBAOptions Opts;
+    Opts.MaxWork = W > 65536 ? 65536 : 1024;
+    ASSERT_TRUE(detail::proveBandProduct(C, Source, Expected, Opts));
+    for (unsigned Samples : {0u, 64u}) {
+      Opts.VerifySamples = Samples;
+      auto Result = simplifyMBADeep(C, Source, Opts);
+      EXPECT_EQ(Result.Expr, Expected);
+      EXPECT_EQ(Result.Evidence, MBAEvidence::Derivation);
+      EXPECT_LT(Result.Work, Opts.MaxWork);
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, ChecksInPlaceProductBands) {
+  constexpr unsigned W = 7;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Low = C.mkMul(C.mkAnd(X, C.mkConst(W, 7)), Y);
+  auto Side = [&](unsigned Mask, unsigned Scale, unsigned Field) {
+    auto V = C.mkAShr(C.mkAnd(X, C.mkConst(W, Mask)), C.mkConst(W, 1));
+    return C.mkMul({C.mkConst(W, Scale), V, C.mkAnd(Y, C.mkConst(W, Field))});
+  };
+  auto A = Side(120, 2, 3), B = Side(120, 2, 124);
+  auto Source = C.mkAdd({Low, A, B}), Full = C.mkMul(X, Y);
+  MBAOptions Opts;
+  Opts.MaxWork = 32;
+  Opts.VerifySamples = 0;
+  EXPECT_EQ(simplifyWindow(C, Source, Opts), Full);
+  for (auto E : {Source, C.mkAdd({Low, A}), C.mkAdd({Low, Side(104, 2, 3), B}),
+                 C.mkAdd({Low, A, Side(120, 1, 124)}),
+                 C.mkAdd({Low, A, Side(120, 2, 126)})}) {
+    auto R = simplifyWindow(C, E, Opts);
+    SymEvalPlan Before(C, E), After(C, R);
+    bool Different = false;
+    for (unsigned I = 0; I < 1u << W; ++I)
+      for (unsigned J = 0; J < 1u << W; ++J) {
+        llvm::APInt Args[] = {llvm::APInt(W, I), llvm::APInt(W, J)};
+        auto V = Before.eval(Args);
+        ASSERT_EQ(V, After.eval(Args)) << I << "," << J;
+        Different |= V != llvm::APInt(W, I * J);
+      }
+    EXPECT_EQ(Different, E != Source);
+  }
+}
+
+TEST(SymMBAObservedWindow, KeepsOnlyObservableWeightsInProductBands) {
+  constexpr unsigned W = 7;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Main = C.mkMul(C.mkAnd(X, C.mkConst(W, 7)), Y);
+  // The mask includes sign fill, which disappears only when the
+  // coefficient restores the shift. Two low zeros remain in place.
+  auto Top = C.mkAnd(C.mkAShr(X, C.mkConst(W, 1)), C.mkConst(W, 124));
+  auto Row = [&](unsigned K, unsigned Mask) {
+    return C.mkMul({C.mkConst(W, K), Top, C.mkAnd(Y, C.mkConst(W, Mask))});
+  };
+  MBAOptions Opts;
+  Opts.MaxWork = 128;
+  Opts.VerifySamples = 0;
+  auto Full = C.mkMul(X, Y);
+  for (unsigned K : {2u, 34u, 18u})
+    for (unsigned Last : {1u, 2u}) {
+      auto E = C.mkAdd({Main, Row(K, 15), Row(Last, 112)});
+      auto R = simplifyWindow(C, E, Opts);
+      EXPECT_EQ(R == Full, K != 18 && Last == 2);
+      SymEvalPlan Before(C, E), After(C, R);
+      for (unsigned I = 0; I < 1u << W; ++I)
+        for (unsigned J = 0; J < 1u << W; ++J) {
+          llvm::APInt Args[] = {llvm::APInt(W, I), llvm::APInt(W, J)};
+          ASSERT_EQ(Before.eval(Args), After.eval(Args)) << I << "," << J;
+        }
+    }
+}
+
+TEST(SymMBAObservedWindow, PreservesFactoringForIncompleteProductBands) {
+  constexpr unsigned W = 32;
+  SymContext C;
+  llvm::SmallVector<SymRef, 6> Low, High;
+  for (auto Name : {"x", "y", "z", "s", "t", "u"}) {
+    auto V = C.mkVar(Name, W);
+    const unsigned Cut = Low.empty() ? 8 : 1;
+    Low.push_back(C.mkAnd(V, C.mkConst(llvm::APInt::getLowBitsSet(W, Cut))));
+    High.push_back(
+        C.mkAnd(V, C.mkConst(llvm::APInt::getHighBitsSet(W, W - Cut))));
+  }
+  // Neither an interior hole nor the missing all-high cell is dead.
+  // A failed reconstruction must leave room for partial factoring.
+  for (unsigned Gap : {32u, 63u}) {
+    llvm::SmallVector<SymRef, 64> Terms;
+    for (unsigned Mask = 0; Mask < 64; ++Mask) {
+      if (Mask == Gap)
+        continue;
+      llvm::SmallVector<SymRef, 6> Factors;
+      for (unsigned I = 0; I < 6; ++I)
+        Factors.push_back((Mask >> I) & 1 ? High[I] : Low[I]);
+      Terms.push_back(C.mkMul(Factors));
+    }
+    MBAOptions Opts;
+    Opts.MaxWork = 10000;
+    auto Result = simplifyMBADeep(C, C.mkAdd(Terms), Opts);
+    EXPECT_LT(Result.Work, Opts.MaxWork);
+    EXPECT_LE(Result.SizeAfter, Gap == 63 ? 35u : 305u);
+    EXPECT_EQ(Result.Evidence, MBAEvidence::Derivation);
   }
 }
 

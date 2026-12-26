@@ -24470,10 +24470,12 @@ which delegates refill, write, seek and close to this same kernel owner. Neither
 the JSON adapter nor a private workload supplies a second descriptor table.
 
 `processOptionsFromJSON` owns request wire accounting for every frontend.
-Only validated DEX and Linux regular-file bytes earn hexadecimal payload
-capacity beyond the metadata ceiling. The Android and Linux input owners
-retain their independent decoded and aggregate budgets; strings, paths,
-other binary fields and JSON escape overhead remain metadata. The C ABI
+Validated Android DEX and log writes, Linux regular files, standard input
+and offline TCP/UDP data share the hexadecimal payload allowance. The Linux
+network validator returns its decoded payload total during admission, so
+the JSON adapter does not rescan packets or receive events. The Android and
+Linux owners retain their decoded and aggregate budgets; paths, peers, other
+binary fields and JSON escape overhead remain metadata. The C ABI
 uses the same outer limit before scanning its NUL-terminated input.
 
 `LinuxFiles` also owns the opt-in directory creation provider, mutable directory
@@ -26177,6 +26179,9 @@ accumulate modulo the declared width, using a native limb for widths up to
 in one limb and an arbitrary-width parse for larger values. Hexadecimal
 validation uses byte-sized differences from ASCII zero and A. The lexer
 rescans a rejected block one byte at a time to preserve the token boundary.
+When decoding a wide literal from the low end, equal adjacent blocks of
+16 hex digits share the previous limb value. The high fragment is read
+separately before the declared width truncates it.
 Region candidates are independently proved over the completed abstraction,
 then instantiated with that abstraction's hidden-input mapping. The identity
 holds for arbitrary independent inputs, so restoring related sources cannot
@@ -26430,26 +26435,41 @@ square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 Different words may be split at unrelated cuts, even when later cuts
 depend on the earlier fields in a product. Each aligned product then
 covers a box of bit positions. If the box at the origin has scale `K`,
-each other scale must match `K` shifted by the sum of its lower endpoints,
-including the last partial limb. The simplifier keeps common factors
-with their multiplicities and expands just the box corners: taking an
-upper endpoint reverses the sign. Corners vanish once their coordinates
+each coefficient must account for the bits actually shifted out of its
+factors, including the last partial limb. An in-place mask contributes
+its original bit position to the box but no shift to the coefficient.
+For example, `(x >> 3) & 0x30` covers bits 7 and 8 while only three
+bits need restoring. Whole factors cover the full word, so some rows
+can partition a word and others leave it intact. The simplifier keeps
+common factors with their multiplicities and expands just the box corners:
+taking an upper endpoint reverses the sign. Corners vanish once their coordinates
 and the trailing zeros of `K` reach the word width. Only a unit balance
 at the origin and zero everywhere else reconstruct the whole product.
 
 If a word occurs on several axes, only its own endpoints commute. A cell
 can carry several copies when the corresponding products were combined.
 The low bits of the odd part of the origin scale propose a multiplicity,
-bounded by the number of permutations. Every coefficient limb must still
-match the shifted, scaled count. Equal intervals expand by the binomial
-rule. A residual count at a corner is harmless only if its trailing zeros,
-the endpoint positions and the scale already reach the result width.
+bounded by the number of permutations. The shifted, scaled count must
+match across all observable coefficient bits. Each low zero left in place
+by a mask removes one bit of coefficient precision from the high end.
+A dead cell may be ignored only if its actual coefficient and the low
+zeros in its fields suffice to put the entire term outside the word.
+Equal intervals expand by the binomial rule. A residual count at a corner is
+harmless only if its trailing zeros, the endpoint positions and the scale
+already reach the result width.
 The work budget covers the operand index, streamed blocks of coefficients
 and masks, and each live corner. The table limit bounds the corner map and
-the optional shared scratch row.
+the optional shared scratch row. A bounded, per-sum table of checked
+mask intervals is also included in this limit. Its key is the complete
+constant identity; shifts and input words are read separately.
+An uncovered live upper corner or a mismatching low limb on all-ones
+inputs rejects an incomplete grid early. Neither check accepts a result.
 
 For this direct reading only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.
+After undoing the shifts, the check groups consecutive identical unsigned
+intervals with multi-limb weights. It scales each distinct endpoint choice
+once at full precision, without using the proposed cell multiplicities.
 The general suffix solver cannot certify its own answers this way.
 An incomplete check keeps the entire requested assignment stream.
 
@@ -28300,6 +28320,17 @@ prevents this classification. An Image can instead establish both names
 and bounds from kallsyms. When requested separately, a linear fragment
 with a verified jump back replays its physical registers as naked assembly.
 It has no independent C arguments or return value.
+
+The arm64 KVM assembly routine `__guest_enter` has a global inner entry,
+`__guest_exit`. The local `abort_guest_exit_start` and `abort_guest_exit_end`
+labels delimit a single ISB, not two functions. Check both signed field-relative
+`__kvm_ex_table` records, the DAIF mask sequence and the shared straight-line
+fixup after the normal RET. Bound that fixup by the enclosing ELF declaration
+or the next kallsyms symbol and by the start of alternative storage. The
+physical C writer preserves both exception records relative to the new
+instruction addresses. The RAS replacement is not contiguous function text.
+The separate FPSIMD save and restore helpers have a void result, including
+when x0 is written back while moving the last vector pair.
 
 The Linux list slow paths can use Clang's `preserve_most` convention. Their
 names alone cannot distinguish it from an ordinary debug build. The loader

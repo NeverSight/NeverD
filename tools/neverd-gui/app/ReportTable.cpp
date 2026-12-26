@@ -23,6 +23,8 @@
 #include <QPainter>
 #include <QPen>
 #include <QRect>
+#include <QResizeEvent>
+#include <QScrollBar>
 #include <QStyle>
 #include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
@@ -99,9 +101,30 @@ void ReportTable::fitText() {
   Columns.fit(*horizontalHeader(), viewport()->width());
 }
 
+void ReportTable::initCellStyle(QStyleOptionViewItem &Option,
+                                const QModelIndex &Index) const {
+  Rows->initStyleOption(&Option, Index);
+}
+
+void keepVisibleRow(QAbstractItemView &View, const QResizeEvent &Event) {
+  if (Event.size().height() >= Event.oldSize().height())
+    return;
+  const auto Current = View.currentIndex();
+  const auto Row = View.visualRect(Current);
+  if (Row.top() < 0 || Row.bottom() >= Event.oldSize().height() ||
+      Row.bottom() < Event.size().height())
+    return;
+  // Reveal just the row. The reader may be looking at another column.
+  auto *Across = View.horizontalScrollBar();
+  const int Offset = Across->value();
+  View.scrollTo(Current);
+  Across->setValue(Offset);
+}
+
 void ReportTable::resizeEvent(QResizeEvent *Event) {
   QTableView::resizeEvent(Event);
   fitText();
+  keepVisibleRow(*this, *Event);
 }
 
 void ReportTable::paintEvent(QPaintEvent *Event) {

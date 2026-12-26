@@ -13425,10 +13425,62 @@ EvidenceView {
     rail->setProperty("body", QString::fromUtf8(QJsonDocument(batch).toJson()));
     QTRY_VERIFY(find("nextReferences") && find("referenceAddress0"));
     QVERIFY(!find("referenceAddress29"));
-    QVERIFY(QMetaObject::invokeMethod(find("nextReferences"), "click"));
-    QTRY_COMPARE(find("referenceAddress0")->property("text").toString(), "24");
-    QVERIFY(QMetaObject::invokeMethod(find("previousReferences"), "click"));
-    QTRY_COMPARE(find("referenceAddress0")->property("text").toString(), "0");
+    // Neither end of a saved page should take a scroll to reach. A local
+    // turn keeps the query intact and never opens a workbench or another
+    // snapshot. These buttons are distinct from the server page controls.
+    auto *next = find("nextReferences");
+    auto *previous = find("previousReferences");
+    QVERIFY(previous && next);
+    const auto onScreen = [rail](QQuickItem *item) {
+      return item && !item->boundingRect().isEmpty() &&
+             rail->boundingRect().contains(
+                 item->mapRectToItem(rail, item->boundingRect()));
+    };
+    QVERIFY(waitForFrame(window));
+    QTRY_VERIFY(onScreen(previous) && onScreen(next));
+    QVERIFY(next->isEnabled() && !previous->isEnabled());
+    QVERIFY(query->setProperty("text", QStringLiteral("x")));
+    auto *page = find("evidencePage");
+    QVERIFY(page);
+    auto *viewport = page->property("contentItem").value<QQuickItem *>();
+    QVERIFY(viewport);
+    const auto buttonAt = next->mapToScene(QPointF());
+    const auto backAt = previous->mapToScene(QPointF());
+    auto *range = find("referenceRange");
+    QVERIFY(range);
+    QCOMPARE(range->property("text").toString(), "1–24 / 30");
+    const auto end =
+        viewport->property("contentHeight").toReal() - viewport->height();
+    QVERIFY(end > 0);
+    viewport->setProperty("contentY", end);
+    QTRY_VERIFY(!onScreen(find("referenceAddress0")));
+    QCOMPARE(next->mapToScene(QPointF()), buttonAt);
+    next->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Space);
+    QTRY_VERIFY(find("referenceAddress0") &&
+                find("referenceAddress0")->property("text").toString() == "24");
+    QVERIFY(waitForFrame(window));
+    QTRY_VERIFY(onScreen(find("referenceAddress0")) && onScreen(previous));
+    QVERIFY(!next->isEnabled() && previous->isEnabled());
+    QTRY_VERIFY(previous->hasActiveFocus());
+    QCOMPARE(range->property("text").toString(), "25–30 / 30");
+    QVERIFY(range->width() >= range->property("contentWidth").toReal());
+    QCOMPARE(next->mapToScene(QPointF()), buttonAt);
+    QCOMPARE(previous->mapToScene(QPointF()), backAt);
+    QVERIFY(QMetaObject::invokeMethod(find("toggleRawReferences"), "click"));
+    QTRY_VERIFY(find("evidenceText") && !find("nextReferences"));
+    QVERIFY(QMetaObject::invokeMethod(find("toggleRawReferences"), "click"));
+    QTRY_VERIFY(find("referenceAddress0"));
+    QCOMPARE(find("referenceAddress0")->property("text").toString(), "24");
+    QVERIFY(QMetaObject::invokeMethod(previous, "click"));
+    QTRY_VERIFY(find("referenceAddress0") &&
+                find("referenceAddress0")->property("text").toString() == "0");
+    QVERIFY(waitForFrame(window));
+    QTRY_VERIFY(onScreen(find("referenceAddress0")) && onScreen(next));
+    // The full page starts at the table, not back at the query form.
+    QTRY_VERIFY(!onScreen(query));
+    QCOMPARE(query->property("text").toString(), "x");
+    QCOMPARE(rail->property("opens").toInt(), 1);
   }
 
   void referencesWithASharedPrefix_data() {

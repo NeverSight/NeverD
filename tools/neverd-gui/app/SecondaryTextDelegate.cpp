@@ -1,12 +1,14 @@
 #include "SecondaryTextDelegate.h"
 
 #include "../Config.h"
+#include "BidiText.h"
 #include "FilterExcerpt.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QHelpEvent>
 #include <QPainter>
@@ -19,25 +21,19 @@
 
 namespace neverd::gui {
 
-void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,
-                   const QString &label, const QStringList &words,
-                   const QColor &ink, Qt::LayoutDirection direction) {
-  if (label.isEmpty() || rect.isEmpty())
-    return;
+namespace {
+QTextCharFormat matchFormat() {
   const auto &theme = Theme::instance();
   QTextCharFormat hit;
   hit.setForeground(theme.chrome(QStringLiteral("FilterMatch")));
   hit.setFontUnderline(theme.highContrast());
-  QList<QTextLayout::FormatRange> marks;
-  for (const auto &word : words) {
-    if (word.isEmpty())
-      continue;
-    qsizetype from = 0;
-    while ((from = label.indexOf(word, from, Qt::CaseInsensitive)) >= 0) {
-      marks.append({int(from), int(word.size()), hit});
-      from += word.size();
-    }
-  }
+  return hit;
+}
+
+void paintMarked(QPainter &painter, const QRect &rect, const QFont &font,
+                 const QString &label,
+                 const QList<QTextLayout::FormatRange> &marks,
+                 const QColor &ink, Qt::LayoutDirection direction) {
   QTextLayout layout(label, font);
   layout.beginLayout();
   const auto line = layout.createLine();
@@ -50,6 +46,88 @@ void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,
   painter.setPen(ink);
   layout.draw(&painter, origin.topLeft(), marks);
   painter.restore();
+}
+} // namespace
+
+QFont codeColumnFont() {
+  QFont font = Theme::instance().codeFont();
+  font.setPointSizeF(QFontInfo(QApplication::font()).pointSizeF());
+  return font;
+}
+
+QRect cellTextRect(const QStyleOptionViewItem &item, const QWidget &view) {
+  const auto *style = view.style();
+  const int inset =
+      style->pixelMetric(QStyle::PM_FocusFrameHMargin, &item, &view) + 1;
+  return style->subElementRect(QStyle::SE_ItemViewItemText, &item, &view)
+      .adjusted(inset, 0, -inset, 0);
+}
+
+void paintOccurrence(QPainter &painter, QStyleOptionViewItem item, int start,
+                     int length) {
+  const auto *view = item.widget;
+  const auto rect = cellTextRect(item, *view);
+  const auto text = item.text;
+  item.text.clear();
+  view->style()->drawControl(QStyle::CE_ItemViewItem, &item, &painter, view);
+  if (rect.isEmpty())
+    return;
+
+  // Preserve the normal cut unless it would hide this particular name.
+  // Never search the shortened text: two uses can be on the same line.
+  const QFontMetricsF metrics(item.font);
+  auto label = metrics.elidedText(text, Qt::ElideRight, rect.width());
+  if (label != text && label.size() <= start + length) {
+    const auto name = text.mid(start, length);
+    const auto room = rect.width() - metrics.horizontalAdvance(name);
+    if (room <= 0) {
+      label = metrics.elidedText(name, Qt::ElideRight, rect.width());
+      start = 0;
+      length = int(label.size());
+    } else {
+      const auto tail = text.mid(start + length);
+      const auto head = metrics.elidedText(
+          text.left(start), Qt::ElideLeft,
+          room - qMin(room / 2, metrics.horizontalAdvance(tail)));
+      label = head + name +
+              metrics.elidedText(tail, Qt::ElideRight,
+                                 room - metrics.horizontalAdvance(head));
+      start = int(head.size());
+    }
+  }
+  if (label.isEmpty())
+    return;
+  // The LTR isolate is display-only and precedes the source column.
+  const auto code = leftToRight(label);
+  if (code != label)
+    ++start;
+  auto hit = matchFormat();
+  const bool selected = item.state & QStyle::State_Selected;
+  if (selected)
+    hit.setFontUnderline(true);
+  const auto ink = selected ? Theme::instance().chrome("ListSelectionText")
+                            : item.palette.color(QPalette::Text);
+  paintMarked(painter, rect, item.font, code, {{start, length, hit}}, ink,
+              item.direction);
+}
+
+void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,
+                   const QString &label, const QStringList &words,
+                   const QColor &ink, Qt::LayoutDirection direction) {
+  if (label.isEmpty() || rect.isEmpty())
+    return;
+  const auto hit = matchFormat();
+  QList<QTextLayout::FormatRange> marks;
+  for (const auto &word : words) {
+    if (word.isEmpty())
+      continue;
+    qsizetype from = 0;
+    while ((from = label.indexOf(word, from, Qt::CaseInsensitive)) >= 0) {
+      marks.append({int(from), int(word.size()), hit});
+      from += word.size();
+    }
+  }
+  paintMarked(painter, rect, font, label, marks, ink, direction);
 }
 
 SecondaryTextDelegate::SecondaryTextDelegate(std::optional<QFont> font,

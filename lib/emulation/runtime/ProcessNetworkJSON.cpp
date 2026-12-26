@@ -106,7 +106,8 @@ llvm::Error receiveEvents(const llvm::json::Value &Value,
 }
 } // namespace
 llvm::Expected<LinuxNetworkOptions>
-linuxNetworkOptionsFromJSON(const llvm::json::Value &Value) {
+linuxNetworkOptionsFromJSON(const llvm::json::Value &Value,
+                            uint64_t &PayloadBytes) {
   const auto *Object = Value.getAsObject();
   if (!Object || Object->empty())
     return invalid(field::LinuxNetwork);
@@ -229,7 +230,7 @@ linuxNetworkOptionsFromJSON(const llvm::json::Value &Value) {
     }
     Out.DatagramConnections.push_back(std::move(Connection));
   }
-  if (auto E = linux_model::validateNetworkOptions(Out))
+  if (auto E = linux_model::validateNetworkOptions(Out, &PayloadBytes))
     return std::move(E);
   return Out;
 }

@@ -20,6 +20,7 @@
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace neverd::symbolic::detail {
 
@@ -44,6 +45,11 @@ uint32_t readEightHexDigits(const char *Digits) {
       (Nibbles | (Nibbles >> 4)) & UINT64_C(0x00ff00ff00ff00ff);
   const uint64_t Quads = (Pairs | (Pairs >> 8)) & UINT64_C(0x0000ffff0000ffff);
   return static_cast<uint32_t>(Quads | (Quads >> 16));
+}
+
+uint64_t readHexWord(const char *Digits) {
+  return (uint64_t(readEightHexDigits(Digits)) << 32) |
+         readEightHexDigits(Digits + 8);
 }
 
 SymRef literalValue(SymContext &Ctx, const Token &N, uint32_t W) {
@@ -82,25 +88,33 @@ SymRef literalValue(SymContext &Ctx, const Token &N, uint32_t W) {
   const unsigned DigitBits = N.Radix == 16 ? 4 : 1;
   const unsigned PerWord = 64 / DigitBits;
   auto Digits = N.Digits.take_back(1 + (W - 1) / DigitBits);
-  auto TakeWord = [&]() {
-    const auto Tail = Digits.take_back(PerWord);
+  auto ReadWord = [&](llvm::StringRef Tail) {
+    if (DigitBits == 4 && Tail.size() == 16)
+      return readHexWord(Tail.data());
     uint64_t Word = 0;
-    if (DigitBits == 4 && Tail.size() == 16) {
-      Word = (uint64_t(readEightHexDigits(Tail.data())) << 32) |
-             readEightHexDigits(Tail.data() + 8);
-    } else {
-      for (char D : Tail)
-        Word = (Word << DigitBits) | llvm::hexDigitValue(D);
-    }
-    Digits = Digits.drop_back(Tail.size());
+    for (char D : Tail)
+      Word = (Word << DigitBits) | llvm::hexDigitValue(D);
     return Word;
   };
   if (Digits.size() <= PerWord)
-    return Ctx.mkConst(W, TakeWord());
+    return Ctx.mkConst(W, ReadWord(Digits));
+
   llvm::SmallVector<uint64_t, 8> Words;
-  Words.reserve(1 + (Digits.size() - 1) / PerWord);
-  while (!Digits.empty())
-    Words.push_back(TakeWord());
+  Words.resize_for_overwrite(1 + (Digits.size() - 1) / PerWord);
+  // Wide masks and scales often repeat entire limbs. Compare only
+  // complete, validated hex blocks; the leading fragment has no padding.
+  const size_t Full = DigitBits == 4 ? Digits.size() / 16 : 0;
+  for (size_t I = 0; I < Full; ++I) {
+    const char *P = Digits.end() - 16 * (I + 1);
+    Words[I] =
+        I && std::memcmp(P, P + 16, 16) == 0 ? Words[I - 1] : readHexWord(P);
+  }
+  Digits = Digits.drop_back(16 * Full);
+  for (size_t I = Full; I < Words.size(); ++I) {
+    const auto Tail = Digits.take_back(PerWord);
+    Words[I] = ReadWord(Tail);
+    Digits = Digits.drop_back(Tail.size());
+  }
   return Ctx.mkConst(llvm::APInt(W, Words));
 }
 

@@ -80,15 +80,15 @@ output = bytes.fromhex(report["stdout_hex"])
 
 ## Options and results
 
-Options are a JSON object with at most 64 KiB of metadata, excluding two
-hexadecimal characters per validated `android.dex_images` byte, per
-validated `linux_files.files[].bytes_hex` byte and per validated
-`linux_files.stdin_hex` byte. The total wire ceiling is
-34880 KiB: up to 1 MiB of decoded DEX, up to 16 MiB of decoded Linux
-regular-file bytes, and the metadata allowance. The existing aggregate
-Linux file budget still charges paths, directories, links, devices and
-write reservations, so regular-file content cannot consume that entire
-16 MiB by itself. Paths, other binary fields, whitespace and JSON escape
+Options are a JSON object with at most 64 KiB of metadata. This excludes two
+hexadecimal characters per validated payload byte in `android.dex_images`,
+Android event and text log writes, `linux_files.files[].bytes_hex`,
+`linux_files.stdin_hex` and [offline TCP/UDP data](linux-network-contracts.md).
+The entire request must fit in 34880 KiB. The decoded limits of 1 MiB for
+DEX and 1 MiB for TCP and UDP combined do not increase this ceiling. Paths,
+directories, links, devices and write reservations still count toward the
+16 MiB Linux file budget, so regular-file content cannot use all of it.
+Paths, peers, other binary fields, whitespace and JSON escape
 overhead remain metadata. These transport allowances do not enlarge any
 decoded field budget or grant access to host files.
 Unknown fields, null field values,
@@ -819,7 +819,7 @@ absolute and canonical, with no NUL, empty, `.` or `..` components or trailing
 slash. Paths have fewer than 4096 bytes and components at most 255 bytes.
 A file cannot be another file's parent directory. The catalogue holds at most
 256 files and 16 MiB total content and NUL-terminated path bytes. The existing
-64 KiB JSON request ceiling also applies. `descriptor_limit` defaults to 256,
+64 KiB JSON metadata ceiling also applies. `descriptor_limit` defaults to 256,
 accepts 3–4096, and is the exclusive descriptor ceiling, including 0, 1 and 2.
 Other process profiles reject these options before loading an image.
 

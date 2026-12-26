@@ -489,10 +489,10 @@ NEVERD_PROCESS_REPORT_FIELD(Cause, "cause")
 #endif
 #ifdef NEVERD_PROCESS_REPORT_LIMIT
 NEVERD_PROCESS_REPORT_LIMIT(SchemaVersion, NEVERD_PROCESS_SCHEMA_VERSION, 1)
-// Validated DEX, Linux regular-file and Android event-write bytes use two hex
-// characters per byte. Their owners retain the decoded bounds; other text,
-// including JSON escapes, retains a 64 KiB ceiling. The total wire ceiling
-// remains shared across all payloads.
+// Validated Android DEX and log writes, Linux regular files, stdin and offline
+// TCP/UDP payloads use two hex characters per byte. Their owners retain the
+// decoded bounds. Metadata, including peers and JSON escape overhead, retains
+// a 64 KiB ceiling. The total wire ceiling remains shared across all payloads.
 NEVERD_PROCESS_REPORT_LIMIT(JSONLimit, NEVERD_PROCESS_OPTIONS_JSON_LIMIT,
                             35717120)
 NEVERD_PROCESS_REPORT_LIMIT(JSONMetadataLimit,

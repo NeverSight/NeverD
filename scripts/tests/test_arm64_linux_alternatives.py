@@ -1939,6 +1939,102 @@ def check_smccc(neverd, folder, start, base, *, idle_result, elf=False, rela=Fal
         assert not re.search(r"\breturn\s+(?:43|0x2b)\b", dead, re.I), dead
 
 
+def check_guest_exit(neverd, folder):
+    # Keep the VHE entry points off 16-byte boundaries, and distinct from
+    # the local labels at the fault sites in the guest-exit continuation.
+    start, base = 0x220, 0x530000
+    enter, leave, table = start + 0x34, start + 0x48, start + 0x1B0
+    first, last, fixup = leave + 20, leave + 24, leave + 32
+    save = leave + 60
+    restore = save + 88
+    end = restore + 100
+    path, output = folder / "guest.Image", folder / "guest.c"
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+
+    def fixture(case):
+        symbols = [(enter, "T__guest_enter"), (leave, "T__guest_exit"),
+                   (first, "tabort_guest_exit_start"), (last, "tabort_guest_exit_end"),
+                   (save, "T__fpsimd_save_state"), (restore, "T__fpsimd_restore_state"),
+                   (end, "Tafter_restore")]
+        if case == "global":
+            symbols[2] = (first, "Tabort_guest_exit_start")
+        if case == "other-context":
+            symbols[3] = (last, "t__kvm_nvhe_abort_guest_exit_end")
+        if case != "absent":
+            size = 24 if case == "duplicate" else 16
+            symbols.extend(((table, "T__start___kvm_ex_table"),
+                            (table + size, "T__stop___kvm_ex_table")))
+        data = make_image(start, contexts=True, version="5.10.209-android12-9",
+                          extra_symbols=symbols)
+        struct.pack_into("<5I", data, enter, BTI, NOP, NOP, NOP, RET)
+        # Save ELR/ESR/SPSR_EL2, unmask SError, and restore the interrupted
+        # state only on the exceptional return path.
+        struct.pack_into("<15I", data, leave, 0xD53C4022, 0xD53C5203, 0xD53C4004,
+                         0xAA0003E5, 0xD50344FF, ISB, 0xD50344DF, RET, 0xD50344DF,
+                         0xD2B00000, 0xD51C4022, 0xD51C5203, 0xD51C4004, 0xAA050000, RET)
+        # STP/LDP q0..q31 in pairs; the last pair writes back x0.
+        for at, opcode in ((save, 0xAD000000), (restore, 0xAD400000)):
+            struct.pack_into("<I", data, at, BTI)
+            for pair in range(16):
+                word = opcode | pair << 16 | (2 * pair + 1) << 10 | 2 * pair
+                if pair == 15:
+                    word |= 1 << 23
+                struct.pack_into("<I", data, at + 4 + 4 * pair, word)
+        struct.pack_into("<5I", data, save + 68, 0xD53B4421, 0xB9002001,
+                         0xD53B4401, 0xB9002401, RET)
+        struct.pack_into("<8I", data, restore + 68, 0xB9402001, 0xD51B4421,
+                         0xB9402401, 0xD53B4400, 0xEB01001F, 0x54000040, 0xD51B4401, RET)
+        struct.pack_into("<I", data, end, RET)
+        # Each field is relative to its own word, not the record base.
+        if case == "branch":
+            struct.pack_into("<I", data, fixup + 4, 0xB4000040)  # cbz x0, .+8
+        sites = (first, last, first) if case == "duplicate" else (first, last)
+        for index, site in enumerate(sites):
+            record = table + 8 * index
+            target = fixup + (4 if case == "mismatch" and index else 0)
+            struct.pack_into("<ii", data, record, site - record, target - (record + 4))
+        path.write_bytes(data)
+        listing = subprocess.check_output([neverd, "funcs", *opts, "--json"], text=True)
+        return {int(row["addr"], 16) - base: row for row in json.loads(listing)}
+
+    # A pair of names alone, or two records that disagree on their target,
+    # must not extend the exit past its ordinary return into the fixup.
+    for case in ("absent", "mismatch", "global", "other-context", "duplicate", "branch"):
+        entries = fixture(case)
+        assert entries[leave]["size"] <= fixup - leave, (case, entries[leave])
+        for text in kernel_sources(neverd, opts, base + leave, output):
+            assert "__kvm_ex_table" not in text and "msr elr_el2" not in text.lower(), text
+
+    entries = fixture("valid")
+    assert entries[enter]["name"] == "__guest_enter", entries[enter]
+    for site in (first, last):
+        assert site not in entries, entries[site]
+    for at, name, limit in ((leave, "__guest_exit", save), (save, "__fpsimd_save_state", restore),
+                            (restore, "__fpsimd_restore_state", end)):
+        row = entries[at]
+        assert row["name"] == name and row["size"] == limit - at, row
+        for source in kernel_sources(neverd, opts, base + at, output):
+            text = source.lower()
+            assert "__builtin_trap" not in text and "__neverd_aarch64_code_" not in text, source
+            if at != leave:
+                assert re.search(rf"\bvoid\s+{name}\(", text), source
+                op = "stp" if at == save else "ldp"
+                for q in range(0, 32, 2):
+                    assert f"{op} q{q}, q{q + 1}," in text, source
+                assert "fpsr" in text and "fpcr" in text, source
+                continue
+            assert "__kvm_ex_table" in text and "msr daifclr, #4" in text, source
+            fields = re.findall(r"\.long (\.l\w+)\+(\d+) - \.", text)
+            assert len({label for label, _ in fields}) == 1, source
+            assert [int(offset) for _, offset in fields] == [
+                pc - leave for pc in (first, fixup, last, fixup)
+            ], source
+            assert text.count("msr daifset, #4") == 2 and "isb" in text, source
+            for index, reg in enumerate(("elr_el2", "esr_el2", "spsr_el2"), 2):
+                assert f"mrs x{index}, {reg}" in text and f"msr {reg}, x{index}" in text, source
+            assert "orr x0, x0, x5" in text and len(re.findall(r"\bret\b", text)) == 2, source
+
+
 def check_cold_fragment(neverd, folder, start, base):
     # A separate FDE makes the cold label look like a tail call. Only a
     # matching non-function label that rejoins the owner continues its CFG.
@@ -2875,6 +2971,7 @@ def check_calls(neverd):
         check_instrumented_calls(neverd, Path(directory))
     with tempfile.TemporaryDirectory() as directory:
         check_legacy_calls(neverd, Path(directory))
+        check_guest_exit(neverd, Path(directory))
         check_cold_fragment(neverd, Path(directory), 0x220, 0x530000)
         check_stripped_nvhe(neverd, Path(directory), 0x140)
         check_register_state(neverd, Path(directory), 0x140, 0)

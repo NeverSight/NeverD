@@ -151,6 +151,7 @@
 #include <QStatusBar>
 #include <QStorageInfo>
 #include <QStyle>
+#include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
 #include <QSysInfo>
 #include <QTableView>
@@ -646,40 +647,72 @@ protected:
   }
 };
 
-class ReferencesDialog final : public QDialog {
-public:
-  ReferencesDialog(Session &session, const AddressSpace &space,
-                   const QString &title, const QJsonObject &request,
-                   QWidget *parent)
-      : QDialog(parent),
-        view_(new ChooserView(session, space, ChooserKind::CrossReferences,
-                              this)) {
-    setObjectName(QStringLiteral("referencesDialog"));
-    setWindowTitle(title);
-    setWindowIcon(icon(QStringLiteral("xrefs")));
-    resize(760, 360);
-    auto *layout = new QVBoxLayout(this);
-    layout->addWidget(view_);
-    auto *buttons = new QDialogButtonBox(
-        QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
-      chosen_ = view_->currentAddress();
-      accept();
-    });
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(view_, &ChooserView::activated, this, [this](Address address) {
-      chosen_ = address;
-      accept();
-    });
-    view_->model().setRequest(request);
-    view_->table()->setFocus();
-  }
-  std::optional<Address> chosen() const { return chosen_; }
+QDialogButtonBox *jumpButtons(QDialog *dialog) {
+  // Cancel stops a pending search. Close dismisses the whole list.
+  auto *buttons = new QDialogButtonBox(
+      QDialogButtonBox::Ok | QDialogButtonBox::Close, dialog);
+  buttons->button(QDialogButtonBox::Ok)->setText(JumpDialog::tr("Jump"));
+  QObject::connect(buttons, &QDialogButtonBox::accepted, dialog,
+                   &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, dialog,
+                   &QDialog::reject);
+  return buttons;
+}
 
-private:
-  ChooserView *view_;
-  std::optional<Address> chosen_;
+/// References and Jump lists can both open before their first destination
+/// arrives. Keep the address, the button and row activation in step.
+class JumpChooserDialog final : public WrappingDialog {
+public:
+  JumpChooserDialog(Session &session, const AddressSpace &space,
+                    ChooserKind kind, const QIcon &symbol, QWidget *parent)
+      : WrappingDialog(parent),
+        chooser(new ChooserView(session, space, kind, this,
+                                ChooserView::Filter::Pinned)) {
+    setWindowIcon(symbol);
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(chooser);
+    if (chooser->model().filterable())
+      new FilterNavigation(*chooser->filterEditor(), *chooser->table());
+
+    auto *footer = new FlowLayout;
+    auto *target = new JumpTarget(symbol, session.bitness(), this);
+    footer->addWidget(target);
+    auto *buttons = jumpButtons(this);
+    auto *jump = buttons->button(QDialogButtonBox::Ok);
+    jump->setEnabled(false);
+    footer->addWidget(buttons);
+    footer->setAlignment(buttons, Qt::AlignTrailing);
+    layout->addLayout(footer);
+
+    // A result can still be painted during the filter delay. Retire its
+    // destination immediately, including for a double-click or Return.
+    const auto updateTarget = [this, target, jump] {
+      const auto address =
+          chooser->filterEditor()->text().trimmed() == chooser->model().filter()
+              ? chooser->currentAddress()
+              : std::nullopt;
+      target->setAddress(address);
+      jump->setEnabled(address.has_value());
+    };
+    connect(chooser, &ChooserView::activated, jump, &QPushButton::click);
+    connect(chooser->filterEditor(), &QLineEdit::textChanged, this,
+            updateTarget);
+    connect(chooser->table()->selectionModel(),
+            &QItemSelectionModel::currentChanged, this, updateTarget);
+    connect(&chooser->model(), &ChooserModel::totalChanged, this,
+            [this, updateTarget](int total) {
+              auto *table = chooser->table();
+              if (total && !table->currentIndex().isValid())
+                table->setCurrentIndex(chooser->model().index(0, 0));
+              updateTarget();
+            });
+    // The current row may have been a placeholder when it gained focus.
+    connect(&chooser->model(), &QAbstractItemModel::dataChanged, this,
+            updateTarget);
+    chooser->table()->setFocus();
+  }
+
+  ChooserView *const chooser;
 };
 
 /// A local's source occurrences already belong to the loaded code document.
@@ -710,9 +743,13 @@ public:
       return reference.text;
     }
     if (role == Qt::ToolTipRole)
-      return reference.text;
+      return Qt::mightBeRichText(reference.text)
+                 ? Qt::convertFromPlainText(reference.text)
+                 : reference.text;
+    if (role == Qt::ForegroundRole && index.column() < 2)
+      return Theme::instance().color(ColorRole::ChooserMetadata);
     if (role == Qt::FontRole && index.column() == 2)
-      return Theme::instance().codeFont();
+      return codeColumnFont();
     if (role == Qt::TextAlignmentRole && index.column() < 2)
       return int(Qt::AlignRight | Qt::AlignVCenter);
     return {};
@@ -731,6 +768,24 @@ public:
 private:
   QVector<CodeText::LocalReference> references_;
   QStringList headers_;
+};
+
+class LocalReferenceCode final : public QStyledItemDelegate {
+public:
+  LocalReferenceCode(ReportTable *table, const LocalReferencesModel *model)
+      : QStyledItemDelegate(table), table_(table), model_(model) {}
+
+  void paint(QPainter *painter, const QStyleOptionViewItem &option,
+             const QModelIndex &index) const override {
+    QStyleOptionViewItem item(option);
+    table_->initCellStyle(item, index);
+    const auto &use = *model_->reference(index.row());
+    paintOccurrence(*painter, item, use.column, use.end - use.begin);
+  }
+
+private:
+  ReportTable *table_;
+  const LocalReferencesModel *model_;
 };
 
 /// Keep the reading columns still when filtering hides the scrollbar.
@@ -4702,8 +4757,17 @@ void MainWindow::showLocalReferences(CodeView *origin,
   auto *model = new LocalReferencesModel(
       std::move(references), {tr("Line"), tr("Column"), tr("Code")}, dialog);
   auto *table = new ReportTable(dialog, model, "localReferencesTable", {2});
+  table->setItemDelegateForColumn(2, new LocalReferenceCode(table, model));
   // Fit the two locations once. ResizeToContents locks their dividers.
   table->fitLeadingColumns(2);
+  auto *position = new QLabel(dialog);
+  position->setProperty("statusLine", true);
+  connect(table->selectionModel(), &QItemSelectionModel::currentRowChanged,
+          dialog, [model, position](const QModelIndex &row) {
+            position->setText(QStringLiteral("%1 / %2")
+                                  .arg(row.row() + 1)
+                                  .arg(model->rowCount()));
+          });
   table->selectRow(0);
   // Preview inside the originating document without taking focus from the
   // list. clicked also covers clicking its already selected initial row.
@@ -4719,11 +4783,10 @@ void MainWindow::showLocalReferences(CodeView *origin,
           dialog, preview);
   activateOnReturn(*table);
   layout->addWidget(table);
-  auto *buttons = new QDialogButtonBox(
-      QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
-  layout->addWidget(buttons);
-  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+  auto *footer = new QHBoxLayout;
+  footer->addWidget(position, 1);
+  footer->addWidget(jumpButtons(dialog));
+  layout->addLayout(footer);
   connect(table, &QTableView::activated, dialog,
           [dialog](const QModelIndex &) { dialog->accept(); });
   connect(view->text(), &CodeText::statusChanged, dialog, [dialog, valid] {
@@ -4767,10 +4830,14 @@ void MainWindow::showReferencesDialog(std::optional<Address> address, bool to,
   const int digits = session_.bitness() == 64 ? 16 : 8;
   const QString title = (to ? tr("xrefs to %1") : tr("xrefs from %1"))
                             .arg(displayAddress(*address, digits));
-  auto *dialog = new ReferencesDialog(
-      session_, space_, title,
-      {{"address", hexAddress(*address)}, {"direction", to ? "to" : "from"}},
-      source);
+  auto *dialog =
+      new JumpChooserDialog(session_, space_, ChooserKind::CrossReferences,
+                            icon(QStringLiteral("xrefs")), source);
+  dialog->setObjectName(QStringLiteral("referencesDialog"));
+  dialog->setWindowTitle(title);
+  dialog->resize(760, 360);
+  dialog->chooser->model().setRequest(
+      {{"address", hexAddress(*address)}, {"direction", to ? "to" : "from"}});
   if (view)
     connect(view->text(), &CodeText::statusChanged, dialog, [dialog, valid] {
       if (!valid())
@@ -4780,7 +4847,7 @@ void MainWindow::showReferencesDialog(std::optional<Address> address, bool to,
           [this, dialog, view, assembly, valid] {
             if (!valid())
               return;
-            if (const auto chosen = dialog->chosen()) {
+            if (const auto chosen = dialog->chooser->currentAddress()) {
               disassembly_ = assembly;
               overview_->setGraph(assembly->graph());
               if (view) {
@@ -5726,67 +5793,23 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   const QPointer<DisassemblyView> assembly = disassembly_;
   const QPointer<CodeView> code = lastCodeView_;
   const bool hex = hexActive_;
-  auto *dialog = new WrappingDialog(browserView());
+  auto *dialog = new JumpChooserDialog(
+      session_, space_, kind, actions_.action(command)->icon(), browserView());
   dialog->setObjectName(QStringLiteral("locationChooser"));
-  dialog->setWindowIcon(actions_.action(command)->icon());
   dialog->setWindowTitle(commandTitle(actions_.action(command)->text()));
   dialog->resize(::neverd::limits::gui_config::kLocationChooserDialogSize);
   dialog->setSizeGripEnabled(true);
-  auto *layout = new QVBoxLayout(dialog);
-  auto *view = new ChooserView(session_, space_, kind, dialog,
-                               ChooserView::Filter::Pinned);
-  if (view->model().filterable())
-    new FilterNavigation(*view->filterEditor(), *view->table());
+  auto *view = dialog->chooser;
   view->setObjectName(QStringLiteral("locationChooserView"));
   view->table()->setSelectionMode(QAbstractItemView::SingleSelection);
-  layout->addWidget(view);
-  // A destination can appear after the chooser first opens. Give it a
-  // row above the commands if it no longer fits beside them.
-  auto *footer = new FlowLayout;
-  auto *target = new JumpTarget(actions_.action(command)->icon(),
-                                session_.bitness(), dialog);
-  footer->addWidget(target);
-  auto *buttons = new QDialogButtonBox(
-      QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
-  auto *ok = buttons->button(QDialogButtonBox::Ok);
-  ok->setText(JumpDialog::tr("Jump"));
-  ok->setEnabled(false);
-  footer->addWidget(buttons);
-  footer->setAlignment(buttons, Qt::AlignTrailing);
-  layout->addLayout(footer);
-  // The old row is still painted during the filter delay. Retire its
-  // destination immediately, including for a double-click or Return.
-  const auto updateTarget = [view, target, ok] {
-    const auto address =
-        view->filterEditor()->text().trimmed() == view->model().filter()
-            ? view->currentAddress()
-            : std::nullopt;
-    target->setAddress(address);
-    ok->setEnabled(address.has_value());
-  };
-  connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
-  connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  connect(view, &ChooserView::activated, ok, &QPushButton::click);
-  connect(view->filterEditor(), &QLineEdit::textChanged, dialog, updateTarget);
-  connect(view->table()->selectionModel(), &QItemSelectionModel::currentChanged,
-          dialog, updateTarget);
-  connect(&view->model(), &ChooserModel::totalChanged, dialog,
-          [view, updateTarget](int total) {
-            if (total && !view->table()->currentIndex().isValid())
-              view->table()->setCurrentIndex(view->model().index(0, 0));
-            updateTarget();
-          });
-  // The selected row may have been a placeholder when it gained focus.
-  connect(&view->model(), &QAbstractItemModel::dataChanged, dialog,
-          updateTarget);
   view->model().reload();
-  view->table()->setFocus();
   // Include all eight sections and the frame that polish adds. Leave the
   // chooser resizable and use the scroll bar on a genuinely narrow screen.
   if (kind == ChooserKind::Segments) {
     dialog->ensurePolished();
     auto *table = view->table();
-    const auto margins = layout->contentsMargins() + dialog->contentsMargins();
+    const auto margins =
+        dialog->layout()->contentsMargins() + dialog->contentsMargins();
     const int width = table->header()->length() + margins.left() +
                       margins.right() + 2 * table->frameWidth() +
                       table->verticalScrollBar()->sizeHint().width();

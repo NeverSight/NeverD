@@ -7,6 +7,16 @@
 
 namespace neverd::gui {
 
+/// Use the chosen code typeface at list size, independent of editor zoom.
+QFont codeColumnFont();
+
+/// Text inset after the item's icon and the style's focus margins.
+QRect cellTextRect(const QStyleOptionViewItem &item, const QWidget &view);
+
+/// Mark one source range (UTF-16), even when the name occurs twice.
+void paintOccurrence(QPainter &painter, QStyleOptionViewItem item, int start,
+                     int length);
+
 /// Change the ink, not the font. Lay out a single line so ligatures,
 /// right-to-left scripts and the baseline survive a change of query.
 void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,

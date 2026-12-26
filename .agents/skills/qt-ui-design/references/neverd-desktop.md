@@ -265,9 +265,11 @@ judge each change in the real window.
   `function_library`, `imports` for an import, `function_thunk` for a thunk, `data_item`,
   `string_item`), Segments `segment`,
   Strings and Computed strings `string_item`, Imports `imports`, Exports
-  `exports` or `entry` for an entry the loader names; String references,
-  Cross references, Search results, Bookmarks and Patched bytes their list's
-  icon. Type libraries, a window of its own, shows `type_libraries` on each
+  `exports` or `entry` for an entry the loader names. Cross references
+  pairs the translated direction with `up` or `down`. Keep `xrefs` for
+  equal or missing endpoints: an arrow would guess a direction.
+  String references, Search results, Bookmarks and Patched bytes use the
+  list's own icon. Type libraries, a window of its own, shows `type_libraries` on each
   library, in its Add dialog too. On 2026-12-02 the user found that
   Segments, Names and Strings looked poor without the icons Functions has,
   then named Type libraries, String references and Computed strings in turn;
@@ -1830,13 +1832,32 @@ replacement and deletion with Cancel as the default.
   preview its width. Distinguish an empty history, a miss, and a resolved
   expression without suggestions. Keep the user's divider position when
   the list returns. Keep the input an expression editor, not a list filter.
-- The five Jump dialogs share a destination in the button row. Use the
+- Jump and cross-reference lists share a destination in the button row. Use the
   command glyph and a selectable address in the code font, left to right
   even in Arabic. Leave it out until an address is known. In the function,
   name, entry and segment pickers, the address and **Jump** must follow
   the same row. Editing a filter invalidates both before the next results
   arrive. Try Return on the old row during the delay, a miss, clearing the
   filter and navigating by keyboard. Do not give segments a filter.
+- In the X window, the title describes the query, not the destination.
+  Give spare width to **Location** (name or description), not **Address**
+  (digits). Fit translated directions and their arrows. Keep the dividers
+  interactive. Do not show a sort arrow on an unsortable list, even after
+  a header click. When space runs short, keep the low address digits with
+  a leading ellipsis, not a clipped suffix that looks complete. Keep a
+  visible target in view without pulling back a reader who has scrolled
+  away. Try a manual split. Invalidate the footer on a model reset:
+  a cleared current index need not emit `currentChanged`. Distinguish
+  **Cancel** on a read from **Close** on the window.
+- A local variable has occurrences, not just matching text. In `a = a + 1`,
+  mark the exact UTF-16 span the row reveals; never look the name up again
+  in a shortened string. Test mixed scripts before the name, both uses on
+  one line, a fold, and a floating source pane. Keep the original line for
+  selection and tooltips. Use the reader's code typeface at list size: zoom
+  the source to its maximum and check both marks still fit. Give line and
+  column secondary ink and keep the same hover and high-contrast selection
+  edge across the entire row. Pick the last use, shrink the window and
+  verify that its row is still visible, without resetting horizontal scroll.
 - Shortcuts keeps every command by default. Combine **Assigned only** with
   the existing key and scope search; use key metadata, not localized words.
   Keep the visible / total count beside Close and the same query when
@@ -2551,8 +2572,12 @@ the workbench.
   against a mock provider and check that edits never call it.
 - Distinguish reading saved evidence from opening a live window. Show
   cross-reference rows as selectable text with the address, kind and
-  location in a narrow rail. Keep raw data accessible. A local X must
-  not steal the x in 0x or an editor shortcut. Verify the workbench
+  location in a narrow rail. Hover the pair as one row without stealing a
+  text drag. Keep the local range and page arrows outside the scroller and
+  separate from requests for server pages. Check that *both* arrows stay
+  put across a digit change at fractional scale, also in RTL. Test both
+  ends and switch to raw data and back with an edited query. A local X
+  must not steal the x in 0x or an editor shortcut. Verify the workbench
   destination against the saved record, never an unsent address field.
 - In the workbench composer, the selection is not permission to send or
   transfer. Keep transfer distinct from the up arrow. Use the standalone

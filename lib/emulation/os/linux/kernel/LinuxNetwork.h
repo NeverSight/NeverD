@@ -14,10 +14,15 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/Error.h"
 
+#include <cstdint>
+
 namespace neverd::emulation::linux_model {
 /// Returns AF_INET/AF_INET6 only for a complete canonical Linux endpoint.
 uint16_t networkAddressFamily(llvm::ArrayRef<uint8_t> Address);
 bool hasTimedReceives(const LinuxNetworkOptions &Options);
-llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options);
+/// On success, optionally report the combined TCP/UDP payload size in bytes.
+/// Peer addresses and the counted failure run are not payload.
+llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options,
+                                   uint64_t *PayloadBytes = nullptr);
 } // namespace neverd::emulation::linux_model
 #endif

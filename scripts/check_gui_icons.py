@@ -247,6 +247,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="the icon record that lists allowed soft lines")
     arguments = parser.parse_args(argv)
     icons = arguments.icons or sorted(ICONS.glob("*.svg"))
+    if not icons:
+        print(f"error: No SVG icons in {ICONS}", file=sys.stderr)
+        return 1
     allowed = allowed_icons(arguments.record)
     problems = [problem for icon in icons for problem in check_icon(icon, allowed)]
     for problem in problems:

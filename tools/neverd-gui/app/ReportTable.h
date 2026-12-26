@@ -22,6 +22,10 @@ class QResizeEvent;
 
 namespace neverd::gui {
 
+/// Keep a fully visible target in view when its viewport gets shorter.
+/// Do not pull someone who scrolled elsewhere back to the selection.
+void keepVisibleRow(QAbstractItemView &View, const QResizeEvent &Event);
+
 // Stretching the last section gives all the space to a state or address.
 // Instead expand the name or share the space between the two instructions.
 // Keep the sections interactive: once a reader sets a text width, leave it.
@@ -41,6 +45,10 @@ public:
   /// adjacent values. Never sample paged models just to set column widths.
   void fitLeadingColumns(int Count);
   void fitText();
+
+  /// Give a custom cell delegate the same full-row hover as its neighbors.
+  void initCellStyle(QStyleOptionViewItem &Option,
+                     const QModelIndex &Index) const;
 
 protected:
   void resizeEvent(QResizeEvent *Event) override;
