@@ -8109,8 +8109,9 @@ be of a Control Flow Guard dispatcher (`LocalRegisterEffect::ForwardsThrough`,
 which `forwarderEntryReads` checks against the dispatchers the solve knows).
 The kernel's verifier thunks are `sub rsp,38h; mov rax,[rsp+60h]; call
 _guard_dispatch_icall; add rsp,38h; ret`. A dispatcher's call counts the
-registers the function set before it, and such a thunk sets none: its call
-passed nothing, or, where it copied stack arguments, the wrong registers
+registers the function set before it, by the byte where `mov dl, 1` or `sete
+dl` sets no more of what another call left, and such a thunk sets none: its
+call passed nothing, or, where it copied stack arguments, the wrong registers
 beside them. Call recovery hands on the registers the thunk's own read
 summary names and takes the stack arguments from what the thunk stores,
 since a call it returns from has a frame of its own. Where the routine's own

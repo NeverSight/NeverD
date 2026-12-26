@@ -55,6 +55,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
+#include "neverd/ir/low/LowMaskedMerges.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
 #include "neverd/ir/low/LowScalarConstant.h"
@@ -2835,14 +2836,23 @@ MedFunc LowToMedConverter::convertFunction(
   // The bytes of argument registers written on every path from entry, per
   // block, for dispatcher and variadic calls of conventions that pass them
   // (MedCallConvention.h).  A call clobbers them.
-  std::vector<CallSetupBytes> CallSetupIn;
+  struct CallSetupState {
+    CallSetupBytes Bytes{};
+    // Bit I: above them the Ith may hold what an earlier call left.
+    uint8_t Leftover = 0;
+
+    static CallSetupState behindCall() { return {{}, uint8_t(~0u)}; }
+    bool operator==(const CallSetupState &) const = default;
+  };
+  static_assert(kTrackedArgSlots <= 8);
+  std::vector<CallSetupState> CallSetupIn;
   const CallArgumentConvention *Convention =
       callArgumentConvention(TheArch, Fmt);
   const TargetRegInfo &ConventionRegs = getTargetRegInfo(TheArch);
   const llvm::ArrayRef<uint64_t> ArgRegs = ConventionRegs.integerParamRegs(Fmt);
   const size_t ArgSlots = std::min<size_t>(ArgRegs.size(), kTrackedArgSlots);
-  CallSetupBytes AllArgs{};
-  std::fill_n(AllArgs.begin(), ArgSlots,
+  CallSetupState AllArgs;
+  std::fill_n(AllArgs.Bytes.begin(), ArgSlots,
               static_cast<uint8_t>(ConventionRegs.FullRegWidth));
   const bool TrackDispatchArgs =
       Convention &&
@@ -2855,9 +2865,12 @@ MedFunc LowToMedConverter::convertFunction(
        // A call through a function-pointer variable passes what its caller
        // set in a slot the variable's first routine ignores (bindCall).
        (CallArgumentSources && !CallArgumentSources->empty()));
-  const auto StepCallSetup = [&](CallSetupBytes &Setup, const LowOp &Op) {
+  // The low bytes a masked merge writes, by block and operation.
+  std::vector<std::map<size_t, uint8_t>> MergeWrites;
+  const auto StepCallSetup = [&](CallSetupState &Setup, const LowOp &Op,
+                                 size_t InBlock, size_t Index) {
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
-      Setup = {};
+      Setup = CallSetupState::behindCall();
       return;
     }
     const NdVar &V = Op.Output;
@@ -2866,37 +2879,54 @@ MedFunc LowToMedConverter::convertFunction(
     for (size_t I = 0; I < ArgSlots; ++I)
       if (V.Offset >= ArgRegs[I] &&
           V.Offset < ArgRegs[I] + ConventionRegs.FullRegWidth) {
-        Setup[I] = static_cast<uint8_t>(std::max<uint64_t>(
-            Setup[I], std::min<uint64_t>(V.Offset - ArgRegs[I] + V.Size,
-                                         ConventionRegs.FullRegWidth)));
+        // `sete dl` keeps the rest of RDX: the call passes that of the
+        // function's own parameter, but not what a call left there.
+        uint64_t Written = V.Size;
+        if (const auto Merge = MergeWrites[InBlock].find(Index);
+            Merge == MergeWrites[InBlock].end()) {
+          if (V.Size >= ConventionRegs.FullRegWidth ||
+              ConventionRegs.writeZeroExtends(V.Offset, V.Size))
+            Setup.Leftover &= static_cast<uint8_t>(~(1u << I));
+        } else if ((Setup.Leftover >> I) & 1) {
+          Written = Merge->second;
+        }
+        Setup.Bytes[I] = static_cast<uint8_t>(std::max<uint64_t>(
+            Setup.Bytes[I], std::min<uint64_t>(V.Offset - ArgRegs[I] + Written,
+                                               ConventionRegs.FullRegWidth)));
         return;
       }
   };
   if (TrackDispatchArgs) {
     std::map<int, size_t> IndexOf;
-    for (size_t B = 0; B < Low.Blocks.size(); ++B)
+    MergeWrites.resize(Low.Blocks.size());
+    for (size_t B = 0; B < Low.Blocks.size(); ++B) {
       IndexOf[Low.Blocks[B].Id] = B;
+      std::set<size_t> MergeReads;
+      findMaskedMerges(Low.Blocks[B], MergeWrites[B], MergeReads);
+    }
     CallSetupIn.assign(Low.Blocks.size(), AllArgs);
     if (!CallSetupIn.empty())
       CallSetupIn[0] = {};
     for (bool Changed = true; Changed;) {
       Changed = false;
       for (size_t B = 0; B < Low.Blocks.size(); ++B) {
-        CallSetupBytes In = B == 0 ? CallSetupBytes{} : AllArgs;
+        CallSetupState In = B == 0 ? CallSetupState{} : AllArgs;
         bool AnyPred = false;
         for (int P : Low.Blocks[B].Preds) {
           auto It = IndexOf.find(P);
           if (It == IndexOf.end())
             continue;
-          CallSetupBytes Out = CallSetupIn[It->second];
-          for (const LowOp &Op : Low.Blocks[It->second].Ops)
-            StepCallSetup(Out, Op);
+          CallSetupState Out = CallSetupIn[It->second];
+          const std::vector<LowOp> &Ops = Low.Blocks[It->second].Ops;
+          for (size_t O = 0; O < Ops.size(); ++O)
+            StepCallSetup(Out, Ops[O], It->second, O);
           for (size_t I = 0; I < ArgSlots; ++I)
-            In[I] = std::min(In[I], Out[I]);
+            In.Bytes[I] = std::min(In.Bytes[I], Out.Bytes[I]);
+          In.Leftover |= Out.Leftover;
           AnyPred = true;
         }
         if (B != 0 && !AnyPred)
-          In = {};
+          In = CallSetupState::behindCall();
         if (In != CallSetupIn[B]) {
           CallSetupIn[B] = In;
           Changed = true;
@@ -3021,8 +3051,8 @@ MedFunc LowToMedConverter::convertFunction(
   std::optional<std::map<const LowOp *, uint64_t>> XenSelectors;
   auto ShadowAccess = ShadowStack.begin();
   for (const auto &LB : Low.Blocks) {
-    CallSetupBytes CallSetup =
-        TrackDispatchArgs ? CallSetupIn[LowBlockIndex] : CallSetupBytes{};
+    CallSetupState CallSetup =
+        TrackDispatchArgs ? CallSetupIn[LowBlockIndex] : CallSetupState{};
     ++LowBlockIndex;
     MedBlock MB;
     MB.Id = LB.Id;
@@ -3554,7 +3584,7 @@ MedFunc LowToMedConverter::convertFunction(
                              : ndVarToMedVar(NdVar::reg(Register, Size)));
         }
       }
-      DispatchCallSetup = CallSetup;
+      DispatchCallSetup = CallSetup.Bytes;
       // A register an indirect call goes through, loaded from an import's
       // slot, names that import as the slot would (`mov rax, [rip+slot];
       // test rax, rax; je; jmp rax` in register_tm_clones).
@@ -4072,7 +4102,7 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.PreservesCallerSaved = true;
       }
       if (TrackDispatchArgs)
-        StepCallSetup(CallSetup, LOp);
+        StepCallSetup(CallSetup, LOp, LowBlockIndex - 1, LowOpIndex);
 
       if (LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs > 0 &&
           LOp.Inputs[0].isConst()) {

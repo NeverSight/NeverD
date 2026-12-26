@@ -9217,9 +9217,12 @@ TEST(Win64CallContract, AnArgumentSetInItsLowByteIsThatByte) {
   // it.  The compiler passes a BOOLEAN there, so the callback behind the
   // control-flow-guard dispatcher takes one byte, not a word whose upper
   // bytes nothing set.  pick() writes the whole register on one of the two
-  // ways to its call, and the callback reads no more there.
-  constexpr va_t Pick = Text + 0x40, Dispatch = Text + 0x80;
-  std::vector<uint8_t> Code(0x90, 0xCC);
+  // ways to its call, and the callback reads no more there.  matches() passes
+  // a comparison's result, which LowIR merges into the register.  marks()
+  // merges one into its own second parameter and passes all of that.
+  constexpr va_t Pick = Text + 0x40, Dispatch = Text + 0x80,
+                 Matches = Text + 0x90, Marks = Text + 0xC0;
+  std::vector<uint8_t> Code(0xF0, 0xCC);
   const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup) {
     std::vector<uint8_t> F = {0x53,                   // push rbx
                               0x48, 0x83, 0xEC, 0x20, // sub rsp, 20h
@@ -9241,17 +9244,33 @@ TEST(Win64CallContract, AnArgumentSetInItsLowByteIsThatByte) {
                0xBA, 0x02, 0x00, 0x00, 0x00, // mov edx, 2
                0xEB, 0x02,                   // jmp past the next
                0xB2, 0x01});                 // mov dl, 1
+  Calls(Matches, {0x83, 0xF8, 0x29,          // cmp eax, 41
+                  0x0F, 0x94, 0xC2});        // sete dl
   put(Code, Dispatch, {0xFF, 0xE0});         // jmp rax
-  const BinaryImage Img = makeImage(
-      std::move(Code),
-      {{Text, "notify"}, {Pick, "pick"}, {Dispatch, "_guard_dispatch_icall"}},
-      {"value_of"});
+
+  std::vector<uint8_t> Sets = {0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+                               0x48, 0x89, 0x51, 0x08, // mov [rcx+8], rdx
+                               0x85, 0xD2,             // test edx, edx
+                               0x0F, 0x94, 0xC2,       // sete dl
+                               0x48, 0x8B, 0x01,       // mov rax, [rcx]
+                               0xE8};                  // call the dispatcher
+  for (uint8_t B : rel32(Marks + Sets.size() + 4, Dispatch))
+    Sets.push_back(B);
+  Sets.insert(Sets.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Marks, Sets);
+  const BinaryImage Img = makeImage(std::move(Code),
+                                    {{Text, "notify"},
+                                     {Pick, "pick"},
+                                     {Dispatch, "_guard_dispatch_icall"},
+                                     {Matches, "matches"},
+                                     {Marks, "marks"}},
+                                    {"value_of"});
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     llvm::LLVMContext Context;
     PipelineOptions Options;
     Options.EmitDumpOutput = false;
-    Options.OnlyFunctionEntries = {Text, Pick};
+    Options.OnlyFunctionEntries = {Text, Pick, Matches, Marks};
     Options.SourceProjection = true;
     Options.LiftMode = LLVM;
     const PipelineResult Result = Pipeline().run(Img, Context, Options);
@@ -9277,14 +9296,25 @@ static uint64_t value;
 uint64_t value_provider(void) __asm__("value_of");
 uint64_t value_provider(void) { return value; }
 static uint64_t callback(uint64_t first, uint8_t flag) { return first + flag; }
+static uint64_t second(uint64_t first, uint64_t flags) {
+  (void)first;
+  return flags;
+}
 int main(void) {
+  uintptr_t marked[2] = {(uintptr_t)&second, 0};
+  if (((uint64_t (*)(void *, uint64_t))marks)(marked, 0x1200000000ull) !=
+          0x1200000001ull ||
+      marked[1] != 0x1200000000ull)
+    return 2;
   uintptr_t object = (uintptr_t)&callback;
   value = 41;
   if ((uint32_t)((uint64_t (*)(void *))notify)(&object) != 42 ||
-      (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42)
+      (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42 ||
+      (uint32_t)((uint64_t (*)(void *))matches)(&object) != 42)
     return 1;
   value = 40;
-  return (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42;
+  return (uint32_t)((uint64_t (*)(void *))pick)(&object) != 42 ||
+         (uint32_t)((uint64_t (*)(void *))matches)(&object) != 40;
 }
 )C");
   }
