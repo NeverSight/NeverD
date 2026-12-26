@@ -27950,6 +27950,11 @@ leave both call lists unchanged. At the deadline, silence yields a timeout
 while an arrival yields readable data that the duplicate can still receive.
 Both outcomes must advance the monotonic clock by exactly one millisecond,
 including when the wait crosses a second boundary.
+
+On timeout, the guest closes both descriptors and reconnects to the same
+peer on the recycled FD. An explicit failure must replace the caller's
+`errno`; success must preserve it. A zero-timeout `poll` on the new socket
+still needs its own readiness observation, even at the old quiet deadline.
 Select `--backend hvf` on Apple Silicon to repeat the check with the signed
 native probe.
 
