@@ -1052,14 +1052,17 @@ bool MedLLVMEmitter::emitNativeSEH(
   // destroy information the output gate must retain.  optnone prevents a
   // trivial definition from acquiring a no-write/nounwind/willreturn summary
   // that makes an outer finally call dead; eh-asynch separately preserves the
-  // nested invoke edge.  Add these only after the atomic preflight has
-  // completed; the commit path below has no failure exits.
+  // nested invoke edge.  A source view has no such gate: it states the callback
+  // as a function of its own and optimizes it as any other, or the frame it
+  // keeps in memory hides which bits of an unknown value nothing reads.  Add
+  // these only after the atomic preflight has completed; the commit path below
+  // has no failure exits.
   for (const Region &R : Regions) {
     if (!R.Callback)
       continue;
     if (!R.Callback->hasFnAttribute(llvm::Attribute::NoInline))
       R.Callback->addFnAttr(llvm::Attribute::NoInline);
-    if (!R.Callback->isDeclaration())
+    if (!SourceView && !R.Callback->isDeclaration())
       R.Callback->addFnAttr(llvm::Attribute::OptimizeNone);
   }
 

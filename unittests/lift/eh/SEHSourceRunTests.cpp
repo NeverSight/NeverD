@@ -293,6 +293,15 @@ TEST(SEHSourceRuns, ACallbackReadsWhatAnotherCallbackWrote) {
   }
 }
 
+/// Filters that are more than a comparison: they change locals before they
+/// answer, call with a local's address, fill structures only they use, and read
+/// parts of registers. A filter printed as a function of its own keeps its
+/// locals in memory unless it is optimized like any other function.
+TEST(SEHSourceRuns, FiltersComputeWhatTheOriginalsDo) {
+  expectExportsRunAsOriginal(
+      {{"seh_filter_values.c"}, "seen 905 trace 4", "-O1"});
+}
+
 /// Arguments on the stack of functions whose handlers go on in a loop: there
 /// the frame's address joins the one the handler starts with. Unoptimized code
 /// reaches the frame through its frame register.

@@ -1731,9 +1731,12 @@ output finds that exact shape; the guard that turns interprocedural passes off
 in a module with an `optnone` definition (`registerOptNoneInterproceduralGuard`)
 leaves adapters out, since only the runtime takes an adapter's address. Any other callback keeps
 `llvm.localaddress()`, and the gate refuses one that uses the
-EstablisherFrame it is passed (`sehCallbackUsesOriginalFrame`). A helper a
-compiler outlined
-reads its parent's locals through `llvm.localrecover`, after
+EstablisherFrame it is passed (`sehCallbackUsesOriginalFrame`). Native IR marks
+callback definitions `optnone` to preserve the shape the gate checks. LLVM C
+optimizes each callback as a separate function. This exposes the bits the
+callback actually uses, so an unread part of a local cannot make the source
+trap on an unknown value. A helper outlined by the compiler reads its
+parent's locals through `llvm.localrecover`, after
 `llvm.eh.recoverfp` in a filter, which that frame is for, and stays accepted.
 Keeping the argument in a home (an alloca only loads and stores name, as a
 lifted register is) or in the callback's own frame is no use of it until a
