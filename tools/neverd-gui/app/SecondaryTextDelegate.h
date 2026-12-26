@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QFont>
+#include <QStringList>
 #include <QStyledItemDelegate>
 #include <optional>
 
@@ -13,7 +14,7 @@ class SecondaryTextDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int SecondaryTextRole = Qt::UserRole + 100;
   static constexpr int SearchAliasRole = Qt::UserRole + 101;
-  enum class Hint { Dimmed, FullContrast, Shortcut };
+  enum class Hint { Dimmed, FullContrast, Shortcut, Address };
   enum class Priority { Hint, Title };
 
   /// \p font, when given, is the font the secondary text prints in.
@@ -22,13 +23,24 @@ public:
                                  Hint hint = Hint::Dimmed,
                                  Priority priority = Priority::Hint);
 
+  void setSearchWords(const QStringList &words) { words_ = words; }
+
+  QSize sizeHint(const QStyleOptionViewItem &option,
+                 const QModelIndex &index) const override;
+  bool helpEvent(QHelpEvent *event, QAbstractItemView *view,
+                 const QStyleOptionViewItem &option,
+                 const QModelIndex &index) override;
   void paint(QPainter *painter, const QStyleOptionViewItem &option,
              const QModelIndex &index) const override;
 
 private:
+  int addressLine(const QStyleOptionViewItem &item,
+                  const QString &address) const;
+
   std::optional<QFont> font_;
   Hint hint_;
   Priority priority_;
+  QStringList words_;
 };
 
 } // namespace neverd::gui

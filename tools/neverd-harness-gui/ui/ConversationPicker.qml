@@ -45,10 +45,9 @@ SearchPicker {
     // last one is removed. Searching changes counts, not the controls.
     readonly property var found: {
         if (!query) return chats
-        const terms = query.split(/\s+/)
         return chats.filter(chat => {
             const text = (chat.project + " " + chat.title).toLowerCase()
-            return terms.every(term => text.includes(term))
+            return words.every(term => text.includes(term))
         })
     }
     readonly property var scopes: [
@@ -144,9 +143,9 @@ SearchPicker {
         required property int index
         readonly property bool current: index === picker.checkedIndex
         readonly property bool hot: hovered || pencil.hovered || pinButton.hovered
-        readonly property string overflow: label.truncated
-            ? (detail.truncated ? label.text + "\n" + detail.text : label.text)
-            : detail.truncated ? detail.text : ""
+        readonly property string overflow: label.clipped
+            ? (detail.clipped ? row.text + "\n" + detail.fullText : row.text)
+            : detail.clipped ? detail.fullText : ""
         readonly property bool showIcons: picker.results.showRowIcons(row)
         readonly property string status: modelData.status === "waiting" ? qsTr("Needs approval")
                                          : modelData.status === "running" ? qsTr("Running") : ""
@@ -160,7 +159,7 @@ SearchPicker {
         text: modelData.title
         highlighted: ListView.isCurrentItem
         Accessible.selected: current
-        Accessible.description: detail.text + (modelData.pinned ? " · " + qsTr("Pinned") : "")
+        Accessible.description: detail.fullText + (modelData.pinned ? " · " + qsTr("Pinned") : "")
         onClicked: picker.choose(index)
         background: Rectangle {
             radius: Theme.toolRadius
@@ -180,26 +179,25 @@ SearchPicker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 1
-                Text {
+                PickerLabel {
                     id: label
+                    highlighted: row.highlighted
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    text: row.text
+                    Layout.preferredWidth: 0
+                    fullText: row.text
+                    words: picker.words
                     font.weight: row.current ? Font.Medium : Font.Normal
-                    elide: Text.ElideMiddle
-                    horizontalAlignment: Text.AlignLeft
-                    color: row.highlighted ? Theme.menuSelectionText : Theme.menuText
                 }
-                Text {
+                PickerLabel {
                     id: detail
+                    highlighted: row.highlighted
+                    secondary: true
                     Layout.fillWidth: true
-                    textFormat: Text.PlainText
-                    text: row.modelData.project + (row.modelData.qualifier || "")
-                          + (row.modelData.hasDraft ? "  ·  " + qsTr("Draft") : "") + (row.status ? "  ·  " + row.status : "")
-                    elide: Text.ElideMiddle
-                    horizontalAlignment: Text.AlignLeft
-                    font.pointSize: Theme.smallPointSize
-                    color: row.highlighted && Theme.highContrast ? Theme.menuSelectionText : Theme.secondary
+                    Layout.preferredWidth: 0
+                    fullText: row.modelData.project + (row.modelData.qualifier || "")
+                              + (row.modelData.hasDraft ? "  ·  " + qsTr("Draft") : "") + (row.status ? "  ·  " + row.status : "")
+                    words: picker.words
+                    detailMatch: highlighted && words.some(word => row.modelData.project.toLowerCase().includes(word))
                 }
             }
             Text {
@@ -248,7 +246,7 @@ SearchPicker {
         ThemedToolTip {
             visible: row.hovered && !pencil.hovered && !pinButton.hovered && !picker.results.scrolling
                      && row.overflow !== "" && !(row.highlighted && picker.showingPreview)
-            text: label.text + "\n" + detail.text
+            text: row.text + "\n" + detail.fullText
         }
     }
 }

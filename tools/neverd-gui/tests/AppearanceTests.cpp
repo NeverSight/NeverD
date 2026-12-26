@@ -21,6 +21,7 @@
 #include "Docking.h"
 #include "EmptyState.h"
 #include "ExportDataDialog.h"
+#include "FilterExcerpt.h"
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
@@ -1811,6 +1812,17 @@ private slots:
       QVERIFY(luminance(fill) > luminance(surface));
       QVERIFY(contrast(theme.chrome("PlaceholderText"), fill) >= 4.5);
     }
+    // Clear the query, not the window. Keep the native trailing button,
+    // including its automatic visibility and keyboard focus behavior.
+    search->setText(QStringLiteral("preview"));
+    auto *clear = search->findChild<QToolButton *>();
+    QVERIFY(clear);
+    QTRY_VERIFY(clear->isVisible());
+    QCOMPARE(clear->icon().pixmap(16).toImage(),
+             rowIcon(QStringLiteral("output_clear")).pixmap(16).toImage());
+    QTest::mouseClick(clear, Qt::LeftButton);
+    QVERIFY(search->text().isEmpty());
+    QVERIFY(search->hasFocus());
     field->setFocus(Qt::BacktabFocusReason);
     QTRY_VERIFY(field->hasFocus());
     QCOMPARE(color(field, 0), theme.chrome("FieldFocus"));
@@ -2566,6 +2578,33 @@ private slots:
     QCOMPARE(places->width(), chosen);
   }
 
+  void longResultsKeepTheMatchedText() {
+    const QFontMetricsF metrics(qApp->font());
+    const QString prefix = QStringLiteral("DocumentHistory").repeated(5);
+    const QString suffix = QStringLiteral("Deployment").repeated(5);
+    const QString title = prefix + "Preview" + suffix;
+    const qreal width = metrics.horizontalAdvance("…oryPreviewDeplo…");
+    for (auto mode : {Qt::ElideRight, Qt::ElideMiddle}) {
+      const auto plain = metrics.elidedText(title, mode, width);
+      QVERIFY(!plain.contains("Preview"));
+      QCOMPARE(filterExcerpt(title, {}, metrics, width, mode), plain);
+      QCOMPARE(filterExcerpt(title, {"other"}, metrics, width, mode), plain);
+      const auto hit =
+          filterExcerpt(title, {"pREview", "other"}, metrics, width, mode);
+      QVERIFY(hit.contains("Preview"));
+      QVERIFY(hit.startsWith(QChar(0x2026)) && hit.endsWith(QChar(0x2026)));
+      QVERIFY(metrics.horizontalAdvance(hit) <= width);
+      // If even the hit between two ellipses won't fit, keep the name's
+      // identity rather than returning the same partial hit for every row.
+      const auto tiny = metrics.horizontalAdvance("…Preview…") - 1;
+      QCOMPARE(filterExcerpt(title, {"Preview"}, metrics, tiny, mode),
+               metrics.elidedText(title, mode, tiny));
+      const QString tail = prefix + "PreviewCard";
+      QVERIFY(filterExcerpt(tail, {"preview"}, metrics, width, mode)
+                  .endsWith("PreviewCard"));
+    }
+  }
+
   void commandPickerUsesOneSurface_data() { addControlThemes(); }
   void commandPickerUsesOneSurface() {
     QFETCH(int, mode);
@@ -2598,6 +2637,22 @@ private slots:
     const auto chord = keyHintSize(list.fontMetrics(), "Ctrl+Shift+P");
     QCOMPARE(chord.height(), single.height());
     QVERIFY(chord.width() > single.width());
+    const auto capImage = [chord](Qt::LayoutDirection direction) {
+      QImage image(chord, QImage::Format_ARGB32_Premultiplied);
+      image.fill(Qt::transparent);
+      QPainter painter(&image);
+      painter.setLayoutDirection(direction);
+      paintKeyHint(painter, image.rect(), QStringLiteral("⌘F"), Qt::gray);
+      painter.end();
+      return image;
+    };
+    QCOMPARE(capImage(Qt::RightToLeft), capImage(Qt::LeftToRight));
+
+    const auto match = theme.chrome("FilterMatch");
+    for (const auto &surface : {paper, theme.chrome("Base")})
+      for (auto role : {"ListSelection", "Hover", "MenuSelection"})
+        QVERIFY(contrast(match, over(theme.chrome(role), surface)) >=
+                (theme.highContrast() ? 7.0 : 4.5));
 
     // The shortcut sits on a second, tinted surface. Check the painted ink
     // on an unselected command, not the list's text against the window.

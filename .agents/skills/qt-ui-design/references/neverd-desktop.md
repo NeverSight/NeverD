@@ -1718,10 +1718,11 @@ replacement and deletion with Cancel as the default.
 - Use `makeFilterEdit` for a dedicated list filter. It shares the command
   center's 12 px lens and 6 px gap. The lens is painted, not a leading
   action: no click interception, tab stop or new shortcut. Mirror the text
-  margin on direction changes, keep Qt's clear button at the trailing end
-  and use `PlaceholderText` in every theme. Check an empty query, mixed
-  scripts and a long query in a narrow pane. A path or expression editor
-  is not a list filter, even if it has a clear button.
+  margin on direction changes. Keep Qt's trailing clear button; use the
+  clear-list glyph for filters only. Use `PlaceholderText` in every theme.
+  Check an empty query, mixed scripts and a long query in a narrow pane.
+  A path or expression editor is not a list filter, even if it has a
+  clear button.
 - Put noninteractive feedback on the viewport with `emptyStateLabel`, not
   in a selectable result. Do not cover a header, move keyboard focus or
   manufacture a default action. In Shortcuts, the command palette and Plugin
@@ -1779,6 +1780,18 @@ replacement and deletion with Cancel as the default.
   Jump addresses keep their space. A shortcut hint yields to the name. Use `SecondaryText`
   for descriptions, not a fixed opacity on the foreground: 60% text on
   white falls to 3.5:1 in Light+ and 4:1 in Light High Contrast.
+- Measure the palette's fixed space before resizing the hidden window.
+  Filter down to five commands and back to the whole list. Check that
+  the fifth row fits, the field stays put and Up wraps to that row.
+  Mark literal hits in command names, aliases and Jump names with
+  `FilterMatch` (also underline in high contrast), not a change of
+  weight or a second selection fill. Mirror key positions, not chords.
+  Repeat with the longest label **last**. A uniform list can let that
+  label set every row's width, pushing every address out of sight.
+  Keep the list as wide as its viewport and offer the uncut title on
+  hover as plain text. In a narrow Jump list put addresses on a second
+  line. Widen it again; the selected name, full address and preview
+  must stay together, without pulling a manual scroll to the selection.
 - Jump anywhere must preview what Return would use: an explicit selection,
   otherwise the text. A typed address need not match a name. Invalidate old
   responses before the typing delay, including on clear. Check ↓ then ↑,
@@ -3488,6 +3501,15 @@ the workbench.
   scroll away from the selection, and zero results. Use plain text, not
   rich text. Show folder names, not a column of repeated `./` at the
   project root. Do not read a file to preview its name.
+  Test a hit hidden by normal elision. Keep the original value for
+  assistive text, preview and activation. A short name can lend space
+  to a path. Tint matching metadata on the active row only. Size the
+  slot independently of the excerpt: feeding a Text label's width back
+  into its own content can reenter layout when filtering replaces rows.
+  Check fractional widths, including Arabic: after inserting an ellipsis,
+  shaping can change the width. Quick must not cut through a hit a second
+  time. Leave exact fits alone rather than padding every name.
+  Refine a query until the saved check disappears, then press Enter.
 - In **/copy**, for multi-line or elided code, use spare room above
   the picker for up to three plain, monospaced lines. Keep the list
   rooted at the composer. Copy the original with its indentation, not

@@ -861,7 +861,8 @@ void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
   face.radius = ::neverd::limits::gui_config::kWorkbenchStyleControlRadius;
   paintDeviceBox(painter, bounds, face);
   painter.setPen(ink);
-  painter.drawText(bounds, Qt::AlignCenter, keys);
+  // Mirror the keycap, not its chord (e.g. Command before F).
+  painter.drawText(bounds, Qt::AlignCenter | Qt::TextForceLeftToRight, keys);
 }
 
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,
@@ -1447,7 +1448,7 @@ int WorkbenchStyle::styleHint(StyleHint hint, const QStyleOption *option,
 }
 
 QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
-                                   const QWidget *) const {
+                                   const QWidget *widget) const {
   switch (pixmap) {
   // A file dialog's tool buttons and the places it lists.
   case SP_ArrowBack:
@@ -1504,6 +1505,10 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_TitleBarContextHelpButton:
     return icon(QStringLiteral("help"));
   case SP_LineEditClearButton:
+    // A filter clears the query, not the window or the underlying rows.
+    return widget && widget->property(SearchField).toBool()
+               ? rowIcon(QStringLiteral("output_clear"))
+               : icon(QStringLiteral("close_small"));
   case SP_TitleBarCloseButton:
   case SP_DockWidgetCloseButton:
   case SP_DialogCloseButton:

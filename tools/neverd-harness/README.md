@@ -568,6 +568,9 @@ from the project and conversation titles in either order. This searches
 titles, not messages or archived chats. The check marks the open chat;
 arrows and **Page Up/Down** move the highlight. **Enter** opens that chat
 and **Esc** returns without switching. The sidebar can stay hidden.
+In long chat, file and model names, the picker keeps the matching part
+visible when it fits. Move the highlight to read a clipped name below
+the list when space allows. **Enter** uses the full name.
 Use `/resume` with optional search words to open the same picker.
 **F2** or the pencil renames the highlighted chat without switching.
 

@@ -14,16 +14,19 @@
 
 #include "DesktopContrast.h"
 #include "DesktopFonts.h"
+#include "FilterExcerpt.h"
 #include "platform/AppearanceSettings.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
 
+#include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QScreen>
 #include <QStyleHints>
+#include <QTextLayout>
 
 namespace neverd::harness {
 namespace {
@@ -259,6 +262,30 @@ void HarnessAppearance::showTheme() {
   setProperty("shownOnce", true);
   Shown = mode;
   emit themeChanged();
+}
+
+QString HarnessAppearance::filterExcerpt(const QString &text,
+                                         const QStringList &words,
+                                         const QFont &font, qreal width) const {
+  // Cutting can change kerning and Arabic joining. If the shaped excerpt
+  // overflows even by a fraction, Quick elides the middle again, hiding
+  // the hit. Shrink only that cut, leaving exact fits alone.
+  const QFontMetricsF metrics(font);
+  for (qreal room = width; room > 0;) {
+    const auto shown =
+        gui::filterExcerpt(text, words, metrics, room, Qt::ElideMiddle);
+    if (shown == text || shown.isEmpty())
+      return shown;
+    QTextLayout layout(shown, font);
+    layout.beginLayout();
+    const auto line = layout.createLine();
+    layout.endLayout();
+    const int excess = qCeil(line.naturalTextWidth() - width);
+    if (excess <= 0)
+      return shown;
+    room -= excess;
+  }
+  return {};
 }
 
 QColor HarnessAppearance::chromeColor(const QString &name, int mode) const {

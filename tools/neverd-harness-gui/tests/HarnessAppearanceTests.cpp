@@ -13681,6 +13681,109 @@ FormScrollView {
     QVERIFY(QMetaObject::invokeMethod(picker.get(), "close"));
   }
 
+  void filteredTitleFitsWithoutAnotherCut() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/PickerLabel.qml")));
+    const QString text =
+        QStringLiteral("Design checklist for tablet and desktop: export the "
+                       "icons first and verify each localized label");
+    std::unique_ptr<QObject> label(component.createWithInitialProperties(
+        {{"fullText", text},
+         {"words", QStringList{QStringLiteral("export")}},
+         {"highlighted", true},
+         {"width", 480}}));
+    QVERIFY2(label, qPrintable(component.errorString()));
+    auto *slot = qobject_cast<QQuickItem *>(label.get());
+    QVERIFY(slot);
+    auto *title = visibleItem(slot, "pickerTitle");
+    QVERIFY(title);
+    // A fractional overhang used to let Quick put a second ellipsis
+    // through the very word being searched for at some widths.
+    for (int width = 160; width <= 400; ++width) {
+      slot->setWidth(width);
+      QCOMPARE(title->width(), width);
+      const auto shown = title->property("text").toString();
+      QVERIFY(shown.contains("export"));
+      QVERIFY2(!title->property("truncated").toBool(), qPrintable(shown));
+    }
+  }
+
+  void filteredPickerKeepsOriginalChoice() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQuickWindow window;
+    window.resize(540, 460);
+    QQuickItem field(window.contentItem());
+    field.setSize({470, 36});
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+
+    const QString id = QString(52, 'm') + "/Aurora-3/" + QString(52, 'z');
+    const QString alias = "Studio collection / Aurora edition";
+    const QVariantList models{
+        QVariantMap{{"id", "aurora-2"}},
+        QVariantMap{{"id", "tools"}, {"displayName", alias}},
+        QVariantMap{{"id", id}, {"displayName", "Studio"}}};
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ModelPicker.qml")));
+    std::unique_ptr<QObject> picker(component.createWithInitialProperties(
+        {{"parent", QVariant::fromValue(&field)},
+         {"fetching", false},
+         {"currentId", "aurora-2"},
+         {"models", models}}));
+    QVERIFY2(picker, qPrintable(component.errorString()));
+    QVERIFY(QMetaObject::invokeMethod(picker.get(), "show"));
+    auto *filter = picker->findChild<QQuickItem *>("modelFilter");
+    auto *list = picker->findChild<QQuickItem *>("modelChoices");
+    auto *preview = picker->findChild<QQuickItem *>("pickerPreview");
+    QVERIFY(list && filter && preview);
+    QTRY_VERIFY(filter->hasActiveFocus());
+    const auto current = [&] {
+      return list->property("currentItem").value<QQuickItem *>();
+    };
+    // A short ID can leave the entire matching alias visible.
+    filter->setProperty("text", "aurora");
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_COMPARE(list->property("currentIndex").toInt(), 1);
+    QVERIFY(current());
+    auto *detail = visibleItem(current(), "pickerDetail");
+    QVERIFY(detail);
+    QTRY_COMPARE(detail->property("text").toString(), alias);
+    QVERIFY(!detail->property("truncated").toBool());
+    QCOMPARE(detail->property("color").value<QColor>(),
+             appearance.chromeColor("FilterMatch", appearance.themeMode()));
+
+    // Refine a live query while the long row is highlighted. Both the
+    // delegates and their available widths change when the check goes away.
+    QTest::keyClick(&window, Qt::Key_Down);
+    QTRY_VERIFY(preview->isVisible());
+    filter->setProperty("text", "aurora-3");
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QTRY_VERIFY(preview->isVisible());
+    QCOMPARE(preview->property("text").toString(), id);
+    QVERIFY(current());
+    auto *title = visibleItem(current(), "pickerTitle");
+    QVERIFY(title);
+    const auto shown = title->property("text").toString();
+    QVERIFY(shown.contains("Aurora-3") && shown != id);
+    QVERIFY(!title->property("truncated").toBool());
+    QCOMPARE(current()->property("text").toString(), id);
+    QCOMPARE(picker->property("currentId").toString(), "aurora-2");
+    QVERIFY(filter->hasActiveFocus());
+    QSignalSpy selected(picker.get(), SIGNAL(selected(QString, int, QVariant)));
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTRY_COMPARE(selected.size(), 1);
+    QCOMPARE(selected.front().front().toString(), id);
+  }
+
   void modelLimitFollowsOnlyTheCurrentSelection() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());

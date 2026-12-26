@@ -24,6 +24,7 @@ Popup {
     property alias filterName: filter.objectName
     property alias listName: list.objectName
     readonly property string query: filter.text.trim().toLowerCase()
+    readonly property var words: query ? query.split(/\s+/) : []
     signal chosen(var entry)
 
     function show() { showWithQuery("") }
@@ -126,11 +127,11 @@ Popup {
                 text: modelData[picker.titleRole]
                 highlighted: ListView.isCurrentItem
                 readonly property bool showIcons: list.showRowIcons(row)
-                readonly property string overflow: titleLabel.truncated
-                    ? (detail.truncated ? row.text + "\n" + detail.text : row.text)
-                    : detail.truncated ? detail.text : ""
+                readonly property string overflow: titleLabel.clipped
+                    ? (detail.clipped ? row.text + "\n" + detail.fullText : row.text)
+                    : detail.clipped ? detail.fullText : ""
                 Accessible.selected: index === picker.checkedIndex
-                Accessible.description: detail.text
+                Accessible.description: detail.fullText
                 onClicked: picker.choose(index)
                 contentItem: RowLayout {
                     spacing: Theme.spaceSmall
@@ -145,25 +146,32 @@ Popup {
                             color: Theme.highContrast ? titleLabel.color : picker.inkFor(name)
                         }
                     }
-                    Text {
+                    PickerLabel {
                         id: titleLabel
+                        highlighted: row.highlighted
                         Layout.fillWidth: true
                         Layout.preferredWidth: 0
-                        horizontalAlignment: Text.AlignLeft
-                        text: row.text
-                        textFormat: Text.PlainText
-                        color: row.highlighted ? Theme.menuSelectionText : Theme.menuText
-                        elide: Text.ElideMiddle
+                        fullText: row.text
+                        words: picker.words
                     }
-                    Text {
+                    PickerLabel {
                         id: detail
-                        Layout.maximumWidth: row.availableWidth * 0.4
-                        visible: !!text
-                        text: row.modelData[picker.detailRole] === row.text ? "" : row.modelData[picker.detailRole] || ""
-                        textFormat: Text.PlainText
-                        font.pointSize: Theme.smallPointSize
-                        color: row.highlighted && Theme.highContrast ? Theme.menuSelectionText : Theme.secondary
-                        elide: Text.ElideMiddle
+                        highlighted: row.highlighted
+                        secondary: true
+                        // Let a short basename lend room to the folder. Size
+                        // the columns from originals, not their display copies.
+                        readonly property int marks: (picker.glyphFor ? 1 : 0) + (picker.checkedIndex >= 0 ? 1 : 0)
+                        readonly property real spare: row.availableWidth - marks * (Theme.iconSize + Theme.spaceSmall)
+                                                     - Theme.spaceSmall - Math.ceil(Theme.baseMetrics.advanceWidth(row.text))
+                        Layout.maximumWidth: Math.max(row.availableWidth * 0.4, spare)
+                        Layout.preferredWidth: Math.ceil(metrics.advanceWidth(fullText))
+                        FontMetrics { id: metrics; font: detail.font }
+                        visible: !!fullText
+                        fullText: row.modelData[picker.detailRole] === row.text ? "" : row.modelData[picker.detailRole] || ""
+                        words: picker.words
+                        horizontalAlignment: Text.AlignRight
+                        detailMatch: highlighted && words.some(word =>
+                            !row.text.toLowerCase().includes(word) && fullText.toLowerCase().includes(word))
                     }
                     Icon {
                         name: "check"
@@ -171,13 +179,13 @@ Popup {
                         Layout.preferredWidth: Theme.iconSize
                         Layout.preferredHeight: Theme.iconSize
                         opacity: row.showIcons && row.index === picker.checkedIndex ? 1 : 0
-                        color: titleLabel.color
+                        color: Theme.highContrast ? titleLabel.color : Theme.activityInk
                     }
                 }
                 ThemedToolTip {
                     visible: row.hovered && !list.scrolling && row.overflow !== ""
                              && !(row.highlighted && picker.showingPreview)
-                    text: detail.text ? titleLabel.text + "\n" + detail.text : titleLabel.text
+                    text: detail.fullText ? row.text + "\n" + detail.fullText : row.text
                 }
                 background: Rectangle {
                     radius: Theme.toolRadius

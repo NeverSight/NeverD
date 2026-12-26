@@ -18,6 +18,7 @@
 
 #include <QDialogButtonBox>
 #include <QFontInfo>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -38,6 +39,29 @@ namespace neverd::gui {
 namespace {
 constexpr char HistoryKey[] = "jump/history";
 constexpr int AddressRole = Qt::UserRole;
+
+// A uniform list caches the row height across splitter drags. Only
+// relayout when the address switches between one and two lines.
+class JumpMatches final : public QListWidget {
+public:
+  using QListWidget::QListWidget;
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    QListWidget::resizeEvent(event);
+    if (event->size().width() == event->oldSize().width() || !count() ||
+        sizeHintForRow(0) == visualItemRect(item(0)).height())
+      return;
+    // Keep a visible target in view, but don't pull someone who scrolled
+    // away from it back to the selection.
+    auto *current = currentItem();
+    const bool visible =
+        current && viewport()->rect().intersects(visualItemRect(current));
+    doItemsLayout();
+    if (visible)
+      scrollToItem(current);
+  }
+};
 
 // A preview narrower than the match list can show just the gutter.
 // Rotate the same panes so selection, focus and divider sizes survive.
@@ -95,7 +119,7 @@ void JumpDialog::remember(const QString &text) {
 JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
                        std::optional<Address> here, QWidget *parent)
     : QDialog(parent), session_(session), input_(makeFilterEdit(this)),
-      matches_(new QListWidget(this)), hint_(new QLabel(this)),
+      matches_(new JumpMatches(this)), hint_(new QLabel(this)),
       preview_(new ListingView(session, space, this)), here_(here) {
   setWindowTitle(tr("Jump anywhere"));
   setWindowIcon(icon(QStringLiteral("jump")));
@@ -114,15 +138,25 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   input_->installEventFilter(this);
   layout->addWidget(input_);
   // Keep history and search results at the same scale as chooser rows.
-  const int side = ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  namespace config = ::neverd::limits::gui_config;
+  const int side = config::kWorkbenchStyleSmallIconSize;
   matches_->setObjectName(QStringLiteral("jumpMatches"));
   matches_->setIconSize(QSize(side, side));
   matches_->setUniformItemSizes(true);
-  // Names read in the list's font; their addresses line up at the right.
+  // Narrow matches keep the full address beneath the name.
   QFont addresses = Theme::instance().codeFont();
   addresses.setPointSizeF(QFontInfo(matches_->font()).pointSizeF());
-  matches_->setItemDelegate(new SecondaryTextDelegate(
-      addresses, matches_, SecondaryTextDelegate::Hint::FullContrast));
+  // A splitter can still collapse the list, but while visible it
+  // needs room for one complete address even with a scrollbar.
+  const auto sample = displayAddress(0, session.bitness() == 64 ? 16 : 8);
+  matches_->setMinimumWidth(
+      QFontMetrics(addresses).horizontalAdvance(sample) + side +
+      config::kSecondaryTextDelegateSecondaryGap +
+      2 * config::kSecondaryTextDelegateSecondaryMargin +
+      matches_->style()->pixelMetric(QStyle::PM_ScrollBarExtent));
+  auto *names = new SecondaryTextDelegate(addresses, matches_,
+                                          SecondaryTextDelegate::Hint::Address);
+  matches_->setItemDelegate(names);
   // The preview shows where Enter goes while the typing stays in the field.
   preview_->setObjectName(QStringLiteral("jumpPreview"));
   preview_->setFocusPolicy(Qt::NoFocus);
@@ -183,7 +217,7 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   debounce_.setSingleShot(true);
   debounce_.setInterval(::neverd::limits::gui::kJumpDialogSearchDebounceMs);
   connect(&debounce_, &QTimer::timeout, this, &JumpDialog::search);
-  const auto refresh = [this, ok] {
+  const auto refresh = [this, ok, names] {
     // Retire both requests immediately. Clearing the list is not a user
     // selection and must not start a second lookup ahead of the debounce.
     ++serial_;
@@ -197,7 +231,9 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
     namesPending_ = false;
     previewHint_->hide();
     hint_->clear();
-    const bool empty = input_->text().trimmed().isEmpty();
+    const auto term = input_->text().trimmed();
+    const bool empty = term.isEmpty();
+    names->setSearchWords(empty ? QStringList{} : QStringList{term});
     ok->setEnabled(!empty);
     if (empty)
       showRecent();
@@ -267,8 +303,9 @@ void JumpDialog::search() {
                                        : "functions";
           auto *item = new QListWidgetItem(
               rowIcon(iconName), row.value("name").toString(), matches_);
-          item->setData(SecondaryTextDelegate::SecondaryTextRole,
-                        displayAddress(*address, digits));
+          const auto label = displayAddress(*address, digits);
+          item->setData(SecondaryTextDelegate::SecondaryTextRole, label);
+          item->setData(Qt::AccessibleDescriptionRole, label);
           item->setData(AddressRole, hexAddress(*address));
         }
         namesPending_ = false;
