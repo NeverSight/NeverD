@@ -1662,6 +1662,71 @@ bool hasOpaqueCoordinate(const SymContext &Ctx, SymRef T) {
 }
 } // namespace
 
+// Check a small product identity over *independent* digits. Reopen the
+// word on both sides without consulting the reconstructed coefficients.
+// Either right shift reconstructs the high bits: the sign fill falls off
+// after shifting back. Keep the digit nodes themselves opaque.
+bool proveSplitProductIdentity(SymContext &Ctx, SymRef Before, SymRef After,
+                               const MBAOptions &Opts) {
+  const unsigned Width = Ctx.width(Before);
+  if (Opts.VerifySamples <= 1 || Ctx.width(After) != Width ||
+      Ctx.op(Before) != SymOp::Add ||
+      Ctx.numOperands(Before) > limits::kMaxQuadraticRowTerms ||
+      readingCost(Ctx, Before) > limits::kStructuralFactorMaxEdges ||
+      readingCost(Ctx, After) > limits::kStructuralFactorMaxEdges)
+    return false;
+  SymRef Middle;
+  for (auto T : Ctx.operands(Before)) {
+    if (Ctx.op(T) != SymOp::Mul)
+      continue;
+    for (auto F : Ctx.operands(T))
+      if (Ctx.op(F) == SymOp::ZExt &&
+          Ctx.op(Ctx.operand(F, 0)) == SymOp::Extract)
+        Middle = F;
+  }
+  if (!Middle)
+    return false;
+  auto E = Ctx.operand(Middle, 0), Word = Ctx.operand(E, 0);
+  const unsigned A = Ctx.node(E).Aux, B = A + Ctx.width(E);
+  if (Ctx.width(Word) != Width || !A || B >= Width)
+    return false;
+  // Limit the secondary proof to the cost of checking the requested
+  // assignments. Reserve one traversal for substitution. An incomplete
+  // identity check falls back to the complete sample stream.
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  const size_t Nodes = readingCost(Ctx, Before) + readingCost(Ctx, After);
+  const size_t Bytes =
+      Nodes * (sizeof(SymNode) + 4 * sizeof(SymRef) + Words * sizeof(uint64_t));
+  if (Bytes > Opts.MaxTableBytes)
+    return false;
+  WorkBudget Proof(llvm::SaturatingMultiply(
+      Words * Nodes, static_cast<size_t>(Opts.VerifySamples - 1)));
+  const auto Low =
+      Ctx.mkAnd(Word, Ctx.mkConst(llvm::APInt::getLowBitsSet(Width, A)));
+  const auto Upper = Ctx.mkAnd(
+      Word, Ctx.mkConst(llvm::APInt::getHighBitsSet(Width, Width - A)));
+  auto Shift = Ctx.mkConst(Width, B);
+  // Multiplying a logical shift back by its scale would rebuild
+  // the very mask we need to expand. Use the signed digit instead;
+  // a logical digit differs by the sign bit at position Width-B.
+  const auto High = Ctx.mkAShr(Word, Shift);
+  const auto Unsigned = Ctx.mkLShr(Word, Shift);
+  auto SignMask = Ctx.mkAShr(Word, Ctx.mkConst(Width, Width - 1));
+  auto Logical =
+      Ctx.mkSub(High, Ctx.mkShl(SignMask, Ctx.mkConst(Width, Width - B)));
+  const auto Tail = Ctx.mkAdd(Ctx.mkShl(Middle, Ctx.mkConst(Width, A)),
+                              Ctx.mkShl(High, Shift));
+  auto Expanded =
+      Ctx.substituteAll({Before, After}, {{Word.index(), Ctx.mkAdd(Low, Tail)},
+                                          {Upper.index(), Tail},
+                                          {Middle.index(), Middle},
+                                          {Low.index(), Low},
+                                          {High.index(), High},
+                                          {Unsigned.index(), Logical}});
+  return proveArithmeticIdentity(Ctx, Expanded[0], Expanded[1], Proof,
+                                 Opts.MaxTableBytes - Bytes, false);
+}
+
 SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
                          WorkBudget &Budget, bool &Complete) {
   if (Ctx.op(Root) == SymOp::Mul) {

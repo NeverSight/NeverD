@@ -26219,6 +26219,14 @@ divisible by `2^a` and shifting it by `b-a` gives the second. When a row is inco
 the simplifier checks whether the remaining work can cover expansion.
 It can still share factors without assuming the missing products.
 
+For small sums of wide products, a separate check expands the word
+in both the source and the result into disjoint digits. It represents
+the difference between logical and arithmetic right shifts explicitly
+and compares the resulting modular polynomials. A complete identity
+covers every assignment. If substitution or normalization cannot prove
+the identity within the verification allowance, the original sample
+check runs in full.
+
 When twice the common cut reaches the native word width, only one high
 digit at a time can contribute to a product of low fields. Each repeated
 word contributes its multiplicity to the correction. Signed and unsigned

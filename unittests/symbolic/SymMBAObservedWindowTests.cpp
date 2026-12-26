@@ -1,6 +1,7 @@
 //===- SymMBAObservedWindowTests.cpp - Symbolic regressions
 //----------------===//
 
+#include "../../lib/symbolic/mba/SymMBADetail.h"
 #include "gtest/gtest.h"
 
 #include "neverd/solver/BitVectorSolver.h"
@@ -842,6 +843,56 @@ TEST(SymMBAObservedWindow, RetainsTheLastBitOfAPerturbedTriangle) {
     for (uint64_t T : {1u, 2u, 37u, 2047u})
       ASSERT_EQ(Plan.evalU64({T, V}), (T * T * T * Value) & 2047);
   }
+}
+
+TEST(SymMBAObservedWindow, ChecksSplitProductsIndependentlyOfTheReading) {
+  constexpr unsigned W = 257, A = 64, B = 127;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto LowBits = llvm::APInt::getLowBitsSet(W, A);
+  auto Low = C.mkAnd(Y, C.mkConst(LowBits));
+  auto Middle = C.mkZExt(C.mkExtract(Y, A, B - A), W);
+  auto Signed = C.mkAShr(Y, C.mkConst(W, B));
+  auto High = C.mkLShr(Y, C.mkConst(W, B));
+  auto Power = [&](unsigned N) {
+    return C.mkConst(llvm::APInt::getOneBitSet(W, N));
+  };
+  auto Square = C.mkMul({X, Y, Y});
+  auto Row = [&](SymRef L) {
+    return C.mkAdd({C.mkMul({X, L, L}),
+                    C.mkMul({Power(2 * A), X, Middle, Middle}),
+                    C.mkMul({Power(A + 1), X, L, Middle}),
+                    C.mkMul({Power(B + 1), X, L, High}),
+                    C.mkMul({Power(A + B + 1), X, Middle, Signed}),
+                    C.mkMul({Power(2 * B), X, Signed, High})});
+  };
+  MBAOptions Opts;
+  auto Source = Row(Low);
+  EXPECT_TRUE(detail::proveSplitProductIdentity(C, Source, Square, Opts));
+  auto WithSign = C.mkAdd(Square, C.mkMul({X, Low, Signed}));
+  auto WithZero = C.mkAdd(Source, C.mkMul({X, Low, High}));
+  EXPECT_FALSE(detail::proveSplitProductIdentity(C, WithZero, WithSign, Opts));
+  auto Lost = C.mkMul({Power(W - 1), X, High, High});
+  EXPECT_FALSE(detail::proveSplitProductIdentity(C, Source,
+                                                 C.mkAdd(Square, Lost), Opts));
+  LowBits.setBit(W - 2);
+  auto Broken = Row(C.mkAnd(Y, C.mkConst(LowBits)));
+  Opts.MaxWork = 128;
+  Opts.VerifySamples = 0;
+  auto Short = simplifyMBADeep(C, Broken, Opts);
+  auto Input = llvm::APInt::getOneBitSet(W, W - 2);
+  Input.setBit(0);
+  auto Eval = [&](SymRef E) {
+    return SymEvalPlan(C, E).eval({llvm::APInt(W, 1), Input});
+  };
+  EXPECT_EQ(Eval(Short.Expr), Eval(Broken));
+  EXPECT_NE(Eval(Short.Expr), Eval(Square));
+  Opts.VerifySamples = 1;
+  EXPECT_FALSE(detail::proveSplitProductIdentity(C, Source, Square, Opts));
+  EXPECT_EQ(simplifyMBADeep(C, Source, Opts).Expr, Square);
+  Opts.VerifySamples = 64;
+  Opts.MaxTableBytes = 0;
+  EXPECT_FALSE(detail::proveSplitProductIdentity(C, Source, Square, Opts));
 }
 
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
