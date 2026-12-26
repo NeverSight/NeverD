@@ -5,6 +5,7 @@ import contextlib
 import io
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts import check_gui_icons as icons
 
@@ -30,7 +31,9 @@ class CheckGuiIconsTest(unittest.TestCase):
 
     def test_repository_icons_draw_lines_on_whole_pixels(self) -> None:
         allowed = icons.allowed_icons(icons.RECORD)
-        problems = [problem for path in sorted(icons.ICONS.glob("*.svg"))
+        files = sorted(icons.ICONS.glob("*.svg"))
+        self.assertTrue(files, f"No SVG icons in {icons.ICONS}")
+        problems = [problem for path in files
                     for problem in icons.check_icon(path, allowed)]
         self.assertEqual(problems, [])
 
@@ -122,6 +125,23 @@ class CheckGuiIconsTest(unittest.TestCase):
                 problems = icons.check_icon(path, set())
                 self.assertEqual(len(problems), 1)
                 self.assertIn("bad-size.svg:", problems[0])
+
+    def test_main_rejects_missing_or_empty_icon_directory(self) -> None:
+        for directory in (self.root, self.root / "missing"):
+            with self.subTest(directory=directory):
+                stderr, stdout = io.StringIO(), io.StringIO()
+                with patch.object(icons, "ICONS", directory), \
+                        contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
+                    self.assertEqual(icons.main([]), 1)
+                self.assertIn("No SVG icons", stderr.getvalue())
+                self.assertEqual(stdout.getvalue(), "")
+
+    def test_main_accepts_explicit_icon_with_empty_default_directory(self) -> None:
+        default = self.root / "empty"
+        default.mkdir()
+        good = self.icon('<path d="M6 4.5h8.5" stroke="#3B4250"/>')
+        with patch.object(icons, "ICONS", default), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(icons.main([str(good)]), 0)
 
     def test_main_reports_and_fails(self) -> None:
         bad = self.icon('<path d="M6 4h8.5" stroke="#3B4250"/>', name="bad")
