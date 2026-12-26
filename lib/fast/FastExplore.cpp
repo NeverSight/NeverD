@@ -1458,14 +1458,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Refused = true;
             return;
           }
-          if (!Function.UsesUnfollowed && UnfollowedBegin != UnfollowedEnd) {
+          if (!Part.NamesUnfollowed && UnfollowedBegin != UnfollowedEnd) {
             const auto Unfollowed = [&](const NdVar &Var) {
               return Var.isReg() && Var.Offset >= UnfollowedBegin &&
                      Var.Offset < UnfollowedEnd;
             };
-            Function.UsesUnfollowed = Unfollowed(Op.Output);
+            Part.NamesUnfollowed = Unfollowed(Op.Output);
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
-              Function.UsesUnfollowed |= Unfollowed(Op.Inputs[Input]);
+              Part.NamesUnfollowed |= Unfollowed(Op.Inputs[Input]);
+            Function.UsesUnfollowed |= Part.NamesUnfollowed;
           }
           // A value of ten bytes is x87's, a floating value however it is
           // moved.

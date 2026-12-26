@@ -103,8 +103,11 @@ struct StackUse {
 StackUse stackUse(const ExploredFunction &Function,
                   const ExploredInstruction &Insn) {
   StackUse Use;
-  // FNINIT empties the stack without naming any of its registers.
-  if (!Function.UsesUnfollowed && !Insn.Intrinsic)
+  // FNINIT empties the stack without naming any of its registers, and
+  // FINCSTP moves its top.
+  if (!Insn.Intrinsic &&
+      (!Function.UsesUnfollowed ||
+       (!Insn.NamesUnfollowed && Insn.StackIn == Insn.StackOut)))
     return Use;
   constexpr int Half = StackRegisters / 2;
   Use.Pops =
@@ -480,8 +483,7 @@ bool neverd::fast::rebaseX87Stack(ExploredFunction &Function,
       if (Named)
         if (const unsigned By =
                 ((EmptyTop - Holds) - Insn.StackIn) & (StackRegisters - 1)) {
-          // Shared scalar lifts never name an x87 register.
-          if (!Insn.Template)
+          if (Insn.NamesUnfollowed)
             for (WalkOp &Op : Function.Ops.edit(Insn)) {
               shift(Op.Output, By);
               for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)

@@ -118,6 +118,9 @@ struct ExploredInstruction {
   /// A listing-only instruction with no LowIR. A zero size denotes a
   /// diagnostic where there was no trustworthy instruction boundary.
   uint8_t Gap : 1 = 0;
+  /// One of its operations names a register UsesUnfollowed is about, as a
+  /// few of the instructions of a function that uses them do.
+  bool NamesUnfollowed : 1 = false;
   /// A return: the bytes it takes off the stack beside the address it
   /// returns to.
   uint16_t Pops = 0;
