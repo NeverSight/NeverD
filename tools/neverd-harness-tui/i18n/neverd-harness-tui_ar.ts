@@ -761,6 +761,58 @@ F10      خروج
       <source>F3 Models  F5 Save  Esc Back</source>
       <translation>F3 النماذج  F5 حفظ  Esc رجوع</translation>
     </message>
+    <message>
+      <source>Y Confirm   Esc Cancel   PgUp/PgDn Scroll</source>
+      <translation>Y تأكيد   Esc إلغاء   PgUp/PgDn تمرير</translation>
+    </message>
+    <message>
+      <source>F5 Save   Enter New line   Ctrl-U Clear   Esc Cancel</source>
+      <translation>F5 حفظ   Enter سطر جديد   Ctrl-U مسح   Esc إلغاء</translation>
+    </message>
+    <message>
+      <source>Enter a non-negative whole number.</source>
+      <translation>أدخل عددًا صحيحًا غير سالب.</translation>
+    </message>
+    <message>
+      <source>Saved %1</source>
+      <translation>تم حفظ %1</translation>
+    </message>
+    <message>
+      <source>This text contains terminal control characters.</source>
+      <translation>يتضمن هذا النص محارف تحكّم خاصة بالطرفية.</translation>
+    </message>
+    <message>
+      <source>Unsaved file edits will be discarded.</source>
+      <translation>ستُفقد التعديلات غير المحفوظة على الملفات.</translation>
+    </message>
+    <message>
+      <source>One argument per line. Do not enter secrets.</source>
+      <translation>أدخل وسيطًا واحدًا في كل سطر. لا تدخل أي معلومات سرية.</translation>
+    </message>
+    <message>
+      <source>Close the workspace and run the NeverD updater?</source>
+      <translation>هل تريد إغلاق مساحة العمل وتشغيل أداة تحديث NeverD؟</translation>
+    </message>
+    <message>
+      <source>Links and file locations</source>
+      <translation>الروابط ومواقع الملفات</translation>
+    </message>
+    <message>
+      <source>Open in browser?</source>
+      <translation>هل تريد الفتح في المتصفح؟</translation>
+    </message>
+    <message>
+      <source>The installed neverd update command is missing.</source>
+      <translation>تعذّر العثور على أمر neverd update في التثبيت.</translation>
+    </message>
+    <message>
+      <source>Quick access</source>
+      <translation>وصول سريع</translation>
+    </message>
+    <message>
+      <source>Go to source</source>
+      <translation>الانتقال إلى المصدر</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

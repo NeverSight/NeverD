@@ -51,6 +51,11 @@ def exercise(tui, cli, root, server):
         view.expect("MIDDLE 0022")
         view.resize(125)
         view.expect("MIDDLE 0022")
+        # The action menu is local to the page, including the scroll position.
+        view.write(b"\r")
+        view.expect("Attach as reference")
+        view.write(b"\x1b")
+        view.expect(middle_range, "MIDDLE 0022", "P Previous   R First   N Next")
         view.write(b"n")
         view.expect(f"Bytes {len(first) + len(middle) + 1}–{len(content)}",
                     "Last page", "LAST page payload", "P Previous   R First   A Attach")

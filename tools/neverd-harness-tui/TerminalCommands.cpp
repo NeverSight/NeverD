@@ -1,0 +1,525 @@
+//===- TerminalCommands.cpp - Terminal commands and navigation ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Route keys to the active conversation and keep local commands out of
+/// prompts.
+
+#include "TerminalScreen.h"
+
+#include <QRegularExpression>
+#include <QTextBoundaryFinder>
+#include <algorithm>
+#include <utility>
+
+namespace neverd::harness::terminal {
+
+SideChatClient *WorkspaceScreen::side() const {
+  auto *current = Client.sideChat();
+  return current && !SideId.isEmpty() && current->id() == SideId ? current
+                                                                 : nullptr;
+}
+
+bool WorkspaceScreen::running() const {
+  return isSide() ? side()->running() : Client.running();
+}
+QVariantMap WorkspaceScreen::usage() const {
+  return isSide() ? side()->contextUsage() : Client.contextUsage();
+}
+QVariantMap WorkspaceScreen::sessionModel() const {
+  return isSide() ? Client.sideSessionModel() : Client.sessionModel();
+}
+QVariantList WorkspaceScreen::attachments() const {
+  return isSide() ? side()->draftContext() : Client.draftContext();
+}
+QVariantList WorkspaceScreen::pending() const {
+  return isSide() ? side()->pendingInputs() : Client.pendingInputs();
+}
+bool WorkspaceScreen::paused() const {
+  return isSide() ? side()->queuePaused() : Client.queuePaused();
+}
+int WorkspaceScreen::stashed() const {
+  return isSide() ? side()->stashedCursor() : Client.stashedCursor();
+}
+void WorkspaceScreen::stop() {
+  if (auto *target = side())
+    target->cancel();
+  else
+    Client.cancelRun();
+}
+
+void WorkspaceScreen::refreshMessages() {
+  Messages = isSide() ? side()->messages() : Client.messages();
+  TranscriptDirty = true;
+  if (Current == Page::Search)
+    SearchDirty = true;
+}
+
+void WorkspaceScreen::watchSide() {
+  auto *current = Client.sideChat();
+  if (ObservedSide == current)
+    return;
+  if (ObservedSide)
+    disconnect(ObservedSide, nullptr, this, nullptr);
+  ObservedSide = current;
+  if (!current)
+    return;
+  const auto repaint = [this] {
+    if (!isSide())
+      return;
+    if (Current == Page::Activity)
+      activity();
+    Screen.PostEvent(Event::Custom);
+  };
+  connect(current, &SideChatClient::messagesChanged, this, [this, repaint] {
+    if (isSide()) {
+      refreshMessages();
+      repaint();
+    }
+  });
+  connect(current, &SideChatClient::draftChanged, this, [this, repaint] {
+    if (isSide() && !Ticket && !SaveDraft.isActive() && Client.connected())
+      restoreDraft();
+    repaint();
+  });
+  connect(current, &SideChatClient::runChanged, this, repaint);
+  connect(current, &SideChatClient::runChanged, this, [this] {
+    if (isSide())
+      usageAlert();
+  });
+  connect(current, &SideChatClient::titleChanged, this, repaint);
+}
+
+void WorkspaceScreen::switchChat(bool useSide) {
+  SaveDraft.stop();
+  syncSession();
+  watchSide();
+  SideId = useSide && Client.sideChat() ? Client.sideChat()->id() : QString{};
+  Located.reset();
+  Follow = true;
+  Feedback.clear();
+  restoreDraft();
+  refreshMessages();
+  chat();
+  auto it = State.interruptedDrafts.find(chatKey());
+  if (it != State.interruptedDrafts.end()) {
+    it.value().removeAll(QString::fromStdString(Draft));
+    if (it.value().isEmpty())
+      State.interruptedDrafts.erase(it);
+    else
+      Feedback = TerminalText::tr("Reconnected. Review the conversation and "
+                                  "recover interrupted input in Ctrl-P.");
+  }
+}
+
+void WorkspaceScreen::resetActions() {
+  snapshotFile();
+  PendingModes.clear();
+  if (!PendingInspection.isEmpty())
+    Client.dismissPendingViews();
+  PendingInspection.clear();
+  EvidenceId.clear();
+  PendingReview = false;
+  if (ToolRequest && GatewayTest && Client.connected())
+    Client.manageTools({"cancel-test"});
+  ToolRequest = 0;
+  ToolProfile.clear();
+  ToolImport.clear();
+  OnUpdates = false;
+  ReaderKeys.clear();
+  ReaderLayout = {};
+  ReaderLanguage.clear();
+  ReaderWidth = 0;
+  LayoutWidth = 0;
+  ReaderFinding = false;
+  ReaderHits.clear();
+  ReaderMatch = -1;
+  ReaderQuery.clear();
+  GitReady = {};
+  if (CheckingContext && Client.connected())
+    Client.cancelModelContext();
+  CheckingContext = false;
+  if (CheckingConnection && Client.connected() && Client.testingConnection())
+    Client.cancelConnectionTest();
+  CheckingConnection = false;
+  if (!AdvisorRequest.isEmpty()) {
+    const auto id = std::exchange(AdvisorRequest, {});
+    if (Client.connected())
+      Client.cancelAdvisor(id);
+  }
+  Back = {};
+  Accept = {};
+  More = {};
+  MoreLabel.clear();
+  Slash = false;
+  AcceptField = {};
+  Choices.clear();
+  Sections.clear();
+  Section = 0;
+}
+
+void WorkspaceScreen::confirm(QString title, QString detail, Action action,
+                              Action back) {
+  reader(std::move(title), std::move(detail));
+  Current = Page::Confirm;
+  Accept = std::move(action);
+  Back = std::move(back);
+}
+
+void WorkspaceScreen::edit(QString title, QString initial,
+                           std::function<bool(QString)> action) {
+  ask(std::move(title), std::move(initial), std::move(action));
+  Multiline = true;
+}
+
+void WorkspaceScreen::details(QString title, QString body, QString button,
+                              Action more) {
+  reader(std::move(title), std::move(body));
+  MoreLabel = std::move(button);
+  More = std::move(more);
+}
+
+void WorkspaceScreen::command(QString token, QString label, Action action,
+                              QString aliases) {
+  Choices.push_back({std::move(label), std::move(action), std::move(token),
+                     std::move(aliases)});
+}
+
+void WorkspaceScreen::addCommands() {
+  settingsCommands();
+  modelCommands();
+  if (!ProjectId.isEmpty()) {
+    sessionCommands();
+    contextCommands();
+    projectCommands();
+    researchCommands();
+  }
+}
+
+// Build tabs against the current set of actions. A side chat, a pending
+// approval and a workspace with no project all expose different commands.
+void WorkspaceScreen::buildSections() {
+  const auto section = [this](QString name, QStringList order,
+                              bool quick = false) {
+    PickerSection tab{std::move(name), {}};
+    if (quick) {
+      // Recovery actions always precede the first named command.
+      for (size_t i = 0; i < Choices.size() && Choices[i].Command.isEmpty();
+           ++i)
+        tab.Items.push_back(i);
+    }
+    for (const auto &token : order)
+      for (size_t i = 0; i < Choices.size(); ++i)
+        if (Choices[i].Command == token)
+          tab.Items.push_back(i);
+    if (!tab.Items.empty())
+      Sections.push_back(std::move(tab));
+  };
+  QStringList common{
+      "resume", "new",  "find",  "messages", "evidence",  "context",  "preview",
+      "side",   "main", "files", "progress", "chatmodel", "settings", "help"};
+  if (needsSetup())
+    common.prepend("model");
+  if (!Client.analysisObjectApprovals().isEmpty())
+    common.prepend("approvals");
+  section(TerminalText::tr("Quick access"), common, true);
+  section(guiText("SidePanel", "Chat"),
+          {"resume",  "new",      "next",      "previous", "back",
+           "forward", "find",     "messages",  "outline",  "links",
+           "copy",    "edit",     "rewind",    "branch",   "fork",
+           "side",    "main",     "inherited", "history",  "prompts",
+           "stash",   "progress", "queue",     "",         "stop",
+           "pin",     "rename",   "export",    "archived", "archive",
+           "delete"});
+  section(guiText("ContextMeter", "Context"),
+          {"evidence", "context", "attachments", "detach", "preview", "compact",
+           "transfer", "usage", "execution"});
+  section(guiText("PromptSettings", "Project"),
+          {"workspace", "project", "files", "tabs", "open", "create", "git",
+           "objects", "inspect", "review", "approvals"});
+  section(guiText("SidePanel", "Research"),
+          {"research", "goal", "memory", "experts", "batch"});
+  section(guiText("ProjectSidebar", "Settings"),
+          {"settings", "language", "appearance", "model", "chatmodel", "effort",
+           "advanced", "connection", "advisor", "prompt", "tools", "access",
+           "backups", "updates", "help", "quit"});
+  PickerSection all{guiText("ConversationPicker", "All"), {}};
+  for (size_t i = 0; i < Choices.size(); ++i)
+    all.Items.push_back(i);
+  Sections.push_back(std::move(all));
+}
+
+namespace {
+bool commandAlias(const Choice &choice, const QString &token) {
+  return !token.isEmpty() && !choice.Aliases.isEmpty() &&
+         choice.Aliases.split(' ', Qt::SkipEmptyParts)
+             .contains(token, Qt::CaseInsensitive);
+}
+bool matchesToken(const Choice &choice, const QString &token) {
+  return !choice.Command.isEmpty() &&
+         (choice.Command.compare(token, Qt::CaseInsensitive) == 0 ||
+          commandAlias(choice, token));
+}
+} // namespace
+
+std::vector<size_t> WorkspaceScreen::matches() const {
+  std::vector<size_t> matching;
+  if (Current != Page::Commands) {
+    const auto words = Filter.simplified().split(' ', Qt::SkipEmptyParts);
+    const auto match = [&](size_t i) {
+      return std::all_of(
+          words.cbegin(), words.cend(), [&](const QString &word) {
+            return Choices[i].Label.contains(word, Qt::CaseInsensitive) ||
+                   Choices[i].Aliases.contains(word, Qt::CaseInsensitive);
+          });
+    };
+    if (Current == Page::Sessions && Section < Sections.size()) {
+      for (auto index : Sections[Section].Items)
+        if (match(index))
+          matching.push_back(index);
+    } else {
+      for (size_t i = 0; i < Choices.size(); ++i)
+        if (match(i))
+          matching.push_back(i);
+    }
+    // A literal title should beat a loose multi-word match. For example,
+    // "Code 2" must not select the first code block just because it has
+    // a 2 in its contents. Preserve the original order within each group.
+    if (!words.empty() && matching.size() > 1) {
+      const auto query = words.join(' ');
+      auto first = matching.begin();
+      auto prefer = [&](auto test) {
+        first = std::stable_partition(first, matching.end(), [&](size_t n) {
+          return test(Choices[n].Label);
+        });
+      };
+      prefer([&](const QString &label) {
+        return label.compare(query, Qt::CaseInsensitive) == 0;
+      });
+      prefer([&](const QString &label) {
+        return label.startsWith(query, Qt::CaseInsensitive);
+      });
+      if (words.size() > 1)
+        prefer([&](const QString &label) {
+          return label.contains(query, Qt::CaseInsensitive);
+        });
+    }
+    return matching;
+  }
+  const bool local = Slash || Filter.startsWith('/');
+  const auto query = Filter.startsWith('/') ? Filter.mid(1) : Filter;
+  if (query.isEmpty() && Section < Sections.size()) {
+    for (auto index : Sections[Section].Items)
+      if (!local || !Choices[index].Command.isEmpty())
+        matching.push_back(index);
+    return matching;
+  }
+  const auto token = query.section(' ', 0, 0);
+  std::vector<size_t> aliases, prefix, rest;
+  for (size_t i = 0; i < Choices.size(); ++i) {
+    const auto &item = Choices[i];
+    if (local && item.Command.isEmpty())
+      continue;
+    if ((local || token == query) && !token.isEmpty() &&
+        !item.Command.compare(token, Qt::CaseInsensitive))
+      matching.push_back(i);
+    else if ((local || token == query) && commandAlias(item, token))
+      aliases.push_back(i);
+    else if (!query.isEmpty() &&
+             item.Command.startsWith(query, Qt::CaseInsensitive))
+      prefix.push_back(i);
+    else if (item.Label.contains(query, Qt::CaseInsensitive) ||
+             item.Aliases.contains(query, Qt::CaseInsensitive) ||
+             item.Command.contains(query, Qt::CaseInsensitive))
+      rest.push_back(i);
+  }
+  matching.insert(matching.end(), aliases.begin(), aliases.end());
+  matching.insert(matching.end(), prefix.begin(), prefix.end());
+  matching.insert(matching.end(), rest.begin(), rest.end());
+  return matching;
+}
+
+// A slash entered in an empty editor opens a local picker. Fall back to
+// ordinary editing for paths and prose. Only an explicit selection runs a
+// command. Paste events never invoke commands.
+void WorkspaceScreen::slashInput(QString input) {
+  actions();
+  Slash = true;
+  Filter = std::move(input);
+}
+
+void WorkspaceScreen::restoreSlashDraft() {
+  const auto text = "/" + Filter;
+  chat();
+  Draft = text.toStdString();
+  DraftCursor = static_cast<int>(Draft.size());
+  SaveDraft.start();
+}
+
+void WorkspaceScreen::executeChoice(size_t index) {
+  // The selected callback can rebuild this very list or start a new dialog.
+  auto action = Choices[index].Select;
+  if (Current == Page::Commands) {
+    if (Ticket) {
+      Feedback = TerminalText::tr(
+          "Waiting for the submitted input to be acknowledged.");
+      return;
+    }
+    saveDraft();
+    Feedback.clear();
+    const auto input = Filter.startsWith('/') ? Filter.mid(1) : Filter;
+    const auto split = input.indexOf(' ');
+    Argument = split >= 0 && matchesToken(Choices[index], input.left(split))
+                   ? input.mid(split + 1).trimmed()
+                   : QString{};
+  }
+  action();
+  Argument.clear();
+}
+
+bool WorkspaceScreen::handleCommand(Event event) {
+  if ((event == Event::ArrowLeft || event == Event::ArrowRight) &&
+      (Current == Page::Sessions || Filter.isEmpty() || Filter == "/") &&
+      !Sections.empty()) {
+    Section =
+        (Section + (event == Event::ArrowRight ? 1 : Sections.size() - 1)) %
+        Sections.size();
+    Selected = 0;
+    return true;
+  }
+  if (Current == Page::Sessions) {
+    if (event == Event::F6 || event == Event::CtrlO) {
+      auto matching = matches();
+      if (!Ticket && static_cast<size_t>(Selected) < matching.size()) {
+        auto show = Choices[matching[Selected]].Details;
+        if (show)
+          show();
+      }
+      return true;
+    }
+    return false;
+  }
+  if (Slash && event == Event::Backspace && Filter.isEmpty()) {
+    chat();
+    return true;
+  }
+  if (Slash && event.is_character()) {
+    const auto part = QString::fromStdString(event.character());
+    if (part == " " && !Filter.contains(' ') &&
+        std::none_of(Choices.begin(), Choices.end(),
+                     [this](const Choice &choice) {
+                       return matchesToken(choice, Filter);
+                     })) {
+      Filter += part;
+      restoreSlashDraft();
+      return true;
+    }
+    if (!Filter.contains(' ') && (part == "/" || part == "／" || part == "\\" ||
+                                  part == "." || part == ":")) {
+      Filter += part;
+      restoreSlashDraft();
+      return true;
+    }
+  }
+  if (event == Event::Tab || (Slash && event == Event::F5)) {
+    const auto matching = matches();
+    if (static_cast<size_t>(Selected) >= matching.size())
+      return true;
+    const auto index = matching[Selected];
+    auto token = Choices[index].Command;
+    if (event == Event::Tab) {
+      if (!token.isEmpty()) {
+        const auto input = Filter.startsWith('/') ? Filter.mid(1) : Filter;
+        const auto split = input.indexOf(' ');
+        const auto suffix =
+            split >= 0 && matchesToken(Choices[index], input.left(split))
+                ? input.mid(split)
+                : QString{};
+        Filter = (Filter.startsWith('/') ? "/" : "") + token + suffix;
+        Selected = 0;
+      }
+    } else if (matchesToken(Choices[index], Filter.section(' ', 0, 0)))
+      executeChoice(index);
+    return true;
+  }
+  return false;
+}
+
+void WorkspaceScreen::options(Options sheet) {
+  Sheet = std::move(sheet);
+  showOptions();
+}
+
+void WorkspaceScreen::showOptions(int focus) {
+  picker(Sheet.Title);
+  Current = Page::Options;
+  Back = Sheet.Back;
+  Selected = focus;
+  for (int i = 0; i < Sheet.Rows.size(); ++i) {
+    const auto &row = Sheet.Rows[i];
+    auto value = Sheet.Data.value(row.Key);
+    QString text = value.toString();
+    if (value.typeId() == QMetaType::Bool)
+      text = value.toBool() ? "[✓]" : "[ ]";
+    else if (const auto index = row.Values.indexOf(text); index >= 0)
+      text = row.Names.value(index, text);
+    choose(row.Label + "   ·   " + (text.isEmpty() ? "—" : text.simplified()),
+           [this, i] { editOption(i); });
+  }
+  choose("F5   " + Sheet.ApplyLabel, [this] { applyOptions(); });
+}
+
+void WorkspaceScreen::applyOptions() {
+  // A successful action can immediately open another form.
+  auto apply = Sheet.Apply;
+  const auto data = Sheet.Data;
+  apply(data);
+}
+
+void WorkspaceScreen::editOption(int index) {
+  const auto row = Sheet.Rows.at(index);
+  const auto value = Sheet.Data.value(row.Key);
+  if (value.typeId() == QMetaType::Bool) {
+    Sheet.Data[row.Key] = !value.toBool();
+    showOptions(index);
+    return;
+  }
+  if (!row.Values.empty()) {
+    picker(row.Label);
+    for (qsizetype i = 0; i < row.Values.size(); ++i) {
+      const auto option = row.Values[i];
+      const bool selected = option == value.toString();
+      if (selected)
+        Selected = static_cast<int>(i);
+      choose((selected ? "• " : "  ") + row.Names.value(i, option),
+             [this, index, key = row.Key, option] {
+               Sheet.Data[key] = option;
+               showOptions(index);
+             });
+    }
+  } else {
+    ask(row.Label, value.toString(),
+        [this, row, index, value](const QString &input) {
+          QVariant updated = input;
+          if (value.typeId() == QMetaType::Int ||
+              value.typeId() == QMetaType::LongLong) {
+            bool ok = false;
+            auto number = input.toLongLong(&ok);
+            if (!ok || number < 0) {
+              Feedback = TerminalText::tr("Enter a non-negative whole number.");
+              return false;
+            }
+            updated = number;
+          }
+          Sheet.Data[row.Key] = updated;
+          Feedback.clear();
+          showOptions(index);
+          return false;
+        });
+    Multiline = row.Multiline;
+  }
+  Back = [this, index] { showOptions(index); };
+}
+} // namespace neverd::harness::terminal

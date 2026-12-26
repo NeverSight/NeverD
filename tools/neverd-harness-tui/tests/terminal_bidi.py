@@ -27,7 +27,8 @@ def exercise(tui, cli, root, server):
     with patch.dict(os.environ, TERM_PROGRAM="vscode", NEVERD_TUI_BIDI=""):
         with terminal(tui, root, language="ar") as view:
             start = view.expect("F5", SHAPED)
-            ready = start.splitlines()[0].rpartition("●")[2].strip()
+            # The state is the last word in the header regardless of its styling.
+            ready = start.splitlines()[0].split()[-1]
             assert unicodedata.normalize("NFKC", ready) == "جاهز"[::-1], start
             view.submit(question)
             screen = view.expect(answer, ready)

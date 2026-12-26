@@ -21,6 +21,12 @@ def catalog(code):
             for message in ET.parse(path).iter("message")}
 
 
+def desktop_catalog(code):
+    path = REPO / "tools/neverd-harness/i18n" / f"neverd-harness_{code.replace('-', '_')}.ts"
+    return {(group.findtext("name"), msg.findtext("source")): msg.findtext("translation")
+            for group in ET.parse(path).iter("context") for msg in group.findall("message")}
+
+
 def help_text(tui, directory, *options):
     result = subprocess.run([tui, "--data-dir", directory, *options, "--help"],
                             check=True, capture_output=True, timeout=10)
@@ -106,6 +112,25 @@ def exercise(tui, cli, root, server):
         workspace.close()
     with terminal(tui, root, language="en") as view:
         view.expect("Earlier reply.", "You", "Keep this draft")
+        # New workspace views read the same catalog as the GUI. Switch the
+        # live chat, then open both the local and desktop labels in each one.
+        for code in codes[1:] + codes[:1]:
+            view.write(CTRL_L)
+            view.expect("English", "日本語", "العربية")
+            view.write(code.encode() + b"\r")
+            labels = catalog(code)
+            desktop = desktop_catalog(code)
+            view.expect("Keep this draft", labels["READY"])
+            view.write(b"\x10")
+            view.expect(labels["Quick access"], desktop["Main", "Search projects and conversations"],
+                        "/messages", "/context")
+            view.write(b"/settings\r")
+            view.expect(desktop["WorkspaceSettings", "Workspace settings"],
+                        desktop["ToolCenter", "Tool Center"],
+                        desktop["WorkspaceSettings", "System prompt"])
+            view.write(b"\x1b")
+            view.expect("Earlier reply.", "Keep this draft", labels["READY"])
+        assert len(server.requests) == 1
         view.write(b"\x10interface language\r")
         view.expect("Language for this session", "日本語", "العربية")
         view.write(b"ja\r")

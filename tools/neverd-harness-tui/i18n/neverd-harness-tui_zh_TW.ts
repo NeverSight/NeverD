@@ -761,6 +761,58 @@ F10      結束
       <source>F3 Models  F5 Save  Esc Back</source>
       <translation>F3 模型  F5 儲存  Esc 返回</translation>
     </message>
+    <message>
+      <source>Y Confirm   Esc Cancel   PgUp/PgDn Scroll</source>
+      <translation>Y 確認   Esc 取消   PgUp/PgDn 捲動</translation>
+    </message>
+    <message>
+      <source>F5 Save   Enter New line   Ctrl-U Clear   Esc Cancel</source>
+      <translation>F5 儲存   Enter 換行   Ctrl-U 清空   Esc 取消</translation>
+    </message>
+    <message>
+      <source>Enter a non-negative whole number.</source>
+      <translation>請輸入非負整數。</translation>
+    </message>
+    <message>
+      <source>Saved %1</source>
+      <translation>已儲存 %1</translation>
+    </message>
+    <message>
+      <source>This text contains terminal control characters.</source>
+      <translation>此文字包含終端控制字元。</translation>
+    </message>
+    <message>
+      <source>Unsaved file edits will be discarded.</source>
+      <translation>未儲存的檔案變更將會遺失。</translation>
+    </message>
+    <message>
+      <source>One argument per line. Do not enter secrets.</source>
+      <translation>每行一個參數，請勿輸入金鑰等敏感資訊。</translation>
+    </message>
+    <message>
+      <source>Close the workspace and run the NeverD updater?</source>
+      <translation>關閉工作區並執行 NeverD 更新程式？</translation>
+    </message>
+    <message>
+      <source>Links and file locations</source>
+      <translation>連結與檔案位置</translation>
+    </message>
+    <message>
+      <source>Open in browser?</source>
+      <translation>在瀏覽器中開啟？</translation>
+    </message>
+    <message>
+      <source>The installed neverd update command is missing.</source>
+      <translation>找不到已安裝的 neverd update 指令。</translation>
+    </message>
+    <message>
+      <source>Quick access</source>
+      <translation>常用</translation>
+    </message>
+    <message>
+      <source>Go to source</source>
+      <translation>前往原文</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

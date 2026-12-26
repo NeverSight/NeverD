@@ -1,0 +1,104 @@
+"""Exercise local editing, explicit file context and conflict recovery in a real PTY."""
+
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from terminal_session import F5, F10, Workspace, run_fixture, terminal
+from terminal_workspace import command, CTRL_S, ESC
+
+CTRL_F, CTRL_G, CTRL_O, CTRL_R, CTRL_T, CTRL_Z, CTRL_Y = (
+    b"\x06", b"\x07", b"\x0f", b"\x12", b"\x14", b"\x1a", b"\x19",
+)
+
+
+def exercise(tui, cli, root, server):
+    server.plan, server.requests, server.times = [], [], []
+    ws = Workspace(cli, server, root)
+    try:
+        ws.create({}, title="File fixture")
+        ws.invoke("setDraft", "Unsent question")
+    finally:
+        ws.close()
+    note = ws.book / "notes.txt"
+    original = b"\xef\xbb\xbf" + "first\r\n第二行\r\nlast".encode()
+    note.write_bytes(original)
+    external = root / "external.txt"
+    external.write_text("external only", encoding="utf-8")
+    (ws.book / "escape.txt").write_bytes(b"one\x1b]8;;no\n")
+    if os.name != "nt":
+        (ws.book / "linked.txt").symlink_to(external)
+
+    with terminal(tui, root) as view:
+        view.expect("Unsent question")
+        command(view, "files notes", "Project files", "notes.txt")
+        view.write(b"\r")
+        view.expect("first", "第二行", "last")
+        view.write(b"\r")
+        view.expect("Attach as reference", "Edit file")
+        view.write(b"\r")
+        view.expect("Unsent question", "F4 Evidence")
+        command(view, "context", "notes.txt")
+        view.write(ESC)
+        view.expect("Unsent question")
+        command(view, "open notes.txt:2:2", "Ln 2, Col 2", "第二行")
+        view.write("✨".encode())
+        view.expect("第✨二行")
+        view.write(CTRL_Z)
+        view.expect("第二行")
+        view.write(CTRL_Y + CTRL_S)
+        view.expect("Saved notes.txt", "第✨二行")
+        assert note.read_bytes() == original.replace("第".encode(), "第✨".encode())
+        view.write(CTRL_F + b"\rlast\r" + F5)
+        view.expect("Ln 3, Col 1", "last")
+        view.write(CTRL_R + b"\x1b[B\rfinal" + F5 + F5)
+        view.expect("Replaced: 1", "final")
+        view.write(CTRL_G + b"1:3\r")
+        view.expect("Ln 1, Col 3")
+        view.write(ESC)
+        view.expect("Unsent question")
+        command(view, "create journal.md", "Ln 1, Col 1", "journal.md")
+        view.submit("line one\nline two")
+        view.expect("Saved journal.md")
+        assert (ws.book / "journal.md").read_bytes() == b"line one\nline two"
+        view.write(CTRL_T)
+        view.expect("Code editor", "notes.txt", "journal.md")
+        view.write(b"notes\r")
+        view.expect("final", "Ln 1, Col 3")
+        note.write_bytes(b"new on disk")
+        view.write(CTRL_S)
+        view.expect("The file changed on disk", "final")
+        assert note.read_bytes() == b"new on disk"
+        view.write(F10)
+        view.expect("Unsaved file edits will be discarded")
+        view.write(ESC)
+        view.expect("Unsent question")
+        command(view, "open notes.txt", "final")
+        view.write(CTRL_O + b"reload\r")
+        view.expect("Discard edits and reload?", "Y Confirm")
+        view.write(b"y")
+        view.expect("new on disk", "Ln 1, Col 1")
+        view.write(ESC)
+        view.expect("Unsent question")
+        for name in ("../external.txt", ".nd-harness/private.txt", "linked.txt"):
+            if name == "linked.txt" and os.name == "nt":
+                continue
+            command(view, "open " + name, "Choose a project text file")
+            view.write(ESC)
+            view.expect("Unsent question")
+        command(view, "open escape.txt", "terminal control characters")
+        view.write(ESC)
+        view.expect("Unsent question")
+        command(view, "create journal.md", "already exists")
+        view.write(ESC)
+        view.expect("Unsent question")
+        view.quit()
+
+    assert external.read_bytes() == b"external only"
+    assert not server.requests
+    assert note.read_bytes() == b"new on disk"
+
+
+if __name__ == "__main__":
+    run_fixture(exercise, __doc__)

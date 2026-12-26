@@ -21,20 +21,26 @@ function(neverd_add_ftxui)
 endfunction()
 neverd_add_ftxui()
 
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core LinguistTools)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Concurrent LinguistTools)
 qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
-qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp
+qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalSyntax.cpp
+  TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp
+  TerminalProjects.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
+  TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
+  TerminalNavigation.cpp TerminalUpdates.cpp
+  "${harness_dir}/client/SourceTokens.cpp"
+  "${harness_dir}/client/ProjectText.cpp" "../neverd-harness-gui/app/ProjectGit.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp"
   "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
   "${harness_dir}/platform/WorkbenchSettings.cpp")
 set_target_properties(neverd-harness-tui PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
 target_compile_features(neverd-harness-tui PRIVATE cxx_std_20)
-target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}"
+target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
   "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
-target_link_libraries(neverd-harness-tui PRIVATE Qt6::Core ftxui::component)
+target_link_libraries(neverd-harness-tui PRIVATE Qt6::Core Qt6::Concurrent ftxui::component)
 # Native BiDi terminals want logical text. For cell renderers such as
 # xterm.js the system FriBidi library can shape read-only Arabic lines.
 find_package(PkgConfig QUIET)
@@ -111,6 +117,26 @@ if(BUILD_TESTING)
           PROPERTIES LABELS NeverDHarness TIMEOUT "${timeout}")
       endfunction()
       neverd_terminal_test(Session terminal_session.py 180)
+      neverd_terminal_test(Inspection terminal_inspection.py 180)
+      neverd_terminal_test(Workspace terminal_workspace.py 180)
+      neverd_terminal_test(Documents terminal_documents.py 180)
+      neverd_terminal_test(Editor terminal_editor.py 180)
+      neverd_terminal_test(Syntax terminal_syntax.py 180)
+      neverd_terminal_test(Shortcuts terminal_shortcuts.py 180)
+      neverd_terminal_test(Picker terminal_picker.py 180)
+      neverd_terminal_test(Markdown terminal_markdown.py 180)
+      neverd_terminal_test(Execution terminal_execution.py 180)
+      neverd_terminal_test(Preferences terminal_preferences.py 180)
+      neverd_terminal_test(Research terminal_research.py 180)
+      neverd_terminal_test(Git terminal_git.py 180)
+      neverd_terminal_test(Navigation terminal_navigation.py 180)
+      neverd_terminal_test(Tools terminal_tools.py 180)
+      if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NEVERD_HARNESS_TEST_CLI)
+        get_filename_component(package_bin "${NEVERD_HARNESS_TEST_CLI}" DIRECTORY)
+        if(EXISTS "${package_bin}/neverd")
+          neverd_terminal_test(Updates terminal_updates.py 90)
+        endif()
+      endif()
       neverd_terminal_test(Startup terminal_startup.py 90)
       neverd_terminal_test(Languages terminal_languages.py 180)
       if(TARGET PkgConfig::NEVERD_TUI_FRIBIDI)

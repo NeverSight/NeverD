@@ -761,6 +761,58 @@ F10      Beenden
       <source>F3 Models  F5 Save  Esc Back</source>
       <translation>F3 Modelle  F5 Speichern  Esc Zurück</translation>
     </message>
+    <message>
+      <source>Y Confirm   Esc Cancel   PgUp/PgDn Scroll</source>
+      <translation>Y Bestätigen   Esc Abbrechen   PgUp/PgDn Blättern</translation>
+    </message>
+    <message>
+      <source>F5 Save   Enter New line   Ctrl-U Clear   Esc Cancel</source>
+      <translation>F5 Speichern   Enter Neue Zeile   Ctrl-U Leeren   Esc Abbrechen</translation>
+    </message>
+    <message>
+      <source>Enter a non-negative whole number.</source>
+      <translation>Eine ganze Zahl ab null eingeben.</translation>
+    </message>
+    <message>
+      <source>Saved %1</source>
+      <translation>%1 gespeichert</translation>
+    </message>
+    <message>
+      <source>This text contains terminal control characters.</source>
+      <translation>Dieser Text enthält Terminal-Steuerzeichen.</translation>
+    </message>
+    <message>
+      <source>Unsaved file edits will be discarded.</source>
+      <translation>Ungespeicherte Dateiänderungen gehen verloren.</translation>
+    </message>
+    <message>
+      <source>One argument per line. Do not enter secrets.</source>
+      <translation>Ein Argument pro Zeile. Keine vertraulichen Daten eingeben.</translation>
+    </message>
+    <message>
+      <source>Close the workspace and run the NeverD updater?</source>
+      <translation>Arbeitsbereich schließen und NeverD aktualisieren?</translation>
+    </message>
+    <message>
+      <source>Links and file locations</source>
+      <translation>Links und Dateipfade</translation>
+    </message>
+    <message>
+      <source>Open in browser?</source>
+      <translation>Im Browser öffnen?</translation>
+    </message>
+    <message>
+      <source>The installed neverd update command is missing.</source>
+      <translation>Der Befehl neverd update fehlt in der Installation.</translation>
+    </message>
+    <message>
+      <source>Quick access</source>
+      <translation>Schnellzugriff</translation>
+    </message>
+    <message>
+      <source>Go to source</source>
+      <translation>Zur Quelle</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

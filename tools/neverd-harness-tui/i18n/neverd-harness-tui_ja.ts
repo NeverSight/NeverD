@@ -761,6 +761,58 @@ F10      終了
       <source>F3 Models  F5 Save  Esc Back</source>
       <translation>F3 モデル  F5 保存  Esc 戻る</translation>
     </message>
+    <message>
+      <source>Y Confirm   Esc Cancel   PgUp/PgDn Scroll</source>
+      <translation>Y 確定   Esc キャンセル   PgUp/PgDn スクロール</translation>
+    </message>
+    <message>
+      <source>F5 Save   Enter New line   Ctrl-U Clear   Esc Cancel</source>
+      <translation>F5 保存   Enter 改行   Ctrl-U 消去   Esc キャンセル</translation>
+    </message>
+    <message>
+      <source>Enter a non-negative whole number.</source>
+      <translation>0 以上の整数を入力してください。</translation>
+    </message>
+    <message>
+      <source>Saved %1</source>
+      <translation>%1 を保存しました</translation>
+    </message>
+    <message>
+      <source>This text contains terminal control characters.</source>
+      <translation>このテキストには端末の制御文字が含まれています。</translation>
+    </message>
+    <message>
+      <source>Unsaved file edits will be discarded.</source>
+      <translation>未保存のファイルの編集内容は破棄されます。</translation>
+    </message>
+    <message>
+      <source>One argument per line. Do not enter secrets.</source>
+      <translation>引数は 1 行に 1 つずつ入力します。秘密情報は入力しないでください。</translation>
+    </message>
+    <message>
+      <source>Close the workspace and run the NeverD updater?</source>
+      <translation>ワークスペースを閉じて NeverD を更新しますか？</translation>
+    </message>
+    <message>
+      <source>Links and file locations</source>
+      <translation>リンクとファイルの場所</translation>
+    </message>
+    <message>
+      <source>Open in browser?</source>
+      <translation>ブラウザーで開きますか？</translation>
+    </message>
+    <message>
+      <source>The installed neverd update command is missing.</source>
+      <translation>インストール先に neverd update コマンドが見つかりません。</translation>
+    </message>
+    <message>
+      <source>Quick access</source>
+      <translation>よく使う項目</translation>
+    </message>
+    <message>
+      <source>Go to source</source>
+      <translation>引用元へ移動</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

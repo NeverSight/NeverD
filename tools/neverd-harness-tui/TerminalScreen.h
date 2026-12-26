@@ -1,0 +1,513 @@
+//===- TerminalScreen.h - Harness terminal workspace view ------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Share the active conversation and navigation between terminal views.
+
+#ifndef NEVERD_TOOLS_HARNESS_TUI_TERMINALSCREEN_H
+#define NEVERD_TOOLS_HARNESS_TUI_TERMINALSCREEN_H
+
+#include "../neverd-harness-gui/app/ProjectGit.h"
+#include "Terminal.h"
+#include "TerminalMarkdown.h"
+#include "TerminalSyntax.h"
+#include "TerminalText.h"
+#include "client/ProjectText.h"
+#include "client/WorkspaceClient.h"
+
+#include <QCoreApplication>
+#include <QMap>
+#include <QObject>
+#include <QPointer>
+#include <QProcess>
+#include <QTimer>
+#include <QVariantMap>
+#include <array>
+#include <ftxui/component/app.hpp>
+#include <ftxui/component/component.hpp>
+#include <ftxui/component/event.hpp>
+#include <ftxui/dom/elements.hpp>
+#include <functional>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace neverd::harness::terminal {
+using ftxui::App;
+using ftxui::Component;
+using ftxui::Element;
+using ftxui::Event;
+
+QString field(const QVariantMap &row, const char *key);
+QString plain(QString value, bool multiline = false);
+QString localStamp(const QString &utc, bool compact = false);
+QString speakerLabel(const QString &role);
+int columns(const QString &value);
+QString statusLabel(const QString &status);
+QString reportText(const QVariantMap &report, const QVariantMap &profile = {});
+QString effortName(const QString &level);
+QString accessLabel(const QString &mode);
+
+// Reuse the desktop catalog already loaded by installTranslations(). The
+// catalog check resolves these keys against all desktop translations.
+inline QString guiText(const char *context, const char *source) {
+  return QCoreApplication::translate(context, source);
+}
+
+enum class Page {
+  Home,
+  Chat,
+  Workspace,
+  Sessions,
+  Picker,
+  Commands,
+  Options,
+  File,
+  Confirm,
+  Search,
+  ProviderModels,
+  Field,
+  Reader,
+  Activity,
+  Approval,
+  Provider,
+  Quit
+};
+struct Choice {
+  QString Label;
+  std::function<void()> Select;
+  QString Command, Aliases;
+  std::function<void()> Details = {};
+  QString Summary = {};
+};
+struct Option {
+  QString Key, Label;
+  QStringList Values = {}, Names = {};
+  bool Multiline = false;
+};
+
+struct Options {
+  QString Title;
+  QVariantMap Data;
+  QList<Option> Rows;
+  QString ApplyLabel;
+  std::function<void(const QVariantMap &)> Apply;
+  std::function<void()> Back = {};
+};
+
+struct SearchHit {
+  qsizetype Message;
+  qsizetype Position; // UTF-16 offset into the display text.
+  bool operator==(const SearchHit &) const = default;
+};
+
+struct LocatedPassage {
+  qsizetype Message;
+  QString Id, Run;
+  qsizetype Begin, End; // Byte offsets, as used by wrapped transcript lines.
+  bool Jump;
+};
+
+struct Line {
+  std::string Text;
+  LineKind Kind = LineKind::Text;
+  qsizetype SourceOffset = -1;
+  TextRanges Colors = {};
+  bool isBody() const {
+    return Kind != LineKind::UserHeading && Kind != LineKind::ReplyHeading;
+  }
+};
+
+class WorkspaceScreen : public QObject {
+public:
+  WorkspaceScreen(WorkspaceClient &client, App &screen, TerminalState &state);
+  Component component();
+
+private:
+  using Action = std::function<void()>;
+  WorkspaceClient &Client;
+  App &Screen;
+  TerminalState &State;
+  Page Current = Page::Chat;
+  Component Composer, Entry, ProviderForm;
+  std::string Draft, FieldValue;
+  int DraftCursor = 0, FieldCursor = 0;
+  QString ProjectId, SessionId, SideId, Feedback, Title, Body, ApprovalId,
+      EvidenceId, EvidenceHistoryId;
+  QTimer SaveDraft, FinishClose;
+  qint64 Ticket = 0;
+  bool Pasting = false, BracketedPasteConfirmed = false, PasteAfterCR = false;
+  QPointer<SideChatClient> ObservedSide;
+
+  // Conversation and search.
+  QVariantList Messages, WrappedMessages;
+  std::vector<size_t> MessageOffsets;
+  std::vector<Line> Transcript;
+  int TranscriptWidth = 0, Top = 0, ReaderTop = 0, Selected = 0, PageRows = 1;
+  bool TranscriptDirty = true, Follow = true;
+  QString Filter, SearchedFor;
+  QStringList SearchBodies;
+  std::vector<SearchHit> SearchHits;
+  std::optional<LocatedPassage> Located;
+  bool SearchDirty = false;
+  int SearchMode = 0;
+  bool MatchCase = false;
+  bool Revisiting = false;
+  QList<std::tuple<QString, QString, QString>> PreviousChats, NextChats;
+  QMap<std::tuple<QString, QString, QString>, qint64> Alerts;
+
+  // Picker, forms and actions for the current page.
+  struct PickerSection {
+    QString Label;
+    std::vector<size_t> Items;
+  };
+  std::vector<Choice> Choices;
+  std::vector<PickerSection> Sections;
+  size_t Section = 0;
+  std::function<bool(QString)> AcceptField;
+  Action Back, Accept, More;
+  QString MoreLabel;
+  Options Sheet;
+  bool Multiline = false;
+  bool Slash = false;
+  QString Argument;
+
+  // Reader, evidence and inspection.
+  QList<qint64> EvidenceOffsets;
+  qint64 EvidenceNext = -1;
+  QString WrappedReaderBody, ReaderLanguage;
+  std::vector<Line> ReaderLines;
+  int ReaderWidth = 0;
+  bool ReaderFinding = false;
+  int ReaderStart = 0;
+  QList<qsizetype> ReaderHits;
+  QString ReaderQuery;
+  qint64 ReaderMatch = -1;
+  // Keys belong to one details page, and never fire while typing a filter.
+  struct ReaderKey {
+    Event Key;
+    QString Hint;
+    Action Run;
+  };
+  std::vector<ReaderKey> ReaderKeys;
+  std::function<QString(int)> ReaderLayout;
+  int LayoutWidth = 0;
+  QString PendingModes, PendingInspection;
+  bool PendingReview = false;
+
+  // Editor and Git.
+  QMap<QString, OpenFile> &Buffers = State.files;
+  QString ReplaceText, LastClosed;
+  QList<std::pair<QString, int>> PreviousFiles, NextFiles;
+  QString BufferPath, FindText;
+  int FileCursor = 0;
+  std::string FileText;
+  EditorSyntax FileSyntax;
+  Component FileInput;
+  bool FileMatchCase = false, FileWholeWord = false;
+  ProjectGit Git;
+  QString GitRoot, GitQuery;
+  bool GitByAuthor = false;
+  Action GitReady;
+
+  // Provider requests, tool management and updates.
+  std::array<Component, 4> ProviderInputs;
+  std::array<std::string, 4> ProviderValues;
+  std::array<int, 4> ProviderCursors{};
+  QVariantMap PickedModel;
+  int ModelListRequest = 0;
+  bool FetchingModels = false, ReplaceDefaultUrl = false;
+  QVariantMap ProviderConfig;
+  QString ProviderMcp, AdvisorAnswer;
+  bool CheckingConnection = false, CheckingContext = false,
+       SelectingAdvisor = false;
+  bool ClearKey = false;
+  int ContextId = 0;
+  QString AdvisorRequest;
+  bool SelectingModel = false;
+  QStringList ToolImport;
+  bool GatewayTest = false;
+  int ToolRequest = 0;
+  QVariantMap ToolProfile;
+  QProcess UpdateCheck;
+  QTimer UpdateTimeout;
+  QString UpdateReport, UpdateOffer, UpdateChannel;
+  bool OnUpdates = false, UpdateCancelled = false;
+
+  // Terminal session, painting and keyboard dispatch.
+  Element fileView(int width, int height);
+  bool isSide() const { return side() != nullptr; }
+  auto chatKey() const { return std::make_tuple(ProjectId, SessionId, SideId); }
+  void restoreDraft();
+  void editDraft(Event event);
+  void saveDraft();
+  void syncSession();
+  void chat();
+  void picker(QString title);
+  void choose(QString caption, std::function<void()> action);
+  void setProviderValue(size_t index, const QString &value);
+  void ask(QString title, QString initial, std::function<bool(QString)> action);
+  void reader(QString title, QString body);
+  void reconnect();
+  bool listPage() const {
+    return Current == Page::Home || Current == Page::Workspace ||
+           Current == Page::Sessions || Current == Page::Picker ||
+           Current == Page::Commands || Current == Page::Options ||
+           Current == Page::ProviderModels || Current == Page::Search;
+  }
+  void search();
+  void updateSearch();
+  QString searchLabel(int index, int width) const;
+  void locate(int index);
+  void stepMatch(int direction);
+  Element transcript(int width, int rows);
+  Element home(int width, int height);
+  Element conversation(int width, int height, bool setup);
+  Element pickerView(int width, int height);
+  Element readerView(int width, int height);
+  Element providerView(int width, int height);
+  Element setupHint(int width) const;
+  bool needsSetup() const;
+  void workspace();
+  void activity();
+  void evidence(const QString &run = {});
+  void evidenceTurns();
+  void readEvidence(const QString &id, qint64 offset = 0);
+  void showEvidencePage();
+  void wrapReader(int width);
+  void approvals();
+  void actions();
+  Element sectionTabs(int width) const;
+  void languages();
+  void provider();
+  void editProvider(Event event);
+  void browseModels();
+  void stopModelList();
+  void returnToProvider();
+  void saveProvider();
+  void help();
+  void send(bool steer);
+  void quit();
+  Element render();
+  bool handle(Event event);
+  bool handleList(Event event);
+
+  // Command palette, forms and page transitions.
+  void options(Options sheet);
+  void showOptions(int focus = 0);
+  void editOption(int index);
+  void applyOptions();
+  SideChatClient *side() const;
+  bool running() const;
+  QVariantMap usage() const;
+  QVariantMap sessionModel() const;
+  QVariantList attachments() const;
+  QVariantList pending() const;
+  bool paused() const;
+  int stashed() const;
+  void stop();
+  void watchSide();
+  void refreshMessages();
+  void switchChat(bool useSide);
+  void resetActions();
+  void confirm(QString title, QString detail, Action action, Action back = {});
+  void edit(QString title, QString initial,
+            std::function<bool(QString)> action);
+  void details(QString title, QString body, QString button, Action more);
+  void command(QString token, QString label, Action action,
+               QString aliases = {});
+  void addCommands();
+  void slashInput(QString input);
+  void executeChoice(size_t index);
+  bool handleCommand(Event event);
+  void restoreSlashDraft();
+  std::vector<size_t> matches() const;
+  void buildSections();
+
+  // Conversation picker, side chats, drafts and queued messages.
+  void sessionCommands();
+  void sessions(QString filter = {});
+  void sessionActions(QVariantMap project, QVariantMap row);
+  void renameChat(QString name = {});
+  void archive();
+  void deleteSession(QVariantMap project, QVariantMap session);
+  void openSession(const QString &project, const QString &id);
+  void togglePin();
+  void exportChat(QString fileName = {});
+  void sideChats();
+  void queue(QString selected = {});
+  void queueItem(QVariantMap row);
+  void swapDraft();
+  void prompts(QString filter = {});
+  void insertPrompt(const QString &text);
+
+  // Message actions, history, reply navigation and copy.
+  void messagePicker(QString mode = {}, QString query = {});
+  void messageActions(QVariantMap message);
+  void branch(QVariantMap message, QString mode);
+  void outline(QVariantMap message);
+  void jumpTo(const QVariantMap &message, qsizetype position = 0,
+              qsizetype length = 0);
+  void editMessage(QVariantMap message);
+  void copyText(const QString &text);
+  void copyReply(QString index);
+  void quoteSelection(QVariantMap message);
+  void quoteMatches(QVariantMap message, QString quote, qsizetype from = 0);
+
+  // Tool execution and turn usage.
+  void execution(const QString &run, bool failedOnly = false);
+  void callDetails(QVariantMap row, Action back);
+  void usageView(const QVariantMap &entry);
+
+  // Reader search, links and project navigation.
+  void readerSearch();
+  bool handleReaderSearch(Event event);
+  void messageLinks(QString text, Action back = {});
+  void openLink(const QString &href);
+  void openDesktop(const QUrl &url);
+  QStringList searchScopes() const;
+  void saveLocation();
+  void revisitChat(bool next);
+  void inactiveProject(QVariantMap project);
+  void messageSource(QVariantMap message);
+  void findAgain(int step);
+  void searchOptions();
+  void nextChat(int delta);
+
+  // Attachments, compaction, context transfer and costs.
+  void reviewProtection(QVariantMap snapshot, QVariantMap source);
+  void nextContext();
+  void compact();
+  void compactionSources(QVariantMap snapshot, QVariantMap changes);
+  void publicDraft(QVariantMap preview, QStringList ids = {}, int selected = 0);
+  void costReport(QVariantMap tariff = {});
+  void usageAlert();
+  void contextMenu();
+  void reference(QVariantMap row, bool draft, Action back);
+  void attachObject();
+  void attachText();
+  void previewReport(QVariantMap snapshot);
+  void contextCommands();
+
+  // Projects, objects and pending review.
+  QStringList objectPaths() const;
+  void objectOperations(QVariantMap object);
+  void projectMenu();
+  void review();
+  void objectMenu();
+  void inspect();
+  void evidenceOptions();
+  void showModes();
+  void showReview(QVariantMap entry);
+  void projectCommands();
+
+  // Project files and editor buffers.
+  void rememberFile();
+  void fileUndo(bool redo);
+  void fileMatch(int direction, bool replace, bool all);
+  void openLocation(const QString &input, bool create, int targetLine = 0);
+  void fileHistory(bool next);
+  void selectFile(const QString &path, int cursor);
+  void fileSelection(QString range = {});
+  bool dirtyFiles() const;
+  void openBuffer(const QString &path);
+  void snapshotFile();
+  bool saveBuffer();
+  void fileTabs();
+  void fileActions();
+  void codeModes(const QString &detected, const QString &selected,
+                 std::function<void(QString)> apply, Action back);
+  void fileFind(bool replace = false);
+  void fileLine();
+  void closeBuffer();
+  void reloadBuffer();
+  bool handleFile(Event event);
+  void changeLine(int direction, bool duplicate);
+  void files(QString query = {});
+  void editFile(QString path, bool create);
+  void filePage(const QString &path, QString mode = {}, int top = 0);
+
+  // Git change review and history.
+  void gitSelection();
+  void gitRange(bool split);
+  bool gitCanEdit() const;
+  void gitBlock(int row, Action back);
+  void gitKeys(int row, Action back);
+  QString splitPatch(int width);
+  void gitMenu();
+  void gitWait(Action next);
+  void gitChanges(bool staged);
+  void gitDiff();
+  void gitHunks();
+  void gitHistory(int page = 0, QString path = {}, QString query = {},
+                  bool author = false);
+  void gitLog();
+  void gitCommit();
+  void gitRemote(QString name);
+  void gitCompare();
+  void git();
+
+  // Research, goals, memory and experts.
+  void showMemoryEntry(QVariantMap entry, const QString &object, bool shared);
+  void expertOptions(QString name, bool check);
+  void batchOptions();
+  void objectTransfer(QString object, bool importing);
+  void memory();
+  void memoryEntries(QString object, QVariantList entries, bool shared);
+  void research();
+  void goal(QString objective = {});
+  void experts();
+  void researchCommands();
+
+  // Providers, per-chat overrides and advisor.
+  void auxiliarySignals();
+  void chooseChatModel();
+  void configureAdvisor(QString model = {});
+  void checkModelContext();
+  void receiveContext(int id, int tokens, const QString &error,
+                      const QVariantMap &capabilities);
+  void setChatOverride(QString key, QVariant value);
+  void advancedProvider();
+  QVariantMap providerValues() const;
+  void chatModel();
+  void effort(QString requested = {});
+  void advisor(QString query = {});
+  void providerOptions();
+  void connection();
+  void modelCommands();
+
+  // Workspace preferences and prompt layers.
+  void selectTargetPrompt();
+  void workspaceAccess();
+  void guiPreferences();
+  void toolAccess();
+  void promptLayers(QVariantMap settings);
+  void workspaceSettings();
+  void settingsCommands();
+
+  // Tool Center, integration clients and backups.
+  void clientMenu();
+  void toolSignals();
+  void clientHistory(QVariantMap client);
+  void backupSelection(QVariantMap report, QString mode);
+  void sourceMenu(bool plugin);
+  void backupMenu();
+  void manageClient(QVariantMap client);
+  void backupKey(QString mode, QVariantMap report);
+  void toolResult(const QString &title, const QVariantMap &report,
+                  QVariantMap profile = {});
+  void applyTool(const QStringList &args, QVariantMap profile = {});
+  void tools();
+
+  // Release checks and installation handoff.
+  void updates();
+  void checkUpdates(bool manual);
+  void updateSignals();
+};
+} // namespace neverd::harness::terminal
+
+#endif // NEVERD_TOOLS_HARNESS_TUI_TERMINALSCREEN_H

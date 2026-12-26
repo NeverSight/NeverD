@@ -761,6 +761,58 @@ F10      종료
       <source>F3 Models  F5 Save  Esc Back</source>
       <translation>F3 모델  F5 저장  Esc 뒤로</translation>
     </message>
+    <message>
+      <source>Y Confirm   Esc Cancel   PgUp/PgDn Scroll</source>
+      <translation>Y 확인   Esc 취소   PgUp/PgDn 스크롤</translation>
+    </message>
+    <message>
+      <source>F5 Save   Enter New line   Ctrl-U Clear   Esc Cancel</source>
+      <translation>F5 저장   Enter 줄 바꿈   Ctrl-U 지우기   Esc 취소</translation>
+    </message>
+    <message>
+      <source>Enter a non-negative whole number.</source>
+      <translation>0 이상의 정수를 입력하세요.</translation>
+    </message>
+    <message>
+      <source>Saved %1</source>
+      <translation>%1 저장됨</translation>
+    </message>
+    <message>
+      <source>This text contains terminal control characters.</source>
+      <translation>이 텍스트에 터미널 제어 문자가 있습니다.</translation>
+    </message>
+    <message>
+      <source>Unsaved file edits will be discarded.</source>
+      <translation>저장하지 않은 파일 변경 사항이 사라집니다.</translation>
+    </message>
+    <message>
+      <source>One argument per line. Do not enter secrets.</source>
+      <translation>인수는 한 줄에 하나씩 입력하세요. 비밀 정보는 입력하지 마세요.</translation>
+    </message>
+    <message>
+      <source>Close the workspace and run the NeverD updater?</source>
+      <translation>작업 공간을 닫고 NeverD 업데이트를 실행할까요?</translation>
+    </message>
+    <message>
+      <source>Links and file locations</source>
+      <translation>링크 및 파일 위치</translation>
+    </message>
+    <message>
+      <source>Open in browser?</source>
+      <translation>브라우저에서 열까요?</translation>
+    </message>
+    <message>
+      <source>The installed neverd update command is missing.</source>
+      <translation>설치 경로에서 neverd update 명령을 찾을 수 없습니다.</translation>
+    </message>
+    <message>
+      <source>Quick access</source>
+      <translation>자주 쓰는 명령</translation>
+    </message>
+    <message>
+      <source>Go to source</source>
+      <translation>원문으로 이동</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

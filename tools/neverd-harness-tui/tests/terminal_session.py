@@ -334,7 +334,15 @@ def run_fixture(exercise_scenario, description):
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
         root = Path(temp)
+        home = root / "user"
+        home.mkdir()
+        origin = f"http://127.0.0.1:{server.server_port}"
         env = dict(
+            HOME=str(home), USERPROFILE=str(home),
+            APPDATA=str(home / "Roaming"), LOCALAPPDATA=str(home / "Local"),
+            NEVERD_UPDATE_CACHE_DIR=str(root / "updates"),
+            NEVERD_UPDATE_MANIFEST_URL=origin + "/update-manifest.json",
+            NEVERD_UPDATE_RELEASES_API_URL=origin + "/releases",
             TERM="xterm-256color", XDG_CONFIG_HOME=str(root / "config"),
             NEVERD_TUI_BIDI="logical",
             XDG_DATA_HOME=str(root / "xdg-data"),

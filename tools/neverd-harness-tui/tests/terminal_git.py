@@ -1,0 +1,137 @@
+"""Review a saved file, stage one hunk and navigate local Git history in a throwaway repository."""
+
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from terminal_session import Workspace, run_fixture, terminal
+from terminal_workspace import command, ESC
+
+
+def exercise(tui, cli, root, server):
+    if not shutil.which("git"):
+        print("Git is unavailable on this host")
+        return
+    server.plan, server.requests, server.times = [], [], []
+    ws = Workspace(cli, server, root)
+    for name in list(os.environ):
+        if name.startswith("GIT_"):
+            os.environ.pop(name)
+    os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "no-global-config"),
+                      GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(root))
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(ws.book), *args],
+                                       encoding="utf-8").strip()
+
+    try:
+        ws.create({}, title="Repository fixture")
+        ws.invoke("setDraft", "Still writing")
+    finally:
+        ws.close()
+    git("init", "-q", "--initial-branch=main")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "core.hooksPath", str(root / "no-hooks"))
+    note = ws.book / "story.txt"
+    original = "start\n" + "\n".join(f"body {n}" for n in range(20)) + "\nend\n"
+    note.write_bytes(original.encode())
+    git("add", "--", "story.txt")
+    git("commit", "-qm", "First edition")
+    changed = original.replace("start", "opening").replace(
+        "body 0", "body altered 0").replace("end", "closing")
+    note.write_bytes(changed.encode())
+
+    with terminal(tui, root) as view:
+        view.expect("Still writing")
+        command(view, "git", "Trust and open Git", "Y Confirm")
+        view.write(ESC)
+        view.expect("Still writing")
+        command(view, "git", "Trust and open Git")
+        view.write(b"y")
+        view.expect("Source control", "main", "Changes")
+        view.write(b"Changes\rstory.txt\r")
+        view.expect("View diff", "+opening", "+closing", "F7")
+        view.write(b"\x1b[18~")
+        view.expect("1/2", "Stage block", "+opening", "Ctrl-O")
+        view.write(b"\x1b[18~")
+        view.expect("2/2", "Stage block", "+closing")
+        view.write(b"\x0f")
+        view.expect("Ln 22, Col 1", "closing")
+        view.write(ESC)
+        view.expect("2/2", "Stage block", "+closing")
+        view.write(b"\x1b[19~")
+        view.expect("1/2", "Stage block", "+opening")
+        view.write(ESC)
+        view.expect("View diff", "+opening", "+closing")
+        view.write(b"\r")
+        view.expect("Stage file", "Search changes in this file")
+        view.write(b"Search changes\r")
+        view.expect("opening", "closing")
+        view.write(b"opening\r")
+        view.expect("Stage block", "+opening")
+        view.write(b"\r")
+        view.expect("Y Confirm", "+opening")
+        view.write(b"y")
+        view.expect("Commit staged", "Changes", "Staged")
+        assert "+opening" in git("diff", "--cached")
+        assert "+closing" not in git("diff", "--cached")
+        assert "+closing" in git("diff")
+        assert "+body altered 0" in git("diff", "--cached")
+        view.write(b"staged\rstory.txt\r")
+        view.expect("View diff", "+opening")
+        view.write(b"\rcompare side by side\r")
+        view.expect("Compare side by side", "-start", "+opening", "Unstage selected lines")
+        view.resize(73, 25)
+        split = view.expect("-body 0", "+body altered 0", "Unified diff")
+        # Use the row the terminal displayed after resizing. The two columns
+        # share a row for each replacement, unlike a unified patch.
+        number = re.search(r"(?m)^\s*(\d+) +2 -body 0[^\n]*\+body altered 0", split)
+        assert number, split
+        view.write(b"s")
+        view.expect("Unstage selected lines", "12-18")
+        view.write(number.group(1).encode() + b"\r")
+        selected = view.expect("Y Confirm", "-body 0", "+body altered 0")
+        assert "+opening" not in selected
+        view.write(b"y")
+        view.expect("Source control", "Staged", "Commit staged")
+        view.resize(125)
+        view.expect("Source control", "Staged", "Commit staged")
+        assert "+body altered 0" not in git("diff", "--cached")
+        assert "+opening" in git("diff", "--cached")
+        assert "+body altered 0" in git("diff")
+        view.write(b"commit staged\r")
+        view.expect("Commit message")
+        view.submit("Change only the opening")
+        view.expect("Y Confirm", "Only staged changes", "story.txt")
+        view.write(ESC)
+        view.expect("Source control", "Staged")
+        assert git("log", "-1", "--format=%s") == "First edition"
+        view.write(b"commit staged\r")
+        view.expect("Commit message")
+        view.submit("Change only the opening")
+        view.expect("Y Confirm", "Only staged changes")
+        view.write(b"y")
+        view.expect("Committed locally.", "Source control")
+        assert git("log", "-1", "--format=%s") == "Change only the opening"
+        assert "+closing" in git("diff")
+        view.write(b"commit history\r")
+        view.expect("First edition", "Change only the opening", "Fixture")
+        view.write(b"Change only\r")
+        view.expect("Copy commit ID")
+        view.write(b"\r")
+        view.expect("Changed files", "story.txt")
+        view.write(b"\r")
+        view.expect("View diff", "+opening")
+        assert "+closing" not in view.screen.text()
+        view.quit()
+    assert not git("remote")
+    assert not server.requests
+
+
+if __name__ == "__main__":
+    run_fixture(exercise, __doc__)

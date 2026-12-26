@@ -84,12 +84,18 @@ def check(name, directory, stem, sources, lupdate, errors):
     if lupdate:
         with tempfile.TemporaryDirectory(prefix="neverd-harness-i18n-") as temporary:
             catalog = Path(temporary) / "sources.ts"
-            result = subprocess.run([lupdate, *sources(), "-no-obsolete", "-source-language", "en",
+            # guiText() reuses an existing desktop message at runtime. Ask Qt
+            # to extract its actual context and source, including split strings.
+            aliases = ["-tr-function-alias", "translate+=guiText"] if directory == HARNESS_TUI / "i18n" else []
+            result = subprocess.run([lupdate, *sources(), *aliases, "-no-obsolete", "-source-language", "en",
                                      "-ts", str(catalog)], capture_output=True, text=True, timeout=120)
             if result.returncode:
                 errors.append(f"{name}: lupdate failed: {result.stderr}")
             else:
                 _, found = messages(catalog)
+                if aliases:
+                    _, desktop = messages(AGENT / "i18n/neverd-harness_en.ts")
+                    found = {key: value for key, value in found.items() if key not in desktop or key in reference}
                 if set(found) != set(reference):
                     errors.append(f"{name}: English catalog is stale: missing "
                                   f"{sorted(set(found) - set(reference))!r}; obsolete "

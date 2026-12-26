@@ -6,6 +6,7 @@
 
 #include "Terminal.h"
 #include "TerminalText.h"
+#include "TerminalUpdates.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppPaths.h"
 #include "platform/AppearanceSettings.h"
@@ -41,7 +42,7 @@ namespace {
     QT_TRANSLATE_NOOP("QCommandLineParser", "Unexpected value after '%1'."),
 };
 
-bool terminal(FILE *stream) {
+bool isTerminal(FILE *stream) {
 #ifdef Q_OS_WIN
   return ::_isatty(::_fileno(stream));
 #else
@@ -87,9 +88,9 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_WIN
   // Qt prints help and parse errors before the FTXUI screen exists. Its
   // parser calls exit(), so the restoration guard needs static lifetime.
-  static const auto inputCodePage = terminal(stdin) ? GetConsoleCP() : 0u;
+  static const auto inputCodePage = isTerminal(stdin) ? GetConsoleCP() : 0u;
   static const auto outputCodePage =
-      terminal(stdout) || terminal(stderr) ? GetConsoleOutputCP() : 0u;
+      isTerminal(stdout) || isTerminal(stderr) ? GetConsoleOutputCP() : 0u;
   if (inputCodePage && inputCodePage != CP_UTF8)
     SetConsoleCP(CP_UTF8);
   if (outputCodePage && outputCodePage != CP_UTF8)
@@ -106,7 +107,7 @@ int main(int argc, char **argv) {
   parser.process(app);
   if (!parser.positionalArguments().isEmpty())
     parser.showHelp(2);
-  if (!terminal(stdin) || !terminal(stdout)) {
+  if (!isTerminal(stdin) || !isTerminal(stdout)) {
     QTextStream(stderr) << TerminalText::tr(
         "neverd-harness-tui requires an interactive terminal. "
         "Use neverd-harness run for headless prompts.\n");
@@ -129,8 +130,11 @@ int main(int argc, char **argv) {
         workspace.selectSession(state.project, state.session);
       state.reconnect = false;
       const int result = runTerminal(workspace, state);
-      if (!state.reconnect)
+      if (!state.reconnect) {
+        if (result == 0 && !state.installUpdate.isEmpty())
+          break;
         return result;
+      }
       continue;
     }
     errors << error << TerminalText::tr("\n[r] Retry   [Enter] Exit\n")
@@ -138,4 +142,6 @@ int main(int argc, char **argv) {
     if (input.readLine().trimmed().compare("r", Qt::CaseInsensitive) != 0)
       return 1;
   }
+  // The workspace and CLI process must be fully closed before updating.
+  return terminal::runInstalledUpdate(state);
 }

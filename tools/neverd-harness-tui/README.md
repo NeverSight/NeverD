@@ -30,13 +30,37 @@ configuring a provider.
 Harness masks the API key and saves it in its normal credential store.
 Existing installations use their saved model and tool access settings.
 
+## Resume, check a source and follow up
+
+1. Press **Ctrl-K** to search conversations across projects. Titles, pin
+   status, drafts and pending approvals appear together. Select a chat with
+   Enter. Use **Ctrl-S** to put a draft aside before trying another question.
+2. Ask a question and press **F5**. For an earlier answer, press **Ctrl-F**,
+   type a phrase and press Enter. **F6** in search offers a case-sensitive
+   filter and a choice of questions, replies or both. After a jump,
+   press **Ctrl-G** or **Alt-G** to move to the next or previous occurrence.
+3. Press **F4** and choose a saved source. **Ctrl-F** searches the current
+   page. Enter or Down moves to the next match and Up moves to the previous
+   one. Esc closes search. Use **A** to attach the displayed evidence to the
+   current draft, or Esc to keep reading the chat.
+4. Check the draft using `/preview`. Ask the follow-up and press F5.
+   To explore independently, use **Ctrl-B** to open a side chat. While
+   composing there, Esc returns to the main chat. Each has its own draft,
+   queue, attachments and model overrides.
+
 ## Keyboard shortcuts
 
 | Key | Action |
 | --- | --- |
+| F1 | Show shortcuts and common commands. |
+| / | In an empty draft, browse local commands. Tab completes a command. To leave an existing draft in place, use Ctrl-P and type the command with its leading slash. |
+| Ctrl-K | Search projects and chats. Use Left and Right to filter results and F6 for actions on one result. |
+| Ctrl-B | Open side chats. |
+| Ctrl-S | Stash or swap a chat draft. In the file editor, save to disk. |
+| Up | Search earlier questions when the draft is empty. |
 | F2 | Find a conversation, switch projects or objects, or configure a provider. You can filter the list while a send is pending. Press Enter to switch once Harness acknowledges the input. |
 | Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
-| Ctrl-F | Search the current conversation, including long replies. Type a phrase, choose an occurrence with the arrow keys and press Enter to jump to the highlighted passage. F4 opens evidence from that turn. Esc from the passage returns to the latest messages. |
+| Ctrl-F | Search the current conversation, including long replies. Choose an occurrence and press Enter. Ctrl-G and Alt-G move between matches. F4 opens that turn’s evidence. Esc returns to the latest message. |
 | Ctrl-L | Choose the interface language for this session. |
 | Ctrl-N | Insert a newline in the draft. |
 | F5 | Send the draft, or queue it when a turn is running. Bracketed paste preserves tabs and empty lines, and normalizes CRLF to one newline. Pasted text stays in the editor until submitted. |
@@ -44,11 +68,126 @@ Existing installations use their saved model and tool access settings.
 | F3 | Read current activity and the input queue. |
 | F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range, P the previous range and R the first. Press A to attach it to the next question or Esc to return. |
 | Ctrl-P | Open the command list, including the interface language and tool access for all chats. |
-| Ctrl-R | After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
+| Ctrl-R | Recall a previous prompt. After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
 | F8 | Review pending analysis objects. |
-| F9 | Configure the API URL, protocol, model and optional API key. |
+| F9 | Configure the API URL, protocol, model and optional API key. F6 in this form opens advanced settings, credential controls, connection tests and server limits. |
 | PgUp / PgDn | Scroll through the conversation or the open evidence. |
 | F10 | Save and close the workspace. |
+
+## Find an action
+
+Press **Ctrl-P** at any point in a draft. With an empty search box, Left and
+Right cycle through Quick access, Chat, Context, Project, Research, Settings
+and All. Start typing to search across every group. You can use translated
+labels or a command such as `/resume release notes`. Tab completes the command
+and Enter selects it. Pasted text in the chat stays in the draft.
+In a list, **Ctrl-W** removes the last search word and **Ctrl-U** clears the filter.
+
+**Ctrl-K** accepts several words in any order across a project and its
+conversation titles. Matches include IDs and project paths. Left and Right
+switch between all, pinned, draft, running and approval views. Press **F6**
+on a result to see its full title and path, pin it, change its name or export
+it without leaving the current conversation. The selected row shows the
+project path and the time of the last message in your local time zone.
+
+| Area | Commands | What you can do |
+| --- | --- | --- |
+| Navigation | `/workspace`, `/resume`, `/next`, `/previous`, `/back`, `/forward` | Switch projects and conversations, then revisit a previous location. |
+| Conversation | `/new`, `/rename`, `/pin`, `/export`, `/archive`, `/archived`, `/delete` | Manage conversations and restore archived ones. `/export notes.md` creates a new file. `/export` also offers clipboard export. |
+| Side chats | `/side`, `/main`, `/inherited`, `/history`, `/prompts` | Browse side chats and inherited messages, or recall an earlier question. `/history` opens prompt history in the main conversation and side chat history in a side chat. |
+| Replies | `/find`, `/messages`, `/links`, `/outline`, `/copy`, `/edit` | Revisit a passage, open a file location, copy an answer or code block and inspect timing and recovery options. `/copy 2` selects the second most recent completed reply. |
+| Alternatives | `/branch`, `/fork`, `/rewind`, `/transfer` | Continue from a message, rewind to a question or review what will be quoted in a new chat. |
+| In progress | `/stash`, `/queue`, `/progress`, `/stop`, `/execution` | Swap drafts, edit queued questions, inspect active tools and review a turn’s execution. |
+| Context | `/context`, `/attachments`, `/detach`, `/preview`, `/compact`, `/usage` | Add an excerpt, check what the next request will include, manage summaries and set usage alerts. Type **@** at the start of a word at the end of the draft to add context. |
+| Objects | `/objects`, `/inspect`, `/evidence`, `/approvals`, `/review` | Select an object, inspect a function, revisit saved evidence, answer approval requests and review proposed changes. |
+| Project | `/project`, `/files`, `/open`, `/create`, `/tabs`, `/git` | Manage the project, preview and edit local files, and review changes in Git. |
+| Research | `/research`, `/goal`, `/memory`, `/experts`, `/batch` | Review the research log, manage a persistent goal, edit scoped notes, configure experts and preview batch work. |
+| Models | `/model`, `/chatmodel`, `/effort`, `/connection`, `/advanced`, `/advisor` | Test a provider, change per-chat overrides or ask for a second opinion. Use `/chatmodel inherit` and `/effort inherit` to follow the global settings again. |
+| Workspace | `/settings`, `/prompt`, `/access`, `/tools`, `/backups`, `/updates` | Edit instructions by scope, change tool access, manage sources, clients and backups, and check for updates. |
+| Interface | `/appearance`, `/language`, `/help`, `/quit` | Save appearance preferences, temporarily switch languages and review the keyboard guide. |
+
+Commands are available when their target exists. For instance, `/detach`
+requires an attachment. GUI aliases include `/attach`, `/chat`, `/config`,
+`/log`, `/shortcuts` and `/undo`. Copy actions show a confirmation before
+writing to the terminal clipboard via OSC 52. If the terminal blocks OSC 52,
+use Markdown export or the terminal's own text selection.
+
+## Work with a reply
+
+Open `/messages` to select a saved question or reply. The reply outline
+jumps to a heading or code block. Choose a numbered block to copy it, add it
+to the draft or attach it with a link to the original message. **Details** opens
+the whole block. The terminal uses the GUI's language names and fenced code
+aliases. Copy and quote use the stored text, including any original Markdown.
+To quote a shorter passage, keep just that text in the quote editor, then press
+**F5**.
+If the same passage occurs more than once, choose a line and column.
+
+Use **Go to source** on an attachment in `/context` or on a sent message.
+Harness checks both the message ID and the saved position. Older desktop
+selections can use a position in rendered Markdown. If the position no
+longer matches, the reader shows the saved quote. You can attach a sent
+reference again without editing the earlier message.
+
+Choose **Timing and usage** on a response to see cache hits, reasoning
+effort and time spent waiting and streaming. Enter opens the recorded data.
+**Execution** shows calls from that response. Filter to failed calls, copy
+their details, or open any result. If a call has saved evidence, Enter opens
+it and Ctrl-Y offers to copy the call. For a recorded subtask in the same
+chat with full tool access, **Ctrl-B** offers a follow-up in the draft.
+Review it before sending.
+
+## Files and Git
+
+Open a project file with `/open notes.md:12:4` or create a file with
+`/create notes.md`. A file preview is read-only. Select **Edit file** to
+change it, or **Attach as reference** to use it in chat. In the editor,
+Esc returns to chat and leaves the buffer open. **Ctrl-O** from chat
+returns to the open buffers.
+
+The editor detects the language from the file name and the beginning of the
+file. Use **Ctrl-O → Select language mode** to pick another language, turn
+off highlighting with **Plain text**, or return to **Automatic**. You can
+search by name or extension. In a file preview, press **Enter** for the same
+choice. The preview and each open editor keep their own display mode.
+
+| In the file editor | Action |
+| --- | --- |
+| Ctrl-O or F1 | Open file actions, including line operations, location history, copy and reload. |
+| Ctrl-P, Ctrl-T, Ctrl-N, Ctrl-W | Browse files, switch buffers, create a file or close the current buffer. |
+| Ctrl-G or Ctrl-L | Go to a line or column, or enter a range such as `12-18` to review an excerpt before attaching it. |
+| Ctrl-F, Ctrl-R | Find or replace. Set **Find in selection** to a range such as `2-5` to restrict the operation. Leave it empty to use the whole file. Apply with F5. |
+| F3, F4 | Go to the next or previous match. |
+| Alt-Z | Toggle word wrap. This option is also in the file actions menu. |
+| Ctrl-Z, Ctrl-Y | Undo or redo. |
+| Ctrl-S or F5 | Save the current buffer. Use the buffer list to save all files. |
+
+The editor checks for changes on disk before saving. Review a conflict before
+reloading because a reload discards local edits. Files share the desktop
+editor's UTF-8, project boundary and size checks. Files containing terminal
+control characters cannot be edited here.
+
+Open `/git` in a trusted project. Local Git filters and hooks can run. The
+Git view covers working and staged changes, file and line staging, commits,
+history, comparisons, remotes and explicit fetch and push actions.
+In a diff, **F7** and **F8** move between changes. **Ctrl-O** from a working
+change opens the corresponding file line when available. Esc returns to
+the change. In **Compare side by side**, press **S** and enter the leftmost
+row number or a range to stage or unstage just those rows. The confirmation
+shows the complete selected lines, including both sides of a replacement.
+
+## Tools and backups
+
+Open `/tools` and select **Connect external clients**. Choose a client to
+review the exact configuration path before confirming a change. After
+registration, **Test connection** says whether the client verified the list
+or only the gateway reported it. A timeout or changed configuration clears
+the result. Esc returns to the client list.
+
+Use **Backup history** for one client or `/backups` for several. Review
+the affected profiles and the proposed gateway settings before a restore.
+Refresh a stale preview before trying again. Keep recovery keys separate
+from exported backups.
 
 ## Interface language
 
@@ -61,6 +200,9 @@ Press **Ctrl-L** on the welcome screen or in a conversation. You can also
 choose **Interface language** from **Ctrl-P** or **F2**. Select a language by
 its own name or filter by code. The change applies to the open terminal and
 its Harness session, leaving saved preferences, messages and drafts intact.
+
+To change the language saved for both applications, open **Ctrl-P → /appearance**.
+Font sizes and the theme in that form affect the GUI. Terminal fonts come from your terminal emulator.
 
 The [same 11 languages as the GUI](../neverd-gui/app/Languages.def) are
 available. Codes are `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `it`,
@@ -90,14 +232,14 @@ Harness-enabled repository builds and desktop builds include the target.
 All three build paths compile the [NeverSight FTXUI fork](https://github.com/NeverSight/FTXUI)
 directly from `third_party/FTXUI`. Initialize the recorded revision from the
 NeverD repository root before configuring. The standalone terminal needs Qt
-6.12 Core and LinguistTools, CMake 3.24 or later and a C++20 compiler. Make
-the matching Harness CLI and its runtime helpers available from the installation
-or on `PATH`.
+6.12 Core, Concurrent and LinguistTools, CMake 3.24 or later and a C++20
+compiler. Make the matching Harness CLI and its runtime helpers available
+from the installation or on `PATH`.
 
 ```sh
 git submodule update --init third_party/FTXUI
 cmake -S tools/neverd-harness-tui -B build-harness-tui -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-harness-tui --target neverd-harness-tui
+python3 -B scripts/build.py build-harness-tui --target neverd-harness-tui
 build-harness-tui/bin/ndh-tui --project /path/to/project
 ```
 
@@ -110,19 +252,34 @@ record that revision. See [third-party sources](../../third_party/README.md).
 For a standalone test build, set
 `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness` (or `neverd-harness.exe`
 on Windows). Keep the matching worker and runtime libraries in their installed
-layout. To test first use, languages and saved conversations, run
+layout. To run all terminal fixtures, use
 
 ```sh
-ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal(Startup|Languages|Bidi|Session)$' --no-tests=error -V
+ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal' --no-tests=error -V
 ```
 
 The startup test configures a provider before and after project creation,
 checks missing URL and model prompts, and verifies that saving settings
 keeps the draft without sending it.
 
+Use a CLI built from the same revision for the complete suite. The side chat
+test checks that a quoted answer reaches the main composer before another
+keystroke can save the old draft. The file tests cover concurrent edits,
+Unicode, line ranges and a 60,000-line document. The syntax fixture checks
+language selection, a multiline comment spanning hundreds of lines and an
+unchanged save after undo. The tool fixture registers a temporary profile,
+checks discovery without an installed client and restores the original state.
+Git tests use a disposable
+local repository and verify the actual index after resizing a split diff
+and unstaging a single row. Reply tests cover duplicate passages,
+clipboard output in a private PTY and missing sources. The Linux package
+check cancels a slow request, retries against a loopback manifest and stops
+before downloading an update.
+
 The language test checks translated help, setup and error messages in every
-GUI language. It also switches languages during a saved chat and verifies the
-draft, the language of the next model request and the original GUI preference.
+GUI language. It switches languages during a saved chat and verifies the
+command palette, settings, draft, language of the next model request and
+original GUI preference.
 Builds with FriBidi additionally check Arabic display and search.
 
 The session test restores a temporary project through a macOS or Linux PTY or a

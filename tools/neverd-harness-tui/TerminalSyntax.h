@@ -1,0 +1,55 @@
+//===- TerminalSyntax.h - Source colors for terminal rows -------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Map shared source tokens onto the UTF-8 cells used by the terminal.
+
+#ifndef NEVERD_TOOLS_HARNESS_TUI_TERMINALSYNTAX_H
+#define NEVERD_TOOLS_HARNESS_TUI_TERMINALSYNTAX_H
+
+#include "TerminalMarkdown.h"
+#include "client/SourceTokens.h"
+
+#include <ftxui/dom/elements.hpp>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace neverd::harness::terminal {
+
+enum class Face { Normal, Marker, Code, Strong, Emphasis, Deleted, Link };
+struct TextRange {
+  size_t Begin, End;
+  ftxui::Color Ink;
+  Face Style = Face::Normal;
+};
+using TextRanges = std::vector<TextRange>;
+QString codeModeName(const QString &language);
+TextRanges proseRanges(const QString &line, LineKind kind);
+TextRanges codeRanges(const QString &line, const QString &language,
+                      syntax::State &state);
+TextRanges editorRanges(std::string_view line, const QString &language,
+                        syntax::State &state);
+TextRanges sliceRanges(const TextRanges &ranges, size_t offset, size_t length);
+ftxui::Element styledRow(std::string_view value, const TextRanges &ranges,
+                         size_t offset = 0);
+
+/// Remember sparse lexical states, never the formatted document. Restore
+/// the state before the viewport even after a jump into a multiline token.
+class EditorSyntax {
+public:
+  syntax::State at(const std::string &text, const QString &language,
+                   size_t lineStart);
+
+private:
+  std::string Previous;
+  QString Language;
+  std::map<size_t, syntax::State> Checkpoints;
+};
+
+} // namespace neverd::harness::terminal
+
+#endif // NEVERD_TOOLS_HARNESS_TUI_TERMINALSYNTAX_H
