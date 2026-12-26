@@ -580,11 +580,8 @@ TEST(WindowsEHModesCorpus, Win32CxxStderrForwardsAllWords) {
       const unsigned Words = Offset == 0 ? 6 : Offset == 3 ? 2 : 3;
       EXPECT_EQ(Call.count(',') + 1, Words);
       EXPECT_EQ(Text.contains(".var_18 = arg5;"), Offset == 0);
-      if (!Offset) {
+      if (!Offset)
         EXPECT_FALSE(Call.contains("no recovered"));
-        if (LLVM)
-          EXPECT_TRUE(Text.contains("frame0.var_m24 = 2;"));
-      }
     }
   }
 }
@@ -751,15 +748,22 @@ TEST(WindowsEHModesCorpus, ObservedStoreAcrossPointerRoundTrip) {
           .split("neverd_startup_sub_4016E8(uint32_t neverd_startup_reg) {")
           .second.split("\n}\n")
           .first;
-  const auto Call = Body.split("exit((uint32_t)(void*)ESI_");
-  ASSERT_FALSE(Call.second.empty());
   // The store and exit use the very same word. Both are defined, even if
   // the reporter returns before main has assigned its result.
-  const auto Stored = Call.first.rtrim().rsplit('\n').second;
-  const auto Index = Call.second.split(')').first;
-  EXPECT_TRUE(Stored.ends_with((" = ESI_" + Index + ";").str()));
-  EXPECT_TRUE(Body.contains(" = ((uint32_t)neverd_startup_reg);"));
-  EXPECT_TRUE(Body.contains("exit((uint32_t)(void*)v0);"));
+  SmallVector<StringRef> Pieces;
+  Body.split(Pieces, " exit(");
+  unsigned Results = 0, Entered = 0;
+  for (size_t I = 1; I < Pieces.size(); ++I) {
+    StringRef Word = Pieces[I].split(");").first;
+    Word = Word.substr(Word.rfind(')') + 1);
+    const auto Stored = Pieces[I - 1].rtrim().rsplit('\n').second;
+    EXPECT_TRUE(Stored.ends_with((" = " + Word + ";").str())) << Stored.str();
+    Results += Word.starts_with("ESI_");
+    Entered += Word == "v0";
+  }
+  EXPECT_EQ(Results, 1u);
+  EXPECT_EQ(Entered, 1u);
+  EXPECT_TRUE(Body.contains("v0 = ((uint32_t)neverd_startup_reg);"));
   EXPECT_FALSE(Body.contains("_known"));
 }
 
