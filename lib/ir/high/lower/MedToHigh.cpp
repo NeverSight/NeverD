@@ -977,6 +977,38 @@ ExprPtr MedToHighConverter::sourceBitSlice(const ExprPtr &Value,
   return Slice;
 }
 
+ExprPtr MedToHighConverter::packedRecordMember(const MedOp &Op) {
+  if (Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
+      !Op.Inputs[1].isConst())
+    return {};
+  const auto Found = SourceRecordValues.find(varKey(Op.Inputs[0]));
+  if (Found == SourceRecordValues.end() || !Found->second->RegisterReturnRecord)
+    return {};
+  const TypeRef &Record = Found->second;
+  const uint64_t From = Op.Inputs[1].ConstVal;
+  uint64_t Packed = 0;
+  for (size_t I = 0; I < Record->Fields.size(); ++I) {
+    const TypeRef &Member = Record->Fields[I];
+    if (From < Packed)
+      return {};
+    if (From - Packed < Member->Size) {
+      const bool Floating = Member->Kind == NdTypeKind::Float;
+      if ((!Floating && Op.Inputs[0].Size == Record->Size) ||
+          Op.Output.Size > Member->Size - (From - Packed))
+        return {};
+      ExprPtr Value = HighExpr::makeRecordField(
+          HighExpr::makeVar(Op.Inputs[0], Record),
+          static_cast<uint16_t>(Record->FieldOffsets[I]), Member->Size);
+      if (Floating)
+        Value =
+            HighExpr::makeBitCast(Value, NdType::makeInt(Member->Size, false));
+      return sourceBitSlice(Value, From - Packed, Op.Output.Size);
+    }
+    Packed += Member->Size;
+  }
+  return {};
+}
+
 ExprPtr MedToHighConverter::sourceFloatValue(const MedVar &Value,
                                              uint16_t Bytes) {
   return sourceScalarValue(Value, NdType::makeFloat(Bytes));

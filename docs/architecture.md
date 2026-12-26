@@ -7094,7 +7094,8 @@ an argument that a function of this image with fixed parameters reads, or
 an import with a fixed signature: one whose scalar floating parameters are
 its whole signature (`CallEntryFloatingArguments`: `sin`, which the C
 library tables leave to the math library), or a routine the C library
-declares with fixed parameters. Without the first kind, lua's
+declares with fixed parameters. A double a variadic call counts among its
+vector registers (`printf` with AL set) is one too. Without the first kind, lua's
 `luaL_checknumber` stayed void on the LLVM route, whose C then passed `sin`
 the zero it spells a void call's result as; a caller that
 hands the register back reads it where its own callers do. A caller that
@@ -7106,6 +7107,35 @@ platform convention are evidence. The exhaustive demand counts a register
 nothing names as read whole wherever the caller may leave a float itself,
 so it shows no read here. Wrappers such as `luaL_checknumber` follow in the
 rounds that bind calls to the promoted functions.
+System V x86-64 returns `struct { long n; double d; }` in RAX and XMM0, the
+registers of a lone integer and a lone double, and a RETURN names RAX
+whatever its function returns. `return f() + x;` in a double function and
+`t = f(); t.d += x; return t;` are the same instructions, so a caller does not
+show by itself which of the three its callee returns. Beside a floating field
+`modelCallStructReturn` therefore keeps only an integer some operation reads,
+where the run holds the callee (`setSettlesCalleeRecords`), and
+`recoverMixedRecordsFromCallers` asks all callers together. A register counts
+as read up to the last byte an operation depends on (`MedByteDemand`), and a
+caller that hands it back as the call left it counts what its own callers
+read, over any number of calls. A function returns the record when both of its
+registers are read. Some callers are not in the module, as an exported
+function's: there, an integer the function computes for nothing it does itself
+is read by whoever calls it (`leavesItsOwnInteger`), while one a call left in
+RAX shows nothing. What a return finds in XMM0 is a result by the same measure
+(`FloatSources`): a value the function has no other use for, or what a call
+returns there. A double whose bits become the integer (`movq rax, xmm0`) was
+the function's own, and so was a register it copies or clears memory through,
+which its LowIR still shows where copy propagation hid the read. A field of
+which only four bytes are read has eight where the function computes the upper
+half (`computesUpperHalf`), and a lone float follows a whole integer eightbyte,
+since C packs it into the integer register with anything shorter. A caller that
+reads EAX alone and hands RAX back keeps its upper half as what the call left
+until every caller is settled, and takes it from the record then
+(`registerRecordViews`). Nothing settles the callee of a call through a
+pointer, of another module or one the run leaves out: such a call returns both
+registers whole, so its reader finds either result where the callee leaves it.
+Go returns lists of values in registers of its own, which
+`materializeGoCallResults` types.
 What a stack protector check leaves in the return register is no result
 (`MedStackGuard`). A protected function keeps the thread's guard in its
 frame and compares the two before it returns; GCC loads the copy into RAX

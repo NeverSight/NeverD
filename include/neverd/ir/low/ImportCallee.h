@@ -97,16 +97,69 @@ inline bool importReturnsDoubleWord(const BinaryImage &Img, va_t Addr,
 }
 
 /// Whether the import a call to \p Addr reaches returns no record of
-/// registers, as its C declaration says: nothing, or a pointer.  Neither the
-/// call nor a stub that jumps to the import returns more, whatever its
-/// callers read after it.
+/// registers, as its C declaration says: nothing, a pointer, or one float in
+/// the vector register.  Neither the call nor a stub that jumps to the import
+/// returns more, whatever its callers read after it.
 inline bool importDeclaresNoRecord(const BinaryImage &Img, va_t Addr) {
   const std::string Name = importCalleeCName(Img, Addr);
   if (Name.empty())
     return false;
+  const libc::LibCVariant Variant = libc::libcVariantOf(Img);
+  if (const std::optional<libc::LibCResult> Result =
+          libc::libcResult(Name, Variant);
+      Result && *Result != libc::LibCResult::Value)
+    return true;
+  const std::optional<libc::LibCArity> Arity =
+      libc::libcArityForSymbol(Name, Variant);
+  return Arity && libc::floatReturnBytes(*Arity);
+}
+
+/// Whether the import a call to \p Addr reaches returns a float or a double,
+/// in the vector result register, as its C declaration or the arity tables
+/// say.  Unknown for a routine neither knows, and for a complex result, whose
+/// parts take that register in more than one way.  A long double is one only
+/// under some ABIs, so it is unknown too, except where the System V x86 ABIs
+/// return it on the x87 stack.
+inline std::optional<bool> importReturnsFloat(const BinaryImage &Img,
+                                              va_t Addr) {
+  const std::string Name = importCalleeCName(Img, Addr);
+  if (Name.empty())
+    return std::nullopt;
+  const bool X87LongDouble = (Img.Arch == Arch::X64 || Img.Arch == Arch::X86) &&
+                             Img.abiFormat() != BinaryFormat::COFF;
+  if (const libc::LibCPrototype *Prototype =
+          libc::libcPrototype(Name, Img.abiFormat())) {
+    if (Prototype->Return == "long double" && !X87LongDouble)
+      return std::nullopt;
+    return libc::floatReturnBytes(*Prototype) != 0;
+  }
+  const libc::LibCVariant Variant = libc::libcVariantOf(Img);
+  if (const std::optional<libc::LibCArity> Arity =
+          libc::libcArityForSymbol(Name, Variant)) {
+    if (Arity->FpRetComplex || (Arity->FpRetLongDouble && !X87LongDouble))
+      return std::nullopt;
+    return libc::floatReturnBytes(*Arity) != 0;
+  }
   const std::optional<libc::LibCResult> Result =
-      libc::libcResult(Name, libc::libcVariantOf(Img));
-  return Result && *Result != libc::LibCResult::Value;
+      libc::libcResult(Name, Variant);
+  if (Result && *Result != libc::LibCResult::Value)
+    return false;
+  return std::nullopt;
+}
+
+/// Whether the import a call to \p Addr reaches, through its stub or its
+/// slot, is a C library routine its prototype or the tables declare variadic.
+/// Such a routine takes every floating argument as the double C promotes it
+/// to.
+inline bool importIsVariadic(const BinaryImage &Img, va_t Addr) {
+  const std::string Name = importCalleeCName(Img, Addr);
+  if (Name.empty())
+    return false;
+  if (const libc::LibCPrototype *Prototype =
+          libc::libcPrototype(Name, Img.abiFormat()))
+    return Prototype->Variadic;
+  return libc::isKnownFunction(Name) &&
+         libc::varArgFixedCount(Name, libc::libcVariantOf(Img)) > 0;
 }
 
 /// Every address a call reaches an import through: its executable stubs

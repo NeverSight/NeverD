@@ -14269,6 +14269,32 @@ reads its parameter through EBX each time. Where the proof loses the pointer in
 the 64-bit address a LEA computes, the second call may write its return address
 over the parameter and the function is refused.
 
+`SysVCallContract.OnlyCallersTellARecordHandedBackFromADouble` lifts two chains
+of the same instructions: one hands back the `{long, double}` its callee
+returns, the other a double over whatever its callee left in RAX. Only what the
+last caller reads tells them apart, and the C of both routes runs.
+`ACallThatKeepsADoubleLeavesItToTheRecord` builds the record around a call that
+writes RAX alone, `ARecordReadByHalvesIsHandedBackWhole` tests EAX in between
+and expects all of RAX back, and `AnIntegerNothingElseReadsIsPartOfTheRecord`
+has no caller for the function that hands the integer back: a callee that
+computes RAX for nothing else returns the record, and one that leaves there what
+`atof` did a double. `ARecordsFloatIsAsWideAsItsFunctionComputes` returns two
+floats in XMM0 where callers read the first, beside one float whose load leaves
+zero above it. `AnUndescribedImportKeepsBothItsResultRegisters` reads the double
+of an import nothing declares. `AnUpperLaneACallLeavesIsNoFloatResult` converts
+the integer `atoi` returns into the register the call left, and
+`ADoubleCopiedToItsResultRegisterLeavesTheRest` returns a sum through a copy of
+its whole register: neither may trap for the lane above.
+`ASignFlipOfAConversionTakesNoFloat` runs a negated conversion, which reads
+nothing its callers set in XMM0, and
+`LowToMedCallingConv.AMaskOverAnIncomingRegisterReadsItInEveryWidth` and
+`AJoinIsJudgedByEachWayIntoIt` count the bytes a function takes of an incoming
+register behind masks and joins.
+`AFloatMadeFromTheIntegerLeavesNoRecord` leaves in XMM0 what the function used
+itself, which no caller may take for a field.
+`X86_64_StructReturn.*` in `NeverDLiftTests` compiles such callers at `-O0`,
+`-O1`, `-O2` and `-Os` and runs the C of both routes against the source.
+
 `HighEntryStackOffsets.*` in `NeverDHighControlFlowTests` checks the shared
 affine solver's SSA adapter against independent path constraints and the prior
 recursive algorithm on its supported small domain. Coverage includes shared

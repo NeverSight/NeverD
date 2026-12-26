@@ -80,6 +80,8 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
     return i386GotRelativeAddress(Op, *Displacement);
   if (ExprPtr Rooted = i386PcRootedValue(Op))
     return Rooted;
+  if (ExprPtr Member = packedRecordMember(Op))
+    return Member;
   if (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
       Op.Inputs[1].isConst() &&
       (SourceRecordValues.count(varKey(Op.Inputs[0])) ||

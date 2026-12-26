@@ -121,6 +121,13 @@ public:
   setSourceCalleeFunctions(const std::map<va_t, const LowFunc *> *Functions) {
     SourceCalleeFunctions = Functions;
   }
+  /// Whether the run reads all the calls of those functions together after
+  /// conversion, to settle in which register banks each returns its result
+  /// (recoverMixedRecordsFromCallers).  A call of one is then given only what
+  /// its own function does with the results.  Any other call keeps the integer
+  /// its function's RETURN names beside a float, as the machine returns them,
+  /// since nothing says later which of the two the callee sets.
+  void setSettlesCalleeRecords(bool Enabled) { SettlesCalleeRecords = Enabled; }
   /// Current decoded bodies used by an SEH frame receipt. Source signatures
   /// cannot substitute for this semantic dependency check.
   void setSEHRuntimeMemory(const LowSEHRuntimeMemory *Memory) {
@@ -595,6 +602,7 @@ private:
   LowSEHFrameUse SEHFrameUse = LowSEHFrameUse::InvocationIdentity;
   bool SourceReturnProjectionEnabled = false;
   bool GoSupportLowering = false;
+  bool SettlesCalleeRecords = false;
   llvm::ArrayRef<MedReturnReg> MIPSRecordResult;
   MIPSReturnFrameFacts *MIPSFrames = nullptr;
   const std::map<va_t, SourceFunctionTypeHint> *SourceEntryTypeHints = nullptr;

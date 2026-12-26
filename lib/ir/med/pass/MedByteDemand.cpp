@@ -13,6 +13,8 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
+
 namespace neverd {
 
 MedByteMask medBytesOf(const MedVar &Value) {
@@ -333,7 +335,14 @@ void MedByteDemand::handBack(const MedVar &Value, uint16_t Bytes) {
   if (Value.isConst())
     return;
   use(Value);
-  Returns.push_back({Value, Bytes});
+  Returns.push_back({Value, Bytes, /*Lane=*/false});
+}
+
+void MedByteDemand::handBackLane(const MedVar &Value, uint16_t Bytes) {
+  if (Value.isConst())
+    return;
+  use(Value);
+  Returns.push_back({Value, Bytes, /*Lane=*/true});
 }
 
 bool MedByteDemand::handsBack(const MedVar &Value) const {
@@ -374,7 +383,7 @@ void MedByteDemand::settle() {
   // that merge it and the views of it a return reads; any other value is
   // one the function computes, read whole.
   while (!Returns.empty()) {
-    const auto [Value, Bytes] = Returns.back();
+    const auto [Value, Bytes, Lane] = Returns.back();
     Returns.pop_back();
     if (Value.isConst())
       continue;
@@ -385,7 +394,7 @@ void MedByteDemand::settle() {
     if (const PhiNode *Phi = Nodes[At].Phi) {
       for (const auto &[Predecessor, Arm] : Phi->Args) {
         (void)Predecessor;
-        Returns.push_back({Arm, Bytes});
+        Returns.push_back({Arm, Bytes, Lane});
       }
       continue;
     }
@@ -398,11 +407,16 @@ void MedByteDemand::settle() {
          Op->NumInputs == 1) ||
         (Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
          Op->Inputs[1].isConst() && Op->Inputs[1].ConstVal == 0);
+    // The low part of a byte merge is what a scalar operation computed.
+    const uint16_t Read =
+        Lane && Op->Opcode == NdOp::CONCAT && Op->NumInputs == 2
+            ? std::min(Bytes, Op->Inputs[1].Size)
+            : Bytes;
     if (View && !medReadsInputsWhole(*Op))
-      Returns.push_back({Op->Inputs[0], Bytes});
+      Returns.push_back({Op->Inputs[0], Bytes, Lane});
     else if (Op->Opcode != NdOp::CALL && Op->Opcode != NdOp::INDIR_CALL)
-      need(Value, Bytes && Bytes < Value.Size ? (MedByteMask(1) << Bytes) - 1
-                                              : medBytesOf(Value));
+      need(Value, Read && Read < Value.Size ? (MedByteMask(1) << Read) - 1
+                                            : medBytesOf(Value));
   }
   const auto Seen = [&](const MedVar &Value) {
     return Value.Kind == MedVar::Temp ||

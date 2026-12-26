@@ -373,9 +373,10 @@ struct FloatCallTargets {
 /// join or a bitwise mask (`andpd` for fabs) reads it, a store included, or
 /// where it is an argument that a function of this image with fixed
 /// parameters, or a routine the C library declares with fixed parameters,
-/// reads; and a caller that hands the register back as the call left it
-/// reads it where its own callers do.  Where some caller certainly reads
-/// it and none reads the integer result, the function is typed again
+/// reads, or that a variadic call counts among its vector registers; and a
+/// caller that hands the register back as the call left it reads it where its
+/// own callers do.  Where some caller certainly reads it and none reads the
+/// integer result, the function is typed again
 /// (MedFunc::CallersReadFloatResult): it returns the scalar its body
 /// leaves at every return, where it leaves one.  The exhaustive demand
 /// (MedByteDemand) shows no such read: it counts a register nothing names
@@ -399,25 +400,25 @@ void promoteFloatReturnsByCallers(const BinaryImage &Img,
   // import with a fixed signature those it declares: one whose scalar
   // floating parameters are its whole signature (`sin`, which the C library
   // tables leave to the math library), or one the C library declares with
-  // fixed parameters.
+  // fixed parameters.  The vector operands of a variadic call are the
+  // registers its setup counts in AL, each an argument.
   const auto &FixedFloatingImports = Result.CallEntryFloatingArguments.get();
   const auto ReadsArguments = [&](const MedOp &Call) {
     if (!DirectCall(Call) ||
         Call.RegisterContract != CallRegisterContract::Platform)
       return false;
+    const bool CountsVectors = Call.VariadicVectorCount > 0;
     const va_t Target = Call.Inputs[0].ConstVal;
     if (const auto Own = Functions.find(Target); Own != Functions.end())
-      return !Own->second->IsVariadic;
+      return !Own->second->IsVariadic || CountsVectors;
     if (const auto Fixed = FixedFloatingImports.find(Target);
         Fixed != FixedFloatingImports.end() &&
         !Fixed->second.ParameterBytes.empty())
       return true;
+    if (importIsVariadic(Img, Target))
+      return CountsVectors;
     const std::string Import = importCalleeCName(Img, Target);
-    if (Import.empty())
-      return false;
-    const libc::LibCPrototype *Prototype =
-        libc::libcPrototype(Import, Img.abiFormat());
-    return Prototype && !Prototype->Variadic;
+    return !Import.empty() && libc::libcPrototype(Import, Img.abiFormat());
   };
   const auto CertainlyRead = [&](const ValueUses &Uses, const MedVar &Left) {
     std::set<MedValueKey> Seen;
@@ -894,6 +895,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   materializeGoStackResults(Img, Result, /*SourceDeclarations=*/false,
                             /*SourceParameterReads=*/true);
   recoverStructReturnFromCallers(Img, Result);
+  recoverMixedRecordsFromCallers(Img, Result);
   propagateStructReturnForwarderShapes(Img, Result);
   recoverStructReturnFromBody(Img, Result, StructReturnEvidence::Callers);
   recoverVectorReturnFromCallers(Img, Result);

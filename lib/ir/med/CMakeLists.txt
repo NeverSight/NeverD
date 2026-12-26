@@ -145,6 +145,7 @@ add_neverd_component_library(NeverDIRMed
   pass/MedCarryChains.cpp
   pass/AVR/MedAVRDataAddress.cpp
   pass/MedPropagation.cpp
+  pass/MedRegisterRecord.cpp
   pass/MedPhiRecomposition.cpp
   pass/MedPrologueSaves.cpp
   pass/MedPredicatedEffects.cpp

@@ -18,13 +18,15 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/MedCallClobber.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
-#include "neverd/libc/LibCNames.h"
+#include "neverd/ir/med/MedRegisterRecord.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -340,19 +342,11 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
                                TRI.isX87StackReg(Op.Output.RegOff)))
         continue;
 
-      // A loader-bound scalar libm result cannot become a mixed aggregate
-      // merely because RET still carries the lifter's default RAX dependency.
-      // Local functions with the same spelling remain subject to the ordinary
-      // field proof; only an exact executable import stub supplies this ABI.
-      if (Image && Op.Opcode == NdOp::CALL && Op.Inputs[0].isConst())
-        if (const Import *Imp = Image->findImportStubAt(Op.Inputs[0].ConstVal))
-          if (const auto Signature = libc::libcArityForSymbol(
-                  Imp->Name, libc::libcVariantOf(*Image));
-              Signature && libc::floatReturnBytes(*Signature))
-            continue;
-      // Nor does an import whose C declaration returns nothing or a pointer.
-      // After `call setlocale`, GCC pads the next call's stack arguments with
-      // `push %rdx`: a read of what setlocale left in RDX, no second field.
+      // An import whose C declaration returns nothing, a pointer or a float
+      // returns no record.  After `call setlocale`, GCC pads the next call's
+      // stack arguments with `push %rdx`: a read of what setlocale left in
+      // RDX, no second field.  A local function of the same name declares
+      // nothing.
       if (Image && Op.Opcode == NdOp::CALL && Op.Inputs[0].isConst() &&
           importDeclaresNoRecord(*Image, Op.Inputs[0].ConstVal))
         continue;
@@ -371,6 +365,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
         bool IsFP;
         uint16_t Size;
         MedVar Value;
+        /// The bytes an operation other than a RETURN reads.
+        uint16_t Read = 0;
       };
       const bool ConstantCallee =
           Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst();
@@ -454,10 +450,12 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
               auto Known = std::find_if(
                   Fields.begin(), Fields.end(),
                   [&](const FieldRead &F) { return F.RegOff == In.RegOff; });
-              if (Known != Fields.end())
-                Known->Size = std::max(Known->Size, In.Size);
-              else
-                Fields.push_back({In.RegOff, Cands[CI].IsFP, In.Size, In});
+              if (Known == Fields.end())
+                Known = Fields.insert(Known,
+                                      {In.RegOff, Cands[CI].IsFP, In.Size, In});
+              Known->Size = std::max(Known->Size, In.Size);
+              if (Nx.Opcode != NdOp::RETURN)
+                Known->Read = std::max(Known->Read, In.Size);
             }
           if (Nx.Output.Kind == MedVar::Reg && candIdx(Nx.Output.RegOff) < 1000)
             Written.insert(Nx.Output.RegOff);
@@ -581,10 +579,34 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
               Fields.begin(), Fields.end(),
               [&](const FieldRead &F) { return F.RegOff == Register; });
           if (Known == Fields.end())
-            Fields.push_back({Register, false, TRI.PointerSize, MedVar{}});
-          else
-            Known->Size = std::max<uint16_t>(Known->Size, TRI.PointerSize);
+            Known = Fields.insert(Known,
+                                  {Register, false, TRI.PointerSize, MedVar{}});
+          Known->Size = std::max<uint16_t>(Known->Size, TRI.PointerSize);
+          Known->Read = Known->Size;
         }
+      // Every RETURN names the integer result register, whatever its function
+      // returns.  Beside a second integer word that is no question, since
+      // System V returns no record in RDX alone, but beside a floating field
+      // it shows nothing: `d = f(); return d + x;` ends like a caller that
+      // changes the double of a record and hands its integer back.  Which it
+      // is depends on what that caller's own callers read, not on this
+      // function, so a callee whose calls the run settles together
+      // (recoverMixedRecordsFromCallers) is left to them.  Nothing settles
+      // any other callee, a pointer's or another module's: it returns both
+      // registers whole, as the machine does, whichever of them it sets.
+      if (TRI.VectorReturnFieldsAreEightbytes &&
+          llvm::any_of(Fields, [](const FieldRead &F) { return F.IsFP; })) {
+        const bool Settled =
+            ConstantCallee && SettlesCalleeRecords && SourceCalleeFunctions &&
+            SourceCalleeFunctions->count(Op.Inputs[0].ConstVal) &&
+            !(Image && Image->findImportStubAt(Op.Inputs[0].ConstVal));
+        if (Settled)
+          llvm::erase_if(Fields,
+                         [](const FieldRead &F) { return !F.IsFP && !F.Read; });
+        for (FieldRead &F : Fields)
+          if (!F.IsFP)
+            F.Size = Settled ? F.Read : TRI.PointerSize;
+      }
       if (Op.Opcode == NdOp::CALL)
         if (const auto Clobbers = ResultClobbers.find(Op.CallSiteId);
             Clobbers != ResultClobbers.end())
@@ -713,6 +735,26 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
           Candidate.Fields.push_back(Field);
         }
         Func.StructReturnCandidates.push_back(std::move(Candidate));
+        continue;
+      }
+
+      // A vector register is read as its whole 16 bytes, by the next call that
+      // takes the field where it lies too, and SSA named what this call left
+      // there wherever it is read: those names take the field.
+      if (AnyFP && TRI.VectorReturnFieldsAreEightbytes) {
+        std::vector<MedReturnReg> Record;
+        for (const FieldRead &F : Fields)
+          Record.push_back({F.RegOff, F.Size, F.IsFP});
+        if (llvm::none_of(Record, [&](const MedReturnReg &F) {
+              return F.RegOff == Op.Output.RegOff;
+            }))
+          keepReplacedCallOutput(Func, Op, Op.Output);
+        MedVar First;
+        const std::vector<MedOp> Extracts = registerRecordExtracts(
+            Func, Op, Record, TRI, NextId, NextVer, First);
+        Blk.Ops.insert(Blk.Ops.begin() + OI + 1, Extracts.begin(),
+                       Extracts.end());
+        OI += Extracts.size();
         continue;
       }
 

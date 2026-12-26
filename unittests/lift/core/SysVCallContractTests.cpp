@@ -700,6 +700,33 @@ std::string liftEntries(const BinaryImage &Img, std::set<va_t> Entries) {
   return Source;
 }
 
+/// The C of a run over every function of \p Img, by HighC or the LLVM route,
+/// or the reason the run fails.
+std::string liftWhole(const BinaryImage &Img, bool LLVM = false) {
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.LiftMode = Opts.SourceProjection = LLVM;
+  std::string Source;
+  try {
+    auto Result = Pipeline().run(Img, Ctx, Opts);
+    if (!Result.Success)
+      return Result.Error;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Img.Arch;
+    Options.Format = Img.Format;
+    Options.Image = &Img;
+    EXPECT_TRUE(LLVM ? Result.LlvmModule &&
+                           LLVMCEmitter().emit(*Result.LlvmModule, OS, Options,
+                                               nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, Options));
+  } catch (const std::exception &Error) {
+    return std::string(Error.what());
+  }
+  return Source;
+}
+
 /// LLVM C for the functions at \p Entries of \p Img, lifted for source.
 std::string liftLLVMCEntries(const BinaryImage &Img, std::set<va_t> Entries) {
   llvm::LLVMContext Ctx;
@@ -4172,6 +4199,238 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, OnlyCallersTellARecordHandedBackFromADouble) {
+  // bump(n, d) doubles the double of the `{long, double}` its call of make
+  // returns and hands the long back in RAX; fold(d) doubles the double its
+  // call of square returns.  They are the same instructions, and nothing in
+  // fold but what its callers read shows that RAX is as square left it.
+  constexpr va_t Make = Text, Bump = Text + 0x10, Reader = Text + 0x30,
+                 Run = Text + 0x50, Square = Text + 0x70, Fold = Text + 0x80,
+                 Single = Text + 0xA0, Runs = Text + 0xC0;
+  std::vector<uint8_t> Code(0xE0, 0xCC);
+  put(Code, Make,
+      {0x48, 0x8D, 0x47, 0x05, // lea rax, [rdi+5]
+       0xF2, 0x0F, 0x58, 0xC0, // addsd xmm0, xmm0
+       0xC3});                 // ret
+  put(Code, Bump,
+      {0x48, 0x83, 0xEC, 0x08,                     // sub rsp, 8
+       0xE8, 0xE7, 0xFF, 0xFF, 0xFF,               // call make
+       0xF2, 0x0F, 0x58, 0xC0,                     // addsd xmm0, xmm0
+       0x48, 0x83, 0xC4, 0x08,                     // add rsp, 8
+       0xC3});                                     // ret
+  put(Code, Reader, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                     0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call bump
+                     0x0F, 0x57, 0xC9,             // xorps xmm1, xmm1
+                     0xF2, 0x48, 0x0F, 0x2A, 0xC8, // cvtsi2sd xmm1, rax
+                     0xF2, 0x0F, 0x5C, 0xC1,       // subsd xmm0, xmm1
+                     0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                     0xC3});                       // ret
+  put(Code, Run, {0x48, 0x83, 0xEC, 0x08,          // sub rsp, 8
+                  0x0F, 0x57, 0xC0,                // xorps xmm0, xmm0
+                  0xF2, 0x48, 0x0F, 0x2A, 0xC7,    // cvtsi2sd xmm0, rdi
+                  0xE8, 0xCF, 0xFF, 0xFF, 0xFF,    // call reader
+                  0xF2, 0x48, 0x0F, 0x2C, 0xC0,    // cvttsd2si rax, xmm0
+                  0x48, 0x83, 0xC4, 0x08,          // add rsp, 8
+                  0xC3});                          // ret
+  put(Code, Square,
+      {0xF2, 0x0F, 0x59, 0xC0, // mulsd xmm0, xmm0
+       0xC3});                 // ret
+  put(Code, Fold,
+      {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+       0xE8, 0xE7, 0xFF, 0xFF, 0xFF, // call square
+       0xF2, 0x0F, 0x58, 0xC0,       // addsd xmm0, xmm0
+       0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+       0xC3});                       // ret
+  put(Code, Single,
+      {0x48, 0x83, 0xEC, 0x08,                   // sub rsp, 8
+       0xE8, 0xD7, 0xFF, 0xFF, 0xFF,             // call fold
+       0xF2, 0x0F, 0x58, 0xC0,                   // addsd xmm0, xmm0
+       0x48, 0x83, 0xC4, 0x08,                   // add rsp, 8
+       0xC3});                                   // ret
+  put(Code, Runs, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                   0x0F, 0x57, 0xC0,             // xorps xmm0, xmm0
+                   0xF2, 0x48, 0x0F, 0x2A, 0xC7, // cvtsi2sd xmm0, rdi
+                   0xE8, 0xCF, 0xFF, 0xFF, 0xFF, // call single
+                   0xF2, 0x48, 0x0F, 0x2C, 0xC0, // cvttsd2si rax, xmm0
+                   0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                   0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(std::move(Code),
+                                          {{Make, "make"},
+                                           {Bump, "bump"},
+                                           {Reader, "reader"},
+                                           {Run, "run"},
+                                           {Square, "square"},
+                                           {Fold, "fold"},
+                                           {Single, "single"},
+                                           {Runs, "runs"}},
+                                          {});
+  const std::set<va_t> Entries = {Make,   Bump, Reader, Run,
+                                  Square, Fold, Single, Runs};
+  const std::string High = liftEntries(Img, Entries);
+  for (const char *Name : {"make", "bump"})
+    EXPECT_NE(
+        High.find(std::string("\nstruct nd_record_r2_u64_d_e ") + Name + "("),
+        std::string::npos)
+        << Name << "\n"
+        << High;
+  for (const char *Name : {"square", "fold", "single", "reader"})
+    EXPECT_NE(High.find(std::string("\ndouble ") + Name + "("),
+              std::string::npos)
+        << Name << "\n"
+        << High;
+  for (const std::string &Source : {High, liftLLVMCEntries(Img, Entries)}) {
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    SCOPED_TRACE(Source);
+    compileAndRun(Source + R"(
+int main(void) { return run(4) == 7 && runs(3) == 36 ? 0 : 1; }
+)");
+  }
+}
+
+TEST(SysVCallContract, ACallThatKeepsADoubleLeavesItToTheRecord) {
+  // both(n, d) doubles d, calls count, which writes RAX alone, and returns
+  // the two: the double is no result of count's, which its body shows.
+  constexpr va_t Count = Text, Both = Text + 0x10, Reader = Text + 0x30,
+                 Run = Text + 0x50;
+  std::vector<uint8_t> Code(0x70, 0xCC);
+  put(Code, Count,
+      {0x48, 0x8D, 0x04, 0x7F, // lea rax, [rdi+rdi*2]
+       0xC3});                 // ret
+  put(Code, Both,
+      {0x48, 0x83, 0xEC, 0x08,                     // sub rsp, 8
+       0xF2, 0x0F, 0x58, 0xC0,                     // addsd xmm0, xmm0
+       0xE8, 0xE3, 0xFF, 0xFF, 0xFF,               // call count
+       0x48, 0x83, 0xC4, 0x08,                     // add rsp, 8
+       0xC3});                                     // ret
+  put(Code, Reader, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                     0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call both
+                     0x0F, 0x57, 0xC9,             // xorps xmm1, xmm1
+                     0xF2, 0x48, 0x0F, 0x2A, 0xC8, // cvtsi2sd xmm1, rax
+                     0xF2, 0x0F, 0x5C, 0xC1,       // subsd xmm0, xmm1
+                     0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                     0xC3});                       // ret
+  put(Code, Run, {0x48, 0x83, 0xEC, 0x08,          // sub rsp, 8
+                  0x0F, 0x57, 0xC0,                // xorps xmm0, xmm0
+                  0xF2, 0x48, 0x0F, 0x2A, 0xC7,    // cvtsi2sd xmm0, rdi
+                  0xE8, 0xCF, 0xFF, 0xFF, 0xFF,    // call reader
+                  0xF2, 0x48, 0x0F, 0x2C, 0xC0,    // cvttsd2si rax, xmm0
+                  0x48, 0x83, 0xC4, 0x08,          // add rsp, 8
+                  0xC3});                          // ret
+  const BinaryImage Img = makeImportImage(
+      std::move(Code),
+      {{Count, "count"}, {Both, "both"}, {Reader, "reader"}, {Run, "run"}}, {});
+  const std::set<va_t> Entries = {Count, Both, Reader, Run};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_NE(High.find("\nstruct nd_record_r2_u64_d_e both("), std::string::npos)
+      << High;
+  EXPECT_EQ(High.find(" count(double"), std::string::npos) << High;
+  EXPECT_EQ(High.find("nd_record_r2_u64_d_e count("), std::string::npos)
+      << High;
+  for (const std::string &Source : {High, liftLLVMCEntries(Img, Entries)}) {
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    SCOPED_TRACE(Source);
+    compileAndRun(Source + R"(
+int main(void) { return run(4) == -4 ? 0 : 1; }
+)");
+  }
+}
+
+TEST(SysVCallContract, AnIntegerNothingElseReadsIsPartOfTheRecord) {
+  // split(n, p, d) stores the double of make's record and hands the long
+  // back; store(p, text) stores the double parse returns.  Neither's callers
+  // are in the image, so what tells them apart is that make computes RAX for
+  // nothing it does itself, while parse leaves there what atof did.
+  constexpr va_t Make = Text, Split = Text + 0x10, Parse = Text + 0x20,
+                 Store = Text + 0x40, Atof = Text + 0x60;
+  std::vector<uint8_t> Code(0x70, 0xCC);
+  put(Code, Make,
+      {0x48, 0x8D, 0x47, 0x05, // lea rax, [rdi+5]
+       0xF2, 0x0F, 0x58, 0xC0, // addsd xmm0, xmm0
+       0xC3});                 // ret
+  put(Code, Split,
+      {0x53,                         // push rbx
+       0x48, 0x89, 0xF3,             // mov rbx, rsi
+       0xE8, 0xE7, 0xFF, 0xFF, 0xFF, // call make
+       0xF2, 0x0F, 0x11, 0x03,       // movsd [rbx], xmm0
+       0x5B,                         // pop rbx
+       0xC3});                       // ret
+  put(Code, Parse,
+      {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+       0xE8, 0x37, 0x00, 0x00, 0x00, // call atof
+       0xF2, 0x0F, 0x58, 0xC0,       // addsd xmm0, xmm0
+       0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+       0xC3});                       // ret
+  put(Code, Store,
+      {0x53,                         // push rbx
+       0x48, 0x89, 0xFB,             // mov rbx, rdi
+       0x48, 0x89, 0xF7,             // mov rdi, rsi
+       0xE8, 0xD4, 0xFF, 0xFF, 0xFF, // call parse
+       0xF2, 0x0F, 0x11, 0x03,       // movsd [rbx], xmm0
+       0x5B,                         // pop rbx
+       0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(
+      std::move(Code),
+      {{Make, "make"}, {Split, "split"}, {Parse, "parse"}, {Store, "store"}},
+      {{Atof, "atof"}});
+  const std::set<va_t> Entries = {Make, Split, Parse, Store};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_NE(High.find("\nstruct nd_record_r2_u64_d_e make("), std::string::npos)
+      << High;
+  EXPECT_NE(High.find("\ndouble parse("), std::string::npos) << High;
+  EXPECT_EQ(High.find("__builtin_trap"), std::string::npos) << High;
+  EXPECT_EQ(liftLLVMCEntries(Img, Entries).find("__builtin_trap"),
+            std::string::npos);
+  SCOPED_TRACE(High);
+  compileAndRun(High + R"(
+int main(void) {
+  char text[] = "2.25";
+  double value = 0, parsed = 0;
+  if ((int64_t)split(4, (void *)&value, 1.5) != 9 || value != 3.0)
+    return 1;
+  store((void *)&parsed, (intptr_t)text);
+  return parsed == 4.5 ? 0 : 2;
+}
+)");
+}
+
+TEST(SysVCallContract, AFloatMadeFromTheIntegerLeavesNoRecord) {
+  // half(bits) adds to its integer in EAX and moves the sum to XMM0, the
+  // float it returns.  store(bits, p) keeps that float and returns nothing,
+  // with EAX as half left it: a use the function has for its integer is no
+  // result its callers read.
+  constexpr va_t Half = Text, Store = Text + 0x10;
+  std::vector<uint8_t> Code(0x20, 0xCC);
+  put(Code, Half,
+      {0x89, 0xF8,             // mov eax, edi
+       0x83, 0xC0, 0x05,       // add eax, 5
+       0x66, 0x0F, 0x6E, 0xC0, // movd xmm0, eax
+       0xC3});                 // ret
+  put(Code, Store,
+      {0x53,                         // push rbx
+       0x48, 0x89, 0xF3,             // mov rbx, rsi
+       0xE8, 0xE7, 0xFF, 0xFF, 0xFF, // call half
+       0xF3, 0x0F, 0x11, 0x03,       // movss [rbx], xmm0
+       0x5B,                         // pop rbx
+       0xC3});                       // ret
+  const BinaryImage Img =
+      makeImportImage(std::move(Code), {{Half, "half"}, {Store, "store"}}, {});
+  const std::set<va_t> Entries = {Half, Store};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_NE(High.find("\nfloat half("), std::string::npos) << High;
+  EXPECT_EQ(High.find("nd_record"), std::string::npos) << High;
+  EXPECT_EQ(High.find("__builtin_trap"), std::string::npos) << High;
+  EXPECT_EQ(liftLLVMCEntries(Img, Entries).find("__builtin_trap"),
+            std::string::npos);
+  SCOPED_TRACE(High);
+  compileAndRun(High + R"(
+int main(void) {
+  float value = 0;
+  store(0x40200000 - 5, (void *)&value);
+  return value == 2.5f ? 0 : 1;
+}
+)");
+}
+
 TEST(SysVCallContract, ASignFlipOfAConversionTakesNoFloat) {
   // scale(out, m, e, neg) scales (double)m by out[1] one way or the other and
   // flips its sign with the 16-byte mask at out[2].  The conversions keep
@@ -4266,6 +4525,145 @@ int main(void) {
   return run((intptr_t)text) == 30 ? 0 : 1;
 }
 )");
+}
+
+TEST(SysVCallContract, ARecordReadByHalvesIsHandedBackWhole) {
+  // part(n, d) compares the low half of the long make returns, adds to the
+  // double and hands both back; whole reads all of the long.  The upper half
+  // is no zero for part's having read the lower one alone.
+  constexpr va_t Make = Text, Part = Text + 0x10, Whole = Text + 0x30;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  put(Code, Make,
+      {0x48, 0x89, 0xF8,                          // mov rax, rdi
+       0x48, 0xC1, 0xE0, 0x21,                    // shl rax, 33
+       0x48, 0x83, 0xC8, 0x05,                    // or rax, 5
+       0xF2, 0x0F, 0x58, 0xC0,                    // addsd xmm0, xmm0
+       0xC3});                                    // ret
+  put(Code, Part, {0x48, 0x83, 0xEC, 0x08,        // sub rsp, 8
+                   0xE8, 0xE7, 0xFF, 0xFF, 0xFF,  // call make
+                   0x83, 0xF8, 0x03,              // cmp eax, 3
+                   0x7E, 0x04,                    // jle +4
+                   0xF2, 0x0F, 0x58, 0xC0,        // addsd xmm0, xmm0
+                   0x48, 0x83, 0xC4, 0x08,        // add rsp, 8
+                   0xC3});                        // ret
+  put(Code, Whole, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                    0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call part
+                    0x0F, 0x57, 0xC9,             // xorps xmm1, xmm1
+                    0xF2, 0x48, 0x0F, 0x2A, 0xC8, // cvtsi2sd xmm1, rax
+                    0xF2, 0x0F, 0x58, 0xC1,       // addsd xmm0, xmm1
+                    0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                    0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(
+      std::move(Code), {{Make, "make"}, {Part, "part"}, {Whole, "whole"}}, {});
+  const std::set<va_t> Entries = {Make, Part, Whole};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_EQ(High.find("__builtin_trap"), std::string::npos) << High;
+  EXPECT_EQ(liftLLVMCEntries(Img, Entries).find("__builtin_trap"),
+            std::string::npos);
+  SCOPED_TRACE(High);
+  compileAndRun(High + R"(
+int main(void) { return whole(2, 1.5) == 17179869195.0 ? 0 : 1; }
+)");
+}
+
+TEST(SysVCallContract, AnUndescribedImportKeepsBothItsResultRegisters) {
+  // twice() = 2 * outside().  Nothing says whether outside returns a double
+  // or a record of a long and one, and both leave the double in XMM0: a
+  // declaration that returns the record reads it there either way, where one
+  // that returns an integer of 16 bytes would not.
+  constexpr va_t Twice = Text, Outside = Text + 0x20;
+  std::vector<uint8_t> Code(0x30, 0xCC);
+  put(Code, Twice,
+      {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+       0xE8, 0x17, 0x00, 0x00, 0x00, // call outside
+       0xF2, 0x0F, 0x58, 0xC0,       // addsd xmm0, xmm0
+       0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+       0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(std::move(Code), {{Twice, "twice"}},
+                                          {{Outside, "outside"}});
+  EXPECT_EQ(liftLLVMCEntries(Img, {Twice}).find("uint64_t outside("),
+            std::string::npos);
+  const std::string High = liftEntries(Img, {Twice});
+  EXPECT_EQ(High.find("__builtin_trap"), std::string::npos) << High;
+  SCOPED_TRACE(High);
+  compileAndRun(High + R"(
+double nd_test_outside(void) __asm__("outside");
+double nd_test_outside(void) { return 4.5; }
+int main(void) { return twice() == 9 ? 0 : 1; }
+)");
+}
+
+TEST(SysVCallContract, ARecordsFloatIsAsWideAsItsFunctionComputes) {
+  // pair(p, n) returns `{long, float[2]}`, both floats loaded into XMM0, and
+  // lone(p, n) `{long, float}`, whose load leaves the upper half zero.  low
+  // and after read the first float only; a caller the image does not show
+  // may read pair's second one.
+  constexpr va_t Pair = Text, Low = Text + 0x10, Lone = Text + 0x30,
+                 After = Text + 0x40, Run = Text + 0x60;
+  std::vector<uint8_t> Code(0x90, 0xCC);
+  put(Code, Pair,
+      {0x48, 0x63, 0xC6,                        // movsxd rax, esi
+       0xF2, 0x0F, 0x10, 0x07,                  // movsd xmm0, [rdi]
+       0xC3});                                  // ret
+  put(Code, Low, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                  0xE8, 0xE7, 0xFF, 0xFF, 0xFF, // call pair
+                  0x0F, 0x57, 0xC9,             // xorps xmm1, xmm1
+                  0xF3, 0x48, 0x0F, 0x2A, 0xC8, // cvtsi2ss xmm1, rax
+                  0xF3, 0x0F, 0x58, 0xC1,       // addss xmm0, xmm1
+                  0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                  0xC3});                       // ret
+  put(Code, Lone,
+      {0x48, 0x63, 0xC6,                          // movsxd rax, esi
+       0xF3, 0x0F, 0x10, 0x07,                    // movss xmm0, [rdi]
+       0xC3});                                    // ret
+  put(Code, After, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                    0xE8, 0xE7, 0xFF, 0xFF, 0xFF, // call lone
+                    0x0F, 0x57, 0xC9,             // xorps xmm1, xmm1
+                    0xF3, 0x48, 0x0F, 0x2A, 0xC8, // cvtsi2ss xmm1, rax
+                    0xF3, 0x0F, 0x58, 0xC1,       // addss xmm0, xmm1
+                    0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                    0xC3});                       // ret
+  put(Code, Run,
+      {0x53,                         // push rbx
+       0x48, 0x89, 0xFB,             // mov rbx, rdi
+       0xE8, 0xA7, 0xFF, 0xFF, 0xFF, // call low
+       0xF3, 0x0F, 0x2C, 0xC0,       // cvttss2si eax, xmm0
+       0x48, 0x89, 0xDF,             // mov rdi, rbx
+       0x89, 0xC3,                   // mov ebx, eax
+       0xBE, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
+       0xE8, 0xC4, 0xFF, 0xFF, 0xFF, // call after
+       0xF3, 0x0F, 0x2C, 0xC0,       // cvttss2si eax, xmm0
+       0x01, 0xD8,                   // add eax, ebx
+       0x5B,                         // pop rbx
+       0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(std::move(Code),
+                                          {{Pair, "pair"},
+                                           {Low, "low"},
+                                           {Lone, "lone"},
+                                           {After, "after"},
+                                           {Run, "run"}},
+                                          {});
+  const std::set<va_t> Entries = {Pair, Low, Lone, After, Run};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_NE(High.find("\nstruct nd_record_r2_u64_d_e pair("), std::string::npos)
+      << High;
+  EXPECT_NE(High.find("\nstruct nd_record_r2_u64_f_e lone("), std::string::npos)
+      << High;
+  for (const char *Name : {"low", "after"})
+    EXPECT_NE(High.find(std::string("\nfloat ") + Name + "("),
+              std::string::npos)
+        << Name << "\n"
+        << High;
+  for (const std::string &Source : {High, liftLLVMCEntries(Img, Entries)}) {
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    SCOPED_TRACE(Source);
+    compileAndRun(Source + R"(
+int main(void) {
+  float values[2] = {2.5f, 64.0f};
+  return run((int64_t)(intptr_t)values, 20) == 22 + 9 ? 0 : 1;
+}
+)");
+  }
 }
 
 TEST(SysVCallContract, ADoubleCopiedToItsResultRegisterLeavesTheRest) {
@@ -4415,8 +4813,8 @@ int main(void) {
 TEST(SysVCallContract, AFloatReadThroughAWrapperKeepsItsFunctionFloat) {
   // pair leaves n + 1 in RAX and 2x in XMM0.  count tests the integer;
   // pass only jumps to pair, handing back what it leaves; twice reads the
-  // double after calling pass.  That read is one of pair's double, so the
-  // integer count reads does not make pair return no float.
+  // double after calling pass.  That read is one of pair's double, so pair
+  // returns the record of the two, and count finds its integer there.
   constexpr va_t Pair = Text, Count = Text + 0x10, Pass = Text + 0x30,
                  Twice = Text + 0x40;
   const std::vector<uint8_t> Code = {
@@ -4444,11 +4842,18 @@ TEST(SysVCallContract, AFloatReadThroughAWrapperKeepsItsFunctionFloat) {
       Code,
       {{Pair, "pair"}, {Count, "count"}, {Pass, "pass"}, {Twice, "twice"}}, {});
   const std::string Source = liftEntries(Img, {Pair, Count, Pass, Twice});
-  EXPECT_NE(Source.find("\ndouble pair("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("\nstruct nd_record_r2_u64_d_e pair("),
+            std::string::npos)
+      << Source;
   EXPECT_NE(Source.find("\ndouble pass("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
   SCOPED_TRACE(Source);
   compileAndRun(Source + R"(
-int main(void) { return twice(3, 2.75) == 5 ? 0 : 1; }
+int main(void) {
+  if (count(3, 2.75) != 1 || count(-1, 2.75) != 0)
+    return 1;
+  return twice(3, 2.75) == 5 ? 0 : 2;
+}
 )");
 }
 
