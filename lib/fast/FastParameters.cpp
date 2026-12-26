@@ -16,6 +16,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 using namespace neverd;
@@ -717,8 +718,42 @@ void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
       Out.emplace_back(N.A, N.Size);
 }
 
+DeclaredResult ParameterReads::declaredResult(Value V) const {
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Result || N.B != 0 || N.A >= Body->Statements.size())
+    return DeclaredResult::Unknown;
+  const Statement &S = Body->Statements[N.A];
+  const CalleeFacts *Callee =
+      S.Kind == StatementKind::Call ? destination(S) : nullptr;
+  return Callee ? Callee->Returns : DeclaredResult::Unknown;
+}
+
+std::array<uint8_t, kParameterFacts>
+ParameterReads::formatUses(const Statement &S,
+                           const CalleeFacts &Callee) const {
+  std::array<uint8_t, kParameterFacts> Uses{};
+  if (!S.FormatIntegers)
+    return Uses;
+  const std::optional<FormatArguments> Named =
+      passedFormat(Image, Values, *Body, *Flow->facts(), Registers,
+                   Body->operands(S)[Callee.Format - 1]);
+  if (!Named || Callee.Format + Named->integers() != S.FormatIntegers)
+    return Uses;
+  // The integer arguments go in the registers after the format's, each in
+  // the next one; the floating ones in registers of their own.
+  for (unsigned I = 0, K = Callee.Format; I != Named->Count && K < Uses.size();
+       ++I)
+    if (!((Named->Floating >> I) & 1))
+      Uses[K++] = ((Named->Strings >> I) & 1)    ? ParameterFact::IsString
+                  : ((Named->Pointers >> I) & 1) ? ParameterFact::IsPointer
+                                                 : 0;
+  return Uses;
+}
+
 bool ParameterReads::isCount(Value V) const {
   const ValueNode &N = Values.node(V);
+  if (N.Kind == ValueKind::Result)
+    return declaredResult(V) == DeclaredResult::Number;
   if (N.Kind != ValueKind::Operation)
     return false;
   // Divided or shifted down and brought back up by the same number a value is
@@ -1021,6 +1056,7 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
       if (Candidate *W = Home(Values.stackOffset(S.A))) {
         StoredIn.emplace_back(S.B, W);
         MayBeStored |= Bit(S.B);
+        W->Seen |= givenResult(S.B);
       }
   // The slot whose variable the text names \p V as: a read of the slot,
   // or a value stored in it.
@@ -1098,6 +1134,7 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
     const CalleeFacts *Callee = nullptr;
     bool Asked = false;
     uint16_t Listed = 0;
+    std::array<uint8_t, kParameterFacts> Formatted{};
     for (unsigned K = 0;
          K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
       Candidate *W = SlotOf(Operands[K]);
@@ -1105,13 +1142,15 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         continue;
       if (!Asked) {
         Asked = true;
-        if ((Callee = destination(S)))
+        if ((Callee = destination(S))) {
           Listed = Settled ? Flow->listed(S) : Flow->passed(S);
+          Formatted = formatUses(S, *Callee);
+        }
       }
       if (!Callee)
         break;
       if ((Listed >> K) & 1)
-        Told[W - Slots.begin()] |= Callee->Parameters[K].Uses;
+        Told[W - Slots.begin()] |= Callee->Parameters[K].Uses | Formatted[K];
     }
   }
 }
@@ -1130,6 +1169,16 @@ void ParameterReads::pointers(
     Based = ParameterFact::IsBase,
     Indexed = ParameterFact::IsIndex,
   };
+  // The slot one is kept in may be given what a routine of the C library
+  // returns.
+  if (llvm::any_of(Candidates, [](const Candidate &W) { return W.Kept; }))
+    for (const uint32_t I : Body->FrameStores)
+      if (const Statement &S = Body->Statements[I];
+          S.Size == Registers.AddressBytes)
+        if (const uint8_t Given = givenResult(S.B))
+          for (Candidate &W : Candidates)
+            if (W.Kept && W.Home == Values.stackOffset(S.A))
+              W.Seen |= Given;
   // Most addresses are counted from none of them, which the flow and the
   // reads of memory say at once: a value is looked into only where it
   // reads the register of one, by the bit the flow gave it, or reads
@@ -1370,6 +1419,7 @@ void ParameterReads::pointers(
     const CalleeFacts *Callee = nullptr;
     bool Asked = false;
     uint16_t Listed = 0;
+    std::array<uint8_t, kParameterFacts> Formatted{};
     for (unsigned K = 0;
          K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
       Candidate *W = MayName(Operands[K]) ? Variable(Operands[K]) : nullptr;
@@ -1377,13 +1427,16 @@ void ParameterReads::pointers(
         continue;
       if (!Asked) {
         Asked = true;
-        if ((Callee = destination(S)))
+        if ((Callee = destination(S))) {
           Listed = Settled ? Flow->listed(S) : Flow->passed(S);
+          Formatted = formatUses(S, *Callee);
+        }
       }
       if (!Callee)
         break;
       if ((Listed >> K) & 1)
-        Told[W - Candidates.begin()] |= Callee->Parameters[K].Uses;
+        Told[W - Candidates.begin()] |=
+            Callee->Parameters[K].Uses | Formatted[K];
     }
   }
 }

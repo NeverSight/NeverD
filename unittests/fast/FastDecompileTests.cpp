@@ -7970,11 +7970,13 @@ TEST(FastDecompile, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
       "    return fprintf(rdi, \"No user %lu\\n\", (uint32_t)get());\n");
   // An argument register a block before the call's own set is passed too.
   Has("unread", "        __syslog_chk(4, 1, \"  s: %s\\n\", rcx);\n");
-  // The floating one is a double, and each comes in the format's order.
-  Has("mixed", "uint64_t mixed(uint64_t rdi, uint32_t rsi, double xmm0_0)\n");
+  // The floating one is a double, the string a pointer to its characters, and
+  // each comes in the format's order.
+  Has("mixed", "uint64_t mixed(uint8_t *rdi, uint32_t rsi, double xmm0_0)\n");
   Has("mixed", "    return printf(\"%s %f %d\\n\", rdi, xmm0_0, rsi);\n");
   // A call that says it passes no floating register does not pass a format
-  // that names a floating argument.
+  // that names a floating argument, and what that reads is not said either.
+  Has("counted", "uint64_t counted(uint64_t rdi, uint32_t rsi)\n");
   Has("counted", "    return printf(\"%s %f %d\\n\", rdi, rsi);\n");
   // The words past the registers.
   Has("many",

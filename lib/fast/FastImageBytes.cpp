@@ -76,9 +76,20 @@ neverd::fast::formatArguments(const BinaryImage &Image, va_t At) {
     return std::nullopt;
   FormatArguments Named;
   Named.Count = static_cast<uint8_t>(Types->size());
-  for (size_t I = 0; I < Types->size(); ++I)
-    if ((*Types)[I] && (*Types)[I]->Kind == NdTypeKind::Float)
-      Named.Floating |= uint64_t(1) << I;
+  for (size_t I = 0; I < Types->size(); ++I) {
+    const TypeRef &Type = (*Types)[I];
+    if (!Type)
+      continue;
+    const uint64_t Bit = uint64_t(1) << I;
+    if (Type->Kind == NdTypeKind::Float)
+      Named.Floating |= Bit;
+    else if (Type->Kind != NdTypeKind::Ptr || !Type->Pointee)
+      continue;
+    else if (Type->Pointee->Kind == NdTypeKind::Void)
+      Named.Pointers |= Bit;
+    else if (Type->Pointee->Kind == NdTypeKind::Int && Type->Pointee->Size == 1)
+      Named.Strings |= Bit;
+  }
   return Named;
 }
 

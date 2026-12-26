@@ -121,7 +121,8 @@ struct ParameterFact {
     /// not used: more than a byte wide, or at an address that adds another
     /// argument to it.
     ReadsOther = 2,
-    /// An imported routine of the C library takes it as a string.
+    /// An imported routine of the C library takes it as a string, by its
+    /// declaration or by the format of the call.
     IsString = 4,
     /// Memory is reached at it itself or a number of bytes from it.
     IsBase = 8,
@@ -129,7 +130,7 @@ struct ParameterFact {
     /// there.
     IsIndex = 16,
     /// An imported routine of the C library takes it as a pointer to
-    /// anything, as `free` and `memcpy` do.
+    /// anything, as `free` and `memcpy` do and a `%p` says.
     IsPointer = 32,
   };
   /// The low bytes of the register that are read, where no more are: 1 for
@@ -172,6 +173,11 @@ struct ParameterPass {
   bool Certain = true;
 };
 
+/// What the declaration of a routine of the C library says of the result it
+/// returns in the integer result register: a string, a pointer to anything, or
+/// a value that is no pointer.
+enum class DeclaredResult : uint8_t { Unknown, Number, String, Pointer };
+
 struct CalleeFacts {
   /// The arguments it takes, when ArgumentsKnown: a stub of an import
   /// nothing is known of has facts without them.
@@ -185,6 +191,7 @@ struct CalleeFacts {
   bool ResultAddressKnown = false;
   /// Further arguments may follow the ones counted.
   bool Variadic = false;
+  DeclaredResult Returns = DeclaredResult::Unknown;
   /// A routine of the printf family: 1 + the integer argument position of
   /// its format, the last of the counted ones, whose conversions name the
   /// further arguments; zero for any other.

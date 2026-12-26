@@ -757,7 +757,7 @@ TEST(FastAArch64, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
       << Text;
   EXPECT_NE(
       functionText(Text, "mixed")
-          .find("uint64_t mixed(uint64_t x0, uint32_t x1, double q0_0)\n{\n"
+          .find("uint64_t mixed(uint8_t *x0, uint32_t x1, double q0_0)\n{\n"
                 "    return printf(\"%s %f %d\\n\", x0, q0_0, x1);\n"),
       std::string::npos)
       << Text;

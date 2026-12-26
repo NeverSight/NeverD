@@ -1456,7 +1456,12 @@ neverd::fast::passedFormat(const BinaryImage &Image, const ValueGraph &Values,
     if (!Each || (Same && (Each->Count != Same->Count ||
                            Each->Floating != Same->Floating)))
       return std::nullopt;
+    // What the messages read differently is not said.
+    const uint64_t Strings = Same ? Same->Strings : ~uint64_t(0);
+    const uint64_t Pointers = Same ? Same->Pointers : ~uint64_t(0);
     Same = Each;
+    Same->Strings &= Strings;
+    Same->Pointers &= Pointers;
   }
   return Same;
 }

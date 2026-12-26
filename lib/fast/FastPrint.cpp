@@ -7263,6 +7263,15 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
             [&](const Wide &W) { return W.Home == Offset; }))
       Candidates.push_back({ParameterReads::NoCell, Offset, true, 0});
   }
+  // A slot given a string of the image, as the text writes one, holds a
+  // pointer to its characters.
+  for (const uint32_t I : SlotStores)
+    if (const Statement &S = Body->Statements[I]; !Saves[I])
+      if (const std::optional<uint64_t> Address = Values.asConstant(S.B);
+          Address && !quoted(*Address).empty())
+        for (Wide &W : llvm::MutableArrayRef(Candidates).drop_front(Parameters))
+          if (W.Home == Values.stackOffset(S.A))
+            W.Seen |= String;
   if (Candidates.empty())
     return;
   ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);

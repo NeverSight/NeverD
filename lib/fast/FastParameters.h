@@ -32,6 +32,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -215,8 +216,23 @@ private:
                   llvm::function_ref<bool(Value, uint32_t)> Reads,
                   llvm::function_ref<bool(uint32_t)> Keeps) const;
   /// Whether \p V is made as no address is: a narrower number widened, one
-  /// scaled or divided and not brought back, or the low bits of a value.
+  /// scaled or divided and not brought back, the low bits of a value, or what
+  /// a routine of the C library returns that is declared no pointer.
   bool isCount(Value V) const;
+  /// What the routine of the C library \p V is the integer result of a call
+  /// of is declared to return.
+  DeclaredResult declaredResult(Value V) const;
+  /// What a variable is that is given such a result, by ParameterFact's bits.
+  uint8_t givenResult(Value V) const {
+    const DeclaredResult Returns = declaredResult(V);
+    return Returns == DeclaredResult::String    ? ParameterFact::IsString
+           : Returns == DeclaredResult::Pointer ? ParameterFact::IsPointer
+                                                : 0;
+  }
+  /// What the format the transfer \p S passes \p Callee, if it names what
+  /// follows it, says of each integer argument register, by the same bits.
+  std::array<uint8_t, kParameterFacts>
+  formatUses(const Statement &S, const CalleeFacts &Callee) const;
   /// Whether \p V is a value \p Is answers for with others added or taken.
   bool isMoved(Value V, llvm::function_ref<bool(Value)> Is) const;
   /// The slot of the frame \p V reads, whole and as wide as an address.

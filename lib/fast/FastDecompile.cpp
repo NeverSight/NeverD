@@ -3877,9 +3877,24 @@ llvm::Error run(const BinaryImage &Image,
   // each integer is and which pointers are to characters or to anything.
   const auto Catalog = [&](llvm::StringRef Name) {
     std::optional<CalleeFacts> Known = CatalogArguments(Name);
+    const std::string_view Routine(Name.data(), Name.size());
+    if (Known)
+      switch (libc::libcResultPointee(Routine, Variant)) {
+      case libc::LibCPointee::Characters:
+        Known->Returns = DeclaredResult::String;
+        break;
+      case libc::LibCPointee::Anything:
+        Known->Returns = DeclaredResult::Pointer;
+        break;
+      case libc::LibCPointee::Other:
+        break;
+      case libc::LibCPointee::NoPointer:
+        if (libc::libcResult(Routine, Variant) == libc::LibCResult::Value)
+          Known->Returns = DeclaredResult::Number;
+        break;
+      }
     if (!Known || Registers.ArgumentsOnStack)
       return Known;
-    const std::string_view Routine(Name.data(), Name.size());
     const uint8_t Strings = libc::cStringParameters(Routine);
     for (unsigned K = 0; K < kParameterFacts; ++K)
       if ((Strings >> K) & 1)

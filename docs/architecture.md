@@ -19566,40 +19566,49 @@ address, two such parameters or one and a value read from memory, lies at
 one of them as many bytes on as the other says, and speaks neither for
 either nor against it, unless one is a number: `v->data[i]` is no reason to
 take `i` for a pointer. A value is a number (`ParameterReads::isNumber`) by
-how it was made, a narrower one widened, one scaled, shifted or divided, or
-the low bits of another. One shifted down and back up by as much is what it
-was, rounded: an address aligned so is an address still. A variable, in a
-register or in a slot of the frame, is a number where all that reaches it of
-its definitions gives it numbers or itself moved, where one of them starts
-it at a number and another moves it by one, as a loop does its counter, or
-where a loop moves it down and asks it for zero on its way round. Of the
-variables of two parameters or of two slots in one address, one that is a
-number counts from the other. At most `limits::kMaxNumberDefinitions` are
-looked at. A byte in front of the parameter, as of the header an allocator
-keeps there, says that it is a pointer and nothing of what it points to. A
-function of the image is not taken for a routine of the library at its name:
-it says of a parameter passed on to it what its own body does with it. What
-the function does itself outranks that: a parameter it reaches bytes at a
-variable place in, or passes to a routine that takes a string, is an array
-of bytes though a function it also passes it to reads a record through it,
-and its own callers are told the same. A register the text assigns stays a
-number: only a parameter kept in a frame slot is assigned as the pointer it
-is. So is a slot of the function's own frame, as wide as an address and
-given a value the text writes, a pointer to bytes where only bytes are read
-through what the text names as the slot, a read of it or a value stored in
-it, at it, a number of bytes from it or a number of elements from it, or
-where a routine takes it as a string: the slot is declared `uint8_t
-*local_18;` and read and moved as the parameter's is. Added to an address of
-the image, or to a number too far for a record's field, it is an index and
-stays a number; added to another value as wide as an address, the variable
-of another slot among them, it is judged as a parameter is. A value stored
-in the slot is read as it wherever it is read, unless it is a plain number:
-the same number counted or passed elsewhere is no address, while an address
-of the image is the same address there. A slot of the frame, a parameter
-kept there among them, that memory is read or written at, itself or a number
-of bytes from it, and not only by the byte, holds a pointer to a record of
-which nothing is known, as a parameter in a register does on a 64-bit image,
-and so does one that a routine of the library takes as a pointer to
+how it was made, a narrower one widened, one scaled, shifted or divided, the
+low bits of another, or what a routine of the C library returns that
+declares no pointer, as `strlen` does. One shifted down and back up by as
+much is what it was, rounded: an address aligned so is an address still. A
+variable, in a register or in a slot of the frame, is a number where all
+that reaches it of its definitions gives it numbers or itself moved, where
+one of them starts it at a number and another moves it by one, as a loop
+does its counter, or where a loop moves it down and asks it for zero on its
+way round. Of the variables of two parameters or of two slots in one
+address, one that is a number counts from the other. At most
+`limits::kMaxNumberDefinitions` are looked at. A byte in front of the
+parameter, as of the header an allocator keeps there, says that it is a
+pointer and nothing of what it points to. A function of the image is not
+taken for a routine of the library at its name: it says of a parameter
+passed on to it what its own body does with it. A constant format says of
+the arguments it names what the declaration of the routine it is passed to
+does not: what a `%s` reads is a string and what a `%p` reads a pointer to
+anything (`ParameterReads::formatUses`), where the convention passes them as
+named ones. Of a message looked up among several, as by `ngettext`, only
+what all of them say counts. What the function does itself outranks what
+another does: a parameter it reaches bytes at a variable place in, or passes
+to a routine that takes a string, is an array of bytes though a function it
+also passes it to reads a record through it, and its own callers are told
+the same. A register the text assigns stays a number: only a parameter kept
+in a frame slot is assigned as the pointer it is. So is a slot of the
+function's own frame, as wide as an address and given a value the text
+writes, a pointer to bytes where only bytes are read through what the text
+names as the slot, a read of it or a value stored in it, at it, a number of
+bytes from it or a number of elements from it, or where a routine takes it
+as a string, returns it as one, by its declaration
+(`libc::libcResultPointee`), or it is given a string the text writes out:
+the slot is declared `uint8_t *local_18;` and read and moved as the
+parameter's is. Added to an address of the image, or to a number too far for
+a record's field, it is an index and stays a number; added to another value
+as wide as an address, the variable of another slot among them, it is judged
+as a parameter is. A value stored in the slot is read as it wherever it is
+read, unless it is a plain number: the same number counted or passed
+elsewhere is no address, while an address of the image is the same address
+there. A slot of the frame, a parameter kept there among them, that memory
+is read or written at, itself or a number of bytes from it, and not only by
+the byte, holds a pointer to a record of which nothing is known, as a
+parameter in a register does on a 64-bit image, and so does one that a
+routine of the library takes, or returns as `malloc` does, as a pointer to
 anything: the slot is declared `void *local_18;` (a kept parameter `void
 *local_18 /* rdi */`), given a number as `(void *)n`, and read as a number
 where C does not compute on a pointer, `(uint64_t)local_18 * 3`; an index is

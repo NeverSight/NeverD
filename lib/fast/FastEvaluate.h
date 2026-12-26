@@ -780,7 +780,7 @@ private:
   /// Whether argument register \p Cell holds only low bytes of the block's
   /// own, fewer than the convention widens an argument to: no argument then.
   bool worksInArgument(uint32_t Cell) const;
-  /// Sets FormatIntegers and FormatFloats of \p S, a call whose arguments
+  /// Sets the format's fields of \p S, a call whose arguments
   /// were snapshot, where its callee is of the printf family and the format
   /// it is passed says what further arguments it is passed.
   void formatArguments(Statement &S);

@@ -75,6 +75,10 @@ struct FormatArguments {
   /// I-th. The others are integers and pointers.
   uint8_t Count = 0;
   uint64_t Floating = 0;
+  /// Of those, by the same bits, the ones a conversion reads as a string
+  /// (`%s`) and the ones it reads as a pointer to anything (`%p`).
+  uint64_t Strings = 0;
+  uint64_t Pointers = 0;
   unsigned floats() const { return llvm::popcount(Floating); }
   unsigned integers() const { return Count - floats(); }
 };
