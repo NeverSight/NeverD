@@ -198,7 +198,7 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
                              {"html_url", "https://example.test"},
                              {"assets",
                               QJsonArray{QJsonObject{
-                                  {"name", "neverd_3389.0.5-1_amd64.deb"},
+                                  {"name", "neverd.deb"},
                                   {"url", origin + "/neverd.deb"},
                                   {"size", 9},
                                   {"sha256", QString::fromLatin1(digest)},
@@ -229,7 +229,7 @@ void SoftwareUpdateTests::systemPackageDialogOffersOpenAndCopy() {
       QStringLiteral("sudo apt install")));
   QVERIFY(dialog.findChild<QLabel *>("updateStatus")
               ->text()
-              .contains(QStringLiteral("neverd_3389.0.5-1_amd64.deb")));
+              .contains(QStringLiteral("neverd.deb")));
 }
 
 void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {
@@ -249,7 +249,7 @@ void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {
                      {"html_url", "https://example.test"},
                      {"assets",
                       QJsonArray{QJsonObject{
-                          {"name", "neverd-linux-x86_64.tar.xz"},
+                          {"name", "neverd-linux.tar.xz"},
                           {"url", origin + "/portable.tar.xz"},
                           {"size", 14},
                           {"sha256", QString::fromLatin1(digest)},
@@ -272,8 +272,7 @@ void SoftwareUpdateTests::portableDialogDownloadsTheMatchingArchive() {
   dialog.findChild<QPushButton *>("updatePrimary")->click();
   QTRY_COMPARE(dialog.findChild<QPushButton *>("updatePrimary")->text(),
                dialog.tr("Install && Restart"));
-  QVERIFY(QFile::exists(cache.path() +
-                        QStringLiteral("/neverd-linux-x86_64.tar.xz")));
+  QVERIFY(QFile::exists(cache.path() + QStringLiteral("/neverd-linux.tar.xz")));
 }
 
 QTEST_MAIN(SoftwareUpdateTests)

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   test:
     name: Test (Python ${{ matrix.python-version }})
-    if: ${{ github.event.action != 'closed' && (github.event_name != 'release' || (!startsWith(github.event.release.tag_name, 'web-producer-corpus-') && !startsWith(github.event.release.tag_name, 'web-product-'))) }}
+    if: ${{ github.event.action != 'closed' && (github.event_name != 'release' || (!startsWith(github.event.release.tag_name, 'web-producer-corpus-') && !startsWith(github.event.release.tag_name, 'web-product-') && !startsWith(github.event.release.tag_name, 'update-channel-') && !contains(github.event.release.tag_name, '-nightly.'))) }}
     runs-on: ubuntu-24.04
     strategy:
       # Leave runner slots for the main builds in the shared organization pool.
@@ -46,6 +46,7 @@ jobs:
 
   package:
     name: Build and verify distributions
+    if: ${{ github.event_name != 'release' || (!startsWith(github.event.release.tag_name, 'web-producer-corpus-') && !startsWith(github.event.release.tag_name, 'web-product-') && !startsWith(github.event.release.tag_name, 'update-channel-') && !contains(github.event.release.tag_name, '-nightly.')) }}
     runs-on: ubuntu-24.04
     needs: test
     steps:
@@ -94,7 +95,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    if: github.event_name == 'release' && github.event.action == 'published'
+    if: ${{ github.event_name == 'release' && github.event.action == 'published' && !startsWith(github.event.release.tag_name, 'web-producer-corpus-') && !startsWith(github.event.release.tag_name, 'web-product-') && !startsWith(github.event.release.tag_name, 'update-channel-') && !contains(github.event.release.tag_name, '-nightly.') }}
     runs-on: ubuntu-24.04
     needs: package
     environment: pypi
