@@ -2301,6 +2301,9 @@ ChatComposer {
   }
 
   void modelFormKeepsToolsVisible() { checkMainWindow(WindowCheck::ModelForm); }
+  void updateSheetFollowsTheTransferAndKeepsItsActionsInside() {
+    checkMainWindow(WindowCheck::Updates);
+  }
   void projectSidebarCanBeResized() { checkMainWindow(WindowCheck::Resize); }
   void compactCaptionAndProjectToggle() {
     checkMainWindow(WindowCheck::Caption);
@@ -3739,6 +3742,7 @@ ChatComposer {
 private:
   enum class WindowCheck {
     ModelForm,
+    Updates,
     Resize,
     Caption,
     CycleChats,
@@ -5145,6 +5149,68 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (check == WindowCheck::Updates) {
+      auto *sheet = window->findChild<QObject *>("updateSheet");
+      auto *updates = window->property("updates").value<QObject *>();
+      QVERIFY(sheet && updates);
+      updates->setProperty("currentReleaseId", "1.2.3");
+      updates->setProperty("availableReleaseId", "1.2.4");
+      updates->setProperty("updateAvailable", true);
+      updates->setProperty("status", "A newer NeverD is available.");
+      QVERIFY(QMetaObject::invokeMethod(sheet, "open"));
+      const auto find = [&](const QString &name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      QTRY_VERIFY(find("updatePrimary") && find("updateSkip"));
+      updates->setProperty("busy", true);
+      for (auto *action : {"updatePrimary", "updateSkip"})
+        QVERIFY(!find(action) || !find(action)->isEnabled());
+      QVERIFY(find("updateLater") && find("updateLater")->isEnabled());
+      updates->setProperty("busy", false);
+      const auto command = QStringLiteral("example ") + QString(150, 'x');
+      updates->setProperty("installCommand", command);
+      updates->setProperty("status", command);
+      auto prefs = appearance.preferences();
+      prefs["language"] = "de";
+      prefs["interfacePx"] = 20;
+      QCOMPARE(appearance.save(prefs), QString{});
+      engine.retranslate();
+      window->resize(window->minimumSize());
+      QVERIFY(waitForFrame(*window));
+      QVERIFY(waitForFrame(*window));
+      const auto bounds = [&] {
+        return QRectF(sheet->property("x").toDouble(),
+                      sheet->property("y").toDouble(),
+                      sheet->property("width").toDouble(),
+                      sheet->property("height").toDouble());
+      };
+      QVERIFY(QRectF(QPointF(), window->size()).contains(bounds()));
+      for (auto *action : {"updateSkip", "updateLater", "updatePrimary"}) {
+        auto *button = find(action);
+        QVERIFY(button && button->isEnabled());
+        QVERIFY(
+            bounds().contains(button->mapRectToScene(button->boundingRect())));
+        QVERIFY(button->width() >= button->implicitWidth());
+      }
+      auto *copy = find("updatePrimary");
+      const auto rect = copy->mapRectToScene(copy->boundingRect());
+      QTest::mouseClick(window, Qt::LeftButton, {}, rect.center().toPoint());
+      QVERIFY(waitForFrame(*window));
+      QCOMPARE(copy->mapRectToScene(copy->boundingRect()), rect);
+      QVERIFY(sheet->property("visible").toBool());
+      updates->setProperty("installCommand", "");
+      updates->setProperty("updateAvailable", false);
+      updates->setProperty("status", "Up to date.");
+      QTRY_VERIFY(!find("updatePrimary") && !find("updateSkip"));
+      QVERIFY(waitForFrame(*window));
+      auto *close = find("updateLater");
+      QVERIFY(close && close->isEnabled());
+      QVERIFY(close->mapRectToScene(close->boundingRect()).center().x() >
+              bounds().center().x());
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!sheet->property("visible").toBool());
+      return;
+    }
     if (check == WindowCheck::Steering) {
       // Hold each request open on loopback while the actual workspace CLI
       // processes the two ways to steer. No credentials or model needed.
@@ -12502,6 +12568,14 @@ ApplicationWindow {
     width: 840
     height: 600
     property string action: ""
+    property QtObject updates: QtObject {
+        objectName: "updatesTestBackend"
+        property bool autoCheck: false
+        property string channel: "stable"
+        property string currentReleaseId: "1.2.3"
+        property bool busy: false
+        function setChannel(value) { channel = value }
+    }
     function reopen() { sheet.open() }
     WorkspaceSettings {
         id: sheet
@@ -12585,21 +12659,40 @@ ApplicationWindow {
                                         Q_ARG(QString, "read-only")));
       QCOMPARE(access->property("mode").toString(), "read-only");
     };
+    auto *updates = window->findChild<QObject *>("updatesTestBackend");
+    auto *channel = find("settingsUpdateChannel");
+    auto *startup = find("settingsAutoCheckUpdates");
+    QVERIFY(updates && channel && startup);
+    const auto changeUpdates = [&] {
+      QCOMPARE(channel->property("currentIndex").toInt(), 0);
+      QVERIFY(!startup->property("checked").toBool());
+      QVERIFY(channel->setProperty("currentIndex", 1));
+      QVERIFY(QMetaObject::invokeMethod(channel, "activated", Q_ARG(int, 1)));
+      QVERIFY(startup->setProperty("checked", true));
+      QVERIFY(!updates->property("autoCheck").toBool());
+      QCOMPARE(updates->property("channel").toString(), "stable");
+    };
+    changeUpdates();
     choose();
     click("cancelWorkspaceSettings");
     QTRY_VERIFY(!find("settingsSearch"));
     QCOMPARE(backend->property("toolAccess").toString(), "full");
     QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
     QTRY_COMPARE(access->property("mode").toString(), "full");
+    changeUpdates();
     choose();
     backend->setProperty("busy", true);
     click("saveWorkspaceSettings");
     QVERIFY(find("settingsSearch"));
     QCOMPARE(backend->property("toolAccess").toString(), "full");
+    QVERIFY(!updates->property("autoCheck").toBool());
+    QCOMPARE(updates->property("channel").toString(), "stable");
     backend->setProperty("busy", false);
     click("saveWorkspaceSettings");
     QTRY_VERIFY(!find("settingsSearch"));
     QCOMPARE(backend->property("toolAccess").toString(), "read-only");
+    QVERIFY(updates->property("autoCheck").toBool());
+    QCOMPARE(updates->property("channel").toString(), "nightly");
     QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
     QTRY_VERIFY(find("settingsSearch"));
     auto *general = find("settingsGeneral");

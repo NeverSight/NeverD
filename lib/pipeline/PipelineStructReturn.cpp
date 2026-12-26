@@ -336,9 +336,13 @@ void recoverSingleRegisterPairs(const BinaryImage &Img,
   const std::vector<MedReturnReg> Pair = {
       {TRI.IntReturnReg, TRI.PointerSize, false},
       {TRI.IntReturnReg2, TRI.PointerSize, false}};
+  // A declared prototype gives its routine's result: `IoGetRelatedDeviceObject`
+  // returns a pointer, also where a caller writes only DL after a call of it
+  // and so seems to read the rest of RDX.
   std::map<va_t, MedFunc *> ByEntry;
   for (MedFunc &MF : Result.MedFuncs)
-    ByEntry.emplace(MF.Entry, &MF);
+    if (!Result.CallPrototypeArguments.count(MF.Entry))
+      ByEntry.emplace(MF.Entry, &MF);
   // The routines a caller reads RDX after a direct call of, as the call
   // left it; remodeling calls adds none.
   std::set<va_t> Read;

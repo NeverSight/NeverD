@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
+<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
 
 <div align="center">
 
@@ -137,6 +137,26 @@ cmake --build build
 ./build/bin/neverd funcs binary
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
+
+<!-- i18n-section: cli-install -->
+
+## CLI のインストールと更新
+
+Linux または macOS でスタンドアロン CLI をインストールまたは更新します。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+Windows PowerShell でスタンドアロン CLI をインストールまたは更新します。
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+既定のチャネルは nightly です。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` でチャネルや公開タグを固定できます。インストール後は `neverd update` がこのインストール向けの CLI アーカイブを取得します。
+
+macOS の CLI パッケージは現在署名されていません。Gatekeeper が `neverd` の実行を止める場合は、`xattr -dr com.apple.quarantine ~/.neverd` で隔離属性を解除するか、展開したディレクトリのパスを指定してください。`xattr` がある macOS では `install.sh` も同じ `xattr` コマンドを実行します。
 
 <!-- i18n-section: building -->
 
@@ -275,7 +295,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 結果のエクスポート |
 | `plugins` | プラグインの一覧表示と実行 |
 
-ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。macOS パッケージが同梱しない場合、`sigs --fetch` はそのライブラリをユーザーデータディレクトリへ取得します。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
+ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。`sigs --fetch` はプログラムまたは `.app` と同じ階層の `signature/` に保存します。証明書で署名された macOS 版のみユーザーの Application Support を使います。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。
 
 <!-- i18n-section: sdk-and-plugins -->
 

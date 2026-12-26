@@ -119,7 +119,8 @@ elseif(APPLE)
   enable_language(OBJCXX)
   target_sources(neverd_gui_app PRIVATE app/platform/WindowFrameMac.mm
     app/platform/DesktopContrastMac.mm)
-  target_link_libraries(neverd_gui_app PRIVATE "-framework AppKit")
+  target_link_libraries(neverd_gui_app PRIVATE "-framework AppKit"
+    "-framework Security" "-framework CoreFoundation")
 else()
   target_sources(neverd_gui_app PRIVATE app/platform/WindowFrameUnix.cpp
     app/platform/DesktopContrastUnix.cpp)

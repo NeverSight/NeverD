@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Local HTTP fixture tests for install.sh."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import threading
+import unittest
+
+REPO = Path(__file__).resolve().parents[2]
+INSTALLER = REPO / "install.sh"
+
+
+def host_asset(release_id: str) -> str:
+    machine = os.uname().machine.lower()
+    arch = "arm64" if machine in {"arm64", "aarch64"} else "x86_64"
+    system = os.uname().sysname.lower()
+    if system == "darwin":
+        return f"neverd-{release_id}-cli-macos-arm64.tar.xz"
+    return f"neverd-{release_id}-cli-linux-{arch}.tar.xz"
+
+
+def make_cli_archive(path: Path, release_id: str) -> None:
+    root = f"neverd-{release_id}-cli-fixture"
+    with tarfile.open(path, "w:xz") as archive:
+        payload = b"#!/bin/sh\necho neverd-cli\n"
+        info = tarfile.TarInfo(f"{root}/bin/neverd")
+        info.size = len(payload)
+        info.mode = 0o755
+        archive.addfile(info, io.BytesIO(payload))
+        readme = b"cli\n"
+        readme_info = tarfile.TarInfo(f"{root}/README.md")
+        readme_info.size = len(readme)
+        archive.addfile(readme_info, io.BytesIO(readme))
+
+
+class InstallShTests(unittest.TestCase):
+    def serve(self, handler):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def test_installs_from_channel_manifest_and_preserves_user_data(self):
+        release_id = "3389.9.9-nightly.20261225"
+        asset = host_asset(release_id)
+        with tempfile.TemporaryDirectory(prefix="neverd-install-sh-") as directory:
+            root = Path(directory)
+            archive = root / asset
+            make_cli_archive(archive, release_id)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            payload = archive.read_bytes()
+
+            class Handler(BaseHTTPRequestHandler):
+                origin = ""
+
+                def do_GET(self):
+                    if self.path.endswith("update-manifest.json"):
+                        body = json.dumps({
+                            "tag": f"v{release_id}",
+                            "release_id": release_id,
+                            "assets": [{
+                                "name": asset,
+                                "url": f"{self.origin}/{asset}",
+                                "sha256": digest,
+                                "install_modes": ["LinuxCliTar", "MacOSCliTar"],
+                            }],
+                        }).encode()
+                    elif self.path.endswith(asset):
+                        body = payload
+                    else:
+                        self.send_error(404)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, format, *args):
+                    return
+
+            origin = self.serve(Handler)
+            Handler.origin = origin
+            install_dir = root / "prefix"
+            (install_dir / "plugins").mkdir(parents=True)
+            (install_dir / "plugins" / "keep.txt").write_text("keep\n", encoding="utf-8")
+            env = os.environ.copy()
+            env["HOME"] = str(root / "home")
+            Path(env["HOME"]).mkdir()
+            env["NEVERD_INSTALL_DIR"] = str(install_dir)
+            env["NEVERD_CHANNEL"] = "nightly"
+            env["NEVERD_NO_MODIFY_PATH"] = "1"
+            env["NEVERD_UPDATE_MANIFEST_URL"] = f"{origin}/update-manifest.json"
+            result = subprocess.run(["sh", str(INSTALLER)], env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((install_dir / "bin" / "neverd").is_file())
+            self.assertEqual((install_dir / "plugins" / "keep.txt").read_text(encoding="utf-8"),
+                             "keep\n")
+            self.assertIn("Checksum verified.", result.stdout)
+
+    def test_rejects_checksum_mismatch(self):
+        release_id = "3389.9.8-nightly.20261225"
+        asset = host_asset(release_id)
+        with tempfile.TemporaryDirectory(prefix="neverd-install-sh-bad-") as directory:
+            root = Path(directory)
+            archive = root / asset
+            make_cli_archive(archive, release_id)
+            payload = archive.read_bytes()
+
+            class Handler(BaseHTTPRequestHandler):
+                origin = ""
+
+                def do_GET(self):
+                    if self.path.endswith("update-manifest.json"):
+                        body = json.dumps({
+                            "tag": f"v{release_id}",
+                            "release_id": release_id,
+                            "assets": [{
+                                "name": asset,
+                                "url": f"{self.origin}/{asset}",
+                                "sha256": "00" * 32,
+                            }],
+                        }).encode()
+                    elif self.path.endswith(asset):
+                        body = payload
+                    else:
+                        self.send_error(404)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, format, *args):
+                    return
+
+            origin = self.serve(Handler)
+            Handler.origin = origin
+            env = os.environ.copy()
+            env["HOME"] = str(root / "home")
+            Path(env["HOME"]).mkdir()
+            env["NEVERD_INSTALL_DIR"] = str(root / "prefix")
+            env["NEVERD_NO_MODIFY_PATH"] = "1"
+            env["NEVERD_UPDATE_MANIFEST_URL"] = f"{origin}/update-manifest.json"
+            result = subprocess.run(["sh", str(INSTALLER)], env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("checksum verification failed", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

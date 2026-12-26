@@ -4,10 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Download the standalone signature archive into the user data directory.
-/// The archive is written beside that directory, checked when a digest is
-/// available, extracted into a sibling folder and renamed into place. Nothing
-/// is written inside a macOS application bundle.
+/// Download to the selected library's parent directory, verify the digest
+/// when provided, then unpack and publish the tree off the GUI thread.
 //===----------------------------------------------------------------------===//
 
 #pragma once
@@ -35,16 +33,21 @@ public:
                              QObject *parent = nullptr);
   ~SignatureDownload() override;
 
-  void start();
+  enum class Stage { Idle, Discovering, Checksums, Downloading, Installing };
+  Q_ENUM(Stage)
+  void start(const QString &destination);
   void cancel();
-  bool running() const { return running_; }
+  Stage stage() const { return stage_; }
+  bool running() const { return stage_ != Stage::Idle; }
 
 signals:
+  void stageChanged(Stage stage);
   void progress(qint64 received, qint64 total);
   void installed(const QString &path);
   void failed(const QString &message);
 
 private:
+  void setStage(Stage stage);
   void fetchReleases();
   void finishReleases();
   void beginResolvedDownload(const std::string &releasesJSON);
@@ -63,8 +66,7 @@ private:
   QString archivePath_;
   QString destination_;
   neverd::sigs::SignatureDownloadSource source_;
-  bool running_ = false;
-  bool fetchingSums_ = false;
+  Stage stage_ = Stage::Idle;
   QElapsedTimer progressClock_;
 };
 

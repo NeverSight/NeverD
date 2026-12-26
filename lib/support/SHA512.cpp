@@ -68,10 +68,16 @@ SHA512::SHA512(bool Use384)
       Use384(Use384) {}
 
 void SHA512::block(const uint8_t *Data) {
-  std::array<uint64_t, 80> W{};
-  for (unsigned I = 0; I < 16; ++I)
-    for (unsigned J = 0; J < 8; ++J)
-      W[I] = (W[I] << 8) | Data[8 * I + J];
+  // Each initial word is assigned once; explicit byte positions allow a
+  // compiler to use an unaligned big-endian load without aliasing assumptions.
+  std::array<uint64_t, 80> W;
+  for (unsigned I = 0; I < 16; ++I) {
+    const uint8_t *Word = Data + 8 * I;
+    W[I] = (uint64_t(Word[0]) << 56) | (uint64_t(Word[1]) << 48) |
+           (uint64_t(Word[2]) << 40) | (uint64_t(Word[3]) << 32) |
+           (uint64_t(Word[4]) << 24) | (uint64_t(Word[5]) << 16) |
+           (uint64_t(Word[6]) << 8) | uint64_t(Word[7]);
+  }
   for (unsigned I = 16; I < 80; ++I) {
     const auto X = W[I - 15], Y = W[I - 2];
     const auto S0 = std::rotr(X, 1) ^ std::rotr(X, 8) ^ (X >> 7);

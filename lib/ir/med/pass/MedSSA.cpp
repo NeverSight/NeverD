@@ -14,6 +14,7 @@
 #include "../X86/RegistrationRoots.h"
 #include "../X86/SEHFrame.h"
 #include "../X86/SEHSourceRoots.h"
+#include "MedHandlerResumes.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -602,6 +603,13 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   // prologue: they resume with the SP live throughout the protected range.
   std::set<int> SEHProtectedSPRoots;
   std::set<int> SharedSourceSPRoots;
+  // The address at which the runtime enters block \p B.
+  auto RuntimeEntryOf = [&](int B) {
+    const MedBlock &Block = Func.Blocks[B];
+    return Block.Role == MedBlockRole::HandlerResume
+               ? Func.Blocks[Block.Succs.front()].StartAddr
+               : Block.StartAddr;
+  };
   // The calling convention's callee-saved registers, which the unwinder
   // restores as well. The stack pointer has its own frame proof.
   auto IsNonvolatile = [&](const MedVar &V) {
@@ -621,6 +629,19 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
             !TRI.isFrameOrLinkReg(V.RegOff) &&
             (HasX86RegistrationFrame || !IsNonvolatile(V))) ||
            V.Kind == MedVar::Flag;
+  };
+  // What it leaves in such a view where it enters block \p Root: nothing the
+  // function can rely on, but for the return register of a local unwind.
+  auto UnwinderValue = [&](int Root, const MedVar &V) {
+    if (Func.Blocks[Root].Role == MedBlockRole::HandlerResume &&
+        Func.SEHResumeReturnValue && V.Kind == MedVar::Reg && V.Size &&
+        V.RegOff >= TRI.IntReturnReg &&
+        V.RegOff + V.Size <= TRI.IntReturnReg + TRI.PointerSize)
+      return MedVar::makeConst(
+          (*Func.SEHResumeReturnValue >> (8 * (V.RegOff - TRI.IntReturnReg))) &
+              llvm::maskTrailingOnes<uint64_t>(8 * V.Size),
+          V.Size, ConstantAddressProvenance::Scalar);
+    return MedVar::makeUnspecified(V.Size, TargetArch);
   };
   auto IsSEHRestored = [&](const MedVar &V) {
     if (TargetArch == Arch::X86)
@@ -833,6 +854,15 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     std::map<int, uint64_t> SEHFrameOffsets;
     std::set<int> CxxContinuationRoots;
     std::set<int> LocalUnwindRoots;
+    for (int B = 0; B < N; ++B)
+      if (Func.Blocks[B].Role == MedBlockRole::HandlerResume)
+        LocalUnwindRoots.insert(B);
+    // Whether a local unwind enters block \p B through one of those.
+    const auto Resumed = [&](int B) {
+      return llvm::any_of(Func.Blocks[B].Preds, [&](int Pred) {
+        return Func.Blocks[Pred].Role == MedBlockRole::HandlerResume;
+      });
+    };
     // Go's runtime resumes a frame that deferred at its `deferreturn` call on
     // the frame's own stack pointer (runtime.recovery), the one its pcsp table
     // reaches (GoFunctionEH::FrameSize), where no branch or exceptional edge
@@ -956,6 +986,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               "Windows SEH establisher frame: stale local-unwind callee proof");
       std::optional<std::set<LowOpSite>> ProbedAllocations;
       for (int B = 0; B < N; ++B) {
+        const va_t Address = RuntimeEntryOf(B);
         const bool IsSEHHandler =
             std::any_of(Func.Blocks[B].ExceptionalPreds.begin(),
                         Func.Blocks[B].ExceptionalPreds.end(),
@@ -963,11 +994,10 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                           return E.Kind == ExceptionalEdgeKind::SEHHandler;
                         });
         const bool IsLocalUnwindTarget =
-            Func.SEHHandlerUnwindTargets.count(Func.Blocks[B].StartAddr) ||
-            llvm::any_of(Low.SEHLocalUnwindContinuations,
-                         [&](const auto &Call) {
-                           return Call.Target == Func.Blocks[B].StartAddr;
-                         });
+            Func.SEHHandlerUnwindTargets.count(Address) ||
+            llvm::any_of(
+                Low.SEHLocalUnwindContinuations,
+                [&](const auto &Call) { return Call.Target == Address; });
         if (!IsSEHHandler && !IsLocalUnwindTarget)
           continue;
         bool NeedsFrame = IsLocalUnwindTarget;
@@ -992,8 +1022,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         // edge from code after a replaced local unwind still has to agree.
         const bool DecodedEntry =
             llvm::any_of(Low.Blocks, [&](const LowBlock &L) {
-              return L.StartAddr == Func.Blocks[B].StartAddr &&
-                     !L.Preds.empty();
+              return L.StartAddr == Address && !L.Preds.empty();
             });
         bool UnresolvedEntries = false;
         // The allocations a page probe checked, found where the first
@@ -1005,15 +1034,16 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                     : std::set<LowOpSite>{};
         }
         const auto FrameBytes = proveSEHEstablisherFrame(
-            Low, Func, Func.Blocks[B].StartAddr, TRI,
+            Low, Func, Address, TRI,
             /*OrdinaryEntry=*/!IsRoot[B] || DecodedEntry, LocalUnwindDigest,
             /*CxxContinuation=*/false, nullptr, nullptr, SEHFrameUse,
             &UnresolvedEntries, &*ProbedAllocations);
         Func.HasUnresolvedSEHFrame |= UnresolvedEntries;
         if (!IsRoot[B]) {
-          // The runtime enters without a predecessor's PHI copies, so the
-          // block computes the SP that both ways in bring.
-          if (UnresolvedEntries)
+          // The dispatcher enters without a predecessor's PHI copies, so the
+          // block computes the SP that both ways in bring.  A local unwind
+          // enters through a block of its own.
+          if (UnresolvedEntries && (IsSEHHandler || !Resumed(B)))
             SharedSourceSPRoots.insert(B);
           else if (FrameBytes && LiveSP)
             SharedStackFrames.emplace(
@@ -1037,85 +1067,138 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // live throughout the protected range, where no protected operation
     // moves it.
     if (ARMTableSEH)
-      for (int Root : Roots) {
-        // A block only a termination handler's local unwind enters resumes
-        // the same way, on the frame of the ranges those handlers end.
-        const bool HandlerUnwindTarget =
-            Root != 0 &&
-            Func.SEHHandlerUnwindTargets.count(Func.Blocks[Root].StartAddr);
-        if (HandlerUnwindTarget)
-          LocalUnwindRoots.insert(Root);
-        if (HandlerUnwindTarget ||
+      for (int Root : Roots)
+        // A termination handler's local unwind resumes the function the same
+        // way, on the frame of the ranges such handlers end.
+        if (LocalUnwindRoots.count(Root) ||
             (Root != 0 && llvm::any_of(Func.Blocks[Root].ExceptionalPreds,
                                        [](const ExceptionalEdge &E) {
                                          return E.Kind ==
                                                 ExceptionalEdgeKind::SEHHandler;
                                        })))
           SEHProtectedSPRoots.insert(Root);
-      }
 
     const auto EntryGP = Image && Image->Arch == TargetArch && Image->MIPS
                              ? Image->MIPS->EntryGP
                              : std::nullopt;
-    for (int Root : Roots) {
-      if (Root != 0)
-        NonEntryRootLiveIns.insert(LiveIn[Root].begin(), LiveIn[Root].end());
-      if (Root != 0 &&
-          (TargetArch == Arch::X64 || ARMTableSEH || HasX86SEHFrame) &&
-          Low.ExceptionMetadata &&
-          (Low.ExceptionMetadata->SEH || HasX86SEHFrame)) {
-        const ExceptionFunction &EH = *Low.ExceptionMetadata;
-        std::vector<int> Protected;
-        bool Complete = true;
-        // CFGBuilder owns registration try-level interpretation. Reuse its
-        // exceptional predecessor set rather than inventing x86 scope ranges.
-        // The personality calls a filter and a finally block with the frame's
-        // EBP as well, and resumes at an except handler with it.
-        if (HasX86SEHFrame) {
-          for (const ExceptionalEdge &Edge : Func.Blocks[Root].ExceptionalPreds)
-            if (Edge.Kind == ExceptionalEdgeKind::SEHHandler ||
-                Edge.Kind == ExceptionalEdgeKind::SEHFilter ||
-                Edge.Kind == ExceptionalEdgeKind::SEHFinally) {
-              if (Edge.BlockId < 0 || Edge.BlockId >= N) {
-                Complete = false;
-                break;
-              }
-              Protected.push_back(Edge.BlockId);
-            }
-        }
-        std::vector<ExceptionAddressRange> Ranges;
-        const bool ResumedByHandlers =
-            ARMTableSEH &&
-            Func.SEHHandlerUnwindTargets.count(Func.Blocks[Root].StartAddr);
-        if (!HasX86SEHFrame && EH.SEH)
-          for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
-            if (ResumedByHandlers
-                    ? Scope.Kind != SEHScopeKind::Finally ||
-                          !EH.codeChunkContaining(Scope.GuardedRange)
-                    : Scope.HandlerVA != Func.Blocks[Root].StartAddr)
-              continue;
-            auto Range = getSemanticSEHGuardedRange(Scope, TargetArch, EH);
-            if (Scope.ParseStatus != ExceptionParseStatus::Complete || !Range) {
+    // The full result register where a return is reached from the start of
+    // block \p Entry with what it holds there, and no instruction reads that.
+    const auto ResultReturnedFrom = [&](int Entry) -> const MedVar * {
+      const auto Ids = RegOffToIds.find(TRI.IntReturnReg);
+      const MedVar *Result = nullptr;
+      if (Ids != RegOffToIds.end())
+        for (int Id : Ids->second)
+          if (const MedVar &View = RegVarOfId.at(Id);
+              View.Size == TRI.PointerSize && !LiveIn[Entry].count(Id))
+            Result = &View;
+      if (!Result)
+        return nullptr;
+      std::vector<int> Work{Entry};
+      std::set<int> Seen{Entry};
+      while (!Work.empty()) {
+        const int B = Work.back();
+        Work.pop_back();
+        if (VarKill[B].count(Result->Id))
+          continue;
+        if (llvm::any_of(Func.Blocks[B].Ops, [](const MedOp &Op) {
+              return Op.Opcode == NdOp::RETURN;
+            }))
+          return Result;
+        for (int S : FlowSuccs[B])
+          if (Seen.insert(S).second)
+            Work.push_back(S);
+      }
+      return nullptr;
+    };
+    // Where in the function the unwinder may leave it for block \p Entry, and
+    // the restored registers live into that block.
+    const auto ProtectRuntimeEntry = [&](int Entry) {
+      if (!(TargetArch == Arch::X64 || ARMTableSEH || HasX86SEHFrame) ||
+          !Low.ExceptionMetadata ||
+          !(Low.ExceptionMetadata->SEH || HasX86SEHFrame))
+        return;
+      const ExceptionFunction &EH = *Low.ExceptionMetadata;
+      std::vector<int> Protected;
+      bool Complete = true;
+      // CFGBuilder owns registration try-level interpretation. Reuse its
+      // exceptional predecessor set rather than inventing x86 scope ranges.
+      // The personality calls a filter and a finally block with the frame's
+      // EBP as well, and resumes at an except handler with it.
+      if (HasX86SEHFrame) {
+        for (const ExceptionalEdge &Edge : Func.Blocks[Entry].ExceptionalPreds)
+          if (Edge.Kind == ExceptionalEdgeKind::SEHHandler ||
+              Edge.Kind == ExceptionalEdgeKind::SEHFilter ||
+              Edge.Kind == ExceptionalEdgeKind::SEHFinally) {
+            if (Edge.BlockId < 0 || Edge.BlockId >= N) {
               Complete = false;
               break;
             }
-            Ranges.push_back(*Range);
-            for (int B = 0; B < N; ++B)
-              if (Func.Blocks[B].StartAddr < Range->End &&
-                  Func.Blocks[B].EndAddr > Range->Begin)
-                Protected.push_back(B);
+            Protected.push_back(Edge.BlockId);
           }
-        if (Complete && !Protected.empty()) {
-          SEHProtected[Root] = std::move(Protected);
-          if (!Ranges.empty())
-            SEHProtectedRanges[Root] = std::move(Ranges);
-          for (int Id : LiveIn[Root])
-            if (auto V = VarOfId.find(Id);
-                V != VarOfId.end() &&
-                (IsSEHRestored(V->second) || (SEHProtectedSPRoots.count(Root) &&
-                                              IsFullStackPointer(V->second))))
-              SEHTrackedIds.insert(Id);
+      }
+      std::vector<ExceptionAddressRange> Ranges;
+      const auto Protect = [&](const ExceptionAddressRange &Range) {
+        Ranges.push_back(Range);
+        for (int B = 0; B < N; ++B)
+          if (Func.Blocks[B].StartAddr < Range.End &&
+              Func.Blocks[B].EndAddr > Range.Begin)
+            Protected.push_back(B);
+      };
+      if (!HasX86SEHFrame && EH.SEH) {
+        const va_t Address = RuntimeEntryOf(Entry);
+        // A termination handler that unwinds to this block runs for the scopes
+        // that name it, and one that is no scope's own, such as one nested in
+        // a handler, for any of them.
+        const auto Named = Func.SEHUnwindingHandlers.find(Address);
+        const std::set<va_t> Unwinding =
+            Named == Func.SEHUnwindingHandlers.end() ? std::set<va_t>{}
+                                                     : Named->second;
+        const auto EndsIn = [&](const SEHScopeRecord &Scope) {
+          return Scope.Kind == SEHScopeKind::Finally &&
+                 EH.codeChunkContaining(Scope.GuardedRange);
+        };
+        const bool AnyScope = llvm::any_of(Unwinding, [&](va_t Handler) {
+          return llvm::none_of(EH.SEH->Scopes, [&](const auto &Scope) {
+            return EndsIn(Scope) && Scope.FilterOrFinallyVA == Handler;
+          });
+        });
+        for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
+          if (Scope.HandlerVA != Address &&
+              !(EndsIn(Scope) && !Unwinding.empty() &&
+                (AnyScope || Unwinding.count(Scope.FilterOrFinallyVA))))
+            continue;
+          auto Range = getSemanticSEHGuardedRange(Scope, TargetArch, EH);
+          if (Scope.ParseStatus != ExceptionParseStatus::Complete || !Range) {
+            Complete = false;
+            break;
+          }
+          Protect(*Range);
         }
+        // The function runs such a handler itself where a scope ends in
+        // order, and the unwind then finds the registers as at that call.
+        for (const MedBlock &Block : Func.Blocks)
+          for (const MedOp &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL && Op.NumInputs &&
+                Op.Inputs[0].isConst() &&
+                Unwinding.count(Op.Inputs[0].ConstVal))
+              Protect({Op.Addr, Op.Addr + 1});
+      }
+      if (!Complete || Protected.empty())
+        return;
+      SEHProtected[Entry] = std::move(Protected);
+      if (!Ranges.empty())
+        SEHProtectedRanges[Entry] = std::move(Ranges);
+      for (int Id : LiveIn[Entry])
+        if (auto V = VarOfId.find(Id);
+            V != VarOfId.end() &&
+            (IsSEHRestored(V->second) || (SEHProtectedSPRoots.count(Entry) &&
+                                          IsFullStackPointer(V->second))))
+          SEHTrackedIds.insert(Id);
+    };
+    for (int Root : Roots) {
+      if (Root != 0) {
+        NonEntryRootLiveIns.insert(LiveIn[Root].begin(), LiveIn[Root].end());
+        ProtectRuntimeEntry(Root);
       }
       std::vector<MedOp> InitOps;
       // An x86 filter or finally block is entered by the personality too, with
@@ -1232,7 +1315,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                                     ConstantAddressProvenance::Scalar);
         // EAX, the exception code, is defined separately.
         if (IsWindowsRuntimeRoot && UnwinderSets(Input))
-          Input = MedVar::makeUnspecified(Input.Size, TargetArch);
+          Input = UnwinderValue(Root, Input);
         Init.addInput(Input);
         if (Input.Kind == MedVar::EHSelector)
           Init.Opcode = SelectorOpcode(Init.Output);
@@ -1248,6 +1331,18 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         LLVM_DEBUG(llvm::dbgs() << "  live-in: " << VIt->second.display()
                                 << " (id=" << Id << ")\n");
       }
+      // An ARM or AArch64 return reads the link register: that it hands back
+      // the result register too shows in no operand.
+      if (Func.Blocks[Root].Role == MedBlockRole::HandlerResume &&
+          !TRI.ReturnOperandIsValue)
+        if (const MedVar *Result = ResultReturnedFrom(Root)) {
+          MedOp Init;
+          Init.Opcode = NdOp::COPY;
+          Init.Output = *Result;
+          Init.addInput(UnwinderValue(Root, *Result));
+          Init.Addr = Func.Blocks[Root].StartAddr;
+          InitOps.push_back(Init);
+        }
       auto &RootOps = Func.Blocks[Root].Ops;
       // The function entry's live-in copies are this prefix. Rename records
       // each identity copy's version from it; a later copy is a real write.
@@ -1642,8 +1737,11 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         // that root's live-ins do.  An x86 registration frame keeps the entry
         // value: its finally blocks are tails the function's own code also
         // calls with an argument in a register, which no root certifies.
+        // Nothing the function reads leaves its own local unwind's block
+        // without a definition there.
         if (VarStack[Arg.Id].empty() && TargetArch != Arch::X86 &&
-            SEHHandlerRoots.count(RootOf[F.B]) && UnwinderSets(Arg)) {
+            SEHHandlerRoots.count(RootOf[F.B]) &&
+            (UnwinderSets(Arg) || Blk.Role == MedBlockRole::HandlerResume)) {
           Arg = MedVar::makeUnspecified(Arg.Size, TargetArch);
         } else if (VarStack[Arg.Id].empty()) {
           auto HoldsEntry = [&](int Id) {
@@ -2183,6 +2281,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   if (Func.AnalysisOnly && Low.RegistrationStates &&
       Low.RegistrationStates->Display)
     settleRegistrationDisplayJoins(Func);
+  foldSEHHandlerResumeJoins(Func);
 }
 
 } // namespace neverd

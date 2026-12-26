@@ -2543,7 +2543,30 @@ std::optional<uint64_t> FunctionPrinter::fixedBits(Value V) const {
   return unrelocatedBytes(Image, Names.RelocatedAt, *At + Offset, Bytes);
 }
 
+Value FunctionPrinter::lowPart(Value V, unsigned Bytes) const {
+  while (TempOf[V] == 0) {
+    const ValueNode &N = Values.node(V);
+    Value Old = NoValue, New = NoValue;
+    if (N.Kind == ValueKind::Operation &&
+        (N.Opcode == NdOp::INT_ZEXT || N.Opcode == NdOp::INT_SEXT))
+      New = N.A;
+    else if (!Values.lowBytesWritten(V, Old, New))
+      break;
+    if (Values.node(New).Size < Bytes)
+      break;
+    V = New;
+  }
+  return V;
+}
+
 void FunctionPrinter::floatResult(Value V) {
+  // What is stated of the result outranks what its bits show.
+  if (Stated && Stated->Returns == StatedFunction::Result::Floating) {
+    returned(Stated->ResultBytes, /*Float=*/true);
+    floatValue(lowPart(V, Stated->ResultBytes), PrecLowest,
+               Stated->ResultBytes);
+    return;
+  }
   // What the floating result register carries is floating where its format
   // is known: a value of a floating type, one read whole from memory of a
   // format's width, or a constant of eight bytes that no float of four
@@ -3085,22 +3108,20 @@ void FunctionPrinter::arguments(const Statement &S) {
           return;
         }
       }
-  // The argument after one the call leaves out says where it is.
-  bool LeftOut = false;
-  for (unsigned I = 0; I < Shape.Integers; ++I) {
-    if ((Shape.Skipped >> I) & 1) {
-      LeftOut = true;
-      continue;
-    }
-    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX,
-             /*FloatCell=*/false,
-             I < kParameterFacts && ((LibraryPointers >> I) & 1));
-    LeftOut = false;
-  }
-  for (unsigned I = 0; I < Shape.Floats; ++I)
-    if (!((Shape.FloatSkipped >> I) & 1))
-      Argument(Operands[Registers.IntegerArguments.size() + I], UINT32_MAX,
-               /*FloatCell=*/true);
+  // The argument after one the call leaves out says where it is. Where a
+  // position has one register for both kinds, the one after a floating
+  // argument is where the reader counts it.
+  unsigned Expected = 0;
+  forEachRegisterArgument(Registers, Shape, [&](bool Floating, unsigned I) {
+    const bool Counted = !Floating || Registers.SharesArgumentPositions;
+    const uint32_t Cell =
+        Floating ? Registers.FloatArguments[I] : Registers.IntegerArguments[I];
+    Argument(Operands[(Floating ? Registers.IntegerArguments.size() : 0) + I],
+             Counted && I != Expected ? Cell : UINT32_MAX, Floating,
+             !Floating && I < kParameterFacts && ((LibraryPointers >> I) & 1));
+    if (Counted)
+      Expected = I + 1;
+  });
   if (S.MissingStackInput) {
     if (!First)
       Out->append(", ");
@@ -3367,7 +3388,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     Out->append("return");
     if (Flow->returnsInteger(S)) {
       Out->push_back(' ');
-      returnedInteger(Body->operands(S)[0], S.Block);
+      returnedInteger(Body->operands(S)[0]);
     } else if (Flow->returnsFloat(S)) {
       Out->push_back(' ');
       floatResult(Body->operands(S)[2]);
@@ -3864,16 +3885,18 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         indent();
         Out->append("return ");
         if (A.V == NoValue) {
-          // What a call left in the register: all of it.
+          // What a call left in the register: all of it, but where the
+          // function's own result is narrower.
           if (!Integer && A.Cell < CellFloat.size() && CellFloat[A.Cell])
             returned(CellFloat[A.Cell], /*Float=*/true);
           else
-            returned(Registers.cellBytes(A.Cell));
+            returned(Integer && ResultBytes ? ResultBytes
+                                            : Registers.cellBytes(A.Cell));
           carriedTemp(A);
         } else if (!Integer)
           floatResult(A.V);
         else
-          returnedInteger(A.V, Id);
+          returnedInteger(A.V);
         Out->append(";\n");
         UseAssigned = false;
         return true;
@@ -3904,7 +3927,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
       // bytes: the others stay whatever they were.
       const bool Float = A.Cell < CellFloat.size() && CellFloat[A.Cell];
       Value Low = NoValue, Old = NoValue;
-      if (A.V != NoValue && !Float && lowBytesWritten(A.V, Old, Low))
+      if (A.V != NoValue && !Float && Values.lowBytesWritten(A.V, Old, Low))
         if (const ValueNode &O = Values.node(Old);
             O.Kind != ValueKind::Entry || O.A != A.Cell || O.B != Id)
           Low = NoValue;
@@ -6588,60 +6611,16 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
     }
 }
 
-bool FunctionPrinter::lowBytesWritten(Value V, Value &Old, Value &New) const {
-  const ValueNode &N = Values.node(V);
-  if (N.Kind == ValueKind::Piece) {
-    if (N.C != 0)
-      return false;
-    Old = N.A;
-    New = N.B;
-    return true;
-  }
-  if (N.Kind != ValueKind::Operation || N.Opcode != NdOp::INT_OR ||
-      N.B == NoValue || N.Size > 8)
-    return false;
-  const uint64_t Ones =
-      N.Size == 8 ? ~uint64_t(0) : (uint64_t(1) << (N.Size * 8)) - 1;
-  const auto Replaced = [&](Value Kept, Value Written) {
-    const ValueNode &K = Values.node(Kept);
-    const ValueNode &W = Values.node(Written);
-    if (K.Kind != ValueKind::Operation || K.Opcode != NdOp::INT_AND ||
-        K.B == NoValue || !Values.isConstant(K.B) ||
-        Values.node(K.B).Aux != ValueGraph::NotAddress ||
-        W.Kind != ValueKind::Operation || W.Opcode != NdOp::INT_ZEXT)
-      return false;
-    const unsigned Low = Values.node(W.A).Size;
-    if (Low >= N.Size ||
-        Values.constantBits(K.B) != (Ones & ~((uint64_t(1) << (Low * 8)) - 1)))
-      return false;
-    Old = K.A;
-    New = W.A;
-    return true;
-  };
-  return Replaced(N.A, N.B) || Replaced(N.B, N.A);
-}
-
-void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
-  const ValueNode &N = Values.node(Returned);
-  // Of a narrow result, the bytes the function wrote, as wide as all it
-  // writes: those of its caller are no result of it.
+void FunctionPrinter::returnedInteger(Value Returned) {
+  // The heading declares the result as wide as is stated, or as the bytes
+  // the function wrote of the register, to which C cuts what a `return`
+  // gives back.
   if (ResultBytes != 0) {
-    Value Old = NoValue, New = NoValue;
-    if (lowBytesWritten(Returned, Old, New) &&
-        Values.node(New).Size == ResultBytes &&
-        Values.node(Old).Kind == ValueKind::Entry &&
-        Values.node(Old).A == Registers.IntegerResult &&
-        Values.node(Old).B == Block) {
-      returned(ResultBytes);
-      value(New, PrecLowest);
-      return;
-    }
     returned(ResultBytes);
-    const size_t At = Out->size();
-    const Shown T = value(Returned, PrecLowest);
-    cast(At, Out->size(), ResultBytes, false, T);
+    numberOperand(lowPart(Returned, ResultBytes), PrecLowest);
     return;
   }
+  const ValueNode &N = Values.node(Returned);
   // A value of two registers is given back as wide as it is, though its
   // text be of a narrower type that C would widen as it should.
   // A pointer of C is given back as the number the heading says the
@@ -6664,11 +6643,20 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
 }
 
 void FunctionPrinter::returnTypeName(std::string &To) const {
+  if (Stated && Stated->Returns == StatedFunction::Result::Integer) {
+    typeName(To, Stated->ResultBytes, /*Signed=*/false);
+    return;
+  }
+  if (Stated && Stated->Returns == StatedFunction::Result::Floating) {
+    To.append(floatTypeName(Stated->ResultBytes));
+    return;
+  }
   // A jump to another function hands back a register of what that one
   // returns, whose type this function's text does not say.
-  const unsigned Called = ReturnsCalled && Registers.IntegerResult != UINT32_MAX
-                              ? Registers.cellBytes(Registers.IntegerResult)
-                              : 0;
+  const unsigned Called =
+      ReturnsCalled && ResultBytes == 0 && Registers.IntegerResult != UINT32_MAX
+          ? Registers.cellBytes(Registers.IntegerResult)
+          : 0;
   const unsigned Bytes = std::max(ReturnedBytes, Called);
   // Unsigned as wide as the register, as every call of the function is read:
   // C converts a narrower signed return to it by its sign.
@@ -6697,6 +6685,26 @@ void FunctionPrinter::narrowParameters() {
                    : Cell < CellFloat.size() && CellFloat[Cell]
                        ? NoBytesRead
                        : ParameterBytes[Cell];
+  }
+}
+
+void FunctionPrinter::stateParameters(const ArgumentShape &Told) {
+  for (unsigned P = 0; P < Registers.IntegerArguments.size() &&
+                       P < Told.Integers && P < Told.RegisterBytes.size();
+       ++P) {
+    if ((Told.Skipped >> P) & 1)
+      continue;
+    const uint32_t Cell = Registers.IntegerArguments[P];
+    const unsigned Width = Registers.cellBytes(Cell);
+    const unsigned Read = ParameterBytes[Cell] ? ParameterBytes[Cell] : Width;
+    unsigned Bytes = Told.RegisterBytes[P] ? Told.RegisterBytes[P] : Width;
+    // The text may read more of the register than the argument has: where
+    // the caller extends a narrower one, and where the register is given
+    // other values, which are one variable with it.
+    if (Bytes < Read && (Bytes < Registers.ExtendedArgumentBytes ||
+                         ParameterReader.assigns(Cell)))
+      Bytes = Read;
+    ParameterBytes[Cell] = static_cast<uint8_t>(Bytes < Width ? Bytes : 0);
   }
 }
 
@@ -7083,84 +7091,6 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   }
 }
 
-unsigned FunctionPrinter::narrowResult() {
-  const uint32_t Cell = Registers.IntegerResult;
-  if (Cell == UINT32_MAX || Flow->returnsNothing())
-    return 0;
-  // What a block does to the register: nothing, a write of its low bytes
-  // over what it held where the block started, of that many bytes, or more.
-  constexpr int Untouched = -1, Whole = 0;
-  const auto Effect = [&](uint32_t Id) {
-    const BlockBody &B = Body->Blocks[Id];
-    for (const CellValue &Out : Body->outs(B)) {
-      if (Out.Cell != Cell)
-        continue;
-      const ValueNode &N = Values.node(Out.V);
-      if (N.Kind == ValueKind::Entry && N.A == Cell && N.B == Id)
-        return Untouched;
-      Value Old = NoValue, New = NoValue;
-      if (lowBytesWritten(Out.V, Old, New))
-        if (const ValueNode &O = Values.node(Old);
-            O.Kind == ValueKind::Entry && O.A == Cell && O.B == Id)
-          return static_cast<int>(Values.node(New).Size);
-      return Whole;
-    }
-    // A call leaves its result in the whole register.
-    const bool Lost = Cell < 64 ? (B.Lost >> Cell) & 1 : B.WideLost;
-    return Lost ? Whole : Untouched;
-  };
-  // On some path: from the start, none; from where unwinding enters, the
-  // whole register, which the unwinder sets.
-  const size_t Blocks = Graph->Blocks.size();
-  ResultChanged.assign(Blocks, 0);
-  unsigned Low = 0;
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : Graph->Order) {
-      const llvm::ArrayRef<uint32_t> Preds = Graph->preds(Graph->Blocks[Id]);
-      bool In = Id != Graph->Entry && Preds.empty();
-      for (uint32_t Pred : Preds)
-        In = In || ResultChanged[Pred];
-      const int Own = Effect(Id);
-      if (Own > 0)
-        Low = std::max(Low, static_cast<unsigned>(Own));
-      const uint8_t Out = In || Own == Whole;
-      if (Out != ResultChanged[Id]) {
-        ResultChanged[Id] = Out;
-        Changed = true;
-      }
-    }
-  }
-  // Every return of an integer, from a block no path to which wrote more
-  // than the low bytes; a jump to another function gives back all of what
-  // that one returns.
-  bool Returns = false;
-  for (uint32_t Id : Graph->Order)
-    for (const Statement &S : Body->statements(Body->Blocks[Id])) {
-      if (S.Kind == StatementKind::TailCall)
-        return 0;
-      if (S.Kind != StatementKind::Return || !Flow->returnsInteger(S))
-        continue;
-      bool In = Id != Graph->Entry && Graph->preds(Graph->Blocks[Id]).empty();
-      for (uint32_t Pred : Graph->preds(Graph->Blocks[Id]))
-        In = In || ResultChanged[Pred];
-      const Value Returned = Body->operands(S)[0];
-      const ValueNode &N = Values.node(Returned);
-      Value Old = NoValue, New = NoValue;
-      const bool Written = lowBytesWritten(Returned, Old, New) &&
-                           Values.node(Old).Kind == ValueKind::Entry &&
-                           Values.node(Old).A == Cell &&
-                           Values.node(Old).B == Id;
-      if (In || !(Written ||
-                  (N.Kind == ValueKind::Entry && N.A == Cell && N.B == Id)))
-        return 0;
-      if (Written)
-        Low = std::max<unsigned>(Low, Values.node(New).Size);
-      Returns = true;
-    }
-  return Returns && Low < Registers.cellBytes(Cell) ? Low : 0;
-}
-
 void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
                             const FunctionBody &B, FunctionFlow &Fl,
                             const FunctionStructure &St, llvm::StringRef Name,
@@ -7348,21 +7278,23 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
 
   findSaves(Fl);
-  if (const CalleeFacts *Known =
-          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr;
-      Known && Known->Variadic)
+  const CalleeFacts *Known =
+      Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr;
+  Stated = Known ? Known->Stated : nullptr;
+  if (Known && Known->Variadic)
     findArgumentSaves();
-  ResultBytes = narrowResult();
+  ResultBytes = Flow->resultBytes();
   findProtector();
   floatTypes();
   narrowParameters();
+  if (Stated)
+    stateParameters(Known->Arguments);
   // The argument cells it reads as passed, or passes on to a callee that
   // does.
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
   bool Unprototyped = false;
-  if (const CalleeFacts *Known =
-          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+  if (Known) {
     Variadic = Known->Variadic;
     Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
     Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
@@ -7386,8 +7318,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // takes but those its callers leave out.
   uint32_t Listed = 0;
   if (Variadic) {
-    const unsigned Named = Fl.facts()->find(F.Entry, false)->Arguments.Integers;
-    Listed = Named < 32 ? (uint32_t(1) << Named) - 1 : ~uint32_t(0);
+    Listed = lowWords(Known->Arguments.Integers) &
+             ~uint32_t(Known->Arguments.Skipped);
   } else {
     Listed = (Takes.Integers < 32 ? (uint32_t(1) << Takes.Integers) - 1
                                   : ~uint32_t(0)) &
@@ -7555,26 +7487,22 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
     Parameter(Registers.ResultAddress);
-  for (unsigned I = 0; I < Registers.IntegerArguments.size(); ++I)
-    if ((Listed >> I) & 1)
-      Parameter(Registers.IntegerArguments[I]);
-  if (Variadic) {
-    // The cells it names, then the variable ones. Where words on the stack
-    // are named too, they come first.
-    if (Fl.facts()->find(F.Entry, false)->Arguments.Stack == 0)
-      Text.append(First ? "..." : ", ...");
-  } else {
-    for (unsigned I = 0; I < Takes.Floats; ++I)
-      if (!((Takes.FloatSkipped >> I) & 1))
-        Parameter(Registers.FloatArguments[I]);
-  }
+  // A function with a variable argument list names the ones its facts
+  // count, then the variable ones. Where words on the stack are named too,
+  // they come first.
+  forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
+                          [&](bool Floating, unsigned I) {
+                            Parameter(Floating ? Registers.FloatArguments[I]
+                                               : Registers.IntegerArguments[I]);
+                          });
+  if (Variadic && Known->Arguments.Stack == 0)
+    Text.append(First ? "..." : ", ...");
   if (F.TakesStackInput)
     Parameter(Registers.StackCellBegin);
   // The words it is passed on the stack, each named as the slot it is
   // read from: the first lies right above the address the call returns
   // to.
-  if (const CalleeFacts *Known =
-          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+  if (Known) {
     const unsigned Word = Registers.stackWord();
     for (unsigned K = 0; K < Known->Arguments.Stack; ++K) {
       // A word it does not take is no parameter.
@@ -7583,9 +7511,16 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (!First)
         Text.append(", ");
       First = false;
-      type(stackArgumentBytes(Known->Arguments, K, Word));
+      const int64_t At = int64_t(K) * Word + Registers.StackArgumentsAtEntry;
+      unsigned Bytes = stackArgumentBytes(Known->Arguments, K, Word);
+      // As wide as the text reads it, where that is wider than is stated.
+      if (Stated)
+        if (const auto Use = SlotBytes.find(At); Use != SlotBytes.end())
+          Bytes = std::max<unsigned>(
+              Bytes, std::min<unsigned>(Use->second.Widest, Word));
+      type(Bytes);
       Text.push_back(' ');
-      slot(int64_t(K) * Word + Registers.StackArgumentsAtEntry);
+      slot(At);
     }
     if (Variadic && Known->Arguments.Stack != 0)
       Text.append(", ...");

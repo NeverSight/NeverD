@@ -268,7 +268,8 @@ bool solveInvariantConstants(
     for (const auto &Op : Block.Ops) {
       if (Op.NumInputs > Op.Inputs.size())
         return false;
-      const bool Tracked = transportsConstantInput(Op);
+      const bool Tracked =
+          transportsConstantInput(Op) && !isRuntimeConstant(Block, Op);
       Add(Op.Output, {.Single = Tracked ? &Op.Inputs[0] : nullptr}, Tracked);
       if (Tracked && Op.Opcode != NdOp::COPY && !Op.Output.isConst() &&
           Op.Output.Id >= 0)
@@ -453,6 +454,11 @@ bool solveInvariantConstants(
   return Changed;
 }
 } // namespace
+
+bool isRuntimeConstant(const MedBlock &Block, const MedOp &Op) {
+  return Block.Role == MedBlockRole::HandlerResume && Op.NumInputs == 1 &&
+         Op.Inputs[0].isConst();
+}
 
 bool propagateInvariantConstants(MedFunc &Func) {
   return solveInvariantConstants(Func, &Func, nullptr);

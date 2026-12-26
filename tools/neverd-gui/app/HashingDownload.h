@@ -20,6 +20,16 @@
 
 namespace neverd::gui {
 
+// For HTTP failures Qt's errorString() embeds the entire request URL,
+// which can include a temporary download token. Keep the status code;
+// a transport failure after a successful header needs its actual reason.
+inline QString downloadErrorDetail(const QNetworkReply &reply) {
+  const auto status =
+      reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  return status && status != 200 ? QStringLiteral("HTTP %1").arg(status)
+                                 : reply.errorString();
+}
+
 inline bool consumeReply(QNetworkReply *reply,
                          neverd::support::Sha256FileWriter &writer) {
   if (!reply)

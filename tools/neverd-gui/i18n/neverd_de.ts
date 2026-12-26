@@ -16235,8 +16235,16 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
         <translation>unbekannte Größe</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>Update wird heruntergeladen…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>Diese Version überspringen</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Schließen</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16285,6 +16293,10 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     <message>
         <source>You are up to date.</source>
         <translation>Sie sind auf dem neuesten Stand.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>Updates konnten nicht geprüft werden: %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16356,8 +16368,12 @@ Installieren mit: %2</translation></message></context>
         <translation>%1 kann nicht erstellt werden</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>Das Benutzer-Signaturverzeichnis kann nicht ermittelt werden.</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>Die Signaturen konnten nicht in %1 installiert werden.</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>Das Signaturverzeichnis konnte nicht ermittelt werden.</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16372,8 +16388,8 @@ Installieren mit: %2</translation></message></context>
         <translation>Das Signaturarchiv überschreitet das Download-Limit.</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>Der Signatur-Download ist mit HTTP %1 fehlgeschlagen.</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>Signaturen konnten nicht heruntergeladen werden: %1</translation>
     </message>
 </context>
 <context>
@@ -16391,12 +16407,32 @@ Installieren mit: %2</translation></message></context>
         <translation>Signaturen werden heruntergeladen…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>Keine Signaturbibliothek gefunden. Nach %1 herunterladen?</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>Neueste Signaturbibliothek wird gesucht…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>Signatur-Download</translation>
+        <source>Fetching checksum information…</source>
+        <translation>Prüfsummen werden abgerufen…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>Keine Signaturbibliothek gefunden. Hier herunterladen?</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>Signaturen werden entpackt und installiert…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>Im Hintergrund fortsetzen</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Erneut versuchen</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Herunterladen</translation>
     </message>
 </context>
 </TS>

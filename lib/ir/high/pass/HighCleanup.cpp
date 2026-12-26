@@ -19,10 +19,12 @@
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/Debug.h"
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <vector>
@@ -455,6 +457,16 @@ void MedToHighConverter::ensureTrailingReturn(HighFunc &Func,
                                               const MedFunc &Med) {
   if (Med.DoesNotReturn)
     return;
+  // What the exception runtime brings follows the function's own code, which
+  // must not run on into it.
+  const auto OwnEnd = llvm::find_if(Func.Body, [&](const HighStmt &S) {
+    return Func.SEHHandlerUnwindTargets.count(sehResumeEntry(S.Addr)) != 0;
+  });
+  std::vector<HighStmt> Resumes(std::make_move_iterator(OwnEnd),
+                                std::make_move_iterator(Func.Body.end()));
+  Func.Body.erase(OwnEnd, Func.Body.end());
+  const llvm::scope_exit Restore(
+      [&] { llvm::move(Resumes, std::back_inserter(Func.Body)); });
   if (!Func.Body.empty() && Func.Body.back().Kind == StmtKind::Return)
     return;
   if (Func.Body.empty())

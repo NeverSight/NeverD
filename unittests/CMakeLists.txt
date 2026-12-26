@@ -189,6 +189,11 @@ add_neverd_unittest(NeverDSupportHostMemoryTests
   LINK_COMPONENTS Support
 )
 
+add_neverd_unittest(NeverDSupportSHA512Tests
+  SupportSHA512Tests.cpp
+  LINK_COMPONENTS Digest
+)
+
 add_neverd_unittest(NeverDTextEncodingTests
   TextEncodingTests.cpp
   LINK_COMPONENTS Support
@@ -721,6 +726,19 @@ add_test(
 set_tests_properties(NeverDInstructionReferenceData PROPERTIES
   LABELS NeverDInstructionReferenceData
   TIMEOUT 300
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+)
+
+add_test(
+  NAME NeverDCliPackageScripts
+  COMMAND "${Python3_EXECUTABLE}" -m unittest
+          scripts.tests.test_package_cli
+          scripts.tests.test_generate_update_manifest
+          scripts.tests.test_install_sh -v
+)
+set_tests_properties(NeverDCliPackageScripts PROPERTIES
+  LABELS NeverDCliPackageScripts
+  TIMEOUT 120
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 )
 

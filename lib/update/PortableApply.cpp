@@ -143,6 +143,21 @@ int runCommand(const std::vector<std::string> &Command) {
 #endif
 }
 
+void preserveCliUserData(const fs::path &InstallRoot, const fs::path &Payload) {
+  std::error_code Error;
+  if (!fs::is_directory(InstallRoot, Error) ||
+      !fs::is_directory(Payload, Error))
+    return;
+  for (const auto &Entry : fs::directory_iterator(InstallRoot, Error)) {
+    const auto Name = Entry.path().filename();
+    if (fs::exists(Payload / Name, Error))
+      continue;
+    fs::copy(Entry.path(), Payload / Name,
+             fs::copy_options::recursive | fs::copy_options::copy_symlinks,
+             Error);
+  }
+}
+
 std::string unixHelperScript(const PortableApplyRequest &Request,
                              const PortableApplyPlan &Plan) {
   std::ostringstream Out;
@@ -157,6 +172,8 @@ std::string unixHelperScript(const PortableApplyRequest &Request,
       << "RELAUNCH=" << shellQuote(Request.RelaunchPath) << "\n"
       << "EXPECTED=" << shellQuote(Request.ArchiveSha256) << "\n"
       << "HELPER_DIR=" << shellQuote(Request.HelperDirectory) << "\n"
+      << "PRESERVE_USER_DATA=" << (installModeIsCli(Request.Mode) ? 1 : 0)
+      << "\n"
       << "case \"$INSTALL_ROOT\" in\n"
       << "  ''|/|/usr|/usr/*|/opt|/opt/neverd|/Applications|/bin|/sbin|/etc) "
          "echo 'unsafe install root' >&2; exit 1 ;;\n"
@@ -196,6 +213,17 @@ std::string unixHelperScript(const PortableApplyRequest &Request,
       << "  set -- \"$STAGING\"/*\n"
       << "  if [ \"$#\" -eq 1 ] && [ -d \"$1\" ]; then PAYLOAD=\"$1\"; fi\n"
       << "fi\n"
+      << "if [ \"$PRESERVE_USER_DATA\" = 1 ] && [ -d \"$INSTALL_ROOT\" ]; "
+         "then\n"
+      << "  for Entry in \"$INSTALL_ROOT\"/* \"$INSTALL_ROOT\"/.[!.]* "
+         "\"$INSTALL_ROOT\"/..?*; do\n"
+      << "    [ -e \"$Entry\" ] || continue\n"
+      << "    Name=$(basename \"$Entry\")\n"
+      << "    if [ ! -e \"$PAYLOAD/$Name\" ]; then\n"
+      << "      cp -R \"$Entry\" \"$PAYLOAD/$Name\"\n"
+      << "    fi\n"
+      << "  done\n"
+      << "fi\n"
       << "rm -rf \"$BACKUP\"\n"
       << "mv \"$INSTALL_ROOT\" \"$BACKUP\"\n"
       << "if ! mv \"$PAYLOAD\" \"$INSTALL_ROOT\"; then\n"
@@ -229,6 +257,8 @@ std::string windowsHelperScript(const PortableApplyRequest &Request,
       << "$Relaunch = " << powershellQuote(Request.RelaunchPath) << "\n"
       << "$Expected = " << powershellQuote(Request.ArchiveSha256) << "\n"
       << "$HelperDir = " << powershellQuote(Request.HelperDirectory) << "\n"
+      << "$PreserveUserData = " << (installModeIsCli(Request.Mode) ? 1 : 0)
+      << "\n"
       << "if ([string]::IsNullOrWhiteSpace($InstallRoot) -or $InstallRoot "
          "-match "
          "'\\.\\.') { throw 'unsafe install root' }\n"
@@ -255,6 +285,16 @@ std::string windowsHelperScript(const PortableApplyRequest &Request,
       << "  $Children = @(Get-ChildItem -LiteralPath $Staging)\n"
       << "  if ($Children.Count -eq 1 -and $Children[0].PSIsContainer) { "
          "$Payload = $Children[0].FullName }\n"
+      << "}\n"
+      << "if ($PreserveUserData -eq 1 -and (Test-Path -LiteralPath "
+         "$InstallRoot)) {\n"
+      << "  Get-ChildItem -LiteralPath $InstallRoot -Force | ForEach-Object {\n"
+      << "    $Dest = Join-Path $Payload $_.Name\n"
+      << "    if (-not (Test-Path -LiteralPath $Dest)) {\n"
+      << "      Copy-Item -LiteralPath $_.FullName -Destination $Dest "
+         "-Recurse -Force\n"
+      << "    }\n"
+      << "  }\n"
       << "}\n"
       << "if (Test-Path $Backup) { Remove-Item -Recurse -Force $Backup }\n"
       << "Rename-Item -LiteralPath $InstallRoot -NewName (Split-Path $Backup "
@@ -535,6 +575,9 @@ bool applyPortableArchive(const PortableApplyRequest &Request,
   if (!extractUpdateArchive(Request.ArchivePath, Plan->StagingDirectory, Error))
     return false;
   const auto Payload = portablePayloadRoot(Plan->StagingDirectory);
+  if (installModeIsCli(Request.Mode))
+    preserveCliUserData(pathFromUTF8(Request.InstallRoot),
+                        pathFromUTF8(Payload));
   if (!swapPortableDirectories(Request.InstallRoot, Payload,
                                Plan->BackupDirectory, Error))
     return false;

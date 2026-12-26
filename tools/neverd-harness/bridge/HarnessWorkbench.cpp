@@ -156,6 +156,7 @@ void HarnessWorkbench::announceReady() {
       {"steeringControls", true},
       {"threadControls", true},
       {"usageControls", true},
+      {"evidencePreview", true},
       {"localPromptControls", true},
       {"localDraftControls", true},
       {"hasSavedDraft", !Controller.workbenchDraft(&*Preview).isEmpty()},
@@ -307,20 +308,13 @@ void HarnessWorkbench::readExecution(const QString &runId) {
 }
 
 void HarnessWorkbench::navigateEvidence(const QString &id) {
-  if (Prepared) {
-    if (!Controller.openEvidence(id))
-      return;
-    const auto location = Controller.attachedEvidenceLocation();
-    if (!location.isEmpty()) {
-      Publish({{"type", "navigate"},
-               {"address", location["address"]},
-               {"revision", location["revision"]}});
-      return;
-    }
-  } else {
-    return fail(Preview->evidenceIssue(id));
-  }
-  fail(HarnessController::historicalEvidence());
+  // Protocol v1 clients without the preview shelf ask for a direct jump.
+  auto target = Controller.workbenchEvidence(Preview ? &*Preview : nullptr, id,
+                                             /*includePage=*/false);
+  if (target.contains("error"))
+    return fail(target["error"].toString());
+  target["type"] = "navigate";
+  Publish(target);
 }
 
 void HarnessWorkbench::publishQueue() {
@@ -643,6 +637,20 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
       fail(Text::tr(
           "The queue changed. Check the pending messages and try again."));
     return changed;
+  }
+  if ((method == "previewEvidence" || method == "locateEvidence") &&
+      args.size() == 2 && args.at(0).isString() && args.at(1).isString()) {
+    const auto active =
+        Controller.activeId().isEmpty() && Preview
+            ? Preview->Index.Active
+            : Controller.activeProject()["sessionId"].toString();
+    if (args.at(0) != active)
+      return QJsonObject{
+          {"error", neverd::harness::HarnessController::tr(
+                        "This conversation is no longer available.")}};
+    return Controller.workbenchEvidence(Preview ? &*Preview : nullptr,
+                                        args.at(1).toString(),
+                                        method == "previewEvidence");
   }
   if (method == "chatUsage" && args.size() == 1 && args.at(0).isString()) {
     QString error;

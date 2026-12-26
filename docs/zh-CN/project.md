@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
+<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
 
 <div align="center">
 
@@ -137,6 +137,26 @@ cmake --build build
 ./build/bin/neverd funcs binary
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
+
+<!-- i18n-section: cli-install -->
+
+## CLI 安装与更新
+
+在 Linux 或 macOS 上安装或更新独立 CLI：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+在 Windows PowerShell 上安装或更新独立 CLI：
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+默认通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已发布标签。安装后，`neverd update` 会下载适用于此安装的 CLI 归档。
+
+macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，请用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔离属性，或改用解压目录路径。当系统提供 `xattr` 时，`install.sh` 也会在 macOS 上执行该 `xattr` 命令。
 
 <!-- i18n-section: building -->
 
@@ -275,7 +295,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | 导出结果 |
 | `plugins` | 列出或运行插件 |
 
-大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择](signature-selection.md)）。`sigs --fetch` 在 macOS 软件包未附带该库时，将其下载到用户数据目录。`sigs --fetch` 在 macOS 软件包未附带该库时，将其下载到用户数据目录。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
+大多数分析命令都支持 `--json`。`sigs --auto` 会选择与格式、架构和位数相匹配的自带签名集（见[签名选择](signature-selection.md)）。`sigs --fetch` 下载到程序旁的 `signature/`（macOS 上在 `.app` 旁）。只有使用证书签名的 macOS 发行版才写入用户的 Application Support。解析后的大型库会缓存在用户缓存目录下；`NEVERD_SIGNATURE_CACHE` 可指定其他目录，设为 `off` 则禁用缓存。
 
 <!-- i18n-section: sdk-and-plugins -->
 

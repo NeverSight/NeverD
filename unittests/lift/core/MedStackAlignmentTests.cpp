@@ -16,6 +16,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/X86/X64EntryFrame.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedIntegerReturnRange.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
@@ -24,6 +25,7 @@
 #include "neverd/ir/med/X86/X86RegistrationDisplayJoins.h"
 #include "neverd/ir/med/X86/X86ReturnSlot.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -3809,5 +3811,189 @@ TEST(FunctionEntryKind, OnlyTheFunctionsOwnRecordSaysHowItIsEntered) {
   Other.ExceptionMetadata->Encoding = ExceptionEncoding::ARM64Unpacked;
   EXPECT_EQ(functionEntryKind(Other, StackEntryKind::Call),
             StackEntryKind::Call);
+}
+
+TEST(FunctionEntryKind, AlignedAccessesToTheEntryStackRefuteACall) {
+  // `movaps xmm0, [rsp+1a0h]` faults unless RSP is 16-byte aligned, and a call
+  // leaves it eight bytes off: code that reads the record it is entered on
+  // that way was jumped to with the stack pointer at the record.
+  constexpr Arch X64 = Arch::X64;
+  const auto Guarded = [&](std::initializer_list<int64_t> Offsets,
+                           uint64_t Alignment = 16) {
+    MedFunc Func = frameWithEntrySP(X64);
+    int Id = 2;
+    for (const int64_t Offset : Offsets) {
+      Func.Blocks[0].Ops.push_back(op(NdOp::INT_ADD, temp(Id, X64), reg(0, X64),
+                                      MedVar::makeConst(uint64_t(Offset), 8)));
+      MedOp Guard;
+      Guard.Opcode = NdOp::INTRINSIC;
+      Guard.addInput(MedVar::makeConst(uint64_t(Intrinsic::RequireAligned), 2));
+      Guard.addInput(temp(Id++, X64));
+      Guard.addInput(MedVar::makeConst(Alignment, 8));
+      Func.Blocks[0].Ops.push_back(Guard);
+    }
+    return Func;
+  };
+  const auto Kind = [&](const MedFunc &Func, Arch Architecture = Arch::X64) {
+    return functionEntryKind(Func, StackEntryKind::Call, Architecture,
+                             BinaryFormat::COFF);
+  };
+  EXPECT_EQ(Kind(Guarded({0x1a0})), StackEntryKind::ProcessEntry);
+  EXPECT_EQ(Kind(Guarded({0x1a0, -0x20, 0x60})), StackEntryKind::ProcessEntry);
+  // A called function's aligned accesses lie eight bytes off the others.
+  EXPECT_EQ(Kind(Guarded({-0x28})), StackEntryKind::Call);
+  // One of each kind says nothing: some way in faults either way.
+  EXPECT_EQ(Kind(Guarded({0x1a0, -0x28})), StackEntryKind::Call);
+  // Eight-byte alignment holds behind a call too.
+  EXPECT_EQ(Kind(Guarded({0x1a0}, 8)), StackEntryKind::Call);
+  // An address nothing places tells neither way.
+  MedFunc Loaded = Guarded({0x1a0});
+  Loaded.Blocks[0].Ops[1] = op(NdOp::LOAD, temp(2, X64), reg(0, X64));
+  EXPECT_EQ(Kind(Loaded), StackEntryKind::Call);
+  MedFunc Both = Guarded({0x1a0, 0x1b0});
+  Both.Blocks[0].Ops[1] = op(NdOp::LOAD, temp(2, X64), reg(0, X64));
+  EXPECT_EQ(Kind(Both), StackEntryKind::ProcessEntry);
+  // Nor does a check that never runs, or one whose target is not named.
+  MedFunc Dead = Guarded({0x1a0});
+  Dead.Blocks[0].Ops.back().Dead = true;
+  EXPECT_EQ(Kind(Dead), StackEntryKind::Call);
+  EXPECT_EQ(Kind(Guarded({0x1a0}), Arch::Unknown), StackEntryKind::Call);
+  // A function that returns by the word it was entered on was called, and
+  // faults: from its first block, past an allocation it takes back, or where
+  // ways that never touch the stack pointer meet.
+  const auto Returning = [&](std::vector<MedOp> Before) {
+    MedFunc Func = Guarded({0x1a0});
+    auto &Ops = Func.Blocks[0].Ops;
+    llvm::append_range(Ops, Before);
+    Ops.push_back(op(NdOp::RETURN, MedVar{}, temp(9, X64)));
+    return Func;
+  };
+  EXPECT_EQ(Kind(Returning({})), StackEntryKind::Call);
+  const MedOp Below =
+      op(NdOp::INT_SUB, reg(1, X64), reg(0, X64), MedVar::makeConst(0x10, 8));
+  EXPECT_EQ(Kind(Returning({Below, op(NdOp::INT_ADD, reg(2, X64), reg(1, X64),
+                                      MedVar::makeConst(0x10, 8))})),
+            StackEntryKind::Call);
+  MedFunc Meets = Returning({});
+  for (int Id : {1, 2, 3}) {
+    MedBlock Block;
+    Block.Id = Id;
+    Block.StartAddr = Meets.Entry + 0x10 * Id;
+    Block.Preds = Id == 3 ? std::vector<int>{1, 2} : std::vector<int>{0};
+    Meets.Blocks.push_back(std::move(Block));
+  }
+  Meets.Blocks[3].Ops.push_back(Meets.Blocks[0].Ops.back());
+  Meets.Blocks[0].Ops.pop_back();
+  EXPECT_EQ(Kind(Meets), StackEntryKind::Call);
+  // One that returns on the stack of the context it resumes was not, nor one
+  // whose return is dead.
+  EXPECT_EQ(Kind(Returning({op(NdOp::LOAD, reg(1, X64), temp(2, X64))})),
+            StackEntryKind::ProcessEntry);
+  EXPECT_EQ(Kind(Returning({Below})), StackEntryKind::ProcessEntry);
+  MedFunc Ended = Returning({});
+  Ended.Blocks[0].Ops.back().Dead = true;
+  EXPECT_EQ(Kind(Ended), StackEntryKind::ProcessEntry);
+  // The processor pushes five words on an aligned stack: a handler's record
+  // puts the stack pointer eight bytes off whatever its accesses need.
+  MedFunc Interrupt = Guarded({0x1a0});
+  Interrupt.ExceptionMetadata =
+      belowAMachineFrame(/*ErrorCode=*/false).ExceptionMetadata;
+  Interrupt.Entry = Interrupt.Blocks[0].StartAddr =
+      Interrupt.ExceptionMetadata->CodeRange.Begin;
+  EXPECT_EQ(Kind(Interrupt), StackEntryKind::Call);
+  // A stub that pushed more before it jumped here left it anywhere.
+  Interrupt.ExceptionMetadata->UnwindOperations.front().CodeOffset = 0;
+  EXPECT_EQ(Kind(Interrupt), StackEntryKind::ProcessEntry);
+}
+
+TEST(EntryMachineFrame, TheRecordSaysWhereTheFrameLies) {
+  const auto Read = [](const MedFunc &Func) {
+    return x64EntryMachineFrame(*Func.ExceptionMetadata);
+  };
+  // RIP, CS, RFLAGS, RSP and SS, and the error code below them.
+  MedFunc Plain = belowAMachineFrame(/*ErrorCode=*/false);
+  auto Frame = Read(Plain);
+  ASSERT_TRUE(Frame.has_value());
+  EXPECT_EQ(Frame->Bytes, 0x28u);
+  EXPECT_EQ(Frame->StubBytes, 0u);
+  EXPECT_EQ(Frame->DeclaredAt, 0u);
+  EXPECT_FALSE(Frame->HasErrorCode);
+  Frame = Read(belowAMachineFrame(/*ErrorCode=*/true));
+  ASSERT_TRUE(Frame.has_value());
+  EXPECT_EQ(Frame->Bytes, 0x30u);
+  EXPECT_TRUE(Frame->HasErrorCode);
+  // What a stub pushed before it jumped here lies below the frame.
+  MedFunc Stub = belowAMachineFrame(/*ErrorCode=*/true);
+  auto &Codes = Stub.ExceptionMetadata->UnwindOperations;
+  Codes.front().CodeOffset = 0;
+  UnwindOperation Allocation;
+  Allocation.Kind = UnwindOperationKind::AllocateLarge;
+  Allocation.StackOffset = 0x158;
+  Codes.insert(Codes.begin(), Allocation);
+  Frame = Read(Stub);
+  ASSERT_TRUE(Frame.has_value());
+  EXPECT_EQ(Frame->StubBytes, 0x160u);
+  EXPECT_EQ(Frame->Bytes, 0x190u);
+  // An epilogue's codes say nothing of the entry.
+  UnwindOperation Epilogue;
+  Epilogue.Kind = UnwindOperationKind::Epilog;
+  Codes.insert(Codes.begin(), Epilogue);
+  EXPECT_EQ(Read(Stub)->Bytes, 0x190u);
+  // Declared behind the first instructions, it is the first declaration.
+  MedFunc Late = belowAMachineFrame(/*ErrorCode=*/false);
+  Late.ExceptionMetadata->UnwindOperations.front().CodeOffset = 9;
+  Late.ExceptionMetadata->UnwindOperations.back().CodeOffset = 5;
+  Frame = Read(Late);
+  ASSERT_TRUE(Frame.has_value());
+  EXPECT_EQ(Frame->DeclaredAt, 5u);
+  EXPECT_EQ(Frame->Bytes, 0x28u);
+  Late.ExceptionMetadata->UnwindOperations.front().CodeOffset = 5;
+  EXPECT_FALSE(Read(Late).has_value());
+  // No frame, one below another operation, an unknown form, another table.
+  MedFunc None = belowAMachineFrame(/*ErrorCode=*/false);
+  None.ExceptionMetadata->UnwindOperations.pop_back();
+  EXPECT_FALSE(Read(None).has_value());
+  MedFunc Below = belowAMachineFrame(/*ErrorCode=*/false);
+  std::swap(Below.ExceptionMetadata->UnwindOperations.front(),
+            Below.ExceptionMetadata->UnwindOperations.back());
+  EXPECT_FALSE(Read(Below).has_value());
+  MedFunc Unknown = belowAMachineFrame(/*ErrorCode=*/false);
+  Unknown.ExceptionMetadata->UnwindOperations.back().OpInfo = 2;
+  EXPECT_FALSE(Read(Unknown).has_value());
+  Plain.ExceptionMetadata->Encoding = ExceptionEncoding::ARM64Unpacked;
+  EXPECT_FALSE(Read(Plain).has_value());
+}
+
+TEST(EntryMachineFrame, AFrameTheFunctionPushedWasNotThereBefore) {
+  const MedFunc Late = [] {
+    MedFunc Func = belowAMachineFrame(/*ErrorCode=*/false);
+    Func.ExceptionMetadata->UnwindOperations.front().CodeOffset = 9;
+    Func.ExceptionMetadata->UnwindOperations.back().CodeOffset = 5;
+    return Func;
+  }();
+  const TargetRegInfo &TRI = getTargetRegInfo(Arch::X64);
+  const auto Bytes =
+      [&](std::initializer_list<std::pair<uint32_t, uint64_t>> Writes) {
+        LowBlock Block;
+        for (const auto &[At, Register] : Writes) {
+          LowOp Op;
+          Op.Opcode = NdOp::COPY;
+          Op.Addr = Late.Entry + At;
+          Op.Output = NdVar::reg(Register, 8);
+          Op.addInput(NdVar::reg(Register, 8));
+          Block.Ops.push_back(Op);
+        }
+        return x64EntryMachineFrameBytes(*Late.ExceptionMetadata, Late.Entry,
+                                         Block);
+      };
+  // The declaration's own instruction and those after it build on the frame.
+  EXPECT_EQ(Bytes({{0, 0}, {5, TRI.StackPointer}}), 0x28u);
+  EXPECT_EQ(Bytes({{0, TRI.StackPointer}, {5, 0}}), 0u);
+  EXPECT_EQ(Bytes({{0, 0}, {4, TRI.StackPointer}, {5, 0}}), 0u);
+  // Code that never gets there declares nothing.
+  EXPECT_EQ(Bytes({{0, 0}}), 0u);
+  EXPECT_EQ(
+      x64EntryMachineFrameBytes(*Late.ExceptionMetadata, Late.Entry + 1, {}),
+      0u);
 }
 } // namespace

@@ -447,7 +447,7 @@ private:
 /// the path enters by, joined into \p Constant.  Such a path reaches a call
 /// that leaves a clobber there (\p ClobberingCalls), or the entry where no
 /// parameter arrives in the register (\p EntryUnknown), before any write of
-/// it.  A path an exceptional edge enters answers false.
+/// it.  A path the exception runtime enters answers false.
 bool unsetPathsGiveConstant(const MedFunc &Func, const Definitions &Defs,
                             const BranchFacts &Facts, const MedBlock &Block,
                             size_t Before, const MedVar &Low, uint64_t High,
@@ -492,7 +492,7 @@ bool unsetPathsGiveConstant(const MedFunc &Func, const Definitions &Defs,
     }
     if (Ends)
       continue;
-    if (!Current->ExceptionalPreds.empty())
+    if (Current->isRuntimeEntry())
       return false;
     if (Current->Preds.empty()) {
       if (EntryUnknown && !Gives(Value))

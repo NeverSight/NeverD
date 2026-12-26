@@ -2612,14 +2612,16 @@ cl::opt<std::string>
             cl::desc("Signature tree to select from as --auto does (default: "
                      "signature/ beside neverd, then legacy signatures/ "
                      "beside neverd or in the current directory, then "
-                     "NEVERD_SIGNATURE_DIR and the user data directory)"),
+                     "NEVERD_SIGNATURE_DIR; signed macOS packages also "
+                     "check Application Support)"),
             cl::init(""), cl::sub(SigsCmd), cl::sub(ScanCmd),
             cl::sub(DecompileCmd), cl::sub(FuncsCmd));
 
-cl::opt<bool> SigFetch("fetch",
-                       cl::desc("Download the signature library into the user "
-                                "data directory"),
-                       cl::sub(SigsCmd));
+cl::opt<bool>
+    SigFetch("fetch",
+             cl::desc("Download the signature library beside NeverD "
+                      "(Application Support for signed macOS packages)"),
+             cl::sub(SigsCmd));
 
 //===----------------------------------------------------------------------===//
 // merge-project and setup-git

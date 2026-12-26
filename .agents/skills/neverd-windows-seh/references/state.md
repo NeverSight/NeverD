@@ -125,6 +125,23 @@ clang's syntax check of each):
   then entered like a process: aligned, on no return address. The `movaps`
   saves of 18 kernel entries (`KiPageFault`) failed their alignment check
   before, 132 checks in HighC, and LLVM C ended each function there.
+- The words a processor exception pushes (RIP, CS, RFLAGS, RSP, SS) stand
+  where a call leaves its return address and the home slots of four registers.
+  Both views read them as storage nothing sets: 83 kernel entries tested the
+  privilege level of an uninitialized variable in HighC, and LLVM C folded the
+  test away with the path it guards. The entry's record locates the frame
+  (`x64EntryMachineFrame`; one declared behind the first instructions counts
+  only if none of them moves RSP, which tells `KiRaiseSecurityCheckFailure`
+  from the `Zw*` stubs that push such a frame), and both views copy the words
+  the function reads, or hands to a routine with the trap frame's address,
+  from the stack at the entry (`MedFunc::EntryFrameWords`,
+  `ExceptionEntry.TheProcessorsWordsAreReadFromTheStack` runs the exports
+  behind a real `iretq`). None of them is a parameter.
+- Code that resumes a saved context jumps to a routine with RSP at the record
+  it reads. Its aligned accesses prove that no call entered it: each would
+  fault behind one (`functionEntryKind`, `HalpLMStubForVM` and the last part
+  of `RtlRestoreContext`). Both views stopped at the first of them. A function
+  that returns by the word it was entered on was called, and keeps its check.
 - A block of a range that the optimizer laid out behind the range's end marker
   printed behind the `__try` in LLVM C. Four kernel functions raised
   `ExRaiseDatatypeMisalignment` outside the `__try` that catches it, three of

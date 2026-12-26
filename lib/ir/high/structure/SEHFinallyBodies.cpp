@@ -2694,6 +2694,7 @@ public:
         Projection(std::move(Projection)), Exits(Parent) {}
 
   void run() {
+    takeResumes(Parent.Body);
     // The targets a handler's certified local unwinds may jump to, where the
     // parent has code to land on.  Another handler's runtime call stays one.
     walkStmts(Parent.Body, [&](const HighStmt &S) {
@@ -2703,7 +2704,7 @@ public:
         Labels.insert(S.LoopHeaderAddr);
     });
     for (va_t Target : Parent.SEHHandlerUnwindTargets)
-      if (Labels.count(Target))
+      if (Labels.count(Target) && !Labels.count(sehResumeEntry(Target)))
         UnwindTargets.insert(Target);
     fillList(Parent.Body, {});
     if (ExitFlag) {
@@ -2728,6 +2729,9 @@ private:
   std::unique_ptr<HandlerProjection> Projection;
   UnwindExits Exits;
   std::set<va_t> UnwindTargets;
+  /// By such a target: the statements that set what the exception runtime
+  /// brings there, which the jump of a clause runs first.
+  std::map<va_t, std::vector<HighStmt>> Resumes;
   bool Prepared = false;
   FuncletNames Names;
   /// The addresses of the function's statements and what else has a label.
@@ -2742,6 +2746,83 @@ private:
     Names = firstFreeNames(Parent.Body);
     Projection->prepare(Names);
     Prepared = true;
+  }
+
+  /// Cuts the runs that set what the exception runtime brings out of \p List
+  /// and the lists its statements hold: a loop that takes the rest of the
+  /// function takes them with it.  One that is no longer whole stays, and the
+  /// calls that need it keep their runtime form.
+  void takeResumes(std::vector<HighStmt> &List) {
+    for (size_t Begin = 0; Begin < List.size(); ++Begin) {
+      HighStmt &First = List[Begin];
+      takeResumes(First.Body);
+      takeResumes(First.ElseBody);
+      for (SwitchCase &Case : First.Cases)
+        takeResumes(Case.Body);
+      takeResumes(First.DefaultBody);
+      for (std::vector<HighStmt> &Clause : First.EHClauseBodies)
+        takeResumes(Clause);
+      const va_t Entry = First.Addr;
+      if (!Parent.SEHHandlerUnwindTargets.count(sehResumeEntry(Entry)))
+        continue;
+      // They may use names of their own.
+      prepare();
+      std::vector<HighStmt> Run;
+      size_t End = Begin;
+      bool Whole = false;
+      for (; !Whole && End < List.size() && List[End].Addr == Entry; ++End) {
+        const HighStmt &S = List[End];
+        if (S.Kind == StmtKind::Assign)
+          Run.push_back(cloneStmt(S));
+        else if (S.Kind == StmtKind::Goto && S.GotoTarget == InvalidVA)
+          Whole = true;
+        else if (S.Kind != StmtKind::Nop &&
+                 (S.Kind != StmtKind::Block || !S.Body.empty()))
+          break;
+      }
+      if (!Whole)
+        continue;
+      Resumes.emplace(sehResumeEntry(Entry), std::move(Run));
+      List.erase(List.begin() + static_cast<ptrdiff_t>(Begin),
+                 List.begin() + static_cast<ptrdiff_t>(End));
+      --Begin;
+    }
+  }
+
+  /// Has each jump of the handler's body \p List to a block the runtime
+  /// resumes the parent at set what the runtime brings there.
+  void bringResumes(std::vector<HighStmt> &List) {
+    for (size_t I = 0; I < List.size(); ++I) {
+      HighStmt &S = List[I];
+      bringResumes(S.Body);
+      bringResumes(S.ElseBody);
+      for (SwitchCase &Case : S.Cases)
+        bringResumes(Case.Body);
+      bringResumes(S.DefaultBody);
+      for (std::vector<HighStmt> &Clause : S.EHClauseBodies)
+        bringResumes(Clause);
+      const auto Found = Resumes.find(S.GotoTarget);
+      if (S.Kind != StmtKind::Goto || !S.AbnormalExit || Found == Resumes.end())
+        continue;
+      std::vector<HighStmt> Run = cloneStmts(Found->second);
+      for (HighStmt &Brought : Run)
+        Brought.Addr = S.Addr;
+      List.insert(List.begin() + static_cast<ptrdiff_t>(I),
+                  std::make_move_iterator(Run.begin()),
+                  std::make_move_iterator(Run.end()));
+      I += Run.size();
+    }
+  }
+
+  /// \p Handler's body spelled in the parent (HandlerProjection::project).
+  std::optional<std::vector<HighStmt>> projectHandler(const HighFunc &Handler,
+                                                      const ExprPtr &Flag,
+                                                      FuncletNames &Into) {
+    std::optional<std::vector<HighStmt>> Body =
+        Projection->project(Handler, UnwindTargets, Flag, Into);
+    if (Body)
+      bringResumes(*Body);
+    return Body;
   }
 
   /// The `__except` clauses whose filter is a callback the unit holds, and
@@ -3037,9 +3118,8 @@ private:
 
     // What runs while unwinding, with the flag set.
     FuncletNames AbnormalNames = Names;
-    std::optional<std::vector<HighStmt>> Abnormal = Projection->project(
-        Handler, UnwindTargets,
-        HighExpr::makeConst(1, 4, ConstantAddressProvenance::Scalar),
+    std::optional<std::vector<HighStmt>> Abnormal = projectHandler(
+        Handler, HighExpr::makeConst(1, 4, ConstantAddressProvenance::Scalar),
         AbnormalNames);
     if (!Abnormal) {
       return;
@@ -3086,16 +3166,14 @@ private:
     FuncletNames WholeNames = Names;
     if (!Routing && !endsInTermination(*Abnormal)) {
       FuncletNames NormalNames = Names;
-      std::optional<std::vector<HighStmt>> Normal = Projection->project(
-          Handler, UnwindTargets,
-          HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar),
+      std::optional<std::vector<HighStmt>> Normal = projectHandler(
+          Handler, HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar),
           NormalNames);
       if (Normal)
         CopyLength =
             inlineCopyLength(List, I, *Normal, gotoTargets(Parent.Body));
       if (CopyLength)
-        Whole = Projection->project(Handler, UnwindTargets,
-                                    makeAbnormalTermination(), WholeNames);
+        Whole = projectHandler(Handler, makeAbnormalTermination(), WholeNames);
     }
 
     // A later attach takes fresh names past the ones this one takes.

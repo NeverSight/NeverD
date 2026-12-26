@@ -6,10 +6,9 @@
 ///
 /// \file
 /// Where NeverD looks for the runtime signature tree, and how a downloaded
-/// archive is checked and installed. Relative and bundled directories stay
-/// first. When they are missing, NEVERD_SIGNATURE_DIR and the user data
-/// directory are tried. Downloads never write inside a macOS application
-/// bundle.
+/// archive is checked and installed. Portable builds keep their tree next
+/// to the executable (next to the .app on macOS). A signed macOS release
+/// uses Application Support. No download writes inside the app bundle.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -25,12 +24,18 @@ namespace neverd::sigs {
 
 /// How a caller names the executable-relative candidates.
 struct SignatureTreeQuery {
+  /// Inspect the running program, not the file being analyzed.
+  static SignatureTreeQuery
+  forExecutable(const std::filesystem::path &Directory);
+
   /// Directory that holds the running program.
   std::filesystem::path ExecutableDir;
   /// CLI also tries signatures/ beside the executable and in the working
   /// directory. The workbench uses only signature/ beside the executable.
   bool LegacyCliPaths = false;
   std::filesystem::path WorkingDirectory;
+  /// Certificate-signed macOS packages, not local linker ad-hoc signatures.
+  bool SignedPackage = false;
 };
 
 /// True when \p Path is a directory. A dangling symlink is missing.
@@ -47,12 +52,13 @@ std::filesystem::path userSignatureDirectory();
 /// System-wide macOS tree, empty on other platforms.
 std::filesystem::path systemSignatureDirectory();
 
-/// Relative candidates first, then NEVERD_SIGNATURE_DIR, then the user and
-/// optional system data directories. Empty when none of those is usable.
+/// Relative candidates first, then NEVERD_SIGNATURE_DIR. Only a signed
+/// package falls back to user and system data. Empty when no tree is usable.
 std::filesystem::path resolveSignatureTree(const SignatureTreeQuery &Query);
 
-/// Directory a download or a manual extract should occupy.
-std::filesystem::path signatureInstallDirectory();
+/// Where to install a missing library. Never use a read override as a target.
+std::filesystem::path
+signatureInstallDirectory(const SignatureTreeQuery &Query);
 
 /// GitHub release tag, archive URL and SHA256SUMS URL. Environment overrides
 /// exist for tests and pinned tags. These name the version-pinned fallback

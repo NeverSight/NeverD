@@ -30,9 +30,12 @@ Popup {
     property string saveError: ""
     property string originalAppearance: ""
     property var initialPrompt: null
+    readonly property string selectedChannel: updateChannel.currentIndex === 1 ? "nightly" : "stable"
+    readonly property bool channelEdited: selectedChannel !== appWindow.updates.channel
     readonly property bool edited: visible && (guiField.text !== backend.guiPath
         || (pendingAccess && pendingAccess !== backend.toolAccess)
         || sharingCheck.checked !== backend.sharing
+        || channelEdited || autoCheckUpdates.checked !== appWindow.updates.autoCheck
         || promptDraft.edited
         || useMemoryCheck.checked !== backend.useMemory
         || generateMemoryCheck.checked !== backend.generateMemory
@@ -89,6 +92,8 @@ Popup {
             promptDraft.choose(initialPrompt.scope)
             initialPrompt = null
         }
+        autoCheckUpdates.checked = appWindow.updates.autoCheck
+        updateChannel.currentIndex = appWindow.updates.channel === "nightly" ? 1 : 0
         sharingCheck.checked = backend.sharing
         useMemoryCheck.checked = backend.useMemory
         generateMemoryCheck.checked = backend.generateMemory
@@ -125,7 +130,12 @@ Popup {
             return
         if (!promptDraft.save()) return
         saveError = appearance.save(appearancePage.values())
-        if (!saveError) close()
+        if (saveError) return
+        if (autoCheckUpdates.checked !== appWindow.updates.autoCheck)
+            appWindow.updates.autoCheck = autoCheckUpdates.checked
+        if (channelEdited)
+            appWindow.updates.setChannel(selectedChannel)
+        close()
     }
 
     component Caption: Label {
@@ -268,7 +278,8 @@ Popup {
                             number: 0
                             glyph: "options"
                             glyphColor: Theme.chrome("RowIconNavigation")
-                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text, updateCheck.text, "API"].join(" ")
+                            keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text,
+                                       updatesLabel.text, autoCheckUpdates.title, channelLabel.text, updateChannel.model.join(" "), updateCheck.text, "API"].join(" ")
                         }
                         SectionButton {
                             id: appearanceTab
@@ -495,19 +506,19 @@ Popup {
                             Caption { id: dataLabel; text: qsTr("Global data directory"); color: Theme.text; font.pointSize: Theme.basePointSize }
                             Caption { text: settings.backend.dataDirectory; wrapMode: Text.Wrap }
                         }
-                        Heading { text: qsTr("Updates"); Layout.topMargin: Theme.spaceLarge }
+                        Heading { id: updatesLabel; text: qsTr("Updates"); Layout.topMargin: Theme.spaceLarge }
                         Rule {}
                         Preference {
                             id: autoCheckUpdates
+                            objectName: "settingsAutoCheckUpdates"
                             title: qsTr("Check for updates on startup")
                             description: qsTr("Check only; NeverD never downloads an update in the background.")
-                            checked: settings.appWindow.updates.autoCheck
-                            onCheckedChanged: if (visible) settings.appWindow.updates.autoCheck = checked
                         }
                         Rule {}
                         RowLayout {
                             Layout.fillWidth: true
                             Caption {
+                                id: channelLabel
                                 text: qsTr("Update channel")
                                 color: Theme.text
                                 font.pointSize: Theme.basePointSize
@@ -516,8 +527,7 @@ Popup {
                                 id: updateChannel
                                 objectName: "settingsUpdateChannel"
                                 model: [qsTr("Stable"), qsTr("Nightly")]
-                                currentIndex: settings.appWindow.updates.channel === "nightly" ? 1 : 0
-                                onActivated: settings.appWindow.updates.setChannel(currentIndex === 1 ? "nightly" : "stable")
+                                enabled: !settings.appWindow.updates.busy
                             }
                         }
                         Rule {}
@@ -532,7 +542,10 @@ Popup {
                                 id: updateCheck
                                 objectName: "settingsCheckUpdates"
                                 glyph: "sync"
+                                glyphColor: Theme.workspaceInk(glyph)
                                 text: qsTr("Check for Updates…")
+                                enabled: !settings.appWindow.updates.busy && !settings.channelEdited
+                                hint: settings.channelEdited ? qsTr("Save settings") : text
                                 onClicked: settings.checkUpdates()
                             }
                         }
@@ -701,7 +714,7 @@ Popup {
                             text: footer.width >= cancelButton.implicitWidth + Theme.baseMetrics.advanceWidth(hint)
                                   + 2 * Theme.compactPushPadding + buttons.spacing + footer.columnSpacing
                                   ? hint : qsTranslate("ModelSettings", "Save")
-                            enabled: !promptDraft.composing
+                            enabled: !promptDraft.composing && (!settings.channelEdited || !settings.appWindow.updates.busy)
                             primary: true
                             onClicked: settings.save()
                         }

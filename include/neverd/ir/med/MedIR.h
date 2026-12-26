@@ -425,6 +425,11 @@ enum class MedBlockRole : uint8_t {
   EntryPreheader,
   /// A guest branch to the entry address re-enters this machine block.
   EntryLoopHeader,
+  /// Where the exception runtime resumes the function for a termination
+  /// handler's own local unwind (splitSEHHandlerResumes): nothing else enters
+  /// it, it holds no instruction, and its one successor is the block the
+  /// unwind names.  What it defines is what the runtime leaves.
+  HandlerResume,
 };
 
 struct MedBlock {
@@ -445,6 +450,11 @@ struct MedBlock {
   bool isFunctionEntry(va_t Address) const {
     return Role == MedBlockRole::EntryPreheader ||
            (Role == MedBlockRole::Machine && StartAddr == Address);
+  }
+  /// Whether the exception runtime enters the block, so that registers no
+  /// instruction set hold what it leaves in them.
+  bool isRuntimeEntry() const {
+    return Role == MedBlockRole::HandlerResume || !ExceptionalPreds.empty();
   }
 };
 
@@ -917,6 +927,33 @@ struct MedFunc {
   /// drop the update. Each entry is (param_index, byte offset above frame_end).
   std::vector<std::pair<int, int64_t>> MutableStackParamHomes;
 
+  /// Windows x64: the bytes from the stack pointer the function is entered
+  /// with that hold a machine frame, and what a stub pushed below it, where a
+  /// call would leave a return address and home slots
+  /// (x64EntryMachineFrameBytes).  Zero for a function that is called.
+  uint32_t EntryMachineFrameBytes = 0;
+  /// Source views only: the words of that frame, or of the stack a jump
+  /// entered the function on, that it reads in place or lets other code
+  /// reach, by their offset from the entry's stack pointer.  The emitter
+  /// stores the word the stack holds into the function's own frame at entry,
+  /// as it does a parameter into its MutableStackParamHomes
+  /// (markSourceStackAccesses).
+  std::vector<int64_t> EntryFrameWords;
+  /// Those words as runs without a gap: the offset of each and its bytes.  A
+  /// run longer than the processor pushes holds what a stub or a context
+  /// restore laid out there, and is copied whole.
+  std::vector<std::pair<int64_t, uint64_t>>
+  entryFrameRuns(unsigned WordBytes) const {
+    std::vector<std::pair<int64_t, uint64_t>> Runs;
+    for (const int64_t Word : EntryFrameWords)
+      if (!Runs.empty() &&
+          Runs.back().first + int64_t(Runs.back().second) == Word)
+        Runs.back().second += WordBytes;
+      else
+        Runs.emplace_back(Word, WordBytes);
+    return Runs;
+  }
+
   /// Resolved jump tables (carried from LowFunc) so the LLVM emitter can
   /// lower an INDIR_BR into a switch on the table index.
   std::vector<JumpTable> JumpTables;
@@ -975,9 +1012,23 @@ struct MedFunc {
   /// The addresses in this function its termination handlers local-unwind to:
   /// a `goto` in the `__finally` that holds such a handler lands on one.
   std::set<va_t> SEHHandlerUnwindTargets;
+  /// Of those, by address: the handlers whose local unwind names it.
+  std::map<va_t, std::set<va_t>> SEHUnwindingHandlers;
+  /// What the return register holds where such an unwind resumes this
+  /// function, when the runtime fixes it.
+  std::optional<uint64_t> SEHResumeReturnValue;
   /// Of those, by termination handler entry: the one target a handler that
   /// leaves by its local unwind on every way out resumes this function at.
   std::map<va_t, va_t> SEHHandlerResumes;
+  /// Whether code of the function reaches \p Block, and not only the runtime
+  /// that resumes the function there (MedBlockRole::HandlerResume).
+  bool hasOwnPredecessor(const MedBlock &Block) const {
+    for (int Id : Block.Preds)
+      if (Id < 0 || static_cast<size_t>(Id) >= Blocks.size() ||
+          Blocks[Id].Role != MedBlockRole::HandlerResume)
+        return true;
+    return false;
+  }
   /// The certified same-frame local unwinds this function makes, each
   /// already replaced by its handler calls and jump, by call address.
   std::vector<MedSEHLocalUnwindExit> SEHLocalUnwindExits;

@@ -211,6 +211,17 @@ TEST(SEHSourceRuns, AnUnwindRoutineOfTheImageItselfRunsTheSameHandlers) {
        "2 3 3: 2001 000e9c07"});
 }
 
+/// What a function finds in its registers where such a jump resumes it: in the
+/// one a call returns its result in what the runtime leaves there, and in one
+/// that calls preserve what the code the exception ended had there. Code that
+/// only the jump reaches reads them, code the function's own flow reaches as
+/// well, and an `__except` body.
+TEST(SEHSourceRuns, AResumedFunctionFindsWhatTheRuntimeLeavesInRegisters) {
+  expectExportsRunAsOriginal(
+      {{"seh_resume_registers.c", "seh_resume_registers.s"},
+       "handled 9 1: 41"});
+}
+
 /// Scopes in the part of a function laid out apart from its entry, a filter
 /// that ends the program, and a guarded `__fastfail`.
 TEST(SEHSourceRuns, APartLaidOutApartKeepsItsScopes) {
@@ -268,6 +279,17 @@ TEST(SEHSourceRuns, FiltersReadTheFrameOfTheirFunction) {
   for (const char *Level : {"-O0", "-O1"}) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal({{"seh_filters.c"}, "  = 4", Level});
+  }
+}
+
+/// Arguments on the stack of functions whose handlers go on in a loop: there
+/// the frame's address joins the one the handler starts with. Unoptimized code
+/// reaches the frame through its frame register.
+TEST(SEHSourceRuns, ALoopWithAHandlerKeepsTheArgumentsOnTheStack) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_stack_arguments.c"}, "by address 1028", Level});
   }
 }
 

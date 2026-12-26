@@ -6,6 +6,8 @@
 
 Project overview and build/CLI notes live in the repository README. Contributor-facing design and test references are indexed here.
 
+Install or update the standalone CLI on Linux or macOS with `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. On Windows PowerShell use `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Pin `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`, then run `neverd update`. The macOS CLI package is unsigned; if Gatekeeper blocks `neverd`, run `xattr -dr com.apple.quarantine ~/.neverd`.
+
 **Mobile support (experimental CLI):** `neverd mobile` supports [Android](android.md) APK, DEX, and smali inputs for Java recovery, and [iOS](ios.md) IPA, `.app`, and Mach-O inputs for native C and supported Objective-C/Swift source recovery. JSON reports describe recovery results and coverage. Start with the [mobile overview](mobile.md), then use the platform guides for commands and limitations.
 
 English guides live directly in `docs/`. Translations are grouped in language

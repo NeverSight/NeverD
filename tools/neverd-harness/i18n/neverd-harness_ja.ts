@@ -2119,6 +2119,10 @@ Analysis revision %3 · %4</source>
         <translation>ダウンロード</translation>
     </message>
     <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
         <source>Later</source>
         <translation>あとで</translation>
     </message>
@@ -7506,7 +7510,7 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
-    <name>HarnessUpdate</name>
+    <name>neverd::harness::HarnessUpdate</name>
     <message>
         <source>A newer NeverD is available.</source>
         <translation>新しい NeverD があります。</translation>
@@ -7532,6 +7536,10 @@ Install with: %2</source>
     <message>
         <source>Opened the verified package in Installer.</source>
         <translation>検証済みパッケージをインストーラで開きました。</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>更新を確認できませんでした：%1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>

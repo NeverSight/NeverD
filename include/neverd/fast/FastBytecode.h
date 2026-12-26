@@ -21,25 +21,30 @@ struct FastBytecodeOptions {
   sbf::AnalyzeOptions SBF;
 };
 
-/// Render with the VM dialect and runtime selected by the caller.
+/// Render with the VM dialect and runtime selected by the caller. For a
+/// native processor \p Stated, where given, says what is known of functions
+/// besides their code (FastPrototype.h).
 llvm::Error
 fastDecompile(const BinaryImage &Image,
               llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
               llvm::raw_ostream &OS, FastDecompileStats *Stats,
-              const FastBytecodeOptions *Options);
+              const FastBytecodeOptions *Options,
+              const StatedFunctions *Stated = nullptr);
 
 llvm::Error
 fastDecompileFunctions(const BinaryImage &Image,
                        llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                        FastDecompileOutput &Output, FastDecompileStats *Stats,
-                       const FastBytecodeOptions *Options);
+                       const FastBytecodeOptions *Options,
+                       const StatedFunctions *Stated = nullptr);
 
 llvm::Error
 fastDecompileFunction(const BinaryImage &Image,
                       llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                       va_t Entry, FastDecompileOutput &Output,
                       FastDecompileStats *Stats,
-                      const FastBytecodeOptions *Options);
+                      const FastBytecodeOptions *Options,
+                      const StatedFunctions *Stated = nullptr);
 
 } // namespace neverd::fast
 

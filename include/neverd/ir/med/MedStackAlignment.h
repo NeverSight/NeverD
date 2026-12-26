@@ -25,8 +25,15 @@ namespace neverd {
 /// or a loader can call an image's entry point as a function.  A function
 /// whose own unwind record begins below the error code of a processor
 /// exception is entered like a process wherever it stands: with an aligned
-/// stack pointer and no return address (x64EntersBelowAnErrorCode).
-StackEntryKind functionEntryKind(const MedFunc &Func, StackEntryKind AtEntry);
+/// stack pointer and no return address (x64EntersBelowAnErrorCode).  So is
+/// one that reads the stack it is entered on with accesses that fault unless
+/// their address is aligned, would fault at each of them behind a call, and
+/// never returns by the word it was entered on: code that resumes a saved
+/// context jumps to it with the stack pointer at the record it reads (the
+/// kernel's processor startup stub).
+StackEntryKind functionEntryKind(const MedFunc &Func, StackEntryKind AtEntry,
+                                 Arch Architecture = Arch::Unknown,
+                                 BinaryFormat Format = BinaryFormat::Unknown);
 
 /// A synthetic PE32 runtime-entry definition, with its full register carrier.
 bool hasValidRegistrationRootShape(const MedOp &Op);

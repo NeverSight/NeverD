@@ -1884,6 +1884,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
       auto *BB = llvm::BasicBlock::Create(
           *Ctx, "bb_" + std::to_string(Block.Id), LLVMFunc);
       PreparedFuncBlocks[{Func.Entry, Block.Id}] = BB;
+      // Where the runtime resumes the function is no code of its own.
+      if (Block.Role == MedBlockRole::HandlerResume)
+        continue;
       const va_t Address = medBlockCodeAddress(Block);
       auto [It, Inserted] = LiftedCodeBlocks.try_emplace(Address, BB);
       if (!Inserted && It->second != BB)

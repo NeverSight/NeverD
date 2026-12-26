@@ -116,6 +116,9 @@ llvm::IntEqClasses emissionGroups(const std::vector<MedFunc> &Funcs,
     for (const auto &[Begin, End] : medFunctionCodeRanges(Func))
       Extents.push_back({Begin, End - 1, I});
     for (const MedBlock &Block : Func.Blocks) {
+      // No instruction lies in a block that stands for the runtime.
+      if (Block.Role == MedBlockRole::HandlerResume)
+        continue;
       const va_t Address = medBlockCodeAddress(Block);
       Extents.push_back({Address, Address, I});
     }

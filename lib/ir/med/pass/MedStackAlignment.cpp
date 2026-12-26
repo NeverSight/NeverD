@@ -13,6 +13,7 @@
 
 #include "../../../safety/StackSlotFlow.h"
 #include "../../AffineFrameState.h"
+#include "../MedMemoryGuard.h"
 #include "MedEntryStackOffsets.h"
 #include "MedScalarBounds.h"
 #include "MedScalarSelectRange.h"
@@ -29,8 +30,10 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/ConstantRange.h"
@@ -2033,13 +2036,102 @@ std::vector<MedVar> entryStackRealignmentRoots(const MedFunc &Func,
   return Roots;
 }
 
-StackEntryKind functionEntryKind(const MedFunc &Func, StackEntryKind AtEntry) {
+/// Whether a return of \p Func takes the word at the stack pointer the
+/// function was entered with: a return address, which a call left there.
+static bool returnsWhereItWasEntered(const MedFunc &Func, Arch Architecture,
+                                     BinaryFormat Format) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
+  const auto IsStackPointer = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer &&
+           V.Size == TRI.PointerSize;
+  };
+  std::map<int, const MedBlock *> Blocks;
+  for (const MedBlock &Block : Func.Blocks)
+    Blocks.emplace(Block.Id, &Block);
+  std::vector<MedVar> Found;
+  std::set<int> Seen;
+  // What the first \p Count operations of a block leave in the register, or
+  // the ends of the blocks in front of it do.
+  std::vector<std::pair<const MedBlock *, size_t>> Work;
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I)
+      if (!Block.Ops[I].Dead && Block.Ops[I].Opcode == NdOp::RETURN)
+        Work.emplace_back(&Block, I);
+  while (!Work.empty()) {
+    const auto [Block, Count] = Work.back();
+    Work.pop_back();
+    const auto Before = llvm::ArrayRef(Block->Ops).take_front(Count);
+    const auto Set = llvm::find_if(llvm::reverse(Before), [&](const MedOp &Op) {
+      return !Op.Dead && IsStackPointer(Op.Output);
+    });
+    if (Set != Before.rend())
+      Found.push_back(Set->Output);
+    else
+      for (int Pred : Block->Preds)
+        if (const auto It = Blocks.find(Pred);
+            It != Blocks.end() && Seen.insert(Pred).second)
+          Work.emplace_back(It->second, It->second->Ops.size());
+  }
+  return llvm::is_contained(entryStackOffsets(Func, Found, Architecture, Format,
+                                              StackEntryKind::Call),
+                            std::optional<int64_t>(0));
+}
+
+/// Whether \p Func's own accesses prove that no call entered it: each guarded
+/// one at a constant from the stack pointer at its entry is aligned with that
+/// stack pointer aligned, and misaligned where a call leaves it.  Code a call
+/// enters would fault at every one of them, as one that returns to its caller
+/// does.
+static bool alignedAccessesRefuteCall(const MedFunc &Func, Arch Architecture,
+                                      BinaryFormat Format) {
+  const uint64_t Residue =
+      syntheticEntryStackResidue(Architecture, Format, StackEntryKind::Call);
+  if (Architecture != Arch::X64 || !Residue)
+    return false;
+  std::vector<MedVar> Addresses;
+  std::vector<uint64_t> Alignments;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (!Op.Dead && isMemoryPreservingGuard(Op, Architecture) &&
+          Op.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned) &&
+          !Op.Inputs[1].isConst() && Op.Inputs[2].ConstVal > Residue &&
+          Op.Inputs[2].ConstVal <= kSyntheticStackAlignment) {
+        Addresses.push_back(Op.Inputs[1]);
+        Alignments.push_back(Op.Inputs[2].ConstVal);
+      }
+  if (Addresses.empty())
+    return false;
+  const auto Offsets = entryStackOffsets(Func, Addresses, Architecture, Format,
+                                         StackEntryKind::Call);
+  bool Refuted = false;
+  for (size_t I = 0; I < Addresses.size(); ++I) {
+    if (!Offsets[I])
+      continue;
+    // The alignment is above the residue, so an address aligned without it
+    // is not with it.
+    if (uint64_t(*Offsets[I]) & (Alignments[I] - 1))
+      return false;
+    Refuted = true;
+  }
+  return Refuted && !returnsWhereItWasEntered(Func, Architecture, Format);
+}
+
+StackEntryKind functionEntryKind(const MedFunc &Func, StackEntryKind AtEntry,
+                                 Arch Architecture, BinaryFormat Format) {
   // A processor exception with an error code enters as a process does: the
   // stack pointer 16-byte aligned, on no return address. The function's own
   // unwind record says so.
+  bool Interrupted = false;
   if (Func.ExceptionMetadata &&
-      Func.ExceptionMetadata->CodeRange.Begin == Func.Entry &&
-      x64EntersBelowAnErrorCode(*Func.ExceptionMetadata))
+      Func.ExceptionMetadata->CodeRange.Begin == Func.Entry) {
+    if (x64EntersBelowAnErrorCode(*Func.ExceptionMetadata))
+      return StackEntryKind::ProcessEntry;
+    // Without the code the processor leaves the stack pointer where a call
+    // does, whatever the function's accesses would need.
+    const auto Frame = x64EntryMachineFrame(*Func.ExceptionMetadata);
+    Interrupted = Frame && !Frame->DeclaredAt && !Frame->StubBytes;
+  }
+  if (!Interrupted && alignedAccessesRefuteCall(Func, Architecture, Format))
     return StackEntryKind::ProcessEntry;
   if (AtEntry != StackEntryKind::ProcessEntry)
     return AtEntry;

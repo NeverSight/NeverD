@@ -28,6 +28,7 @@
 namespace neverd::fast {
 
 struct FastBytecodeOptions;
+class StatedFunctions;
 
 /// A short map replaces both full-width navigation lists when the address
 /// span and line numbers fit. Read either form through the visitors below.
@@ -44,7 +45,8 @@ struct FastViewPages {
 
   llvm::Error read(const BinaryImage &Image,
                    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-                   const FastBytecodeOptions *Options = nullptr);
+                   const FastBytecodeOptions *Options = nullptr,
+                   const StatedFunctions *Stated = nullptr);
 
   /// Visit the first statement on each line in [Begin, End).
   template <typename Fn>

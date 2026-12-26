@@ -7857,13 +7857,39 @@ the shared releases JSON parser: drafts are skipped, prereleases are kept,
 and a release without a signatures asset is ignored. `NeverDUpdateTests`
 covers version order, SHA256SUMS lookup, including Debian `~nightly` and
 `.nightly` names, architecture-aware asset selection, exclusion of
-standalone `*-signatures.tar.xz` archives, portable path checks, helper
-script generation, a local tar swap with rollback, and channel defaults:
+standalone `*-signatures.tar.xz` archives, CLI versus portable archive
+selection, standalone CLI install-mode detection, portable path checks, helper
+script generation, a local tar swap with rollback, a CLI swap that keeps
+user data, and channel defaults:
 only a `stable` stamp or request selects Stable. `NeverDGuiUpdate` covers the Software Update
 dialog against local HTTP fixtures, including Debian Open Package / Copy
 Install Command and a portable archive download. `NeverDUpdateCLI` checks
 `neverd --check-update` and `neverd update` against the same kind of local
-HTTP fixture. `NeverDHarness.Update` covers the Harness update bridge.
+HTTP fixture, including CLI archive names when the running binary is a
+standalone CLI install. `NeverDHarness.Update` covers the Harness update bridge and
+resolves its status messages against the compiled translation catalog.
+`NeverDHarness.Appearance` checks the update sheet and copy action with a
+large interface font. Close and reopen Software Update in the workbench:
+a closed dialog must not be reused.
+`NeverDCliPackageScripts` checks `scripts/package_cli.py`, CLI install-mode
+inference in `scripts/generate_update_manifest.py`, and a local HTTP fixture
+run of `install.sh`.
+
+`NeverDHarness.Handoff` uses a local test conversation to check that
+preview and explicit open are separate, session-scoped operations, including
+records from another run and stale locations. `NeverDGuiNativeUi` clicks a
+rendered citation in the compact chat, checks the inline preview and follows
+a verified address back to the workbench, then returns to the draft.
+
+`NeverDGuiSignatureDownload` uses loopback HTTP and a temporary destination
+to exercise the real framed download prompt, known and unknown transfer
+lengths, cancel, verification failure, retry and background extraction.
+`NeverDSignatureFetchCLI` runs a copy of the CLI outside the build tree, from a
+different working directory. Do not test `--fetch` next to a real library.
+`SignatureInstallTest` covers portable and signed layouts, missing bundle
+link targets, read overrides and atomic publication. The two
+`bundledSignatures` cases in `NeverDGuiController` exercise the menu and
+open-time opt-in with or without a staged tree.
 
 `generationCreatesIndependentWindows` checks the shared desktop controller's
 F5/Tab and IR commands: independent functions, repeated generation of the same
@@ -17535,6 +17561,26 @@ conflicting native service signatures, missing types and indirect results.
 `FastDecompile.Kernel*` checks the headings and calls that use those
 declarations, including unused stack arguments, partial register writes,
 an adjacent local and a callee with a truncated instruction.
+`FastPartialWriteTests.cpp` covers x86-64's writes of a register's low
+bytes, the same code read as a Windows and as a System V image: a byte set
+for an argument over what the register held or over an address another
+instruction has read, passed as that byte, also where each way to the call
+sets one; a byte written over a value nothing has read yet and an OR in
+place, passed as the merge they are; System V's narrow argument, which the
+caller extends, passed with what the register held; a result only the low
+byte of which was written on one way, returned as that byte on all; and
+what a block leaves for later ones, which is the byte where they read the
+byte and the whole value where a loop shifts it up. The `FastDecompile.Kernel*`
+tests cover a callee declared to take the whole register.
+`FastPrototypeTests.cpp` states what functions take and return: a heading
+with an argument the code never reads, a call that passes what is stated and
+no more, a result stated as nothing, as a number and as four bytes, a
+statement the convention has no place for, code that reads more than is
+stated, an image with nothing stated, and the same text whole, by pages and
+through a reader. When a heading's width changes, run
+`fast_text_check.py --run` on optimized and unoptimized ELF code of both GCC
+and Clang: a heading narrower than its callers read passes every test of
+that function's own text.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add read as C's operations, and a conversion that rounds toward
@@ -17697,9 +17743,14 @@ image on an x86-64 Linux host, it then compiles each function the rewrite
 covers and runs it beside the function's own machine code, mapped from the
 image, on the same pseudo-random arguments and memory. Both sides must fault
 or not fault together, write the same memory and, where the text returns a
-value, return the same. A function the text calls runs as machine code on
-both sides, so this is the check of what the text says a call is passed and
-what it says survives the call. The rewrite takes the address of a frame slot as C
+value, return the same, compared as wide as the heading declares the result:
+beside a narrow one a register holds whatever the code left there, and the
+summary counts the trials where that is not zero. A function the text calls
+runs as machine code on both sides, so this is the check of what the text
+says a call is passed and what it says survives the call. What such a call
+gives is cut to the type the callee's heading declares, as C would, so a
+heading narrower than what a caller reads shows as a disagreement of the
+caller. The rewrite takes the address of a frame slot as C
 does, a pointer of the slot's type, so the run checks the text's arithmetic on
 it.
 A parameter the heading declares narrower than its register is a variable of
@@ -27870,8 +27921,17 @@ run by omitting `after_connections`. A second case checks that successful
 retries preserve `errno` after a refusal. It keeps one socket alive via
 `dup` while reusing its FD for the same peer. Both `send` and `syscall`
 must stay pending with bytes supplied only to the other socket, then return
-the byte count once the selected stream has its own input. Select
-`--backend hvf` on Apple Silicon to repeat the check with the signed native probe.
+the byte count once the selected stream has its own input.
+
+The short-send case follows `sendto` or `syscall` into `write` on a duplicate
+and `poll` on the original FD. It checks the exact accepted byte count and
+mismatch offset. A wrong byte or a quiet interval one nanosecond short must
+leave both call lists unchanged. At the deadline, silence yields a timeout
+while an arrival yields readable data that the duplicate can still receive.
+Both outcomes must advance the monotonic clock by exactly one millisecond,
+including when the wait crosses a second boundary.
+Select `--backend hvf` on Apple Silicon to repeat the check with the signed
+native probe.
 
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,

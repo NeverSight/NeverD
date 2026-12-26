@@ -16,6 +16,7 @@
 #include <QIcon>
 #include <QPalette>
 #include <QStyleHints>
+#include <QVariantMap>
 #include <cmath>
 
 namespace neverd::gui::pluginui {
@@ -103,6 +104,30 @@ public:
     return dark() && !highContrast()
                ? mix(text, (*this)("TabActiveText"), 0.28f)
                : text;
+  }
+  // Keep the same quiet syntax ink in answers and their saved evidence.
+  QVariantMap readingPalette() const {
+    const bool hc = highContrast();
+    const bool dim = dark() && !hc;
+    const auto ink = (*this)("CodeDefault");
+    const auto text = foreground();
+    const auto token = [&](const char *name) {
+      return mix((*this)(name), text, hc ? 0.34f : dim ? 0.13f : 0.17f);
+    };
+    const auto constant = token("CodeConstant");
+    return {
+        {"inlineCode", hc ? constant : mix(constant, ink, dim ? 0.36f : 0.45f)},
+        {"keyword", token("CodeKeyword")},
+        {"control", token("CodeControl")},
+        {"type", token("CodeType")},
+        {"function", token("CodeFunction")},
+        {"variable", token("CodeVariable")},
+        {"constant", constant},
+        {"number", token("CodeNumber")},
+        {"string", token("CodeString")},
+        {"comment", token("CodeComment")},
+        {"added", token("DiffAdded")},
+        {"removed", token("DiffRemoved")}};
   }
   QColor secondary() const {
     return highContrast() ? (*this)("SecondaryText")

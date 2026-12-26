@@ -16198,8 +16198,16 @@ Your previous graph is still available.</source>
         <translation>알 수 없는 크기</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>업데이트를 받는 중…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>이 버전 건너뛰기</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16248,6 +16256,10 @@ Your previous graph is still available.</source>
     <message>
         <source>You are up to date.</source>
         <translation>최신 상태입니다.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>업데이트를 확인할 수 없습니다: %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16319,8 +16331,12 @@ Install with: %2</source><translation>다운로드한 패키지: %1
         <translation>%1을(를) 만들 수 없습니다</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>사용자 시그니처 디렉터리를 확인할 수 없습니다.</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>%1에 시그니처를 설치할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>시그니처 폴더를 확인할 수 없습니다.</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16335,8 +16351,8 @@ Install with: %2</source><translation>다운로드한 패키지: %1
         <translation>시그니처 아카이브가 다운로드 한도를 초과합니다.</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>시그니처 다운로드가 HTTP %1(으)로 실패했습니다.</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>시그니처 라이브러리를 다운로드할 수 없습니다: %1</translation>
     </message>
 </context>
 <context>
@@ -16354,12 +16370,32 @@ Install with: %2</source><translation>다운로드한 패키지: %1
         <translation>시그니처를 다운로드하는 중…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>시그니처 라이브러리를 찾지 못했습니다. %1에 다운로드할까요?</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>최신 시그니처 라이브러리 검색 중…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>시그니처 다운로드</translation>
+        <source>Fetching checksum information…</source>
+        <translation>체크섬 정보 가져오는 중…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>시그니처 라이브러리를 찾을 수 없습니다. 아래 위치에 다운로드할까요?</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>시그니처 압축 해제 및 설치 중…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>백그라운드에서 계속</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>다시 시도</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>다운로드</translation>
     </message>
 </context>
 </TS>

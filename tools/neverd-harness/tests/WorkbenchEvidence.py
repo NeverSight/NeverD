@@ -37,6 +37,7 @@ def conversation(cli, home, context):
             nonlocal counter
             counter += 1
             send(command="invoke", id=counter, method=method, arguments=arguments)
+            return counter
 
         send(command="initialize", protocol=1, mode="workbench", context=context)
         ready = until("ready")
@@ -44,6 +45,18 @@ def conversation(cli, home, context):
         yield invoke, until, ready
         process.stdin.close()
         assert process.wait(timeout=10) == 0
+
+
+def inspect(invoke, until, key, *, open_here=False, session=""):
+    # Correlate replies even when the caller has not read the responses
+    # for preceding fire-and-forget commands. Neither operation may emit
+    # an unsolicited navigation event: the UI might have moved on.
+    request = invoke("locateEvidence" if open_here else "previewEvidence", session, key)
+    while True:
+        reply = until("response", "navigate")
+        assert reply["type"] == "response", reply
+        if reply["id"] == request:
+            return reply["result"]
 
 
 def local_chats(cli, root, context):
@@ -168,16 +181,37 @@ def run(cli, root, server, context, attachment):
         assert evidence["successful"] and evidence["attachedSession"]
         assert "location" not in evidence  # not a durable desktop/edit proof
         key = evidence["id"]
+        assert ready.get("evidencePreview")
+        snapshot = inspect(invoke, until, key)
+        assert set(snapshot) == {"text", "tool", "address", "revision", "hasMore"}
+        assert snapshot["text"] and snapshot["tool"] == "read_disassembly"
+        assert snapshot["address"] == evidence["address"]
+        assert snapshot["revision"] == context["revision"]
+        assert not snapshot["hasMore"]
+        target = inspect(invoke, until, key, open_here=True)
+        assert target == {k: snapshot[k] for k in ("address", "revision")}
+        assert set(inspect(invoke, until, key, session="not-current")) == {"error"}
+        assert set(inspect(invoke, until, "../bad-id")) == {"error"}
         invoke("evidence", key)
         link = until("navigate", "error")
         assert link["type"] == "navigate", link
         assert link["revision"] == context["revision"]
         assert link["address"].startswith("0x") and link["address"] == evidence["address"]
+        # An ID from a different run must not become a location via an
+        # explicit open or an older plugin, even if the location is valid.
+        path.write_text(json.dumps({**evidence, "runId": "other-run"}), encoding="utf-8")
+        for direct in (False, True):
+            assert set(inspect(invoke, until, key, open_here=direct)) == {"error"}, direct
+        invoke("evidence", key)
+        assert until("navigate", "error")["type"] == "error"
         for invalid in (dict(complete=False), dict(successful=False),
                         dict(bytes=evidence["bytes"] + 1),
                         dict(revision="changed"), dict(analysisSession="expired"),
                         dict(address="neverd://result/42"), dict(attachedLocation={})):
             path.write_text(json.dumps({**evidence, **invalid}), encoding="utf-8")
+            assert set(inspect(invoke, until, key, open_here=True)) == {"error"}, invalid
+            saved = inspect(invoke, until, key)
+            assert "address" not in saved and "hint" in saved, invalid
             invoke("evidence", key)
             assert until("navigate", "error")["type"] == "error", invalid
         path.write_text(json.dumps(evidence), encoding="utf-8")
@@ -226,6 +260,10 @@ def run(cli, root, server, context, attachment):
         invoke("execution", run_id)
         rows = until("execution")["rows"]
         assert rows and all("arguments" not in row and "result" not in row for row in rows)
+        saved = inspect(invoke, until, key)
+        assert set(saved) == {"text", "tool", "hint", "hasMore"}
+        assert saved["text"] == snapshot["text"] and saved["hint"]
+        assert set(inspect(invoke, until, key, open_here=True)) == {"error"}
         invoke("evidence", key)
         assert until("navigate", "error")["type"] == "error"
         invoke("prepare", attachment)
@@ -237,6 +275,8 @@ def run(cli, root, server, context, attachment):
         assert empty["from"] == 0 and empty["entries"] == []
         second = until("chats")["active"]
         assert second
+        for direct in (False, True):
+            assert set(inspect(invoke, until, key, session=second, open_here=direct)) == {"error"}
         invoke("editMessage", second, key_after_edit, "Stale")
         assert not until("error")["running"]
         invoke("switchChat", second, "")

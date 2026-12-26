@@ -492,6 +492,210 @@ TEST(SymMBAObservedWindow, VerifiesWideColumnsWithCarriesAndHighPadding) {
   }
 }
 
+TEST(SymMBAObservedWindow, KeepsTheBorrowOfASignedMiddleDigit) {
+  constexpr unsigned W = 8;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto L = C.mkAnd(Y, C.mkConst(W, 7));
+  auto S = C.mkSExt(C.mkExtract(Y, 3, 2), W);
+  auto H = C.mkAShr(Y, C.mkConst(W, 5));
+  MBAOptions Opts;
+  Opts.MaxWork = 128;
+  Opts.VerifySamples = 0;
+  // Three high bits remain. Moving the sign bit across the cut
+  // changes both neighboring suffixes, even on a balanced square.
+  for (auto U : {16u, 17u, 24u}) {
+    auto Root =
+        C.mkAdd({C.mkMul({X, L, L}), C.mkMul({C.mkConst(W, 64), X, S, S}),
+                 C.mkMul({C.mkConst(W, U), X, L, S}),
+                 C.mkMul({C.mkConst(W, 64), X, L, H})});
+    auto R = simplifyMBADeep(C, Root, Opts);
+    EXPECT_LT(R.Work, Opts.MaxWork);
+    EXPECT_LT(R.SizeAfter, 27u);
+    SymEvalPlan Plan(C, R.Expr);
+    for (uint64_t A = 0; A < 256; ++A)
+      for (uint64_t B = 0; B < 256; ++B) {
+        uint64_t Low = B & 7, Mid = ((B >> 3) & 1) - 2 * ((B >> 4) & 1);
+        uint64_t Expected = A * (Low * Low + 64 * Mid * Mid + U * Low * Mid +
+                                 64 * Low * (B >> 5));
+        ASSERT_EQ(Plan.evalU64({A, B}), Expected & 255);
+      }
+  }
+}
+
+TEST(SymMBAObservedWindow, LiftsOnlyTheAlignedPartOfWrappedColumns) {
+  constexpr unsigned W = 5;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto L = [&](SymRef V) { return C.mkAnd(V, C.mkConst(W, 7)); };
+  auto H = [&](SymRef V) { return C.mkLShr(V, C.mkConst(W, 3)); };
+  auto S = [&](SymRef V) { return C.mkAShr(V, C.mkConst(W, 3)); };
+  auto Wrap = [&](int K, SymRef P, bool Signed) {
+    auto T = C.mkExtract(P, 0, 2);
+    return C.mkMul(C.mkConst(W, K), Signed ? C.mkSExt(T, W) : C.mkZExt(T, W));
+  };
+  auto Base =
+      C.mkMul({C.mkConst(W, -5), L(X), L(X), L(Y), L(Y), L(Y), L(Y), L(Z)});
+  auto PX = C.mkMul({H(X), X, Y, Y, Y, Y, Z});
+  auto PY = C.mkMul({H(Y), X, X, Y, Y, Y, Z});
+  auto PZ = C.mkMul({S(Z), X, X, Y, Y, Y, Y});
+  // The second choice has the wrong multiplicity. Do not treat
+  // a product with two high digits as a one-column replacement.
+  for (auto V : {X, H(X)}) {
+    auto Mixed = C.mkAdd(PX, C.mkMul({S(Y), V, X, Y, Y, Y, Z}));
+    auto Root = C.mkAdd({Base, Wrap(16, PY, false), Wrap(-8, PY, true),
+                         Wrap(-10, PZ, true), Wrap(12, PX, false),
+                         Wrap(-10, Mixed, true)});
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    Opts.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, Root, Opts);
+    if (V == X) {
+      EXPECT_LT(R.Work, Opts.MaxWork);
+      EXPECT_LE(R.SizeAfter, 71u);
+    }
+    SymEvalPlan Before(C, Root), After(C, R.Expr);
+    for (uint64_t I = 0; I < (1u << 15); ++I) {
+      uint64_t Values[] = {I & 31, (I >> 5) & 31, I >> 10};
+      ASSERT_EQ(Before.evalU64(Values), After.evalU64(Values));
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, JoinsOnlyMatchingSquareDigitsUnderPressure) {
+  constexpr unsigned W = 6;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Low = C.mkAnd(Y, C.mkConst(W, 3));
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  for (unsigned End : {3u, 4u, 5u}) {
+    auto Mid = C.mkZExt(C.mkExtract(Y, 2, End - 2), W);
+    auto High = C.mkAShr(Y, C.mkConst(W, End));
+    // An earlier cut leaves live bits in the high square. A perturbed
+    // diagonal or a different cofactor must not complete the square.
+    for (auto Coefficient : {16u, 17u}) {
+      for (auto P : {X, Y}) {
+        auto Root = C.mkAdd({C.mkMul({X, Low, Low}),
+                             C.mkMul({C.mkConst(W, Coefficient), P, Mid, Mid}),
+                             C.mkMul({C.mkConst(W, 6), X, Low, Mid}),
+                             C.mkMul({C.mkConst(W, 24), X, Low, High}),
+                             C.mkMul({C.mkConst(W, 2), C.mkAShr(X, Y), Mid})});
+        auto R = simplifyMBADeep(C, Root, Opts);
+        if (End == 4 && Coefficient == 16 && P == X) {
+          EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+          EXPECT_LT(R.Work, Opts.MaxWork);
+          EXPECT_LE(R.SizeAfter, 31u);
+        }
+        SymEvalPlan Plan(C, R.Expr);
+        for (uint64_t A = 0; A < 64; ++A)
+          for (uint64_t B = 0; B < 64; ++B) {
+            auto L = B & 3, M = (B >> 2) & ((1u << (End - 2)) - 1);
+            auto H = llvm::APInt(W, B).ashr(End).getZExtValue();
+            auto Tail =
+                llvm::APInt(W, A).ashr(std::min<uint64_t>(W, B)).getZExtValue();
+            uint64_t Expected = A * L * (L + 6 * M + 24 * H) +
+                                Coefficient * (P == X ? A : B) * M * M +
+                                2 * Tail * M;
+            ASSERT_EQ(Plan.evalU64({A, B}), Expected & 63);
+          }
+      }
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, CollectsRepeatedSignedAndUnsignedColumns) {
+  constexpr unsigned W = 5;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto D = C.mkConst(W, 3);
+  auto L = [&](SymRef V) { return C.mkAnd(V, C.mkConst(W, 7)); };
+  auto H = [&](SymRef V) { return C.mkLShr(V, D); };
+  auto S = [&](SymRef V) { return C.mkAShr(V, D); };
+  auto Root = C.mkAdd({C.mkMul({D, L(X), L(X), L(Y), L(Y), L(Y), L(Y), L(Z)}),
+                       C.mkMul({C.mkConst(W, -8), X, X, Y, Y, Y, Y, H(Z)}),
+                       C.mkMul({C.mkConst(W, -10), X, X, Y, Y, Y, Z, S(Y)}),
+                       C.mkMul({C.mkConst(W, -8), X, X, Y, Y, Y, Z, H(Y)}),
+                       C.mkMul({C.mkConst(W, 12), X, Y, Y, Y, Y, Z, S(X)}),
+                       C.mkMul({C.mkConst(W, 12), X, Y, Y, Y, Y, Z, H(X)})});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+  EXPECT_LE(R.SizeAfter, 35u);
+  SymEvalPlan Plan(C, R.Expr);
+  for (uint64_t I = 0; I < (1u << 15); ++I) {
+    auto A = I & 31, B = (I >> 5) & 31, V = I >> 10;
+    auto LX = A & 7, LY = B & 7, LZ = V & 7;
+    auto SX = llvm::APInt(W, A).ashr(3).getZExtValue();
+    auto SY = llvm::APInt(W, B).ashr(3).getZExtValue();
+    uint64_t Expected =
+        3 * LX * LX * LY * LY * LY * LY * LZ +
+        A * B * B * B *
+            (12 * B * V * (SX + (A >> 3)) -
+             A * (8 * B * (V >> 3) + V * (10 * SY + 8 * (B >> 3))));
+    ASSERT_EQ(Plan.evalU64({A, B, V}), Expected & 31);
+  }
+}
+
+TEST(SymMBAObservedWindow, ProjectsInsideAnExtendedProductFactor) {
+  constexpr unsigned W = 5;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto A = C.mkXor(X, Y), B = C.mkAdd(Y, Y), K = C.mkConst(W, 3);
+  auto Mask = C.mkConst(W, 7);
+  auto Root = C.mkAdd(
+      {C.mkMul({C.mkConst(W, 12), Z, A, C.mkLShr(B, K)}),
+       C.mkMul({C.mkConst(W, 12), Y, A,
+                C.mkZExt(C.mkExtract(C.mkLShr(Z, K), 0, 2), W)}),
+       C.mkMul({C.mkConst(W, 12), Y, Z, C.mkSExt(C.mkExtract(A, 3, 2), W)}),
+       C.mkMul({C.mkConst(W, -5), C.mkAnd(A, Mask),
+                C.mkZExt(C.mkExtract(B, 0, 3), W), C.mkAnd(Z, Mask)})});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  EXPECT_LE(R.SizeAfter, 51u);
+  SymEvalPlan Before(C, Root), After(C, R.Expr);
+  for (uint64_t I = 0; I < (1u << 15); ++I) {
+    uint64_t Values[] = {I & 31, (I >> 5) & 31, I >> 10};
+    ASSERT_EQ(Before.evalU64(Values), After.evalU64(Values));
+  }
+}
+
+TEST(SymMBAObservedWindow, WideResidualScalesCheckEveryLimb) {
+  std::mt19937_64 Random(7326741);
+  for (unsigned W : {193u, 257u, 513u, 1025u, 2049u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Negative = llvm::APInt(W, -13, true);
+    auto Flat = C.mkMul({C.mkConst(Negative), X, Y, X});
+    for (uint64_t Low :
+         {uint64_t(3), uint64_t(-5), uint64_t(6), uint64_t(1) << 63}) {
+      llvm::APInt Unit(W, Low, true);
+      auto K = Unit - Unit.shl(W / 2);
+      for (bool Damaged : {false, true}) {
+        if (Damaged)
+          K.flipBit(W - 2);
+        SymEvalPlan Plan(C, C.mkAdd(Flat, C.mkMul(C.mkConst(K), Y)));
+        for (unsigned I = 0; I < 12; ++I) {
+          auto Word = [&] {
+            llvm::SmallVector<uint64_t, 8> Words(llvm::APInt::getNumWords(W));
+            std::generate(Words.begin(), Words.end(), [&] { return Random(); });
+            return llvm::APInt(W, Words);
+          };
+          auto A = Word(), B = Word();
+          EXPECT_EQ(Plan.eval({A, B}), Negative * A * B * A + K * B);
+        }
+      }
+    }
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

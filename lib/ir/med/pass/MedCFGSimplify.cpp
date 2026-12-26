@@ -82,11 +82,12 @@ void LowToMedConverter::simplifyCfg(MedFunc &Func) {
       if (State.Reached || HasSEHSource)
         RegistrationIntervals.emplace(State.Range.Begin, State.Range.End);
 
-  // A catch funclet returns to the exact machine label. The FH4 handler
-  // map can name several jump stubs that lead to one shared epilogue.
-  std::set<va_t> CatchContinuations;
+  // The runtime goes on at the exact machine label.  A catch funclet returns
+  // to one: the FH4 handler map can name several jump stubs that lead to one
+  // shared epilogue.  A termination handler's own local unwind names another.
+  std::set<va_t> Continuations = Func.SEHHandlerUnwindTargets;
   for (const auto &Entry : Func.CxxContinuationEntries)
-    CatchContinuations.insert(Entry.Target);
+    Continuations.insert(Entry.Target);
 
   bool Changed = true;
   while (Changed) {
@@ -122,7 +123,7 @@ void LowToMedConverter::simplifyCfg(MedFunc &Func) {
       // owner.  Direct branches and JumpTable metadata can be rewritten below;
       // an externally stored code identity cannot, so retain its block.
       const va_t BlockAddress = medBlockCodeAddress(Blk);
-      if (CatchContinuations.count(BlockAddress) ||
+      if (Continuations.count(BlockAddress) ||
           AddressTaken(normalizeCodeAddress(BlockAddress, TargetArch,
                                             Image ? Image->Mode
                                                   : InstructionMode::Default)))
@@ -186,7 +187,7 @@ void LowToMedConverter::simplifyCfg(MedFunc &Func) {
   for (auto &Blk : Func.Blocks) {
     if (Blk.Ops.empty() && Blk.Phis.empty() && Blk.Id != 0 &&
         !RegistrationIntervals.count({Blk.StartAddr, Blk.EndAddr}) &&
-        !CatchContinuations.count(medBlockCodeAddress(Blk)))
+        !Continuations.count(medBlockCodeAddress(Blk)))
       continue;
     int NewId = static_cast<int>(NewBlocks.size());
     OldToNew[Blk.Id] = NewId;

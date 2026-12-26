@@ -2164,8 +2164,8 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
     for (const MedSEHLocalUnwindExit &Exit : Func.SEHLocalUnwindExits)
       Targets.insert(Exit.Target);
     std::set<va_t> Entered = gotoTargets(Func.Body);
-    Entered.insert(Func.SEHHandlerUnwindTargets.begin(),
-                   Func.SEHHandlerUnwindTargets.end());
+    for (va_t Target : Func.SEHHandlerUnwindTargets)
+      Entered.insert({Target, sehResumeEntry(Target)});
     walkStmts(Func.Body, [&](const HighStmt &S) {
       if (S.LoopHeaderAddr)
         Entered.insert(S.LoopHeaderAddr);

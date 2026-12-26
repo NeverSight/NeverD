@@ -33,7 +33,7 @@ class ChatTranscript final : public QScrollArea {
   Q_DECLARE_TR_FUNCTIONS(neverd::gui::pluginui::ChatTranscript)
 
 public:
-  using OpenLink = std::function<void(const QUrl &)>;
+  using OpenLink = std::function<void(const QUrl &, QTextBrowser *)>;
   using RequestExecution = std::function<void(const QString &)>;
   enum class Tool { Copy, Edit, Reuse, Quote, Fork, Rewind };
   using MakeButton = std::function<QToolButton *(Tool, QWidget *)>;
@@ -68,6 +68,10 @@ public:
   void showRun(const QString &id = {});
   void browseRuns(ChatPicker &picker, const QString &query);
   void browseEvidence(ChatPicker &picker, const QString &query);
+  void markCitation(QTextBrowser *body, const QUrl &url);
+  void clearCitation();
+  void revealCitation();
+  QString citationNumber() const;
   QString markdown() const;
   void browseQuestions(ChatPicker &picker, const QString &query, bool jump);
   void browseOutline(ChatPicker &picker);
@@ -113,6 +117,8 @@ private:
   void labelNavigation();
   void layoutNavigation();
   ReadingPoint Departure;
+  QPointer<QTextBrowser> Citation;
+  int BeforePreview = 0, AfterPreview = -1;
   QToolButton *Back = nullptr;
   QToolButton *Latest = nullptr;
   int Zoom = 0;

@@ -371,7 +371,9 @@ TEST_F(SessionLLVMTest, SourceBodyExpansionKeepsNativeAndUnoptimizedQueries) {
   EXPECT_TRUE(Kept.expired());
 }
 
-TEST_F(SessionLLVMTest, CallRecoveryKeepsUnobservedSourceSpillArguments) {
+// The consumer homes RCX and overwrites the slot before anything reads it, so
+// it takes no argument. A wrapper that reads CL itself still takes one.
+TEST_F(SessionLLVMTest, CallRecoveryPassesNoRegisterThatIsOnlySpilled) {
   constexpr va_t Caller = 0x1000, Consumer = 0x1040, Global = 0x2000;
   State.Img.Format = BinaryFormat::COFF;
   State.Img.Entry = Caller;
@@ -503,10 +505,12 @@ TEST_F(SessionLLVMTest, CallRecoveryKeepsUnobservedSourceSpillArguments) {
         ASSERT_TRUE(State.NativeMedFuncs);
         const auto &Calls = State.NativeMedFuncs->front().CallInfos;
         ASSERT_EQ(Calls.size(), 1U);
-        ASSERT_EQ(Calls.front().Args.size(), 1U);
-        EXPECT_TRUE(Calls.front().Args.front().isConst());
-        EXPECT_EQ(Calls.front().Args.front().ConstVal,
-                  ThroughWrapper && Variant != 4 ? 0x5AU : 0U);
+        const bool Read = ThroughWrapper && Variant != 4;
+        ASSERT_EQ(Calls.front().Args.size(), Read ? 1U : 0U);
+        if (Read) {
+          EXPECT_TRUE(Calls.front().Args.front().isConst());
+          EXPECT_EQ(Calls.front().Args.front().ConstVal, 0x5AU);
+        }
         EXPECT_EQ(State.ensureFunctionLlvmModule(Caller, NoOpt, true), Shown);
       }
     }

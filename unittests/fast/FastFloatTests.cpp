@@ -879,7 +879,7 @@ TEST(FastFloat, ABranchByteAndARoundingMaskCanShareTheIntegerCell) {
   EXPECT_TRUE(Adjust.starts_with("double ")) << Adjust;
   expectHas(Adjust, {"return xmm1_0;", "xmm0_0 & 0xffffffffffffff00"});
   const auto Tag = Text(0x94);
-  EXPECT_TRUE(Tag.starts_with("uint64_t ")) << Tag;
+  EXPECT_TRUE(Tag.starts_with("uint8_t ")) << Tag;
   expectHas(Tag, {"return rax;"});
 }
 

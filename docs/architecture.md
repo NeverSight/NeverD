@@ -1813,10 +1813,20 @@ way (`sehHandlerResumes`, `neverd.source.seh-handler-resumes`), and the
 goes on with the scopes around the one that ended, toward the new target, so the
 clauses between the two run for that jump as well. A jump that would leave one
 `__finally` scope and stay in another has no such form and leaves the function
-out. The unwind passes a null result on, so what the code at the target reads of
-the result register is set to zero on that way (`slotsReadFrom`), and the clause
-prints what its way assigns in front of the jump. HighC does not model this yet:
-such a read sees the value of the ordinary way there.
+out.
+What the code at the target finds in the registers comes by a way of its own.
+Low-to-Med puts a block in front of each target for the runtime's entry
+(`splitSEHHandlerResumes`, `MedBlockRole::HandlerResume`). It holds no
+instruction; SSA construction defines there what the runtime leaves: in the
+result register the null the unwind passes on, in a callee-saved register what
+the scopes the handlers end had in it, where one value lives through them all,
+and in any other nothing known. At the target that merges with what the
+function's own flow brings, as at any join. In LLVM IR the block is an ordinary
+one: the pad printed C resumes through goes to it, and LLVM C prints what it
+assigns in front of the clause's `goto`; no edge of native IR enters it, and it
+goes. HighIR lays out what it assigns behind the function's body, under an
+address no instruction has (`sehResumeEntry`), and `attachSEHFinallyBodies` puts
+a copy in front of each jump of a clause to the target.
 Clang makes a function of a `__finally`, and a `goto` in it to a label of its
 parent gives it IR it cannot compile. A clause that leaves for the parent's code
 therefore returns to a call right before its `__try` with the number of the
@@ -14285,6 +14295,11 @@ destructor `push offset veneer` for an iterator, both take the module's
 symbol for that import (`importedSymbolIdentity`), since the veneer itself
 is absent from MedIR. A value the code computes from a veneer's address
 still needs a lifted owner, as the code-identity proof requires.
+A function pointer that a loop keeps in a register stays that function where
+every way back to the loop's head only copies or joins it, as the ways out of a
+guarded call do: the one past it and the one from its scope's handler. A way
+that brings another value or another width ends the identity, as does a join the
+exception dispatcher enters with a value of its own.
 
 A fatal code or data pointer resolution ends that body's LLVM emission at the
 next operation boundary, including predicated effects, deferred dispatch stores
@@ -15635,6 +15650,44 @@ the return address the call pushed. HighC prints it as
 Neither view gives the frame a slot holding that address, so the read would
 otherwise print as an unassigned local or a zero.
 
+An x64 function on Windows need not be entered by a call. The processor pushes
+RIP, CS, RFLAGS, RSP and SS for an interrupt or an exception, below them an
+error code for some, and jumps to the handler, so these words stand where a
+call leaves the return address and the home slots a callee may use as it
+likes. The handler's unwind record says so (`UWOP_PUSH_MACHFRAME`,
+`x64EntryMachineFrame`), counting what a stub pushed below the frame before it
+jumped on. A record may declare the frame behind the function's first
+instructions; then it was there at the entry only if none of them writes RSP
+(`x64EntryMachineFrameBytes`, over LowIR), as the handler of `int 29h` first
+steps the saved RIP back, while a system service stub pushes such a frame
+itself. None of the words is a parameter: neither the entry-read summary nor
+stack-parameter recovery counts them. In a source view
+`markSourceStackAccesses` lists the ones the function's own frame must hold
+(`MedFunc::EntryFrameWords`): each one a load reads, and, where an address of
+the frame leaves the function's own accesses, each one its receiver may reach,
+as a routine handed the trap frame reads the saved registers behind it and may
+change them. Each emitter stores those words into the frame at the entry, from
+the stack the function was entered on (`llvm.addressofreturnaddress`, which
+both C views print; the function is then not inlined), as it stores a
+parameter into its `MutableStackParamHomes`: word by word, or as one block
+copy where a run of them is longer than what the processor pushes, as the
+context a stub saved below the frame is. A load of the return slot reads
+the copy too where a store or a receiver may have changed it, and
+`__builtin_return_address(0)` otherwise. The other accesses need nothing new:
+the frame they read is the one the entry filled.
+
+The stack pointer's phase at an entry follows from the same facts
+(`functionEntryKind`). The processor aligns the stack before it pushes, so a
+handler below an error code enters aligned on sixteen bytes and one without
+it eight bytes off, as behind a call. Code that resumes a saved context jumps
+to a routine with RSP at the record it reads, and no record says so. The
+routine's own accesses do: `movaps [rsp+1a0h]` faults unless RSP is aligned,
+which it never is behind a call. Where every guarded access at a known offset
+from the entry's stack pointer is aligned with it aligned, no call entered the
+function, and what lies above is what the jump's side left there. A function
+that returns by the word it was entered on (`returnsWhereItWasEntered`) was
+called for all that: it faults at such an access, and both views keep the check.
+
 Restore uses include dead copies, zero extensions, fixed byte slices and
 PHIs. These total bit views do not observe a restored value by themselves;
 an ordinary consumer of any derived view still prevents save removal.
@@ -16697,7 +16750,13 @@ register, since one call instruction can serve calls of different arity
 incoming value, which the function may pass on. sqlite's `parse.o` called
 `sqlite3ErrorMsg(pParse, "too many terms in compound SELECT")` with two more
 unknown values from such joins, and `printf.o` passed `sqlite3_value_int64`,
-which takes one pointer, two. The first register is different: a callee that
+which takes one pointer, two. An indirect call nothing describes ends its
+integer registers at such a one on every target: the Windows Go runtime called
+`poll.CloseFunc`, which takes the descriptor, with an RBX that a call had left
+on one way and the function had been entered with on the other. A loop whose
+last call leaves RDX has such a join at its head, and the search for registers
+below a stack argument reaches it where a local lies at `[rsp+0x28]`.
+The first register is different: a callee that
 takes an argument takes its first on every call, a variadic one its first
 named parameter, so where some way into the call leaves only an earlier
 call's leftover there, the call takes no argument at all
@@ -17956,7 +18015,9 @@ The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register
 tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
-widths and floating formats. `lib/fast` owns everything after LowIR, and
+widths and floating formats. What a caller of the route states of a
+function's arguments and result it writes as stated (`StatedFunctions`,
+below). `lib/fast` owns everything after LowIR, and
 `include/neverd/fast/Limits.h` owns its bounds. Each worker holds a
 `ReadOnlyBytesScope` over records that all of them share
 (`ReadOnlyBytesIndex`), whatever the image's format and up to
@@ -19158,6 +19219,13 @@ say the same; a default that a condition replaces is what such machine
 code is most often compiled from, and a conditional expression what the
 other choices are. A floating choice stays an expression.
 
+A heading and every call of its function list the arguments passed in
+registers in one order (`forEachRegisterArgument`). Win64 gives each position
+one register, an integer or a floating one, so there they come by position,
+as the source declares them: `f(double xmm0_0, uint32_t rdx)`. Where the
+convention numbers the two kinds apart the code does not say how the source
+mixed them, and the integer ones come first.
+
 An integer argument register is a parameter as wide as the function reads
 it. Where every value the text can show reads what a block was entered
 with in the register through its low one, two or four bytes, the heading
@@ -19740,12 +19808,44 @@ slice exposes a value of that width. For example, after `setne al` and
 Reading AX also consumes the previous AH. Both operands share one
 `kMaxByteSliceNodes` budget per slice. Once it is spent, a `SUBBYTES`
 node keeps the remaining operand, offset and width.
-A function every return of which leaves the integer result register's other
-bytes as its caller handed them returns only the bytes it wrote, as the main
-pipeline types such a result: `return *(uint64_t *)rdi != 0;`, not the
-caller's bytes merged with it (`FunctionPrinter::narrowResult`). Where one
-way returns the whole register, or a jump hands back what another function
-returns, the whole register is the result.
+What an instruction writes to a register's low bytes says nothing of the
+others, and a compiler that means a narrow value leaves in them whatever the
+register held. So the graph tells two such writes apart (a piece's `Aux`).
+Over what the register merely still held, the value the block was entered
+with, what a call left there or a value another instruction has read
+already, the bytes written are the whole value (`ValueGraph::LowOnly`): a
+call or a return reads them alone, `f(rdi, *(uint8_t *)rsi)`. Over a value
+the block wrote and nothing has read yet, or by an AND, OR, XOR or NOT of
+those same bytes in place, which compilers narrow on wide registers, the
+write is a merge of the two (`ValueGraph::Whole`) and is written as one.
+Neither is a guess about the other bytes: where anything the text shows
+reads them, it shows them merged. A convention that makes a caller extend a
+narrow argument, as System V's does to four bytes, makes the extension part
+of the value (`RegisterModel::ExtendedArgumentBytes`), and a callee known to
+take more bytes than were written is passed the register.
+What a block leaves in a register for later blocks is read the same way.
+The flow finds which bytes of it any of them can read, through the values
+made of it and what every call and jump takes (`FunctionFlow::demandedBytes`),
+and where those are only bytes the block wrote, it is written as leaving
+that many (`FunctionFlow::narrowWrites`). A function returns only the low
+bytes of its integer result register where on some way to a return they are
+all it wrote there (`FunctionFlow::resultBytes`), as the main pipeline types
+such a result: `return *(uint64_t *)rdi != 0;`, headed `uint8_t`, on every
+way, also where another returns a register written whole or what a call left.
+
+What a function takes and returns can be stated: `StatedFunctions` has, for
+an entry, each argument's bytes and whether it is a number of a floating
+type, and what is returned, as a declaration or debug information gives
+them. The convention places the arguments (`statedArguments`), and where it
+has no such placement the statement is not used. A stated function is headed
+as stated, with an argument its code never reads, and `void` where nothing
+is returned; a call of it passes what is stated and reads a result where
+one is. The code outranks a statement where the text would otherwise leave
+out what a body names: a function that reads an argument register its
+statement does not have is shown as it reads, and the first line of a whole
+listing counts such functions; and one stated to return nothing returns what
+it left in the result register where a caller reads that. A function nothing
+is stated of is read as before.
 
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
@@ -26100,6 +26200,28 @@ suffix expansion. The correction keeps the original signed or unsigned
 wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
+
+For a split word `Y = L + 2^a M + 2^b H` with an unsigned middle
+digit and `a + b` at least the result width, the two diagonal terms
+`L^2 + 2^(2a) M^2` equal `Y^2 - 2 L (2^a M + 2^b H)`. The simplifier
+checks the full diagonal coefficient and the multiset of common factors
+before adjusting either mixed coefficient. For a signed middle digit
+the omitted borrow contributes to both adjacent suffixes; the higher
+one is still live when more than two bits remain. When the comparison would
+exceed the work budget, it can still factor the original products.
+
+When twice the common cut reaches the native word width, only one high
+digit at a time can contribute to a product of low fields. Each repeated
+word contributes its multiplicity to the correction. Signed and unsigned
+readings stay separate unless their coefficient difference is invisible
+at the retained precision. A wrapped sum can donate an aligned multiple
+of its narrow product; any remainder retains the original extension.
+A factor index records operand positions so the simplifier can build
+the quotients without searching the products again.
+
+The wide evaluator also checks whether a
+literal is exactly `K - (K << d)` for a signed one-word K. Only a
+full-width match permits a multiply followed by a shifted subtraction.
 
 If the remaining work cannot cover a second traversal, the simplifier
 can instead factor the original terms or project individual shifted

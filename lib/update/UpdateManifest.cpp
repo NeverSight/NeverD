@@ -222,6 +222,16 @@ bool isSignatureArchive(std::string_view Name) {
   return endsWithInsensitive(Name, "-signatures.tar.xz");
 }
 
+bool isCliArchive(std::string_view Name) {
+  return containsInsensitive(Name, "-cli-");
+}
+
+bool installModeIsGuiPortable(InstallMode Mode) {
+  return Mode == InstallMode::MacOSPortableTar ||
+         Mode == InstallMode::WindowsPortableZip ||
+         Mode == InstallMode::LinuxPortableTar;
+}
+
 enum class ArchMatch { Host, Neutral, Mismatch };
 
 ArchMatch matchHostArch(std::string_view Name, HostArch Arch) {
@@ -252,16 +262,23 @@ ArchMatch matchHostArch(std::string_view Name, HostArch Arch) {
 bool assetNameMatchesMode(std::string_view Name, InstallMode Mode) {
   if (isSignatureArchive(Name))
     return false;
+  if (installModeIsCli(Mode) && !isCliArchive(Name))
+    return false;
+  if (installModeIsGuiPortable(Mode) && isCliArchive(Name))
+    return false;
   switch (Mode) {
   case InstallMode::MacOSSignedPkg:
     return endsWithInsensitive(Name, ".pkg");
   case InstallMode::MacOSPortableTar:
+  case InstallMode::MacOSCliTar:
     return endsWithInsensitive(Name, ".tar.xz") &&
            (containsInsensitive(Name, "macos") ||
             containsInsensitive(Name, "darwin"));
   case InstallMode::WindowsPortableZip:
+  case InstallMode::WindowsCliZip:
     return endsWithInsensitive(Name, ".zip");
   case InstallMode::LinuxPortableTar:
+  case InstallMode::LinuxCliTar:
     return endsWithInsensitive(Name, ".tar.xz") &&
            !containsInsensitive(Name, "macos") &&
            !containsInsensitive(Name, "darwin");
@@ -278,6 +295,10 @@ bool assetNameMatchesMode(std::string_view Name, InstallMode Mode) {
 bool assetMatchesMode(const UpdateAsset &Asset, InstallMode Mode,
                       std::string_view Wanted) {
   if (isSignatureArchive(Asset.Name))
+    return false;
+  if (installModeIsCli(Mode) && !isCliArchive(Asset.Name))
+    return false;
+  if (installModeIsGuiPortable(Mode) && isCliArchive(Asset.Name))
     return false;
   if (!Asset.InstallModes.empty()) {
     for (const auto &Name : Asset.InstallModes)

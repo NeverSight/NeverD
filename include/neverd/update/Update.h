@@ -27,8 +27,11 @@ enum class Channel { Stable, Nightly };
 enum class InstallMode {
   MacOSSignedPkg,
   MacOSPortableTar,
+  MacOSCliTar,
   WindowsPortableZip,
+  WindowsCliZip,
   LinuxPortableTar,
+  LinuxCliTar,
   LinuxDeb,
   LinuxArch,
   Unknown
@@ -144,6 +147,7 @@ bool installModeCanApply(InstallMode Mode);
 bool installModeCanDownload(InstallMode Mode);
 bool installModeIsSystemPackage(InstallMode Mode);
 bool installModeIsPortable(InstallMode Mode);
+bool installModeIsCli(InstallMode Mode);
 
 /// Host CPU family of this binary (`x86_64`, `arm64`, or unknown).
 HostArch compiledHostArch();

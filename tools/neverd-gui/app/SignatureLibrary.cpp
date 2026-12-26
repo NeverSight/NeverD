@@ -6,92 +6,192 @@
 
 #include "SignatureLibrary.h"
 
+#include "../Config.h"
+#include "DialogReturnKey.h"
+#include "ElidedLabel.h"
+#include "Icons.h"
 #include "Session.h"
 #include "SignatureDownload.h"
 
-#include "neverd/sigs/SignatureInstall.h"
-
 #include <QDir>
 #include <QFileInfo>
-#include <QMessageBox>
-#include <QProgressDialog>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLocale>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QTextDocument>
+#include <QVBoxLayout>
+#include <algorithm>
 
 namespace neverd::gui {
+namespace config = ::neverd::limits::gui_config;
 
 SignatureLibrary::SignatureLibrary(Session &session, QWidget *window,
                                    QNetworkAccessManager *network)
-    : QObject(window), session_(session), window_(window),
+    : WrappingDialog(window), session_(session),
       download_(new SignatureDownload(network, this)) {
+  setObjectName(QStringLiteral("signatureDownloadProgress"));
+  auto *layout = new QVBoxLayout(this);
+  const int margin = config::kPdbPromptDialogMargin;
+  layout->setContentsMargins(margin, margin, margin, margin);
+  layout->setSpacing(config::kPdbPromptDialogGroupSpacing);
+  auto *heading = new QHBoxLayout;
+  status_ = new QLabel(this);
+  status_->setObjectName(QStringLiteral("signatureStatus"));
+  status_->setTextFormat(Qt::PlainText);
+  status_->setWordWrap(true);
+  status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  percent_ = new QLabel(this);
+  percent_->setObjectName(QStringLiteral("signaturePercent"));
+  percent_->setTextFormat(Qt::PlainText);
+  heading->addWidget(status_, 1);
+  heading->addWidget(percent_);
+  layout->addLayout(heading);
+  bar_ = new QProgressBar(this);
+  bar_->setTextVisible(false);
+  // Reserve the track so starting or retrying does not move the dialog
+  // or its buttons under the pointer.
+  auto policy = bar_->sizePolicy();
+  policy.setRetainSizeWhenHidden(true);
+  bar_->setSizePolicy(policy);
+  bar_->setFixedHeight(config::kPdbPromptDialogProgressHeight);
+  layout->addWidget(bar_);
+  path_ = new ElidedLabel(this);
+  path_->setObjectName(QStringLiteral("signatureDestination"));
+  path_->setProperty("statusLine", true);
+  layout->addWidget(path_);
+  layout->addStretch();
+  auto *footer = new QHBoxLayout;
+  amount_ = new QLabel(this);
+  amount_->setObjectName(QStringLiteral("signatureAmount"));
+  amount_->setTextFormat(Qt::PlainText);
+  amount_->setProperty("statusLine", true);
+  amount_->setWordWrap(true);
+  footer->addWidget(amount_, 1);
+  cancel_ = new QPushButton(this);
+  cancel_->setObjectName(QStringLiteral("signatureCancel"));
+  primary_ = new QPushButton(this);
+  primary_->setObjectName(QStringLiteral("signatureStart"));
+  footer->addWidget(cancel_);
+  footer->addWidget(primary_);
+  layout->addLayout(footer);
+  leaveWithoutDefaultButton(*this);
+  showAsMainAction(*primary_);
+  connect(cancel_, &QPushButton::clicked, this, &SignatureLibrary::reject);
+  connect(primary_, &QPushButton::clicked, this, [this] {
+    setWindowIcon(icon("signatures"));
+    confirming_ = false;
+    // A repeated Return should not immediately press Cancel.
+    setFocus(Qt::OtherFocusReason);
+    download_->start(destination_);
+  });
+
+  using Stage = SignatureDownload::Stage;
+  connect(
+      download_, &SignatureDownload::stageChanged, this, [this](Stage stage) {
+        switch (stage) {
+        case Stage::Discovering:
+          status_->setText(tr("Looking for the latest signature library…"));
+          break;
+        case Stage::Checksums:
+          status_->setText(tr("Fetching checksum information…"));
+          break;
+        case Stage::Downloading:
+          status_->setText(tr("Downloading signatures…"));
+          break;
+        case Stage::Installing:
+          status_->setText(tr("Extracting and installing signatures…"));
+          break;
+        case Stage::Idle:
+          return;
+        }
+        bar_->setAccessibleName(status_->text());
+        bar_->show();
+        primary_->hide();
+        cancel_->setText(stage == Stage::Installing ? tr("Run in background")
+                                                    : tr("Cancel"));
+        progress(0, 0);
+      });
   connect(download_, &SignatureDownload::progress, this,
-          [this](qint64 received, qint64 total) {
-            if (!progress_)
-              return;
-            if (total > 0) {
-              progress_->setMaximum(1000);
-              progress_->setValue(static_cast<int>(received * 1000 / total));
-            } else {
-              progress_->setMaximum(0);
-            }
-          });
+          &SignatureLibrary::progress);
   connect(download_, &SignatureDownload::installed, this,
           [this](const QString &path) {
-            if (progress_)
-              progress_->reset();
-            if (applyAfter_ && session_.loaded())
+            accept();
+            // A background install may outlive the file that requested it.
+            if (session_.loaded() && session_.epoch() == epoch_)
               session_.loadSignatures(path, true);
-            applyAfter_ = false;
           });
   connect(download_, &SignatureDownload::failed, this,
-          [this](const QString &message) {
-            if (progress_)
-              progress_->reset();
-            applyAfter_ = false;
-            QMessageBox::warning(window_, tr("Signature download"), message);
+          [this](const QString &error) {
+            setWindowIcon(icon("message_critical"));
+            ask(error, tr("Retry"));
           });
 }
 
-void SignatureLibrary::offerDownload(bool applyAfter) {
-  if (download_->running())
+void SignatureLibrary::offerDownload(const QString &destination) {
+  if (isVisible()) {
+    raise();
+    activateWindow();
     return;
-  const auto UTF8 = neverd::sigs::signatureInstallDirectory().u8string();
-  const auto destination = QString::fromUtf8(
-      reinterpret_cast<const char *>(UTF8.data()),
-      static_cast<int>(UTF8.size()));
-  auto *box = new QMessageBox(
-      QMessageBox::Question, tr("Download signatures"),
-      tr("No signature library was found. Download it into %1?")
-          .arg(QDir::toNativeSeparators(destination)),
-      QMessageBox::Yes | QMessageBox::No, window_);
-  box->setObjectName(QStringLiteral("signatureDownloadPrompt"));
-  box->setDefaultButton(QMessageBox::Yes);
-  box->setAttribute(Qt::WA_DeleteOnClose);
-  connect(box, &QMessageBox::finished, this, [this, applyAfter](int result) {
-    if (result == QMessageBox::Yes)
-      startDownload(applyAfter);
-    else if (applyAfter)
-      session_.loadBundledSignatures();
-  });
-  box->open();
+  }
+  if (download_->running()) {
+    open();
+    return;
+  }
+  destination_ = destination;
+  epoch_ = session_.epoch();
+  confirming_ = true;
+  setWindowTitle(tr("Download signatures"));
+  setWindowIcon(icon("signatures"));
+  path_->setFullText(QDir::toNativeSeparators(destination));
+  path_->setToolTip(Qt::convertFromPlainText(path_->accessibleName()));
+  ask(tr("No signature library was found. Download it here?"), tr("Download"));
 }
 
-void SignatureLibrary::cancel() {
-  download_->cancel();
-  if (progress_)
-    progress_->reset();
+void SignatureLibrary::ask(const QString &message, const QString &action) {
+  status_->setText(message);
+  bar_->hide();
+  bar_->setAccessibleDescription({});
+  percent_->clear();
+  amount_->clear();
+  cancel_->setText(tr("Cancel"));
+  primary_->setText(action);
+  primary_->show();
+  if (!isVisible()) {
+    resize(config::kPdbPromptDialogDialogWidth, minimumSizeHint().height());
+    open();
+  }
+  primary_->setFocus(Qt::OtherFocusReason);
 }
 
-void SignatureLibrary::startDownload(bool applyAfter) {
-  applyAfter_ = applyAfter;
-  auto *dialog = new QProgressDialog(tr("Downloading signatures…"),
-                                     tr("Cancel"), 0, 0, window_);
-  dialog->setObjectName(QStringLiteral("signatureDownloadProgress"));
-  dialog->setWindowModality(Qt::WindowModal);
-  dialog->setMinimumDuration(0);
-  progress_ = dialog;
-  connect(dialog, &QProgressDialog::canceled, this,
-          &SignatureLibrary::cancel);
-  download_->start();
+void SignatureLibrary::progress(qint64 received, qint64 total) {
+  const QLocale locale;
+  if (total > 0) {
+    const int value =
+        static_cast<int>(std::clamp<qint64>(received * 1000 / total, 0, 1000));
+    bar_->setRange(0, 1000);
+    bar_->setValue(value);
+    percent_->setText(locale.toString(value / 10) + locale.percent());
+    amount_->setText(QStringLiteral("%1 / %2").arg(
+        locale.formattedDataSize(received), locale.formattedDataSize(total)));
+  } else {
+    bar_->setRange(0, 0);
+    percent_->clear();
+    amount_->setText(received > 0 ? locale.formattedDataSize(received)
+                                  : QString{});
+  }
+  bar_->setAccessibleDescription(amount_->text());
+}
+
+void SignatureLibrary::reject() {
+  if (download_->stage() != SignatureDownload::Stage::Installing)
+    download_->cancel();
+  if (confirming_ && session_.loaded() && session_.epoch() == epoch_ &&
+      !QFileInfo(destination_).isDir())
+    session_.loadBundledSignatures();
+  confirming_ = false;
+  WrappingDialog::reject();
 }
 
 } // namespace neverd::gui

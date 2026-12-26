@@ -22,6 +22,7 @@
 namespace neverd {
 struct MedFunc;
 struct MedBlock;
+struct MedOp;
 struct PhiNode;
 struct BinaryImage;
 struct MedVar;
@@ -43,6 +44,11 @@ bool hasCompleteOrdinaryPhiInputs(const MedBlock &Block, const PhiNode &Phi,
 constexpr bool canPropagateConstantToOperand(NdOp Opcode, unsigned Index) {
   return Opcode != NdOp::INDIR_CALL || Index != 0;
 }
+
+/// Whether \p Op of \p Block defines a constant the exception runtime leaves
+/// in a register where it resumes the function.  It keeps its name: a return
+/// of it hands back nothing the function wrote (settleReturnContracts).
+bool isRuntimeConstant(const MedBlock &Block, const MedOp &Op);
 
 /// Propagate equal, fully seeded constants through pure same-width SSA copies
 /// and complete PHIs. Preserve occurrence-sensitive address provenance and

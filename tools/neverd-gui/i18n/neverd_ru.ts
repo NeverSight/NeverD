@@ -16272,8 +16272,16 @@ Your previous graph is still available.</source>
         <translation>неизвестный размер</translation>
     </message>
     <message>
+        <source>Downloading the update…</source>
+        <translation>Загрузка обновления…</translation>
+    </message>
+    <message>
         <source>Skip this version</source>
         <translation>Пропустить эту версию</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
     </message>
     <message>
         <source>Later</source>
@@ -16322,6 +16330,10 @@ Your previous graph is still available.</source>
     <message>
         <source>You are up to date.</source>
         <translation>Установлена последняя версия.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>Не удалось проверить обновления: %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>
@@ -16393,8 +16405,12 @@ Install with: %2</source><translation>Загруженный пакет: %1
         <translation>Не удалось создать %1</translation>
     </message>
     <message>
-        <source>Cannot resolve the user signature directory.</source>
-        <translation>Не удалось определить пользовательский каталог сигнатур.</translation>
+        <source>Cannot install signatures in %1.</source>
+        <translation>Не удалось установить сигнатуры в %1.</translation>
+    </message>
+    <message>
+        <source>Cannot resolve the signature directory.</source>
+        <translation>Не удалось определить каталог сигнатур.</translation>
     </message>
     <message>
         <source>Cannot write %1</source>
@@ -16409,8 +16425,8 @@ Install with: %2</source><translation>Загруженный пакет: %1
         <translation>Архив сигнатур превышает лимит загрузки.</translation>
     </message>
     <message>
-        <source>The signature download failed with HTTP %1.</source>
-        <translation>Загрузка сигнатур завершилась ошибкой HTTP %1.</translation>
+        <source>Could not download signatures: %1</source>
+        <translation>Не удалось скачать сигнатуры: %1</translation>
     </message>
 </context>
 <context>
@@ -16428,12 +16444,32 @@ Install with: %2</source><translation>Загруженный пакет: %1
         <translation>Загрузка сигнатур…</translation>
     </message>
     <message>
-        <source>No signature library was found. Download it into %1?</source>
-        <translation>Библиотека сигнатур не найдена. Скачать её в %1?</translation>
+        <source>Looking for the latest signature library…</source>
+        <translation>Поиск последней версии библиотеки сигнатур…</translation>
     </message>
     <message>
-        <source>Signature download</source>
-        <translation>Загрузка сигнатур</translation>
+        <source>Fetching checksum information…</source>
+        <translation>Получение контрольных сумм…</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here?</source>
+        <translation>Библиотека сигнатур не найдена. Скачать её сюда?</translation>
+    </message>
+    <message>
+        <source>Extracting and installing signatures…</source>
+        <translation>Распаковка и установка сигнатур…</translation>
+    </message>
+    <message>
+        <source>Run in background</source>
+        <translation>Продолжить в фоне</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Download</source>
+        <translation>Скачать</translation>
     </message>
 </context>
 </TS>

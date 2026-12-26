@@ -2119,6 +2119,10 @@ Revisione dell’analisi %3 · %4</translation>
         <translation>Scarica</translation>
     </message>
     <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
         <source>Later</source>
         <translation>Più tardi</translation>
     </message>
@@ -7506,7 +7510,7 @@ Qui compaiono note, script e rapporti.</translation>
     </message>
 </context>
 <context>
-    <name>HarnessUpdate</name>
+    <name>neverd::harness::HarnessUpdate</name>
     <message>
         <source>A newer NeverD is available.</source>
         <translation>È disponibile una versione più recente di NeverD.</translation>
@@ -7532,6 +7536,10 @@ Installa con: %2</translation>
     <message>
         <source>Opened the verified package in Installer.</source>
         <translation>Pacchetto verificato aperto in Installer.</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>Impossibile verificare la disponibilità di aggiornamenti: %1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>

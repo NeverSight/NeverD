@@ -16,6 +16,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../tools/neverd-gui/Config.h"
+#include "ChatEvidence.h"
 #include "ChatFind.h"
 #include "ChatModelField.h"
 #include "ChatPicker.h"
@@ -177,6 +178,7 @@ QString chatStyle(const Colors &color) {
       contrast
           ? QString()
           : QStringLiteral(R"css(
+QPlainTextEdit#NeverDHarnessEvidenceText,
 QTextBrowser#NeverDHarnessMessageText, QPlainTextEdit#NeverDHarnessPrompt,
 QPlainTextEdit#NeverDHarnessInstructions, QLineEdit#NeverDHarnessFind,
 QLineEdit#NeverDHarnessFilter, QLineEdit#NeverDHarnessChatName, QLineEdit#NeverDHarnessModelId {
@@ -204,6 +206,20 @@ QLabel#NeverDHarnessEditing, QLabel#NeverDHarnessStatus, QLabel#NeverDHarnessSpe
 QLabel#NeverDHarnessExecutionLatest, QLabel#NeverDHarnessTeachingText {
   color: %4;
 }
+QFrame#NeverDHarnessEvidence {
+  background: %21; border: 1px solid %2; border-radius: 10px;
+}
+QLabel#NeverDHarnessEvidenceTitle { color: %13; font-weight: 600; }
+QLabel#NeverDHarnessEvidenceHint { color: %4; font-size: %12px; }
+QPlainTextEdit#NeverDHarnessEvidenceText {
+  background: transparent; border: none; color: %13; padding: 0;
+}
+QFrame#NeverDHarnessEvidence QToolButton {
+  background: transparent; border: 1px solid transparent;
+  border-radius: 6px; padding: 0 3px; color: %13;
+}
+QFrame#NeverDHarnessEvidence QToolButton:hover { background: %7; }
+QFrame#NeverDHarnessEvidence QToolButton:focus { border-color: %8; }
 QLabel#NeverDHarnessWelcomeTitle { color: %13; }
 QLabel#NeverDHarnessTitle { color: %13; font-size: %11px; font-weight: 600; }
 QLabel#NeverDHarnessSpeaker { font-size: %12px; font-weight: 600; }
@@ -368,7 +384,8 @@ QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
            QString::number(qRound(pixels * 0.94)))
       .arg(text, raised.name(QColor::HexArgb), focusEdge.name(QColor::HexArgb),
            hex("Menu"), contrast ? hex("ToolButtonCheckedText") : text,
-           hex("DisabledText"), hex("IconError"), reading);
+           hex("DisabledText"), hex("IconError"), reading,
+           hex(color.dark() ? "Base" : "AlternateBase"));
 }
 
 // Keep the 16-unit Codicons at vector resolution even at fractional scales.
@@ -448,6 +465,11 @@ public:
     if (std::exchange(Unread, unread) != unread)
       update();
   }
+  void setReturning(bool enabled) {
+    if (std::exchange(Returning, enabled) != enabled)
+      retranslate();
+  }
+  bool returning() const { return Returning; }
   void setSubject(const QString &subject) {
     Subject = subject;
     retranslate();
@@ -554,13 +576,18 @@ private:
   int horizontalPadding() const { return std::max(14, buttonHeight() / 3); }
 
   int buttonHeight() const { return std::max(44, fontMetrics().height() + 20); }
-  QString label() const { return Busy ? tr("Working…") : tr("Ask Harness"); }
+  QString label() const {
+    return Returning ? tr("Back to chat")
+           : Busy    ? tr("Working…")
+                     : tr("Ask Harness");
+  }
   void retranslate() {
     const auto shortcut = QKeySequence(QString::fromLatin1(OpenShortcut))
                               .toString(QKeySequence::NativeText);
-    setAccessibleName(tr("Ask NeverD Harness"));
+    setAccessibleName(Returning ? label() : tr("Ask NeverD Harness"));
     setToolTip(
-        Subject.isEmpty()
+        Returning ? label() + QStringLiteral(" (") + shortcut + ')'
+        : Subject.isEmpty()
             ? tr("Ask NeverD Harness (%1)").arg(shortcut)
             : tr("Ask NeverD Harness about %1 (%2)").arg(Subject, shortcut));
     updateGeometry();
@@ -573,6 +600,7 @@ private:
   int Angle = 0;
   bool Docked = false;
   bool Busy = false;
+  bool Returning = false;
   bool Unread = false;
   bool FocusByKeyboard = false;
 };
@@ -1892,9 +1920,9 @@ private:
     welcomeArea->installEventFilter(this);
     body->addWidget(Welcome, 1);
     History = new ChatTranscript(
-        [this](const QUrl &url) {
-          if (url.scheme() == "nd-evidence" && Ready)
-            invoke("evidence", {url.host()});
+        [this](const QUrl &url, QTextBrowser *source) {
+          if (url.scheme() == "nd-evidence" && Ready && !url.host().isEmpty())
+            previewEvidence(url, source);
         },
         [this](const QString &runId) {
           if (Ready)
@@ -1910,8 +1938,18 @@ private:
     // At the smallest size the transcript can scroll in two lines. A
     // scroll area's default minimum would squash the Stop button instead.
     History->setMinimumHeight(2 * History->fontMetrics().height());
-    body->addWidget(History, 1);
+    body->addWidget(History, 3);
     History->hide();
+    Evidence = new ChatEvidence(Appearance, Body);
+    body->addWidget(Evidence, 2);
+    connect(Evidence, &ChatEvidence::dismissed, this,
+            &FloatingChat::closeEvidence);
+    connect(Evidence, &ChatEvidence::openRequested, this, [this] {
+      if (!LocateRequest && !PreviewRequest && PendingChat.isEmpty() &&
+          !EvidenceId.isEmpty() &&
+          invoke("locateEvidence", {ActiveChat, EvidenceId}))
+        LocateRequest = RequestId;
+    });
     Status = new QLabel(Body);
     Status->setObjectName("NeverDHarnessStatus");
     Status->setTextFormat(Qt::PlainText);
@@ -2087,6 +2125,8 @@ private:
         closePreferences();
       else if (Picker->isVisible())
         Picker->dismiss();
+      else if (!EvidenceId.isEmpty())
+        closeEvidence();
       else if (!CommandBar->isHidden())
         closeCommand();
       else if (!EditingKey.isEmpty())
@@ -2098,6 +2138,8 @@ private:
       // Recolor the open view in place. In particular, don't reload a
       // prompt scope or restart an in-progress search to change its icons.
       Preferences->refreshIcons();
+      if (!Evidence->isHidden())
+        Evidence->refresh();
       Queue->retranslate();
       Search->updateOptions();
       ModelId->refreshIcons();
@@ -2441,6 +2483,8 @@ private:
     updateModelLabels();
     hint(MoreButton, tr("More actions"));
     Preferences->retranslate();
+    if (!Evidence->isHidden())
+      Evidence->refresh();
     Queue->retranslate();
     CloseButton->setToolTip(tr("Close (Esc)"));
     CloseButton->setAccessibleName(tr("Close the conversation"));
@@ -2909,6 +2953,11 @@ private:
     Panel->show();
     Panel->raise();
     Ball->setUnread(false);
+    if (Ball->returning()) {
+      Ball->setReturning(false);
+      if (LauncherAction && !LauncherAction->isChecked())
+        Ball->hide();
+    }
     if (focus) {
       if (Panel->isWindow())
         Panel->activateWindow();
@@ -2927,6 +2976,7 @@ private:
   // quick chat returns to the editor.
   void hidePanel() {
     UsageRequest = 0;
+    closeEvidence();
     const bool hadFocus = Panel->isAncestorOf(QApplication::focusWidget());
     Panel->hide();
     if (hadFocus && FocusBefore && FocusBefore->isVisible()) {
@@ -3940,6 +3990,7 @@ private:
     }
     HasSavedDraft = message["hasSavedDraft"].toBool();
     if (next != ActiveChat) {
+      closeEvidence();
       UsageRequest = 0;
       Meter->reset();
       Drafts.insert(ActiveChat, draft());
@@ -3982,6 +4033,8 @@ private:
   void updateContext(const QJsonObject &context) {
     const bool wasLoaded = HasProject;
     HasProject = context.value("loaded").toBool();
+    if (!EvidenceRevision.isEmpty() && !currentEvidence(context))
+      staleEvidence();
     const auto function = context.value("function_address").toString();
     const auto address = context.value("address").toString();
     // The composer's chip names what a question takes along; without a
@@ -4027,6 +4080,8 @@ private:
   }
 
   void showConversation(bool hasMessages) {
+    if (!hasMessages)
+      closeEvidence();
     Welcome->setVisible(!hasMessages);
     History->setVisible(hasMessages);
   }
@@ -4588,6 +4643,7 @@ private:
       ChatControls = message.value("chatControls").toBool();
       ArchiveControls = message.value("archiveControls").toBool();
       UsageControls = message.value("usageControls").toBool();
+      EvidencePreview = message.value("evidencePreview").toBool();
       Meter->setAvailable(UsageControls);
       History->setThreadControls(message.value("threadControls").toBool());
       QueueControls = message.value("queueControls").toBool();
@@ -4629,6 +4685,12 @@ private:
       Queue->replace(message["entries"].toArray(), message["paused"].toBool());
       updatePromptHint();
       updateControls();
+    } else if (type == "response" &&
+               ((PreviewRequest &&
+                 message["id"].toInteger() == PreviewRequest) ||
+                (LocateRequest &&
+                 message["id"].toInteger() == LocateRequest))) {
+      receiveEvidence(message["result"].toObject());
     } else if (type == "response" && UsageRequest &&
                message["id"].toInteger() == UsageRequest) {
       UsageRequest = 0;
@@ -4709,17 +4771,110 @@ private:
                 : Running       ? message.value("activity").toString()
                                 : QString{});
       updateControls();
-    } else if (type == "navigate") {
-      auto binding = Binding;
-      binding["revision"] = message.value("revision").toString();
-      if (binding["revision"].toString().isEmpty() ||
-          !Host.navigate(message.value("address").toString(), binding))
-        setStatus(tr("The evidence belongs to a closed analysis session."));
+    } else if (type == "navigate" && !EvidencePreview && Body->isVisible()) {
+      // Older CLIs only offer a direct jump.
+      openEvidence(message);
     }
+  }
+
+  void closeEvidence() {
+    PreviewRequest = LocateRequest = 0;
+    EvidenceId.clear();
+    EvidenceRevision.clear();
+    EvidenceAddress.clear();
+    const bool focused = Evidence->isAncestorOf(QApplication::focusWidget());
+    History->clearCitation();
+    Evidence->hide();
+    if (focused)
+      History->setFocus(Qt::OtherFocusReason);
+  }
+
+  void previewEvidence(const QUrl &url, QTextBrowser *source) {
+    const auto id = url.host();
+    if (!EvidencePreview) {
+      invoke("evidence", {id});
+      return;
+    }
+    if (id == EvidenceId)
+      return closeEvidence();
+    if (PendingChat.isEmpty() && invoke("previewEvidence", {ActiveChat, id})) {
+      LocateRequest = 0;
+      PreviewRequest = RequestId;
+      EvidenceId = id;
+      History->markCitation(source, url);
+    }
+  }
+
+  bool currentEvidence(const QJsonObject &context) const {
+    return context["loaded"].toBool() && context["epoch"] == Binding["epoch"] &&
+           context["project_id"] == Binding["project_id"] &&
+           context["revision"] == EvidenceRevision;
+  }
+
+  void staleEvidence() {
+    LocateRequest = 0;
+    EvidenceRevision.clear();
+    Evidence->unavailable(
+        tr("The evidence belongs to a closed analysis session."));
+  }
+
+  void receiveEvidence(const QJsonObject &result) {
+    const bool open = LocateRequest != 0;
+    PreviewRequest = LocateRequest = 0;
+    if (!Body->isVisible() || !PendingChat.isEmpty())
+      return closeEvidence();
+    if (const auto error = result["error"].toString(); !error.isEmpty()) {
+      if (open) {
+        EvidenceRevision.clear();
+        Evidence->unavailable(error);
+      } else {
+        closeEvidence();
+        setStatus(error);
+      }
+      return;
+    }
+    if (open) {
+      if (result["address"] != EvidenceAddress ||
+          result["revision"] != EvidenceRevision)
+        return staleEvidence();
+      return openEvidence(result);
+    }
+    EvidenceRevision = result["revision"].toString();
+    EvidenceAddress = result["address"].toString();
+    Evidence->present(result, History->citationNumber());
+    Body->layout()->activate();
+    History->revealCitation();
+    if (!EvidenceAddress.isEmpty() && !currentEvidence(Host.captureContext()))
+      staleEvidence();
+  }
+
+  void openEvidence(const QJsonObject &target) {
+    auto binding = Binding;
+    binding["revision"] = target["revision"].toString();
+    if (binding["revision"].toString().isEmpty() ||
+        !Host.navigate(target["address"].toString(), binding)) {
+      if (EvidencePreview)
+        return staleEvidence();
+      return setStatus(
+          tr("The evidence belongs to a closed analysis session."));
+    }
+    // Do not restore FocusBefore over the newly selected workbench view.
+    // Leave the mounted conversation, its draft and its geometry intact.
+    closeEvidence();
+    Panel->hide();
+    Ball->setReturning(true);
+    Ball->show();
+    auto *window = Ball->window();
+    if (window->isMinimized())
+      window->showNormal();
+    window->raise();
+    window->activateWindow();
   }
 
   void disconnected(const QString &text, bool replaceStatus = false) {
     Process.close();
+    closeEvidence();
+    EvidencePreview = false;
     const bool wasRunning = Running;
     Running = Ready = AnalysisReady = false;
     ChatControls = HistoryControls = SessionModelControls = ChatModelList =
@@ -4824,6 +4979,10 @@ private:
   QMenu *MoreMenu = nullptr;
   CaptionClose *CloseButton = nullptr;
   ChatTranscript *History = nullptr;
+  ChatEvidence *Evidence = nullptr;
+  bool EvidencePreview = false;
+  qint64 PreviewRequest = 0, LocateRequest = 0;
+  QString EvidenceId, EvidenceRevision, EvidenceAddress;
   QWidget *Body = nullptr;
   ChatPrompts *Preferences = nullptr;
   ChatQueue *Queue = nullptr;

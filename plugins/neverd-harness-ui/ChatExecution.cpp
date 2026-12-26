@@ -108,7 +108,7 @@ ChatExecution::ChatExecution(QString runId,
           [openLink](const QTreeWidgetItem *item, int) {
             const auto id = item->data(0, Qt::UserRole).toString();
             if (!id.isEmpty())
-              openLink(QUrl(QStringLiteral("nd-evidence://") + id));
+              openLink(QUrl(QStringLiteral("nd-evidence://") + id), nullptr);
           });
   refresh();
 }

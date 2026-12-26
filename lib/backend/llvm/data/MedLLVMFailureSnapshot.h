@@ -443,6 +443,12 @@ inline void writeGraph(Budget &O, Buffer &Data, const BinaryImage &Img,
     M.n("offset", Off);
     M.end();
   }
+  for (const int64_t Off : MF->EntryFrameWords) {
+    if (!M.row("entry-frame-word"))
+      break;
+    M.n("offset", Off);
+    M.end();
+  }
   for (const auto &V : MF->TypedParams) {
     if (!M.row("typed-parameter"))
       break;

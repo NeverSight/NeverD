@@ -2628,9 +2628,9 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   std::set<int> Visited{BlockId};
   std::vector<int> Work;
   auto continuePaths = [&](const MedBlock &B) {
-    if (!B.ExceptionalPreds.empty() && !FirstLeft)
+    if (B.isRuntimeEntry() && !FirstLeft)
       FirstLeft = MedVar::makeUnspecified(ArgBytes, TheArch);
-    if (B.Preds.empty() && B.ExceptionalPreds.empty())
+    if (B.Preds.empty() && !B.isRuntimeEntry())
       ReachedEntry = true;
     Work.insert(Work.end(), B.Preds.begin(), B.Preds.end());
   };

@@ -25,7 +25,6 @@ struct WorkbenchConversation {
                                                    const QJsonObject &binding,
                                                    QString &error);
   QVariantList execution(const QString &runId, QString &error) const;
-  QString evidenceIssue(const QString &id) const;
 
   QString Directory, Name, Title;
   FingerprintResult Input;

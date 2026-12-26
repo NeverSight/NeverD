@@ -9644,11 +9644,16 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
         // function that reads a frame pointer it never set holds its
         // caller's (a machine-outlined sequence, a cold part split from its
         // function): what it reads through it is the caller's memory, which
-        // no slot of its own holds.
+        // no slot of its own holds.  So does one for x64 Windows, whose
+        // runtime hands a funclet the parent's frame in RDX: a part of the
+        // kernel's dispatcher entered by a jump reads the trap frame of the
+        // code before it through RBP.
         const ExceptionModel Model =
             getExceptionEncodingModel(CurrentFunc->ExceptionMetadata->Encoding);
-        if (!InEHClauseBody && Model != ExceptionModel::WindowsTable &&
-            Model != ExceptionModel::WindowsRegistration)
+        if (!InEHClauseBody &&
+            ((Model != ExceptionModel::WindowsTable &&
+              Model != ExceptionModel::WindowsRegistration) ||
+             Opts.TheArch == Arch::X64))
           return std::nullopt;
         // A callback printed alone has only its own frame: what its parent's
         // frame pointer addresses is the parent's.

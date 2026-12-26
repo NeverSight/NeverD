@@ -736,6 +736,27 @@ const llvm::Constant *firstStoredConstant(const llvm::Function &Function) {
   return nullptr;
 }
 
+/// Gives \p Parent, for each block a handler's local unwind resumes it at, the
+/// block the lift puts in front of it for the runtime's way in, and returns
+/// that of \p Target.
+MedBlock &withRuntimeEntries(MedFunc &Parent, va_t Target) {
+  const size_t Own = Parent.Blocks.size();
+  size_t Found = Own;
+  for (size_t B = 1; B < Own; ++B) {
+    if (!Parent.SEHHandlerUnwindTargets.count(Parent.Blocks[B].StartAddr))
+      continue;
+    if (Parent.Blocks[B].StartAddr == Target)
+      Found = Parent.Blocks.size();
+    MedBlock Runtime =
+        blockAt(static_cast<int>(Parent.Blocks.size()), InvalidVA, InvalidVA);
+    Runtime.Role = MedBlockRole::HandlerResume;
+    Runtime.Succs = {static_cast<int>(B)};
+    Parent.Blocks[B].Preds.push_back(Runtime.Id);
+    Parent.Blocks.push_back(std::move(Runtime));
+  }
+  return Parent.Blocks.at(Found);
+}
+
 // A termination handler that leaves its `__finally` by a jump passes the
 // runtime the block of its parent to resume at: a code address inside another
 // function.  C has no name for another function's label, and nothing in the
@@ -862,6 +883,7 @@ TEST(TableSEHSourceScopes, AParentNamesTheUnwindTargetsNoEdgeReaches) {
     Parent.SEHHandlerUnwindTargets = {TargetVA, ExceptVA, AfterVA};
     if (Which != Case::OneOfThree)
       Parent.SEHHandlerUnwindTargets.insert(ResumedVA);
+    withRuntimeEntries(Parent, AfterVA);
 
     llvm::LLVMContext Context;
     auto Module = emitUnit(Unit, Context, Which != Case::NativeIR);
@@ -931,6 +953,7 @@ TEST(TableSEHSourceScopes, AFinallyThatResumesItsParentEndsWithAGoto) {
     Parent.ExceptionMetadata->CodeRange = {ParentVA, ParentVA + 0x70};
     Parent.SEHHandlerUnwindTargets = {ResumedVA};
     Parent.SEHHandlerResumes = {{InnerFinallyVA, ResumedVA}};
+    withRuntimeEntries(Parent, ResumedVA);
 
     llvm::LLVMContext Context;
     auto Module = emitUnit(Unit, Context, ForPrintedC);
@@ -981,11 +1004,13 @@ TEST(TableSEHSourceScopes, AFinallyThatResumesItsParentEndsWithAGoto) {
   }
 }
 
-// The runtime resumes the parent with a null result, so what the resumed code
-// reads of the result register is set on that way. A value of that register
-// which the code there does not read keeps its one definition: another one
-// would keep the unknown value its variable starts with, which a handler,
-// compiled without optimization, stores at its entry.
+// The runtime resumes the parent with a null result.  The block that stands for
+// its way in defines that, and printed C goes through it: what the resumed code
+// reads of the result register is what the runtime left, or what the code in
+// front of it did, by the way it came. A value of that register which the code
+// there does not read keeps its one definition: another one would keep the
+// unknown value its variable starts with, which a handler, compiled without
+// optimization, stores at its entry.
 TEST(TableSEHSourceScopes, AResumedParentReadsANullResult) {
   constexpr va_t ResumedVA = ParentVA + 0x60;
   constexpr va_t AfterVA = ParentVA + 0x70;
@@ -1042,32 +1067,56 @@ TEST(TableSEHSourceScopes, AResumedParentReadsANullResult) {
   Parent.ExceptionMetadata->CodeRange = {ParentVA, ParentVA + 0x80};
   Parent.SEHHandlerUnwindTargets = {ResumedVA};
   Parent.SEHHandlerResumes = {{InnerFinallyVA, ResumedVA}};
+  MedBlock &Runtime = withRuntimeEntries(Parent, ResumedVA);
+  Runtime.Ops = {set(InvalidVA, 5, 0)};
+  Parent.Blocks[5].Phis.front().Args.push_back({Runtime.Id, result(5)});
 
   llvm::LLVMContext Context;
   auto Module = emitUnit(Unit, Context, /*ForPrintedC=*/true);
   ASSERT_NE(Module, nullptr);
   const llvm::Function *Function = Module->getFunction("three_scopes_parent");
   ASSERT_NE(Function, nullptr);
-  unsigned Nulls = 0, Unknown = 0;
-  for (const llvm::BasicBlock &Block : *Function)
-    for (const llvm::Instruction &Instruction : Block) {
-      const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction);
-      if (!Store)
-        continue;
-      Unknown += llvm::isa<llvm::CallInst>(Store->getValueOperand());
-      if (!Block.getName().starts_with("seh.resume.pad"))
-        continue;
-      ++Nulls;
-      EXPECT_TRUE(
-          llvm::cast<llvm::Constant>(Store->getValueOperand())->isNullValue());
-      // The slot is the one the resumed code reads.
-      EXPECT_TRUE(llvm::any_of(Store->getPointerOperand()->users(),
-                               [](const llvm::User *User) {
-                                 return llvm::isa<llvm::LoadInst>(User);
-                               }));
-    }
-  EXPECT_EQ(Nulls, 1u) << printed(*Function);
+  const llvm::BasicBlock *Way = nullptr;
+  unsigned Unknown = 0;
+  for (const llvm::BasicBlock &Block : *Function) {
+    if (Block.getName().starts_with("seh.resume.pad"))
+      if (const auto *Return =
+              llvm::dyn_cast<llvm::CatchReturnInst>(Block.getTerminator()))
+        Way = Return->getSuccessor();
+    for (const llvm::Instruction &Instruction : Block)
+      if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction))
+        Unknown += llvm::isa<llvm::CallInst>(Store->getValueOperand());
+  }
   EXPECT_EQ(Unknown, 0u) << printed(*Function);
+  ASSERT_NE(Way, nullptr) << printed(*Function);
+  const llvm::BasicBlock *Entered = Way->getSingleSuccessor();
+  ASSERT_NE(Entered, nullptr) << printed(*Function);
+  // The code in front comes to the same block by its own way.
+  EXPECT_TRUE(llvm::hasNItemsOrMore(llvm::predecessors(Entered), 2))
+      << printed(*Function);
+  // What the block stores there first is what the slot it reads was given.
+  const llvm::Value *Read = nullptr;
+  for (const llvm::Instruction &Instruction : *Entered)
+    if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction)) {
+      const auto *Load =
+          llvm::dyn_cast<llvm::LoadInst>(Store->getValueOperand());
+      ASSERT_NE(Load, nullptr) << printed(*Function);
+      Read = Load->getPointerOperand();
+      break;
+    }
+  ASSERT_NE(Read, nullptr) << printed(*Function);
+  // The constant that ends in a slot over the copies of the runtime's block.
+  std::map<const llvm::Value *, const llvm::Value *> Holds;
+  for (const llvm::Instruction &Instruction : *Way)
+    if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction)) {
+      const llvm::Value *Value = Store->getValueOperand();
+      if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Value))
+        Value = Holds[Load->getPointerOperand()];
+      Holds[Store->getPointerOperand()] = Value;
+    }
+  const auto *Brought = llvm::dyn_cast_or_null<llvm::Constant>(Holds[Read]);
+  ASSERT_NE(Brought, nullptr) << printed(*Function);
+  EXPECT_TRUE(Brought->isNullValue()) << printed(*Function);
 }
 
 // The range markers and the blocks a call's continuation or a split leaves

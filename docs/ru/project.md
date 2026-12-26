@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d7a2b3f8b00184aa010df8564bc97119f5cdbbb871a43709682fd78545ebe54b -->
+<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
 
 <div align="center">
 
@@ -137,6 +137,26 @@ cmake --build build
 ./build/bin/neverd funcs binary
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
+
+<!-- i18n-section: cli-install -->
+
+## Установка и обновление CLI
+
+Установите или обновите автономный CLI в Linux или macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+Установите или обновите автономный CLI в Windows PowerShell:
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+Канал по умолчанию — nightly. Закрепите канал или опубликованный тег через `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`. После установки `neverd update` загружает CLI-архив для этой установки.
+
+Пакет CLI для macOS сейчас не подписан. Если Gatekeeper блокирует `neverd`, снимите атрибут карантина командой `xattr -dr com.apple.quarantine ~/.neverd` или укажите путь к распакованному каталогу. `install.sh` также выполняет эту команду `xattr` в macOS, если доступна `xattr`.
 
 <!-- i18n-section: building -->
 
@@ -275,7 +295,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `export` | Экспорт результатов |
 | `plugins` | Список или запуск плагинов |
 
-Большинство команд анализа принимают `--json`. `sigs --auto` выбирает входящий в комплект набор сигнатур, подходящий по формату, архитектуре и разрядности (см. [выбор сигнатур](signature-selection.md)). `sigs --fetch` скачивает эту библиотеку в каталог пользователя, если пакет macOS её не содержит. Крупные разобранные библиотеки кэшируются в пользовательском каталоге кэша; `NEVERD_SIGNATURE_CACHE` задаёт другой каталог, а значение `off` отключает кэш.
+Большинство команд анализа принимают `--json`. `sigs --auto` выбирает входящий в комплект набор сигнатур, подходящий по формату, архитектуре и разрядности (см. [выбор сигнатур](signature-selection.md)). `sigs --fetch` устанавливает библиотеку в `signature/` рядом с программой или пакетом `.app`. Только подписанные сертификатом пакеты macOS используют папку Application Support пользователя. Крупные разобранные библиотеки кэшируются в пользовательском каталоге кэша; `NEVERD_SIGNATURE_CACHE` задаёт другой каталог, а значение `off` отключает кэш.
 
 <!-- i18n-section: sdk-and-plugins -->
 

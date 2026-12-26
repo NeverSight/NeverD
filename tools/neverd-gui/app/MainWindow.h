@@ -527,7 +527,7 @@ private:
   StatusLabel *diskLabel_ = nullptr;
   StatusLabel *fileLabel_ = nullptr;
   StatusLabel *updateLabel_ = nullptr;
-  SoftwareUpdateDialog *updateDialog_ = nullptr;
+  QPointer<SoftwareUpdateDialog> updateDialog_;
   void applyAvailableUpdate(const QString &packagePath);
   void finishAvailableUpdate();
   QString pendingUpdatePackage_;

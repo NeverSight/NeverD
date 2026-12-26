@@ -2119,6 +2119,10 @@ Analysis revision %3 · %4</source>
         <translation>下載</translation>
     </message>
     <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
         <source>Later</source>
         <translation>稍後</translation>
     </message>
@@ -7506,7 +7510,7 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
-    <name>HarnessUpdate</name>
+    <name>neverd::harness::HarnessUpdate</name>
     <message>
         <source>A newer NeverD is available.</source>
         <translation>有較新的 NeverD 可用。</translation>
@@ -7532,6 +7536,10 @@ Install with: %2</source>
     <message>
         <source>Opened the verified package in Installer.</source>
         <translation>已在安裝器中開啟經過驗證的套件。</translation>
+    </message>
+    <message>
+        <source>Could not check for updates: %1</source>
+        <translation>無法檢查更新：%1</translation>
     </message>
     <message>
         <source>The download failed: %1</source>

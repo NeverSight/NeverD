@@ -689,6 +689,13 @@ struct HighLocal {
   int64_t StackOff = 0;
 };
 
+/// The address HighFunc::Body gives what the exception runtime brings to
+/// \p Target, a block it resumes the function at: no code has it, and it
+/// names \p Target.
+constexpr va_t sehResumeEntry(va_t Target) {
+  return Target ^ (static_cast<va_t>(1) << 62);
+}
+
 struct HighFunc {
   /// Physical Q/P/FFR restore with an architectural register-file result.
   std::shared_ptr<const std::string> AArch64SVEContextRestore;
@@ -793,7 +800,10 @@ struct HighFunc {
   /// MedFunc::SEHFuncletRegisters.
   std::map<va_t, std::map<uint64_t, SEHFuncletRegisterValue>>
       SEHFuncletRegisters;
-  /// MedFunc::SEHHandlerUnwindTargets.
+  /// MedFunc::SEHHandlerUnwindTargets.  Body sets what the exception runtime
+  /// brings to one of them in a run of statements at its sehResumeEntry, which
+  /// nothing else enters and which leads nowhere, until the `__finally` clause
+  /// that jumps there takes a copy (attachSEHFinallyBodies).
   std::set<va_t> SEHHandlerUnwindTargets;
   /// MedFunc::SEHLocalUnwindExits.
   std::vector<MedSEHLocalUnwindExit> SEHLocalUnwindExits;

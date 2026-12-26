@@ -1,12 +1,14 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 61ad149cdcd4a94b1fcdaa480ee6b3e9c73eab98de805c1a5000bcda904cfda7 -->
+<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
 
 [← NeverD プロジェクト](project.md)
 
 # NeverD ドキュメント
 
 プロジェクト概要・ビルド・CLI はリポジトリ README にあります。コントリビューター向けの設計・テスト資料をここにまとめています。
+
+Linux または macOS では `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh` でスタンドアロン CLI をインストールまたは更新します。Windows PowerShell では `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` を使います。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` で固定し、続けて `neverd update` を実行できます。macOS の CLI パッケージは未署名です。Gatekeeper が `neverd` を止める場合は `xattr -dr com.apple.quarantine ~/.neverd` を実行してください。
 
 **モバイル対応（実験的 CLI）：** `neverd mobile` は [Android](android.md) の APK、DEX、smali から Java を、[iOS](ios.md) の IPA、`.app`、Mach-O からネイティブ C と対応する Objective-C/Swift ソースを復元します。JSON レポートは結果とカバレッジを示します。[モバイル概要](mobile.md)から始め、各プラットフォームのガイドでコマンドと制約を確認してください。
 

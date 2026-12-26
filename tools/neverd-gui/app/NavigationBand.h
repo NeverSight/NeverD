@@ -38,12 +38,15 @@ protected:
 
 private:
   void requestOverview();
+  void setHover(std::optional<int> x);
+  QString location(Address address) const;
   QRect trackRect() const;
   std::optional<Address> addressAtX(int x) const;
   Session &session_;
   AddressSpace &space_;
   QByteArray classes_;
   std::optional<Address> current_;
+  std::optional<int> hoverX_;
   QTimer refresh_;
   quint64 serial_ = 0;
 };

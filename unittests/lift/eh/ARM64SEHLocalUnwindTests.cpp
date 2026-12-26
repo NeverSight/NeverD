@@ -253,6 +253,7 @@ BinaryImage makeImage(Shape S, bool RegisterStub = true) {
 struct Certified {
   std::vector<LowSEHLocalUnwind> Sites;
   std::vector<LowSEHLocalUnwindRefusal> Refused;
+  LowSEHHandlerUnwinds Handlers;
   std::string Error;
 };
 
@@ -265,9 +266,9 @@ Certified certify(const BinaryImage &Img) {
   const std::map<va_t, const LowFunc *> Bodies{{Funclet, &Handler}};
   size_t Work = limits::kMaxSEHEstablisherFrameWork;
   Certified Result;
-  auto Sites =
-      certifyLowSEHLocalUnwinds(Parent, Img, getTargetRegInfo(Arch::AArch64),
-                                Bodies, Work, nullptr, &Result.Refused);
+  auto Sites = certifyLowSEHLocalUnwinds(
+      Parent, Img, getTargetRegInfo(Arch::AArch64), Bodies, Work, nullptr,
+      &Result.Refused, &Result.Handlers);
   if (Sites)
     Result.Sites = std::move(*Sites);
   else

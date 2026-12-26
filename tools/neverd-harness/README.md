@@ -1324,14 +1324,20 @@ messages. A new chat can display a model name and available levels without a
 worker or keychain lookup. A saved chat opens even if the model configuration
 is no longer valid: start typing or open the effort menu to load the choices.
 Only sending connects the analysis tools to the current workbench session
-through the bundled worker and its local query bridge. Clicking an address
-evidence link navigates in the current workbench.
+through the bundled worker and its local query bridge.
+
+A citation opens a read-only preview above the composer, without moving the
+workbench or taking the keyboard away from chat. Choose a different citation
+to replace it; click the same one or press **Esc** to dismiss it. Saved
+evidence can be read offline. **Open in workbench** checks a live location
+again, then hides chat and focuses the workbench. Use **Back to chat** to
+recover the conversation, draft and window placement.
 
 While a response is running, its bubble shows the latest tool action. Expand
 **Execution** to see the recorded tool names, analysis objects, addresses,
 completion states and elapsed times. Filter to **Failed** to inspect the
 selected error and copy a single summary or the failed calls together.
-Activate a tool row with evidence to navigate to its address.
+Activate a tool row with evidence to open the same preview.
 
 Hiding the panel keeps the conversation and active request. Switching projects
 or disabling the plugin closes that project's connection and cancels its run.

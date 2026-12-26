@@ -8010,6 +8010,20 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     if (!TargetFeatures.empty())
       OS << "__attribute__((target(\"" << TargetFeatures << "\")))\n";
 
+    // A word of the entry stack kept in a slot nothing reads prints nothing.
+    if (UsesEntryStack) {
+      UsesEntryStack = false;
+      std::function<void(const ExprPtr &)> Reads = [&](const ExprPtr &E) {
+        if (!E || UsesEntryStack)
+          return;
+        UsesEntryStack = E->Kind == ExprKind::IncomingStack;
+        E->forEachChildExpr(Reads);
+      };
+      walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+        if (!Analysis.DeadStmts.count(&Stmt))
+          forEachExpr(Stmt, Reads);
+      });
+    }
     const bool EntryStack = UsesEntryStack && (Opts.TheArch == Arch::X86 ||
                                                Opts.TheArch == Arch::X64);
     const bool NativeEntry =

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that extending an offline TCP input completes only its pending call."""
+"""Check offline TCP replay from connection attempts through read readiness."""
 import argparse
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 
 def check_prefix(before, after, operation, result):
-    """Compare every field, including the arguments and site of the pending call."""
+    """Compare the full prefix. A None result must leave both call lists unchanged."""
     pending = []
     for name, old, new in (
         ("native", before["android"]["native_calls"], after["android"]["native_calls"]),
@@ -20,11 +20,31 @@ def check_prefix(before, after, operation, result):
         for index, event in enumerate(old):
             if event["result"] is None:
                 pending.append(event["name"] if name == "native" else int(event["number"], 16))
-                event = dict(event, result=f"{result & ((1 << 64) - 1):x}")
+                if result is not None:
+                    event = dict(event, result=f"{result & ((1 << 64) - 1):x}")
             if new[index] != event:
                 raise AssertionError(f"{name}[{index}]: expected {event}, got {new[index]}")
+        if result is None and len(new) != len(old):
+            raise AssertionError(f"{name} advanced past pending {operation}")
     if pending != [operation]:
         raise AssertionError(f"expected pending {operation}, got {pending}")
+
+
+def exhausted(attempt, peer):
+    return ("TCP connection failure contract exhausted after 1 supplied failures "
+            f"(attempt {attempt} has no supplied result), peer_hex={peer['peer_hex']}")
+
+
+def missing_peer(attempt, index, peer):
+    return ("TCP peer has no matching offline connection attempt "
+            f"(attempt {attempt}, connection index {index} has no supplied result), "
+            f"peer_hex={peer['peer_hex']}")
+
+
+def insufficient_send(offset, requested, remaining, index):
+    return ("outgoing TCP stream exceeds its offline contract at "
+            f"stream offset {offset} (request size {requested}, size after max_send 2, "
+            f"bytes remaining {remaining}, connection index {index})")
 
 
 def replay(probe, fixture, backend, directory):
@@ -41,7 +61,7 @@ def replay(probe, fixture, backend, directory):
     buffer = 0x20000000
     size = 9 * 8
 
-    def run(entry, mode, network, words, diagnostic, *, errno, returned):
+    def run(entry, mode, network, words, diagnostic, *, errno, returned, clock=None):
         options = {
             "backend": backend, "linux_files": {"files": []},
             "linux_network": network,
@@ -54,6 +74,8 @@ def replay(probe, fixture, backend, directory):
                 "observe_memory_on_failure": True,
             },
         }
+        if clock is not None:
+            options["linux_time"] = clock
         request.write_text(json.dumps(options), encoding="utf-8")
         proc = subprocess.run([probe, fixture, "android-aarch64-api28-v1", request, report],
                               stderr=subprocess.PIPE, text=True)
@@ -61,7 +83,7 @@ def replay(probe, fixture, backend, directory):
             raise RuntimeError(f"{fixture.name}: probe exited {proc.returncode}: {proc.stderr}")
         data = json.loads(report.read_bytes())
         stop = ("unsupported_service", None) if diagnostic else ("returned", f"{returned:x}")
-        if (data["stop_reason"], data["return_value"]) != stop or diagnostic not in data["diagnostic"]:
+        if (data["stop_reason"], data["return_value"]) != stop or diagnostic != data["diagnostic"]:
             raise AssertionError(f"{fixture.name}: {entry}({mode}): expected {stop} {diagnostic}, "
                                  f"got {data['stop_reason']} {data['return_value']} {data['diagnostic']}")
         expected = struct.pack(f"<{len(words)}q", *words).ljust(size, b"\xa5")
@@ -83,14 +105,16 @@ def replay(probe, fixture, backend, directory):
 
     # Appending without fixing the count's position moves it behind the new
     # exact peer. The guest must then stop *earlier*, not consume that error.
-    failures(2, False, [0], "attempt 2, connection index 1 has a different peer")
+    failures(2, False, [0], "TCP peer has no matching offline connection attempt "
+             "(attempt 2, connection index 1 has a different peer), "
+             "peer_hex=0200232a7f0000010000000000000000")
     words = [0, -1, 13]
-    before = failures(1, False, words, "attempt 3 has no supplied result")
+    before = failures(1, False, words, exhausted(3, peers[1]))
     # dlsym and libc syscall publish -1 and errno. Raw SVC preserves the
     # caller's seed (73) and returns the negative kernel error itself.
     for entries, operation, result, error, diagnostic in (
-        (2, "connect", -1, 110, "attempt 4, connection index 2 has no supplied result"),
-        (3, "syscall", -1, 113, "attempt 5, connection index 3 has no supplied result"),
+        (2, "connect", -1, 110, missing_peer(4, 2, peers[2])),
+        (3, "syscall", -1, 113, missing_peer(5, 3, peers[3])),
         (4, 203, -4, 73, ""),
     ):
         words.extend([result, error])
@@ -114,16 +138,49 @@ def replay(probe, fixture, backend, directory):
         selected = mode // 2
         connections = [dict(peers[0]), dict(peers[0])]
         connections[1 - selected]["expected_send_hex"] = "00ff"
-        retry = stream(mode, [], "attempt 2 has no supplied result")
-        reuse = stream(mode, connections[:1], "attempt 3, connection index 1 has no supplied result")
+        retry = stream(mode, [], exhausted(2, peers[0]))
+        reuse = stream(mode, connections[:1], missing_peer(3, 1, peers[0]))
         check_prefix(retry, reuse, "connect", 0)
-        pending = stream(mode, connections,
-                         "stream offset 0 (request size 2, size after max_send 2, "
-                         f"bytes remaining 0, connection index {selected})")
+        pending = stream(mode, connections, insufficient_send(0, 2, 0, selected))
         check_prefix(reuse, pending, "connect", 0)
         connections[selected]["expected_send_hex"] = "00ff"
         sent = stream(mode, connections, "")
         check_prefix(pending, sent, "syscall" if mode & 1 else "send", 2)
+
+    def send_poll(mode, expected, words, diagnostic="", **schedule):
+        connection = dict(peers[0], max_send=2, expected_send_hex=expected, **schedule)
+        clock = {"advance_on_idle": True,
+                 "clocks": [{"id": 1, "seconds": 10, "nanoseconds": 999_500_000}]}
+        return run("network_send_poll", mode, {"connections": [connection]}, words, diagnostic,
+                   errno=73, returned=0, clock=clock)
+
+    for mode in (0, 1):
+        # The first send is capped at two bytes. write on a duplicate must
+        # start there, not at the four bytes requested or a new FD cursor.
+        first = send_poll(mode, "00", [], insufficient_send(0, 4, 1, 0))
+        second = send_poll(mode, "00ff", [2], insufficient_send(2, 2, 0, 0))
+        check_prefix(first, second, "syscall" if mode else "sendto", 2)
+        wrong = send_poll(mode, "00ff4214", [2],
+                          "outgoing TCP bytes differ from the offline contract at stream offset 3 "
+                          "(buffer offset 1): expected 0x14, actual 0x13 (connection index 0)")
+        check_prefix(second, wrong, "write", None)
+        sent = "00ff4213"
+        missing = ("socket readiness has no offline observation "
+                   "(TCP connection index 0, read readiness), sent bytes 4")
+        waiting = send_poll(mode, sent, [2, 2], missing)
+        check_prefix(second, waiting, "write", 2)
+
+        # A send does not imply a response. Silence must cover the entire
+        # wait, and data arriving exactly at the deadline wins over timeout.
+        short = send_poll(mode, sent, [2, 2], missing + ", receive quiet through 999999 ns elapsed",
+                          receive_quiet_after_connect_ns=999_999)
+        check_prefix(waiting, short, "poll", None)
+        timeout = send_poll(mode, sent, [2, 2, 0, 0, 11, 500_000],
+                            receive_quiet_after_connect_ns=1_000_000)
+        check_prefix(short, timeout, "poll", 0)
+        event = {"after_send": 4, "ready_at_ns": 1_000_000, "receive_hex": "5a"}
+        ready = send_poll(mode, sent, [2, 2, 1, 1, 11, 500_000, 0x5a], receive_events=[event])
+        check_prefix(waiting, ready, "poll", 1)
 
 
 def main():

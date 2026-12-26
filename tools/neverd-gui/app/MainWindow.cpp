@@ -2055,9 +2055,11 @@ void MainWindow::connectSession() {
     updateActions();
     disassembly_->focusContent();
     openPendingLink();
-    if (QSettings().value(settings::AutoSignatures).toBool() &&
-        !QFileInfo(Session::bundledSignatureTree()).isDir())
-      signatureLibrary_->offerDownload(true);
+    if (QSettings().value(settings::AutoSignatures).toBool()) {
+      const auto tree = Session::bundledSignatureTree();
+      if (!QFileInfo(tree).isDir())
+        signatureLibrary_->offerDownload(tree);
+    }
     // Scripted command lines run once the opening state has settled.
     if (!pendingCommands_.isEmpty())
       QTimer::singleShot(
@@ -2960,8 +2962,9 @@ void MainWindow::connectActions() {
       session_.loadSignatures(path, true);
   });
   on(ActionId::FileLoadBundledSignatures, [this] {
-    if (!QFileInfo(Session::bundledSignatureTree()).isDir())
-      signatureLibrary_->offerDownload(true);
+    const auto tree = Session::bundledSignatureTree();
+    if (!QFileInfo(tree).isDir())
+      signatureLibrary_->offerDownload(tree);
     else
       session_.loadBundledSignatures();
   });
@@ -5351,7 +5354,8 @@ void MainWindow::showCheckUpdates(bool manual) {
     connect(updateDialog_, &SoftwareUpdateDialog::installRequested, this,
             &MainWindow::applyAvailableUpdate);
   }
-  updateDialog_->startCheck(manual);
+  if (!updateDialog_->isVisible())
+    updateDialog_->startCheck(manual);
   if (manual)
     showModelessDialog(updateDialog_, this);
 }

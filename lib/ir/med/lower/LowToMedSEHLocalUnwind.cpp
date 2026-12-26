@@ -324,13 +324,12 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   if (ArgRegs.size() < 2 || !Pointer)
     return;
   size_t Work = limits::kMaxSEHEstablisherFrameWork;
-  std::set<va_t> HandlerTargets;
-  std::map<va_t, va_t> HandlerResumes;
+  LowSEHHandlerUnwinds HandlerUnwinds;
   std::vector<LowSEHLocalUnwind> Sites;
   if (EH) {
     auto Certified = certifyLowSEHLocalUnwinds(
         Low, *Image, TRI, Bodies, Work, CallUnreadGPRs, /*Refused=*/nullptr,
-        &HandlerTargets, &HandlerResumes);
+        &HandlerUnwinds);
     if (!Certified) {
       // An uncertified call keeps its runtime form.
       llvm::consumeError(Certified.takeError());
@@ -346,10 +345,13 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
       return;
     BlockAt.emplace(Block.StartAddr, Block.Id);
   }
-  for (va_t Target : HandlerTargets)
-    if (BlockAt.count(Target))
+  for (const auto &[Target, Handlers] : HandlerUnwinds.Targets)
+    if (BlockAt.count(Target)) {
       Func.SEHHandlerUnwindTargets.insert(Target);
-  for (const auto &[Handler, Target] : HandlerResumes)
+      Func.SEHUnwindingHandlers.emplace(Target, Handlers);
+    }
+  Func.SEHResumeReturnValue = HandlerUnwinds.ResumeReturnValue;
+  for (const auto &[Handler, Target] : HandlerUnwinds.Resumes)
     if (Func.SEHHandlerUnwindTargets.count(Target))
       Func.SEHHandlerResumes.emplace(Handler, Target);
   if (!Func.SEHHandlerUnwindTargets.empty())
@@ -601,7 +603,7 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
       Invoke = At(std::move(Invoke));
       RegisterCallSlot = 0;
       CallArgumentsFrom = 0;
-      DispatchCallDefinedArgs = 0;
+      DispatchCallSetup = {};
       MedBlock Setup;
       applyCallRegisterEffect(Setup, Invoke, Source, /*TailCall=*/false);
       // A handler that ignores the flag still receives it: an unread slot's

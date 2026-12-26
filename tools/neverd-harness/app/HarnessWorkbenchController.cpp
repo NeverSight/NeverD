@@ -13,12 +13,15 @@
 #include "project/EvidenceStore.h"
 #include "runtime/ExecutionTrace.h"
 #include "runtime/SessionUsage.h"
+#include "runtime/WorkbenchLink.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QLockFile>
+#include <algorithm>
 #include <utility>
 
 namespace neverd::harness {
@@ -99,18 +102,74 @@ QVariantList WorkbenchConversation::execution(const QString &runId,
                   : QVariantList{};
 }
 
-QString WorkbenchConversation::evidenceIssue(const QString &id) const {
-  if (Snapshot) {
-    QJsonObject record;
-    QString error;
-    if (!EvidenceStore::read(*Snapshot, id, record, error))
-      return error;
-    if (record["address"].toString().isEmpty())
-      return QCoreApplication::translate(
-          "neverd::harness::HarnessWorkbench",
-          "This evidence does not have a code address.");
+QJsonObject
+HarnessController::workbenchEvidence(const WorkbenchConversation *preview,
+                                     const QString &id,
+                                     bool includePage) const {
+  // Saved chats can be inspected without opening a writer, reading model
+  // settings or attaching a worker. Do not change the desktop inspector.
+  const bool connected = WorkbenchClient && !ActiveId.isEmpty();
+  const Project *project = nullptr;
+  if (connected)
+    project = findProject(ActiveId);
+  else if (preview && preview->Snapshot)
+    project = &*preview->Snapshot;
+  if (!project)
+    return {{"error", historicalEvidence()}};
+
+  QJsonObject record;
+  QString error;
+  if (!EvidenceStore::read(*project, id, record, error))
+    return {{"error", error}};
+
+  // Scope both previews and jumps to the displayed chat. A Markdown
+  // link is not permission to read a different run or navigate from it.
+  const auto messages = connected ? activeConversation()["messages"].toArray()
+                                  : preview->Messages;
+  const auto run = record["runId"].toString();
+  if (run.isEmpty() || std::none_of(messages.cbegin(), messages.cend(),
+                                    [&run](const QJsonValue &value) {
+                                      return value.toObject()["runId"] == run;
+                                    }))
+    return {{"error", tr("This conversation is no longer available.")}};
+
+  // Never forward the descriptor, arguments or provider metadata. Every
+  // explicit open reads the record again; a preview is not a jump token.
+  QJsonObject result;
+  if (includePage) {
+    auto text = record["text"].toString();
+    // As in EvidenceView, omit only the matching transport header. The
+    // displayed page and addresses inside it are always inert plain text.
+    const auto end = text.indexOf('\n');
+    if (end > 0 && text.startsWith('{')) {
+      const auto header =
+          QJsonDocument::fromJson(text.left(end).toUtf8()).object();
+      if (header["revision"] == record["revision"] &&
+          (header.contains("representation") || header.contains("address")))
+        text.remove(0, end + 1);
+    }
+    result.insert("text", text);
+    result.insert("tool", record["tool"]);
+    result.insert("hasMore", record["nextOffset"].toInteger(-1) >= 0);
   }
-  return HarnessController::historicalEvidence();
+  const auto *runtime = Runtimes.value(activeSession());
+  if (runtime && !WorkbenchAttachment.isEmpty() &&
+      runtime->ownsAttachedSession(record["objectId"].toString(),
+                                   record["analysisSession"].toString())) {
+    if (const auto location = workbench::attachedLocation(record);
+        !location.isEmpty()) {
+      result.insert("address", location["address"]);
+      result.insert("revision", location["revision"]);
+      return result;
+    }
+  }
+  const auto reason = record["address"].toString().isEmpty()
+                          ? QCoreApplication::translate(
+                                "neverd::harness::HarnessWorkbench",
+                                "This evidence does not have a code address.")
+                          : historicalEvidence();
+  result.insert(includePage ? "hint" : "error", reason);
+  return result;
 }
 
 bool HarnessController::reloadWorkbenchModel(QString &error) {
