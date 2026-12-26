@@ -40,6 +40,7 @@
 #include "neverd/backend/llvm/X86/X86SgxNative.h"
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/decode/InstructionRelocations.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -9176,6 +9177,7 @@ enum class DefaultSource {
   OtherSlot,
   Select,
   ScheduledSelect,
+  JoinedSelects,
   Join
 };
 
@@ -9193,7 +9195,8 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
     const bool Cached =
         Source == DefaultSource::SameSlot || Source == DefaultSource::OtherSlot;
     if (Source == DefaultSource::Select ||
-        Source == DefaultSource::ScheduledSelect) {
+        Source == DefaultSource::ScheduledSelect ||
+        Source == DefaultSource::JoinedSelects) {
       // Set the scalar to the same bits, then use a conditional move to
       // select the first argument's default without a control-flow join.
       Code =
@@ -9201,7 +9204,20 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
                                       0x48, 0x85, 0xff, 0x48, 0x0f, 0x44, 0xfe}
                : std::vector<uint8_t>{0xba, 0,    0x20, 0,    0,
                                       0x85, 0xc0, 0x0f, 0x44, 0xc2};
-      if (Source == DefaultSource::ScheduledSelect) {
+      if (Source == DefaultSource::JoinedSelects) {
+        // Two edges select a fallback with opposite conditions. The
+        // third supplies the incoming argument without a conditional move.
+        auto Edge = Code;
+        const uint8_t Size = Edge.size();
+        Code = {0x85, 0xd2, 0x74, uint8_t(Size + 6),
+                0x85, 0xc9, 0x74, uint8_t(Size * 2 + 2)};
+        Code.insert(Code.end(), Edge.begin(), Edge.end());
+        Code.insert(Code.end(), {0xeb, Size});
+        Edge[Size - 2] = 0x45; // cmovne
+        Code.insert(Code.end(), Edge.begin(), Edge.end());
+      }
+      if (Source == DefaultSource::ScheduledSelect ||
+          Source == DefaultSource::JoinedSelects) {
         // Another argument is materialized between the CMOV and the call.
         if (Wide)
           Code.insert(Code.end(), {0x48, 0xc7, 0xc6, 0, 0x20, 0, 0});
@@ -9363,6 +9379,26 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
           Args = F.CallInfos.front().Args;
         }
         ASSERT_EQ(Args.size(), 2u) << C.str();
+        if (Source == DefaultSource::JoinedSelects) {
+          using Role = ConstantAddressProvenance;
+          unsigned Defaults = 0;
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops) {
+              if (Op.Dead || Op.Opcode != NdOp::SELECT)
+                continue;
+              for (const auto &V : llvm::ArrayRef(Op.Inputs).slice(1, 2))
+                if (V.isConst() && V.ConstVal == SiteTable) {
+                  EXPECT_EQ(V.Provenance == Role::DataAddress, Match)
+                      << C.str();
+                  if (Match)
+                    EXPECT_EQ(V.AddressOwnerVA, SiteTable);
+                  ++Defaults;
+                }
+            }
+          EXPECT_EQ(Defaults, 2u) << C.str();
+          EXPECT_NE(Args[1].Provenance, Role::DataAddress);
+          return;
+        }
         if (Source != DefaultSource::None) {
           using Role = ConstantAddressProvenance;
           const MedVar *Stored = nullptr;
@@ -9431,6 +9467,11 @@ TEST(X86LinuxKernelSource, PointerDefaultSurvivesScheduledArgumentSetup) {
   checkPointerOccurrence(ParameterOrigin::Direct, false,
                          DefaultSource::ScheduledSelect);
   checkPointerOccurrence(ParameterOrigin::Direct, false, DefaultSource::Join);
+}
+
+TEST(X86LinuxKernelSource, PointerDefaultFollowsEachSelectedIncomingValue) {
+  checkPointerOccurrence(ParameterOrigin::Direct, false,
+                         DefaultSource::JoinedSelects);
 }
 
 TEST(X86LinuxKernelSource, EmbeddedDwarfRelocatesOnlyThePointerOccurrence) {
@@ -16371,6 +16412,215 @@ TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
       });
       if (K == Match)
         EXPECT_TRUE(SawInitializer);
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
+  enum Case {
+    Match,
+    Unnamed,
+    Push,
+    Register,
+    Missing,
+    WrongOwner,
+    WrongWidth,
+    WrongAddend,
+    OtherField,
+    Duplicate,
+    PerCPU
+  };
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    const bool Wide = A == Arch::X64;
+    for (Case K : {Match, Unnamed, Push, Register, Missing, WrongOwner,
+                   WrongWidth, WrongAddend, OtherField, Duplicate, PerCPU}) {
+      if (!Wide && K == WrongAddend)
+        continue;
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(K);
+      // Initialize a local cursor and pass its address. The second
+      // argument has the same bits. Give only one field a relocation.
+      std::vector<uint8_t> Code =
+          Wide ? std::vector<uint8_t>{0x48, 0x83, 0xec, 8, 0x48, 0xc7, 4, 0x24}
+               : std::vector<uint8_t>{0x83, 0xec, 4, 0xc7, 4, 0x24};
+      if (K == Push)
+        Code = {0x68};
+      const auto Field = Entry + Code.size();
+      Code.insert(Code.end(), {0x10, 0x20, 0, 0});
+      if (Wide)
+        Code.insert(Code.end(), {0x48, 0x89, 0xe7, 0x48, 0xc7, 0xc6});
+      else
+        Code.insert(Code.end(), {0x89, 0xe0, 0xba});
+      const auto Argument = Entry + Code.size();
+      Code.insert(Code.end(), {0x10, 0x20, 0, 0});
+      Code.insert(Code.end(), {0xe8, uint8_t(Wide ? 5 : 4), 0, 0, 0});
+      if (Wide)
+        Code.insert(Code.end(), {0x48, 0x83, 0xc4, 8, 0xc3});
+      else
+        Code.insert(Code.end(), {0x83, 0xc4, 4, 0xc3});
+      const auto Callee = Code.size();
+      if (Wide)
+        Code.insert(Code.end(), {0x48, 0x8b, 7, 0x48, 0x31, 0xf0, 0xc3});
+      else
+        Code.insert(Code.end(), {0x8b, 0, 0x31, 0xd0, 0xc3});
+      auto I = linkedSiteImage(
+          A, std::move(Code), K == PerCPU ? ".data..percpu" : ".init.data", 64);
+      I.LoadsAtLinkAddress = true;
+      I.Symbols.front().Size = Callee;
+      if (K != Unnamed)
+        I.addSymbol("cursor_data", SiteTable + 16, 16).Origin =
+            NameOrigin::Stated;
+      I.addSymbol("consume", Entry + Callee, Wide ? 7 : 5, true).Origin =
+          NameOrigin::Stated;
+      if (K != Missing) {
+        RelocationEntry R;
+        R.SectionName = Wide ? ".rela.text" : ".rel.text";
+        R.HasExplicitAddend = Wide;
+        R.Address = K == Register ? Argument : Field + (K == OtherField);
+        R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
+                      : unsigned(llvm::ELF::R_386_32);
+        if (K == WrongWidth)
+          R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_64)
+                        : unsigned(llvm::ELF::R_386_16);
+        R.Addend = Wide ? 16 + (K == WrongAddend) : 0;
+        auto &Sym = R.ELF.emplace().Symbol.emplace();
+        Sym.Type = K == Push ? llvm::ELF::STT_OBJECT : llvm::ELF::STT_SECTION;
+        if (K == Push)
+          Sym.Size = 32;
+        Sym.SectionIndex = 2;
+        Sym.Value = K == WrongOwner ? SiteData : SiteTable;
+        if (K == Duplicate) {
+          I.Relocations.push_back(R);
+          R.ELF->Ordinal = 1;
+        }
+        I.Relocations.push_back(std::move(R));
+      }
+      readX86LinuxPatchSites(I);
+      Decoder D;
+      ASSERT_TRUE(D.init(I));
+      DecodedInsn DI;
+      const auto Move = Argument - (Wide ? 3 : 1);
+      const unsigned Size = Wide ? 7 : 5;
+      ASSERT_EQ(D.decodeOne(I.readVA(Move, Size), Size, Move, DI), Size);
+      const auto Fields = instructionRelocations(I, DI);
+      // Register-only materialization still needs a use-site proof.
+      EXPECT_TRUE(Fields.Addresses.empty());
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        bool Found = false;
+        const bool Cursor = K == Match || K == Push || K == Unnamed;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops) {
+            if (Op.Dead)
+              continue;
+            if (Op.Opcode != NdOp::STORE || Op.Addr < Field - 4 ||
+                Op.Addr >= Field)
+              continue;
+            const auto &Value = Op.Inputs[1];
+            if (!Value.isConst() || Value.ConstVal != SiteTable + 16)
+              continue;
+            Found = true;
+            EXPECT_EQ(Value.Provenance ==
+                          ConstantAddressProvenance::DataAddress,
+                      Cursor)
+                << C.str();
+            if (Cursor)
+              EXPECT_EQ(Value.AddressOwnerVA, SiteTable);
+          }
+        EXPECT_TRUE(Found) << C.str();
+        if (Cursor)
+          EXPECT_FALSE(C.contains("= 0x2010;")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedDataSlotMatchesItsI386Comparison) {
+  enum Case { Match, NoSlot, NoField, WrongValue, WrongOwner, ShortSlot };
+  for (auto K : {Match, NoSlot, NoField, WrongValue, WrongOwner, ShortSlot}) {
+    SCOPED_TRACE(K);
+    // cmp dword ptr [cursor], sentinel; setne al; movzx eax, al; ret
+    auto I = linkedSiteImage(Arch::X86,
+                             {0x81, 0x3d, 0, 0x21, 0, 0, 0x10, 0x20, 0, 0, 0x0f,
+                              0x95, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3},
+                             ".data.rel", 32);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("cursor", SiteData, K == ShortSlot ? 2 : 4).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("sentinel", SiteTable + 16, 16).Origin = NameOrigin::Stated;
+    llvm::support::endian::write32le(I.Segments.back().Data.data() +
+                                         (SiteData - SiteTable),
+                                     SiteTable + (K == WrongValue ? 17 : 16));
+    auto Add = [&](va_t At, const char *Name) {
+      RelocationEntry R;
+      R.Address = At;
+      R.SectionName = Name;
+      R.Type = llvm::ELF::R_386_32;
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.Type = llvm::ELF::STT_OBJECT;
+      Sym.SectionIndex = 2;
+      Sym.Value = SiteTable + 16;
+      Sym.Size = 16;
+      I.Relocations.push_back(std::move(R));
+    };
+    if (K != NoField)
+      Add(Entry + 6, ".rel.text");
+    if (K != NoSlot)
+      Add(SiteData, K == WrongOwner ? ".rel.text" : ".rel.data");
+    readX86LinuxPatchSites(I);
+    EXPECT_EQ(I.DataPtrRelocSlots.count(SiteData), K == Match);
+    if (K == Match)
+      checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("= 0x2010;")) << C.str();
+        EXPECT_FALSE(C.contains("= 8208;")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      });
+  }
+}
+
+TEST(X86LinuxKernelSource, RetainedPointerComparedInPlaceUsesObjectExtent) {
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    const bool Wide = A == Arch::X64;
+    for (bool Fits : {false, true}) {
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(Fits);
+      // cmp [arg0], &object; sete al; movzx eax, al; ret
+      std::vector<uint8_t> Code = Wide ? std::vector<uint8_t>{0x48, 0x81, 0x3f}
+                                       : std::vector<uint8_t>{0x81, 0x38};
+      const auto Field = Entry + Code.size();
+      Code.insert(Code.end(),
+                  {0x10, 0x20, 0, 0, 0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), ".rodata", 32);
+      I.LoadsAtLinkAddress = true;
+      RelocationEntry R;
+      R.SectionName = Wide ? ".rela.text" : ".rel.text";
+      R.Address = Field;
+      R.HasExplicitAddend = Wide;
+      R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
+                    : unsigned(llvm::ELF::R_386_32);
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.SectionIndex = 2;
+      Sym.Type = llvm::ELF::STT_OBJECT;
+      Sym.Value = SiteTable + 16;
+      Sym.Size = Fits ? 16 : 17;
+      I.Relocations.push_back(std::move(R));
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        bool Seen = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+                Op.Inputs[1].ConstVal == SiteTable + 16 &&
+                (Op.Opcode == NdOp::INT_SUB || Op.Opcode == NdOp::INT_EQUAL ||
+                 Op.Opcode == NdOp::INT_NOTEQUAL)) {
+              Seen = true;
+              EXPECT_EQ(Op.Inputs[1].Provenance ==
+                            ConstantAddressProvenance::DataAddress,
+                        Fits)
+                  << C.str();
+            }
+        EXPECT_TRUE(Seen) << C.str();
+      });
     }
   }
 }

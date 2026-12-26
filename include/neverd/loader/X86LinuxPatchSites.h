@@ -76,13 +76,19 @@ struct X86LinuxPatchSites {
   std::vector<va_t> FtraceSites;
   std::vector<va_t> StaticCallEntries;
 
-  // Sorted, contiguous .rel.<code> runs already held by the image.
+  // Sorted, contiguous .rel[a].<code> runs already held by the image.
   // A missing field in a stripped image is not evidence of a scalar.
   struct RelocationRun {
     size_t First;
     size_t Count;
   };
-  llvm::DenseMap<va_t, RelocationRun> I386CodeRelocations;
+  llvm::DenseMap<va_t, RelocationRun> CodeRelocations;
+  /// Section owning a linked absolute data immediate at the end of the
+  /// decoded instruction. The operand role and width come from the decoder.
+  std::optional<va_t> dataImmediateOwner(const BinaryImage &Image, va_t At,
+                                         unsigned Size, unsigned Width,
+                                         va_t Target) const;
+
   bool hasUnrelocatedLea(const BinaryImage &Image, va_t At,
                          unsigned Size) const;
 

@@ -9331,6 +9331,23 @@ Move unrelated argument setup after the select. A mismatched destination
 invalidates the store proof only; a mismatched callee extent invalidates
 both. A scalar argument with the same bits must remain numeric throughout.
 
+Also merge two conditional moves and one unmodified argument before
+the call. Both selected defaults must relocate, but a same-valued
+scalar formal must not. Change the callee extent to invalidate both
+defaults.
+
+For a retained absolute relocation, initialize a stack cursor and pass its
+address alongside a second immediate with identical bits. Move the record
+between the two fields. Check the STORE and the register field independently in
+HighC, LLVMC and LLVMC-O0. Cover missing, duplicate, wrong-width, displaced,
+wrong-owner and mismatched-addend records, and a nonzero per-CPU template.
+Remove the symbol from the cursor target and verify that an unnamed
+address still moves. For an in-memory comparison, vary the target
+extent, the slot width, its initial value and both relocation records. Exercise both the direct write and the conditional helper call.
+In execution checks, move the data and run the tokenizer on empty and
+multi-token buffers. Check cursor advancement, delimiter restoration and
+subsequent calls, not just the first delimiter string.
+
 On i386, compare EAX/EDX plus two stacked words with
 the corresponding live-ECX case. Check both the wrapper definition and
 the omitted callee declaration; errors on both sides can cancel. With a

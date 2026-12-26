@@ -56,16 +56,17 @@ bool headSymbol(const Symbol &S, unsigned Word) {
 // table or an out-of-order field makes absence inconclusive.
 void indexCodeRun(const BinaryImage &Image, size_t First,
                   X86LinuxPatchSites &Sites) {
+  const bool Wide = Image.Arch == Arch::X64;
   const auto &R = Image.Relocations[First];
   if (!R.ELF || R.ELF->Source != ELFRelocationSource::SectionTable ||
-      R.ELF->Ordinal || R.HasExplicitAddend)
+      R.ELF->Ordinal || R.HasExplicitAddend != Wide)
     return;
   const auto *S = Image.getSectionFor(R.Address);
   auto Name = llvm::StringRef(R.SectionName);
-  if (!S || !S->isExecutable() || !Name.consume_front(".rel") ||
-      Name != S->Name)
+  if (!S || !S->isExecutable() ||
+      !Name.consume_front(Wide ? ".rela" : ".rel") || Name != S->Name)
     return;
-  auto [It, Inserted] = Sites.I386CodeRelocations.try_emplace(
+  auto [It, Inserted] = Sites.CodeRelocations.try_emplace(
       S->VA, X86LinuxPatchSites::RelocationRun{First, 1});
   auto &Run = It->second;
   if (!Inserted) {
@@ -77,7 +78,8 @@ void indexCodeRun(const BinaryImage &Image, size_t First,
     if (!Next.ELF || Next.ELF->TableFileOffset != R.ELF->TableFileOffset ||
         !Next.ELF->Ordinal)
       break;
-    if (Next.ELF->Ordinal != Run.Count || Next.SectionName != R.SectionName ||
+    if (Next.ELF->Source != R.ELF->Source || Next.ELF->Ordinal != Run.Count ||
+        Next.HasExplicitAddend != Wide || Next.SectionName != R.SectionName ||
         Next.Address < Image.Relocations[I - 1].Address ||
         !S->contains(Next.Address)) {
       Run.Count = 0;
@@ -100,8 +102,8 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
   for (const auto &S : Image.Symbols) {
     if (headSymbol(S, Word) && circularLinks(Image, S.Addr, Word))
       Heads.insert(S.Addr);
-    if (Wide && S.Size == Word && !S.Name.empty() && !S.IsFunc &&
-        !S.IsSection && !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated)
+    if (S.Size == Word && !S.Name.empty() && !S.IsFunc && !S.IsSection &&
+        !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated)
       Words.insert(S.Addr);
   }
   llvm::DenseMap<va_t, llvm::SmallVector<va_t, 2>> Initializers;
@@ -141,13 +143,14 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
       First = std::min(First, S.VA);
   const unsigned Type =
       Wide ? unsigned(llvm::ELF::R_X86_64_32S) : unsigned(llvm::ELF::R_386_32);
+  const unsigned PointerType =
+      Wide ? unsigned(llvm::ELF::R_X86_64_64) : unsigned(llvm::ELF::R_386_32);
   for (const auto &[I, R] : llvm::enumerate(Image.Relocations)) {
     if (R.Address < First)
       continue;
-    if (!Wide && R.ELF && !R.ELF->Ordinal)
+    if (R.ELF && !R.ELF->Ordinal)
       indexCodeRun(Image, I, Sites);
-    const bool Slot =
-        Wide && R.Type == llvm::ELF::R_X86_64_64 && Words.contains(R.Address);
+    const bool Slot = R.Type == PointerType && Words.contains(R.Address);
     if ((!Slot && R.Type != Type) || R.HasExplicitAddend != Wide || !R.ELF ||
         R.ELF->Source != ELFRelocationSource::SectionTable || !R.ELF->Symbol ||
         !R.ELF->Symbol->isDefined())
@@ -159,12 +162,13 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
     // constant (e.g. a page offset). Require independent evidence of
     // pointer identity, not just a symbol with a nonzero size.
     const bool Code = Sym.Type == llvm::ELF::STT_FUNC;
-    if (Wide && (Code || (Sym.Type == llvm::ELF::STT_OBJECT &&
-                          !Heads.contains(Sym.Value)))) {
+    if ((Wide && Code) ||
+        (Sym.Type == llvm::ELF::STT_OBJECT && !Heads.contains(Sym.Value))) {
       const unsigned Width = Slot ? Word : 4;
       const auto *Storage = Image.getSectionFor(R.Address);
       auto Name = llvm::StringRef(R.SectionName);
-      if (!Sym.Size || R.Addend || !Storage || !Name.consume_front(".rela") ||
+      if (!Sym.Size || (Wide && R.Addend) || !Storage ||
+          !Name.consume_front(Wide ? ".rela" : ".rel") ||
           Storage->Name != Name ||
           Width > Storage->Size - (R.Address - Storage->VA) ||
           Image.hasBytePatchIn(R.Address, Width))
@@ -173,21 +177,28 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
       if (!Owner || !Owner->isReadable() || Code != Owner->isExecutable() ||
           Sym.Size > Owner->Size - (Sym.Value - Owner->VA) ||
           (Code ? !Image.isCodeRange(Sym.Value, Sym.Size)
-                : isLinkedPerCpuOffset(Image, Sym.Value)))
+                : (Owner->Name == ".data..percpu" ||
+                   isLinkedPerCpuOffset(Image, Sym.Value))))
         continue;
       const auto *Bytes = Image.readVA(R.Address, Width);
       if (!Bytes)
         continue;
+      // REL stores the addend in the word. Only pair an exact object
+      // address; an interior pointer does not initialize this sentinel.
+      const va_t Linked = Width == 8 ? readLE<uint64_t>(Bytes)
+                          : Wide
+                              ? llvm::SignExtend64<32>(readLE<uint32_t>(Bytes))
+                              : va_t(readLE<uint32_t>(Bytes));
+      if (Linked != Sym.Value)
+        continue;
       if (Slot) {
-        if (Storage->isWritable() && !Storage->isExecutable() &&
-            readLE<uint64_t>(Bytes) == Sym.Value)
+        if (Storage->isWritable() && !Storage->isExecutable())
           Initializers[Sym.Value].push_back(R.Address);
-      } else if (Image.isCodeRange(R.Address, Width) &&
-                 llvm::SignExtend64<32>(readLE<uint32_t>(Bytes)) == Sym.Value)
+      } else if (Image.isCodeRange(R.Address, Width))
         Literals.emplace_back(R.Address, Sym.Value);
       continue;
     }
-    if (Slot)
+    if (Wide && Slot)
       continue;
     const auto *Table = Sym.Type == llvm::ELF::STT_NOTYPE
                             ? Tables.lookup(Sym.SectionIndex)
@@ -847,12 +858,70 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
 
 } // namespace
 
+std::optional<va_t>
+X86LinuxPatchSites::dataImmediateOwner(const BinaryImage &Image, va_t At,
+                                       unsigned Size, unsigned Width,
+                                       va_t Target) const {
+  // A linked instruction can initialize or compare a pointer without
+  // dereferencing the immediate. Match only the retained field, not other
+  // uses of its bits (including an adjacent displacement).
+  const bool Wide = Image.Arch == Arch::X64;
+  if (Width != 4 || Size <= Width || !Image.isDataAddress(Target))
+    return std::nullopt;
+  const auto *Text = Image.getSectionFor(At);
+  if (!Text || Size > Text->Size - (At - Text->VA) ||
+      Image.hasBytePatchIn(At, Size))
+    return std::nullopt;
+  const auto Run = CodeRelocations.lookup(Text->VA);
+  if (!Run.Count)
+    return std::nullopt;
+  const va_t Field = At + Size - Width;
+  const auto Fields =
+      llvm::ArrayRef(Image.Relocations).slice(Run.First, Run.Count);
+  const auto It = llvm::lower_bound(
+      Fields, Field, [](const auto &R, va_t PC) { return R.Address < PC; });
+  const unsigned Type =
+      Wide ? unsigned(llvm::ELF::R_X86_64_32S) : unsigned(llvm::ELF::R_386_32);
+  if (It == Fields.end() || It->Address != Field || It->Type != Type ||
+      !It->ELF->Symbol ||
+      (It + 1 != Fields.end() && (It + 1)->Address < At + Size))
+    return std::nullopt;
+
+  // In REL the instruction bytes carry the only linked value. In
+  // RELA also check that the symbol and explicit addend reproduce it.
+  const auto *Bytes = Image.readVA(Field, Width);
+  if (!Bytes)
+    return std::nullopt;
+  const auto Bits = readLE<uint32_t>(Bytes);
+  const va_t Linked = Wide ? llvm::SignExtend64<32>(Bits) : va_t(Bits);
+  const auto &Sym = *It->ELF->Symbol;
+  if (Linked != Target || !Sym.isDefined() ||
+      Sym.SectionIndex >= llvm::ELF::SHN_LORESERVE || Target < Sym.Value ||
+      (Wide && (It->Addend < 0 || Target - Sym.Value != uint64_t(It->Addend))))
+    return std::nullopt;
+  // On i386 even a nonzero template address can be the displacement
+  // of an FS access. The CPU base is supplied separately at runtime.
+  const auto *Data = Image.getSectionFor(Target);
+  if (!Data || !Data->isReadable() || Data->isExecutable() ||
+      Data->Name == ".data..percpu")
+    return std::nullopt;
+  if (Sym.Type == llvm::ELF::STT_SECTION) {
+    if (Data->VA != Sym.Value)
+      return std::nullopt;
+  } else if (Sym.Type != llvm::ELF::STT_OBJECT || !Data->contains(Sym.Value) ||
+             Target - Sym.Value >= Sym.Size ||
+             Sym.Size > Data->Size - (Sym.Value - Data->VA)) {
+    return std::nullopt;
+  }
+  return Data->VA;
+}
+
 bool X86LinuxPatchSites::hasUnrelocatedLea(const BinaryImage &Image, va_t At,
                                            unsigned Size) const {
   const auto *S = Image.getSectionFor(At);
   if (!S || Image.hasBytePatchIn(At, Size) || S->Size - (At - S->VA) < Size)
     return false;
-  const auto Run = I386CodeRelocations.lookup(S->VA);
+  const auto Run = CodeRelocations.lookup(S->VA);
   if (!Run.Count)
     return false;
   auto Fields = llvm::ArrayRef(Image.Relocations).slice(Run.First, Run.Count);
@@ -1001,7 +1070,7 @@ void readX86LinuxPatchSites(BinaryImage &Image,
     registerFixups(Image, *Exceptions, *Sites);
   linkedDataFields(Image, *Sites, File);
   linkedFunctions(Image, *Sites, File);
-  if (!Sites->I386CodeRelocations.empty() || !Sites->Warnings.empty() ||
+  if (!Sites->CodeRelocations.empty() || !Sites->Warnings.empty() ||
       !Sites->FatalBugs.empty() || !Sites->Jumps.empty() ||
       !Sites->RegisterFixups.empty() || !Sites->ColdParts.empty() ||
       !Sites->Loggers.empty() || !Sites->FtraceSites.empty() ||

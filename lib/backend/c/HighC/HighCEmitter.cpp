@@ -5302,12 +5302,16 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                  (E.ConstProvenance == ConstantAddressProvenance::Address ||
                   E.ConstProvenance ==
                       ConstantAddressProvenance::DataAddress) &&
-                 Opts.dataAccessWidths()) {
-        // Unnamed data whose address the code proves and keeps as a value
-        // takes the name the listing gives it (`&qword_140C4EE80`), not a
-        // number, when the emitter knows how the listing names data.  An
-        // address inside a sized object reaches that object, declared whole
-        // above.
+                 (Opts.dataAccessWidths() ||
+                  (Opts.Image->X86LinuxSites &&
+                   E.ConstProvenance ==
+                       ConstantAddressProvenance::DataAddress &&
+                   E.AddressOwnerVA != InvalidVA))) {
+        // A listing can name this data by its access width. A retained
+        // kernel relocation proves an address even without that listing:
+        // a cursor may point at an unnamed zero byte rather than printable
+        // text. Keep the enclosing storage and the exact offset into it.
+        // A sized object containing an interior address was noted above.
         const auto Object = sizedObjectAt(E.ConstVal);
         if (!Object || Object->first == E.ConstVal) {
           noteImageAddress(E.ConstVal);

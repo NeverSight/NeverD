@@ -20504,6 +20504,33 @@ Only bind a second occurrence in a cache store if the other edge supplies
 the value loaded from the same slot. Do not type the condition, a different
 slot, or a duplicate numeric argument by association.
 
+When the formal consumes a multiway join, a predecessor can itself
+select the fallback. Follow the incoming SSA values to word-sized
+conditional moves in predecessor tails, stopping at calls. A direct
+constant can also enter the join. Do not extend the cache-store proof
+beyond a two-edge join with a matching load.
+
+A pointer written to a local cursor can escape through a pointer-to-pointer
+argument. Match retained Linux ELF relocations at the decoded immediate of
+a pointer-width MOV to memory or PUSH, before the store loses its field
+identity.
+The same evidence applies when CMP tests a pointer field in memory
+directly against an immediate, without a separate register load.
+Use sorted slices of the original code relocation tables. Check the linked
+word on i386 and the sign-extended 32-bit field and explicit addend
+on x86-64. Require a readable, non-code section and a matching section
+symbol or bounded object. A per-CPU template can supply a segment offset
+even with a nonzero link address. Leave it to the segment-offset proof.
+A writable pointer slot and a code literal that name the same bounded
+object must move together. Check both words, including implicit i386
+addends. A stored address can also point into anonymous storage, e.g.
+a zero byte that is not part of a printable string. Use the original
+storage bounds and offset even without a listing of data accesses.
+
+Do not extend the match to other operands with the same value. Register
+seeds need separate use-site evidence: moving a base without its matching
+subtrahend would corrupt a segment index derived from their difference.
+
 An unused formal is still passed. Without lockdep the initializers of a
 mutex, rwsem or wait queue still take the name and class key. On i386
 `__devres_alloc_node` receives the release callback, size and GFP flags

@@ -4904,7 +4904,10 @@ TEST(SysVCallContract, AnUndescribedImportKeepsBothItsResultRegisters) {
   EXPECT_EQ(High.find("__builtin_trap"), std::string::npos) << High;
   SCOPED_TRACE(High);
   compileAndRun(High + R"(
-double nd_test_outside(void) __asm__("outside");
+#define SYMBOL_PREFIX_(prefix) #prefix
+#define SYMBOL_PREFIX(prefix) SYMBOL_PREFIX_(prefix)
+double nd_test_outside(void)
+    __asm__(SYMBOL_PREFIX(__USER_LABEL_PREFIX__) "outside");
 double nd_test_outside(void) { return 4.5; }
 int main(void) { return twice() == 9 ? 0 : 1; }
 )");
