@@ -17524,6 +17524,12 @@ conflicting native service signatures, missing types and indirect results.
 `FastDecompile.Kernel*` checks the headings and calls that use those
 declarations, including unused stack arguments, partial register writes,
 an adjacent local and a callee with a truncated instruction.
+`FastPrototypeTests.cpp` states what functions take and return: a heading
+with an argument the code never reads, a call that passes what is stated and
+no more, a result stated as nothing, as a number and as four bytes, a
+statement the convention has no place for, code that reads more than is
+stated, an image with nothing stated, and the same text whole, by pages and
+through a reader.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add read as C's operations, and a conversion that rounds toward

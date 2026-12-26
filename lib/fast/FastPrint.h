@@ -388,6 +388,11 @@ private:
   /// The body's calls and jumps to named destinations, by statement.
   std::vector<uint32_t> NamedTransfers;
   llvm::SmallVector<std::pair<va_t, bool>, 4> NarrowedFrom;
+  /// What is stated of the function printed, or null.
+  const StatedFunction *Stated = nullptr;
+  /// Sets ParameterBytes to the widths \p Told states, as far as the text
+  /// keeps to them.
+  void stateParameters(const ArgumentShape &Told);
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
   /// The loops of the function printed whose last test could open them,
@@ -511,6 +516,9 @@ private:
   Shown floatBody(Value V, unsigned Parent);
   /// The text of \p V as the floating result a function returns.
   void floatResult(Value V);
+  /// The value \p V only widens, or puts in place of low bytes, where the
+  /// low \p Bytes of \p V are that value's: what a narrower result reads.
+  Value lowPart(Value V, unsigned Bytes) const;
   /// The bits \p V holds where it is a read at a constant address of
   /// memory the image never changes, or of bytes of one: the file's.
   std::optional<uint64_t> fixedBits(Value V) const;

@@ -1,0 +1,45 @@
+//===- FastPrototype.h - Stated arguments as cells ------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Reads what is stated of a function (neverd/fast/FastPrototype.h) in the
+/// terms the route describes a callee in.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTPROTOTYPE_H
+#define NEVERD_LIB_FAST_FASTPROTOTYPE_H
+
+#include "FastRegisters.h"
+#include "FastSummary.h"
+
+#include "neverd/fast/FastPrototype.h"
+
+#include <optional>
+
+namespace neverd::fast {
+
+/// The cells and stack words \p Function is passed its arguments in, or
+/// nothing where one of them is in no place the convention's cells cover: the
+/// function is then read from its code, whole.
+std::optional<ArgumentShape> statedArguments(const RegisterModel &Registers,
+                                             const StatedFunction &Function);
+
+/// What the callers of \p Function go by, or nothing where
+/// statedArguments() gives nothing. The facts refer to \p Function.
+std::optional<CalleeFacts> statedFacts(const RegisterModel &Registers,
+                                       const StatedFunction &Function);
+
+/// Whether a function whose body reads the integer argument registers at the
+/// positions of \p IntegerReads, and the argument registers \p Reads counts,
+/// reads one \p Known does not have it passed: the prototype is then not the
+/// one its code was made from.
+bool readsUnstated(const RegisterModel &Registers, const CalleeFacts &Known,
+                   uint8_t IntegerReads, const ArgumentShape &Reads);
+
+} // namespace neverd::fast
+
+#endif // NEVERD_LIB_FAST_FASTPROTOTYPE_H

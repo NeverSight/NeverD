@@ -10,6 +10,7 @@ add_neverd_component_library(NeverDFast
   FastLoopTests.cpp
   FastParameters.cpp
   FastPrint.cpp
+  FastPrototype.cpp
   FastRegisters.cpp
   FastStructure.cpp
   FastTextStore.cpp

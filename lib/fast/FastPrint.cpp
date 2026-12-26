@@ -2543,7 +2543,30 @@ std::optional<uint64_t> FunctionPrinter::fixedBits(Value V) const {
   return unrelocatedBytes(Image, Names.RelocatedAt, *At + Offset, Bytes);
 }
 
+Value FunctionPrinter::lowPart(Value V, unsigned Bytes) const {
+  while (TempOf[V] == 0) {
+    const ValueNode &N = Values.node(V);
+    Value Old = NoValue, New = NoValue;
+    if (N.Kind == ValueKind::Operation &&
+        (N.Opcode == NdOp::INT_ZEXT || N.Opcode == NdOp::INT_SEXT))
+      New = N.A;
+    else if (!lowBytesWritten(V, Old, New))
+      break;
+    if (Values.node(New).Size < Bytes)
+      break;
+    V = New;
+  }
+  return V;
+}
+
 void FunctionPrinter::floatResult(Value V) {
+  // What is stated of the result outranks what its bits show.
+  if (Stated && Stated->Returns == StatedFunction::Result::Floating) {
+    returned(Stated->ResultBytes, /*Float=*/true);
+    floatValue(lowPart(V, Stated->ResultBytes), PrecLowest,
+               Stated->ResultBytes);
+    return;
+  }
   // What the floating result register carries is floating where its format
   // is known: a value of a floating type, one read whole from memory of a
   // format's width, or a constant of eight bytes that no float of four
@@ -6620,6 +6643,13 @@ bool FunctionPrinter::lowBytesWritten(Value V, Value &Old, Value &New) const {
 }
 
 void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
+  // The heading declares the result as wide as is stated, to which C cuts
+  // what a `return` gives back.
+  if (Stated && Stated->Returns == StatedFunction::Result::Integer) {
+    returned(Stated->ResultBytes);
+    numberOperand(lowPart(Returned, Stated->ResultBytes), PrecLowest);
+    return;
+  }
   const ValueNode &N = Values.node(Returned);
   // Of a narrow result, the bytes the function wrote, as wide as all it
   // writes: those of its caller are no result of it.
@@ -6662,6 +6692,14 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
 }
 
 void FunctionPrinter::returnTypeName(std::string &To) const {
+  if (Stated && Stated->Returns == StatedFunction::Result::Integer) {
+    typeName(To, Stated->ResultBytes, /*Signed=*/false);
+    return;
+  }
+  if (Stated && Stated->Returns == StatedFunction::Result::Floating) {
+    To.append(floatTypeName(Stated->ResultBytes));
+    return;
+  }
   // A jump to another function hands back a register of what that one
   // returns, whose type this function's text does not say.
   const unsigned Called = ReturnsCalled && Registers.IntegerResult != UINT32_MAX
@@ -6695,6 +6733,26 @@ void FunctionPrinter::narrowParameters() {
                    : Cell < CellFloat.size() && CellFloat[Cell]
                        ? NoBytesRead
                        : ParameterBytes[Cell];
+  }
+}
+
+void FunctionPrinter::stateParameters(const ArgumentShape &Told) {
+  for (unsigned P = 0; P < Registers.IntegerArguments.size() &&
+                       P < Told.Integers && P < Told.RegisterBytes.size();
+       ++P) {
+    if ((Told.Skipped >> P) & 1)
+      continue;
+    const uint32_t Cell = Registers.IntegerArguments[P];
+    const unsigned Width = Registers.cellBytes(Cell);
+    const unsigned Read = ParameterBytes[Cell] ? ParameterBytes[Cell] : Width;
+    unsigned Bytes = Told.RegisterBytes[P] ? Told.RegisterBytes[P] : Width;
+    // The text may read more of the register than the argument has: where
+    // the caller extends a narrower one, and where the register is given
+    // other values, which are one variable with it.
+    if (Bytes < Read && (Bytes < Registers.ExtendedArgumentBytes ||
+                         ParameterReader.assigns(Cell)))
+      Bytes = Read;
+    ParameterBytes[Cell] = static_cast<uint8_t>(Bytes < Width ? Bytes : 0);
   }
 }
 
@@ -7346,21 +7404,23 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
 
   findSaves(Fl);
-  if (const CalleeFacts *Known =
-          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr;
-      Known && Known->Variadic)
+  const CalleeFacts *Known =
+      Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr;
+  Stated = Known ? Known->Stated : nullptr;
+  if (Known && Known->Variadic)
     findArgumentSaves();
   ResultBytes = narrowResult();
   findProtector();
   floatTypes();
   narrowParameters();
+  if (Stated)
+    stateParameters(Known->Arguments);
   // The argument cells it reads as passed, or passes on to a callee that
   // does.
   ArgumentShape Takes = Fl.parameters(G);
   bool Variadic = false;
   bool Unprototyped = false;
-  if (const CalleeFacts *Known =
-          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+  if (Known) {
     Variadic = Known->Variadic;
     Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
     Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
@@ -7384,8 +7444,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // takes but those its callers leave out.
   uint32_t Listed = 0;
   if (Variadic) {
-    const unsigned Named = Fl.facts()->find(F.Entry, false)->Arguments.Integers;
-    Listed = Named < 32 ? (uint32_t(1) << Named) - 1 : ~uint32_t(0);
+    Listed = lowWords(Known->Arguments.Integers) &
+             ~uint32_t(Known->Arguments.Skipped);
   } else {
     Listed = (Takes.Integers < 32 ? (uint32_t(1) << Takes.Integers) - 1
                                   : ~uint32_t(0)) &
@@ -7556,21 +7616,19 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // A function with a variable argument list names the ones its facts
   // count, then the variable ones. Where words on the stack are named too,
   // they come first.
-  const ArgumentShape &Named =
-      Variadic ? Fl.facts()->find(F.Entry, false)->Arguments : Takes;
-  forEachRegisterArgument(Registers, Named, [&](bool Floating, unsigned I) {
-    Parameter(Floating ? Registers.FloatArguments[I]
-                       : Registers.IntegerArguments[I]);
-  });
-  if (Variadic && Named.Stack == 0)
+  forEachRegisterArgument(Registers, Variadic ? Known->Arguments : Takes,
+                          [&](bool Floating, unsigned I) {
+                            Parameter(Floating ? Registers.FloatArguments[I]
+                                               : Registers.IntegerArguments[I]);
+                          });
+  if (Variadic && Known->Arguments.Stack == 0)
     Text.append(First ? "..." : ", ...");
   if (F.TakesStackInput)
     Parameter(Registers.StackCellBegin);
   // The words it is passed on the stack, each named as the slot it is
   // read from: the first lies right above the address the call returns
   // to.
-  if (const CalleeFacts *Known =
-          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+  if (Known) {
     const unsigned Word = Registers.stackWord();
     for (unsigned K = 0; K < Known->Arguments.Stack; ++K) {
       // A word it does not take is no parameter.
@@ -7579,9 +7637,16 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       if (!First)
         Text.append(", ");
       First = false;
-      type(stackArgumentBytes(Known->Arguments, K, Word));
+      const int64_t At = int64_t(K) * Word + Registers.StackArgumentsAtEntry;
+      unsigned Bytes = stackArgumentBytes(Known->Arguments, K, Word);
+      // As wide as the text reads it, where that is wider than is stated.
+      if (Stated)
+        if (const auto Use = SlotBytes.find(At); Use != SlotBytes.end())
+          Bytes = std::max<unsigned>(
+              Bytes, std::min<unsigned>(Use->second.Widest, Word));
+      type(Bytes);
       Text.push_back(' ');
-      slot(int64_t(K) * Word + Registers.StackArgumentsAtEntry);
+      slot(At);
     }
     if (Variadic && Known->Arguments.Stack != 0)
       Text.append(", ...");

@@ -17956,7 +17956,9 @@ The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register
 tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
-widths and floating formats. `lib/fast` owns everything after LowIR, and
+widths and floating formats. What a caller of the route states of a
+function's arguments and result it writes as stated (`StatedFunctions`,
+below). `lib/fast` owns everything after LowIR, and
 `include/neverd/fast/Limits.h` owns its bounds. Each worker holds a
 `ReadOnlyBytesScope` over records that all of them share
 (`ReadOnlyBytesIndex`), whatever the image's format and up to
@@ -19753,6 +19755,20 @@ pipeline types such a result: `return *(uint64_t *)rdi != 0;`, not the
 caller's bytes merged with it (`FunctionPrinter::narrowResult`). Where one
 way returns the whole register, or a jump hands back what another function
 returns, the whole register is the result.
+
+What a function takes and returns can be stated: `StatedFunctions` has, for
+an entry, each argument's bytes and whether it is a number of a floating
+type, and what is returned, as a declaration or debug information gives
+them. The convention places the arguments (`statedArguments`), and where it
+has no such placement the statement is not used. A stated function is headed
+as stated, with an argument its code never reads, and `void` where nothing
+is returned; a call of it passes what is stated and reads a result where
+one is. The code outranks a statement where the text would otherwise leave
+out what a body names: a function that reads an argument register its
+statement does not have is shown as it reads, and the first line of a whole
+listing counts such functions; and one stated to return nothing returns what
+it left in the result register where a caller reads that. A function nothing
+is stated of is read as before.
 
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the

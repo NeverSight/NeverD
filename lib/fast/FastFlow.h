@@ -51,7 +51,8 @@ inline void sharedArgumentPositions(const RegisterModel &Registers,
 /// Calls \p Visit with each argument \p Shape takes in a register, as whether
 /// it is a floating one and its position among its kind, in the order a
 /// heading and the calls of its function list them: by position where each
-/// position has one register, and otherwise the integer ones first.
+/// position has one register, as is stated where the order the two kinds come
+/// in is, and otherwise the integer ones first.
 template <typename Fn>
 void forEachRegisterArgument(const RegisterModel &Registers,
                              const ArgumentShape &Shape, Fn Visit) {
@@ -61,6 +62,7 @@ void forEachRegisterArgument(const RegisterModel &Registers,
   const auto Floating = [&](unsigned P) {
     return P < Shape.Floats && !((Shape.FloatSkipped >> P) & 1);
   };
+  unsigned NextInteger = 0, NextFloating = 0;
   if (Registers.SharesArgumentPositions) {
     for (unsigned P = 0; P < std::max(Shape.Integers, Shape.Floats); ++P) {
       if (Integer(P))
@@ -70,12 +72,20 @@ void forEachRegisterArgument(const RegisterModel &Registers,
     }
     return;
   }
-  for (unsigned P = 0; P < Shape.Integers; ++P)
-    if (Integer(P))
-      Visit(false, P);
-  for (unsigned P = 0; P < Shape.Floats; ++P)
-    if (Floating(P))
-      Visit(true, P);
+  for (unsigned Order = Shape.FloatingAt; Order; Order >>= 1) {
+    unsigned &Next = Order & 1 ? NextFloating : NextInteger;
+    const unsigned End = Order & 1 ? Shape.Floats : Shape.Integers;
+    while (Next < End && !(Order & 1 ? Floating(Next) : Integer(Next)))
+      ++Next;
+    if (Next < End)
+      Visit((Order & 1) != 0, Next++);
+  }
+  for (; NextInteger < Shape.Integers; ++NextInteger)
+    if (Integer(NextInteger))
+      Visit(false, NextInteger);
+  for (; NextFloating < Shape.Floats; ++NextFloating)
+    if (Floating(NextFloating))
+      Visit(true, NextFloating);
 }
 
 class FunctionFlow {
@@ -239,8 +249,24 @@ public:
   void setStackResult(int8_t Holds) { StackResult = Holds; }
   bool returnsOnStack() const { return StackResult == 1; }
   /// Whether the function returns nothing: no caller reads what it leaves
-  /// in the result cells.
-  void setReturnsNothing(bool Nothing) { ReturnsNothing = Nothing; }
+  /// in the result cells. \p Known, where given, says what is stated of it:
+  /// which of the two result cells it returns its value in, and whether that
+  /// cell carries its first argument too, which it may return as it is.
+  void setReturns(bool Nothing, const CalleeFacts *Known = nullptr) {
+    ReturnsNothing = Nothing;
+    StatedResult =
+        Known && Known->Stated ? Known->Stated->Returns : Result::Unknown;
+    ReturnsArgument = false;
+    if (StatedResult == Result::Integer)
+      ReturnsArgument =
+          Known->Arguments.Integers != 0 && !(Known->Arguments.Skipped & 1) &&
+          Registers.IntegerArguments.front() == Registers.IntegerResult;
+    else if (StatedResult == Result::Floating)
+      ReturnsArgument =
+          Known->Arguments.Floats != 0 &&
+          !(Known->Arguments.FloatSkipped & 1) &&
+          Registers.FloatArguments.front() == Registers.FloatResult;
+  }
   bool returnsNothing() const { return ReturnsNothing; }
 
   /// The argument positions, numbered as a statement's ArgumentsWritten
@@ -440,8 +466,12 @@ private:
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
 
   const RegisterModel &Registers;
+  using Result = StatedFunction::Result;
   int8_t StackResult = -1;
   bool ReturnsNothing = false;
+  /// What setReturns() was told.
+  Result StatedResult = Result::Unknown;
+  bool ReturnsArgument = false;
   bool ForwardInteger = false;
   bool ForwardFloat = false;
   bool PreferFloat = false;

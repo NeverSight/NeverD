@@ -37,10 +37,15 @@ struct BinaryImage;
 
 namespace fast {
 
+class StatedFunctions;
+
 struct FastDecompileStats {
   /// Functions asked for, and those left out with a note.
   size_t Functions = 0;
   size_t LeftOut = 0;
+  /// Those whose code reads an argument that what is stated of them does not
+  /// have: they are read from their code, as if nothing were stated.
+  size_t Contradicted = 0;
   /// Instructions decoded and operations lifted in the functions kept.
   uint64_t Instructions = 0;
   uint64_t Operations = 0;
@@ -123,12 +128,14 @@ llvm::Expected<std::optional<FastFunctionText>> fastDecompileViewFunction(
 struct NativeFunctionIndex;
 
 /// Read exact FAST pages for successive entries of the same unchanged image
-/// and function inventory. The image must outlive the reader. Inferred call
-/// facts and instruction mappings belong to each individual read.
+/// and function inventory. The image, and what is stated of its functions,
+/// must outlive the reader. Inferred call facts and instruction mappings
+/// belong to each individual read.
 class FastViewReader {
 public:
   FastViewReader(const BinaryImage &Image,
-                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions);
+                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                 const StatedFunctions *Stated = nullptr);
   ~FastViewReader();
 
   llvm::Expected<std::optional<FastFunctionText>> read(va_t Entry) const;

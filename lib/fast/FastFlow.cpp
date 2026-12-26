@@ -738,16 +738,22 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
 }
 
 bool FunctionFlow::returnsInteger(const Statement &S) const {
-  return !ReturnsNothing && Registers.IntegerResult != UINT32_MAX &&
-         (ForwardInteger || writtenBefore(S.Block, Registers.IntegerResult)) &&
+  if (ReturnsNothing || StatedResult == Result::Floating ||
+      Registers.IntegerResult == UINT32_MAX)
+    return false;
+  return (ForwardInteger || ReturnsArgument ||
+          writtenBefore(S.Block, Registers.IntegerResult)) &&
          !returnsFloat(S);
 }
 
 bool FunctionFlow::returnsFloat(const Statement &S) const {
-  if (ReturnsNothing || Registers.FloatResult == UINT32_MAX)
+  if (ReturnsNothing || StatedResult == Result::Integer ||
+      Registers.FloatResult == UINT32_MAX)
     return false;
   if (StackResult >= 0)
     return StackResult == 1;
+  if (StatedResult == Result::Floating)
+    return ReturnsArgument || writtenBefore(S.Block, Registers.FloatResult);
   // Cleared with the registers a call may change, it holds no result.
   if (clearedResults(S.Block) & FloatResultCleared)
     return false;
