@@ -448,8 +448,9 @@ preference edits. Archive actions take effect immediately.
 The desktop app and [terminal workspace](../neverd-harness-tui/README.md#interface-language)
 pass their language to the running CLI for progress and errors, including Tool
 Center and approval messages. Both use the appearance settings in the selected
-data directory for `--help`. The terminal also accepts `--language` at launch
-and offers **Ctrl-P → Interface language** for the current session.
+data directory for `--help`. The terminal also accepts `--language` at launch.
+Press **Ctrl-L** or choose **Ctrl-P → Interface language** to change the
+language for the current terminal session.
 For standalone CLI help and diagnostics,
 use e.g. `neverd-harness --language zh-CN --help` or
 `neverd-harness tools --language fr doctor`. Arguments after the provider's

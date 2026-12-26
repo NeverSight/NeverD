@@ -117,11 +117,11 @@ From     </source>
       <source>Ctrl-N   New line in chat
 PgUp / PgDn   Scroll the transcript or detail view
 Ctrl-P   Commands, including resume paused queue
-Esc      Return to chat</source>
+Esc      Go back</source>
       <translation>Ctrl-N   在草稿中换行
 PgUp / PgDn   翻阅会话或详情
 Ctrl-P   打开命令，包括恢复已暂停的队列
-Esc      返回会话</translation>
+Esc      返回</translation>
     </message>
     <message>
       <source>Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit</source>
@@ -176,8 +176,8 @@ Esc      返回会话</translation>
       <translation>请输入项目目录。</translation>
     </message>
     <message>
-      <source>Esc Chat   PgUp/PgDn Scroll</source>
-      <translation>Esc 返回会话   PgUp/PgDn 翻页</translation>
+      <source>Esc Back   PgUp/PgDn Scroll</source>
+      <translation>Esc 返回   PgUp/PgDn 翻页</translation>
     </message>
     <message>
       <source>Evidence</source>
@@ -492,8 +492,8 @@ F10      退出
 </translation>
     </message>
     <message>
-      <source>↑↓ Choose   Enter Select   Esc Chat</source>
-      <translation>↑↓ 移动   Enter 选择   Esc 返回会话</translation>
+      <source>↑↓ Choose   Enter Select   Esc Back</source>
+      <translation>↑↓ 移动   Enter 选择   Esc 返回</translation>
     </message>
     <message>
       <source>↑↓ Choose   Enter Select   Esc Model settings</source>

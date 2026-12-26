@@ -117,11 +117,11 @@ From     </source>
       <source>Ctrl-N   New line in chat
 PgUp / PgDn   Scroll the transcript or detail view
 Ctrl-P   Commands, including resume paused queue
-Esc      Return to chat</source>
+Esc      Go back</source>
       <translation>Ctrl-N   سطر جديد في المحادثة
 PgUp / PgDn   التمرير في السجل أو التفاصيل
 Ctrl-P   الأوامر، ومنها استئناف قائمة الانتظار
-Esc      العودة إلى المحادثة</translation>
+Esc      رجوع</translation>
     </message>
     <message>
       <source>Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit</source>
@@ -176,8 +176,8 @@ Esc      العودة إلى المحادثة</translation>
       <translation>أدخل مجلد المشروع.</translation>
     </message>
     <message>
-      <source>Esc Chat   PgUp/PgDn Scroll</source>
-      <translation>Esc المحادثة   PgUp/PgDn تمرير</translation>
+      <source>Esc Back   PgUp/PgDn Scroll</source>
+      <translation>Esc رجوع   PgUp/PgDn تمرير</translation>
     </message>
     <message>
       <source>Evidence</source>
@@ -492,8 +492,8 @@ F10      خروج
 </translation>
     </message>
     <message>
-      <source>↑↓ Choose   Enter Select   Esc Chat</source>
-      <translation>↑↓ تنقل   Enter اختيار   Esc المحادثة</translation>
+      <source>↑↓ Choose   Enter Select   Esc Back</source>
+      <translation>↑↓ تنقل   Enter اختيار   Esc رجوع</translation>
     </message>
     <message>
       <source>↑↓ Choose   Enter Select   Esc Model settings</source>

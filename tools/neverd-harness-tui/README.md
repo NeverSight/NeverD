@@ -37,6 +37,7 @@ Existing installations use their saved model and tool access settings.
 | F2 | Find a conversation, switch projects or objects, or configure a provider. You can filter the list while a send is pending. Press Enter to switch once Harness acknowledges the input. |
 | Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
 | Ctrl-F | Search the current conversation, including long replies. Type a phrase, choose an occurrence with the arrow keys and press Enter to jump to the highlighted passage. F4 opens evidence from that turn. Esc from the passage returns to the latest messages. |
+| Ctrl-L | Choose the interface language for this session. |
 | Ctrl-N | Insert a newline in the draft. |
 | F5 | Send the draft, or queue it when a turn is running. Bracketed paste preserves tabs and empty lines, and normalizes CRLF to one newline. Pasted text stays in the editor until submitted. |
 | F6 / F7 | Add the draft to the running turn / stop that turn. |
@@ -56,14 +57,21 @@ The terminal starts in the language saved by the Harness GUI for the selected
 A new store follows the workbench. Use `ndh-tui --language ja` to override the
 language for one launch, including help and startup messages.
 
-Choose **Interface language** on the welcome screen or open it with **Ctrl-P**
-or **F2** in a conversation. Select a language by its own name or filter by
-code. The change applies to the open terminal and its Harness session, leaving
-saved preferences, messages and drafts intact.
+Press **Ctrl-L** on the welcome screen or in a conversation. You can also
+choose **Interface language** from **Ctrl-P** or **F2**. Select a language by
+its own name or filter by code. The change applies to the open terminal and
+its Harness session, leaving saved preferences, messages and drafts intact.
 
 The [same 11 languages as the GUI](../neverd-gui/app/Languages.def) are
 available. Codes are `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `it`,
 `ru` and `ar`. Use a terminal and font that support the chosen script.
+
+Terminals that handle bidirectional text receive logical Unicode. When
+pkg-config finds FriBidi 1.0 or later at build time, the VS Code terminal
+also gets Arabic shaping for read-only text. Set `NEVERD_TUI_BIDI=visual`
+to use this rendering on another cell-based terminal, or
+`NEVERD_TUI_BIDI=logical` to leave ordering to the terminal. The editor,
+evidence bytes, search queries and saved messages keep their original text.
 
 ## Conversation and evidence
 
@@ -102,15 +110,20 @@ record that revision. See [third-party sources](../../third_party/README.md).
 For a standalone test build, set
 `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness` (or `neverd-harness.exe`
 on Windows). Keep the matching worker and runtime libraries in their installed
-layout. To test first use and saved conversations, run
+layout. To test first use, languages and saved conversations, run
 
 ```sh
-ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal(Startup|Session)$' --no-tests=error -V
+ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal(Startup|Languages|Bidi|Session)$' --no-tests=error -V
 ```
 
 The startup test configures a provider before and after project creation,
 checks missing URL and model prompts, and verifies that saving settings
 keeps the draft without sending it.
+
+The language test checks translated help, setup and error messages in every
+GUI language. It also switches languages during a saved chat and verifies the
+draft, the language of the next model request and the original GUI preference.
+Builds with FriBidi additionally check Arabic display and search.
 
 The session test restores a temporary project through a macOS or Linux PTY or a
 Windows ConPTY. It checks that the first question includes the old conversation,

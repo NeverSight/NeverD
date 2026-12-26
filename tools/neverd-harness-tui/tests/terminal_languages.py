@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F5, REPO, Workspace, run_fixture, stream, terminal
 
-F1, F9 = b"\x1bOP", b"\x1b[20~"
+F1, F9, CTRL_L = b"\x1bOP", b"\x1b[20~", b"\x0c"
 
 
 def catalog(code):
@@ -50,7 +50,11 @@ def exercise(tui, cli, root, server):
         assert labels["Unknown option '%1'."].replace("%1", "not-an-option") in (
             invalid.stderr.decode("utf-8")), code
         with terminal(tui, root, columns=42, rows=12, language=None, project=None) as view:
-            view.expect("F9", labels["Set API URL and model"], labels["Workspace"])
+            view.expect("F9", labels["Set API URL and model"], labels["Workspace"], "Ctrl-L")
+            view.write(CTRL_L)
+            view.expect(labels["Language for this session"], f"·  {code}", "Esc")
+            view.write(b"\x1b")
+            view.expect(labels["Workspace"], "Ctrl-L")
             view.write(F9)
             view.expect(*(labels[key] for key in ("Protocol", "API URL", "Model ID", "API key")),
                         "https://api.openai.com/v1", "F5", "Esc")
@@ -62,6 +66,18 @@ def exercise(tui, cli, root, server):
             view.expect(labels["Keyboard"], "F2")
             view.quit()
         assert preferences.read_text(encoding="utf-8") == settings
+
+    # Switch without having to read or type the current interface language.
+    with terminal(tui, root, language="en", project=None) as view:
+        view.expect("Workspace", "Ctrl-L")
+        for code in codes[1:] + codes[:1]:
+            view.write(CTRL_L)
+            view.expect("English", "日本語", "العربية")
+            view.write(code.encode() + b"\r")
+            labels = catalog(code)
+            view.expect(labels["Workspace"], labels["Interface language…"], "Ctrl-L")
+        view.quit()
+    assert preferences.read_text(encoding="utf-8") == settings
 
     if sys.platform.startswith("linux"):
         # Test the two inherited choices with isolated Qt and XDG preferences.
@@ -96,7 +112,7 @@ def exercise(tui, cli, root, server):
         output = view.expect("Earlier reply.", "あなた", "Keep this draft", "NeverD")
         assert "You" not in output and len(server.requests) == 1
         view.write(F5)
-        view.expect("Next reply.")
+        view.expect("Next reply.", catalog("ja")["READY"])
         assert "Japanese" in server.requests[-1]["messages"][0]["content"]
         view.quit()
     with terminal(tui, root, language=None) as view:

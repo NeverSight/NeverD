@@ -104,8 +104,11 @@ class Terminal:
         # Drain the last redraws so a full PTY buffer cannot block shutdown.
         deadline = time.monotonic() + 15
         while self.process.poll() is None and time.monotonic() < deadline:
-            self.transport.read(0.1)
-        assert self.process.poll() == 0, "TUI did not close cleanly"
+            data = self.transport.read(0.1)
+            if data:
+                self.screen.feed(data)
+        status = self.process.poll()
+        assert status == 0, f"TUI did not close cleanly ({status}). Last screen:\n{self.screen.text()}"
 
 
 @contextmanager
@@ -210,7 +213,7 @@ def exercise(tui, cli, root, server):
             view.write(b"\x1b[?2004;1$y")
             view.expect("Enter Send/Queue")
             view.submit(question)
-        view.expect("Record ready.")
+        view.expect(reply, "READY")
         resumed_messages = server.requests[1]["messages"]
         assert any(row["role"] == "user" and "Remember that our prefix is COPPER." in row["content"]
                    for row in resumed_messages), resumed_messages
@@ -243,7 +246,9 @@ def exercise(tui, cli, root, server):
         view.expect("read-only")
         submit = F5 if os.name == "nt" else b"\r"
         view.write(followup.encode().replace(b"\n", b"\x0e") + submit)
-        view.expect(answer)
+        # The text can arrive before the runtime finishes saving this turn.
+        # F10 intentionally asks for confirmation while work is still active.
+        view.expect(answer, "READY")
         view.quit()
 
     assert len(server.requests) == 4, len(server.requests)
@@ -317,6 +322,7 @@ def run_fixture(exercise_scenario, description):
         root = Path(temp)
         env = dict(
             TERM="xterm-256color", XDG_CONFIG_HOME=str(root / "config"),
+            NEVERD_TUI_BIDI="logical",
             XDG_DATA_HOME=str(root / "xdg-data"),
             PATH=os.pathsep.join((str(args.cli.parent), os.environ["PATH"])),
         )

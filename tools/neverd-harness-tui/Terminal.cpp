@@ -8,6 +8,7 @@
 
 #include "Terminal.h"
 
+#include "TerminalLine.h"
 #include "TerminalText.h"
 #include "client/WorkspaceClient.h"
 #include "models/ModelProfile.h"
@@ -131,7 +132,9 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
   }
 }
 
-Element label(const QString &value) { return text(plain(value).toStdString()); }
+Element label(const QString &value) {
+  return terminalLine(plain(value).toStdString());
+}
 
 int columns(const QString &value) { return string_width(value.toStdString()); }
 
@@ -658,7 +661,8 @@ void WorkspaceScreen::workspace() {
         });
   });
   choose(TerminalText::tr("Configure model provider…"), [this] { provider(); });
-  choose(TerminalText::tr("Interface language…"), [this] { languages(); });
+  choose(TerminalText::tr("Interface language…") + "  ·  Ctrl-L",
+         [this] { languages(); });
   if (!active.isEmpty() && Client.modelConfigured())
     choose(TerminalText::tr("Change model for this conversation…"), [this] {
       const auto state = Client.sessionModel();
@@ -1040,8 +1044,9 @@ void WorkspaceScreen::languages() {
   const auto add = [this, &current](const QString &code, const QString &name) {
     if (code == current)
       Selected = static_cast<int>(Choices.size());
-    choose((code == current ? "• " : "  ") + name + "  ·  " + code, [this,
-                                                                     code] {
+    const auto caption =
+        (code == current ? "• " : "  ") + name + "  ·  " + code;
+    choose(caption, [this, code] {
       TerminalText::installLanguage(code);
       Client.setLanguage(interfaceLanguage());
       TranscriptWidth = 0; // Rewrap the translated speaker and status labels.
@@ -1154,7 +1159,8 @@ void WorkspaceScreen::actions() {
                  chat();
              });
   });
-  choose(TerminalText::tr("Interface language…"), [this] { languages(); });
+  choose("Ctrl-L  " + TerminalText::tr("Interface language…"),
+         [this] { languages(); });
   choose(TerminalText::tr("F1   Keyboard help"), [this] { help(); });
   choose(TerminalText::tr("F10  Quit"), [this] { quit(); });
 }
@@ -1177,11 +1183,12 @@ void WorkspaceScreen::help() {
              "F9       Set the API URL, model and key\n"
              "F10      Quit\n\n") +
              enter + TerminalText::tr("Ctrl-F   Find in conversation\n") +
+             "Ctrl-L   " + TerminalText::tr("Interface language…") + "\n" +
              TerminalText::tr(
                  "Ctrl-N   New line in chat\n"
                  "PgUp / PgDn   Scroll the transcript or detail view\n"
                  "Ctrl-P   Commands, including resume paused queue\n"
-                 "Esc      Return to chat"));
+                 "Esc      Go back"));
 }
 
 void WorkspaceScreen::send(bool steer) {
@@ -1439,20 +1446,16 @@ Element WorkspaceScreen::transcript(int width, int rows) {
   for (int i = Top; i < static_cast<int>(Transcript.size()) && i < Top + rows;
        ++i) {
     const auto &line = Transcript[i];
-    auto row = text(line.Text);
+    qsizetype begin = 0, end = 0;
     if (Located && static_cast<size_t>(i) >= locatedBegin &&
         static_cast<size_t>(i) < locatedEnd && line.isBody() &&
         line.SourceOffset >= 0) {
       const auto length = static_cast<qsizetype>(line.Text.size());
-      const auto begin =
+      begin =
           std::clamp(Located->Begin - line.SourceOffset, qsizetype{0}, length);
-      const auto end =
-          std::clamp(Located->End - line.SourceOffset, qsizetype{0}, length);
-      if (begin < end)
-        row = hbox({text(line.Text.substr(0, begin)),
-                    text(line.Text.substr(begin, end - begin)) | inverted,
-                    text(line.Text.substr(end))});
+      end = std::clamp(Located->End - line.SourceOffset, qsizetype{0}, length);
     }
+    auto row = terminalLine(line.Text, begin, end);
     if (line.Kind == LineKind::ReplyHeading)
       row |= bold | color(Accent);
     else if (line.Kind == LineKind::UserHeading)
@@ -1748,7 +1751,8 @@ Element WorkspaceScreen::readerView(int width, int height) {
   for (int i = ReaderTop;
        i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
        ++i) {
-    auto row = text(ReaderLines[i].Text);
+    auto row = evidence ? text(ReaderLines[i].Text)
+                        : terminalLine(ReaderLines[i].Text);
     if (evidence && i == 0)
       row |= bold;
     rows.push_back(std::move(row));
@@ -1789,7 +1793,7 @@ Element WorkspaceScreen::render() {
                                                         : Ready;
   Elements view{hbox({text(width < 54 ? " ND  " : "  NeverD Harness  ") | bold,
                       label(heading) | xflex, text(" ● ") | color(statusColor),
-                      label(state + " ") | bold}),
+                      label(state) | bold, text(" ")}),
                 separator() | color(Rule)};
   const int height = dims.dimy - 4 - !Feedback.isEmpty();
   if (Current == Page::Chat) {
@@ -1819,7 +1823,7 @@ Element WorkspaceScreen::render() {
     view.push_back(
         hbox({text(width >= 60 ? "  " : ""), label(Feedback) | color(Gold)}));
   view.push_back(separator() | color(Rule));
-  QString hint = TerminalText::tr("Esc Chat   PgUp/PgDn Scroll");
+  QString hint = TerminalText::tr("Esc Back   PgUp/PgDn Scroll");
   switch (Current) {
   case Page::Home:
     break;
@@ -1852,7 +1856,7 @@ Element WorkspaceScreen::render() {
     break;
   case Page::Workspace:
   case Page::Picker:
-    hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Chat");
+    hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Back");
     break;
   case Page::ProviderModels:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Model settings");
@@ -2060,6 +2064,12 @@ bool WorkspaceScreen::handle(Event event) {
   if (event == Event::F2) {
     chat();
     workspace();
+    return true;
+  }
+  if (event == Event::CtrlL && Current != Page::Provider &&
+      Current != Page::ProviderModels && Current != Page::Field) {
+    chat();
+    languages();
     return true;
   }
   if (event == Event::F9 && Current != Page::Provider &&

@@ -117,11 +117,11 @@ Source  </translation>
       <source>Ctrl-N   New line in chat
 PgUp / PgDn   Scroll the transcript or detail view
 Ctrl-P   Commands, including resume paused queue
-Esc      Return to chat</source>
+Esc      Go back</source>
       <translation>Ctrl-N   Nouvelle ligne dans le chat
 PgUp / PgDn   Faire défiler l’historique ou les détails
 Ctrl-P   Commandes, dont la reprise de la file en pause
-Esc      Revenir au chat</translation>
+Esc      Retour</translation>
     </message>
     <message>
       <source>Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit</source>
@@ -176,8 +176,8 @@ Esc      Revenir au chat</translation>
       <translation>Saisissez le dossier du projet.</translation>
     </message>
     <message>
-      <source>Esc Chat   PgUp/PgDn Scroll</source>
-      <translation>Esc Chat   PgUp/PgDn Défiler</translation>
+      <source>Esc Back   PgUp/PgDn Scroll</source>
+      <translation>Esc Retour   PgUp/PgDn Défiler</translation>
     </message>
     <message>
       <source>Evidence</source>
@@ -492,8 +492,8 @@ F10      Quitter
 </translation>
     </message>
     <message>
-      <source>↑↓ Choose   Enter Select   Esc Chat</source>
-      <translation>↑↓ Parcourir   Enter Choisir   Esc Chat</translation>
+      <source>↑↓ Choose   Enter Select   Esc Back</source>
+      <translation>↑↓ Choix   Enter Valider   Esc Retour</translation>
     </message>
     <message>
       <source>↑↓ Choose   Enter Select   Esc Model settings</source>

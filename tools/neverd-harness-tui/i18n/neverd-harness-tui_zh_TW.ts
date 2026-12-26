@@ -117,11 +117,11 @@ From     </source>
       <source>Ctrl-N   New line in chat
 PgUp / PgDn   Scroll the transcript or detail view
 Ctrl-P   Commands, including resume paused queue
-Esc      Return to chat</source>
+Esc      Go back</source>
       <translation>Ctrl-N   在對話中換行
 PgUp / PgDn   捲動對話記錄或詳細資料
 Ctrl-P   命令，可繼續已暫停的佇列
-Esc      返回對話</translation>
+Esc      返回</translation>
     </message>
     <message>
       <source>Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit</source>
@@ -176,8 +176,8 @@ Esc      返回對話</translation>
       <translation>請輸入專案目錄。</translation>
     </message>
     <message>
-      <source>Esc Chat   PgUp/PgDn Scroll</source>
-      <translation>Esc 對話   PgUp/PgDn 捲動</translation>
+      <source>Esc Back   PgUp/PgDn Scroll</source>
+      <translation>Esc 返回   PgUp/PgDn 捲動</translation>
     </message>
     <message>
       <source>Evidence</source>
@@ -492,8 +492,8 @@ F10      結束
 </translation>
     </message>
     <message>
-      <source>↑↓ Choose   Enter Select   Esc Chat</source>
-      <translation>↑↓ 移動   Enter 選取   Esc 對話</translation>
+      <source>↑↓ Choose   Enter Select   Esc Back</source>
+      <translation>↑↓ 移動   Enter 選取   Esc 返回</translation>
     </message>
     <message>
       <source>↑↓ Choose   Enter Select   Esc Model settings</source>

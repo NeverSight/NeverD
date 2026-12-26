@@ -25,7 +25,7 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Core LinguistTools)
 qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
-qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp
+qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp"
   "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
@@ -35,6 +35,16 @@ target_compile_features(neverd-harness-tui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
 target_link_libraries(neverd-harness-tui PRIVATE Qt6::Core ftxui::component)
+# Native BiDi terminals want logical text. For cell renderers such as
+# xterm.js the system FriBidi library can shape read-only Arabic lines.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(NEVERD_TUI_FRIBIDI QUIET IMPORTED_TARGET fribidi>=1.0)
+  if(TARGET PkgConfig::NEVERD_TUI_FRIBIDI)
+    target_link_libraries(neverd-harness-tui PRIVATE PkgConfig::NEVERD_TUI_FRIBIDI)
+    target_compile_definitions(neverd-harness-tui PRIVATE NEVERD_TUI_FRIBIDI)
+  endif()
+endif()
 file(GLOB terminal_catalogs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/*.ts")
 qt_add_lrelease(TS_FILES ${terminal_catalogs}
   LRELEASE_TARGET neverd-harness-tui-ui-lrelease QM_FILES_OUTPUT_VARIABLE terminal_qm)
@@ -55,6 +65,8 @@ else()
     BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${harness_qm})
 endif()
 if(MSVC)
+  # The Qt command-line parser writes local 8-bit output, including to pipes.
+  target_sources(neverd-harness-tui PRIVATE utf8.manifest)
   target_compile_options(neverd-harness-tui PRIVATE /utf-8 /W4)
 endif()
 if(APPLE)
@@ -101,6 +113,9 @@ if(BUILD_TESTING)
       neverd_terminal_test(Session terminal_session.py 180)
       neverd_terminal_test(Startup terminal_startup.py 90)
       neverd_terminal_test(Languages terminal_languages.py 180)
+      if(TARGET PkgConfig::NEVERD_TUI_FRIBIDI)
+        neverd_terminal_test(Bidi terminal_bidi.py 90)
+      endif()
       if(UNIX)
         neverd_terminal_test(History historical_evidence.py 90)
         neverd_terminal_test(Recovery terminal_recovery.py 90)

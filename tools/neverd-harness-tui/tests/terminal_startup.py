@@ -56,7 +56,7 @@ def exercise(tui, cli, root, server):
         view.write(b"\x10tool access for all chats\rchat only\r")
         view.expect("chat-only")
         view.write(F5)
-        view.expect("First answer.")
+        view.expect("First answer.", "READY")
         view.quit()
 
     workspace = Workspace(cli, server, root)

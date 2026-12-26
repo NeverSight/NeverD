@@ -84,6 +84,25 @@ int main(int argc, char **argv) {
                                           appearance::filePath(directory))));
   QCommandLineParser parser;
   configureOptions(parser);
+#ifdef Q_OS_WIN
+  // Qt prints help and parse errors before the FTXUI screen exists. Its
+  // parser calls exit(), so the restoration guard needs static lifetime.
+  static const auto inputCodePage = terminal(stdin) ? GetConsoleCP() : 0u;
+  static const auto outputCodePage =
+      terminal(stdout) || terminal(stderr) ? GetConsoleOutputCP() : 0u;
+  if (inputCodePage && inputCodePage != CP_UTF8)
+    SetConsoleCP(CP_UTF8);
+  if (outputCodePage && outputCodePage != CP_UTF8)
+    SetConsoleOutputCP(CP_UTF8);
+  static const auto restoreCodePages = qScopeGuard([] {
+    std::fflush(stdout);
+    std::fflush(stderr);
+    if (inputCodePage && inputCodePage != CP_UTF8)
+      SetConsoleCP(inputCodePage);
+    if (outputCodePage && outputCodePage != CP_UTF8)
+      SetConsoleOutputCP(outputCodePage);
+  });
+#endif
   parser.process(app);
   if (!parser.positionalArguments().isEmpty())
     parser.showHelp(2);
@@ -93,22 +112,6 @@ int main(int argc, char **argv) {
         "Use neverd-harness run for headless prompts.\n");
     return 2;
   }
-#ifdef Q_OS_WIN
-  // Startup diagnostics and the lock retry prompt precede FTXUI's screen.
-  // FTXUI also sets both console code pages while drawing the conversation.
-  const auto inputCodePage = GetConsoleCP();
-  const auto outputCodePage = GetConsoleOutputCP();
-  if (inputCodePage && inputCodePage != CP_UTF8)
-    SetConsoleCP(CP_UTF8);
-  if (outputCodePage && outputCodePage != CP_UTF8)
-    SetConsoleOutputCP(CP_UTF8);
-  const auto restoreCodePages = qScopeGuard([=] {
-    if (inputCodePage && inputCodePage != CP_UTF8)
-      SetConsoleCP(inputCodePage);
-    if (outputCodePage && outputCodePage != CP_UTF8)
-      SetConsoleOutputCP(outputCodePage);
-  });
-#endif
   QTextStream input(stdin);
   QTextStream errors(stderr);
   TerminalState state;

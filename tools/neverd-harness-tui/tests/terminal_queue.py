@@ -78,10 +78,10 @@ def exercise(tui, cli, root, server):
 
         select_chat(view, "Notes chat", independent)
         view.write(F5)
-        view.expect("Separate notes read.")
+        view.expect("Separate notes read.", "READY")
         select_chat(view, "Outline chat")
         view.write(b"\x10Resume paused queue\r")
-        view.expect("Captions checked.")
+        view.expect("Captions checked.", "READY")
         view.quit()
 
     assert len(server.requests) == 5, len(server.requests)

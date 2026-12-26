@@ -117,11 +117,11 @@ From     </source>
       <source>Ctrl-N   New line in chat
 PgUp / PgDn   Scroll the transcript or detail view
 Ctrl-P   Commands, including resume paused queue
-Esc      Return to chat</source>
+Esc      Go back</source>
       <translation>Ctrl-N   会話で改行
 PgUp / PgDn   履歴や詳細をスクロール
 Ctrl-P   コマンド（停止中のキューの再開など）
-Esc      会話に戻る</translation>
+Esc      戻る</translation>
     </message>
     <message>
       <source>Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit</source>
@@ -176,8 +176,8 @@ Esc      会話に戻る</translation>
       <translation>プロジェクトのディレクトリを入力してください。</translation>
     </message>
     <message>
-      <source>Esc Chat   PgUp/PgDn Scroll</source>
-      <translation>Esc 会話   PgUp/PgDn スクロール</translation>
+      <source>Esc Back   PgUp/PgDn Scroll</source>
+      <translation>Esc 戻る   PgUp/PgDn スクロール</translation>
     </message>
     <message>
       <source>Evidence</source>
@@ -492,8 +492,8 @@ F10      終了
 </translation>
     </message>
     <message>
-      <source>↑↓ Choose   Enter Select   Esc Chat</source>
-      <translation>↑↓ 移動   Enter 選択   Esc 会話</translation>
+      <source>↑↓ Choose   Enter Select   Esc Back</source>
+      <translation>↑↓ 移動   Enter 選択   Esc 戻る</translation>
     </message>
     <message>
       <source>↑↓ Choose   Enter Select   Esc Model settings</source>

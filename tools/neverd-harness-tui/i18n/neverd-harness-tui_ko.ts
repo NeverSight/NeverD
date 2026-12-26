@@ -117,11 +117,11 @@ From     </source>
       <source>Ctrl-N   New line in chat
 PgUp / PgDn   Scroll the transcript or detail view
 Ctrl-P   Commands, including resume paused queue
-Esc      Return to chat</source>
+Esc      Go back</source>
       <translation>Ctrl-N   대화에서 줄 바꿈
 PgUp / PgDn   대화 기록 또는 상세 보기 스크롤
 Ctrl-P   명령 및 일시 중지한 대기열 재개
-Esc      대화로 돌아가기</translation>
+Esc      뒤로</translation>
     </message>
     <message>
       <source>Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit</source>
@@ -176,8 +176,8 @@ Esc      대화로 돌아가기</translation>
       <translation>프로젝트 디렉터리를 입력하세요.</translation>
     </message>
     <message>
-      <source>Esc Chat   PgUp/PgDn Scroll</source>
-      <translation>Esc 대화   PgUp/PgDn 스크롤</translation>
+      <source>Esc Back   PgUp/PgDn Scroll</source>
+      <translation>Esc 뒤로   PgUp/PgDn 스크롤</translation>
     </message>
     <message>
       <source>Evidence</source>
@@ -492,8 +492,8 @@ F10      종료
 </translation>
     </message>
     <message>
-      <source>↑↓ Choose   Enter Select   Esc Chat</source>
-      <translation>↑↓ 이동   Enter 선택   Esc 대화</translation>
+      <source>↑↓ Choose   Enter Select   Esc Back</source>
+      <translation>↑↓ 이동   Enter 선택   Esc 뒤로</translation>
     </message>
     <message>
       <source>↑↓ Choose   Enter Select   Esc Model settings</source>

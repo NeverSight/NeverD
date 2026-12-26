@@ -9,6 +9,10 @@ endings during bracketed paste, displays editable tabs and joins UTF-16
 surrogate pairs across Windows console reads. Its MIT license is installed
 at `share/neverd/licenses/FTXUI/LICENSE`.
 
+When available, the terminal uses the system's [GNU FriBidi](https://github.com/fribidi/fribidi)
+for bidirectional display and Arabic shaping. FriBidi is distributed under
+the GNU Lesser General Public License, version 2.1 or later.
+
 ## Desktop fonts
 
 The desktop embeds unmodified Noto Sans, Noto Sans Arabic, Noto Sans Symbols 2,

@@ -1,5 +1,4 @@
-//===- AppearanceSettings.cpp - Shared Harness appearance
-//------------------===//
+//===- AppearanceSettings.cpp - Shared appearance settings ----------------===//
 //
 // NeverD Decompiler
 //
