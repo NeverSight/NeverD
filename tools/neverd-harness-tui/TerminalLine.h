@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <ftxui/dom/elements.hpp>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace neverd::harness {
@@ -18,6 +19,15 @@ namespace neverd::harness {
 ftxui::Element sourceLine(std::string_view value, std::size_t begin,
                           std::size_t end,
                           const ftxui::Decorator &highlight = ftxui::inverted);
+
+struct TerminalMark {
+  std::size_t Begin, End;
+  ftxui::Decorator Highlight;
+};
+
+/// Apply disjoint marks to logical UTF-8 spans after ordering the whole row.
+ftxui::Element markedLine(std::string_view value,
+                          std::span<const TerminalMark> marks);
 
 /// Display a line, optionally highlighting a range of its logical UTF-8 bytes.
 ftxui::Element

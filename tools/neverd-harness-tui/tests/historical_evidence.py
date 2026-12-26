@@ -72,7 +72,16 @@ def exercise(tui, cli, root, server):
         view.write(b"\x1b")
         view.expect("F4 Evidence for this turn", "1 attached")
         view.submit("What does the attached sample show?")
-        view.expect("Source received.", "READY")
+        screen = view.expect("Source received.", "READY")
+        assert "Source received. [1]" in screen and "nd-evidence://" not in screen, screen
+        # Search operates on the original Markdown and reveals the full ID.
+        view.write(b"\x06" + evidence_id.encode())
+        view.expect("1 match", evidence_id, "NeverD")
+        view.write(b"\r")
+        view.expect("nd-evidence://", evidence_id, "Esc Latest")
+        view.write(b"\x1b")
+        compact = view.expect("Source received. [1]", "F4 Evidence")
+        assert "nd-evidence://" not in compact
         view.write(F4)
         view.expect("[1] · sample.elf", evidence_id)
         view.quit()

@@ -326,7 +326,8 @@ def exercise(tui, cli, root, server):
             reopened.expect("[r] 重试")
             workspace.close()
             reopened.write(b"r\r")
-            reopened.expect("COPPER confirmed.")
+            screen = reopened.expect("COPPER confirmed.", "[1]")
+            assert "nd-evidence://" not in screen, screen
             reopened.write(F4)
             reopened.expect("按 ID 打开证据", "[1]")
             reopened.write(b"\r")

@@ -141,11 +141,20 @@ use Markdown export or the terminal's own text selection.
 Open `/messages` to select a saved question or reply. The reply outline
 jumps to a heading or code block. Choose a numbered block to copy it, add it
 to the draft or attach it with a link to the original message. **Details** opens
-the whole block. In the conversation, headings, emphasis, links and fenced
-code use the reading theme. Search shows the original Markdown for matching
-the exact text. The terminal uses the GUI's language names and fenced code
-aliases. In **Details**, Markdown markers stay visible in a quieter color
-so that selection, copying and quoting all use the same source text.
+the whole block. Chat wraps prose between words when space allows. For code
+and tables it keeps the original spacing and uses the available columns.
+Headings, emphasis, links and fenced code use the reading theme. The terminal
+uses the GUI's language names and fenced code aliases.
+
+Numbered evidence links in a reply appear as `[1]`, `[2]` and so on. With
+`--mouse`, click a number to open the verified record. With the keyboard,
+press **F4** and choose the citation. Press **A** to attach it to your draft
+or **Esc** to return. Opening a record does not attach it.
+
+**Ctrl-F** can find the full evidence ID and reveals the original Markdown
+at the match. Press **Esc** to return to the short citations. In **Details**,
+Markdown markers stay visible in a quieter color so that selection, copying
+and quoting all use the same source text.
 
 ### Select part of a reply, file or evidence record
 
@@ -401,9 +410,11 @@ check cancels a slow request, retries against a loopback manifest and stops
 before downloading an update.
 
 The mouse test uses terminal cell positions to navigate a saved conversation,
-open and attach evidence, switch between wide and narrow layouts and choose
-a language. The inspection test checks the original evidence ID, table layout,
-raw data and fallback behavior for malformed cross references.
+open citations in left-to-right and right-to-left text, attach evidence,
+switch between wide and narrow layouts and choose a language. The workspace
+test edits a wrapped Unicode draft, resizes the terminal and verifies the
+exact saved draft. The inspection test checks the original evidence ID,
+table layout, raw data and fallback behavior for malformed cross references.
 
 The language test checks translated help, setup and error messages in every
 GUI language. It switches languages during a saved chat and verifies the

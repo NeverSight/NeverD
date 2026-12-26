@@ -78,8 +78,10 @@ QString plain(QString value, bool multiline) {
 }
 
 void appendLines(std::vector<Line> &lines, const QString &value, int width,
-                 LineKind style = LineKind::Text, QString language = {}) {
+                 LineKind style = LineKind::Text, QString language = {},
+                 bool compact = false) {
   qsizetype offset = 0;
+  const bool conversation = language.isEmpty();
   MarkdownBlocks blocks;
   syntax::State state;
   int number = 0;
@@ -91,35 +93,70 @@ void appendLines(std::vector<Line> &lines, const QString &value, int width,
       state = {};
       language = syntax::fence(blocks.language());
     }
-    const auto ranges = kind == LineKind::Code
-                            ? codeRanges(paragraph, language, state)
-                            : proseRanges(paragraph, kind);
-    const auto paragraphStart = offset;
-    auto cells = Utf8ToGlyphs(paragraph.toStdString());
-    std::string line;
+    const auto ranges =
+        kind == LineKind::Code
+            ? codeRanges(paragraph, language, state)
+            : proseRanges(paragraph, kind, compact && width >= 6);
+    const bool wrapWords = kind == LineKind::Question ||
+                           (conversation && (kind == LineKind::Prose ||
+                                             kind == LineKind::Heading ||
+                                             kind == LineKind::Quote));
+    const auto bytes = paragraph.toStdString();
+    const auto cells = Utf8ToGlyphs(bytes);
+    // FTXUI omits orphan combining marks at the start. Slice the original
+    // bytes so even these marks keep their place in a search or a quote.
+    size_t pos = cells.empty() ? 0 : bytes.find(cells.front());
+    size_t start = 0;
+    auto range = ranges.begin();
     int used = 0;
-    auto start = offset;
-    const auto emitRow = [&] {
-      auto colors = sliceRanges(ranges, start - paragraphStart, line.size());
-      lines.push_back(
-          {std::move(line), kind, start, std::move(colors), number});
+    size_t word = 0;
+    int beforeWord = 0;
+    const auto emitRow = [&](size_t end) {
+      lines.push_back({bytes.substr(start, end - start), kind,
+                       offset + static_cast<qsizetype>(start),
+                       sliceRanges(ranges, start, end - start), number});
+      start = end;
     };
     for (size_t i = 0; i < cells.size(); ++i) {
-      if (cells[i].empty())
+      const auto &cell = cells[i];
+      if (cell.empty())
         continue;
-      const int count = (i + 1 < cells.size() && cells[i + 1].empty()) ? 2 : 1;
-      if (used && used + count > width) {
-        emitRow();
-        start = offset;
-        line.clear();
-        used = 0;
+      int count = (i + 1 < cells.size() && cells[i + 1].empty()) ? 2 : 1;
+      // Keep each numbered citation on one line. Its destination occupies
+      // no cells but is still part of the UTF-8 source used by search.
+      if (compact) {
+        while (range != ranges.end() && pos >= range->End)
+          ++range;
+        if (range != ranges.end() && pos >= range->Begin &&
+            range->Style == Face::Citation) {
+          count = 0;
+          if (pos == range->Begin) {
+            const auto token =
+                std::string_view(bytes).substr(pos, range->End - pos);
+            count = static_cast<int>(citation(token).Label.size());
+          }
+        }
       }
-      offset += static_cast<qsizetype>(cells[i].size());
-      line += cells[i];
+      if (used && used + count > width) {
+        if (word > start && cell != " " && used - beforeWord + count <= width) {
+          emitRow(word);
+          used -= beforeWord;
+        } else {
+          emitRow(pos);
+          used = 0;
+        }
+      }
+      pos += cell.size();
       used += count;
+      // Break prose at spaces or between wide glyphs. Source, tables
+      // and long tokens still wrap at the last available cell.
+      if (wrapWords && (cell == " " || count == 2)) {
+        word = pos;
+        beforeWord = used;
+      }
     }
-    emitRow();
-    ++offset; // Paragraph break.
+    emitRow(bytes.size());
+    offset += static_cast<qsizetype>(bytes.size()) + 1; // Paragraph break.
   }
 }
 
@@ -1416,7 +1453,7 @@ void WorkspaceScreen::locate(int index) {
 // Keep the source row intact. A search or quote can still reveal the
 // exact Markdown, even when a delimiter is hidden in the reading view.
 static Element readingRow(const Line &line, qsizetype begin = 0,
-                          qsizetype end = 0) {
+                          qsizetype end = 0, const CitationLink &link = {}) {
   if (begin < end)
     return terminalLine(line.Text, begin, end);
   if (line.Kind == LineKind::Fence) {
@@ -1427,7 +1464,7 @@ static Element readingRow(const Line &line, qsizetype begin = 0,
            color(Muted);
   }
   auto row = line.Colors.empty() ? terminalLine(line.Text)
-                                 : styledRow(line.Text, line.Colors);
+                                 : styledRow(line.Text, line.Colors, 0, link);
   if (line.Kind == LineKind::Heading)
     row |= bold;
   else if (line.Kind == LineKind::Quote)
@@ -1438,13 +1475,17 @@ static Element readingRow(const Line &line, qsizetype begin = 0,
 Element WorkspaceScreen::transcript(int width, int rows) {
   const int margin = width >= 60 || Current == Page::Reader ? 2 : 0;
   width -= 2 * margin;
-  if (TranscriptDirty || TranscriptWidth != width) {
+  // A search hit or a quoted passage must expose the source Markdown.
+  const auto expanded =
+      Located && Located->Begin < Located->End ? Located->Message : -1;
+  const bool reflow = TranscriptWidth != width || ExpandedMessage != expanded;
+  if (TranscriptDirty || reflow) {
     // Preserve the first visible passage when resizing or opening split
     // evidence.
     int anchorMessage = -1;
     qsizetype anchorOffset = -1;
     LineKind anchorKind = LineKind::Text;
-    if (!Follow && TranscriptWidth != width && Top >= 0 &&
+    if (!Follow && reflow && Top >= 0 &&
         static_cast<size_t>(Top) < Transcript.size() &&
         !MessageOffsets.empty()) {
       anchorMessage =
@@ -1459,6 +1500,8 @@ Element WorkspaceScreen::transcript(int width, int rows) {
     qsizetype first = 0;
     if (TranscriptWidth == width) {
       while (first < Messages.size() && first < WrappedMessages.size() &&
+             (ExpandedMessage == expanded ||
+              (first != expanded && first != ExpandedMessage)) &&
              Messages[first] == WrappedMessages[first])
         ++first;
     }
@@ -1482,7 +1525,8 @@ Element WorkspaceScreen::transcript(int width, int rows) {
       appendLines(Transcript, field(row, "text"), width,
                   user                  ? LineKind::Question
                   : role == "assistant" ? LineKind::Prose
-                                        : LineKind::Text);
+                                        : LineKind::Text,
+                  {}, role == "assistant" && i != expanded);
       Transcript.push_back({});
     }
     if (anchorMessage >= 0 && anchorMessage < Messages.size() &&
@@ -1503,6 +1547,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
     WrappedMessages = Messages;
     TranscriptDirty = false;
     TranscriptWidth = width;
+    ExpandedMessage = expanded;
   }
   size_t locatedBegin = 0, locatedEnd = 0;
   if (Located) {
@@ -1527,6 +1572,15 @@ Element WorkspaceScreen::transcript(int width, int rows) {
   }
   int end = std::max(0, static_cast<int>(Transcript.size()) - rows);
   Top = Follow ? end : std::clamp(Top, 0, end);
+  const CitationLink link = [this](Element part, const QString &target) {
+    if (!State.mouse || Current != Page::Chat)
+      return part;
+    return clickable(
+        std::move(part), target, [this, target, origin = chatKey()] {
+          if (Client.connected() && !TranscriptDirty && chatKey() == origin)
+            readEvidence(target);
+        });
+  };
   Elements body;
   for (int i = Top; i < static_cast<int>(Transcript.size()) && i < Top + rows;
        ++i) {
@@ -1540,7 +1594,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
           std::clamp(Located->Begin - line.SourceOffset, qsizetype{0}, length);
       end = std::clamp(Located->End - line.SourceOffset, qsizetype{0}, length);
     }
-    auto row = readingRow(line, begin, end);
+    auto row = readingRow(line, begin, end, link);
     if (line.Kind == LineKind::ReplyHeading)
       row |= bold | color(warm(Accent));
     else if (line.Kind == LineKind::UserHeading)

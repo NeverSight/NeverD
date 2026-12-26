@@ -187,6 +187,7 @@ private:
   std::vector<Line> Transcript;
   int TranscriptWidth = 0, Top = 0, ReaderTop = 0, Selected = 0, PageRows = 1;
   bool TranscriptDirty = true, Follow = true;
+  qsizetype ExpandedMessage = -1;
   QString Filter, SearchedFor;
   QStringList SearchBodies;
   std::vector<SearchHit> SearchHits;

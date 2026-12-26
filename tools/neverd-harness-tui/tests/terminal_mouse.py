@@ -1,10 +1,14 @@
 """Use the rendered terminal cells to exercise opt-in SGR mouse navigation."""
 
+import os
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import CTRL_L, SAMPLE_INSTRUCTION, prepare, run_fixture, stream, terminal
+from terminal_session import (
+    CTRL_L, SAMPLE_INSTRUCTION, Workspace, native_elf, prepare, run_fixture, stream, terminal,
+)
 from terminal_workspace import CTRL_P, ESC
 
 
@@ -34,7 +38,21 @@ def click(view, label):
 
 def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [stream("COPPER noted.")], [], []
-    prepare(cli, server, root)
+    _, evidence = prepare(cli, server, root)
+    ws = Workspace(cli, server, root)
+    try:
+        ws.open()
+        obj = ws.state["activeProject"]["objects"][0]["id"]
+        _, address = native_elf(False)
+        ws.invoke("inspectObject", obj, hex(address), "xrefs")
+        while ws.state["evidenceBusy"]:
+            ws.read()
+        record = ws.state["evidence"]
+        assert record["successful"] and record["id"] != evidence
+        references = record["id"]
+    finally:
+        ws.close()
+
     with terminal(tui, root) as view:
         view.expect("COPPER noted.", "F4 Evidence")
         click(view, "F4 Evidence")
@@ -43,6 +61,10 @@ def exercise(tui, cli, root, server):
         view.quit()
 
     reply = "\n".join(f"Marker {i:02}" for i in range(48))
+    reply += "\n" + "word " * 20 + "instruction."
+    # An initial right-to-left mark occupies bytes but has no display cell.
+    reply += f"\n\u200fهنا [3](nd-evidence://{evidence}) ثم [4](nd-evidence://{references})  الآن"
+    reply += f"\n依据 [1](nd-evidence://{evidence}) and [12](nd-evidence://{evidence})."
     server.plan.append(stream(reply))
     with terminal(tui, root, columns=112, rows=22, mouse=True) as view:
         view.expect("unchanged", "Send/Queue")
@@ -53,9 +75,19 @@ def exercise(tui, cli, root, server):
         view.expect("unchanged draft", "Send/Queue")
         assert len(server.requests) == 1
         click(view, "Send/Queue")
-        view.expect("Marker 47", "READY")
+        screen = view.expect("Marker 47", "READY")
+        assert "依据 [1] and [12]." in screen and "nd-evidence://" not in screen, screen
+        assert "instruction." in screen and "\ufffd" not in screen, screen
         view.write(b"Keep this text")
         view.expect("Keep this text", "Marker 47")
+        # A drag to a different reference must not open either one.
+        view.write(mouse(point(view, "[1]")) + mouse(point(view, "[12]"), release=True))
+        view.write(b"!")
+        view.expect("Keep this text!", "[12]")
+        click(view, "[12]")
+        view.expect(SAMPLE_INSTRUCTION, evidence, "A Attach")
+        view.write(ESC)
+        view.expect("Keep this text", "[12]", "F4 Evidence")
         status_row = point(view, "chat-only")[1]
         view.write(mouse((8, 5), 64) * 22)
         view.expect("COPPER noted.", "Keep this text")
@@ -112,6 +144,19 @@ def exercise(tui, cli, root, server):
         click(view, "返回")
         view.expect("Keep this text", "F4 证据")
         view.quit()
+    # On a visual-order terminal FriBidi reverses the order of these two
+    # references. The hit area must follow each displayed label.
+    with patch.dict(os.environ, NEVERD_TUI_BIDI="visual"):
+        with terminal(tui, root, mouse=True) as view:
+            text = view.expect("Keep this text!", "[3]", "[4]")
+            assert "\ufffd" not in text, text
+            click(view, "[3]")
+            view.expect(SAMPLE_INSTRUCTION, evidence, "A Attach")
+            view.write(ESC)
+            view.expect("Keep this text!", "[4]")
+            click(view, "[4]")
+            view.expect("Incoming references", references, "A Attach")
+            view.quit()
     assert len(server.requests) == 2
 
 

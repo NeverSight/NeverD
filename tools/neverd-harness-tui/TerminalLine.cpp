@@ -69,9 +69,9 @@ std::optional<VisualLine> reorder(std::string_view value, bool needMap) {
   return VisualLine{std::move(visual), std::move(positions)};
 }
 
-Element visualLine(std::string_view value, std::size_t begin, std::size_t end,
-                   const Decorator &highlight) {
-  auto line = reorder(value, begin < end);
+Element visualLine(std::string_view value,
+                   std::span<const TerminalMark> marks) {
+  auto line = reorder(value, !marks.empty());
   if (!line)
     return {};
   const auto &visual = line->Text;
@@ -85,17 +85,30 @@ Element visualLine(std::string_view value, std::size_t begin, std::size_t end,
   if (map.isEmpty())
     return span(0, count);
 
-  const auto first = QString::fromUtf8(value.data(), begin).toUcs4().size();
-  const auto last = QString::fromUtf8(value.data(), end).toUcs4().size();
-  const auto matched = [&](int i) { return first <= map[i] && map[i] < last; };
+  // FriBidi maps visual characters to logical code points. Walk the UTF-8
+  // byte ranges once, even for a line with several independent citations.
+  QList<const TerminalMark *> styles(map.size(), nullptr);
+  std::size_t byte = 0;
+  qsizetype logical = 0;
+  for (const auto &mark : marks) {
+    for (; byte < mark.End && byte < value.size() && logical < styles.size();
+         ++byte) {
+      if ((value[byte] & 0xc0) == 0x80)
+        continue;
+      if (byte >= mark.Begin)
+        styles[logical] = &mark;
+      ++logical;
+    }
+  }
+  const auto style = [&](int i) { return styles[map[i]]; };
   Elements parts;
   for (int i = 0; i < count;) {
     const int start = i++;
-    while (i < count && matched(i) == matched(start))
+    while (i < count && style(i) == style(start))
       ++i;
     auto piece = span(start, i);
-    if (matched(start))
-      piece |= highlight;
+    if (const auto *mark = style(start))
+      piece |= mark->Highlight;
     parts.push_back(std::move(piece));
   }
   return hbox(std::move(parts));
@@ -138,13 +151,34 @@ std::optional<std::size_t> terminalByteAt(std::string_view value, int column) {
   return {};
 }
 
-ftxui::Element terminalLine(std::string_view value, std::size_t begin,
-                            std::size_t end, const Decorator &highlight) {
+ftxui::Element markedLine(std::string_view value,
+                          std::span<const TerminalMark> marks) {
 #ifdef NEVERD_TUI_FRIBIDI
-  if (auto line = visualLine(value, begin, end, highlight))
+  if (auto line = visualLine(value, marks))
     return line;
 #endif
-  return sourceLine(value, begin, end, highlight);
+  if (marks.empty())
+    return text(value);
+  Elements parts;
+  std::size_t cursor = 0;
+  for (const auto &mark : marks) {
+    if (cursor < mark.Begin)
+      parts.push_back(text(value.substr(cursor, mark.Begin - cursor)));
+    parts.push_back(text(value.substr(mark.Begin, mark.End - mark.Begin)) |
+                    mark.Highlight);
+    cursor = mark.End;
+  }
+  if (cursor < value.size())
+    parts.push_back(text(value.substr(cursor)));
+  return hbox(std::move(parts));
+}
+
+ftxui::Element terminalLine(std::string_view value, std::size_t begin,
+                            std::size_t end, const Decorator &highlight) {
+  if (begin >= end)
+    return markedLine(value, {});
+  const TerminalMark mark{begin, end, highlight};
+  return markedLine(value, {&mark, 1});
 }
 
 ftxui::Element sourceLine(std::string_view value, std::size_t begin,

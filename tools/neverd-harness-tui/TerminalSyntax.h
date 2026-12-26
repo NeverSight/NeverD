@@ -13,6 +13,7 @@
 #include "client/SourceTokens.h"
 
 #include <ftxui/dom/elements.hpp>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -28,6 +29,7 @@ enum class Face {
   Emphasis,
   Deleted,
   Link,
+  Citation,
   Change
 };
 struct TextRange {
@@ -52,14 +54,22 @@ private:
 };
 
 QString codeModeName(const QString &language);
-TextRanges proseRanges(const QString &line, LineKind kind);
+// A compact citation occupies only the cells of its bracketed number.
+// Keep the original Markdown in the line so byte offsets remain stable.
+struct Citation {
+  std::string_view Label, Target;
+};
+Citation citation(std::string_view markdown);
+using CitationLink =
+    std::function<ftxui::Element(ftxui::Element, const QString &)>;
+TextRanges proseRanges(const QString &line, LineKind kind, bool compact);
 TextRanges codeRanges(const QString &line, const QString &language,
                       syntax::State &state);
 TextRanges editorRanges(std::string_view line, const QString &language,
                         syntax::State &state);
 TextRanges sliceRanges(const TextRanges &ranges, size_t offset, size_t length);
 ftxui::Element styledRow(std::string_view value, const TextRanges &ranges,
-                         size_t offset = 0);
+                         size_t offset = 0, const CitationLink &link = {});
 
 /// Remember sparse lexical states, never the formatted document. Restore
 /// the state before the viewport even after a jump into a multiline token.

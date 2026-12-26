@@ -13,6 +13,12 @@ def exercise(tui, cli, root, server):
     block = "first = '二'\n" + chr(96) * 3 + "\nsecond = 23"
     prefix = "## Notes 📝\n\n~~~~~py\n" + block + "\n~~~~~\n\n" + fence + "text\n"
     reply = prefix + block + "\n" + fence + "\n\n## Summary\n\nDone."
+    # Only completed evidence citations in reading text may be shortened.
+    source = "nd-evidence://7d0e5cb0-a2fa-4865-b037-dfb9a918f59b"
+    literal = f"[7]({source})"
+    reply += f"\nCitation [1]({source}).\n{chr(96)}{literal}{chr(96)}"
+    reply += f"\n[8]({source}/more)\n[9](https://example.org/)"
+    reply += f"\n\u0301Accent [2]({source}) associé."
     server.plan, server.requests, server.times = [
         stream(reply), stream("The selected part is saved."),
     ], [], []
@@ -26,7 +32,14 @@ def exercise(tui, cli, root, server):
         ws.close()
 
     with terminal(tui, root) as view:
-        view.expect("Explain this exact block", "Summary")
+        screen = view.expect("Explain this exact block", "Summary", "Citation [1].")
+        assert literal in screen and f"[8]({source}/more)" in screen, screen
+        assert "[9](https://example.org/)" in screen, screen
+        assert "Accent [2] associé." in screen, screen
+        command(view, "copy", "Full reply")
+        view.write(b"full reply\r")
+        view.expect("Y Confirm", "OSC 52")
+        view.check_copy(reply, "Explain this exact block")
         command(view, "outline", "Notes")
         view.write(b"\r")
         view.expect("Reply outline", "Summary", "text")
