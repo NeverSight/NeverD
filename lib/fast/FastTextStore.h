@@ -9,8 +9,8 @@
 /// the last of them is done: until then every finished text is kept, and a
 /// later round may write one again. Nothing reads a finished text before it
 /// is written out, so once those kept in memory pass a bound the rest are
-/// gathered a buffer at a time into a temporary file and read back in order
-/// at the end. A file on a memory-backed file system holds nothing memory
+/// gathered a buffer at a time into a temporary file and read back at the
+/// end. A file on a memory-backed file system holds nothing memory
 /// would not: the system's temporary directory is tried, then /var/tmp,
 /// and where neither is on disk, or no file can be made or written, memory
 /// keeps the texts, a buffer whose write failed included.
@@ -20,6 +20,7 @@
 #ifndef NEVERD_LIB_FAST_FASTTEXTSTORE_H
 #define NEVERD_LIB_FAST_FASTTEXTSTORE_H
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
@@ -50,15 +51,21 @@ public:
   /// bound, and otherwise it waits for the file and \p Text is emptied.
   /// Workers may call this at once for different functions.
   void keep(size_t I, std::string &Text);
-  /// Writes function \p I's text: \p Kept where memory has it, or what the
-  /// store holds of it. Called once every keep() has returned.
-  llvm::Error write(size_t I, const std::string &Kept, llvm::raw_ostream &OS);
+  /// Writes every function's text to \p OS, in their order: the one in
+  /// \p Kept where memory has it, or what the store holds of it. Several
+  /// threads read the file back, and one at a time writes. Called once every
+  /// keep() has returned.
+  llvm::Error write(llvm::ArrayRef<std::string> Kept, llvm::raw_ostream &OS);
   /// Whether the file holds any text.
   bool spilled() const { return End != 0; }
 
 protected:
   /// Appends \p Bytes to the file; false where they cannot all be written.
   virtual bool append(llvm::StringRef Bytes);
+  /// Reads \p Into whole from the file, from \p Offset on. Threads may call
+  /// this at once.
+  virtual llvm::Error readBack(uint64_t Offset,
+                               llvm::MutableArrayRef<char> Into) const;
 
 private:
   /// Makes the file; false where it cannot be made on disk.
@@ -74,6 +81,7 @@ private:
     uint64_t Offset = 0;
     uint64_t Size = 0;
   };
+  uint64_t sizeOf(size_t I, llvm::ArrayRef<std::string> Kept) const;
   std::vector<Place> Places;
   /// The bytes memory holds of the texts it keeps in their own strings.
   std::vector<size_t> Held;
@@ -90,7 +98,6 @@ private:
   std::unique_ptr<llvm::raw_fd_ostream> Out;
   uint64_t End = 0;
   bool Unusable = false;
-  std::string Scratch;
 };
 
 } // namespace neverd::fast

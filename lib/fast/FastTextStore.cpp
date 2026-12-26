@@ -6,8 +6,13 @@
 
 #include "FastTextStore.h"
 
+#include "neverd/support/Parallel.h"
+
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/Path.h"
+
+#include <condition_variable>
 
 #if defined(__linux__)
 #include <sys/vfs.h>
@@ -134,37 +139,111 @@ void TextStore::keep(size_t I, std::string &Text) {
     flush();
 }
 
-llvm::Error TextStore::write(size_t I, const std::string &Kept,
-                             llvm::raw_ostream &OS) {
-  const Place &At = Places[I];
-  switch (At.Where) {
-  case Kind::Memory:
-    OS << Kept;
-    return llvm::Error::success();
-  case Kind::Gathered:
-    OS << llvm::StringRef(Gathered).substr(At.Offset, At.Size);
-    return llvm::Error::success();
-  case Kind::Retained:
-    OS << llvm::StringRef(Retained[At.Buffer]).substr(At.Offset, At.Size);
-    return llvm::Error::success();
-  case Kind::File:
-    break;
-  }
-  Scratch.resize(At.Size);
-  size_t Done = 0;
-  while (Done < At.Size) {
+llvm::Error TextStore::readBack(uint64_t Offset,
+                                llvm::MutableArrayRef<char> Into) const {
+  while (!Into.empty()) {
     llvm::Expected<size_t> Read = llvm::sys::fs::readNativeFileSlice(
-        llvm::sys::fs::convertFDToNativeFile(File->FD),
-        llvm::MutableArrayRef<char>(Scratch.data() + Done, At.Size - Done),
-        At.Offset + Done);
+        llvm::sys::fs::convertFDToNativeFile(File->FD), Into, Offset);
     if (!Read)
       return Read.takeError();
     if (*Read == 0)
       return llvm::createStringError(
           llvm::inconvertibleErrorCode(),
           "fast decompile: a kept function text ends early");
-    Done += *Read;
+    Offset += *Read;
+    Into = Into.drop_front(*Read);
   }
-  OS << Scratch;
   return llvm::Error::success();
+}
+
+uint64_t TextStore::sizeOf(size_t I, llvm::ArrayRef<std::string> Kept) const {
+  return Places[I].Where == Kind::Memory ? Kept[I].size() : Places[I].Size;
+}
+
+llvm::Error TextStore::write(llvm::ArrayRef<std::string> Kept,
+                             llvm::raw_ostream &OS) {
+  if (!spilled()) {
+    for (size_t I = 0; I < Kept.size(); ++I) {
+      const Place &At = Places[I];
+      OS << (At.Where == Kind::Memory
+                 ? llvm::StringRef(Kept[I])
+                 : llvm::StringRef(At.Where == Kind::Gathered
+                                       ? Gathered
+                                       : Retained[At.Buffer])
+                       .substr(At.Offset, At.Size));
+    }
+    return llvm::Error::success();
+  }
+  // Runs of the texts in order, each about as long as a buffer.
+  std::vector<size_t> Starts{0};
+  uint64_t Bytes = 0;
+  for (size_t I = 0; I < Kept.size(); ++I) {
+    const uint64_t Size = sizeOf(I, Kept);
+    if (Bytes && Bytes + Size > BufferBytes) {
+      Starts.push_back(I);
+      Bytes = 0;
+    }
+    Bytes += Size;
+  }
+  const size_t Runs = Starts.size();
+  Starts.push_back(Kept.size());
+  const auto Gather = [&](size_t Run, std::string &Into) -> llvm::Error {
+    Into.clear();
+    for (size_t I = Starts[Run]; I < Starts[Run + 1]; ++I) {
+      const Place &At = Places[I];
+      switch (At.Where) {
+      case Kind::Memory:
+        Into += Kept[I];
+        break;
+      case Kind::Gathered:
+        Into.append(Gathered, At.Offset, At.Size);
+        break;
+      case Kind::Retained:
+        Into.append(Retained[At.Buffer], At.Offset, At.Size);
+        break;
+      case Kind::File: {
+        const size_t Before = Into.size();
+        Into.resize(Before + At.Size);
+        if (llvm::Error E =
+                readBack(At.Offset,
+                         llvm::MutableArrayRef<char>(Into).drop_front(Before)))
+          return E;
+        break;
+      }
+      }
+    }
+    return llvm::Error::success();
+  };
+
+  std::mutex Turns;
+  std::condition_variable Passed;
+  size_t Next = 0;
+  bool Stopped = false;
+  llvm::Error Failure = llvm::Error::success();
+  parallelForEach(Runs, [&](auto Claim, size_t Total) {
+    std::string Run;
+    for (size_t R = Claim(); R < Total; R = Claim()) {
+      // A run that is not written leaves no other waiting for its turn.
+      auto Stop = llvm::scope_exit([&] {
+        std::lock_guard<std::mutex> Hold(Turns);
+        Stopped = true;
+        Passed.notify_all();
+      });
+      llvm::Error E = Gather(R, Run);
+      std::unique_lock<std::mutex> Hold(Turns);
+      Passed.wait(Hold, [&] { return Stopped || Next == R; });
+      if (Stopped || E) {
+        if (Stopped)
+          llvm::consumeError(std::move(E));
+        else
+          Failure = llvm::joinErrors(std::move(Failure), std::move(E));
+        return;
+      }
+      OS << Run;
+      ++Next;
+      Passed.notify_all();
+      Stop.release();
+    }
+  });
+  return Failure;
 }

@@ -5951,9 +5951,8 @@ llvm::Error run(const BinaryImage &Image,
       OS->reserveExtraSpace(Bytes);
     }
     *OS << Heading;
-    for (size_t I = 0; I < Count; ++I)
-      if (llvm::Error E = Kept->write(I, Text[I], *OS))
-        return E;
+    if (llvm::Error E = Kept->write(Text, *OS))
+      return E;
   }
   if (Stats) {
     Stats->Functions = Count;

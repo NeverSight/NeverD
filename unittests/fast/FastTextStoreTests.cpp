@@ -7,14 +7,16 @@
 /// \file
 /// The finished texts of a whole image are written in the order of their
 /// functions, whether memory, a gathered buffer or the temporary file kept
-/// them; a text written again replaces the one before it wherever that
-/// was; and a write the file fails leaves the texts in memory.
+/// them, however many threads read the file back; a text written again
+/// replaces the one before it wherever that was; a write the file fails
+/// leaves the texts in memory; and a read that fails ends the writing.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/fast/FastTextStore.h"
 #include "gtest/gtest.h"
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -25,10 +27,8 @@ namespace {
 std::string writeAll(TextStore &Store, const std::vector<std::string> &Kept) {
   std::string Out;
   llvm::raw_string_ostream OS(Out);
-  for (size_t I = 0; I < Kept.size(); ++I) {
-    llvm::Error E = Store.write(I, Kept[I], OS);
-    EXPECT_FALSE(static_cast<bool>(E)) << llvm::toString(std::move(E));
-  }
+  llvm::Error E = Store.write(Kept, OS);
+  EXPECT_FALSE(static_cast<bool>(E)) << llvm::toString(std::move(E));
   return Out;
 }
 
@@ -46,6 +46,33 @@ protected:
 private:
   int Left;
 };
+
+/// A store that cannot read back what its file holds past \p Readable reads.
+class UnreadableStore : public TextStore {
+public:
+  UnreadableStore(size_t Count, int Readable)
+      : TextStore(Count, 0, 16), Left(Readable) {}
+
+protected:
+  llvm::Error readBack(uint64_t Offset,
+                       llvm::MutableArrayRef<char> Into) const override {
+    if (Left-- > 0)
+      return TextStore::readBack(Offset, Into);
+    return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                   "the file is gone");
+  }
+
+private:
+  mutable std::atomic<int> Left;
+};
+
+std::vector<std::string> manyTexts() {
+  std::vector<std::string> Texts;
+  for (size_t I = 0; I < 5000; ++I)
+    Texts.push_back("function " + std::to_string(I) + std::string(I % 37, 'x') +
+                    "\n");
+  return Texts;
+}
 
 } // namespace
 
@@ -104,5 +131,42 @@ TEST(FastTextStore, AFailedWriteLeavesTheTextsInMemory) {
     // memory keeps the texts as it does after a failed write.
     EXPECT_EQ(writeAll(Store, Texts), "alpha\nbeta\ngamma\ndelta\nepsilon\n")
         << Successes;
+  }
+}
+
+TEST(FastTextStore, ThreadsReadTheFileBackAndWriteInOrder) {
+  // Hundreds of runs of a few texts each, some still in memory, some
+  // gathered and the rest in the file.
+  std::vector<std::string> Texts = manyTexts();
+  std::string Whole;
+  for (const std::string &Text : Texts)
+    Whole += Text;
+  TextStore Store(Texts.size(), 1000, 200);
+  for (size_t I = Texts.size(); I-- > 0;)
+    Store.keep(I, Texts[I]);
+  EXPECT_EQ(writeAll(Store, Texts), Whole);
+}
+
+TEST(FastTextStore, AFailedReadEndsTheWriting) {
+  // Whichever of the runs cannot be read, the error is the read's, every
+  // thread ends, and what was written is the texts before it.
+  std::vector<std::string> Texts = manyTexts();
+  std::string Whole;
+  for (const std::string &Text : Texts)
+    Whole += Text;
+  for (const int Readable : {0, 1, 700, 4999}) {
+    std::vector<std::string> Kept = Texts;
+    UnreadableStore Store(Kept.size(), Readable);
+    for (size_t I = 0; I < Kept.size(); ++I)
+      Store.keep(I, Kept[I]);
+    if (!Store.spilled())
+      GTEST_SKIP() << "no temporary directory is on disk";
+    std::string Out;
+    llvm::raw_string_ostream OS(Out);
+    llvm::Error E = Store.write(Kept, OS);
+    ASSERT_TRUE(static_cast<bool>(E)) << Readable;
+    EXPECT_EQ(llvm::toString(std::move(E)), "the file is gone");
+    EXPECT_LT(Out.size(), Whole.size());
+    EXPECT_EQ(Out, Whole.substr(0, Out.size()));
   }
 }
