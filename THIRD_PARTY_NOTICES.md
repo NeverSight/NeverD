@@ -3,6 +3,9 @@
 ## Harness terminal interface
 
 The terminal client uses [FTXUI 6.1.9](https://github.com/ArthurSonzogni/FTXUI/releases/tag/v6.1.9).
+The build adapts its input parser to preserve line endings during bracketed paste
+and its glyph handling to display editable tabs. The changes are recorded in
+[the terminal build module](tools/neverd-harness-tui/cmake/FtxuiPaste.cmake).
 Its MIT license is installed at `share/neverd/licenses/FTXUI/LICENSE`.
 
 ## Desktop fonts

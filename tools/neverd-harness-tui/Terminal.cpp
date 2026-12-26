@@ -14,8 +14,10 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QVariantMap>
 #include <algorithm>
@@ -30,6 +32,7 @@
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,6 +44,7 @@ using namespace ftxui;
 enum class Page {
   Chat,
   Picker,
+  Search,
   ProviderModels,
   Field,
   Reader,
@@ -53,6 +57,19 @@ struct Choice {
   QString Label;
   std::function<void()> Select;
 };
+struct SearchHit {
+  qsizetype Message;
+  qsizetype Position; // UTF-16 offset into the display text.
+  bool operator==(const SearchHit &) const = default;
+};
+
+struct LocatedPassage {
+  qsizetype Message;
+  QString Id, Run;
+  qsizetype Begin, End; // Byte offsets, as used by wrapped transcript lines.
+  bool Jump;
+};
+
 struct Line {
   std::string Text;
   bool Heading = false;
@@ -152,6 +169,7 @@ public:
       InputOption option;
       option.multiline = false;
       option.password = i == 3;
+      option.cursor_position = &ProviderCursors[i];
       if (i != 3)
         option.on_change = [this] { PickedModel.clear(); };
       ProviderInputs[i] = Input(&ProviderValues[i], "", option);
@@ -177,6 +195,8 @@ public:
     connect(&client, &WorkspaceClient::messagesChanged, this, [this, repaint] {
       Messages = Client.messages();
       TranscriptDirty = true;
+      if (Current == Page::Search)
+        SearchDirty = true;
       repaint();
     });
     connect(&client, &WorkspaceClient::workspaceChanged, this, [this, repaint] {
@@ -239,7 +259,7 @@ public:
                              ? model
                              : model + "  ·  " + name,
                          [this, row, model] {
-                           ProviderValues[2] = model.toStdString();
+                           setProviderValue(2, model);
                            PickedModel = row;
                            returnToProvider();
                          });
@@ -269,18 +289,28 @@ private:
   Component Composer, Entry, ProviderForm;
   std::array<Component, 4> ProviderInputs;
   std::array<std::string, 4> ProviderValues;
+  std::array<int, 4> ProviderCursors{};
   QVariantMap PickedModel;
   int ModelListRequest = 0;
   bool FetchingModels = false;
   std::string Draft, FieldValue;
   int DraftCursor = 0, FieldCursor = 0;
   QString ProjectId, SessionId, Feedback, Title, Body, ApprovalId, EvidenceId;
+  QList<qint64> EvidenceOffsets;
+  qint64 EvidenceNext = -1;
+  QString WrappedReaderBody;
+  std::vector<Line> ReaderLines;
+  int ReaderWidth = 0;
   QTimer SaveDraft, FinishClose;
   qint64 Ticket = 0;
-  bool Pasting = false, BracketedPasteConfirmed = false;
+  bool Pasting = false, BracketedPasteConfirmed = false, PasteAfterCR = false;
   QVariantList Messages, WrappedMessages;
   std::vector<size_t> MessageOffsets;
-  QString Filter;
+  QString Filter, SearchedFor;
+  QStringList SearchBodies;
+  std::vector<SearchHit> SearchHits;
+  std::optional<LocatedPassage> Located;
+  bool SearchDirty = false;
   std::vector<Line> Transcript;
   int TranscriptWidth = 0, Top = 0, ReaderTop = 0, Selected = 0, PageRows = 1;
   bool TranscriptDirty = true, Follow = true;
@@ -305,6 +335,7 @@ private:
       return;
     ProjectId = Client.activeId();
     SessionId = id;
+    Located.reset();
     SaveDraft.stop();
     Follow = true;
     restoreDraft();
@@ -325,8 +356,12 @@ private:
   void chat() {
     stopModelList();
     syncSession();
+    if (Current == Page::Search) {
+      SearchBodies.clear();
+      SearchHits.clear();
+    }
     Current = Page::Chat;
-    ProviderValues[3].clear();
+    setProviderValue(3, {});
     EvidenceId.clear();
   }
   void picker(QString title) {
@@ -338,6 +373,12 @@ private:
   }
   void choose(QString caption, std::function<void()> action) {
     Choices.push_back({std::move(caption), std::move(action)});
+  }
+  void setProviderValue(size_t index, const QString &value) {
+    ProviderValues[index] = value.toStdString();
+    // FTXUI edits by UTF-8 byte offset. An offset valid for the previous
+    // value can fall inside a multibyte character in the replacement.
+    ProviderCursors[index] = static_cast<int>(ProviderValues[index].size());
   }
   void ask(QString title, QString initial,
            std::function<bool(QString)> action) {
@@ -354,13 +395,22 @@ private:
     ReaderTop = 0;
   }
 
+  bool listPage() const {
+    return Current == Page::Picker || Current == Page::ProviderModels ||
+           Current == Page::Search;
+  }
   std::vector<size_t> matches() const;
+  void search();
+  void updateSearch();
+  QString searchLabel(int index, int width) const;
+  void locate(int index);
   Element transcript(int width, int rows);
   void workspace();
   void activity();
   void evidence(const QString &run = {});
   void evidenceTurns();
   void readEvidence(const QString &id, qint64 offset = 0);
+  void wrapReader(int width);
   void approvals();
   void actions();
   void reconnect() {
@@ -386,6 +436,7 @@ private:
   void quit();
   Element render();
   bool handle(Event event);
+  bool handleList(Event event);
 };
 
 void WorkspaceScreen::workspace() {
@@ -499,9 +550,10 @@ void WorkspaceScreen::provider() {
   Current = Page::Provider;
   PickedModel.clear();
   const auto settings = Client.modelSettings();
-  ProviderValues = {field(settings, "protocol").toStdString(),
-                    field(settings, "url").toStdString(),
-                    field(settings, "model").toStdString(), ""};
+  setProviderValue(0, field(settings, "protocol"));
+  setProviderValue(1, field(settings, "url"));
+  setProviderValue(2, field(settings, "model"));
+  setProviderValue(3, {});
   ProviderInputs[0]->TakeFocus();
 }
 
@@ -628,17 +680,23 @@ void WorkspaceScreen::evidenceTurns() {
 void WorkspaceScreen::evidence(const QString &run) {
   picker(run.isEmpty() ? TerminalText::tr("Evidence")
                        : TerminalText::tr("Evidence from this reply"));
-  QSet<QString> existing;
-  auto add = [this, &existing](const QString &id, const QString &name = {}) {
-    if (id.isEmpty() || existing.contains(id))
+  QStringList order;
+  QHash<QString, QStringList> descriptions;
+  // Preserve citation order and enrich the same row when the runtime has
+  // a tool name or attached object for an ID already cited in prose.
+  auto add = [&](const QString &id, const QString &description = {}) {
+    if (id.isEmpty())
       return;
-    existing.insert(id);
-    choose(name.isEmpty() ? id : name + "  " + id,
-           [this, id] { readEvidence(id); });
+    if (!descriptions.contains(id))
+      order.append(id);
+    auto &names = descriptions[id];
+    if (!description.isEmpty() && !names.contains(description))
+      names.append(description);
   };
   QString latest;
   QSet<QString> runs;
-  static const QRegularExpression reference("nd-evidence://([A-Za-z0-9_-]+)");
+  static const QRegularExpression reference(
+      R"((?:\[([^\]\r\n]+)\]\()?nd-evidence://([A-Za-z0-9_-]+))");
   // User attachments belong to the immediately following reply. Some saved
   // user messages have no run ID of their own.
   QString nextReply;
@@ -660,8 +718,12 @@ void WorkspaceScreen::evidence(const QString &run) {
     if (!run.isEmpty() && !belongs)
       continue;
     auto links = reference.globalMatch(field(row, "text"));
-    while (links.hasNext())
-      add(links.next().captured(1));
+    while (links.hasNext()) {
+      const auto match = links.next();
+      const auto citation = match.captured(1);
+      add(match.captured(2),
+          citation.isEmpty() ? QString{} : "[" + citation + "]");
+    }
     for (const auto &item : row.value("context").toList())
       add(field(item.toMap(), "evidenceId"), field(item.toMap(), "title"));
   }
@@ -675,8 +737,13 @@ void WorkspaceScreen::evidence(const QString &run) {
       const auto record = item.toMap();
       add(field(record, "evidenceId"), field(record, "name"));
     }
+  for (const auto &id : order) {
+    const auto names = descriptions.value(id);
+    choose(names.isEmpty() ? id : names.join(" · ") + "  " + id,
+           [this, id] { readEvidence(id); });
+  }
   if (!run.isEmpty()) {
-    if (existing.isEmpty())
+    if (order.isEmpty())
       Feedback = TerminalText::tr("This reply has no saved evidence.");
     choose(TerminalText::tr("Choose another reply…"), [this] {
       Feedback.clear();
@@ -700,13 +767,53 @@ void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
   if (!Client.openEvidence(id, offset))
     return;
   const auto record = Client.evidence();
-  EvidenceId = field(record, "id");
+  const QString opened = field(record, "id");
+  const auto start = record.value("offset").toLongLong();
+  EvidenceNext = record.value("nextOffset").toLongLong();
+  // The runtime may extend a page past the nominal size to complete UTF-8.
+  // Only its returned cursors identify a previous page's start.
+  if (opened != EvidenceId || start == 0)
+    EvidenceOffsets.clear();
+  while (!EvidenceOffsets.isEmpty() && EvidenceOffsets.last() >= start)
+    EvidenceOffsets.removeLast();
+  EvidenceOffsets.append(start);
+  EvidenceId = opened;
   QStringList metadata{EvidenceId, field(record, "objectName"),
                        field(record, "address"), field(record, "revision"),
                        field(record, "issue")};
   metadata.removeAll({});
-  reader(TerminalText::tr("Evidence"),
-         metadata.join("  ") + "\n\n" + field(record, "text"));
+  const QString page = field(record, "text");
+  const auto end =
+      EvidenceNext >= 0 ? EvidenceNext : start + page.toUtf8().size();
+  QString range = page.isEmpty()
+                      ? TerminalText::tr("Empty record")
+                      : TerminalText::tr("Bytes %1–%2").arg(start + 1).arg(end);
+  if (EvidenceNext < 0)
+    range = TerminalText::tr("Last page") + " · " + range;
+  reader(TerminalText::tr("Evidence") + " · " + range,
+         metadata.join("  ") + "\n\n" + page);
+}
+
+void WorkspaceScreen::wrapReader(int width) {
+  const bool sameBody = WrappedReaderBody == Body;
+  if (width == ReaderWidth && sameBody)
+    return;
+  qsizetype anchor = -1;
+  if (sameBody && ReaderTop >= 0 &&
+      static_cast<size_t>(ReaderTop) < ReaderLines.size())
+    anchor = ReaderLines[ReaderTop].SourceOffset;
+  ReaderLines.clear();
+  appendLines(ReaderLines, Body, width);
+  WrappedReaderBody = Body;
+  ReaderWidth = width;
+  if (anchor >= 0) {
+    const auto end =
+        std::upper_bound(ReaderLines.begin(), ReaderLines.end(), anchor,
+                         [](qsizetype offset, const Line &line) {
+                           return offset < line.SourceOffset;
+                         });
+    ReaderTop = static_cast<int>(end - ReaderLines.begin()) - 1;
+  }
 }
 
 void WorkspaceScreen::approvals() {
@@ -754,6 +861,8 @@ void WorkspaceScreen::actions() {
                chat();
              });
   }
+  choose(TerminalText::tr("Ctrl-F   Find in conversation"),
+         [this] { search(); });
   choose(TerminalText::tr("F2   Workspace"), [this] { workspace(); });
   choose(TerminalText::tr("F3   Activity and queue"), [this] { activity(); });
   choose(TerminalText::tr("F4   Evidence"), [this] { evidence(); });
@@ -842,7 +951,7 @@ void WorkspaceScreen::help() {
              "F7       Stop the current run\n"
              "F8       Resolve object approvals\n"
              "F10      Quit\n\n") +
-             enter +
+             enter + TerminalText::tr("Ctrl-F   Find in conversation\n") +
              TerminalText::tr(
                  "Ctrl-N   New line in chat\n"
                  "PgUp / PgDn   Scroll the transcript or detail view\n"
@@ -875,6 +984,7 @@ void WorkspaceScreen::send(bool steer) {
   Ticket = Client.postInput(Client.selectedObjectId(), target, false);
   if (Ticket) {
     Feedback.clear();
+    Located.reset();
     Follow = true;
   }
 }
@@ -909,6 +1019,92 @@ void WorkspaceScreen::quit() {
   // The runtime cancels active jobs first and retains the writer lock until
   // their final records and pending credential writes have been saved.
   FinishClose.start();
+}
+
+void WorkspaceScreen::search() {
+  picker(TerminalText::tr("Find in conversation"));
+  Current = Page::Search;
+  SearchDirty = true;
+  SearchedFor.clear();
+}
+
+void WorkspaceScreen::updateSearch() {
+  if (!SearchDirty && SearchedFor == Filter)
+    return;
+  std::optional<SearchHit> keep;
+  if (Filter == SearchedFor && Selected >= 0 &&
+      static_cast<size_t>(Selected) < SearchHits.size())
+    keep = SearchHits[Selected];
+  if (SearchDirty) {
+    SearchBodies.clear();
+    SearchBodies.reserve(Messages.size());
+    for (const auto &item : Messages)
+      SearchBodies.append(plain(field(item.toMap(), "text"), true));
+    SearchDirty = false;
+  }
+  SearchedFor = Filter;
+  SearchHits.clear();
+  Selected = 0;
+  if (Filter.isEmpty())
+    return;
+  // Newer messages first, occurrences in reading order within each message.
+  for (qsizetype message = SearchBodies.size(); message-- > 0;) {
+    const auto &body = SearchBodies[message];
+    qsizetype from = 0;
+    for (;;) {
+      const auto position = body.indexOf(Filter, from, Qt::CaseInsensitive);
+      if (position < 0)
+        break;
+      const SearchHit hit{message, position};
+      if (keep && hit == *keep)
+        Selected = static_cast<int>(SearchHits.size());
+      SearchHits.push_back(hit);
+      from = position + Filter.size();
+    }
+  }
+}
+
+QString WorkspaceScreen::searchLabel(int index, int width) const {
+  const auto hit = SearchHits[index];
+  const auto &body = SearchBodies[hit.Message];
+  // Leave room for the match in narrow terminals, including double-width text.
+  qsizetype begin = hit.Position;
+  for (int i = 0; i < 8 && begin > 0 && body[begin - 1] != '\n'; ++i) {
+    --begin;
+    if (body[begin].isLowSurrogate() && begin > 0)
+      --begin;
+  }
+  const auto role = field(Messages[hit.Message].toMap(), "role");
+  const auto who =
+      role == "user" ? TerminalText::tr("You") : TerminalText::tr("Harness");
+  return who + "  " +
+         (begin && body[begin - 1] != '\n' ? QStringLiteral("…") : QString{}) +
+         body.mid(begin, 8 + Filter.size() + width).simplified();
+}
+
+void WorkspaceScreen::locate(int index) {
+  const auto hit = SearchHits[index];
+  const auto row = Messages[hit.Message].toMap();
+  auto run = field(row, "runId");
+  if (run.isEmpty() && field(row, "role") == "user") {
+    for (auto i = hit.Message + 1; i < Messages.size(); ++i) {
+      const auto next = Messages[i].toMap();
+      if (field(next, "role") == "user")
+        break;
+      if (field(next, "role") == "assistant") {
+        run = field(next, "runId");
+        break;
+      }
+    }
+  }
+  const QStringView body(SearchBodies[hit.Message]);
+  const auto begin = body.left(hit.Position).toUtf8().size();
+  const auto end =
+      begin + body.mid(hit.Position, Filter.size()).toUtf8().size();
+  Located =
+      LocatedPassage{hit.Message, field(row, "id"), run, begin, end, true};
+  Follow = false;
+  chat();
 }
 
 std::vector<size_t> WorkspaceScreen::matches() const {
@@ -983,6 +1179,27 @@ Element WorkspaceScreen::transcript(int width, int rows) {
     TranscriptDirty = false;
     TranscriptWidth = width;
   }
+  size_t locatedBegin = 0, locatedEnd = 0;
+  if (Located) {
+    const auto index = Located->Message;
+    if (index >= Messages.size() ||
+        field(Messages[index].toMap(), "id") != Located->Id) {
+      Located.reset();
+    } else {
+      locatedBegin = MessageOffsets[index];
+      locatedEnd = index + 1 < Messages.size() ? MessageOffsets[index + 1]
+                                               : Transcript.size();
+      if (Located->Jump) {
+        Located->Jump = false;
+        for (auto i = locatedBegin; i < locatedEnd; ++i) {
+          const auto &line = Transcript[i];
+          if (!line.Heading && line.SourceOffset >= 0 &&
+              line.SourceOffset <= Located->Begin)
+            Top = static_cast<int>(i);
+        }
+      }
+    }
+  }
   int end = std::max(0, static_cast<int>(Transcript.size()) - rows);
   Top = Follow ? end : std::clamp(Top, 0, end);
   Elements body;
@@ -990,6 +1207,19 @@ Element WorkspaceScreen::transcript(int width, int rows) {
        ++i) {
     const auto &line = Transcript[i];
     auto row = text(line.Text);
+    if (Located && static_cast<size_t>(i) >= locatedBegin &&
+        static_cast<size_t>(i) < locatedEnd && !line.Heading &&
+        line.SourceOffset >= 0) {
+      const auto length = static_cast<qsizetype>(line.Text.size());
+      const auto begin =
+          std::clamp(Located->Begin - line.SourceOffset, qsizetype{0}, length);
+      const auto end =
+          std::clamp(Located->End - line.SourceOffset, qsizetype{0}, length);
+      if (begin < end)
+        row = hbox({text(line.Text.substr(0, begin)),
+                    text(line.Text.substr(begin, end - begin)) | inverted,
+                    text(line.Text.substr(end))});
+    }
     body.push_back(line.Heading ? row | bold | color(Color::CyanLight) : row);
   }
   if (body.empty())
@@ -1077,40 +1307,58 @@ Element WorkspaceScreen::render() {
     view.push_back(label(Title) | bold | color(Color::CyanLight));
     PageRows = std::max(1, dims.dimy - 6 - (!Feedback.isEmpty()));
     Elements rows;
-    if (Current == Page::Picker || Current == Page::ProviderModels) {
-      view.push_back(label(Filter.isEmpty()
-                               ? TerminalText::tr("Type to filter")
-                               : TerminalText::tr("Filter  ") + Filter) |
-                     dim);
+    if (listPage()) {
+      const bool finding = Current == Page::Search;
+      if (finding)
+        updateSearch();
+      QString prompt;
+      if (finding) {
+        if (Filter.isEmpty())
+          prompt = TerminalText::tr("Type a word or phrase");
+        else if (SearchHits.size() == 1)
+          prompt = TerminalText::tr("1 match  ·  %1").arg(Filter);
+        else
+          prompt = TerminalText::tr("%1 matches  ·  %2")
+                       .arg(SearchHits.size())
+                       .arg(Filter);
+      } else {
+        prompt = Filter.isEmpty() ? TerminalText::tr("Type to filter")
+                                  : TerminalText::tr("Filter  ") + Filter;
+      }
+      view.push_back(label(prompt) | dim);
       PageRows = std::max(1, PageRows - 1);
-      const auto matching = matches();
-      if (matching.empty())
-        rows.push_back(
-            label(FetchingModels ? TerminalText::tr("Fetching models…")
-                  : Current == Page::ProviderModels || !Choices.empty()
-                      ? TerminalText::tr("No matches.")
-                      : TerminalText::tr("No pending items.")) |
-            dim);
+      const auto matching = finding ? std::vector<size_t>{} : matches();
+      const int count =
+          static_cast<int>(finding ? SearchHits.size() : matching.size());
+      if (count == 0 && (!finding || !Filter.isEmpty()))
+        rows.push_back(label(FetchingModels
+                                 ? TerminalText::tr("Fetching models…")
+                             : finding || Current == Page::ProviderModels ||
+                                     !Choices.empty()
+                                 ? TerminalText::tr("No matches.")
+                                 : TerminalText::tr("No pending items.")) |
+                       dim);
       const int start = std::max(0, Selected - PageRows + 1);
-      for (int i = start;
-           i < static_cast<int>(matching.size()) && i < start + PageRows; ++i) {
-        auto row =
-            label((Selected == i ? "› " : "  ") + Choices[matching[i]].Label);
+      for (int i = start; i < count && i < start + PageRows; ++i) {
+        auto row = label(
+            (Selected == i ? "› " : "  ") +
+            (finding ? searchLabel(i, width) : Choices[matching[i]].Label));
         rows.push_back(Selected == i ? row | inverted : row);
       }
     } else if (Current == Page::Field) {
       rows.push_back(Entry->Render());
     } else {
-      std::vector<Line> lines;
       const bool split =
           Current == Page::Reader && !EvidenceId.isEmpty() && width >= 100;
       const int bodyWidth = split ? width - width / 2 - 1 : width;
-      appendLines(lines, Body, bodyWidth);
+      wrapReader(bodyWidth);
       ReaderTop = std::clamp(
-          ReaderTop, 0, std::max(0, static_cast<int>(lines.size()) - PageRows));
+          ReaderTop, 0,
+          std::max(0, static_cast<int>(ReaderLines.size()) - PageRows));
       for (int i = ReaderTop;
-           i < static_cast<int>(lines.size()) && i < ReaderTop + PageRows; ++i)
-        rows.push_back(text(lines[i].Text));
+           i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
+           ++i)
+        rows.push_back(text(ReaderLines[i].Text));
       if (split) {
         auto evidencePane = vbox(std::move(rows));
         rows = {hbox({transcript(width / 2, PageRows) |
@@ -1138,6 +1386,18 @@ Element WorkspaceScreen::render() {
                        "F4 Evidence  Ctrl-P Commands")
                  : TerminalText::tr(
                        "Enter Send  Ctrl-N New line  Ctrl-P Commands");
+    if (width >= 100)
+      hint += TerminalText::tr("   Ctrl-F Find");
+    if (Located)
+      hint = Located->Run.isEmpty()
+                 ? TerminalText::tr("Ctrl-F Find   Esc Latest")
+                 : TerminalText::tr(
+                       "F4 Evidence for this turn   Ctrl-F Find   Esc Latest");
+    break;
+  case Page::Search:
+    hint = width < 64
+               ? TerminalText::tr("↑↓ Choose  Enter Jump  Esc Back")
+               : TerminalText::tr("↑↓ Choose   Enter Go to match   Esc Chat");
     break;
   case Page::Picker:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Chat");
@@ -1158,25 +1418,84 @@ Element WorkspaceScreen::render() {
                : TerminalText::tr("Ctrl-R Reconnect   Y Quit   Esc Back");
     break;
   case Page::Provider:
-    hint = TerminalText::tr(
-        "Tab Next field   F3 Browse models   F5 Save   Esc Cancel");
+    hint =
+        width < 64
+            ? TerminalText::tr("F3 Models  F5 Save  Tab Next  Esc Back")
+            : TerminalText::tr(
+                  "Tab Next field   F3 Browse models   F5 Save   Esc Cancel");
     break;
   case Page::Activity:
     break;
   case Page::Reader:
-    if (!EvidenceId.isEmpty())
-      hint = TerminalText::tr(
-          "PgUp/PgDn Scroll   N Next   R First   A Attach to draft   Esc Chat");
+    if (!EvidenceId.isEmpty()) {
+      QStringList keys;
+      if (EvidenceOffsets.size() > 1)
+        keys << (width < 64 ? TerminalText::tr("P Prev")
+                            : TerminalText::tr("P Previous"))
+             << TerminalText::tr("R First");
+      if (EvidenceNext >= 0)
+        keys << TerminalText::tr("N Next");
+      keys << TerminalText::tr("A Attach") << TerminalText::tr("Esc Chat");
+      if (width >= 80)
+        keys << TerminalText::tr("PgUp/PgDn Scroll");
+      hint = keys.join(width < 64 ? " " : "   ");
+    }
     break;
   }
-  if (width < 64 && Current == Page::Reader && !EvidenceId.isEmpty())
-    hint = TerminalText::tr("A Attach   N Next   Esc Chat");
   view.push_back(label(hint) | dim);
-  if (!Client.connected() && Current != Page::Quit)
+  if (!Client.connected() && Current != Page::Quit && Current != Page::Search)
     view.back() = label(TerminalText::tr(
                       "Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit")) |
                   bold;
   return vbox(std::move(view));
+}
+
+bool WorkspaceScreen::handleList(Event event) {
+  if (event.is_character()) {
+    Filter += QString::fromStdString(event.character());
+    Selected = 0;
+    return true;
+  }
+  if (event == Event::Backspace) {
+    QTextBoundaryFinder grapheme(QTextBoundaryFinder::Grapheme, Filter);
+    grapheme.toEnd();
+    const auto previous = grapheme.toPreviousBoundary();
+    if (previous >= 0)
+      Filter.truncate(previous);
+    Selected = 0;
+    return true;
+  }
+  const bool finding = Current == Page::Search;
+  if (finding)
+    updateSearch();
+  const auto matching = finding ? std::vector<size_t>{} : matches();
+  const int count =
+      static_cast<int>(finding ? SearchHits.size() : matching.size());
+  if (count == 0)
+    return true;
+  if (event == Event::ArrowUp)
+    --Selected;
+  else if (event == Event::ArrowDown)
+    ++Selected;
+  else if (event == Event::PageUp)
+    Selected -= PageRows;
+  else if (event == Event::PageDown)
+    Selected += PageRows;
+  else if (event == Event::Home)
+    Selected = 0;
+  else if (event == Event::End)
+    Selected = count - 1;
+  else if (event == Event::Return) {
+    if (finding)
+      locate(Selected);
+    else {
+      auto action = Choices[matching[Selected]].Select;
+      action();
+    }
+    return true;
+  }
+  Selected = std::clamp(Selected, 0, count - 1);
+  return true;
 }
 
 bool WorkspaceScreen::handle(Event event) {
@@ -1189,6 +1508,7 @@ bool WorkspaceScreen::handle(Event event) {
   }
   if (event.input() == "\x1b[200~") {
     Pasting = true;
+    PasteAfterCR = false;
     return true;
   }
   if (event.input() == "\x1b[201~") {
@@ -1196,8 +1516,10 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (Pasting) {
-    if ((Current == Page::Picker || Current == Page::ProviderModels) &&
-        event.is_character()) {
+    const bool carriageReturn = event.input() == "\r";
+    if (std::exchange(PasteAfterCR, carriageReturn) && event == Event::Return)
+      return true; // CR already inserted the newline of this CRLF pair.
+    if (listPage() && event.is_character()) {
       Filter += QString::fromStdString(event.character());
       Selected = 0;
       return true;
@@ -1211,10 +1533,10 @@ bool WorkspaceScreen::handle(Event event) {
     if (target && event.is_character())
       target->OnEvent(event);
     else if (target && target == Composer &&
-             (event == Event::Return || event == Event::CtrlJ))
+             (carriageReturn || event == Event::Return))
       Composer->OnEvent(Event::Return);
     else if (target && target == Composer && event == Event::Tab)
-      Composer->OnEvent(Event::Character("    "));
+      Composer->OnEvent(Event::Character("\t"));
     return true;
   }
   if (!Client.connected() && event == Event::CtrlR) {
@@ -1230,6 +1552,10 @@ bool WorkspaceScreen::handle(Event event) {
     if (Current == Page::ProviderModels) {
       returnToProvider();
       return true;
+    }
+    if (Current == Page::Chat && Located) {
+      Located.reset();
+      Follow = true;
     }
     FinishClose.stop();
     chat();
@@ -1252,7 +1578,13 @@ bool WorkspaceScreen::handle(Event event) {
     actions();
     return true;
   }
+  if (event == Event::CtrlF && Current == Page::Chat) {
+    search();
+    return true;
+  }
   if (!Client.connected()) {
+    if (Current == Page::Search)
+      return handleList(event);
     if (Current == Page::Chat && event == Event::PageUp) {
       Follow = false;
       Top = std::max(0, Top - PageRows);
@@ -1276,8 +1608,10 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (event == Event::F4) {
+    const QString run =
+        Current == Page::Chat && Located ? Located->Run : QString{};
     chat();
-    evidence();
+    evidence(run);
     return true;
   }
   if (event == Event::F8) {
@@ -1306,14 +1640,14 @@ bool WorkspaceScreen::handle(Event event) {
       ReaderTop -= PageRows;
     else if (event == Event::PageDown)
       ReaderTop += PageRows;
-    else if (!EvidenceId.isEmpty() &&
-             (event == Event::n || event == Event::N)) {
-      const auto offset =
-          Client.evidence().value("nextOffset", -1).toLongLong();
-      if (offset >= 0)
-        readEvidence(EvidenceId, offset);
-    } else if (!EvidenceId.isEmpty() &&
-               (event == Event::r || event == Event::R))
+    else if (!EvidenceId.isEmpty() && EvidenceNext >= 0 &&
+             (event == Event::n || event == Event::N))
+      readEvidence(EvidenceId, EvidenceNext);
+    else if (!EvidenceId.isEmpty() && EvidenceOffsets.size() > 1 &&
+             (event == Event::p || event == Event::P))
+      readEvidence(EvidenceId, EvidenceOffsets.at(EvidenceOffsets.size() - 2));
+    else if (!EvidenceId.isEmpty() && EvidenceOffsets.size() > 1 &&
+             (event == Event::r || event == Event::R))
       readEvidence(EvidenceId);
     else if (!EvidenceId.isEmpty() &&
              (event == Event::a || event == Event::A)) {
@@ -1322,40 +1656,8 @@ bool WorkspaceScreen::handle(Event event) {
     }
     return true;
   }
-  if (Current == Page::Picker || Current == Page::ProviderModels) {
-    if (event.is_character()) {
-      Filter += QString::fromStdString(event.character());
-      Selected = 0;
-      return true;
-    }
-    if (event == Event::Backspace) {
-      Filter.chop(Filter.size() > 1 && Filter.back().isLowSurrogate() ? 2 : 1);
-      Selected = 0;
-      return true;
-    }
-    const auto matching = matches();
-    if (matching.empty())
-      return true;
-    if (event == Event::ArrowUp)
-      --Selected;
-    else if (event == Event::ArrowDown)
-      ++Selected;
-    else if (event == Event::PageUp)
-      Selected -= PageRows;
-    else if (event == Event::PageDown)
-      Selected += PageRows;
-    else if (event == Event::Home)
-      Selected = 0;
-    else if (event == Event::End)
-      Selected = static_cast<int>(matching.size()) - 1;
-    else if (event == Event::Return) {
-      auto action = Choices[matching[Selected]].Select;
-      action();
-      return true;
-    }
-    Selected = std::clamp(Selected, 0, static_cast<int>(matching.size()) - 1);
-    return true;
-  }
+  if (listPage())
+    return handleList(event);
   if (Current == Page::Provider) {
     if (event == Event::F5)
       saveProvider();
@@ -1374,6 +1676,7 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (event == Event::PageUp || event == Event::PageDown) {
+    Located.reset();
     Follow = false;
     Top += event == Event::PageUp ? -PageRows : PageRows;
     Follow = Top >= static_cast<int>(Transcript.size()) - PageRows;

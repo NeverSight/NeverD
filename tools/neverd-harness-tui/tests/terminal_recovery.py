@@ -34,6 +34,10 @@ def exercise(tui, cli, root, server):
         finally:
             os.kill(backend, signal.SIGKILL)
         view.expect("Ctrl-R Reconnect")
+        view.write(b"\x06saved answer")
+        view.expect("1 match", "Saved answer")
+        view.write(b"\r")
+        view.expect("DISCONNECTED", "Saved answer", "Ctrl-R Reconnect")
         view.write(F10)
         view.expect("Interrupted input will be discarded.", "Ctrl-R Reconnect")
         view.write(b"\x12")

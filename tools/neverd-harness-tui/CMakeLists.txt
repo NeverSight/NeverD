@@ -18,6 +18,7 @@ FetchContent_Declare(ftxui
   URL_HASH SHA256=45819c1e54914783d4a1ca5633885035d74146778a1f74e1213cdb7b76340e71
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(ftxui)
+include(cmake/FtxuiPaste.cmake)
 set(CMAKE_AUTOMOC ON)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
@@ -85,22 +86,21 @@ if(BUILD_TESTING)
     endif()
     if(harness_test_cli)
       find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
-      add_test(NAME NeverDHarness.TerminalSession
-        COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/terminal_session.py"
-          "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
-      set_tests_properties(NeverDHarness.TerminalSession PROPERTIES LABELS NeverDHarness TIMEOUT 180)
-      add_test(NAME NeverDHarness.TerminalHistory
-        COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/historical_evidence.py"
-          "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
-      add_test(NAME NeverDHarness.TerminalRecovery
-        COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/terminal_recovery.py"
-          "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
-      set_tests_properties(NeverDHarness.TerminalHistory NeverDHarness.TerminalRecovery
-        PROPERTIES LABELS NeverDHarness TIMEOUT 90)
-      add_test(NAME NeverDHarness.TerminalModels
-        COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/provider_models.py"
-          "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
-      set_tests_properties(NeverDHarness.TerminalModels PROPERTIES LABELS NeverDHarness TIMEOUT 90)
+      function(neverd_terminal_test name script timeout)
+        add_test(NAME "NeverDHarness.Terminal${name}"
+          COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/${script}"
+            "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
+        set_tests_properties("NeverDHarness.Terminal${name}"
+          PROPERTIES LABELS NeverDHarness TIMEOUT "${timeout}")
+      endfunction()
+      neverd_terminal_test(Session terminal_session.py 180)
+      neverd_terminal_test(History historical_evidence.py 90)
+      neverd_terminal_test(Recovery terminal_recovery.py 90)
+      neverd_terminal_test(Search terminal_search.py 90)
+      neverd_terminal_test(EvidencePages evidence_pages.py 90)
+      neverd_terminal_test(Queue terminal_queue.py 90)
+      neverd_terminal_test(Editing terminal_editing.py 90)
+      neverd_terminal_test(Models provider_models.py 90)
     endif()
   endif()
 endif()

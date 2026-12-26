@@ -41,8 +41,8 @@ class Terminal:
     def write(self, data):
         os.write(self.master, data)
 
-    def resize(self, columns):
-        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
+    def resize(self, columns, rows=40):
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         self.process.send_signal(signal.SIGWINCH)
 
     def expect(self, *texts):
@@ -81,10 +81,10 @@ class Terminal:
 
 
 @contextmanager
-def terminal(tui, root, columns=125, language="en"):
+def terminal(tui, root, columns=125, language="en", rows=40):
     master, slave = pty.openpty()
     try:
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         previous = termios.tcgetattr(slave)
         command = [tui, "--language", language, "--data-dir", root / "home", "--project", root / "book"]
         with subprocess.Popen(

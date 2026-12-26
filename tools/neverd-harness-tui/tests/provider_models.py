@@ -24,7 +24,8 @@ class Catalog(BaseHTTPRequestHandler):
             self.server.release.wait(timeout=10)
             entries = [{"id": "obsolete-result"}]
         else:
-            entries = [{"id": "fixture-base"}, {"id": "fixture-next", "max_output_tokens": 8192}]
+            entries = [{"id": "fixture-base"}, {"id": "fixture-next", "max_output_tokens": 8192},
+                       {"id": "中文模型"}]
         body = json.dumps({"data": entries}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -80,6 +81,33 @@ def run(tui, cli, root, server):
             assert saved["contextTokens"] == 64000
             assert server.paths == ["/models", "/models"], server.paths
             assert server.auth == ["Bearer catalog-check", None], server.auth
+        finally:
+            workspace.close()
+
+        # Leave the old ASCII cursor one byte into the ID. If the picker
+        # retains that offset, the next edit splits the first Chinese glyph.
+        with terminal(tui, root) as view:
+            view.expect("fixture-next")
+            view.write(F2 + b"configure model provider\r")
+            view.expect("F3 Browse models")
+            view.write(b"\t\t\x1b[H\x1b[C" + F3)
+            view.expect("中文模型")
+            view.write("中文\r".encode())
+            view.expect("F5 Save")
+            view.write("-备用".encode() + F5)
+            view.expect("Model settings saved")
+            view.quit()
+        with terminal(tui, root, columns=42, rows=12, language="zh-CN") as narrow:
+            narrow.expect("就绪")
+            narrow.write(F2 + "配置模型服务".encode() + b"\r")
+            narrow.expect("F3 模型", "F5 保存", "Esc 返回")
+            narrow.write(b"\x1b")
+            narrow.expect("就绪", "F5 发送/排队")
+            narrow.quit()
+        try:
+            workspace.open()
+            model = workspace.state["modelSettings"]["model"]
+            assert model == "中文模型-备用", repr(model)
         finally:
             workspace.close()
 

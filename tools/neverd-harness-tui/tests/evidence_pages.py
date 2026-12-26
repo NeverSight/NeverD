@@ -1,0 +1,67 @@
+"""Read three saved UTF-8 evidence pages through the real Harness workspace."""
+
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from terminal_session import F4, prepare, run_fixture, stream, terminal
+
+
+def full_page(label, crossing):
+    nominal = 256 * 1024
+    # One physical source line occupies two display rows in the split view,
+    # and one row after resizing to a 96-column single pane.
+    lines = [f"{label} {i:04d} " + "word " * 15 + "\n" for i in range(3000)]
+    body = "".join(lines).encode()
+    return body[:nominal - 1].ljust(nominal - 1, b".") + crossing.encode()
+
+
+def exercise(tui, cli, root, server):
+    server.plan, server.requests, server.times = [stream("COPPER noted.")], [], []
+    _, evidence_id = prepare(cli, server, root)
+    descriptor = next(p for p in (root / "book").rglob("evidence.json")
+                      if p.parent.name == evidence_id)
+    # Keep the real worker's project and object binding. The fixture body
+    # controls the exact byte offsets at which the runtime splits characters.
+    first = full_page("FIRST", "界")
+    middle = full_page("MIDDLE", "𐍈")
+    last = b"LAST page payload"
+    content = first + middle + last
+    descriptor.with_name("content.txt").write_bytes(content)
+    record = json.loads(descriptor.read_bytes())
+    record["bytes"] = len(content)
+    descriptor.write_text(json.dumps(record), encoding="utf-8")
+    middle_range = f"Bytes {len(first) + 1}–{len(first) + len(middle)}"
+
+    with terminal(tui, root) as view:
+        view.expect("COPPER noted.")
+        view.write(F4)
+        view.expect("Open evidence by ID")
+        view.write(b"open evidence by id\r")
+        view.expect("Evidence ID or nd-evidence URL")
+        view.write(evidence_id.encode() + b"\r")
+        view.expect(f"Bytes 1–{len(first)}", "FIRST 0001", "N Next   A Attach")
+        view.write(b"n")
+        view.expect(middle_range, "MIDDLE 0001", "P Previous   R First   N Next")
+        view.write(b"\x1b[6~")
+        view.expect("MIDDLE 0022")
+        view.resize(96)
+        view.expect("MIDDLE 0022")
+        view.resize(125)
+        view.expect("MIDDLE 0022")
+        view.write(b"n")
+        view.expect(f"Bytes {len(first) + len(middle) + 1}–{len(content)}",
+                    "Last page", "LAST page payload", "P Previous   R First   A Attach")
+        view.write(b"p")
+        view.expect(middle_range, "MIDDLE 0001")
+        view.write(b"n")
+        view.expect("Last page", "LAST page payload")
+        view.write(b"r")
+        view.expect(f"Bytes 1–{len(first)}", "FIRST 0001")
+        view.quit()
+    assert len(server.requests) == 1, "Reading saved evidence started a model request"
+
+
+if __name__ == "__main__":
+    run_fixture(exercise, __doc__)

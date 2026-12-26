@@ -350,10 +350,6 @@ F10      退出
       <translation>打开 NeverD Harness 终端工作区。</translation>
     </message>
     <message>
-      <source>PgUp/PgDn Scroll   N Next   R First   A Attach to draft   Esc Chat</source>
-      <translation>PgUp/PgDn 翻页   N 下一段   R 首段   A 附到草稿   Esc 返回</translation>
-    </message>
-    <message>
       <source>Project  </source>
       <translation>项目  </translation>
     </message>
@@ -518,10 +514,6 @@ F10      退出
       <translation>Ctrl-R 重连   Y 退出   Esc 返回</translation>
     </message>
     <message>
-      <source>A Attach   N Next   Esc Chat</source>
-      <translation>A 附到草稿   N 下一段   Esc 返回</translation>
-    </message>
-    <message>
       <source>running</source>
       <translation>运行中</translation>
     </message>
@@ -564,6 +556,96 @@ F10      退出
     <message>
       <source>Ctrl-P  Read-only access lets the model read attached evidence</source>
       <translation>Ctrl-P  选择只读权限可让模型读取所附证据</translation>
+    </message>
+    <message>
+      <source>   Ctrl-F Find</source>
+      <translation>   Ctrl-F 查找</translation>
+    </message>
+    <message>
+      <source>%1 matches  ·  %2</source>
+      <translation>%1 处匹配  ·  %2</translation>
+    </message>
+    <message>
+      <source>A Attach</source>
+      <translation>A 附到草稿</translation>
+    </message>
+    <message>
+      <source>Bytes %1–%2</source>
+      <translation>第 %1–%2 字节</translation>
+    </message>
+    <message>
+      <source>Ctrl-F   Find in conversation</source>
+      <translation>Ctrl-F   在会话中查找</translation>
+    </message>
+    <message>
+      <source>Ctrl-F   Find in conversation
+</source>
+      <translation>Ctrl-F   在会话中查找
+</translation>
+    </message>
+    <message>
+      <source>Ctrl-F Find   Esc Latest</source>
+      <translation>Ctrl-F 查找   Esc 回到最新</translation>
+    </message>
+    <message>
+      <source>Empty record</source>
+      <translation>空记录</translation>
+    </message>
+    <message>
+      <source>Esc Chat</source>
+      <translation>Esc 会话</translation>
+    </message>
+    <message>
+      <source>F4 Evidence for this turn   Ctrl-F Find   Esc Latest</source>
+      <translation>F4 本轮证据   Ctrl-F 查找   Esc 回到最新</translation>
+    </message>
+    <message>
+      <source>Find in conversation</source>
+      <translation>在会话中查找</translation>
+    </message>
+    <message>
+      <source>Last page</source>
+      <translation>末段</translation>
+    </message>
+    <message>
+      <source>N Next</source>
+      <translation>N 下一段</translation>
+    </message>
+    <message>
+      <source>P Previous</source>
+      <translation>P 上一段</translation>
+    </message>
+    <message>
+      <source>PgUp/PgDn Scroll</source>
+      <translation>PgUp/PgDn 翻页</translation>
+    </message>
+    <message>
+      <source>R First</source>
+      <translation>R 首段</translation>
+    </message>
+    <message>
+      <source>Type a word or phrase</source>
+      <translation>输入要查找的词句</translation>
+    </message>
+    <message>
+      <source>↑↓ Choose   Enter Go to match   Esc Chat</source>
+      <translation>↑↓ 移动   Enter 定位原文   Esc 会话</translation>
+    </message>
+    <message>
+      <source>1 match  ·  %1</source>
+      <translation>1 处匹配  ·  %1</translation>
+    </message>
+    <message>
+      <source>F3 Models  F5 Save  Tab Next  Esc Back</source>
+      <translation>F3 模型  F5 保存  Tab 切换  Esc 返回</translation>
+    </message>
+    <message>
+      <source>↑↓ Choose  Enter Jump  Esc Back</source>
+      <translation>↑↓ 移动  Enter 定位  Esc 返回</translation>
+    </message>
+    <message>
+      <source>P Prev</source>
+      <translation>P 上段</translation>
     </message>
   </context>
 </TS>

@@ -36,6 +36,7 @@ def exercise(tui, cli, root, server):
         record = next(row for row in session.invoke("execution", first["runId"]) if row.get("evidenceId"))
         evidence_id = record["evidenceId"]
         assert evidence_id not in first["text"]
+        server.plan[-1] = stream(f"Source received. [1](nd-evidence://{evidence_id})")
         session.invoke("updateToolAccess", "chat-only")
         assert session.ask("Give me the passage list")["text"].startswith("Passage 001")
     finally:
@@ -60,8 +61,20 @@ def exercise(tui, cli, root, server):
         view.expect("Passage 065", evidence_id, "sample.elf")
         view.write(b"A")
         view.expect("1 attached", "Passage 065")
+        # Jump to the original question, then open this turn directly. Its
+        # tool evidence was never cited in the public reply.
+        view.write(b"\x06sample function")
+        view.expect("1 match", "sample function")
+        view.write(b"\r")
+        view.expect("Read the sample function", "F4 Evidence for this turn")
+        view.write(F4)
+        view.expect("Evidence from this reply", evidence_id, "read_decompilation")
+        view.write(b"\x1b")
+        view.expect("F4 Evidence for this turn", "1 attached")
         view.submit("What does the attached sample show?")
         view.expect("Source received.")
+        view.write(F4)
+        view.expect("[1] · sample.elf", evidence_id)
         view.quit()
     assert len(server.requests) == 4
     last = next(m for m in reversed(server.requests[-1]["messages"]) if m["role"] == "user")

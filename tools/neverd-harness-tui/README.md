@@ -8,11 +8,12 @@ project picker on first use. The long command is `neverd-harness-tui`.
 | --- | --- |
 | F2 | Find a conversation, switch projects or objects, or configure a provider. Type in the picker to filter. |
 | Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
+| Ctrl-F | Search the current conversation, including long replies. Type a phrase, choose an occurrence with the arrow keys and press Enter to jump to the highlighted passage. F4 opens evidence from that turn. Esc from the passage returns to the latest messages. |
 | Ctrl-N | Insert a newline in the draft. |
-| F5 | Send the draft, or queue it when a turn is running. Multiline pasted text stays in the editor until submitted. |
+| F5 | Send the draft, or queue it when a turn is running. Bracketed paste preserves tabs and empty lines, and normalizes CRLF to one newline. Pasted text stays in the editor until submitted. |
 | F6 / F7 | Add the draft to the running turn / stop that turn. |
 | F3 | Read current activity and the input queue. |
-| F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter, page through its contents, and press A to attach it to the next question or Esc to return. |
+| F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range, P the previous range and R the first. Press A to attach it to the next question or Esc to return. |
 | Ctrl-P | Open the command list, including tool access for all chats. |
 | Ctrl-R | After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
 | F8 | Review pending analysis objects. |
@@ -23,8 +24,7 @@ On first use, open **F2 → Configure model provider**. Enter the protocol,
 endpoint and optional API key. Press **F3** to fetch the provider's model
 list, type to filter, and select a model with Enter. Esc returns to the form.
 You can also enter a model ID directly. Press **F5** to save.
-The API key is masked and saved by Harness in
-its normal credential store. Existing installations use their saved model and
+Harness masks the API key and saves it in its normal credential store. Existing installations use their saved model and
 tool access settings. `--data-dir` selects the Harness store. `--language`
 selects the interface language. Terminal menus support English and Simplified
 Chinese (`--language zh-CN`) and default to the workbench language. Other
@@ -54,7 +54,7 @@ build-harness-tui/bin/ndh-tui --project /path/to/project
 ```
 
 On Unix, configuring with `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness`
-enables the terminal session test for an independent build. Its companion
+enables the terminal integration tests for an independent build. The matching
 worker provides the test evidence. Run `ctest --test-dir build-harness-tui -R
 NeverDHarness.Terminal --output-on-failure` to exercise the PTY workflow with
 a local fixture model.
