@@ -21082,6 +21082,12 @@ explicit addend on amd64. Keep unrelocated interior zero words null.
 A register MOV can name the table only when its own retained absolute
 field identifies the exact validated base. This does not tag other
 occurrences of the number or a seed with just a section addend.
+An i386 static cursor can start at an unnamed default before the first
+table lookup. For a named, aligned word in writable `.data`, a unique
+retained R_386_32 against the `.rodata` section proves that initial
+pointer when its linked word lies inside that section. Use the linked
+word itself, not the section base or a second application of the addend.
+The slot remains writable and this proof does not apply to code operands.
 
 For the i386 inline fallback in `padata_do_parallel`, the work object's
 parallel method receives the object in EAX. Require the method load from

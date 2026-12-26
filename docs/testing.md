@@ -9368,6 +9368,12 @@ interior null slot. Pass its base through a register and read the
 strings in the callee; the bytes of the pointer array itself can look
 like printable text in one link layout. An unrelated immediate with
 the same bits must not acquire the relocation.
+For a mutable result initially pointing to an unnamed default, test an
+invalid index before any update, then a valid index, a null slot and an
+out-of-range index in sequence. Dereference the returned pointer and
+verify each write and the value retained after an invalid index. Reject
+a missing word symbol, overlapping fields, changed bytes and a target
+past the owning section.
 
 Compile i386 callers with `-mregparm=3`. Execute the original atomic64
 read helper with distinct EAX and ECX inputs, without a register shim;

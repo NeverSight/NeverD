@@ -16695,6 +16695,72 @@ TEST(X86LinuxKernelSource, CallArgumentOwnsOnlyItsLinkedTableOperand) {
   }
 }
 
+TEST(X86LinuxKernelSource, LinkedI386WordKeepsItsInitialSectionPointer) {
+  enum Case {
+    Valid,
+    NoWord,
+    WrongStorage,
+    WrongTarget,
+    WrongType,
+    Duplicate,
+    Overlap,
+    Patched,
+    Outside
+  };
+  for (auto K : {Valid, NoWord, WrongStorage, WrongTarget, WrongType, Duplicate,
+                 Overlap, Patched, Outside}) {
+    SCOPED_TRACE(K);
+    // mov eax,[cursor]; ret. No named target and no matching code literal.
+    auto I =
+        linkedSiteImage(Arch::X86, {0xa1, 0, 0x21, 0, 0, 0xc3}, ".rodata", 96);
+    I.LoadsAtLinkAddress = true;
+    if (K != NoWord)
+      I.addSymbol("cursor", SiteData, 4).Origin = NameOrigin::Stated;
+    auto R = linkedStringSlot(I, (SiteData - SiteTable) / 4, 0,
+                              K == Outside ? 96 : 41);
+    R.SectionName = K == WrongStorage ? ".rel.rodata" : ".rel.data";
+    if (K == WrongTarget)
+      R.ELF->Symbol->Value = SiteData;
+    if (K == WrongType)
+      R.Type = llvm::ELF::R_386_PC32;
+    I.Relocations.push_back(R);
+    if (K == Duplicate || K == Overlap) {
+      R.ELF->Ordinal = 1;
+      if (K == Overlap)
+        ++R.Address;
+      I.Relocations.push_back(R);
+    }
+    if (K == Patched)
+      I.BytePatchRanges.emplace_back(SiteData + 1, 1);
+    // A read-only literal and a writable slot live in different mappings.
+    auto &Table = I.Segments.back();
+    Segment Data;
+    Data.VA = SiteData;
+    Data.Flags = Table.Flags;
+    Data.Data.assign(Table.Data.begin() + (SiteData - SiteTable),
+                     Table.Data.end());
+    Data.Size = Data.FileSz = Data.Data.size();
+    Table.Flags = SegmentFlags::Readable;
+    Table.Data.resize(96);
+    Table.Size = Table.FileSz = Table.Data.size();
+    llvm::StringRef Literal = "fallback";
+    std::copy(Literal.begin(), Literal.end(), Table.Data.begin() + 41);
+    I.Segments.push_back(std::move(Data));
+    readX86LinuxPatchSites(I);
+    ASSERT_EQ(I.DataPtrRelocSlots.count(SiteData), K == Valid);
+    if (K == Valid) {
+      const auto Owner = I.DataPtrRelocTargetOwners.find(SiteData);
+      ASSERT_NE(Owner, I.DataPtrRelocTargetOwners.end());
+      EXPECT_EQ(Owner->second, SiteTable);
+      checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        if (C.contains("neverd.entry:"))
+          EXPECT_TRUE(C.contains("\"fallback\"")) << C.str();
+      });
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
   enum Case {
     Valid,
