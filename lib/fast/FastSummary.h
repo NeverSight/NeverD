@@ -19,6 +19,7 @@
 #include "FastKeys.h"
 
 #include "neverd/Common.h"
+#include "neverd/fast/FastPrototype.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -59,9 +60,13 @@ struct ArgumentShape {
   /// convention leaves before an argument of two words: bit K is word K. A
   /// call passes none of them and its heading names none.
   uint32_t StackSkipped = 0;
-  /// Declared widths at the four Win64 register positions. Zero leaves
-  /// the whole register visible to the call.
-  std::array<uint8_t, 4> RegisterBytes{};
+  /// Declared widths at the integer argument positions. Zero leaves the
+  /// whole register visible to the call.
+  std::array<uint8_t, 8> RegisterBytes{};
+  /// Where each kind of argument has registers of its own and the order the
+  /// two come in is stated: bit K is set where the K-th register argument is
+  /// a floating one. Zero lists the integer ones first.
+  uint16_t FloatingAt = 0;
 };
 
 /// Whether \p Shape does not take its stack word \p K.
@@ -194,6 +199,19 @@ struct CalleeFacts {
   /// reads: a context capture stores every register, and none of them as
   /// an argument.
   bool Declared = false;
+  /// What is stated of the function (FastPrototype.h), where its code bears
+  /// that out: Arguments is then what it states.
+  const StatedFunction *Stated = nullptr;
+  /// The bytes a prototype says it takes in the integer argument register at
+  /// \p Position, of \p Width bytes, or zero where none says.
+  unsigned declaredBytes(unsigned Position, unsigned Width) const {
+    if (!Declared || Position >= Arguments.RegisterBytes.size())
+      return 0;
+    if (const unsigned Bytes = Arguments.RegisterBytes[Position])
+      return Bytes;
+    // What is stated names every argument that leaves some unspecified.
+    return Stated ? Width : 0;
+  }
   /// Where the convention passes arguments on the stack: Arguments.Stack
   /// counts its arguments, as a catalog does, and one of them may take
   /// more than a word, so a call passes at least that many words.
@@ -218,6 +236,9 @@ struct CallFacts {
   /// By function entry, and by the address of a slot an import is bound to.
   llvm::DenseMap<va_t, CalleeFacts> Functions;
   llvm::DenseMap<va_t, CalleeFacts> Slots;
+  /// What is stated of functions Functions does not have, by entry, where
+  /// several readings of one image share it; or null.
+  const llvm::DenseMap<va_t, CalleeFacts> *Stated = nullptr;
   /// The entries, import stubs and import slots of the routines that read
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
@@ -269,10 +290,26 @@ struct CallFacts {
     if (Dependencies)
       (ThroughSlot ? Dependencies->Slots : Dependencies->Functions)
           .insert(Target);
-    const llvm::DenseMap<va_t, CalleeFacts> &Map =
-        ThroughSlot ? Slots : Functions;
+    return ThroughSlot ? lookup(Slots, Target) : ofFunction(Target);
+  }
+
+  /// The facts of the function at \p Entry where what is stated of it is
+  /// among them, or null.
+  const CalleeFacts *stated(va_t Entry) const {
+    const CalleeFacts *Known =
+        isAddressKey(Entry) ? ofFunction(Entry) : nullptr;
+    return Known && Known->Stated ? Known : nullptr;
+  }
+
+private:
+  static const CalleeFacts *lookup(const llvm::DenseMap<va_t, CalleeFacts> &Map,
+                                   va_t Target) {
     const auto Known = Map.find(Target);
     return Known == Map.end() ? nullptr : &Known->second;
+  }
+  const CalleeFacts *ofFunction(va_t Entry) const {
+    const CalleeFacts *Known = lookup(Functions, Entry);
+    return Known || !Stated ? Known : lookup(*Stated, Entry);
   }
 };
 

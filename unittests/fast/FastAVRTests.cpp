@@ -152,11 +152,13 @@ TEST(FastAVR, APairsComparisonBeforeABranchIsOneComparison) {
 // avr-gcc saves r16 and r17, which also carry arguments, and r28 by
 // pushing their bytes, and keeps an 8-bit variable in r17: the pushes put
 // back what they kept and read no argument, and the write of r17 keeps
-// r16, which nothing reads. The function takes its one argument.
+// r16, which nothing reads. The function takes its one argument, of which it
+// reads a byte, and returns a byte: it leaves r25 as it was passed it.
 TEST(FastAVR, ARegisterSavedAByteAtATimeIsNoArgument) {
   const std::string Out = decompile();
   const std::string Text = functionText(Out, "bump");
-  EXPECT_NE(Text.find("bump(uint16_t r24_25)"), std::string::npos) << Out;
+  EXPECT_NE(Text.find("uint8_t bump(uint8_t r24_25)"), std::string::npos)
+      << Out;
   EXPECT_EQ(Text.find("local_"), std::string::npos) << Out;
   EXPECT_EQ(Text.find("r28_29"), std::string::npos) << Out;
 }

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -10,6 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 from scripts.audit_ci_test_inventory import TestRecord, parse_inventory
+from scripts import audit_ci_test_inventory as inventory_module
+from scripts import audit_ci_test_results as results_module
 from scripts.audit_ci_test_results import (
     NON_APPLE_CORPUS_SKIPS,
     NON_LINUX_SESSION_SKIPS,
@@ -18,6 +22,7 @@ from scripts.audit_ci_test_results import (
     check_ctest_version,
     format_summary,
     parse_junit,
+    prior_results,
     read_exit_status,
     required_labels,
 )
@@ -339,6 +344,54 @@ class JUnitParsingTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 outcomes = parse_junit(junit((test,), {test: ("notrun", reason, "")}))
                 self.assertEqual(outcomes[0].outcome, "not_run")
+
+
+class PriorResultReuseTests(unittest.TestCase):
+    def test_repeat_retains_first_evidence_and_conflict_stays_ineligible(self):
+        passed, skipped, conflict = (
+            record(name, "suite") for name in ("passed", "skipped", "conflict")
+        )
+        records = (passed, skipped, conflict)
+        first = junit(records, {
+            passed: ("run", "", "first pass"),
+            skipped: ("notrun", "SKIP_RETURN_CODE=77", "first skip"),
+        })
+        second = junit(records, {
+            passed: ("run", "", "later pass"),
+            skipped: ("notrun", "SKIP_RETURN_CODE=77", "later skip"),
+            conflict: ("fail", "failure", "failed"),
+        })
+        third = junit(records, {
+            skipped: ("notrun", "SKIP_RETURN_CODE=77", "third skip"),
+        })
+        retained = prior_results(records, records, (first, second, third))
+        outcomes = parse_junit(retained)
+        self.assertEqual(
+            [(item.test, item.outcome, item.output) for item in outcomes],
+            [(passed, "passed", "first pass"), (skipped, "skipped", "first skip")],
+        )
+        # The output owns copies, so subsequent edits cannot alter the input.
+        retained[0].find("system-out").text = "changed"
+        self.assertEqual(first[0].find("system-out").text, "first pass")
+
+    def test_partial_duplicate_name_cannot_be_reused(self):
+        a, b = record("same", "aggregate"), record("same", "focused")
+        stable = record("independent", "focused")
+        records = (a, b, stable)
+        retained = prior_results(records, records, (junit((a, stable)),))
+        self.assertEqual(tuple(item.test for item in parse_junit(retained)), (stable,))
+        retained = prior_results(records, records, (junit(records),))
+        self.assertEqual(tuple(item.test for item in parse_junit(retained)), records)
+
+    def test_unknown_and_malformed_evidence_remains_an_error(self):
+        known = record("known", "suite")
+        unknown = record("unknown", "suite")
+        with self.assertRaisesRegex(ResultError, "unknown inventory identity"):
+            prior_results((known,), (known,), (junit((unknown,)),))
+        malformed = junit((known,))
+        malformed.set("tests", "0")
+        with self.assertRaisesRegex(ResultError, "count disagrees"):
+            prior_results((known,), (known,), (malformed,))
 
 
 class OutcomePolicyTests(unittest.TestCase):
@@ -721,6 +774,45 @@ class RealCTestOutcomeTests(unittest.TestCase):
 
 
 class OutcomeCommandTests(unittest.TestCase):
+    def test_reuse_parses_inventory_once_and_recognizes_excluded_results(self):
+        # Keep the production discovery floors and exercise the reuse command
+        # itself. A completed excluded owner is recognized but never reused.
+        semantic = tuple(record(f"semantic/{i}", "NeverDSemanticTests")
+                         for i in range(20_000))
+        patch = tuple(record(f"patch/{i}", "NeverDPatchFullTests")
+                      for i in range(22_000))
+        complete = semantic + patch + policy_records()
+        discovery = {
+            "kind": "ctestInfo", "version": {"major": 1, "minor": 0},
+            "tests": [
+                {"name": test.name, "properties": [
+                    {"name": "LABELS", "value": sorted(test.labels)}
+                ]}
+                for test in complete
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "inventory.json").write_text(json.dumps(discovery))
+            ET.ElementTree(junit((semantic[0], patch[0]))).write(root / "completed.xml")
+            argv = [
+                "reuse", "--inventory", str(root / "inventory.json"),
+                "--exclude-tests", str(root / "exclude.txt"),
+                "--prior-results", str(root / "prior.xml"),
+                "--output", str(root / "report.json"),
+                "--completed-junit", str(root / "completed.xml"),
+                "--profile", "linux-semantic",
+                "--exclude-label-regex", "^NeverDPatchFullTests$",
+            ]
+            with mock.patch.object(
+                inventory_module, "parse_inventory", wraps=inventory_module.parse_inventory
+            ) as parse, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(results_module.main(argv), 0)
+            parse.assert_called_once()
+            self.assertEqual((root / "exclude.txt").read_text(), semantic[0].name + "\n")
+            retained = parse_junit(ET.parse(root / "prior.xml").getroot())
+            self.assertEqual(tuple(item.test for item in retained), (semantic[0],))
+
     def test_complete_file_inventory_and_failed_evidence_write_truthful_artifacts(self):
         # Exercise the real CLI and its production discovery floors, rather
         # than weakening the audit with a test-only minimum override.

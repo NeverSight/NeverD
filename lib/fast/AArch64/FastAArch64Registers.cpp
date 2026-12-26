@@ -24,6 +24,9 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Arch::AArch64);
   Model.Convention = Image.abiFormat();
+  // AAPCS64 leaves the bytes past an argument unspecified; Apple's
+  // convention has the caller widen one narrower than four bytes to that.
+  Model.ExtendedArgumentBytes = Model.Convention == BinaryFormat::MachO ? 4 : 0;
   // X0 to X30, the stack pointer, the program counter and the zero register
   // are eight bytes each. A vector register is two cells of eight, as a
   // scalar floating value fills the low one. The four condition flags are

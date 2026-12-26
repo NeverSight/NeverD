@@ -17973,7 +17973,9 @@ The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register
 tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
-widths and floating formats. `lib/fast` owns everything after LowIR, and
+widths and floating formats. What a caller of the route states of a
+function's arguments and result it writes as stated (`StatedFunctions`,
+below). `lib/fast` owns everything after LowIR, and
 `include/neverd/fast/Limits.h` owns its bounds. Each worker holds a
 `ReadOnlyBytesScope` over records that all of them share
 (`ReadOnlyBytesIndex`), whatever the image's format and up to
@@ -19175,6 +19177,13 @@ say the same; a default that a condition replaces is what such machine
 code is most often compiled from, and a conditional expression what the
 other choices are. A floating choice stays an expression.
 
+A heading and every call of its function list the arguments passed in
+registers in one order (`forEachRegisterArgument`). Win64 gives each position
+one register, an integer or a floating one, so there they come by position,
+as the source declares them: `f(double xmm0_0, uint32_t rdx)`. Where the
+convention numbers the two kinds apart the code does not say how the source
+mixed them, and the integer ones come first.
+
 An integer argument register is a parameter as wide as the function reads
 it. Where every value the text can show reads what a block was entered
 with in the register through its low one, two or four bytes, the heading
@@ -19757,12 +19766,44 @@ slice exposes a value of that width. For example, after `setne al` and
 Reading AX also consumes the previous AH. Both operands share one
 `kMaxByteSliceNodes` budget per slice. Once it is spent, a `SUBBYTES`
 node keeps the remaining operand, offset and width.
-A function every return of which leaves the integer result register's other
-bytes as its caller handed them returns only the bytes it wrote, as the main
-pipeline types such a result: `return *(uint64_t *)rdi != 0;`, not the
-caller's bytes merged with it (`FunctionPrinter::narrowResult`). Where one
-way returns the whole register, or a jump hands back what another function
-returns, the whole register is the result.
+What an instruction writes to a register's low bytes says nothing of the
+others, and a compiler that means a narrow value leaves in them whatever the
+register held. So the graph tells two such writes apart (a piece's `Aux`).
+Over what the register merely still held, the value the block was entered
+with, what a call left there or a value another instruction has read
+already, the bytes written are the whole value (`ValueGraph::LowOnly`): a
+call or a return reads them alone, `f(rdi, *(uint8_t *)rsi)`. Over a value
+the block wrote and nothing has read yet, or by an AND, OR, XOR or NOT of
+those same bytes in place, which compilers narrow on wide registers, the
+write is a merge of the two (`ValueGraph::Whole`) and is written as one.
+Neither is a guess about the other bytes: where anything the text shows
+reads them, it shows them merged. A convention that makes a caller extend a
+narrow argument, as System V's does to four bytes, makes the extension part
+of the value (`RegisterModel::ExtendedArgumentBytes`), and a callee known to
+take more bytes than were written is passed the register.
+What a block leaves in a register for later blocks is read the same way.
+The flow finds which bytes of it any of them can read, through the values
+made of it and what every call and jump takes (`FunctionFlow::demandedBytes`),
+and where those are only bytes the block wrote, it is written as leaving
+that many (`FunctionFlow::narrowWrites`). A function returns only the low
+bytes of its integer result register where on some way to a return they are
+all it wrote there (`FunctionFlow::resultBytes`), as the main pipeline types
+such a result: `return *(uint64_t *)rdi != 0;`, headed `uint8_t`, on every
+way, also where another returns a register written whole or what a call left.
+
+What a function takes and returns can be stated: `StatedFunctions` has, for
+an entry, each argument's bytes and whether it is a number of a floating
+type, and what is returned, as a declaration or debug information gives
+them. The convention places the arguments (`statedArguments`), and where it
+has no such placement the statement is not used. A stated function is headed
+as stated, with an argument its code never reads, and `void` where nothing
+is returned; a call of it passes what is stated and reads a result where
+one is. The code outranks a statement where the text would otherwise leave
+out what a body names: a function that reads an argument register its
+statement does not have is shown as it reads, and the first line of a whole
+listing counts such functions; and one stated to return nothing returns what
+it left in the result register where a caller reads that. A function nothing
+is stated of is read as before.
 
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
@@ -26102,6 +26143,28 @@ suffix expansion. The correction keeps the original signed or unsigned
 wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
+
+For a split word `Y = L + 2^a M + 2^b H` with an unsigned middle
+digit and `a + b` at least the result width, the two diagonal terms
+`L^2 + 2^(2a) M^2` equal `Y^2 - 2 L (2^a M + 2^b H)`. The simplifier
+checks the full diagonal coefficient and the multiset of common factors
+before adjusting either mixed coefficient. For a signed middle digit
+the omitted borrow contributes to both adjacent suffixes; the higher
+one is still live when more than two bits remain. When the comparison would
+exceed the work budget, it can still factor the original products.
+
+When twice the common cut reaches the native word width, only one high
+digit at a time can contribute to a product of low fields. Each repeated
+word contributes its multiplicity to the correction. Signed and unsigned
+readings stay separate unless their coefficient difference is invisible
+at the retained precision. A wrapped sum can donate an aligned multiple
+of its narrow product; any remainder retains the original extension.
+A factor index records operand positions so the simplifier can build
+the quotients without searching the products again.
+
+The wide evaluator also checks whether a
+literal is exactly `K - (K << d)` for a signed one-word K. Only a
+full-width match permits a multiply followed by a shifted subtraction.
 
 If the remaining work cannot cover a second traversal, the simplifier
 can instead factor the original terms or project individual shifted

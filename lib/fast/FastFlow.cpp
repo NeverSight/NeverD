@@ -435,20 +435,20 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
 }
 
 namespace {
-// A byte condition stored alongside the unmodified high bytes of
-// the tested register is still the branch's predicate.
-bool savedBranchByte(const ValueGraph &Values, const ValueNode &N,
-                     Value Condition, uint32_t Cell, uint32_t Block) {
-  if (!Condition || N.Opcode != NdOp::INT_OR)
+// A byte condition stored in the tested register, alongside its unmodified
+// high bytes or alone, where nothing reads those, is still the branch's
+// predicate.
+bool savedBranchByte(const ValueGraph &Values, Value V, Value Condition,
+                     uint32_t Cell, uint32_t Block) {
+  if (!Condition || Values.node(Condition).Size != 1)
     return false;
-  const auto &Low = Values.node(N.B);
-  const auto &High = Values.node(N.A);
-  if (Low.Opcode != NdOp::INT_ZEXT || Low.A != Condition ||
-      Values.node(Condition).Size != 1 || High.Opcode != NdOp::INT_AND ||
-      Values.asConstant(High.B) != ~uint64_t(0xff))
+  if (const auto &N = Values.node(V); N.Opcode == NdOp::INT_ZEXT)
+    return N.A == Condition;
+  Value Old = NoValue, New = NoValue;
+  if (!Values.lowBytesWritten(V, Old, New) || New != Condition)
     return false;
-  const auto &Old = Values.node(High.A);
-  return Old.Kind == ValueKind::Entry && Old.A == Cell && Old.B == Block;
+  const auto &High = Values.node(Old);
+  return High.Kind == ValueKind::Entry && High.A == Cell && High.B == Block;
 }
 
 // Match the value actually tested, allowing a register-width
@@ -664,8 +664,8 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
             ScratchOnly = false;
           continue;
         }
-        ScratchOnly = (N.Opcode == NdOp::INT_OR && ReadFirst &&
-                       savedBranchByte(Values, N, Condition, Integer, Id)) ||
+        ScratchOnly = (ReadFirst &&
+                       savedBranchByte(Values, C.V, Condition, Integer, Id)) ||
                       (N.Opcode == NdOp::INT_AND && ReadSince && WritesFloat &&
                        FreshFloat &&
                        (Arithmetic && (Result.A == C.V || Result.B == C.V))) ||
@@ -738,16 +738,22 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
 }
 
 bool FunctionFlow::returnsInteger(const Statement &S) const {
-  return !ReturnsNothing && Registers.IntegerResult != UINT32_MAX &&
-         (ForwardInteger || writtenBefore(S.Block, Registers.IntegerResult)) &&
+  if (ReturnsNothing || StatedResult == Result::Floating ||
+      Registers.IntegerResult == UINT32_MAX)
+    return false;
+  return (ForwardInteger || ReturnsArgument ||
+          writtenBefore(S.Block, Registers.IntegerResult)) &&
          !returnsFloat(S);
 }
 
 bool FunctionFlow::returnsFloat(const Statement &S) const {
-  if (ReturnsNothing || Registers.FloatResult == UINT32_MAX)
+  if (ReturnsNothing || StatedResult == Result::Integer ||
+      Registers.FloatResult == UINT32_MAX)
     return false;
   if (StackResult >= 0)
     return StackResult == 1;
+  if (StatedResult == Result::Floating)
+    return ReturnsArgument || writtenBefore(S.Block, Registers.FloatResult);
   // Cleared with the registers a call may change, it holds no result.
   if (clearedResults(S.Block) & FloatResultCleared)
     return false;
@@ -1683,54 +1689,137 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
     LiveIn[EntryBlock] &= ~UndemandedArguments;
 }
 
-uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
-                                           const FunctionBody &Body) const {
-  // The argument cells the liveness has read as the function was passed
-  // them, of more than a byte.
-  uint64_t Candidates = 0;
-  for (uint32_t Cell : Registers.IntegerArguments)
-    if (const uint8_t Index = CellIndex[Cell];
-        Index < 64 && ((LiveIn[EntryBlock] >> Index) & 1) &&
-        Registers.cellBytes(Cell) > 1)
-      Candidates |= uint64_t(1) << Index;
-  if (!Candidates)
-    return 0;
+void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
+                                 const FunctionBody &Body, bool AnyResult,
+                                 std::vector<uint64_t> &In,
+                                 std::vector<uint64_t> &Out) const {
   const size_t Nodes = Values.size();
   const size_t Blocks = Graph.Blocks.size();
-  // Which bytes of each value something reads: a statement all of what it
-  // names but a store nothing reads, a later block what it reads of a
-  // register, and a value as much of each operand as its own bytes read
-  // take. By block and tracked cell, the bytes later blocks read of what
-  // it holds where the block ends, and those the block reads of what it
-  // holds where it starts.
+  const size_t Integers = Registers.IntegerArguments.size();
+  // Where the convention leaves the rest of a narrower argument's register
+  // unspecified, low bytes the function wrote over what the register held
+  // are all that a later call passes in it, whatever that call reads.
+  const bool LowPasses = Registers.ExtendedArgumentBytes == 0;
   std::vector<uint64_t> Demand(Nodes, 0);
-  std::vector<uint64_t> Out(Blocks * 64, 0), In(Blocks * 64, 0);
+  Out.assign(Blocks * 64, 0);
+  In.assign(Blocks * 64, 0);
   const auto Operand = [&](Value V, uint64_t Read) {
     if (V != NoValue)
       Demand[V] |= Read & byteMask(Values.node(V).Size);
   };
+  // A call reads the bytes of Mask of what it is passed in Cell, V.
+  const auto Passes = [&](Value V, uint32_t Cell, uint64_t Mask) {
+    const ValueNode &N = Values.node(V);
+    if (N.Size > 8)
+      Operand(V, Mask);
+    else if (N.Kind == ValueKind::Entry && N.A == Cell && N.B < Blocks)
+      In[N.B * 64 + CellIndex[Cell]] |= (Mask & 0xff) << PassedShift;
+    else if (const Value Low = Values.lowOnly(V); Low != NoValue)
+      Operand(Low, Mask);
+    else
+      Operand(V, Mask);
+  };
+  const auto ReadBy = [&](const Statement &S, uint32_t I) {
+    const auto Whole = [&](Value V) { Operand(V, ~uint64_t(0)); };
+    switch (S.Kind) {
+    case StatementKind::Store:
+      if (!storesForNothing(I))
+        break;
+      Whole(S.A);
+      return;
+    case StatementKind::Return:
+      if (!AnyResult && !returnsInteger(S))
+        break;
+      Operand(Body.operands(S)[0],
+              ResultBytes ? byteMask(ResultBytes) : ~uint64_t(0));
+      if (AnyResult)
+        Whole(Body.operands(S)[2]);
+      return;
+    case StatementKind::Call:
+    case StatementKind::TailCall:
+    case StatementKind::RunsInto: {
+      const CalleeFacts *Callee = Facts && S.A == NoValue
+                                      ? Facts->find(S.Target, S.ThroughSlot)
+                                      : nullptr;
+      forEachUnplaced(Body, S, Whole);
+      forEachPassed(
+          Body, S,
+          [&](Value V, unsigned Position) {
+            if (Position >= Integers) {
+              Whole(V);
+              return;
+            }
+            // A callee that is known reads no more than its facts say.
+            const uint32_t Cell = Registers.IntegerArguments[Position];
+            const unsigned Width = Registers.cellBytes(Cell);
+            const unsigned Declared =
+                Callee ? Callee->declaredBytes(Position, Width) : 0;
+            unsigned Bytes = Declared;
+            if (Callee && !Bytes && Position < kParameterFacts)
+              Bytes = Callee->Parameters[Position].bytes();
+            const uint64_t Mask = Bytes ? byteMask(Bytes) : ~uint64_t(0);
+            if (!Declared && LowPasses && CellIndex[Cell] < 64)
+              Passes(V, Cell, Mask);
+            else
+              Operand(V, Mask);
+          },
+          /*Written=*/false);
+      return;
+    }
+    case StatementKind::ComputedJump:
+      if (S.Jump != JumpKind::Tail || !LowPasses)
+        break;
+      forEachUnplaced(Body, S, Whole);
+      forEachPassed(
+          Body, S,
+          [&](Value V, unsigned Position) {
+            if (Position < Integers &&
+                CellIndex[Registers.IntegerArguments[Position]] < 64)
+              Passes(V, Registers.IntegerArguments[Position], ~uint64_t(0));
+            else
+              Whole(V);
+          },
+          /*Written=*/false);
+      return;
+    default:
+      break;
+    }
+    forEachUse(Body, S, Whole);
+  };
+  // Code this reading does not have may read whatever solveLiveness() keeps
+  // live for it.
+  for (uint32_t Id : Graph.Order) {
+    const llvm::ArrayRef<Statement> Statements =
+        Body.statements(Body.Blocks[Id]);
+    if (Statements.empty() || !Statements.back().hasUnknownSuccessor())
+      continue;
+    const uint64_t Live = Statements.back().Jump == JumpKind::Runtime
+                              ? WrittenOut[Id]
+                              : ~uint64_t(0);
+    for (unsigned Bit = 0; Bit < Tracked.size(); ++Bit)
+      if ((Live >> Bit) & 1)
+        Out[Id * 64 + Bit] = byteMask(Registers.cellBytes(Tracked[Bit]));
+  }
   for (bool Changed = true; Changed;) {
     std::fill(Demand.begin(), Demand.end(), 0);
+    std::fill(In.begin(), In.end(), 0);
     for (uint32_t Id : Graph.Order) {
       const BlockBody &B = Body.Blocks[Id];
       for (uint32_t I = B.FirstStatement;
-           I != B.FirstStatement + B.StatementCount; ++I) {
-        const Statement &S = Body.Statements[I];
-        if (S.Kind == StatementKind::Store && storesForNothing(I)) {
-          Operand(S.A, ~uint64_t(0));
-          continue;
-        }
-        forEachUse(Body, S, [&](Value V) { Operand(V, ~uint64_t(0)); });
-      }
+           I != B.FirstStatement + B.StatementCount; ++I)
+        ReadBy(Body.Statements[I], I);
       for (const CellValue &Held : Body.outs(B)) {
         const uint8_t Index = CellIndex[Held.Cell];
-        if (Index < 64)
-          Operand(Held.V, Out[Id * 64 + Index]);
-        else if (Index == Untracked || liveOut(Id, Held.Cell))
+        if (Index < 64) {
+          const uint64_t Read = Out[Id * 64 + Index];
+          Operand(Held.V, Read);
+          if (Registers.cellBytes(Held.Cell) <= 8 && (Read >> PassedShift))
+            Passes(Held.V, Held.Cell, Read >> PassedShift);
+        } else if (Index == Untracked || liveOut(Id, Held.Cell)) {
           Operand(Held.V, ~uint64_t(0));
+        }
       }
     }
-    std::fill(In.begin(), In.end(), 0);
     for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
       const uint64_t Read = Demand[V];
       if (!Read)
@@ -1750,7 +1839,7 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
       Moved = false;
       for (size_t K = Graph.Order.size(); K-- > 0;) {
         const uint32_t Id = Graph.Order[K];
-        for (unsigned Bit = 0; Bit < 64; ++Bit) {
+        for (unsigned Bit = 0; Bit < Tracked.size(); ++Bit) {
           const uint64_t Mask = uint64_t(1) << Bit;
           uint64_t Read = 0;
           Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
@@ -1767,6 +1856,31 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
       }
     }
   }
+}
+
+uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
+                                           const FunctionBody &Body) const {
+  // The argument cells the liveness has read as the function was passed
+  // them, of more than a byte, that some write of a few of a cell's bytes
+  // keeps the rest of: everything else reads what it names.
+  uint64_t Kept = 0;
+  for (Value V : Values.pieces()) {
+    while (Values.node(V).Kind == ValueKind::Piece)
+      V = Values.node(V).A;
+    if (const ValueNode &N = Values.node(V);
+        N.Kind == ValueKind::Entry && CellIndex[N.A] < 64)
+      Kept |= uint64_t(1) << CellIndex[N.A];
+  }
+  uint64_t Candidates = 0;
+  for (uint32_t Cell : Registers.IntegerArguments)
+    if (const uint8_t Index = CellIndex[Cell];
+        Index < 64 && ((Kept & LiveIn[EntryBlock]) >> Index) & 1 &&
+        Registers.cellBytes(Cell) > 1)
+      Candidates |= uint64_t(1) << Index;
+  if (!Candidates)
+    return 0;
+  std::vector<uint64_t> In, Out;
+  demandedBytes(Graph, Body, /*AnyResult=*/false, In, Out);
   uint64_t Undemanded = 0;
   for (unsigned Bit = 0; Bit < 64; ++Bit) {
     if (!((Candidates >> Bit) & 1))
@@ -1778,6 +1892,83 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
       Undemanded |= uint64_t(1) << Bit;
   }
   return Undemanded;
+}
+
+unsigned FunctionFlow::lowResult(const FunctionGraph &Graph,
+                                 const FunctionBody &Body) const {
+  const uint32_t Cell = Registers.IntegerResult;
+  if (Cell == UINT32_MAX || llvm::none_of(Graph.Order, [&](uint32_t Id) {
+        return Body.Blocks[Id].ResultLowBytes != 0;
+      }))
+    return 0;
+  // By block: the widest such write some way to where it ends leaves in the
+  // cell.
+  std::vector<uint8_t> Low(Graph.Blocks.size(), 0);
+  const uint64_t Bit =
+      CellIndex[Cell] < 64 ? uint64_t(1) << CellIndex[Cell] : 0;
+  propagate</*Forward=*/true>(Graph, [&](uint32_t Id) {
+    uint8_t Bytes = Body.Blocks[Id].ResultLowBytes;
+    if (!Bytes && !((Writes[Id] | CallWrites[Id]) & Bit))
+      for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+        Bytes = std::max(Bytes, Low[Pred]);
+    const bool Changed = Bytes != Low[Id];
+    Low[Id] = Bytes;
+    return Changed;
+  });
+  unsigned Bytes = 0;
+  for (uint32_t Id : Graph.Order) {
+    const llvm::ArrayRef<Statement> Statements =
+        Body.statements(Body.Blocks[Id]);
+    if (Statements.empty() || Statements.back().Kind != StatementKind::Return ||
+        !returnsInteger(Statements.back()))
+      continue;
+    // A value of two registers is as wide as both.
+    if (Values.node(Body.operands(Statements.back())[0]).Size >
+        Registers.cellBytes(Cell))
+      return 0;
+    Bytes = std::max<unsigned>(Bytes, Low[Id]);
+  }
+  return Bytes;
+}
+
+bool FunctionFlow::narrowWrites(const FunctionGraph &Graph, FunctionBody &Body,
+                                ValueGraph &Graphed) const {
+  // Low bytes written over what a register held, that a block leaves for
+  // later ones.
+  const auto Candidate = [&](uint32_t Id, const CellValue &Held) {
+    const ValueNode &N = Values.node(Held.V);
+    return N.Kind == ValueKind::Piece && N.C == 0 && N.Size <= 8 &&
+           CellIndex[Held.Cell] < 64 && liveOut(Id, Held.Cell);
+  };
+  if (Values.pieces().empty() || Body.OpaqueFloating ||
+      llvm::none_of(Graph.Order, [&](uint32_t Id) {
+        return llvm::any_of(
+            Body.outs(Body.Blocks[Id]),
+            [&](const CellValue &Held) { return Candidate(Id, Held); });
+      }))
+    return false;
+  std::vector<uint64_t> In, Out;
+  demandedBytes(Graph, Body, /*AnyResult=*/true, In, Out);
+  bool Changed = false;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (uint32_t I = B.FirstOut; I != B.FirstOut + B.OutCount; ++I) {
+      CellValue &Held = Body.Outs[I];
+      if (!Candidate(Id, Held))
+        continue;
+      const ValueNode N = Values.node(Held.V);
+      // Low bytes written over what the register merely still held are all
+      // a call is passed of it.
+      uint64_t Read = Out[Id * 64 + CellIndex[Held.Cell]];
+      if (N.Aux != ValueGraph::LowOnly)
+        Read |= Read >> PassedShift;
+      if (Read & 0xff & ~byteMask(Values.node(N.B).Size))
+        continue;
+      Held.V = Graphed.zeroExtended(N.B, N.Size);
+      Changed = true;
+    }
+  }
+  return Changed;
 }
 
 void FunctionFlow::reviseLiveness(const FunctionGraph &Graph,
@@ -2035,6 +2226,10 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   });
 
   analyzeResultSources(Graph, Body);
+  ResultBytes = StatedResult == Result::Integer ? StatedBytes
+                : StatedResult == Result::Unknown && !ReturnsNothing
+                    ? lowResult(Graph, Body)
+                    : 0;
   UnreadStore.clear();
   Revised = false;
   // What is read, with every store taken to read what it stores; and once

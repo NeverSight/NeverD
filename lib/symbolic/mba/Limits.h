@@ -50,6 +50,11 @@ inline constexpr std::size_t kMinArithmeticPowerCopies = 4;
 
 // Bound the depth of the signed slice expansion. Each factor can branch.
 inline constexpr std::size_t kMaxSliceProductFactors = 8;
+
+// Compare the signed reconstruction with direct factoring if at least
+// one half of the original reading cost remains. This is a cost ratio,
+// not additional work allowance.
+inline constexpr std::size_t kSignedSquareRevisitCostDivisor = 2;
 inline constexpr std::size_t kMaxPolynomialCofactorTerms = 128;
 inline constexpr std::size_t kMaxPolynomialCofactorEdges = 4096;
 inline constexpr unsigned kMaxCofactorSearchDegree = 3;

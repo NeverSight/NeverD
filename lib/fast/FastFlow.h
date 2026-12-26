@@ -48,6 +48,46 @@ inline void sharedArgumentPositions(const RegisterModel &Registers,
   Shape.FloatSkipped = floatingSkips(Registers, Shape);
 }
 
+/// Calls \p Visit with each argument \p Shape takes in a register, as whether
+/// it is a floating one and its position among its kind, in the order a
+/// heading and the calls of its function list them: by position where each
+/// position has one register, as is stated where the order the two kinds come
+/// in is, and otherwise the integer ones first.
+template <typename Fn>
+void forEachRegisterArgument(const RegisterModel &Registers,
+                             const ArgumentShape &Shape, Fn Visit) {
+  const auto Integer = [&](unsigned P) {
+    return P < Shape.Integers && !((Shape.Skipped >> P) & 1);
+  };
+  const auto Floating = [&](unsigned P) {
+    return P < Shape.Floats && !((Shape.FloatSkipped >> P) & 1);
+  };
+  unsigned NextInteger = 0, NextFloating = 0;
+  if (Registers.SharesArgumentPositions) {
+    for (unsigned P = 0; P < std::max(Shape.Integers, Shape.Floats); ++P) {
+      if (Integer(P))
+        Visit(false, P);
+      if (Floating(P))
+        Visit(true, P);
+    }
+    return;
+  }
+  for (unsigned Order = Shape.FloatingAt; Order; Order >>= 1) {
+    unsigned &Next = Order & 1 ? NextFloating : NextInteger;
+    const unsigned End = Order & 1 ? Shape.Floats : Shape.Integers;
+    while (Next < End && !(Order & 1 ? Floating(Next) : Integer(Next)))
+      ++Next;
+    if (Next < End)
+      Visit((Order & 1) != 0, Next++);
+  }
+  for (; NextInteger < Shape.Integers; ++NextInteger)
+    if (Integer(NextInteger))
+      Visit(false, NextInteger);
+  for (; NextFloating < Shape.Floats; ++NextFloating)
+    if (Floating(NextFloating))
+      Visit(true, NextFloating);
+}
+
 class FunctionFlow {
 public:
   /// \p Image, where there is one, says which numbers are addresses of
@@ -209,9 +249,41 @@ public:
   void setStackResult(int8_t Holds) { StackResult = Holds; }
   bool returnsOnStack() const { return StackResult == 1; }
   /// Whether the function returns nothing: no caller reads what it leaves
-  /// in the result cells.
-  void setReturnsNothing(bool Nothing) { ReturnsNothing = Nothing; }
+  /// in the result cells. \p Known, where given, says what is stated of it:
+  /// which of the two result cells it returns its value in, and whether that
+  /// cell carries its first argument too, which it may return as it is.
+  void setReturns(bool Nothing, const CalleeFacts *Known = nullptr) {
+    ReturnsNothing = Nothing;
+    StatedResult =
+        Known && Known->Stated ? Known->Stated->Returns : Result::Unknown;
+    StatedBytes =
+        StatedResult == Result::Integer ? Known->Stated->ResultBytes : 0;
+    ReturnsArgument = false;
+    if (StatedResult == Result::Integer)
+      ReturnsArgument =
+          Known->Arguments.Integers != 0 && !(Known->Arguments.Skipped & 1) &&
+          Registers.IntegerArguments.front() == Registers.IntegerResult;
+    else if (StatedResult == Result::Floating)
+      ReturnsArgument =
+          Known->Arguments.Floats != 0 &&
+          !(Known->Arguments.FloatSkipped & 1) &&
+          Registers.FloatArguments.front() == Registers.FloatResult;
+  }
   bool returnsNothing() const { return ReturnsNothing; }
+  /// The low bytes of the integer result cell that are the function's
+  /// result, as is stated of it; or where some way to a return writes only
+  /// the low bytes of the cell, over what it merely still held, as
+  /// `mov al, 1` does to return a truth value: as many as the widest such
+  /// write leaves. Zero for the whole cell.
+  unsigned resultBytes() const { return ResultBytes; }
+  /// Rewrites, among the cells the blocks of \p Body leave for later ones,
+  /// each write of a cell's low bytes that keeps the others where nothing
+  /// reads those: what the cell then holds is the bytes written, widened
+  /// with zeros. True where it rewrote one, after which \p Body is to be
+  /// analyzed again. For the body analyze() was given, whose values are
+  /// \p Values.
+  bool narrowWrites(const FunctionGraph &Graph, FunctionBody &Body,
+                    ValueGraph &Values) const;
 
   /// The argument positions, numbered as a statement's ArgumentsWritten
   /// numbers them, whose cells the transfer \p S reads. Where the callee's
@@ -398,11 +470,28 @@ private:
   /// too, and the address a call of the next instruction pushes is no
   /// value the function was passed.
   bool findUnreadStores(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Which bytes of each value something reads: a statement all of what it
+  /// names but a store nothing reads, what a callee takes and what the
+  /// function returns; a later block what it reads of a register; and a
+  /// value as much of each operand as its own bytes read take. By block and
+  /// tracked cell, \p Out gets the bytes later blocks read of what it holds
+  /// where the block ends, and \p In those the block reads of what it holds
+  /// where it starts. With \p AnyResult the function is taken to return
+  /// what every return finds in the result cells, whether or not it does.
+  void demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
+                     bool AnyResult, std::vector<uint64_t> &In,
+                     std::vector<uint64_t> &Out) const;
+  /// Above the bytes something reads of a cell of at most eight: those that
+  /// only a call reads, of what it is passed in the register.
+  static constexpr unsigned PassedShift = 8;
   /// The argument cells, by index, whose incoming value the function reads
   /// no byte of, though the liveness has it read where a write of some of
   /// a cell's bytes keeps the others (RegisterModel::WritesArgumentBytes).
   uint64_t undemandedArguments(const FunctionGraph &Graph,
                                const FunctionBody &Body) const;
+  /// What resultBytes() answers where nothing is stated of the result.
+  unsigned lowResult(const FunctionGraph &Graph,
+                     const FunctionBody &Body) const;
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
@@ -410,8 +499,14 @@ private:
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
 
   const RegisterModel &Registers;
+  using Result = StatedFunction::Result;
   int8_t StackResult = -1;
   bool ReturnsNothing = false;
+  /// What setReturns() was told.
+  Result StatedResult = Result::Unknown;
+  unsigned StatedBytes = 0;
+  unsigned ResultBytes = 0;
+  bool ReturnsArgument = false;
   bool ForwardInteger = false;
   bool ForwardFloat = false;
   bool PreferFloat = false;

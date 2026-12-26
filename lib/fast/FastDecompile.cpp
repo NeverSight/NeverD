@@ -24,6 +24,7 @@
 #include "FastJumps.h"
 #include "FastLoopTests.h"
 #include "FastPrint.h"
+#include "FastPrototype.h"
 #include "FastRegisters.h"
 #include "FastStructure.h"
 #include "FastSummary.h"
@@ -448,8 +449,12 @@ public:
              FastViewPages::ShortMap *Map);
   /// Analyze the final argument reads with the proposed return convention.
   void analyzeReturns(const CallFacts &Facts, bool Nothing) {
-    Flow.setReturnsNothing(Nothing);
+    Flow.setReturns(Nothing, Facts.stated(Function.Entry));
     Flow.analyze(Graph, Body, &Facts);
+    // What a block writes of a register for later ones is read as narrow as
+    // they read it.
+    if (Flow.narrowWrites(Graph, Body, Values))
+      Flow.analyze(Graph, Body, &Facts);
   }
   /// The argument cells the function last analyzed reads as passed.
   ArgumentShape takes() const { return Flow.parameters(Graph); }
@@ -958,6 +963,8 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   FailedFloating = false;
   FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
+  // What was said of the function read before this one.
+  Flow.setReturns(false);
   // Code that only gives its caller the address it was called from, in a
   // register a call otherwise keeps: every call of it is read as that, and
   // as a function it would be written doing nothing.
@@ -3033,7 +3040,7 @@ struct NativeFunctionIndex {
   NativeFunctionIndex(
       const BinaryImage &Image,
       llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-      NameLifetime Lifetime,
+      NameLifetime Lifetime, const StatedFunctions *Prototypes,
       llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready = nullptr);
 
   void indexListedNames(llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
@@ -3055,6 +3062,9 @@ struct NativeFunctionIndex {
   std::vector<va_t> RelativeAt;
   std::vector<va_t> Listed;
   ListedNames Names;
+  /// What is stated of functions of the image, by entry, where the places
+  /// it puts their arguments in are ones the route names.
+  llvm::DenseMap<va_t, CalleeFacts> Stated;
 
 private:
   // Appending a disambiguated spelling must not invalidate earlier ones.
@@ -3068,7 +3078,8 @@ private:
 NativeFunctionIndex::NativeFunctionIndex(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-    NameLifetime Lifetime, llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
+    NameLifetime Lifetime, const StatedFunctions *Prototypes,
+    llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
     : Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
   const auto Targets = [&] { NoReturn.emplace(Image); };
@@ -3089,7 +3100,18 @@ NativeFunctionIndex::NativeFunctionIndex(
     if (Ready)
       Ready(Listed);
   };
-  buildFastIndexes(Functions.size(), {Targets, Code, Inventory, Relocations});
+  const auto Statements = [&] {
+    if (!Prototypes || Prototypes->empty())
+      return;
+    const RegisterModel Registers = registerModel(Image);
+    Stated.reserve(Prototypes->size());
+    Prototypes->forEach([&](va_t Entry, const StatedFunction &Function) {
+      if (std::optional<CalleeFacts> Known = statedFacts(Registers, Function))
+        Stated.try_emplace(Entry, std::move(*Known));
+    });
+  };
+  buildFastIndexes(Functions.size(),
+                   {Targets, Code, Inventory, Relocations, Statements});
 }
 
 void NativeFunctionIndex::indexListedNames(
@@ -3162,7 +3184,8 @@ llvm::Error run(const BinaryImage &Image,
                 const FastBytecodeOptions *Options = nullptr,
                 ExactView View = ExactView::None,
                 const NativeFunctionIndex *Prepared = nullptr,
-                std::vector<FastViewPages::ShortMap> *Maps = nullptr);
+                std::vector<FastViewPages::ShortMap> *Maps = nullptr,
+                const StatedFunctions *Stated = nullptr);
 
 } // namespace
 
@@ -3191,28 +3214,29 @@ llvm::Error neverd::fast::fastDecompile(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     llvm::raw_ostream &OS, FastDecompileStats *Stats,
-    const FastBytecodeOptions *Options) {
+    const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   return run(Image, Functions, &OS, Stats, /*Walk=*/false, nullptr,
-             std::nullopt, Options);
+             std::nullopt, Options, ExactView::None, nullptr, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunctions(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     FastDecompileOutput &Output, FastDecompileStats *Stats,
-    const FastBytecodeOptions *Options) {
+    const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
   return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output,
-             std::nullopt, Options);
+             std::nullopt, Options, ExactView::None, nullptr, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunction(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry,
     FastDecompileOutput &Output, FastDecompileStats *Stats,
-    const FastBytecodeOptions *Options) {
+    const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
-  return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options);
+  return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options,
+             ExactView::None, nullptr, nullptr, Stated);
 }
 
 namespace {
@@ -3251,12 +3275,13 @@ neverd::fast::fastDecompileViewFunction(
 
 FastViewReader::FastViewReader(
     const BinaryImage &Image,
-    llvm::ArrayRef<std::pair<va_t, std::string>> Functions)
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    const StatedFunctions *Stated)
     : Image(Image) {
   if (Image.Arch != Arch::EVM && Image.Arch != Arch::SBF &&
       !fastDecompileRefusal(Image))
     Index = std::make_unique<NativeFunctionIndex>(Image, Functions,
-                                                  NameLifetime::Copy);
+                                                  NameLifetime::Copy, Stated);
 }
 
 FastViewReader::~FastViewReader() = default;
@@ -3264,11 +3289,12 @@ FastViewReader::~FastViewReader() = default;
 llvm::Error
 FastViewPages::read(const BinaryImage &Image,
                     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-                    const FastBytecodeOptions *Options) {
+                    const FastBytecodeOptions *Options,
+                    const StatedFunctions *Stated) {
   Output = {};
   Maps.clear();
   return run(Image, Functions, nullptr, nullptr, false, &Output, std::nullopt,
-             Options, ExactView::None, nullptr, &Maps);
+             Options, ExactView::None, nullptr, &Maps, Stated);
 }
 
 llvm::Expected<std::optional<FastFunctionText>>
@@ -3297,7 +3323,8 @@ llvm::Error run(const BinaryImage &Image,
                 FastDecompileOutput *Apart, std::optional<va_t> Only,
                 const FastBytecodeOptions *Options, ExactView View,
                 const NativeFunctionIndex *Prepared,
-                std::vector<FastViewPages::ShortMap> *Maps) {
+                std::vector<FastViewPages::ShortMap> *Maps,
+                const StatedFunctions *Stated) {
   const bool IndependentOnly = View == ExactView::Independent;
   const bool CalledFunctions = View == ExactView::Callees;
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
@@ -3338,7 +3365,7 @@ llvm::Error run(const BinaryImage &Image,
   std::optional<NativeFunctionIndex> LocalIndex;
   if (!Prepared)
     Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow,
-                                   PrepareWalks);
+                                   Stated, PrepareWalks);
   else
     PrepareWalks(Prepared->Listed);
   const auto &Listed = Prepared->Listed;
@@ -3469,6 +3496,12 @@ llvm::Error run(const BinaryImage &Image,
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
   CallFacts Facts;
+  // What is stated of the listed functions is known before any is read, as
+  // what the catalog says of an import is.
+  if (LocalIndex)
+    Facts.Functions = std::move(LocalIndex->Stated);
+  else
+    Facts.Stated = &Prepared->Stated;
   // The catalog counts arguments. Where the convention passes them on the
   // stack each integer one is at least a word there, and an integer of
   // 64 bits is two: the routine is passed at least as many words as it
@@ -3836,7 +3869,25 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<uint64_t> Weight(Count, 1);
   for (size_t I = 0; I + 1 < Count; ++I)
     Weight[I] = Entries[I + 1] - Entries[I];
+  // What is stated of the function at \p Entry, unless its body, which \p S
+  // is of, reads an argument that is not among what is stated.
+  const auto StatedOf = [&](va_t Entry, const Summary &S) {
+    const CalleeFacts *Known = Facts.stated(Entry);
+    return Known && S.Read &&
+                   readsUnstated(Registers, *Known, S.IntegerReads, S.Arguments)
+               ? nullptr
+               : Known;
+  };
+  // The result it is stated to have. That a caller reads the result of a
+  // function stated to have none only the whole image can tell.
+  const auto StatedResultOf = [&](va_t Entry, const Summary &S) {
+    const CalleeFacts *Known = StatedOf(Entry, S);
+    return Known ? Known->Stated->Returns : StatedFunction::Result::Unknown;
+  };
   const auto CannotInferVoid = [&](va_t Entry, const Summary &S) {
+    if (const auto Result = StatedResultOf(Entry, S);
+        Result != StatedFunction::Result::Unknown)
+      return Result != StatedFunction::Result::Nothing;
     return S.ResultUnknown || (S.ResultSet && !S.ResultUnset) ||
            Entry == Image.Entry ||
            llvm::any_of(Image.Exports, [&](const Export &E) {
@@ -3960,9 +4011,14 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::any_of(Image.Exports, [&](const Export &E) {
                   return !E.StaticOnly && E.Addr == Entries[I];
                 });
+            const auto Result = StatedResultOf(Entries[I], S);
+            const bool Settled =
+                Result != StatedFunction::Result::Unknown
+                    ? Result != StatedFunction::Result::Nothing
+                    : (Visible || (S.ResultSet && !S.ResultUnset)) &&
+                          (High.empty() || !High[I].HighSet);
             Independent =
-                S.MayReturn && (Visible || (S.ResultSet && !S.ResultUnset)) &&
-                (High.empty() || !High[I].HighSet) && !S.CallsUnknown &&
+                S.MayReturn && Settled && !S.CallsUnknown &&
                 S.Callees.empty() && S.SlotCallees.empty() &&
                 S.Addresses.empty() && !Names.Imports.count(Entries[I]) &&
                 llvm::none_of(W.function().Instructions,
@@ -4153,7 +4209,9 @@ llvm::Error run(const BinaryImage &Image,
       Names.Imports.try_emplace(Entries[I], Names.Imports.lookup(Slot));
       const std::string &Import = Names.Imports.find(Slot)->second;
       if (const CalleeFacts *Known = Facts.find(Summaries[I].ThunkSlot, true)) {
-        Facts.Functions.try_emplace(Entries[I], *Known);
+        // What is stated of the function itself outranks that.
+        if (!Facts.stated(Entries[I]))
+          Facts.Functions.try_emplace(Entries[I], *Known);
         continue;
       }
       if (const std::optional<va_t> Own = NamedLike(Import)) {
@@ -4215,6 +4273,11 @@ llvm::Error run(const BinaryImage &Image,
   // A function a prototype declares takes what it declares, whatever its
   // body reads or passes on.
   std::vector<uint8_t> Declared(Count);
+  // What is stated of each function, unless its body reads an argument that
+  // is not among what is stated: such a function is read from its code, as
+  // one nothing is stated of.
+  std::vector<const StatedFunction *> Prototype(Count);
+  std::atomic<size_t> Contradicted{0};
   // A declaration also describes calls to a function whose first walk
   // failed. It supplies no evidence about the body or its register writes.
   const auto HasArguments = [&](size_t I) {
@@ -4246,7 +4309,7 @@ llvm::Error run(const BinaryImage &Image,
   // Filtering during resolution may leave a shorter list.
   std::atomic<size_t> WithArguments{0}, ForwardCount{0}, LaterCount{0};
   eachCallerRange(Count, [&](size_t Begin, size_t End) {
-    size_t Local = 0, Forwards = 0, Later = 0;
+    size_t Local = 0, Forwards = 0, Later = 0, Against = 0;
     for (size_t I = Begin; I < End; ++I) {
       SavesAll[I] = Summaries[I].Variadic;
       Shape[I] = Summaries[I].Arguments;
@@ -4254,11 +4317,19 @@ llvm::Error run(const BinaryImage &Image,
         Shape[I] = ArgumentShape{Summaries[I].Named, 0,
                                  Summaries[I].Arguments.ResultAddress, 0,
                                  Summaries[I].Arguments.Stack};
-      if (const std::optional<ArgumentShape> Prototype =
-              declaredArguments(Image, Registers, SpellingAtIndex(I))) {
-        Shape[I] = *Prototype;
-        SavesAll[I] = 0;
+      if (const CalleeFacts *Known = StatedOf(Entries[I], Summaries[I])) {
+        Prototype[I] = Known->Stated;
+        Shape[I] = Known->Arguments;
+        SavesAll[I] = Known->Variadic;
         Declared[I] = 1;
+      } else {
+        Against += Facts.stated(Entries[I]) != nullptr;
+        if (const std::optional<ArgumentShape> Named =
+                declaredArguments(Image, Registers, SpellingAtIndex(I))) {
+          Shape[I] = *Named;
+          SavesAll[I] = 0;
+          Declared[I] = 1;
+        }
       }
       if (Registers.SharesArgumentPositions && !SavesAll[I] && !Declared[I])
         Implied[I] = static_cast<uint8_t>(
@@ -4273,6 +4344,7 @@ llvm::Error run(const BinaryImage &Image,
           Later += Summaries[I].LaterPasses.size();
       }
     }
+    Contradicted.fetch_add(Against, std::memory_order_relaxed);
     ForwardCount.fetch_add(Forwards, std::memory_order_relaxed);
     LaterCount.fetch_add(Later, std::memory_order_relaxed);
     WithArguments.fetch_add(Local, std::memory_order_relaxed);
@@ -4360,9 +4432,12 @@ llvm::Error run(const BinaryImage &Image,
       for (const Summary::Forward &F : Summaries[I].Forwards) {
         const ArgumentShape *Callee = nullptr;
         bool TracksImplied = false;
-        if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
+        const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot);
+        if (Known)
           Callee = &Known->Arguments;
-        } else if (!F.ThroughSlot) {
+        // Of a function something is stated of, its shape says whether its
+        // code bears that out.
+        if (!F.ThroughSlot && (!Known || Known->Stated)) {
           const size_t Index = Defined(F.Target);
           if (Index != NoFunction && HasArguments(Index)) {
             Callee = &Shape[Index];
@@ -4653,10 +4728,17 @@ llvm::Error run(const BinaryImage &Image,
   Facts.Functions.reserve(Facts.Functions.size() + WithArguments);
   for (size_t I = 0; I < Count; ++I)
     if (HasArguments(I)) {
+      // What was stated is read before the facts below take its place.
+      ParameterFacts Widths{};
+      if (Prototype[I])
+        Widths = Facts.stated(Entries[I])->Parameters;
       CalleeFacts &Known = Facts.Functions[Entries[I]];
-      if (Summaries[I].ThunkSlot == InvalidVA) {
+      if (Prototype[I] || Known.Stated)
+        Known.Parameters = Widths;
+      Known.Stated = Prototype[I];
+      if (Prototype[I] || Summaries[I].ThunkSlot == InvalidVA) {
         Known.Arguments = Shape[I];
-        Known.ResultAddressKnown = Summaries[I].Read;
+        Known.ResultAddressKnown = Summaries[I].Read || Prototype[I];
         Known.Variadic = SavesAll[I];
         Known.Declared = Declared[I];
       } else if (SameName[I] != NoFunction) {
@@ -4679,7 +4761,7 @@ llvm::Error run(const BinaryImage &Image,
     if (HasArguments(Own)) {
       CalleeFacts &Known = Facts.Functions[Stub];
       Known.Arguments = Shape[Own];
-      Known.ResultAddressKnown = Summaries[Own].Read;
+      Known.ResultAddressKnown = Summaries[Own].Read || Prototype[Own];
       Known.Variadic = SavesAll[Own];
     }
 
@@ -4696,6 +4778,11 @@ llvm::Error run(const BinaryImage &Image,
       std::array<uint8_t, kParameterFacts> Low, Uses;
     };
     std::vector<Seen> Of(Count);
+    // The bytes a prototype gives the argument at position P.
+    const auto StatedLow = [&](size_t I, unsigned P) {
+      const uint8_t Bytes = Shape[I].RegisterBytes[P];
+      return Bytes && Bytes < Whole ? Bytes : Whole;
+    };
     struct Edge {
       uint32_t From, To;
       uint8_t FromPosition, ToPosition;
@@ -4712,16 +4799,19 @@ llvm::Error run(const BinaryImage &Image,
       const Summary &S = Summaries[I];
       for (unsigned P = 0; P < kParameterFacts; ++P) {
         const unsigned Bytes = S.Parameters[P].bytes();
-        Of[I].Low[P] = static_cast<uint8_t>(((S.OnlyPassed >> P) & 1) ? 0
-                                            : Bytes                   ? Bytes
-                                                                      : Whole);
+        Of[I].Low[P] = Prototype[I]
+                           ? StatedLow(I, P)
+                           : static_cast<uint8_t>(((S.OnlyPassed >> P) & 1) ? 0
+                                                  : Bytes ? Bytes
+                                                          : Whole);
         Of[I].Uses[P] = S.Parameters[P].Uses;
       }
       for (const ParameterPass &Pass : S.Passes) {
         const auto Reads = [&](unsigned Bytes, unsigned Uses) {
           uint8_t &Low = Of[I].Low[Pass.From];
-          Low = std::max<uint8_t>(Low,
-                                  static_cast<uint8_t>(Bytes ? Bytes : Whole));
+          if (!Prototype[I])
+            Low = std::max<uint8_t>(
+                Low, static_cast<uint8_t>(Bytes ? Bytes : Whole));
           if (Pass.Certain)
             Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
         };
@@ -4739,7 +4829,7 @@ llvm::Error run(const BinaryImage &Image,
               Reads(Whole, 0);
           } else if (SavesAll[Callee]) {
             Reads(Whole, 0);
-          } else if (Declared[Callee]) {
+          } else if (Declared[Callee] && !Prototype[Callee]) {
             // A prototype says how wide, and nothing else.
             Reads(Pass.To < Shape[Callee].RegisterBytes.size()
                       ? Shape[Callee].RegisterBytes[Pass.To]
@@ -4770,7 +4860,8 @@ llvm::Error run(const BinaryImage &Image,
       Changed = false;
       for (const Edge &E : Edges) {
         uint8_t &Low = Of[E.From].Low[E.FromPosition];
-        if (const uint8_t Read = Of[E.To].Low[E.ToPosition]; Read > Low) {
+        if (const uint8_t Read = Of[E.To].Low[E.ToPosition];
+            Read > Low && !Prototype[E.From]) {
           Low = Read;
           Changed = true;
         }
@@ -4789,22 +4880,35 @@ llvm::Error run(const BinaryImage &Image,
                                 Of[I].Uses[P]);
       return Told;
     };
-    for (size_t I = 0; I < Count; ++I) {
-      // A prototype's widths are told with it, a function that was not
-      // read says nothing, and what one that takes whatever follows its
-      // named arguments does with a register is not told: the text pass
-      // does not check it again.
-      if (!Summaries[I].Read || Declared[I] || SavesAll[I])
-        continue;
-      Facts.Functions[Entries[I]].Parameters = Settled(I);
-    }
+    // A prototype's widths are told with it, a function that was not read
+    // says nothing, and what one that takes whatever follows its named
+    // arguments does with a register is not told: the text pass does not
+    // check it again. What is stated of a function says how wide, and its
+    // body what it does with each.
+    const auto Tells = [&](size_t I) {
+      return Summaries[I].Read && !SavesAll[I] &&
+             (!Declared[I] || Prototype[I]);
+    };
+    for (size_t I = 0; I < Count; ++I)
+      if (Tells(I))
+        Facts.Functions[Entries[I]].Parameters = Settled(I);
     for (const auto &[Slot, Own] : NamedSlots)
-      if (Summaries[Own].Read && !Declared[Own] && !SavesAll[Own])
+      if (Tells(Own))
         Facts.Slots[Slot].Parameters = Settled(Own);
     for (const auto &[Stub, Own] : StubsOfOwn)
-      if (Summaries[Own].Read && !Declared[Own] && !SavesAll[Own])
+      if (Tells(Own))
         Facts.Functions[Stub].Parameters = Settled(Own);
   }
+
+  // The result a function is stated to have, which no evidence of its
+  // callers changes but one that reads a result it is said not to have.
+  const auto ResultOf = [&](size_t I) {
+    return Prototype[I] ? Prototype[I]->Returns
+                        : StatedFunction::Result::Unknown;
+  };
+  const auto StatesResult = [&](size_t I) {
+    return ResultOf(I) != StatedFunction::Result::Unknown;
+  };
 
   // Retain inputs needed only for a second result when the callee
   // sets it on every returning path and a caller observes it.
@@ -4878,7 +4982,7 @@ llvm::Error run(const BinaryImage &Image,
     // import the image defines returns as the definition does.
     std::vector<uint8_t> Pair(Count, 0), Evident(Count, 0);
     for (size_t I = 0; I < Count; ++I)
-      Pair[I] = Summaries[I].Read && High[I].HighSet;
+      Pair[I] = Summaries[I].Read && High[I].HighSet && !StatesResult(I);
     const auto Owner = [&](va_t Slot) {
       const auto Own = SlotOwner.find(Slot);
       return Own == SlotOwner.end() ? NoFunction : Own->second;
@@ -5123,7 +5227,9 @@ llvm::Error run(const BinaryImage &Image,
     // hands back what this one leaves.
     std::vector<uint8_t> HandedOn(Count, 0);
     for (size_t I = 0; I < Count; ++I) {
-      if (Closed(I))
+      // One stated to return no integer hands back none of theirs.
+      if (Closed(I) || ResultOf(I) == StatedFunction::Result::Nothing ||
+          ResultOf(I) == StatedFunction::Result::Floating)
         continue;
       for (va_t Target : Summaries[I].ResultFrom)
         if (const size_t Own_ = Defined(Target); Own_ != NoFunction)
@@ -5134,12 +5240,20 @@ llvm::Error run(const BinaryImage &Image,
     }
     // The image's entry where the processor reads nothing it hands back:
     // a result of it is one a call of it in the image reads.
+    // So does one stated to return nothing. The text pass takes that back
+    // where a caller reads what such a function leaves.
     const auto Unread = [&](size_t I) {
-      return Registers.EntryResultUnread && Entries[I] == Image.Entry;
+      return ResultOf(I) == StatedFunction::Result::Nothing ||
+             (Registers.EntryResultUnread && Entries[I] == Image.Entry &&
+              !StatesResult(I));
     };
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
+      if (StatesResult(I)) {
+        Void[I] = ResultOf(I) == StatedFunction::Result::Nothing;
+        continue;
+      }
       Void[I] =
           S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
           !Facts.StackResults.count(Entry) &&
@@ -5149,7 +5263,8 @@ llvm::Error run(const BinaryImage &Image,
     for (bool Changed = true; Changed;) {
       Changed = false;
       const auto Drop = [&](size_t I) {
-        if (I != NoFunction && Void[I]) {
+        if (I != NoFunction && Void[I] &&
+            ResultOf(I) != StatedFunction::Result::Nothing) {
           Void[I] = 0;
           Changed = true;
         }
@@ -5198,6 +5313,8 @@ llvm::Error run(const BinaryImage &Image,
           }
           Drop(I);
         }
+        if (ResultOf(I) == StatedFunction::Result::Floating)
+          continue;
         for (va_t Target : S.ResultFrom)
           Drop(Defined(Target));
         for (va_t Slot : S.SlotResultFrom)
@@ -5210,6 +5327,10 @@ llvm::Error run(const BinaryImage &Image,
     }
     for (size_t I = 0; I < Count; ++I)
       if (Void[I])
+        Facts.VoidResults.insert(Entries[I]);
+  } else {
+    for (size_t I = 0; I < Count; ++I)
+      if (ResultOf(I) == StatedFunction::Result::Nothing)
         Facts.VoidResults.insert(Entries[I]);
   }
 
@@ -5598,6 +5719,10 @@ llvm::Error run(const BinaryImage &Image,
       Head << "// " << RuntimeJumps.load()
            << " functions have runtime jumps. Targets beyond the shown cases "
               "are not followed.\n";
+    if (Contradicted.load())
+      Head << "// " << Contradicted.load()
+           << " functions read an argument their prototypes do not have and "
+              "are shown as their code reads.\n";
     if (Partial.load())
       Head << "// Partial listings: " << Partial.load()
            << ". See the instruction and path notes inside each function.\n";
@@ -5639,6 +5764,7 @@ llvm::Error run(const BinaryImage &Image,
   if (Stats) {
     Stats->Functions = Count;
     Stats->LeftOut = LeftOut;
+    Stats->Contradicted = Contradicted;
     Stats->Instructions = Instructions;
     Stats->Operations = Operations;
     Stats->Evaluated = Evaluated;

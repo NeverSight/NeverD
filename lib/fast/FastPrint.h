@@ -388,6 +388,11 @@ private:
   /// The body's calls and jumps to named destinations, by statement.
   std::vector<uint32_t> NamedTransfers;
   llvm::SmallVector<std::pair<va_t, bool>, 4> NarrowedFrom;
+  /// What is stated of the function printed, or null.
+  const StatedFunction *Stated = nullptr;
+  /// Sets ParameterBytes to the widths \p Told states, as far as the text
+  /// keeps to them.
+  void stateParameters(const ArgumentShape &Told);
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
   /// The loops of the function printed whose last test could open them,
@@ -511,6 +516,9 @@ private:
   Shown floatBody(Value V, unsigned Parent);
   /// The text of \p V as the floating result a function returns.
   void floatResult(Value V);
+  /// The value \p V only widens, or puts in place of low bytes, where the
+  /// low \p Bytes of \p V are that value's: what a narrower result reads.
+  Value lowPart(Value V, unsigned Bytes) const;
   /// The bits \p V holds where it is a read at a constant address of
   /// memory the image never changes, or of bytes of one: the file's.
   std::optional<uint64_t> fixedBits(Value V) const;
@@ -564,21 +572,10 @@ private:
   /// Leave out the stores of the argument registers a function that takes
   /// a variable argument list keeps for it.
   void findArgumentSaves();
-  /// The bytes of the integer result register the function returns where
-  /// every way it returns one leaves the register's other bytes as its
-  /// caller handed them, as a setcc of its low byte does: the caller's own
-  /// bytes are no result of the function, and the main pipeline types such
-  /// a result as narrow. Zero where the function returns the whole
-  /// register, or nothing.
-  unsigned narrowResult();
-  /// Whether \p V is \p Old with its low bytes replaced by \p New: a piece
-  /// of it, or the read-modify-write x86's setcc lifts to,
-  /// `old & ~mask | zext(new)`, whose mask clears exactly those bytes.
-  bool lowBytesWritten(Value V, Value &Old, Value &New) const;
   /// Writes \p Returned, what the function returns in the integer result
-  /// register from \p Block: only the bytes narrowResult() found, of a
-  /// narrow result.
-  void returnedInteger(Value Returned, uint32_t Block);
+  /// register: only the bytes that are its result, where it is narrower
+  /// (FunctionFlow::resultBytes()).
+  void returnedInteger(Value Returned);
   /// A read or write of memory at \p Address, of \p Size bytes, as an
   /// integer, or as the floating format of \p Float bytes where that is
   /// not zero.
@@ -744,10 +741,9 @@ private:
   /// The stores of the block being written that gave a slot a value to
   /// hold, in their order, as heldAfter() met them.
   llvm::SmallVector<uint32_t, 8> HeldStores;
-  /// What narrowResult() found, and by block, whether a path from the start
-  /// to where it ends wrote more of the result register than its low bytes.
+  /// The bytes of the integer result, where they are known, or zero
+  /// (FunctionFlow::resultBytes()).
   unsigned ResultBytes = 0;
-  std::vector<uint8_t> ResultChanged;
   std::vector<uint8_t> Used;
   /// Casts and local declarations are inserted after their contents are known.
   std::string InsertionScratch;

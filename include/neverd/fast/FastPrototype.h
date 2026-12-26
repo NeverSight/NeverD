@@ -1,0 +1,98 @@
+//===- FastPrototype.h - What is stated of functions ----------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// What something other than its code states of a function: where each
+/// argument it takes arrives, with its name in the source, and what it
+/// returns. The user's declaration of a function says so, else the debug
+/// information. The fast route writes a function and the calls of it as
+/// stated, and reads the rest from the code: a function nothing is stated
+/// of, and one whose code contradicts what is stated.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_FAST_FASTPROTOTYPE_H
+#define NEVERD_FAST_FASTPROTOTYPE_H
+
+#include "neverd/Common.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Allocator.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace neverd::fast {
+
+/// One value a function is passed, in one place.
+struct StatedArgument {
+  enum class Place : uint8_t { IntegerRegister, FloatingRegister, Stack };
+  Place In = Place::IntegerRegister;
+  /// The bytes passed there, which leave the rest of the register or of the
+  /// stack word unspecified: of an argument passed by its address, those of
+  /// the address.
+  uint8_t Bytes = 0;
+  /// The register's first byte in the register file; or the stack slot's
+  /// distance from the stack pointer the function starts with.
+  uint32_t At = 0;
+  /// Its name in the source, or empty.
+  llvm::StringRef Name;
+
+  bool operator==(const StatedArgument &) const = default;
+};
+
+/// What is stated of one function.
+struct StatedFunction {
+  enum class Result : uint8_t {
+    /// Not stated, or of a kind the route does not tell apart.
+    Unknown,
+    Nothing,
+    /// An integer or an address, in the integer result register.
+    Integer,
+    /// A number in the floating result register.
+    Floating,
+  };
+  Result Returns = Result::Unknown;
+  /// The bytes of its result, where it returns one.
+  uint8_t ResultBytes = 0;
+  /// Further arguments may follow the ones listed.
+  bool Variadic = false;
+  /// In the order of the source, the address of a result the caller keeps
+  /// room for among them.
+  llvm::SmallVector<StatedArgument, 4> Arguments;
+
+  bool operator==(const StatedFunction &) const = default;
+};
+
+/// What is stated of a program's functions, by entry. Filled once, then read
+/// by every worker.
+class StatedFunctions {
+public:
+  /// Adds what is stated of the function at \p Entry, in place of what was,
+  /// with its own copies of the names.
+  void add(va_t Entry, StatedFunction Function);
+  /// What is stated of the function at \p Entry, or null.
+  const StatedFunction *find(va_t Entry) const;
+  /// Calls \p Visit with each entry and what is stated of its function.
+  template <typename Fn> void forEach(Fn Visit) const {
+    for (const auto &[Entry, At] : Index)
+      Visit(Entry, Functions[At]);
+  }
+  size_t size() const { return Functions.size(); }
+  bool empty() const { return Functions.empty(); }
+
+private:
+  llvm::DenseMap<va_t, uint32_t> Index;
+  std::vector<StatedFunction> Functions;
+  llvm::BumpPtrAllocator Names;
+};
+
+} // namespace neverd::fast
+
+#endif // NEVERD_FAST_FASTPROTOTYPE_H

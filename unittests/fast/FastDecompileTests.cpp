@@ -2478,9 +2478,10 @@ TEST(FastDecompile, ARegisterSavedAgainPastItsRestoreIsSavedNotStored) {
 
 // x86's setcc writes the low byte of a register and keeps the others. A
 // function that returns so returns that byte, as the main pipeline types
-// it: its caller's own bytes are none of its result. A register a block
-// writes the low byte of is written so, without reading what the others
-// held. Where one way returns the whole register, all of it is the result.
+// it: its caller's own bytes are none of its result. Where only the byte is
+// read of a register a block writes the low byte of, the register is written
+// as the byte. Where one way returns the whole register and another only the
+// byte, no more than the byte is known of every result.
 TEST(FastDecompile, ASetccResultIsTheByteItSets) {
   constexpr uint8_t First[] = {
       0x48, 0x83, 0x3f, 0x00, // 0x401000 f: cmp qword [rdi], 0
@@ -2533,14 +2534,16 @@ TEST(FastDecompile, ASetccResultIsTheByteItSets) {
   const std::string F = fasttest::functionText(Out, "f");
   EXPECT_NE(F.find("return *(uint64_t *)rdi != 0;"), std::string::npos) << Out;
   const std::string F2 = fasttest::functionText(Out, "f2");
-  EXPECT_NE(F2.find("*(uint8_t *)&rcx = rdi != rsi;"), std::string::npos)
-      << Out;
+  EXPECT_NE(F2.find(" rcx = rdi != rsi;"), std::string::npos) << Out;
+  EXPECT_NE(F2.find("return (uint8_t)rcx;"), std::string::npos) << Out;
   EXPECT_EQ(F2.find("0xffffffffffffff00"), std::string::npos) << Out;
-  const std::string F3 = fasttest::functionText(Out, "f3");
-  EXPECT_NE(F3.find("0xffffffffffffff00"), std::string::npos) << Out;
-  const std::string F4 = fasttest::functionText(Out, "f4");
-  EXPECT_NE(F4.find("0xffffffffffffff00"), std::string::npos) << Out;
-  EXPECT_EQ(F4.find("(uint8_t)"), std::string::npos) << Out;
+  for (const char *Name : {"f3", "f4"}) {
+    const std::string Mixed = fasttest::functionText(Out, Name);
+    EXPECT_TRUE(Mixed.starts_with("uint8_t ")) << Out;
+    EXPECT_NE(Mixed.find("return rsi;"), std::string::npos) << Out;
+    EXPECT_NE(Mixed.find("return (int64_t)rsi < 5;"), std::string::npos) << Out;
+    EXPECT_EQ(Mixed.find("0xffffffffffffff00"), std::string::npos) << Out;
+  }
 }
 
 // libstdc++ combines two partial register writes with a wider OR and then
@@ -10524,7 +10527,8 @@ TEST(FastDecompile, AJumpBaseALoopLosesIsGivenUpAtThatLoopAlone) {
 // XMM1 and takes no XMM0; double_int(double, int) reads XMM0 and RDX and
 // takes no RCX. forwards reads R9 and jumps to int_double with RCX and
 // XMM1 as it found them: the XMM1 it passes on takes position 1, where
-// it reads no RDX. calls_it passes int_double the two it takes.
+// it reads no RDX. calls_it passes int_double the two it takes. The heading
+// and the call list the arguments by position, whatever their kind.
 //   int_double: cvttsd2si eax, xmm1; add eax, ecx; ret
 //   double_int: cvttsd2si eax, xmm0; add eax, edx; ret
 //   forwards:   mov dword [r9], 0; jmp int_double
@@ -10554,8 +10558,8 @@ TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
                                   {Image.Base + 0x1030, "calls_it"}});
   for (const char *Heading :
        {"int_double(uint32_t rcx, double xmm1_0)\n",
-        "double_int(uint32_t rdx, double xmm0_0)\n",
-        "forwards(uint32_t rcx, uint64_t r8, void *r9, uint64_t xmm1_0)\n"})
+        "double_int(double xmm0_0, uint32_t rdx)\n",
+        "forwards(uint32_t rcx, uint64_t xmm1_0, uint64_t r8, void *r9)\n"})
     EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
   const std::string Calls = functionText(Text, "calls_it");
   EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
@@ -10611,11 +10615,12 @@ TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
                                   {0x401008, "nd_fixture_358"},
                                   {0x401010, "nd_fixture_359"},
                                   {0x401018, "nd_fixture_360"}});
-  for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t r8, "
-                              "void *r9, uint64_t xmm1_0)\n",
-                              "nd_fixture_358(uint32_t rcx, uint64_t r8, "
-                              "void *r9, uint64_t xmm1_0)\n"})
-    EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
+  for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t xmm1_0, "
+                              "uint64_t r8, void *r9)\n",
+                              "nd_fixture_358(uint32_t rcx, uint64_t xmm1_0, "
+                              "uint64_t r8, void *r9)\n",
+                              "return nd_fixture_358(r8, xmm1_0, r8, r9);"})
+    EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
 }
 
 // What the Windows headers declare a routine takes outranks what its body

@@ -103,6 +103,7 @@ void ValueGraph::clear(size_t Expected) {
   Nodes.emplace_back();
   Watched.clear();
   LowEntryReads.clear();
+  Pieces.clear();
   OnlyCounted.clear();
   IndexEntries = false;
   Index.assign(Slots, NoValue);
@@ -487,7 +488,50 @@ Value ValueGraph::zeroExtended(Value V, unsigned Size) {
   return Nodes[V].Size == Size ? V : operation(NdOp::INT_ZEXT, Size, V);
 }
 
-Value ValueGraph::piece(Value Old, Value New, unsigned Offset) {
+bool ValueGraph::lowBytesWritten(Value V, Value &Old, Value &New) const {
+  const ValueNode &N = node(V);
+  if (N.Kind == ValueKind::Piece) {
+    if (N.C != 0)
+      return false;
+    Old = N.A;
+    New = N.B;
+    return true;
+  }
+  if (N.Kind != ValueKind::Operation || N.Opcode != NdOp::INT_OR ||
+      N.B == NoValue || N.Size > 8)
+    return false;
+  const uint64_t Ones =
+      N.Size == 8 ? ~uint64_t(0) : (uint64_t(1) << (N.Size * 8)) - 1;
+  const auto Replaced = [&](Value Kept, Value Written) {
+    const ValueNode &K = node(Kept);
+    const ValueNode &W = node(Written);
+    if (K.Kind != ValueKind::Operation || K.Opcode != NdOp::INT_AND ||
+        K.B == NoValue || !isConstant(K.B) || node(K.B).Aux != NotAddress ||
+        W.Kind != ValueKind::Operation || W.Opcode != NdOp::INT_ZEXT)
+      return false;
+    const unsigned Low = node(W.A).Size;
+    if (Low >= N.Size ||
+        constantBits(K.B) != (Ones & ~((uint64_t(1) << (Low * 8)) - 1)))
+      return false;
+    Old = K.A;
+    New = W.A;
+    return true;
+  };
+  return Replaced(N.A, N.B) || Replaced(N.B, N.A);
+}
+
+Value ValueGraph::lowOnly(Value V) const {
+  const ValueNode *N = &Nodes[V];
+  // A copy of the register's low half widens it.
+  if (N->Kind == ValueKind::Operation && N->Opcode == NdOp::INT_ZEXT)
+    N = &Nodes[N->A];
+  if (N->Kind == ValueKind::Operation && N->Opcode == NdOp::SUBBYTES &&
+      constantBits(N->B) == 0)
+    N = &Nodes[N->A];
+  return N->Kind == ValueKind::Piece && N->Aux == LowOnly ? N->B : NoValue;
+}
+
+Value ValueGraph::piece(Value Old, Value New, unsigned Offset, uint8_t Rest) {
   const ValueNode O = Nodes[Old];
   const unsigned Width = Nodes[New].Size;
   assert(Offset + Width <= O.Size && "piece beyond the value");
@@ -512,7 +556,12 @@ Value ValueGraph::piece(Value Old, Value New, unsigned Offset) {
                         (constantBits(New) << (Offset * 8)),
                     O.Size);
   }
-  return make(ValueKind::Piece, NdOp::NOP, O.Size, 0, Old, New, Offset);
+  const size_t Before = Nodes.size();
+  const Value Made =
+      make(ValueKind::Piece, NdOp::NOP, O.Size, Rest, Old, New, Offset);
+  if (Nodes.size() != Before)
+    Pieces.push_back(Made);
+  return Made;
 }
 
 Value ValueGraph::joined(Value High, Value Low) {

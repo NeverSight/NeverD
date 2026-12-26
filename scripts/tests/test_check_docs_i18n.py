@@ -629,6 +629,27 @@ class LocalizedDocumentationMatrixTests(unittest.TestCase):
         i18n.validate_readme_parity(errors, i18n.RepositoryView(use_index=False))
         self.assertEqual(errors, [])
 
+    def test_parity_reuses_each_english_section_within_a_check(self) -> None:
+        view = i18n.RepositoryView(use_index=False)
+        errors: list[str] = []
+        expected = {
+            Path("README.md"): len(i18n.readme_sections(
+                view.read_text(Path("README.md")), Path("README.md"), errors)),
+            Path("docs/README.md"): 1,
+            Path("CONTRIBUTING.md"): len(i18n.readme_sections(
+                view.read_text(Path("CONTRIBUTING.md")), Path("CONTRIBUTING.md"),
+                errors, "contributor")),
+        }
+        with patch.object(i18n, "readme_section_signature",
+                          wraps=i18n.readme_section_signature) as extract:
+            i18n.validate_readme_parity(errors, view)
+            i18n.validate_contributing_parity(errors, view)
+        self.assertEqual(errors, [])
+        paths = [call.args[1] for call in extract.call_args_list]
+        for source, count in expected.items():
+            with self.subTest(source=source):
+                self.assertEqual(paths.count(source), count)
+
     def test_readme_missing_desktop_section_is_rejected(self) -> None:
         path = Path("docs/zh-CN/project.md")
         text = path.read_text(encoding="utf-8")

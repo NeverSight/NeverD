@@ -237,6 +237,11 @@ struct RegisterModel {
     return FloatArguments.size() - hasStackInputSlot();
   }
 
+  /// The convention has the caller widen a narrower integer argument to this
+  /// many bytes by its signedness, or compilers do so and rely on it: a
+  /// function may then read more of the register than the argument has. Zero
+  /// where the register's other bytes are unspecified.
+  unsigned ExtendedArgumentBytes = 8;
   /// Compilers store an argument register they have no use for in the
   /// frame, to keep the stack aligned or to make room there, or to save it
   /// where the convention also keeps it across calls, as the AVR's r8-r17.

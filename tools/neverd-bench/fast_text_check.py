@@ -18,9 +18,11 @@ TEXT is what `neverd fast-decompile IMAGE -o TEXT` wrote. Two checks:
    rewrite covers is compiled and run beside the function's own machine
    code, mapped from the image, on the same pseudo-random arguments and
    memory. Both must fault or not fault together, write the same memory and,
-   where the text returns a value, return the same. A function the text calls
-   runs as machine code on both sides, so the check covers what the text
-   says a call is passed and what it says survives the call. Functions the
+   where the text returns a value, return the same, as wide as the heading
+   declares the result. A function the text calls runs as machine code on
+   both sides, so the check covers what the text says a call is passed, what
+   it says survives the call and, where the heading of the function called
+   declares a narrow result, that the caller needs no more. Functions the
    rewrite does not cover are counted by reason: floating-point and vector
    code, strings, arguments on the stack, intrinsics other than the check of
    an alignment, variadic functions.
@@ -497,9 +499,11 @@ REASONS = (
 class Function:
     """One function of the text."""
 
-    def __init__(self, addr, name, params, body):
+    def __init__(self, addr, name, params, body, result=""):
         self.addr = addr
         self.name = name
+        # The type the heading gives the result, without any attributes.
+        self.result = result
         # A parameter the function keeps in a frame slot is named as the
         # slot, with the register it arrives in after it: `uint32_t local_c
         # /* rdi */`. The rewrite takes the register as passed, like any
@@ -567,7 +571,7 @@ def parse(text):
                     return []
         if cut < 0:
             return []
-        name = header[:cut].rpartition(" ")[2]
+        kind, _, name = header[:cut].rpartition(" ")
         if not name:
             return []
         j = i + 3
@@ -579,12 +583,20 @@ def parse(text):
         if j >= n:
             return []
         seen.add(entry)
-        funcs.append(Function(entry, name,
-                              header[cut + 1:-1], lines[i + 3:j]))
+        funcs.append(Function(entry, name, header[cut + 1:-1],
+                              lines[i + 3:j], kind.rpartition(" ")[2]))
         i = j + 1
     if expected is not None and len(funcs) != expected:
         return []
     return funcs
+
+
+def result_bytes(f, machine):
+    """The bytes of the result register that hold the function's result, as
+    its heading declares it, or 0 for all of them."""
+    wide = WIDE.match(f.result)
+    bits = int(wide.group(1)) if wide else machine.bits
+    return bits // 8 if bits < machine.bits else 0
 
 
 def match_paren(text, k):
@@ -788,8 +800,10 @@ def storage_type(kind, dereference):
 
 
 def transform(f, names, imports, machine, import_slots, takes,
-              registers=None):
-    """The function as C, with f.facts and f.called filled in."""
+              registers=None, results=None):
+    """The function as C, with f.facts and f.called filled in. `results` has
+    the type of each function whose heading declares a result narrower than
+    a register, by its entry."""
     argregs = machine.arguments
     # The slots a word passed on the stack is read from: right above the
     # bytes a call leaves there.
@@ -1019,6 +1033,14 @@ def transform(f, names, imports, machine, import_slots, takes,
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(\)", r"CALLN_(\1)", body)
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(", r"CALLN_(\1, ", body)
     body = place_arguments(body, takes, machine, registers)
+    # What a call gives is as wide as the heading of the function called
+    # says: the register's other bytes are nothing the text speaks of.
+    if results:
+        body = re.sub(
+            r"\bCALLN_\((0x[0-9a-f]+)ULL",
+            lambda m: ("(%s)" % results[int(m.group(1), 16)]
+                       if int(m.group(1), 16) in results else "") +
+            m.group(0), body)
     # A call whose result the text gives two words on a machine of words
     # of four bytes returns a value of two registers.
     if machine.bits == 32:
@@ -1762,6 +1784,8 @@ struct entry {
   text_function *text;
   /* The text leaves the function's stack protector out. */
   int unguarded;
+  /* The bits of the result register the heading says hold the result. */
+  uint64_t result;
 };
 static const struct entry table_[];
 static const unsigned count_;
@@ -2228,7 +2252,7 @@ int main(int argc, char **argv) {
 #endif
   unsigned bad = 0, compared = 0, completed = 0, stack_only = 0, alive = 0;
   unsigned out_of_time = 0, unguarded = 0, elsewhere = 0, unwritten = 0;
-  unsigned trapped = 0, emulator_faults = 0;
+  unsigned trapped = 0, emulator_faults = 0, other_bytes = 0;
   for (unsigned fn = 0; fn < count_; fn++) {
     static struct record recs[2][256];
     unsigned got[2] = {0, 0};
@@ -2296,6 +2320,10 @@ int main(int argc, char **argv) {
         break;
       }
       struct record *a = &recs[0][t], *b = &recs[1][t];
+      /* A result narrower than its register is compared as wide as it is. */
+      const uint64_t whole = a->result;
+      a->result &= table_[fn].result;
+      b->result &= table_[fn].result;
       compared++;
       if (a->status == OUT_OF_TIME || b->status == OUT_OF_TIME) {
         out_of_time++;
@@ -2345,7 +2373,7 @@ int main(int argc, char **argv) {
         if (b->has_result == 2) {
           uint64_t args[16];
           make_state(fn, t, args);
-          if (a->result == args[0]) {
+          if (whole == args[0]) {
             unwritten++;
             continue;
           }
@@ -2353,7 +2381,10 @@ int main(int argc, char **argv) {
 #endif
         what = "the result differs";
       }
-      if (a->status == 0 && b->status == 0 && !what) good++;
+      if (a->status == 0 && b->status == 0 && !what) {
+        good++;
+        if (b->has_result && !b->wide && whole != a->result) other_bytes++;
+      }
       if (what && !reported++) {
         uint64_t args[16];
         make_state(fn, t, args);
@@ -2380,13 +2411,14 @@ int main(int argc, char **argv) {
   }
   printf("SUMMARY functions run %u, with a trial completed on both sides %u, "
          "disagreeing %u; trials compared %u, completed on both sides %u, "
-         "differing only in a stack address %u; not compared: out of time "
+         "differing only in a stack address %u, with something else in "
+         "the bytes beside a narrow result %u; not compared: out of time "
          "%u, a broken guard the text leaves out %u, a return through an "
          "overwritten address %u, a result the function jumped to did not "
          "write %u, a trap the text leaves out %u; functions the emulator "
          "itself faulted in %u\n",
-         count_, alive, bad, compared, completed, stack_only, out_of_time,
-         unguarded, elsewhere, unwritten, trapped, emulator_faults);
+         count_, alive, bad, compared, completed, stack_only, other_bytes,
+         out_of_time, unguarded, elsewhere, unwritten, trapped, emulator_faults);
   return bad != 0;
 }
 """
@@ -2729,10 +2761,12 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
                                            "static uint64_t def_", 1))
         out.write("static const struct entry table_[] = {\n")
         for index in chosen:
-            out.write("  {0x%x, def_%x, %d},\n" % (
+            bytes_ = result_bytes(funcs[index], machine)
+            out.write("  {0x%x, def_%x, %d, 0x%xULL},\n" % (
                 funcs[index].addr, funcs[index].addr,
                 any("stack protector is left out" in line
-                    for line in funcs[index].body)))
+                    for line in funcs[index].body),
+                (1 << 8 * (bytes_ or 8)) - 1))
         out.write("};\nstatic const unsigned count_ = %d;\n" % len(chosen))
     binary = os.path.join(work, "run")
     command = [compiler, "-D_GNU_SOURCE", "-std=gnu2x", "-O0", "-fwrapv",
@@ -2830,8 +2864,9 @@ def main():
                            for param in f.params.split(","))
                           if name in machine.arguments]
                  for f in funcs}
-    texts = [transform(f, names, imports, machine, slots, takes, registers)
-             for f in funcs]
+    results = {f.addr: f.result for f in funcs if result_bytes(f, machine)}
+    texts = [transform(f, names, imports, machine, slots, takes, registers,
+                       results) for f in funcs]
     print("functions in the text: %d (%s)" % (len(funcs), machine.name))
 
     with tempfile.TemporaryDirectory() as temporary:

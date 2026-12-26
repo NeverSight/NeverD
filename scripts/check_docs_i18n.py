@@ -12,6 +12,7 @@ import subprocess
 import sys
 import unicodedata
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePath
 from urllib.parse import unquote
@@ -3335,6 +3336,38 @@ def canonical_readme_url(url: str, path: PurePath, section_slugs: dict[str, str]
     return resolved.as_posix() + (sep + fragment if sep else '')
 
 
+@dataclass(frozen=True)
+class ReadmeSectionSignature:
+    examples: list[tuple[str, str]]
+    tables: list[list[tuple[int, tuple[str, ...]]]]
+    codes: Counter[str]
+    urls: list[str]
+    links: list[str]
+    assets: list[str]
+    asset_links: list[str]
+
+
+def readme_section_signature(
+    text: str, path: Path, slugs: dict[str, str], *,
+    skip_selector: bool, check_assets: bool = False,
+) -> ReadmeSectionSignature:
+    """Extract the shared parity evidence for one Markdown section."""
+    examples = readme_example_signature(text)
+    tables = readme_table_signature(text)
+    visible = readme_visible_text(text)
+    codes = Counter(re.findall(r'`([^`\n]+)`', visible))
+    # Navigation selectors are validated separately; compare body links only.
+    if skip_selector:
+        visible = visible.split('\n', 1)[1]
+    urls = readme_urls(visible)
+    assets = re.findall(r'\b(?:src|srcset)="([^"\n]+)"', visible) if check_assets else []
+    return ReadmeSectionSignature(
+        examples, tables, codes, urls,
+        [canonical_readme_url(url, path, slugs) for url in urls],
+        assets, [canonical_readme_url(asset, path, {}) for asset in assets],
+    )
+
+
 def validate_readme_parity(errors: list[str], view: RepositoryView) -> None:
     """Check source-relative structure and examples, not translation quality."""
     for source, filename in ((Path('README.md'), 'project.md'), (Path('docs/README.md'), 'README.md')):
@@ -3347,6 +3380,14 @@ def validate_readme_parity(errors: list[str], view: RepositoryView) -> None:
         if readme_urls(original.split('\n', 1)[0]) != source_selector:
             report(errors, f'{source}: README language selector differs')
         original_sections = readme_sections(original, source, errors) if filename == 'project.md' else [('index', original)]
+
+        @lru_cache(maxsize=None)
+        def source_signature(key: str, body: str) -> ReadmeSectionSignature:
+            return readme_section_signature(
+                body, source, {}, skip_selector=key in ('banner', 'index'),
+                check_assets=True,
+            )
+
         for locale in LOCALES:
             path = Path(f'docs/{locale}/{filename}')
             text = view.read_text(path)
@@ -3363,26 +3404,21 @@ def validate_readme_parity(errors: list[str], view: RepositoryView) -> None:
                 if heading:
                     slugs[github_slug_base(heading.group(1))] = key
             for (key, expected), (_, actual) in zip(original_sections, translated_sections):
-                if readme_example_signature(expected) != readme_example_signature(actual):
+                expected_sig = source_signature(key, expected)
+                actual_sig = readme_section_signature(
+                    actual, path, slugs, skip_selector=key in ('banner', 'index'),
+                    check_assets=True,
+                )
+                if expected_sig.examples != actual_sig.examples:
                     report(errors, f'{path}: README examples differ in {key}')
-                if readme_table_signature(expected) != readme_table_signature(actual):
+                if expected_sig.tables != actual_sig.tables:
                     report(errors, f'{path}: README table rows differ in {key}')
-                expected_visible, actual_visible = readme_visible_text(expected), readme_visible_text(actual)
-                expected_codes = Counter(re.findall(r'`([^`\n]+)`', expected_visible))
-                actual_codes = Counter(re.findall(r'`([^`\n]+)`', actual_visible))
-                missing = expected_codes - actual_codes
+                missing = expected_sig.codes - actual_sig.codes
                 if missing:
                     report(errors, f'{path}: README API/options missing in {key}: {", ".join(sorted(missing))}')
-                # Navigation selectors intentionally link all languages. Check them
-                # separately, then compare only the translated body destinations.
-                if key in ('banner', 'index'):
-                    expected_visible = expected_visible.split('\n', 1)[1]
-                    actual_visible = actual_visible.split('\n', 1)[1]
-                expected_links = [canonical_readme_url(url, source, {}) for url in readme_urls(expected_visible)]
-                actual_links = [canonical_readme_url(url, path, slugs) for url in readme_urls(actual_visible)]
-                if expected_links != actual_links:
+                if expected_sig.links != actual_sig.links:
                     report(errors, f'{path}: README link order or destinations differ in {key}')
-                for target in readme_urls(actual_visible):
+                for target in actual_sig.urls:
                     if re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', target) or target.startswith(('#', '//')):
                         continue
                     raw = target.partition('#')[0]
@@ -3393,10 +3429,9 @@ def validate_readme_parity(errors: list[str], view: RepositoryView) -> None:
                         report(errors, f'{path}: missing README link target: {target}')
                     if len(resolved.parts) > 2 and resolved.parts[0] == 'docs' and resolved.parts[1] in LOCALES and resolved.parts[1] != locale:
                         report(errors, f'{path}: body link targets another locale: {target}')
-                html_assets = lambda s: re.findall(r'\b(?:src|srcset)="([^"\n]+)"', s)
-                if [canonical_readme_url(u, source, {}) for u in html_assets(expected_visible)] != [canonical_readme_url(u, path, {}) for u in html_assets(actual_visible)]:
+                if expected_sig.asset_links != actual_sig.asset_links:
                     report(errors, f'{path}: README HTML assets differ in {key}')
-                for asset in html_assets(actual_visible):
+                for asset in actual_sig.assets:
                     if not re.match(r'https?://', asset):
                         asset_path = Path(posixpath.normpath((path.parent / asset).as_posix()))
                         if not view.exists(asset_path):
@@ -3430,6 +3465,13 @@ def validate_contributing_parity(errors: list[str], view: RepositoryView) -> Non
         return slugs
 
     original_slugs = section_slugs(original_sections)
+
+    @lru_cache(maxsize=None)
+    def source_signature(key: str, body: str) -> ReadmeSectionSignature:
+        return readme_section_signature(
+            body, source, original_slugs, skip_selector=key == "banner",
+        )
+
     for locale in LOCALES:
         path = Path(f"docs/{locale}/CONTRIBUTING.md")
         text = view.read_text(path)
@@ -3446,25 +3488,19 @@ def validate_contributing_parity(errors: list[str], view: RepositoryView) -> Non
             continue
         slugs = section_slugs(translated)
         for (key, expected), (_, actual) in zip(original_sections, translated):
-            if readme_example_signature(expected) != readme_example_signature(actual):
+            expected_sig = source_signature(key, expected)
+            actual_sig = readme_section_signature(
+                actual, path, slugs, skip_selector=key == "banner",
+            )
+            if expected_sig.examples != actual_sig.examples:
                 report(errors, f"{path}: contributor examples differ in {key}")
-            if readme_table_signature(expected) != readme_table_signature(actual):
+            if expected_sig.tables != actual_sig.tables:
                 report(errors, f"{path}: contributor table rows differ in {key}")
-            expected_visible = readme_visible_text(expected)
-            actual_visible = readme_visible_text(actual)
-            missing = set(re.findall(r"`([^`\n]+)`", expected_visible)) - set(
-                re.findall(r"`([^`\n]+)`", actual_visible))
+            missing = expected_sig.codes.keys() - actual_sig.codes.keys()
             if missing:
                 report(errors, f"{path}: contributor API/options missing in {key}: "
                        + ", ".join(sorted(missing)))
-            if key == "banner":
-                expected_visible = expected_visible.split("\n", 1)[1]
-                actual_visible = actual_visible.split("\n", 1)[1]
-            expected_links = [canonical_readme_url(url, source, original_slugs)
-                              for url in readme_urls(expected_visible)]
-            actual_links = [canonical_readme_url(url, path, slugs)
-                            for url in readme_urls(actual_visible)]
-            if expected_links != actual_links:
+            if expected_sig.links != actual_sig.links:
                 report(errors, f"{path}: contributor link order or destinations differ in {key}")
 
 

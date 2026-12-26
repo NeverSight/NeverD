@@ -33,6 +33,11 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   const bool Wide = Image.Arch == Arch::X64;
   Model.CallerHomesArguments = Wide && Model.Convention == BinaryFormat::COFF;
   Model.SharesArgumentPositions = Model.CallerHomesArguments;
+  // Win64 leaves the bytes past an argument unspecified. System V does by
+  // its text, but compilers widen one narrower than four bytes to that.
+  Model.ExtendedArgumentBytes = Model.CallerHomesArguments ? 0 : 4;
+  // A truth value is set, moved and passed in a register's low byte.
+  Model.WritesArgumentBytes = true;
   // The 64-bit conventions pass the arguments past their registers in
   // words on the stack: Win64 above the room the caller keeps there for
   // its four registers, System V from where the call leaves the stack
