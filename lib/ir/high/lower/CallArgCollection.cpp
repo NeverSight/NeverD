@@ -94,6 +94,12 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
            isCallPreservedReg(TRI, Format, GoCode, V.RegOff, V.Size);
   };
 
+  // Whether the word at that distance from the stack pointer at the
+  // function's entry is one of its own.
+  const auto IsOwn = [&](int64_t FromEntry) {
+    return Scan.OwnPlaces && Scan.OwnPlaces->anyIn(FromEntry, SlotBytes);
+  };
+
   // Written slots of a reserved outgoing area (call-time offset, address) so
   // a slot left unwritten between two written ones can still be read
   // afterwards.
@@ -144,13 +150,25 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
     const MedVar &AddrVar = Prev.Inputs[0];
     // A store below the stack pointer the call is made with was popped
     // again before it, as the get-PC push is: no argument.
-    if (Scan.CallStackOffsetOf)
-      if (const std::optional<int64_t> Above = Scan.CallStackOffsetOf(AddrVar);
-          Above && *Above < 0)
-        return;
-    int64_t StackOff = -1;
+    const std::optional<int64_t> Above =
+        Scan.CallStackOffsetOf ? Scan.CallStackOffsetOf(AddrVar) : std::nullopt;
+    if (Above && *Above < 0)
+      return;
+    // Nor is one in the caller's frame: the home a register was entered with
+    // lies as far above the call as this function's own frame is large.  A
+    // call made on the stack the function was entered with has no such frame.
+    const std::optional<int64_t> FromEntry = Reserved && Scan.EntryOffsetOf
+                                                 ? Scan.EntryOffsetOf(AddrVar)
+                                                 : std::nullopt;
+    if (FromEntry && *FromEntry >= 0 && !Scan.TailJump &&
+        Scan.CallStackEntryOffset.value_or(-1) < 0)
+      return;
+    // The slot is as far above that stack pointer as the store is, whichever
+    // pointer into the frame the store goes through.
+    int64_t StackOff = Reserved ? Above.value_or(-1) : -1;
 
-    if (AddrVar.Kind == MedVar::Reg && AddrVar.RegOff == Scan.SpRegOff)
+    if (StackOff < 0 && AddrVar.Kind == MedVar::Reg &&
+        AddrVar.RegOff == Scan.SpRegOff)
       StackOff = 0;
 
     if (StackOff < 0 && !AddrVar.isConst()) {
@@ -177,9 +195,8 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
     }
 
     // An `r11 = rsp` frame addresses the outgoing area from the entry stack.
-    if (StackOff < 0 && Reserved && Scan.EntryOffsetOf)
-      if (std::optional<int64_t> Entry = Scan.EntryOffsetOf(AddrVar))
-        StackOff = *Entry + Scan.FrameSize;
+    if (StackOff < 0 && FromEntry)
+      StackOff = *FromEntry + Scan.FrameSize;
 
     // A tail jump leaves on the entry stack: a stored slot is the callee's
     // argument at its entry offset, whatever stack pointer the store used.
@@ -210,8 +227,7 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
       // Without that summary, a read-back slot remains a local. A tail
       // jump may pass its own incoming arguments after reading them.
       if (ArgPos >= Scan.CalleeStackArgs && !Scan.TailJump &&
-          Scan.LoadedEntrySlots &&
-          Scan.LoadedEntrySlots->count(StackOff - Scan.FrameSize))
+          IsOwn(FromEntry.value_or(StackOff - Scan.FrameSize)))
         return;
     } else {
       if (StackOff >= Scan.MaxArgs * SlotBytes || StackOff % SlotBytes != 0)
@@ -315,6 +331,9 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
   // A reserved slot the caller did not write between two it did is still an
   // argument: the callee reads whatever the slot holds.  Read it through the
   // address of a written neighbour rather than dropping later arguments.
+  // Where nothing says how many the callee reads, a slot no way to the call
+  // stores to ends them, and so does one the function uses itself: what lies
+  // behind it are this function's own locals.
   if (!Reserved || StoredSlots.empty())
     return;
   const int FirstStackArg = static_cast<int>(Layout.Registers.size());
@@ -328,6 +347,12 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
       continue;
     const int64_t Off =
         Layout.CallStackBase + int64_t(K - FirstStackArg) * SlotBytes;
+    if (K >= Scan.CalleeStackArgs && !Scan.TailJump &&
+        (IsOwn(Off + Scan.CallStackEntryOffset.value_or(-Scan.FrameSize)) ||
+         (Scan.StoredOnSomeWay && !Scan.StoredOnSomeWay(Off)))) {
+      std::fill(Found.begin() + K, Found.end(), nullptr);
+      return;
+    }
     ExprPtr Address = HighExpr::makeBinop(
         NdOp::INT_ADD, Scan.ToExpr(BaseAddr),
         HighExpr::makeConst(static_cast<uint64_t>(Off - BaseOff),
@@ -1500,6 +1525,35 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
     return EntryStackOffsets->callOffsetFrom(Address, CallStack);
   };
   Scan.CallStackOffsetOf = CallStackOffsetOf;
+  // Arguments that differ by the way to the call are stored before the ways
+  // meet, ahead of the blocks the scan reads.
+  auto StoredOnSomeWay = [&](int64_t Offset) {
+    std::set<int> Seen;
+    std::vector<std::pair<const MedBlock *, size_t>> Pending{
+        {&CurBlock, CallIdx}};
+    while (!Pending.empty()) {
+      const auto [Block, Before] = Pending.back();
+      Pending.pop_back();
+      size_t J = std::min(Before, Block->Ops.size());
+      while (J > 0 && !call_args_detail::endsCallSetup(Block->Ops[J - 1])) {
+        const MedOp &Op = Block->Ops[--J];
+        if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            CallStackOffsetOf(Op.Inputs[0]) == Offset)
+          return true;
+      }
+      if (J > 0)
+        continue;
+      if (Seen.size() >= limits::ir::kCallArgStoreScanBlocks)
+        return true;
+      for (const int Pred : Block->Preds)
+        if (const MedBlock *From = blockById(Pred);
+            From && Seen.insert(Pred).second)
+          Pending.push_back({From, From->Ops.size()});
+    }
+    return false;
+  };
+  Scan.StoredOnSomeWay = StoredOnSomeWay;
   // A stack slot below the stack pointer an address is made from, another
   // pointer (read from memory, or a register this function received), or a
   // fixed address holds no outgoing argument.  An address this cannot
@@ -1543,32 +1597,13 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   };
   Scan.IsPcRootedStore = IsPcRootedStore;
   Scan.FrameSize = CurMed ? CurMed->FrameSize : 0;
-  if (CurMed && LoadedEntrySlotsFor != CurMed) {
-    LoadedEntrySlots.clear();
-    auto AddSlot = [&](const MedVar &V) {
-      if (auto Off = EntryOffsetOf(V))
-        LoadedEntrySlots.insert(*Off);
-    };
-    for (const auto &Blk : CurMed->Blocks)
-      for (const auto &Op : Blk.Ops) {
-        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
-          continue;
-        if (Op.Opcode == NdOp::LOAD && Op.NumInputs >= 1)
-          AddSlot(Op.Inputs[0]);
-        // A slot whose address escapes (kept in a register, stored, or
-        // passed to a callee) is a local the callee or a later load reads
-        // through that pointer, not an outgoing argument.
-        // The stack and frame pointers themselves only locate the frame.
-        if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::COPY) &&
-            Op.Output.Kind == MedVar::Reg && Op.Output.RegOff != SpRegOff &&
-            Op.Output.RegOff != TRI.FramePointer)
-          AddSlot(Op.Output);
-        if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2)
-          AddSlot(Op.Inputs[1]);
-      }
-    LoadedEntrySlotsFor = CurMed;
+  if (CurMed && Scan.Convention && Scan.Convention->ReservedOutgoingArea) {
+    if (OwnPlacesFor != CurMed) {
+      OwnPlaces.emplace(*CurMed, TRI, EntryOffsetOf);
+      OwnPlacesFor = CurMed;
+    }
+    Scan.OwnPlaces = &*OwnPlaces;
   }
-  Scan.LoadedEntrySlots = &LoadedEntrySlots;
   Scan.ResolveWindow = exprFromWindowValue;
 
   std::vector<ExprPtr> Args;

@@ -23,6 +23,7 @@
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedOwnFramePlaces.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -135,10 +136,13 @@ struct CallArgScan {
   /// realignment, or the same current stack PHI. A store there occupies the
   /// slot at that distance; an unknown entry coordinate is not zero.
   llvm::function_ref<std::optional<int64_t>(const MedVar &)> CallStackOffsetOf;
+  /// Whether some way to the call stores to the word at that distance after
+  /// any earlier call, or there are too many ways to tell.
+  llvm::function_ref<bool(int64_t)> StoredOnSomeWay;
   /// Bytes the prologue moved the stack pointer below its entry value.
   int64_t FrameSize = 0;
-  /// Entry-relative stack slots the function loads; see MedToHigh.h.
-  const std::set<int64_t> *LoadedEntrySlots = nullptr;
+  /// The words of its frame the function uses itself.
+  const OwnFramePlaces *OwnPlaces = nullptr;
   /// Window resolve that peels COPY/SUBBYTES to a defining CALL. Used for
   /// dangling callee-save SSA (`ESI.51`) whose `medvarToExpr` is a clobber.
   llvm::function_ref<ExprPtr(const MedVar &, const std::vector<MedOp> &, int)>

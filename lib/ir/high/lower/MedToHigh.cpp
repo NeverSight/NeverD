@@ -2151,7 +2151,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   }
   ParamCopyIndexFunc = nullptr;
   ItaniumPadRowsFor = nullptr;
-  LoadedEntrySlotsFor = nullptr;
+  OwnPlacesFor = nullptr;
   LeftByCallsFor = nullptr;
   EntryOffsetDefsFor = nullptr;
   DynamicStackFor = nullptr;

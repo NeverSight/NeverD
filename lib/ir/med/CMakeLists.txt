@@ -77,6 +77,7 @@ add_neverd_component_library(NeverDIRMed
   abi/X86/MedCallConventionWin64.cpp
   abi/AArch64/MedCallConventionWindowsAArch64.cpp
   abi/MedCallLeftovers.cpp
+  abi/MedOwnFramePlaces.cpp
   abi/MedCallingConv.cpp
   abi/MedCallingConvFP.cpp
   abi/GoMixedResults.cpp

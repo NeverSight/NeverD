@@ -16763,7 +16763,13 @@ call. Only the count carries over: a vector register the caller leaves unset is
 still no argument, as for any indirect call, nor is one that holds a whole
 vector, which may only copy memory (`isScalarValue`). A caller's pass-through
 registers and incoming stack slots then become its parameters. Without such
-evidence an indirect call uses its setup prefix. A later integer argument can
+evidence an indirect call uses its setup prefix. The call's own block need not
+set it: the last register that every way to the call sets is an argument
+(`setOnEveryWay`), while one that only some ways set, or that an earlier call
+left, is none. The first write of a register that no way reads before it has
+SSA version zero, as the incoming value would: only a version zero that nothing
+defines, the seed that names it and version -1 on an edge are the value the
+function was entered with (`isEntryValueOf`). A later integer argument can
 establish untouched incoming slots before it, provided every path to the call
 preserves those inputs. The target's own register establishes no prefix, nor
 does the register the target is loaded through: the call needs the address
@@ -16772,6 +16778,14 @@ RDX and jumps through a slot of it (`mov rdx, [config]; jmp [rdx+0x28]`); RDX
 read as a third argument made RSI, which the function never touches, a second,
 and a parameter that each of its 964 callers passed an unknown value for. Prior
 calls, exceptional roots and independent entries cannot invent a prefix.
+On Win64 the stack arguments of such a call follow from its caller's frame. The
+words above the four home slots at the bottom of the frame belong to the calls
+it makes, but a caller only stores an argument there. A word that the function
+loads anywhere, or whose address it keeps, is a local (`OwnFramePlaces`), and
+the arguments end before it. A load that changes a word in place, and one that
+stands for an argument of a callee with a known declaration, make no local. An
+argument may be stored on each of the ways that meet at the call. Both C routes
+ask the same table, HighC for the words its own scan of the setup finds.
 Both C routes consume this shared Med ABI recovery, including System V x64.
 Physical integer slot width owns promoted carriers (eight bytes on n32),
 independently of pointer width. LLVM call argument symbolization only converts

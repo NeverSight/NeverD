@@ -69,6 +69,7 @@
 
 namespace {
 using namespace neverd;
+using pointer_call_text_test::callArguments;
 using pointer_call_text_test::pointerCallArguments;
 
 TEST(Win64CallContract, LoopStackOriginsRetainEveryOutgoingStackArgument) {
@@ -10726,6 +10727,839 @@ bothViews(const BinaryImage &Img, const std::set<va_t> &Entries) {
     Views.emplace_back(LLVM ? "LLVM-C" : "HighC", std::move(Source));
   }
   return Views;
+}
+
+TEST(Win64CallContract, APointerCallTakesTheWordsAboveItsOwnStackPointer) {
+  // MSVC addresses the locals it keeps in the home slots of its arguments
+  // from RBP, which it sets before it makes the frame: [rbp+20h] is R8's
+  // home, not the fifth argument the call finds 20h above RSP.  Only the
+  // words from there on that the code stores are arguments: the locals in
+  // the homes, and those of the frame, lie behind one it never sets.
+  constexpr va_t Fifth = Text, Homes = Text + 0x40;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  put(Code, Fifth,
+      {0x55,                                        // push rbp
+       0x48, 0x8B, 0xEC,                            // mov rbp, rsp
+       0x48, 0x83, 0xEC, 0x40,                      // sub rsp, 40h
+       0x48, 0xC7, 0x44, 0x24, 0x20, 0x32, 0, 0, 0, // mov [rsp+20h], 50
+       0xC7, 0x45, 0x20, 0x07, 0,    0,    0,       // mov [rbp+20h], 7
+       0x4C, 0x8D, 0x45, 0x20,                      // lea r8, [rbp+20h]
+       0x41, 0xB9, 0x04, 0,    0,    0,             // mov r9d, 4
+       0x48, 0x8B, 0x01, 0xFF, 0xD0,                // call [rcx]
+       0x8B, 0x4D, 0x20, 0x48, 0x03, 0xC1,          // add rax, [rbp+20h]
+       0x48, 0x83, 0xC4, 0x40, 0x5D, 0xC3});        // the frame; ret
+  put(Code, Homes,
+      {0x55,                                  // push rbp
+       0x48, 0x8B, 0xEC,                      // mov rbp, rsp
+       0x48, 0x83, 0xEC, 0x40,                // sub rsp, 40h
+       0xC7, 0x45, 0x18, 0x07, 0,    0,    0, // mov [rbp+18h], 7
+       0xC7, 0x45, 0x28, 0x09, 0,    0,    0, // mov [rbp+28h], 9
+       0x48, 0x8D, 0x55, 0x18,                // lea rdx, [rbp+18h]
+       0x48, 0x8B, 0x01, 0xFF, 0xD0,          // call [rcx]
+       0x8B, 0x4D, 0x18, 0x48, 0x03, 0xC1,    // add rax, [rbp+18h]
+       0x48, 0x83, 0xC4, 0x40, 0x5D, 0xC3});  // the frame; ret
+  const BinaryImage Img =
+      makeImage(Code, {{Fifth, "fifth"}, {Homes, "homes"}}, {});
+  for (const auto &[View, Source] : bothViews(Img, {Fifth, Homes})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(pointerCallArguments(body(Source, "fifth")), 5) << Source;
+    const int Few = pointerCallArguments(body(Source, "homes"));
+    EXPECT_TRUE(Few >= 2 && Few <= 4) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+typedef uint64_t (*routine)(void *, uint64_t, uint32_t *, uint64_t, uint64_t);
+static uint64_t five(void *t, uint64_t b, uint32_t *c, uint64_t d, uint64_t e) {
+  (void)t;
+  *c += 1;
+  return (e * 10 + d) * 10 + b;
+}
+static uint64_t two(void *t, uint32_t *b) {
+  (void)t;
+  *b += 1;
+  return 100;
+}
+int main(void) {
+  void *table[1] = {(void *)five};
+  if (((uint64_t (*)(void *, uint64_t, uint64_t, uint64_t))fifth)(
+          table, 3, 0, 0) != 504 * 10 + 3 + 8)
+    return 1;
+  table[0] = (void *)two;
+  return ((uint64_t (*)(void *, uint64_t, uint64_t, uint64_t))homes)(
+             table, 0, 0, 0) != 100 + 8;
+}
+)",
+                                                {Level});
+  }
+}
+
+TEST(Win64CallContract, APointerCallTakesNoLocalOfItsCaller) {
+  // Each routine calls the first entry of the table it is given.  What it
+  // stored on every way to the call, one word behind the other from where a
+  // callee finds its fifth argument, are the call's stack arguments: not a
+  // local there, whose address it passes or which it reads behind the call,
+  // nor one further up, nor what another call took.
+  constexpr va_t Fifth = Text, Partly = Text + 0x30, Deeper = Text + 0x80,
+                 Kept = Text + 0xC0, Earlier = Text + 0xF0,
+                 Either = Text + 0x140, Set = Text + 0x1C0,
+                 Branches = Text + 0x200, Framed = Text + 0x400,
+                 Halves = Text + 0x440;
+  constexpr unsigned Choices = 40;
+  std::vector<uint8_t> Code(0x500, 0xCC);
+  const auto With = [](std::vector<uint8_t> Body,
+                       std::initializer_list<std::vector<uint8_t>> More) {
+    for (const std::vector<uint8_t> &Part : More)
+      Body.insert(Body.end(), Part.begin(), Part.end());
+    return Body;
+  };
+  // call To, behind the first Before bytes of the routine at At.
+  const auto Direct = [](va_t At, size_t Before, va_t To) {
+    std::vector<uint8_t> Call = {0xE8};
+    for (uint8_t B : rel32(At + Before + 5, To))
+      Call.push_back(B);
+    return Call;
+  };
+  const std::vector<uint8_t> ThroughTable = {0x48, 0x8B, 0x01, 0xFF, 0xD0};
+  // mov edx, 2; mov r8d, 3; mov r9d, 4
+  const std::vector<uint8_t> Registers = {
+      0xBA, 2, 0, 0, 0, 0x41, 0xB8, 3, 0, 0, 0, 0x41, 0xB9, 4, 0, 0, 0};
+  put(Code, Fifth, {0x48, 0x8B, 0x44, 0x24, 0x28, 0xC3}); // its fifth argument
+  // RBP is set while the frame is half made, so the local 20h above it lies
+  // 60h above the call's stack pointer; the word there is the fifth argument.
+  put(Code, Partly,
+      With({0x55, 0x48, 0x83, 0xEC, 0x30,             // push rbp; the half
+            0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC, 0x40, // rbp = rsp; the rest
+            0x48, 0xC7, 0x44, 0x24, 0x20, 0x32, 0,    0, 0, // mov [rsp+20h], 50
+            0xC7, 0x45, 0x20, 0x07, 0,    0,    0},         // mov [rbp+20h], 7
+           {Registers, ThroughTable, {0x48, 0x83, 0xC4, 0x70, 0x5D, 0xC3}}));
+  // Another way makes a deeper frame: the local is not where the function's
+  // frame begins.  mov r9d, 4 sets the last register.
+  put(Code, Deeper,
+      With({0x48, 0x83, 0xEC, 0x28, 0x85, 0xD2, 0x74, 0x10, // test edx, edx
+            0x48, 0x83, 0xEC, 0x40,                         // sub rsp, 40h
+            0xC7, 0x44, 0x24, 0x30, 0x01, 0,    0,    0,    // mov [rsp+30h], 1
+            0x48, 0x83, 0xC4, 0x40,                         // add rsp, 40h
+            0xC7, 0x44, 0x24, 0x20, 0x07, 0,    0,    0,    // mov [rsp+20h], 7
+            0x41, 0xB9, 0x04, 0,    0,    0,    0x4C, 0x8D,
+            0x44, 0x24, 0x20}, // lea r8, [rsp+20h]
+           {ThroughTable, {0x48, 0x83, 0xC4, 0x28, 0xC3}}));
+  // mov [rsp+20h], edx; the registers; the call; the local again
+  put(Code, Kept,
+      With({0x48, 0x83, 0xEC, 0x28, 0x89, 0x54, 0x24, 0x20},
+           {Registers,
+            ThroughTable,
+            {0x8B, 0x4C, 0x24, 0x20, 0x48, 0x03, 0xC1, // add rax, the local
+             0x48, 0x83, 0xC4, 0x28, 0xC3}}));
+  // mov rbx, rcx; mov [rsp+20h], 50; call Fifth; mov [rsp+28h], 7
+  const std::vector<uint8_t> First = {0x53, 0x48, 0x83, 0xEC, 0x40, 0x48,
+                                      0x8B, 0xD9, 0x48, 0xC7, 0x44, 0x24,
+                                      0x20, 0x32, 0,    0,    0};
+  put(Code, Earlier,
+      With(First, {Direct(Earlier, First.size(), Fifth),
+                   {0xC7, 0x44, 0x24, 0x28, 0x07, 0, 0, 0, 0x48, 0x8B, 0xCB},
+                   Registers,
+                   ThroughTable,
+                   {0x48, 0x83, 0xC4, 0x40, 0x5B, 0xC3}}));
+  // Both ways store the fifth argument, and the block behind the ways that
+  // choose the fourth stores the sixth.
+  put(Code, Either,
+      With({0x48, 0x83, 0xEC, 0x48, 0x85, 0xD2, 0x74, 0x0B, 0x48, 0xC7,
+            0x44, 0x24, 0x20, 1,    0,    0,    0,    0xEB, 0x09, // [rsp+20h]
+            0x48, 0xC7, 0x44, 0x24, 0x20, 2,    0,    0,    0,    0x41,
+            0xB9, 5,    0,    0,    0,    0x45, 0x85, 0xC0, 0x74, 0x03,
+            0x41, 0xFF, 0xC1, // r9d = 5 + (r8d != 0)
+            0x48, 0xC7, 0x44, 0x24, 0x28, 3,    0,    0,    0}, // [rsp+28h]
+           {ThroughTable, {0x48, 0x83, 0xC4, 0x48, 0xC3}}));
+  // The word behind the fifth argument is unset, and one more behind it is a
+  // local.
+  put(Code, Set,
+      With({0x48, 0x83, 0xEC, 0x48,                      // sub rsp, 48h
+            0x48, 0xC7, 0x44, 0x24, 0x20, 0x32, 0, 0, 0, // mov [rsp+20h], 50
+            0xC7, 0x44, 0x24, 0x30, 0x07, 0,    0, 0},   // mov [rsp+30h], 7
+           {Registers, ThroughTable, {0x48, 0x83, 0xC4, 0x48, 0xC3}}));
+  // More blocks than the search for the stores of a gap follows: R9 counts
+  // the bits of EDX, and the local is the home of R8, above this frame.
+  std::vector<uint8_t> Counted = {0x55, 0x48, 0x8B, 0xEC, 0x48, 0x83, 0xEC,
+                                  0x40, 0x45, 0x33, 0xC9, 0x45, 0x33, 0xC0};
+  for (unsigned K = 0; K < Choices; ++K) {
+    Counted.insert(Counted.end(), {0xF7, 0xC2}); // test edx, 1 << K
+    for (unsigned B = 0; B < 4; ++B)
+      Counted.push_back(uint8_t((1u << K % 32) >> (8 * B)));
+    // je; inc r9d
+    Counted.insert(Counted.end(), {0x74, 0x03, 0x41, 0xFF, 0xC1});
+  }
+  put(Code, Branches,
+      With(Counted, {{0xC7, 0x45, 0x20, 0x07, 0, 0, 0}, // mov [rbp+20h], 7
+                     ThroughTable,
+                     {0x48, 0x83, 0xC4, 0x40, 0x5D, 0xC3}}));
+  // RBP points at the fifth argument.
+  put(Code, Framed,
+      With({0x55, 0x48, 0x83, 0xEC, 0x30,           // push rbp; 30h
+            0x48, 0x8D, 0x6C, 0x24, 0x20,           // lea rbp, [rsp+20h]
+            0x48, 0xC7, 0x45, 0x00, 0x32, 0, 0, 0}, // mov [rbp], 50
+           {Registers, ThroughTable, {0x48, 0x83, 0xC4, 0x30, 0x5D, 0xC3}}));
+  // Two locals share the word, and only the upper is read again.
+  put(Code, Halves,
+      With({0x48, 0x83, 0xEC, 0x28,                // sub rsp, 28h
+            0xC7, 0x44, 0x24, 0x20, 0x07, 0, 0, 0, // mov [rsp+20h], 7
+            0x89, 0x54, 0x24, 0x24},               // mov [rsp+24h], edx
+           {Registers,
+            ThroughTable,
+            {0x8B, 0x4C, 0x24, 0x24, 0x48, 0x03, 0xC1, // add rax, the upper
+             0x48, 0x83, 0xC4, 0x28, 0xC3}}));
+
+  const BinaryImage Img = makeImage(Code,
+                                    {{Fifth, "fifth"},
+
+                                     {Partly, "partly"},
+                                     {Deeper, "deeper"},
+                                     {Kept, "kept"},
+                                     {Earlier, "earlier"},
+                                     {Either, "either"},
+
+                                     {Set, "set"},
+                                     {Branches, "branches"},
+                                     {Framed, "framed"},
+                                     {Halves, "halves"}},
+                                    {});
+  for (const auto &[View, Source] :
+       bothViews(Img, {Fifth, Partly, Deeper, Kept, Earlier, Either, Set,
+                       Branches, Framed, Halves})) {
+    SCOPED_TRACE(View);
+    for (const auto &[Name, Arguments] :
+         {std::pair("partly", 5), std::pair("deeper", 4), std::pair("kept", 4),
+          std::pair("earlier", 4), std::pair("either", 6), std::pair("set", 5),
+          std::pair("branches", 4), std::pair("framed", 5),
+          std::pair("halves", 4)})
+      EXPECT_EQ(pointerCallArguments(body(Source, Name)), Arguments)
+          << Name << "\n"
+          << body(Source, Name);
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+static uint64_t five(void *t, uint32_t n, uint32_t c, uint32_t d, uint64_t e) {
+  (void)t;
+  return (((e * 10) + d) * 10 + c) * 10 + n;
+}
+static uint64_t four(void *t, uint32_t n, uint32_t c, uint32_t d) {
+  (void)t;
+  return (d * 10 + c) * 10 + n;
+}
+static uint64_t counts(void *t, uint32_t n, uint32_t *c, uint32_t d) {
+  (void)t, (void)n;
+  return ++*c * 10 + d;
+}
+static uint64_t last(void *t, uint32_t n, uint32_t c, uint32_t d, uint64_t e,
+                     uint64_t f) {
+  (void)t, (void)n, (void)c;
+  return (e * 10 + f) * 10 + d;
+}
+#define ASK(F, ...) ((uint64_t (*)())(void *)F)(table, __VA_ARGS__)
+int main(void) {
+  void *table[1] = {(void *)five};
+  if (ASK(partly, 0ull) != 50432 || ASK(set, 0ull) != 50432 ||
+      ASK(framed, 0ull) != 50432)
+    return 1;
+  table[0] = (void *)counts;
+  if (ASK(deeper, 0ull) != 84 || ASK(deeper, 1ull) != 84) return 2;
+  table[0] = (void *)last;
+  if (ASK(either, 1ull, 0ull) != 135 || ASK(either, 0ull, 1ull) != 236)
+    return 3;
+  table[0] = (void *)four;
+  if (ASK(kept, 1000ull) != 1432 || ASK(earlier, 0ull) != 432 ||
+      ASK(halves, 1000ull) != 1432)
+    return 4;
+  // Bit 0 counts twice, bit 8 once.
+  return ASK(branches, 0x101ull) != 557 || ASK(branches, 0ull) != 0 ? 5 : 0;
+}
+)",
+                                                {Level});
+  }
+}
+
+TEST(Win64CallContract, ACallThroughAChangedVariableTellsItsSetupFromTheRest) {
+  // The first routine of an entry ignores its arguments, or reads a fifth.
+  // A call through the entry passes neither the register that holds the
+  // routine, nor what an earlier call left, but that call's floating result
+  // where it sets a later argument.  A position whose two registers are both
+  // set, as for a variadic routine, holds the integer.  Behind a full bank
+  // it passes every word its caller stores.
+  constexpr va_t Slot = 0x140004000;
+  constexpr va_t Ignores = Text, One = Text + 0x10, Fifth = Text + 0x20,
+                 Real = Text + 0x30, Install = Text + 0x40,
+                 Target = Text + 0x60, Result = Text + 0x80,
+                 Nothing = Text + 0xA0, Both = Text + 0xC0, Left = Text + 0xE0,
+                 Sixth = Text + 0x100;
+  std::vector<uint8_t> Code(0x130, 0xCC);
+  put(Code, Ignores, {0x31, 0xC0, 0xC3});           // xor eax, eax; ret
+  put(Code, One, {0x8B, 0xC1, 0xC3});               // mov eax, ecx; ret
+  put(Code, Fifth, {0x8B, 0x44, 0x24, 0x28, 0xC3}); // mov eax, [rsp+28h]; ret
+  put(Code, Real, {0xF2, 0x0F, 0x10, 0x01, 0xC3});  // movsd xmm0, [rcx]; ret
+  const auto Add = [&](std::vector<uint8_t> &Body, va_t At,
+                       std::initializer_list<uint8_t> Bytes, va_t To) {
+    Body.insert(Body.end(), Bytes);
+    for (uint8_t B : rel32(At + Body.size() + 4, To))
+      Body.push_back(B);
+  };
+  const auto End = [&](std::vector<uint8_t> &Body, va_t At,
+                       std::initializer_list<uint8_t> Bytes) {
+    Body.insert(Body.end(), Bytes);
+    put(Code, At, Body);
+  };
+  std::vector<uint8_t> Body;
+  Add(Body, Install, {0x48, 0x89, 0x0D}, Slot); // mov [entry], rcx, twice
+  Add(Body, Install, {0x48, 0x89, 0x0D}, Slot + 8);
+  End(Body, Install, {0xC3});
+  // sub rsp, 28h; mov edx, 2; mov r9, [entry]; call r9
+  Body = {0x48, 0x83, 0xEC, 0x28, 0xBA, 2, 0, 0, 0};
+  Add(Body, Target, {0x4C, 0x8B, 0x0D}, Slot);
+  End(Body, Target, {0x41, 0xFF, 0xD1, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+  // push rbx; sub rsp, 20h; mov rbx, rcx; call real; movsd xmm1, [rbx+8]
+  Body = {0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9};
+  Add(Body, Result, {0xE8}, Real);
+  Add(Body, Result, {0xF2, 0x0F, 0x10, 0x4B, 0x08, 0xFF, 0x15}, Slot);
+  End(Body, Result, {0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+  // sub rsp, 28h; call real; call [entry]
+  Body = {0x48, 0x83, 0xEC, 0x28};
+  Add(Body, Nothing, {0xE8}, Real);
+  Add(Body, Nothing, {0xFF, 0x15}, Slot);
+  End(Body, Nothing, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  // sub rsp, 28h; movsd xmm1, [rcx+8]; movq rdx, xmm1; call [entry]
+  Body = {0x48, 0x83, 0xEC, 0x28};
+  Add(Body, Both,
+      {0xF2, 0x0F, 0x10, 0x49, 0x08, 0x66, 0x48, 0x0F, 0x7E, 0xCA, 0xFF, 0x15},
+      Slot);
+  End(Body, Both, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  // sub rsp, 28h; call one; mov r8d, 3; call [entry]
+  Body = {0x48, 0x83, 0xEC, 0x28};
+  Add(Body, Left, {0xE8}, One);
+  Add(Body, Left, {0x41, 0xB8, 3, 0, 0, 0, 0xFF, 0x15}, Slot);
+  End(Body, Left, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  // mov dword [rsp+28h], 6; mov dword [rsp+20h], 5; mov r9d, 4; mov r8d, 3
+  Body = {0x48, 0x83, 0xEC, 0x38, 0xC7, 0x44, 0x24, 0x28, 6,    0, 0, 0, 0xC7,
+          0x44, 0x24, 0x20, 5,    0,    0,    0,    0x41, 0xB9, 4, 0, 0, 0};
+  Add(Body, Sixth, {0x41, 0xB8, 3, 0, 0, 0, 0xFF, 0x15}, Slot + 8);
+  End(Body, Sixth, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+
+  BinaryImage Img = makeImage(Code,
+                              {{Ignores, "ignores"},
+                               {One, "one"},
+                               {Fifth, "fifth"},
+                               {Real, "real"},
+                               {Install, "install"},
+                               {Target, "target"},
+                               {Result, "result"},
+                               {Nothing, "nothing"},
+                               {Both, "both"},
+                               {Left, "left"},
+                               {Sixth, "sixth"}},
+                              {});
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 16;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  for (const va_t Routine : {Ignores, Fifth}) {
+    Img.CodePtrRelocSlots.insert(Slot + Data.Data.size());
+    for (unsigned B = 0; B < 8; ++B)
+      Data.Data.push_back(static_cast<uint8_t>(Routine >> (8 * B)));
+  }
+  Img.Segments.push_back(std::move(Data));
+
+  for (const auto &[View, Source] :
+       bothViews(Img, {Ignores, One, Fifth, Real, Install, Target, Result,
+                       Nothing, Both, Left, Sixth})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    for (const auto &[Name, Arguments] :
+         {std::pair("target", 2), std::pair("result", 2),
+          std::pair("nothing", 0), std::pair("both", 2), std::pair("left", 3),
+          std::pair("sixth", 6)})
+      EXPECT_EQ(pointerCallArguments(body(Source, Name)), Arguments)
+          << Name << "\n"
+          << body(Source, Name);
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + R"(
+static uint64_t seen;
+static uint64_t two(uint32_t a, uint32_t b) { return a * 1000u + b; }
+static uint64_t high(uint64_t a, uint64_t b) { (void)a; return b >> 32; }
+static uint64_t third(uint64_t a, uint64_t b, uint32_t c) {
+  return a + b + c;
+}
+static uint64_t reals(double a, double b) {
+  seen = (uint64_t)(a * 8 + b * 2);
+  return 0;
+}
+static uint64_t six(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e,
+                    uint32_t f) {
+  return a + 10 * (b + 10 * (c + 10 * (d + 10 * (e + 10ull * f))));
+}
+#define ASK(F, ...) (uint32_t)((uint64_t (*)())(void *)F)(__VA_ARGS__)
+#define USE(F) ((void (*)(void *))(void *)install)((void *)F)
+int main(void) {
+  double pair[2] = {1.5, 2.5};
+  (void)reals;
+  USE(two);
+  if (ASK(target, 7) != 7002) return 1;
+  USE(high);
+  if (ASK(both, pair) != 0x40040000) return 2;
+  USE(third);
+  if (ASK(left, 5) != 3) return 3;
+#ifdef FLOATS
+  USE(reals);
+  (void)ASK(result, pair);
+  if (seen != 17) return 4;
+#endif
+  USE(six);
+  return ASK(sixth, 1, 2) != 654321 ? 5 : 0;
+}
+)",
+          // HighC's pointer has no prototype, so its calls pass a floating
+          // argument as the integer its register holds.
+          {Level, "-std=gnu17", "-Wno-deprecated-non-prototype",
+           View == std::string("LLVM-C") ? "-DFLOATS" : "-UFLOATS"});
+  }
+}
+
+TEST(Win64CallContract,
+     ACallThroughAChangedVariableKeepsTheWordsItsFirstReads) {
+  // The program starts the variable at a routine that reads five arguments.
+  // A caller that stores no fifth one still passes five, the last unknown,
+  // and one that uses the word it stores there passes that.
+  constexpr va_t Slot = 0x140004000;
+  constexpr va_t Reads = Text, Install = Text + 0x10, Unset = Text + 0x20,
+                 Again = Text + 0x40;
+  std::vector<uint8_t> Code(0x70, 0xCC);
+  put(Code, Reads,
+      {0x8B, 0x44, 0x24, 0x28, 0x44, 0x01, 0xC8, 0xC3}); // [rsp+28h] + r9d
+  std::vector<uint8_t> Stores = {0x48, 0x89, 0x0D};      // mov [slot], rcx; ret
+  for (uint8_t B : rel32(Install + 7, Slot))
+    Stores.push_back(B);
+  Stores.push_back(0xC3);
+  put(Code, Install, Stores);
+  // sub rsp, 28h; mov r9d, 4; the setup; call [slot]; what follows it; ret
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup,
+                         const std::vector<uint8_t> &Behind) {
+    std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x28, 0x41,
+                                 0xB9, 4,    0,    0,    0};
+    Body.insert(Body.end(), Setup.begin(), Setup.end());
+    const auto Call = throughSlot(At + Body.size(), Slot);
+    Body.insert(Body.end(), Call.begin(), Call.end());
+    Body.insert(Body.end(), Behind.begin(), Behind.end());
+    Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+    put(Code, At, Body);
+  };
+  Calls(Unset, {}, {});
+  Calls(Again, {0xC7, 0x44, 0x24, 0x20, 7, 0, 0, 0}, // mov [rsp+20h], 7
+        {0x03, 0x44, 0x24, 0x20});                   // add eax, [rsp+20h]
+  BinaryImage Img = makeImage(Code,
+                              {{Reads, "reads"},
+                               {Install, "install"},
+                               {Unset, "unset"},
+                               {Again, "again"}},
+                              {});
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 8;
+  Data.Data.resize(Data.Size);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  for (unsigned B = 0; B < 8; ++B)
+    Data.Data[B] = static_cast<uint8_t>(Reads >> (8 * B));
+  Img.CodePtrRelocSlots.insert(Slot);
+  Img.Segments.push_back(std::move(Data));
+  for (const auto &[View, Source] :
+       bothViews(Img, {Reads, Install, Unset, Again})) {
+    SCOPED_TRACE(View);
+    const std::string Caller = body(Source, "unset");
+    EXPECT_EQ(pointerCallArguments(Caller), 5) << Caller;
+    EXPECT_NE(Caller.find("__builtin_trap"), std::string::npos) << Caller;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  return (uint32_t)((uint64_t (*)())(void *)again)(1, 2, 3) != 4 + 7 + 7;
+}
+)",
+                                                {Level});
+  }
+}
+
+TEST(Win64CallContract, APointerCallTakesTheWordsItsCallerStores) {
+  // Each routine calls the first entry of the table it is given, most of them
+  // with five arguments: the fifth is a word stored before a write through
+  // another pointer, or in a block above the call's, or pushed, or changed in
+  // place, or one below a local.  A local on its own is none, though it lies
+  // above where the fifth would be, or there, or there and beyond, as a
+  // record the table has the address of, or a vector read at once, or a word
+  // beside another that nothing reads, or holds the routine to call.
+  constexpr va_t Behind = Text, Above = Text + 0x30, Pushed = Text + 0x60,
+                 Changed = Text + 0x90, Apart = Text + 0xC0,
+                 Alone = Text + 0x100, Lent = Text + 0x140,
+                 Vector = Text + 0x180, Kept = Text + 0x1C0,
+                 Through = Text + 0x1F0, Beside = Text + 0x210;
+  std::vector<uint8_t> Code(0x250, 0xCC);
+  const auto With = [](std::vector<uint8_t> Body,
+                       std::initializer_list<std::vector<uint8_t>> More) {
+    for (const std::vector<uint8_t> &Part : More)
+      Body.insert(Body.end(), Part.begin(), Part.end());
+    return Body;
+  };
+  // mov edx, 2; mov r8d, 3; mov r9d, 4; call [rcx]
+  const std::vector<uint8_t> Call = {
+      0xBA, 2,    0, 0, 0, 0x41, 0xB8, 3,    0,    0,    0,
+      0x41, 0xB9, 4, 0, 0, 0,    0x48, 0x8B, 0x01, 0xFF, 0xD0};
+  const std::vector<uint8_t> Fifty = {0x48, 0xC7, 0x44, 0x24, 0x20,
+                                      0x32, 0,    0,    0}; // mov [rsp+20h], 50
+  put(Code, Behind,
+      With({0x48, 0x83, 0xEC, 0x38}, // sub rsp, 38h
+           {Fifty,
+            {0x89, 0x51, 0x08}, // mov [rcx+8], edx
+            Call,
+            {0x48, 0x83, 0xC4, 0x38, 0xC3}}));
+  put(Code, Above,
+      With({0x48, 0x83, 0xEC, 0x28}, // sub rsp, 28h
+           {Fifty,
+            {0x31, 0xC0, 0x85, 0xD2, 0x74, 0x16}, // test edx, edx
+            Call,
+            {0x48, 0x83, 0xC4, 0x28, 0xC3}}));
+  put(Code, Pushed,
+      With({0x6A, 0x32, 0x48, 0x83, 0xEC, 0x20}, // push 50; sub rsp, 20h
+           {Call, {0x48, 0x83, 0xC4, 0x28, 0xC3}}));
+  put(Code, Changed,
+      With({0x48, 0x83, 0xEC, 0x28,        // sub rsp, 28h
+            0x48, 0x89, 0x54, 0x24, 0x20,  // mov [rsp+20h], rdx
+            0x83, 0x4C, 0x24, 0x20, 0x02}, // or [rsp+20h], 2
+           {Call, {0x48, 0x83, 0xC4, 0x28, 0xC3}}));
+  put(Code, Apart,
+      With({0x48, 0x83, 0xEC, 0x38}, // sub rsp, 38h
+           {Fifty,
+            {0x48, 0x89, 0x54, 0x24, 0x30}, // mov [rsp+30h], rdx
+            Call,
+            {0x48, 0x03, 0x44, 0x24, 0x30, // add rax, [rsp+30h]
+             0x48, 0x83, 0xC4, 0x38, 0xC3}}));
+  put(Code, Alone,
+      {0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0x54, 0x24, 0x20, // [rsp+20h] = rdx
+       0x48, 0x89, 0x54, 0x24, 0x30,                         // [rsp+30h] = rdx
+       0xBA, 2,    0,    0,    0,    0x48, 0x8B, 0x01, 0xFF,
+       0xD0, 0x48, 0x03, 0x44, 0x24, 0x30, // add rax, [rsp+30h]
+       0xFF, 0x74, 0x24, 0x20, 0x59,       // push [rsp+20h]; pop rcx
+       0x48, 0x01, 0xC8, 0x48, 0x83, 0xC4, 0x38, 0xC3}); // add rax, rcx
+  put(Code, Kept,
+      {0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0x54, 0x24, 0x20, // [rsp+20h] = rdx
+       0xBA, 2,    0,    0,    0,    0x48, 0x8B, 0x01, 0xFF,
+       0xD0, 0x48, 0x8B, 0x4C, 0x24, 0x20,               // mov rcx, [rsp+20h]
+       0x48, 0x89, 0x44, 0x24, 0x20,                     // mov [rsp+20h], rax
+       0x48, 0x01, 0xC8, 0x48, 0x83, 0xC4, 0x38, 0xC3}); // add rax, rcx
+  put(Code, Lent,
+      {0x48, 0x83, 0xEC, 0x38, 0x48, 0x8D, 0x44, 0x24, 0x20, // rax = rsp + 20h
+       0x48, 0x89, 0x41, 0x08,                               // [rcx+8] = rax
+       0xC7, 0x44, 0x24, 0x20, 0x07, 0,    0,    0,          // [rsp+20h] = 7
+       0xC7, 0x44, 0x24, 0x28, 0x01, 0,    0,    0,          // [rsp+28h] = 1
+       0xC7, 0x44, 0x24, 0x2C, 0x05, 0,    0,    0,          // [rsp+2Ch] = 5
+       0xBA, 2,    0,    0,    0,    0x48, 0x8B, 0x01, 0xFF,
+       0xD0, 0x48, 0x83, 0xC4, 0x38, 0xC3});
+  put(Code, Through,
+      {0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0x54, 0x24, 0x20, // [rsp+20h] = rdx
+       0xBA, 2,    0,    0,    0,    0xFF, 0x54, 0x24, 0x20, // call [rsp+20h]
+       0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Beside,
+      With({0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xD3, // push rbx; 30h
+            0x48, 0x89, 0x54, 0x24, 0x20,                   // [rsp+20h] = rdx
+            0x48, 0x89, 0x54, 0x24, 0x28}, // [rsp+28h] = rbx = rdx
+           {Call,
+            {0x48, 0x03, 0x44, 0x24, 0x20, // add rax, [rsp+20h]
+             0x48, 0x01, 0xD8,             // add rax, rbx
+             0x48, 0x83, 0xC4, 0x30, 0x5B, 0xC3}}));
+  put(Code, Vector,
+      {0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0x54, 0x24, 0x20, // [rsp+20h] = rdx
+       0x48, 0x89, 0x54, 0x24, 0x28,                         // [rsp+28h] = rdx
+       0xBA, 2,    0,    0,    0,    0x48, 0x8B, 0x01, 0xFF,
+       0xD0, 0x0F, 0x10, 0x44, 0x24, 0x20,               // movups xmm0, it
+       0x0F, 0x12, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC1,   // rcx = its top
+       0x48, 0x01, 0xC8, 0x48, 0x83, 0xC4, 0x38, 0xC3}); // add rax, rcx
+  const BinaryImage Img = makeImage(Code,
+                                    {{Behind, "behind"},
+                                     {Above, "above"},
+                                     {Pushed, "pushed"},
+                                     {Changed, "changed"},
+                                     {Apart, "apart"},
+                                     {Alone, "alone"},
+                                     {Lent, "lent"},
+                                     {Vector, "vector"},
+                                     {Kept, "kept"},
+                                     {Through, "through"},
+                                     {Beside, "beside"}},
+                                    {});
+  for (const auto &[View, Source] :
+       bothViews(Img, {Behind, Above, Pushed, Changed, Apart, Alone, Lent,
+                       Vector, Kept, Through, Beside})) {
+    SCOPED_TRACE(View);
+    for (const auto &[Name, Arguments] :
+         {std::pair("behind", 5), std::pair("above", 5), std::pair("pushed", 5),
+          std::pair("changed", 5), std::pair("apart", 5), std::pair("alone", 2),
+          std::pair("lent", 2), std::pair("vector", 2), std::pair("kept", 2),
+          std::pair("through", 2), std::pair("beside", 4)})
+      EXPECT_EQ(pointerCallArguments(body(Source, Name)), Arguments)
+          << Name << "\n"
+          << body(Source, Name);
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+static uint64_t five(void *t, uint32_t n, uint32_t c, uint32_t d, uint64_t e) {
+  (void)t;
+  return (((e * 10) + d) * 10 + c) * 10 + n;
+}
+static uint64_t two(void *t, uint32_t n) { (void)t; return n; }
+static uint64_t reads(void *t, uint32_t n) {
+  const uint32_t *kept = ((uint32_t **)t)[1];
+  return (kept[0] + kept[2] + kept[3]) * 10 + n;
+}
+#define ASK(F, ...) ((uint64_t (*)())(void *)F)(table, __VA_ARGS__)
+int main(void) {
+  void *table[2] = {(void *)five, 0};
+  if (ASK(behind, 6ull) != 50432 || *(uint32_t *)&table[1] != 6) return 1;
+  if (ASK(above, 1ull) != 50432 || ASK(above, 0ull) != 0) return 2;
+  if (ASK(pushed, 0ull) != 50432 || ASK(apart, 1000ull) != 51432) return 3;
+  if (ASK(changed, 9ull) != 11432) return 4;
+  table[0] = (void *)two;
+  if (ASK(alone, 1000ull) != 2002 || ASK(vector, 1000ull) != 1002) return 5;
+  if (ASK(kept, 1000ull) != 1002 || ASK(through, two) != 2) return 6;
+  if (ASK(beside, 1000ull) != 2002) return 8;
+  table[0] = (void *)reads;
+  return ASK(lent, 0ull) != 132 ? 7 : 0;
+}
+)",
+                                                {Level});
+  }
+}
+
+TEST(Win64CallContract, APointerCallTakesWordsADeclaredCallTookBefore) {
+  // t->kind = 1; ObReferenceObjectByHandle(h, 0, 0, 0, &object, 0); and then
+  // t->five(t, 2, 3, 4, 50): the first call's declaration reads its fifth and
+  // sixth argument from the words where the second finds its fifth, behind a
+  // store that may change them.
+  std::vector<uint8_t> Body = {
+      0x53, 0x48, 0x83, 0xEC, 0x40,                   // push rbx; sub rsp, 40h
+      0x48, 0x89, 0xCB, 0x48, 0x89, 0xD1,             // rbx = rcx; rcx = rdx
+      0x31, 0xD2, 0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9, // edx = r8d = r9d = 0
+      0x48, 0x8D, 0x44, 0x24, 0x30,                   // lea rax, [rsp+30h]
+      0x48, 0x89, 0x44, 0x24, 0x20,                   // mov [rsp+20h], rax
+      0x48, 0xC7, 0x44, 0x24, 0x28, 0,    0,    0,    0, // mov [rsp+28h], 0
+      0xC7, 0x43, 0x08, 1,    0,    0,    0};            // mov dword [rbx+8], 1
+  const auto Declared = throughSlot(Text + Body.size(), slot(0));
+  Body.insert(Body.end(), Declared.begin(), Declared.end());
+  Body.insert(Body.end(), {0x48, 0xC7, 0x44, 0x24, 0x20, 50,
+                           0,    0,    0, // mov [rsp+20h], 50
+                           0xBA, 2,    0,    0,    0,    0x41,
+                           0xB8, 3,    0,    0,    0, // edx = 2; r8d = 3
+                           0x41, 0xB9, 4,    0,    0,    0,
+                           0x48, 0x89, 0xD9,             // r9d = 4; rcx = rbx
+                           0x48, 0x8B, 0x03, 0xFF, 0xD0, // call [rbx]
+                           0x48, 0x83, 0xC4, 0x40, 0x5B, 0xC3});
+  BinaryImage Img =
+      makeImage(Body, {{Text, "both"}}, {"ObReferenceObjectByHandle"});
+  Img.Imports.front().Module = "ntoskrnl.exe";
+  for (const auto &[View, Source] : bothViews(Img, {Text}))
+    EXPECT_EQ(pointerCallArguments(body(Source, "both")), 5) << View << "\n"
+                                                             << Source;
+}
+
+TEST(Win64CallContract, AnImportsCallPassesNoParameterItNeverSet) {
+  // for (; n; ++list, --n) settle(*list, 0);  return last;  R8 brings a
+  // parameter nothing reads on the first turn, and what `settle` left there on
+  // every other: an import nothing describes takes neither.
+  constexpr va_t Loop = Text + 0x10;
+  std::vector<uint8_t> Code(0x40, 0xCC);
+  put(Code, Text,
+      {0x53, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x20, // push rbx, rsi, rdi; 20h
+       0x48, 0x89, 0xCE, 0x89, 0xD7,             // rsi = rcx; edi = edx
+       0x4C, 0x89, 0xCB, 0x90,                   // rbx = r9
+       0x48, 0x8B, 0x0E, 0x31, 0xD2});           // rcx = [rsi]; edx = 0
+  put(Code, Loop + 5, throughSlot(Loop + 5, slot(0))); // call [settle]
+  put(Code, Loop + 11,
+      {0x48, 0x83, 0xC6, 0x08, 0x83, 0xEF, 0x01, 0x75, 0xEC, // rsi += 8; jne
+       0x48, 0x89, 0xD8, 0x48, 0x83, 0xC4, 0x20, 0x5F, 0x5E, 0x5B, 0xC3});
+  const BinaryImage Img = makeImage(Code, {{Text, "all"}}, {"fixture_settle"});
+  for (const auto &[View, Source] : bothViews(Img, {Text})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(callArguments(body(Source, "all"), "fixture_settle"), 2)
+        << Source;
+  }
+}
+
+TEST(Win64CallContract, APointerCallPassesWhatEveryWayToItSets) {
+  // `for (i = 0; i < n; ++i) sum += each(i)`, first with its locals in the
+  // frame, one of them where a callee finds its fifth argument, then with
+  // them in registers.  RDX brings `n` on the first turn and what `each` left
+  // on every other.
+  constexpr va_t Turns = Text, Rolled = Text + 0x50;
+  // int x = next(3); return each(x);  `x` lies there too, and is read again
+  // before the call.
+  constexpr va_t Next = Text + 0x80, Before = Text + 0x90;
+  // t->fourth(t, n, c, c ? 6 : 5): the call's block writes no register.
+  constexpr va_t Joined = Text + 0xC0;
+  // The same with whole registers loaded, the last one's first write on a way
+  // among them, and one that only one way sets, which no callee can read.
+  constexpr va_t Loaded = Text + 0x180, Arms = Text + 0x1A0,
+                 OneWay = Text + 0x1C0;
+  // Result Outer::get() { return inner->get(); }: the buffer for the result
+  // stays in RDX, also where the call stands behind `if (inner)`.
+  constexpr va_t Buffer = Text + 0xE0, Guarded = Text + 0x150;
+  // Both ways load RDX for the target alone.  Then a parameter is only used:
+  // it stays in R9, but nothing set it for the call, which the local above
+  // the four home slots does not show either.
+  constexpr va_t Methods = Text + 0x100, Unused = Text + 0x120;
+  std::vector<uint8_t> Code(0x1E0, 0xCC);
+  put(Code, Turns,
+      {0x89, 0x54, 0x24, 0x10,                   // mov [rsp+10h], edx
+       0x48, 0x89, 0x4C, 0x24, 0x08,             // mov [rsp+8], rcx
+       0x48, 0x83, 0xEC, 0x38,                   // sub rsp, 38h
+       0xC7, 0x44, 0x24, 0x24, 0,    0,    0, 0, // mov [rsp+24h], 0
+       0xC7, 0x44, 0x24, 0x20, 0,    0,    0, 0, // mov [rsp+20h], 0
+       0xEB, 0x0A,                               // jmp to the test
+       0x8B, 0x44, 0x24, 0x20, 0xFF, 0xC0,       // mov eax, [rsp+20h]; inc eax
+       0x89, 0x44, 0x24, 0x20,                   // mov [rsp+20h], eax
+       0x8B, 0x44, 0x24, 0x48,                   // mov eax, [rsp+48h]
+       0x39, 0x44, 0x24, 0x20, 0x7D, 0x14,       // cmp [rsp+20h], eax; jge
+       0x8B, 0x4C, 0x24, 0x20,                   // mov ecx, [rsp+20h]
+       0xFF, 0x54, 0x24, 0x40,                   // call [rsp+40h]
+       0x8B, 0x4C, 0x24, 0x24, 0x01, 0xC1,       // mov ecx, [rsp+24h]; add
+       0x89, 0x4C, 0x24, 0x24, 0xEB, 0xD8,       // mov [rsp+24h], ecx; jmp
+       0x8B, 0x44, 0x24, 0x24,                   // mov eax, [rsp+24h]
+       0x48, 0x83, 0xC4, 0x38, 0xC3});
+  put(Code, Rolled,
+      {0x56, 0x57, 0x53, 0x55, 0x48, 0x83, 0xEC, 0x28, // four pushes; 28h
+       0x48, 0x89, 0xCE, 0x89, 0xD7,                   // rsi = rcx; edi = edx
+       0x31, 0xDB, 0x31, 0xED,                         // ebx = ebp = 0
+       0x89, 0xD9, 0xFF, 0xD6,                         // mov ecx, ebx; call rsi
+       0x01, 0xC5, 0xFF, 0xC3,                         // ebp += eax; ++ebx
+       0x39, 0xFB, 0x7C, 0xF4,                         // cmp ebx, edi; jl
+       0x89, 0xE8, 0x48, 0x83, 0xC4, 0x28,             // mov eax, ebp
+       0x5D, 0x5B, 0x5F, 0x5E, 0xC3});
+  put(Code, Next, {0x8D, 0x41, 0x04, 0xC3}); // lea eax, [rcx+4]; ret
+  std::vector<uint8_t> ReadsFirst = {
+      0x48, 0x89, 0x4C, 0x24, 0x08,                    // mov [rsp+8], rcx
+      0x48, 0x83, 0xEC, 0x38, 0xB9, 3, 0, 0, 0, 0xE8}; // 38h; ecx = 3
+  for (uint8_t B : rel32(Before + ReadsFirst.size() + 4, Next)) // call next
+    ReadsFirst.push_back(B);
+  ReadsFirst.insert(ReadsFirst.end(),
+                    {0x89, 0x44, 0x24, 0x20, // mov [rsp+20h], eax
+                     0x8B, 0x4C, 0x24, 0x20, // mov ecx, [rsp+20h]
+                     0xFF, 0x54, 0x24, 0x40, // call [rsp+40h]
+                     0x48, 0x83, 0xC4, 0x38, 0xC3});
+  put(Code, Before, ReadsFirst);
+  put(Code, Joined, {0x48, 0x83, 0xEC, 0x28,          // sub rsp, 28h
+                     0x41, 0xB9, 5,    0,    0,    0, // mov r9d, 5
+                     0x45, 0x85, 0xC0, 0x74, 0x06,    // test r8d, r8d; je
+                     0x41, 0xB9, 6,    0,    0,    0, // mov r9d, 6
+                     0x48, 0x8B, 0x01, 0xFF, 0xD0,    // call [rcx]
+                     0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Loaded,
+      {0x48, 0x83, 0xEC, 0x28, 0x4C, 0x8B, 0x49, 0x08, // r9 = [rcx+8]
+       0x45, 0x85, 0xC0, 0x74, 0x04,                   // test r8d, r8d; je
+       0x4C, 0x8B, 0x49, 0x10,                         // mov r9, [rcx+10h]
+       0x48, 0x8B, 0x01, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Arms, {0x48, 0x83, 0xEC, 0x28, 0x45, 0x85, 0xC0, 0x74, 0x06, // je
+                   0x4C, 0x8B, 0x49, 0x10, 0xEB, 0x04, // mov r9, [rcx+10h]; jmp
+                   0x4C, 0x8B, 0x49, 0x08,             // mov r9, [rcx+8]
+                   0x48, 0x8B, 0x01, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, OneWay,
+      {0x48, 0x83, 0xEC, 0x28, 0x85, 0xD2, 0x74, 0x06, // test edx, edx; je
+       0x41, 0xB8, 5,    0,    0,    0,                // mov r8d, 5
+       0x48, 0x8B, 0x01, 0xFF, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Buffer,
+      {0x53, 0x48, 0x83, 0xEC, 0x20,       // push rbx; sub rsp, 20h
+       0x48, 0x8B, 0x49, 0x08,             // mov rcx, [rcx+8]
+       0x48, 0x89, 0xD3,                   // mov rbx, rdx
+       0x48, 0x8B, 0x01, 0xFF, 0x50, 0x08, // mov rax, [rcx]; call [rax+8]
+       0x48, 0x89, 0xD8,                   // mov rax, rbx
+       0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+  put(Code, Guarded,
+      {0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x49, 0x08, // the same
+       0x48, 0x89, 0xD3, 0x48, 0x85, 0xC9, 0x74, 0x06, // test rcx, rcx; je
+       0x48, 0x8B, 0x01, 0xFF, 0x50, 0x08, 0x48, 0x89, 0xD8,
+       0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+  put(Code, Methods,
+      {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x11, // sub rsp, 28h; rdx = [rcx]
+       0x45, 0x85, 0xC0, 0x74, 0x04,             // test r8d, r8d; je
+       0x48, 0x8B, 0x51, 0x08,                   // mov rdx, [rcx+8]
+       0xFF, 0x52, 0x08,                         // call [rdx+8]
+       0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Unused,
+      {0x48, 0x83, 0xEC, 0x38, 0x4C, 0x01, 0x49, 0x08, // add [rcx+8], r9
+       0x45, 0x85, 0xC0, 0x74, 0x02, 0xFF, 0x01,       // je; inc [rcx]
+       0x48, 0x8B, 0x49, 0x10,                         // mov rcx, [rcx+10h]
+       0x48, 0x89, 0x4C, 0x24, 0x20,                   // mov [rsp+20h], rcx
+       0xBA, 5,    0,    0,    0,                      // mov edx, 5
+       0x48, 0x8B, 0x01, 0xFF, 0xD0,                   // call [rcx]
+       0x48, 0x03, 0x44, 0x24, 0x20,                   // add rax, [rsp+20h]
+       0x48, 0x83, 0xC4, 0x38, 0xC3});
+  const BinaryImage Img = makeImage(Code,
+                                    {{Turns, "turns"},
+                                     {Rolled, "rolled"},
+                                     {Next, "next"},
+                                     {Before, "before"},
+                                     {Joined, "joined"},
+                                     {Buffer, "buffer"},
+                                     {Guarded, "guarded"},
+                                     {Methods, "methods"},
+                                     {Unused, "unused"},
+                                     {Loaded, "loaded"},
+                                     {Arms, "arms"},
+                                     {OneWay, "oneway"}},
+                                    {});
+  for (const auto &[View, Source] :
+       bothViews(Img, {Turns, Rolled, Next, Before, Joined, Buffer, Guarded,
+                       Methods, Unused, Loaded, Arms, OneWay})) {
+    SCOPED_TRACE(View);
+    for (const auto &[Name, Arguments] :
+         {std::pair("turns", 1), std::pair("rolled", 1), std::pair("before", 1),
+          std::pair("joined", 4), std::pair("buffer", 2),
+          std::pair("guarded", 2), std::pair("unused", 2),
+          std::pair("loaded", 4), std::pair("arms", 4)})
+      EXPECT_EQ(pointerCallArguments(body(Source, Name)), Arguments)
+          << Name << "\n"
+          << body(Source, Name);
+    EXPECT_LT(pointerCallArguments(body(Source, "methods")), 2) << Source;
+    EXPECT_LT(pointerCallArguments(body(Source, "oneway")), 3) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+static uint32_t each(uint32_t i) { return i + 1; }
+static uint64_t four(void *t, uint32_t n, uint32_t c, uint32_t d) {
+  (void)t;
+  return (d * 10 + c) * 10 + n;
+}
+static uint64_t *get(void *inner, uint64_t *result) {
+  result[0] = ((uint64_t *)inner)[1];
+  return result;
+}
+int main(void) {
+  void *table[3] = {(void *)four, (void *)5, (void *)6};
+  void *methods[2] = {0, (void *)get};
+  uint64_t inner[2] = {(uint64_t)(uintptr_t)methods, 77};
+  uint64_t outer[2] = {0, (uint64_t)(uintptr_t)inner};
+  uint64_t result[1] = {0};
+  if ((uint32_t)((uint64_t (*)())(void *)turns)((void *)each, 5ull) != 15 ||
+      (uint32_t)((uint64_t (*)())(void *)rolled)((void *)each, 5ull) != 15)
+    return 1;
+  if ((uint32_t)((uint64_t (*)())(void *)before)((void *)each) != 8)
+    return 2;
+  if (((uint64_t (*)())(void *)joined)(table, 1ull, 0ull) != 501 ||
+      ((uint64_t (*)())(void *)joined)(table, 1ull, 2ull) != 621 ||
+      ((uint64_t (*)())(void *)loaded)(table, 1ull, 0ull) != 501 ||
+      ((uint64_t (*)())(void *)loaded)(table, 1ull, 2ull) != 621 ||
+      ((uint64_t (*)())(void *)arms)(table, 1ull, 0ull) != 501 ||
+      ((uint64_t (*)())(void *)arms)(table, 1ull, 2ull) != 621)
+    return 3;
+  ((uint64_t (*)())(void *)buffer)(outer, result);
+  if (result[0] != 77)
+    return 4;
+  uint64_t other[1] = {0}, none[2] = {0, 0};
+  ((uint64_t (*)())(void *)guarded)(outer, other);
+  ((uint64_t (*)())(void *)guarded)(none, result);
+  return other[0] != 77 || result[0] != 77 ? 5 : 0;
+}
+)",
+                                                {Level});
+  }
 }
 
 TEST(Win64CallContract, ADirectCallPassesTheVectorOfASharedPosition) {

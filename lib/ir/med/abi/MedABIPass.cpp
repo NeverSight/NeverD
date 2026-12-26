@@ -35,6 +35,7 @@
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedGoResults.h"
+#include "neverd/ir/med/MedOwnFramePlaces.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedStackAlignment.h"
@@ -2787,6 +2788,7 @@ void recoverCallAbi(
   MedDefSiteIndex &DefSites = StackDeltas.definitions();
   // The loop adds no blocks, so one index serves every call's walks.
   const MedBlockIdIndex BlockIds(Func);
+  std::optional<OwnFramePlaces> OwnPlaces; // once a call asks
   const auto WriterSlot = TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
                                   Img && Func.Name == "apply_relocate_add"
                               ? relocationWriterSlot(*Img, Func, StackDeltas)
@@ -4162,6 +4164,7 @@ void recoverCallAbi(
       bool HasStackArg = false;
       bool HasStackArgAtCallSP = false;
       int FirstStackStore = -1;
+      std::set<int64_t> StoredHere;
       for (int J = static_cast<int>(OI) - 1;
            !NoStackParameters && J >= StoreScanStart; --J) {
         auto &Prev = Blk.Ops[J];
@@ -4176,6 +4179,7 @@ void recoverCallAbi(
                 UndefinedScratchSlot(Prev.Inputs[1]))
               continue;
             HasStackArg = true;
+            StoredHere.insert(*Rel);
             const int64_t FirstStackOff = CallLayout.CallStackBase;
             if (*Rel == FirstStackOff &&
                 !(Prev.Inputs[1].Kind == MedVar::Reg &&
@@ -4227,6 +4231,15 @@ void recoverCallAbi(
           (KernelStackPrefix || (!HeaderVariadic && !OpenVariadicArity)) &&
           Op.CalleeVectorArgs <= 0 && !Op.CalleeVectorSlots &&
           CalleeArgs > StackPrefix;
+      // Nothing says how many words a call through a pointer passes: in a
+      // reserved area they are the ones every way to it stores, up to the
+      // first that some way does not or that this function uses itself.  Its
+      // own locals lie behind the last argument.
+      const bool OpenStackWords =
+          Convention && Convention->ReservedOutgoingArea && CI.IsIndirect &&
+          !CI.ArgumentsInCalleeRegisterOrder && !Op.SourceCallHint &&
+          !Op.IsTailCall && !HeaderVariadic && !OpenVariadicArity &&
+          (CalleeArgs < 0 || (UseVariableArity && MayCallAnother));
       bool StackSetupIncomplete = false;
       std::map<int64_t, CallSetupStackLane> WideStackSlots;
       std::optional<AbiCallContext> StackContext;
@@ -4236,9 +4249,9 @@ void recoverCallAbi(
             std::min(CalleeArgs, MaxArgs) - int(IntParamRegs.size());
       }
       bool ReusedStreamSlot = false;
-      const auto ReachingStackStores = callSetupStackStores(
+      auto ReachingStackStores = callSetupStackStores(
           StackContext ? *StackContext : Ctx,
-          RecoverStackJoins ? &StackJoins : nullptr, nullptr,
+          RecoverStackJoins || OpenStackWords ? &StackJoins : nullptr, nullptr,
           NeedsStackBoundary ? &StackSetupIncomplete : nullptr,
           NeedsStackBoundary ? &WideStackSlots : nullptr,
           TheArch == Arch::X86 && Fmt == BinaryFormat::COFF &&
@@ -4318,8 +4331,36 @@ void recoverCallAbi(
           }
         }
       }
-      const int RequiredWords =
+      int RequiredWords =
           LoggerWords ? static_cast<int>(*LoggerWords) : CalleeArgs;
+      if (OpenStackWords) {
+        const auto OffsetOf = [&](int Slot) {
+          return CallLayout.CallStackBase +
+                 int64_t(Slot - StackPrefix) * CallLayout.SlotBytes;
+        };
+        const auto IsOwn = [&](int Slot) {
+          if (!HaveCallSpDelta)
+            return false;
+          if (!OwnPlaces)
+            OwnPlaces.emplace(Func, TRI, [&](const MedVar &Address) {
+              return StackDeltas.query(Address);
+            });
+          return OwnPlaces->anyIn(CallSpDelta + OffsetOf(Slot),
+                                  CallLayout.SlotBytes);
+        };
+        int Words = StackPrefix;
+        while (Words < MaxArgs &&
+               (StoredHere.count(OffsetOf(Words)) ||
+                ReachingStackStores.count(OffsetOf(Words)) ||
+                StackJoins.Slots.count(OffsetOf(Words))) &&
+               !IsOwn(Words))
+          ++Words;
+        RequiredWords = std::max(RequiredWords, Words);
+        HasStackArg = RequiredWords > StackPrefix;
+        std::erase_if(ReachingStackStores, [&](const auto &Item) {
+          return Item.first >= OffsetOf(RequiredWords);
+        });
+      }
       std::erase_if(StackJoins.Slots, [&](const auto &Item) {
         const int64_t Slot =
             StackPrefix +
@@ -4569,6 +4610,27 @@ void recoverCallAbi(
                 Value == Op.Inputs[0]) ||
                (TargetLoadBase && Value == *TargetLoadBase);
       };
+      // The call's block need not write an argument's register: where the ways
+      // to the call set it before they meet, a join brings it there.  The last
+      // register each of them sets is an argument, and so are those below it.
+      if (OpenStackWords && IntRegArgsApply)
+        for (int K = std::min(NumIntParamRegs, MaxArgs);
+             K-- > 0 && !FoundMask[K];) {
+          const auto V =
+              findReachingArgReg(Func, TRI, TheArch, Blk.Id, K, IntegerLayout,
+                                 /*AllowUnknownLiveIn=*/false, nullptr, nullptr,
+                                 static_cast<int>(OI), Fmt, &BlockIds);
+          if (!V || ServesTarget(K, *V) ||
+              isEntryValueOf(Func, *V, IntParamRegs[K], DefSites) ||
+              !setOnEveryWay(Func, *V, callLeftovers(), DefSites) ||
+              !reachesOnEveryWay(Func, TRI, TheArch, *V, Blk.Id,
+                                 static_cast<int>(OI), K, IntegerLayout, Fmt,
+                                 BlockIds))
+            continue;
+          Found[K] = *V;
+          FoundMask[K] = true;
+          break;
+        }
       int IndirectPrefix = -1;
       if (OpenPrefix)
         for (int K = 0; K < NumIntParamRegs && K < MaxArgs; ++K)
@@ -5071,6 +5133,9 @@ void recoverCallAbi(
         if (StackOff < CallLayout.CallStackBase)
           continue;
         const int64_t SlotOff = StackOff - CallLayout.CallStackBase;
+        if (OpenStackWords &&
+            StackArgBase + SlotOff / CallLayout.SlotBytes >= RequiredWords)
+          continue;
         // Record an FP/vector-register-valued outgoing store at store
         // granularity so packed floats are not collapsed by the slot model.
         // The reverse scan visits later stores first; keep the first seen

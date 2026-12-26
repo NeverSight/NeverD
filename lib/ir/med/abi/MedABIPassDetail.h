@@ -554,6 +554,15 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
                    BinaryFormat Format = BinaryFormat::Unknown,
                    const MedBlockIdIndex *Blocks = nullptr);
 
+/// Whether \p V, which findReachingArgReg found, is what every way to the call
+/// leaves in the register: each way back from the call meets that write or that
+/// PHI first, and none a call that may change the register, the function's
+/// entry or a block the exception runtime enters.
+bool reachesOnEveryWay(const MedFunc &Func, const TargetRegInfo &TRI,
+                       Arch TheArch, const MedVar &V, int BlockId, int CallIdx,
+                       int ArgIdx, const IntegerArgumentLayout &Layout,
+                       BinaryFormat Format, const MedBlockIdIndex &Blocks);
+
 /// Unique predecessor's `if (p)` / `if (!p)` pointer.  After an intervening
 /// Win64 thiscall clobbers rcx. The callee this is the guarded table, not
 /// live-in parent this.

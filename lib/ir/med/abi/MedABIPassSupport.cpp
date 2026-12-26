@@ -2567,6 +2567,44 @@ const PhiNode *argPhiReachingCall(const MedFunc &Func, const MedBlock &Block,
   return selectAuthoritativeArgPhi(Func, Block, TRI, ArgIdx, Layout);
 }
 
+// The nearest write to argument register \p ArgIdx before \p UpTo in \p B, or
+// what the nearest call that may change the register left there (\p Left).  In
+// the call's own block another barrier to call-setup recovery (an intrinsic
+// not proven to keep the setup) ends the search there, as the caller's
+// in-block scan stops at it.
+static std::optional<MedVar>
+argRegValueBefore(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
+                  const MedBlock &B, int UpTo, int ArgIdx,
+                  const IntegerArgumentLayout &Layout, BinaryFormat Format,
+                  bool &Left, bool CallBlock) {
+  const uint64_t ArgReg =
+      ArgIdx >= 0 && ArgIdx < static_cast<int>(Layout.Registers.size())
+          ? Layout.Registers[ArgIdx]
+          : 0;
+  for (int J = UpTo - 1; J >= 0; --J) {
+    const auto &Op = B.Ops[J];
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.Size > 0 &&
+        Layout.registerIndex(Op.Output.RegOff) == ArgIdx)
+      return argRegSourceValueInBlock(B, J, TRI, Layout);
+    for (const MedVar &Aux : Op.IntrinsicOutputs)
+      if (Aux.Kind == MedVar::Reg && Aux.Size > 0 &&
+          Layout.registerIndex(Aux.RegOff) == ArgIdx)
+        return Aux;
+    if (ArgReg)
+      if (auto Value = valueLeftByCall(Func, Op, ArgReg, Layout.SlotBytes, TRI,
+                                       Format)) {
+        Left = true;
+        return Value;
+      }
+    if (CallBlock && Op.Opcode == NdOp::INTRINSIC &&
+        endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
+        !(TheArch == Arch::X86 && Format == BinaryFormat::ELF &&
+          i386KeepsSetup(Op, ArgReg)))
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
 // Value reaching argument register \p ArgIdx at the call in (\p BlockId,
 // \p OpIdx), found by walking the CFG backwards into predecessor blocks: the
 // nearest write to that argument register, then a block PHI for it.  Returns
@@ -2590,40 +2628,11 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   std::optional<MedBlockIdIndex> OwnBlocks;
   const MedBlockIdIndex &ById = Blocks ? *Blocks : OwnBlocks.emplace(Func);
 
-  const uint64_t ArgReg =
-      ArgIdx >= 0 && ArgIdx < static_cast<int>(Layout.Registers.size())
-          ? Layout.Registers[ArgIdx]
-          : 0;
   const auto ArgBytes = Layout.SlotBytes;
-  // The nearest write to the register before \p UpTo, or what the nearest
-  // call that may change the register left there (\p Left).  In the call's
-  // own block another barrier to call-setup recovery (an intrinsic not
-  // proven to keep the setup) ends the search there, as the caller's
-  // in-block scan stops at it.
   auto scanOps = [&](const MedBlock &B, int UpTo, bool &Left,
-                     bool CallBlock = false) -> std::optional<MedVar> {
-    for (int J = UpTo - 1; J >= 0; --J) {
-      const auto &Op = B.Ops[J];
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.Size > 0 &&
-          Layout.registerIndex(Op.Output.RegOff) == ArgIdx)
-        return argRegSourceValueInBlock(B, J, TRI, Layout);
-      for (const MedVar &Aux : Op.IntrinsicOutputs)
-        if (Aux.Kind == MedVar::Reg && Aux.Size > 0 &&
-            Layout.registerIndex(Aux.RegOff) == ArgIdx)
-          return Aux;
-      if (ArgReg)
-        if (auto Value =
-                valueLeftByCall(Func, Op, ArgReg, ArgBytes, TRI, Format)) {
-          Left = true;
-          return Value;
-        }
-      if (CallBlock && Op.Opcode == NdOp::INTRINSIC &&
-          endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
-          !(TheArch == Arch::X86 && Format == BinaryFormat::ELF &&
-            i386KeepsSetup(Op, ArgReg)))
-        return std::nullopt;
-    }
-    return std::nullopt;
+                     bool CallBlock = false) {
+    return argRegValueBefore(Func, TRI, TheArch, B, UpTo, ArgIdx, Layout,
+                             Format, Left, CallBlock);
   };
 
   if (FromLiveIn)
@@ -2741,6 +2750,43 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
     }
   }
   return std::nullopt;
+}
+
+bool reachesOnEveryWay(const MedFunc &Func, const TargetRegInfo &TRI,
+                       Arch TheArch, const MedVar &V, int BlockId, int CallIdx,
+                       int ArgIdx, const IntegerArgumentLayout &Layout,
+                       BinaryFormat Format, const MedBlockIdIndex &Blocks) {
+  // A way back that meets the call's own block again passes the call.
+  std::set<int> FromTheirEnd;
+  std::vector<std::pair<int, bool>> Pending{{BlockId, true}};
+  while (!Pending.empty()) {
+    const auto [Id, BeforeCall] = Pending.back();
+    Pending.pop_back();
+    const MedBlock *B = Blocks.last(Id);
+    if (!B)
+      return false;
+    const int End = static_cast<int>(B->Ops.size());
+    bool Left = false;
+    if (const auto Set = argRegValueBefore(
+            Func, TRI, TheArch, *B, BeforeCall ? std::min(CallIdx, End) : End,
+            ArgIdx, Layout, Format, Left, BeforeCall)) {
+      if (Left || *Set != V)
+        return false;
+      continue;
+    }
+    if (const PhiNode *Phi =
+            selectAuthoritativeArgPhi(Func, *B, TRI, ArgIdx, Layout)) {
+      if (Phi->Output != V)
+        return false;
+      continue;
+    }
+    if (B->Preds.empty() || B->isRuntimeEntry())
+      return false;
+    for (const int Pred : B->Preds)
+      if (FromTheirEnd.insert(Pred).second)
+        Pending.emplace_back(Pred, false);
+  }
+  return true;
 }
 
 std::optional<MedVar> uniquePredNonNullGuard(const MedFunc &Func,

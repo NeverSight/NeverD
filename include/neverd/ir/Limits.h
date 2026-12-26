@@ -992,6 +992,9 @@ inline constexpr int kMedSwitchNormPeelAffineSwitchVarHopLimit = 64;
 
 // lib/ir/high/lower/CallArgCollection.cpp
 inline constexpr int kCallArgCollectionConsiderStorePeelLimit = 4;
+/// The blocks before a call searched for a store to one of its stack
+/// arguments.
+inline constexpr size_t kCallArgStoreScanBlocks = 64;
 inline constexpr int kCallArgCollectionExprFromWindowValuePeelLimit = 8;
 inline constexpr int kCallArgCollectionAttachProducingLoadPeelLimit = 8;
 inline constexpr int kCallArgCollectionAttachProducingLoadFromWindowsPeelLimit =

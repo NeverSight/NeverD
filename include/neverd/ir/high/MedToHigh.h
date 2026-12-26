@@ -21,6 +21,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedDispatchSlots.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedOwnFramePlaces.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -721,11 +722,10 @@ private:
   std::map<const MedOp *, MedVar> ReturnProtectionAddressReads;
   llvm::DenseMap<const MedOp *, const MedOp *> AArch64AuthenticatedCalls;
   llvm::SmallPtrSet<const MedOp *, 8> AArch64CallAuthentications;
-  /// Entry-relative stack slots CurMed loads anywhere or whose address
-  /// escapes; such a slot is a local, not an outgoing argument (cached per
-  /// function).
-  std::set<int64_t> LoadedEntrySlots;
-  const MedFunc *LoadedEntrySlotsFor = nullptr;
+  /// The words of its frame CurMed uses itself, which are no outgoing
+  /// arguments (cached per function).
+  std::optional<OwnFramePlaces> OwnPlaces;
+  const MedFunc *OwnPlacesFor = nullptr;
   /// What earlier calls left in CurMed's registers, which no call passes on
   /// (cached per function).
   std::optional<ValuesLeftByCalls> LeftByCalls;
