@@ -26306,7 +26306,9 @@ It accumulates the difference modulo the full width, preserving factor
 multiplicities and the sign fill of unaligned shifts. The expanded
 polynomials never enter the expression graph. Only a zero coefficient
 for every product replaces the requested sample check. Otherwise the
-check runs in full.
+check runs in full. When an equality node retains both original sums,
+one evaluation plan shares common subexpressions across them without
+changing which variables consume the assignment stream.
 
 When twice the common cut reaches the native word width, only one high
 digit at a time can contribute to a product of low fields. Each repeated
