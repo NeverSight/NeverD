@@ -9271,6 +9271,24 @@ mask, check both uses against the relocated address. The bit count stays
 numeric. In a named Xen suspend hook, popping the wait word into EAX
 during stack cleanup does not make it an integer result.
 
+Use the same input in HighC, LLVMC and LLVMC NoOpt. Exercise i386
+`ADD 0x80000000` followed by a carry consumer on both sides of bit 31:
+in C the sign of a decimal literal is a separate operator and the
+magnitude may promote an unsigned 32-bit addition to 64 bits. For an LEA
+whose bias overlaps mapped data, repeat with the relocation present,
+absent from a retained table, and with no table at all. Relink a callback
+and a table with individually named entries. Check both sides of the
+callback comparison, the last table entry and the first byte beyond it.
+Treat a flat image replay and one that applies retained ELF relocations
+as distinct controls; keep failed and incomplete observations in the
+report even if an alternative input completes.
+
+In `MedABIPass.SplitStackArgumentSetupRequiresEveryIncomingPath`,
+reserve an implicit clobber above the largest explicit register id.
+Both nested PHIs must use fresh ids. On the source paths check the two
+predecessor values at the call, including in unoptimized LLVM IR; an
+unused clobber is not a definition of either value.
+
 For x86 Linux field stores, include a proven-zero destination and two
 adjacent writes in reverse address order. Check the store widths, not
 only the final bytes. Exercise a pointer passed on the stack, a pointer

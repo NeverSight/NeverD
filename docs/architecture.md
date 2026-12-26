@@ -7512,6 +7512,13 @@ contract for platform registers as well. An ARM64 X18 view is not implicitly
 preserved merely because the ISA names a platform register; the selected ABI
 and complete byte width must permit it, including partial-register queries.
 
+Implicit call clobbers are SSA definitions, even if no explicit operand
+reads the clobbered register. Reserve their value ids and any preserved
+input when numbering new values. ABI recovery shares one fresh-id cursor
+between deferred argument operations, stack-argument PHIs and new
+floating-point results. Otherwise a clobber and a PHI of another width
+can alias the same `{Id, SSAVer}` slot in LLVM before either is optimized.
+
 Go code has no callee-saved registers: a call may overwrite every register
 that has no fixed meaning (`src/cmd/compile/abi-internal.md`). Only the stack
 pointer and the frame pointer, RBP or X29, keep their values. RBX, R12-R15
@@ -20727,6 +20734,31 @@ Compare the reconstructed link with the head, never a fabricated adjacent
 object at `head - offset`. HighIR may fold `x + c == k` (or `!=`) to a
 difference only for two scalar literals. Folding a relocated address back
 into the bias loses the link even if the MedIR comparison was correct.
+
+Retained fields also distinguish several cases that cannot be resolved
+from the numeric address alone:
+
+- An i386 REL pointer slot contains the linked value, including the
+  implicit addend. A separate cursor initially pointing to the list head
+  must move with it. For an unscaled two-register LEA, a retained, ordered
+  relocation run for that code section distinguishes a literal bias from
+  a relocated array displacement. Do not extend this negative evidence to
+  memory accesses or images with the relocation table stripped.
+- On amd64 a signed relocation naming a data object alone is not proof
+  of pointer identity: a kernel can use the address in a page-number
+  calculation. Match a mutable pointer initializer as well, checking
+  the symbol extent, encoded values and addends. For a linker end symbol use
+  its section index, not the section at the resulting address. When every
+  word in that read-only section is a pointer slot, HighC must represent
+  the entire table, even if every element has its own symbol.
+- A mutable one-word callback initializer and a code literal can name
+  the same function. Check both relocations and both encoded values.
+  Keep the function's section as the owner of the instruction field.
+
+For an indexed store to a published object, follow the effective-address
+adds within the store instruction to find the base. This is not a proof
+that two indexed accesses are to the same member. Keep the actual index,
+displacement, store width and order, even for an idempotent write.
 
 When the linked kernel lacks relocation records, HighC's own storage must
 initialize both links to that same object. LLVMC uses the relocated image

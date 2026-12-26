@@ -15948,6 +15948,275 @@ TEST(X86LinuxKernelSource, ListHeadContainerRequiresTheSameField) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ArithmeticLeaKeepsItsUnrelocatedDisplacement) {
+  enum Case { Arithmetic, Explicit, NoTable, Memory, Patched, Unsorted };
+  for (auto K : {Arithmetic, Explicit, NoTable, Memory, Patched, Unsorted}) {
+    SCOPED_TRACE(K);
+    // The same displacement is an integer in a two-register LEA but
+    // denotes an array when the instruction actually reads the bytes.
+    std::vector<uint8_t> Code{0xe8, 0, 0, 0, 0, 0x8d, 0x84,
+                              0x10, 0, 0, 0, 0, 0xc3, 0xc3};
+    Code[1] = 8;
+    if (K == Memory)
+      Code[5] = 0x8b;
+    llvm::support::endian::write32le(Code.data() + 8, SiteTable);
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data.rel", 16);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("array", SiteTable, 16).Origin = NameOrigin::Stated;
+    auto Add = [&](va_t At, unsigned Type) {
+      RelocationEntry R;
+      R.Address = At;
+      R.Type = Type;
+      R.SectionName = ".rel.text";
+      R.ELF.emplace().Ordinal = I.Relocations.size();
+      I.Relocations.push_back(std::move(R));
+    };
+    if (K != NoTable)
+      Add(Entry + 1, llvm::ELF::R_386_PC32);
+    if (K == Explicit)
+      Add(Entry + 8, llvm::ELF::R_386_32);
+    if (K == Unsorted)
+      Add(Entry, llvm::ELF::R_386_32);
+    readX86LinuxPatchSites(I);
+    I.Entry += 5;
+    if (K == Patched)
+      I.BytePatchRanges.emplace_back(Entry + 8, 1);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      bool Scalar = false;
+      bool Address = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
+              Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == SiteTable) {
+            Scalar |=
+                Op.Inputs[1].Provenance == ConstantAddressProvenance::Scalar;
+            Address |= isExactAddressProvenance(Op.Inputs[1].Provenance);
+          }
+      EXPECT_EQ(Scalar, K == Arithmetic) << C.str();
+      EXPECT_EQ(Address, K != Arithmetic) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386CarryUsesAWordSizedSignBitLiteral) {
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x8b, 0x00,          // mov eax,[eax]
+                  0x05, 0, 0, 0, 0x80, // add eax,0x80000000
+                  0x19, 0xc0,          // sbb eax,eax
+                  0xc3});
+  bool NarrowAdd = false;
+  checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+    EXPECT_FALSE(C.contains("+ -2147483648")) << C.str();
+    NarrowAdd |= C.contains("+ (-2147483647 - 1) <");
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+  EXPECT_TRUE(NarrowAdd);
+}
+
+TEST(X86LinuxKernelSource, RetainedCallbackSlotAndItsLiteralMoveTogether) {
+  enum Case { Match, NoInitializer, NoField, OtherValue, OtherOwner };
+  for (auto K : {Match, NoInitializer, NoField, OtherValue, OtherOwner}) {
+    SCOPED_TRACE(K);
+    auto Code = listHeadCompare(Arch::X64, 8, SiteData, Entry + 20);
+    const auto Field = Entry + Code.size() - 4;
+    Code.insert(Code.end(), {0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3, 0xc3});
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".data.rel", 8);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("handler", SiteData, 8).Origin = NameOrigin::Stated;
+    I.addSymbol("empty_handler", Entry + 20, 1, true).Origin =
+        NameOrigin::Stated;
+    llvm::support::endian::write64le(I.Segments.back().Data.data() +
+                                         (SiteData - SiteTable),
+                                     Entry + (K == OtherValue ? 19 : 20));
+    auto Add = [&](va_t At, uint32_t Type, const char *Section) {
+      RelocationEntry R;
+      R.Address = At;
+      R.Type = Type;
+      R.SectionName = Section;
+      R.HasExplicitAddend = true;
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.SectionIndex = 1;
+      Sym.Type = llvm::ELF::STT_FUNC;
+      Sym.Value = Entry + 20;
+      Sym.Size = 1;
+      I.Relocations.push_back(std::move(R));
+    };
+    if (K != NoField)
+      Add(Field, llvm::ELF::R_X86_64_32S, ".rela.text");
+    if (K != NoInitializer)
+      Add(SiteData, llvm::ELF::R_X86_64_64,
+          K == OtherOwner ? ".rela.text" : ".rela.data");
+    readX86LinuxPatchSites(I);
+    EXPECT_EQ(I.CodePtrRelocSlots.count(SiteData), K == Match);
+    EXPECT_EQ(I.CodeAddressRelocOperands.count(Field), K == Match);
+    bool Linked = false;
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          bool Literal = false;
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              for (const auto &In : Op.Inputs)
+                Literal |=
+                    In.isConst() && In.ConstVal == Entry + 20 &&
+                    In.Provenance == ConstantAddressProvenance::CodeAddress;
+          EXPECT_EQ(Literal, K == Match) << C.str();
+          Linked |= C.contains("handler = (uintptr_t)&empty_handler");
+          EXPECT_FALSE(C.contains("__builtin_trap"));
+        },
+        Entry + 20);
+    EXPECT_EQ(Linked, K == Match);
+  }
+}
+
+TEST(X86LinuxKernelSource, PointerSectionLimitDoesNotUseTheFollowingObject) {
+  constexpr va_t End = SiteTable + 16;
+  // The linker bound is the section end. Each pointer is a separate
+  // symbol. Only the first one participates in the indexed load.
+  for (bool Retained : {false, true}) {
+    SCOPED_TRACE(Retained);
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x48, 0x8d, 0x97, 0, 0, 0, 0, // lea rdx,[rdi+table]
+        0x31, 0xc0,                   // xor eax,eax
+        0x48, 0x81, 0xfa, 0, 0, 0, 0, // cmp rdx,end
+        0x73, 7,                      // jae done
+        0x48, 0x8b, 0x87, 0, 0, 0, 0, // mov rax,[rdi+table]
+        0xc3};
+    // clang-format on
+    llvm::support::endian::write32le(Code.data() + 3, SiteTable);
+    llvm::support::endian::write32le(Code.data() + 12, End);
+    llvm::support::endian::write32le(Code.data() + 21, SiteTable);
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".init.items", 16);
+    I.LoadsAtLinkAddress = true;
+    I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+    I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
+    for (auto Slot : {SiteTable, SiteTable + 8}) {
+      llvm::support::endian::write64le(I.Segments.back().Data.data() +
+                                           (Slot - SiteTable),
+                                       SiteData + (Slot - SiteTable));
+      I.DataPtrRelocSlots.insert(Slot);
+      I.addSymbol(Slot == SiteTable ? "first_item" : "second_item", Slot, 8)
+          .Origin = NameOrigin::Stated;
+    }
+    I.addSymbol("payload", SiteData, 16).Origin = NameOrigin::Stated;
+    if (Retained)
+      I.DataAddressRelocOperands[Entry + 12] = {End, End, 4, SiteTable};
+    bool Full = false;
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      Full |= C.contains("uintptr_t w[2]") && C.contains(".b[16]");
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+    EXPECT_EQ(Full, Retained);
+  }
+}
+
+TEST(X86LinuxKernelSource, RetainedListSlotInitializesTheComparedHead) {
+  enum Case { Match, DifferentOwner, WrongSection, Missing, NotCircular };
+  for (auto K : {Match, DifferentOwner, WrongSection, Missing, NotCircular}) {
+    SCOPED_TRACE(K);
+    constexpr auto Head = SiteTable + 8;
+    auto Code = listHeadCompare(Arch::X86, 4, SiteTable, Head);
+    Code.insert(Code.end(), {0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3});
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data.head", 16);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("cursor", SiteTable, 4).Origin = NameOrigin::Stated;
+    llvm::support::endian::write32le(I.Segments.back().Data.data(), Head);
+    addListHead(I, Head, K == NotCircular ? SiteData : Head);
+    for (auto Slot : {SiteTable, Head, Head + 4}) {
+      if (K == Missing && Slot == SiteTable)
+        continue;
+      RelocationEntry R;
+      R.SectionName = K == WrongSection ? ".rel.text" : ".rel.data.head";
+      R.Address = Slot;
+      R.Type = llvm::ELF::R_386_32;
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.SectionIndex = 1;
+      Sym.Type = llvm::ELF::STT_SECTION;
+      Sym.Value = K == DifferentOwner ? SiteData : SiteTable;
+      I.Relocations.push_back(std::move(R));
+    }
+    readX86LinuxPatchSites(I);
+    EXPECT_EQ(I.DataPtrRelocSlots.count(SiteTable), K == Match);
+    EXPECT_TRUE(I.DataAddressRelocOperands.empty());
+    if (K != Match)
+      continue;
+    bool Named = false;
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      Named |= C.contains("cursor = (uintptr_t)&pending.b[0]");
+      EXPECT_FALSE(C.contains("__builtin_trap"));
+    });
+    EXPECT_TRUE(Named);
+  }
+}
+
+TEST(X86LinuxKernelSource, RetainedComparisonRequiresTheMatchingDataSlot) {
+  enum Case {
+    Match,
+    WrongSize,
+    WrongAddend,
+    WrongOwner,
+    NoRelocation,
+    NoInitializer,
+    StaleInitializer
+  };
+  for (auto K : {Match, WrongSize, WrongAddend, WrongOwner, NoRelocation,
+                 NoInitializer, StaleInitializer}) {
+    SCOPED_TRACE(K);
+    auto Code = listHeadCompare(Arch::X64, 8, SiteData, SiteTable);
+    const auto Field = Entry + Code.size() - 4;
+    Code.insert(Code.end(), {0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3});
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".rodata.ops", 32);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("list_end", SiteTable, 32).Origin = NameOrigin::Stated;
+    I.addSymbol("cursor", SiteData, 8).Origin = NameOrigin::Stated;
+    llvm::support::endian::write64le(
+        I.Segments.back().Data.data() + (SiteData - SiteTable),
+        K == StaleInitializer ? SiteTable + 8 : SiteTable);
+    if (K != NoInitializer) {
+      RelocationEntry R;
+      R.Address = SiteData;
+      R.SectionName = ".rela.data";
+      R.Type = llvm::ELF::R_X86_64_64;
+      R.HasExplicitAddend = true;
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.SectionIndex = 1;
+      Sym.Type = llvm::ELF::STT_OBJECT;
+      Sym.Value = SiteTable;
+      Sym.Size = 32;
+      I.Relocations.push_back(std::move(R));
+    }
+    if (K != NoRelocation) {
+      RelocationEntry R;
+      R.Address = Field;
+      R.SectionName = ".rela.text";
+      R.Type = llvm::ELF::R_X86_64_32S;
+      R.HasExplicitAddend = true;
+      R.Addend = K == WrongAddend ? 1 : 0;
+      auto &Sym = R.ELF.emplace().Symbol.emplace();
+      Sym.SectionIndex = 1;
+      Sym.Type = llvm::ELF::STT_OBJECT;
+      Sym.Value = K == WrongOwner ? SiteData : SiteTable;
+      Sym.Size = K == WrongSize ? 33 : 32;
+      I.Relocations.push_back(std::move(R));
+    }
+    readX86LinuxPatchSites(I);
+    EXPECT_EQ(I.DataAddressRelocOperands.count(Field), K == Match);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      bool Bound = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead &&
+              (Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_NOTEQUAL))
+            Bound |= Op.Inputs[1].isConst() &&
+                     Op.Inputs[1].ConstVal == SiteTable &&
+                     Op.Inputs[1].Provenance ==
+                         ConstantAddressProvenance::DataAddress;
+      EXPECT_EQ(Bound, K == Match) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
   enum Case { Match, WrongLink, DifferentObject, Narrow, NotLinked };
   for (auto A : {Arch::X86, Arch::X64}) {
@@ -17148,6 +17417,45 @@ TEST(X86LinuxKernelSource, AdjacentKernelFlagsRetainBothStores) {
       EXPECT_EQ(Writes, 2u) << C.str();
       EXPECT_FALSE(C.contains("__builtin_trap"));
     });
+  }
+}
+
+TEST(X86LinuxKernelSource, IndexedPublicationPreservesTheIdempotentStore) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    const bool Wide = A == Arch::X64;
+    for (unsigned Scale : {0u, 2u}) {
+      SCOPED_TRACE(Scale);
+      for (bool Frame : {false, true}) {
+        SCOPED_TRACE(Wide);
+        SCOPED_TRACE(Frame);
+        // Load and store the same array element. Only a caller's array
+        // publishes the write; a scaled index does not publish a stack slot.
+        const uint8_t Base = Frame ? 4 : Wide ? 7 : 0;
+        const uint8_t Index = Wide ? 6 : 2;
+        const uint8_t Sib = (Scale << 6) | (Index << 3) | Base;
+        std::vector<uint8_t> Bytes;
+        for (uint8_t Op : {0x8b, 0x89}) {
+          Bytes.insert(Bytes.end(), {Op, uint8_t(Scale ? 0x4c : 0x0c), Sib});
+          if (Scale)
+            Bytes.push_back(4);
+        }
+        Bytes.push_back(0xc3);
+        auto I = linkedSiteImage(A, std::move(Bytes), ".data.rel", 8);
+        I.LoadsAtLinkAddress = true;
+        I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+        checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+          unsigned Seen = 0;
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              Seen += Op.SourceObserved && Op.Opcode == NdOp::STORE &&
+                      !Op.Dead && Op.Inputs[1].Size == 4;
+          EXPECT_EQ(Seen, Frame ? 0u : 1u) << C.str();
+          if (!Frame)
+            EXPECT_TRUE(C.contains("volatile")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap"));
+        });
+      }
+    }
   }
 }
 

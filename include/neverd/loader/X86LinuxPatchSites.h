@@ -11,6 +11,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 
+#include <cstddef>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -74,6 +75,17 @@ struct X86LinuxPatchSites {
   uint64_t FtraceTableSize = 0;
   std::vector<va_t> FtraceSites;
   std::vector<va_t> StaticCallEntries;
+
+  // Sorted, contiguous .rel.<code> runs already held by the image.
+  // A missing field in a stripped image is not evidence of a scalar.
+  struct RelocationRun {
+    size_t First;
+    size_t Count;
+  };
+  llvm::DenseMap<va_t, RelocationRun> I386CodeRelocations;
+  bool hasUnrelocatedLea(const BinaryImage &Image, va_t At,
+                         unsigned Size) const;
+
   bool hasFtraceSites(const BinaryImage &Image) const;
   std::vector<X86LinuxWarning> Warnings;
   std::vector<X86LinuxBugEntry> FatalBugs;

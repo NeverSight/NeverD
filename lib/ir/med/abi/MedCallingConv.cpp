@@ -389,6 +389,13 @@ int nextValueId(const MedFunc &Func) {
   };
   for (const auto &Parameter : Func.Params)
     Observe(Parameter);
+  // CALL has implicit SSA definitions even when no ordinary operand
+  // reads them. They share the id space (and LLVM slots) of temporaries.
+  for (const auto &Clobber : Func.CallClobbers) {
+    Observe(Clobber.Value);
+    if (Clobber.PreservedPrefixSize)
+      Observe(Clobber.PreservedInput);
+  }
   for (const auto &Block : Func.Blocks) {
     for (const auto &Phi : Block.Phis) {
       Observe(Phi.Output);

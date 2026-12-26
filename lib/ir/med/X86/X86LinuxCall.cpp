@@ -6744,22 +6744,36 @@ struct MemoryOperand {
   }
 };
 
-MemoryOperand memoryOperand(const MedBlock &B, size_t I) {
+MemoryOperand memoryOperand(const MedBlock &B, size_t I,
+                            bool FieldStore = false) {
   const auto &Op = B.Ops[I];
   const MedVar *Address = &Op.Inputs[0];
+  const MedVar *Offset = nullptr;
   while (I && Address->Kind == MedVar::Temp) {
     const auto &Def = B.Ops[--I];
     if (Def.Addr != Op.Addr)
       break;
     if (Def.Dead || Def.Output != *Address)
       continue;
-    if (Def.Opcode == NdOp::INT_ADD && Def.Inputs[1].isConst())
-      return {&Def.Inputs[0], &Def.Inputs[1]};
+    if (Def.Opcode == NdOp::INT_ADD) {
+      if (!Offset && Def.Inputs[1].isConst()) {
+        Offset = &Def.Inputs[1];
+        Address = &Def.Inputs[0];
+        if (FieldStore)
+          continue;
+      } else if (FieldStore && !Def.Inputs[1].isConst()) {
+        // Publication needs the SIB base, with or without a displacement.
+        // Peel just this instruction's index, never an earlier ADD. Keep
+        // the index in the normal address-equality path.
+        Address = &Def.Inputs[0];
+      }
+      break;
+    }
     if (Def.Opcode != NdOp::COPY && Def.Opcode != NdOp::INT_ZEXT)
       break;
     Address = &Def.Inputs[0];
   }
-  return {Address};
+  return {Address, Offset};
 }
 
 // Kernel name fields publish a pointer, not a copy of the text. Only bind
@@ -6870,7 +6884,7 @@ void preserveFieldStore(const BinaryImage &Image, const MedFunc &Func,
   const auto Size = Op.Inputs[1].Size;
   if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
     return;
-  const auto Address = memoryOperand(B, I);
+  const auto Address = memoryOperand(B, I, /*FieldStore=*/true);
   const auto &Base = *Address.Base;
   if (Base.isConst()) {
     if (!Address.Offset && isExactAddressProvenance(Base.Provenance) &&

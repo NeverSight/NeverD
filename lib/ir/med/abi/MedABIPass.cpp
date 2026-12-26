@@ -2372,8 +2372,8 @@ recoveredFloatingCallArguments(const MedOp &Op, const MedCallInfo &Call, Arch A,
       A, F, NdType::makeFloat(Op.CalleeFloatReturnBytes), Parameters);
 }
 
-bool promoteFloatCallResult(MedFunc &Func, MedBlock &Blk, size_t OI,
-                            uint16_t Size, Arch TheArch) {
+static bool promoteFloatCallResult(MedFunc &Func, MedBlock &Blk, size_t OI,
+                                   uint16_t Size, Arch TheArch, int *FreshId) {
   const auto &TRI = getTargetRegInfo(TheArch);
   MedOp &Op = Blk.Ops[OI];
   if (Size == 0 || Op.CallSiteId == 0)
@@ -2455,7 +2455,6 @@ bool promoteFloatCallResult(MedFunc &Func, MedBlock &Blk, size_t OI,
     // A wrapper may never explicitly read the FP bank before its return.
     // SSA then has no tracked FP carrier to clobber. Introduce a fresh one
     // only when no existing FP-return read needs its SSA uses redirected.
-    int Next = med_calling_conv_detail::nextValueId(Func);
     auto IsFPReturn = [&](const MedVar &V) {
       return V.Kind == MedVar::Reg && V.Size && V.RegOff == TRI.FPReturnReg;
     };
@@ -2472,14 +2471,13 @@ bool promoteFloatCallResult(MedFunc &Func, MedBlock &Blk, size_t OI,
             llvm::any_of(User.IntrinsicOutputs, IsFPReturn))
           return false;
     }
-    for (const auto &Clobber : Func.CallClobbers) {
+    for (const auto &Clobber : Func.CallClobbers)
       if (IsFPReturn(Clobber.Value))
         return false;
-      Next = std::max(Next, Clobber.Value.Id + 1);
-    }
     MedVar Value;
     Value.Kind = MedVar::Reg;
-    Value.Id = Next;
+    Value.Id =
+        FreshId ? (*FreshId)++ : med_calling_conv_detail::nextValueId(Func);
     Value.SSAVer = 1;
     Value.RegOff = TRI.FPReturnReg;
     Value.Size = TRI.FPABIRegWidth ? TRI.FPABIRegWidth : Size;
@@ -2503,6 +2501,11 @@ bool promoteFloatCallResult(MedFunc &Func, MedBlock &Blk, size_t OI,
     Blk.Ops.erase(First, Last);
   }
   return true;
+}
+
+bool promoteFloatCallResult(MedFunc &Func, MedBlock &Blk, size_t OI,
+                            uint16_t Size, Arch TheArch) {
+  return promoteFloatCallResult(Func, Blk, OI, Size, TheArch, nullptr);
 }
 
 const AbiCallPolicy *abiCallPolicy(Arch A, BinaryFormat F) {
@@ -2809,26 +2812,7 @@ void recoverCallAbi(
     std::vector<MedOp> Ops;
   };
   std::vector<LaneInsert> Pending;
-  int FreshId = 0;
-  for (const auto &B : Func.Blocks) {
-    for (const auto &O : B.Ops) {
-      if (O.Output.Id >= FreshId)
-        FreshId = O.Output.Id + 1;
-      for (uint8_t I = 0; I < O.NumInputs; ++I)
-        if (O.Inputs[I].Id >= FreshId)
-          FreshId = O.Inputs[I].Id + 1;
-    }
-    for (const auto &Phi : B.Phis) {
-      if (Phi.Output.Id >= FreshId)
-        FreshId = Phi.Output.Id + 1;
-      for (const auto &PA : Phi.Args)
-        if (PA.second.Id >= FreshId)
-          FreshId = PA.second.Id + 1;
-    }
-  }
-  for (const auto &P : Func.Params)
-    if (P.Id >= FreshId)
-      FreshId = P.Id + 1;
+  int FreshId = med_calling_conv_detail::nextValueId(Func);
 
   // Operation insertion is deferred until after this loop. Result
   // normalization can erase operations, so it invalidates every definition
@@ -3351,7 +3335,8 @@ void recoverCallAbi(
           !IsDirectImport && CalleeFPReturnSize)
         if (auto SizeIt = CalleeFPReturnSize->find(CI.TargetAddr);
             SizeIt != CalleeFPReturnSize->end())
-          if (promoteFloatCallResult(Func, Blk, OI, SizeIt->second, TheArch)) {
+          if (promoteFloatCallResult(Func, Blk, OI, SizeIt->second, TheArch,
+                                     &FreshId)) {
             BoundFPResult = true;
             Definitions.invalidate();
             StackDeltas.invalidate();
