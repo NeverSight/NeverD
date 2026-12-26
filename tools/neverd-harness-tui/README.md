@@ -271,7 +271,13 @@ shows the complete selected lines, including both sides of a replacement.
 
 ## Tools and backups
 
-Open `/tools` and select **Connect external clients**. Choose a client to
+Use `/tools` to review a tool source. Enabling the source, granting Harness
+access and granting external clients access are separate choices. On a
+narrow screen the full confirmation question scrolls with the program path.
+Press **Y** to apply the change or **Esc** to return to the same source,
+search and action without changing access.
+
+Select **Connect external clients**. Choose a client to
 review the exact configuration path before confirming a change. After
 registration, **Test connection** says whether the client verified the list
 or only the gateway reported it. A timeout or changed configuration clears

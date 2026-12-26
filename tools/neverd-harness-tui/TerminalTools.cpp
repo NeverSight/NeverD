@@ -142,44 +142,50 @@ void WorkspaceScreen::tools() {
                  (field(provider, "type") == "mcp"
                       ? guiText("ToolCenter", "MCP server")
                       : guiText("ToolCenter", "Process plugin"));
-    choose(title, [this, id, provider] {
-      picker(id);
-      Back = [this] { tools(); };
-      const auto program =
-          field(provider, "type") == "mcp"
-              ? field(provider, "command")
-              : field(provider, "manifest") + "\n" + field(provider, "catalog");
-      for (const auto &[name, title] : QList<QPair<QString, QString>>{
-               {"enabled", guiText("ToolCenter", "Enabled")},
-               {"agent", guiText("ToolCenter", "NeverD Harness")},
-               {"external", guiText("ToolCenter", "External clients")}}) {
-        bool on = provider.value(name).toBool();
-        auto caption = (on ? "[✓] " : "[ ] ") + title;
-        QStringList args;
-        if (name == "enabled")
-          args = {on ? "disable" : "enable", id};
-        else
-          args = {on ? "revoke" : "grant", id, name};
-        choose(caption, [this, id, program, title, args, on] {
-          confirm(
-              id + "   ·   " + title + "   →   " + (on ? "[ ]" : "[✓]"),
-              program, [this, args] { applyTool(args); }, [this] { tools(); });
-        });
-      }
-      choose(guiText("ToolCenter", "Remove…"), [this, id, program] {
-        confirm(
-            guiText("ToolCenter",
-                    "Remove %1 from the list? Its files will be kept.")
-                .arg(id),
-            program, [this, id] { applyTool({"remove", id}); },
-            [this] { tools(); });
-      });
-    });
+    choose(title, [this, provider] { toolSource(provider); });
   }
   choose(guiText("ToolCenter", "Refresh"), [this] { tools(); });
   if (info.value("providers").toList().isEmpty())
     Feedback = guiText("ToolCenter", "No tool sources yet. Add a server or "
                                      "plugin, then choose who can use it.");
+}
+
+void WorkspaceScreen::toolSource(const QVariantMap &provider) {
+  const auto id = field(provider, "id");
+  const auto program =
+      field(provider, "type") == "mcp"
+          ? field(provider, "command")
+          : field(provider, "manifest") + "\n" + field(provider, "catalog");
+  picker(id);
+  Back = [this] { tools(); };
+  auto review = [this, provider, program](QString question, QStringList args) {
+    confirm(
+        std::move(question), program, [this, args] { applyTool(args); },
+        [this, provider, filter = Filter, selected = Selected] {
+          toolSource(provider);
+          Filter = filter;
+          Selected = selected;
+        });
+  };
+  for (const auto &[key, label] : QList<QPair<QString, QString>>{
+           {"enabled", guiText("ToolCenter", "Enabled")},
+           {"agent", guiText("ToolCenter", "NeverD Harness")},
+           {"external", guiText("ToolCenter", "External clients")}}) {
+    const bool on = provider.value(key).toBool();
+    const auto caption = (on ? "[✓] " : "[ ] ") + label;
+    const auto question =
+        id + "   ·   " + label + "   →   " + (on ? "[ ]" : "[✓]");
+    const QStringList args =
+        key == "enabled" ? QStringList{on ? "disable" : "enable", id}
+                         : QStringList{on ? "revoke" : "grant", id, key};
+    choose(caption, [review, question, args] { review(question, args); });
+  }
+  choose(guiText("ToolCenter", "Remove…"), [review, id] {
+    review(guiText("ToolCenter",
+                   "Remove %1 from the list? Its files will be kept.")
+               .arg(id),
+           {"remove", id});
+  });
 }
 
 void WorkspaceScreen::sourceMenu(bool plugin) {

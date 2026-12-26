@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QTextBoundaryFinder>
 #include <algorithm>
+#include <ftxui/screen/string.hpp>
 #include <utility>
 
 namespace neverd::harness::terminal {
@@ -174,6 +175,20 @@ void WorkspaceScreen::confirm(QString title, QString detail, Action action,
                               Action back) {
   reader(std::move(title), std::move(detail));
   Current = Page::Confirm;
+  // The end of a question can name the consumer, target or new grant.
+  // When it no longer fits the heading, put it in the scrollable text.
+  ReaderLayout = [this, question = Title, body = Body](int width) {
+    StyledText content;
+    if (ftxui::string_width(plain(question).toStdString()) > width) {
+      Title = guiText("ExecutionView", "Details");
+      content.append(plain(question), "keyword", Face::Strong);
+      content.append("\n\n");
+    } else {
+      Title = question;
+    }
+    content.append(body);
+    return content;
+  };
   Accept = std::move(action);
   Back = std::move(back);
 }

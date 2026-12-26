@@ -627,6 +627,7 @@ private:
                   QVariantMap profile = {});
   void applyTool(const QStringList &args, QVariantMap profile = {});
   void tools();
+  void toolSource(const QVariantMap &provider);
 
   // Release checks and installation handoff.
   void updates();

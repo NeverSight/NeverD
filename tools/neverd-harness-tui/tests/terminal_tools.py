@@ -64,6 +64,51 @@ def isolated_registration(tui, cli, root, clients):
             view.quit()
 
 
+def cancel_source_changes(tui, cli, root, ws):
+    # This provider is never granted to either consumer or launched.
+    name = "fixture_docs_for_project"
+    try:
+        ws.open()
+        assert "error" not in ws.invoke("manageTools", ["add-mcp", name, "--", sys.executable])
+        saved = ws.invoke("manageTools", ["list"])["providers"]
+        assert len(saved) == 1 and not saved[0]["agent"] and not saved[0]["external"]
+    finally:
+        ws.close()
+    with terminal(tui, root, columns=48, rows=16) as view:
+        view.expect("Still unsent")
+        command(view, "tools", "Tool Center", name)
+        view.write(name.encode() + b"\r")
+        view.expect("Enabled", "NeverD Harness", "External clients", "Remove")
+        view.write(b"\x1b[B\x1b[B\r")
+        view.expect(name, "External clients", "[✓]", "Y Confirm")
+        view.write(ESC)
+        view.expect("[ ] External clients", "Remove")
+        # Cancelling returns to the same source and the same action.
+        view.write(b"\r")
+        view.expect("External clients", "[✓]", "Y Confirm")
+        view.write(ESC)
+        view.expect("[ ] External clients", "Remove")
+        view.write(b"remove\r")
+        view.expect("Remove " + name, "will be kept.", "Y Confirm")
+        view.resize(96, 20)
+        view.expect("Remove " + name + " from the list? Its files will be kept.")
+        view.resize(48, 16)
+        view.expect("Remove " + name, "will be kept.", "Y Confirm")
+        view.write(ESC)
+        view.expect("Remove", name)
+        view.write(b"\r")
+        view.expect("will be kept.", "Y Confirm")
+        view.write(ESC)
+        view.expect("Remove", name)
+        view.quit()
+    try:
+        ws.open()
+        assert ws.invoke("manageTools", ["list"])["providers"] == saved
+        assert ws.state["toolAccess"] == "chat-only" and ws.state["draft"] == "Still unsent"
+    finally:
+        ws.close()
+
+
 def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [], [], []
     os.environ.update(HOME=str(root), USERPROFILE=str(root), APPDATA=str(root / "appdata"),
@@ -120,6 +165,9 @@ def exercise(tui, cli, root, server):
         ]
     finally:
         ws.close()
+
+    cancel_source_changes(tui, cli, root, ws)
+    assert not server.requests
 
 
 if __name__ == "__main__":
