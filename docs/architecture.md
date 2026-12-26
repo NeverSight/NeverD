@@ -26149,7 +26149,9 @@ never cached. Partial known bits still cannot stand in for constant prefixes.
 Decimal literals are read in groups of up to 19 digits. Longer literals
 accumulate modulo the declared width, using a native limb for widths up to
 64 bits. Binary and hexadecimal literals use a native parse when they fit
-in one limb and an arbitrary-width parse for larger values.
+in one limb and an arbitrary-width parse for larger values. Hexadecimal
+validation uses byte-sized differences from ASCII zero and A. The lexer
+rescans a rejected block one byte at a time to preserve the token boundary.
 Region candidates are independently proved over the completed abstraction,
 then instantiated with that abstraction's hidden-input mapping. The identity
 holds for arbitrary independent inputs, so restoring related sources cannot
@@ -26409,8 +26411,17 @@ with their multiplicities and expands just the box corners: taking an
 upper endpoint reverses the sign. Corners vanish once their coordinates
 and the trailing zeros of `K` reach the word width. Only a unit balance
 at the origin and zero everywhere else reconstruct the whole product.
+
+If a word occurs on several axes, only its own endpoints commute. A cell
+can carry several copies when the corresponding products were combined.
+The low bits of the odd part of the origin scale propose a multiplicity,
+bounded by the number of permutations. Every coefficient limb must still
+match the shifted, scaled count. Equal intervals expand by the binomial
+rule. A residual count at a corner is harmless only if its trailing zeros,
+the endpoint positions and the scale already reach the result width.
 The work budget covers the operand index, streamed blocks of coefficients
-and masks, and each live corner. The table limit bounds the corner map.
+and masks, and each live corner. The table limit bounds the corner map and
+the optional shared scratch row.
 
 For this direct reading only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.

@@ -1044,6 +1044,103 @@ TEST(SymMBAObservedWindow, JoinsRaggedProductBands) {
   }
 }
 
+TEST(SymMBAObservedWindow, ReassemblesRepeatedProductBands) {
+  for (unsigned W : {65u, 257u, 4097u, 65536u, 524309u, 1048583u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto K = llvm::APInt::getBitsSet(W, W / 16, W);
+    K.clearBit(W / 16 + 1);
+    auto Expected = C.mkMul({C.mkConst(K), X, X, X, Y});
+    unsigned Cuts[] = {0, W / 7, W / 3, W};
+    auto Digit = [&](unsigned I) {
+      if (I == 2)
+        return C.mkAShr(X, C.mkConst(W, Cuts[I]));
+      return C.mkZExt(C.mkExtract(X, Cuts[I], Cuts[I + 1] - Cuts[I]), W);
+    };
+    // Three equal words but only one copy of each distinct product.
+    // The split of the fourth word depends on the other three digits.
+    llvm::SmallVector<SymRef, 20> Terms;
+    for (unsigned I = 0; I < 3; ++I)
+      for (unsigned J = I; J < 3; ++J)
+        for (unsigned L = J; L < 3; ++L) {
+          unsigned Copies = I == L ? 1 : I == J || J == L ? 3 : 6;
+          unsigned Cut = W / 4 + I + J + L;
+          for (unsigned S : {0u, Cut}) {
+            unsigned Shift = Cuts[I] + Cuts[J] + Cuts[L] + S;
+            if (Shift >= W - K.countr_zero())
+              continue;
+            auto Part =
+                S ? C.mkLShr(Y, C.mkConst(W, S))
+                  : C.mkAnd(Y, C.mkConst(llvm::APInt::getLowBitsSet(W, Cut)));
+            Terms.push_back(C.mkMul({C.mkConst((K * Copies).shl(Shift)),
+                                     Digit(I), Digit(J), Digit(L), Part}));
+          }
+        }
+    auto Source = C.mkAdd(Terms);
+    MBAOptions Opts;
+    Opts.MaxWork = W > 65536 ? 10000 : 512;
+    for (unsigned Verify : {0u, 64u}) {
+      Opts.VerifySamples = Verify;
+      auto Result = simplifyMBADeep(C, Source, Opts);
+      EXPECT_TRUE(Result.Expr == Expected);
+      EXPECT_EQ(Result.Evidence, MBAEvidence::Derivation);
+      EXPECT_LT(Result.Work, Opts.MaxWork);
+    }
+    if (W == 257) {
+      // Preserve the proposed multiplicity in the low limb but change
+      // a live coefficient bit beyond it. No sample can rescue the check.
+      auto Middle = Digit(1);
+      auto Delta = C.mkMul(
+          {C.mkConst(llvm::APInt::getSignMask(W)), Digit(0), Middle, Middle,
+           C.mkAnd(Y, C.mkConst(llvm::APInt::getLowBitsSet(W, W / 4 + 2)))});
+      auto Broken = C.mkAdd(Source, Delta);
+      Opts.VerifySamples = 0;
+      auto R = simplifyWindow(C, Broken, Opts);
+      auto VX = llvm::APInt::getOneBitSet(W, Cuts[1]) + 1;
+      auto Eval = [&](SymRef E) {
+        return SymEvalPlan(C, E).eval({VX, llvm::APInt(W, 1)});
+      };
+      EXPECT_NE(Eval(Broken), Eval(Expected));
+      EXPECT_EQ(Eval(Broken), Eval(R));
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, ChecksRepeatedProductBands) {
+  // At width 11, four copies of the term starting at bit 9 disappear.
+  constexpr unsigned W = 11;
+  SymContext C;
+  auto X = C.mkVar("x", W);
+  auto L = C.mkAnd(X, C.mkConst(W, 7)), H = C.mkAShr(X, C.mkConst(W, 3));
+  auto Full = C.mkMul({X, X, X, X});
+  auto Low = C.mkMul({L, L, L, L});
+  auto One = C.mkMul({C.mkConst(W, 4 << 3), L, L, L, H});
+  auto Two = [&](unsigned N) {
+    return C.mkMul({C.mkConst(W, N << 6), L, L, H, H});
+  };
+  auto Source = C.mkAdd({Low, One, Two(6)});
+  MBAOptions Opts;
+  Opts.MaxWork = 128;
+  Opts.VerifySamples = 0;
+  EXPECT_EQ(simplifyWindow(C, Source, Opts), Full);
+  SymEvalPlan Reference(C, Full);
+  for (auto E : {Source, C.mkAdd({Low, One, Two(5)}), C.mkAdd({Low, Two(6)}),
+                 C.mkAdd({Low, One, Two(6),
+                          C.mkMul({C.mkConst(W, 512), L, H, H, H})})}) {
+    auto R = simplifyWindow(C, E, Opts);
+    SymEvalPlan Before(C, E), After(C, R);
+    bool Different = false;
+    for (unsigned I = 0; I < 1u << W; ++I) {
+      llvm::APInt Arg(W, I);
+      auto V = Before.eval({Arg});
+      ASSERT_EQ(V, After.eval({Arg})) << I;
+      Different |= V != Reference.eval({Arg});
+    }
+    EXPECT_EQ(Different, E != Source);
+  }
+}
+
 TEST(SymMBAObservedWindow, RejectsDamagedProductBands) {
   constexpr unsigned W = 257, A = 67, B = 128;
   SymContext C;
