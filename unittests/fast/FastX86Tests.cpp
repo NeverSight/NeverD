@@ -1078,4 +1078,52 @@ TEST(FastX86, ReturnsNothingWhereALaterCallSkipsTheResultRegister) {
   EXPECT_EQ(Produce.find("return"), std::string::npos) << Produce;
 }
 
+// Filler GNU as lengthens with a segment prefix, `lea esi, cs:[esi+eiz*1+0]`,
+// after calls of a function found never to return, at 0x40000:
+//
+//   forever: jmp forever
+//   checks:  mov 4(%esp), %eax; test %eax, %eax; je 1f; ret;
+//            1: sub $12, %esp; call forever; filler
+//   after:   mov $7, %eax; ret
+//   joins:   mov 4(%esp), %eax; test %eax, %eax; jne 2f; sub $12, %esp;
+//            call forever; nop; filler; 2: add $1, %eax; ret
+constexpr uint8_t FillerCode[] = {
+    0xeb, 0xfe, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0, 0x74, 0x01,
+    0xc3, 0x83, 0xec, 0x0c, 0xe8, 0xdf, 0xff, 0xff, 0xff, 0x2e, 0x8d, 0xb4,
+    0x26, 0x00, 0x00, 0x00, 0x00, 0x2e, 0x8d, 0x74, 0x26, 0x00, 0x90, 0x90,
+    0xb8, 0x07, 0x00, 0x00, 0x00, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0, 0x75, 0x11,
+    0x83, 0xec, 0x0c, 0xe8, 0xb0, 0xff, 0xff, 0xff, 0x90, 0x2e, 0x8d, 0xb4,
+    0x26, 0x00, 0x00, 0x00, 0x00, 0x83, 0xc0, 0x01, 0xc3,
+};
+
+// The compiler put nothing after the calls: neither goes on into the next
+// function, nor into the function's own code past the filler, where the
+// stack pointer would be another.
+TEST(FastX86, EndsACallThatNeverReturnsAtPrefixedFiller) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = PairText;
+  Image.Entry = PairText + 0x10;
+  fasttest::mapBytes(Image, ".text", PairText,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FillerCode), std::end(FillerCode));
+  const std::string Text =
+      fasttest::decompile(Image, {{PairText, "forever"},
+                                  {PairText + 0x10, "checks"},
+                                  {PairText + 0x30, "after"},
+                                  {PairText + 0x40, "joins"}});
+  const std::string Checks = functionText(Text, "checks");
+  EXPECT_NE(Checks.find("forever(); // does not return"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Checks.find("after"), std::string::npos) << Checks;
+  const std::string Joins = functionText(Text, "joins");
+  EXPECT_NE(Joins.find("forever(); // does not return"), std::string::npos)
+      << Text;
+  EXPECT_NE(Joins.find("return eax + 1;"), std::string::npos) << Joins;
+}
+
 } // namespace

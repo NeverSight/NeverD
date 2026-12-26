@@ -113,7 +113,9 @@ inline std::optional<X86ModRMOperand> decodeX86ModRMOperand(const uint8_t *Data,
 /// `nop r/m` (0F 1F /0) may follow operand-size and CS-segment prefixes, as
 /// in GNU as's and LLVM's `data16 cs nop WORD PTR [rax+rax*1+0x0]`.  32-bit
 /// code also pads by copying a register onto itself (`mov esi, esi`,
-/// `lea esi, [esi+0]`), which in 64-bit code would zero the upper half.
+/// `lea esi, [esi+0]`, GNU as's `lea esi, cs:[esi+eiz*1+0]`): neither prefix
+/// makes such a copy change anything.  In 64-bit code it would zero the upper
+/// half.
 inline size_t x86AlignmentNopLength(const uint8_t *Data, size_t Size,
                                     bool Is64Bit) {
   const size_t Limit = std::min(Size, x86::kMaxInstructionLen);
@@ -133,7 +135,7 @@ inline size_t x86AlignmentNopLength(const uint8_t *Data, size_t Size,
     const auto Operand = decodeX86ModRMOperand(Opcode + 2, Left - 2);
     return Operand && Operand->Reg == 0 ? Prefixes + 2 + Operand->Length : 0;
   }
-  if (Is64Bit || Prefixes != 0)
+  if (Is64Bit)
     return 0;
   const auto Operand = decodeX86ModRMOperand(Opcode + 1, Left - 1);
   if (!Operand)
@@ -145,7 +147,7 @@ inline size_t x86AlignmentNopLength(const uint8_t *Data, size_t Size,
       (Opcode[0] == x86::kLeaOp && Operand->Mod != x86::kModRegister &&
        !Operand->Indexed && Operand->Base == Operand->Reg &&
        Operand->Displacement == 0);
-  return SelfCopy ? 1 + Operand->Length : 0;
+  return SelfCopy ? Prefixes + 1 + Operand->Length : 0;
 }
 
 /// Length of a toolchain alignment no-op, or zero. ARM needs the actual
