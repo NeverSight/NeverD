@@ -48,6 +48,36 @@ inline void sharedArgumentPositions(const RegisterModel &Registers,
   Shape.FloatSkipped = floatingSkips(Registers, Shape);
 }
 
+/// Calls \p Visit with each argument \p Shape takes in a register, as whether
+/// it is a floating one and its position among its kind, in the order a
+/// heading and the calls of its function list them: by position where each
+/// position has one register, and otherwise the integer ones first.
+template <typename Fn>
+void forEachRegisterArgument(const RegisterModel &Registers,
+                             const ArgumentShape &Shape, Fn Visit) {
+  const auto Integer = [&](unsigned P) {
+    return P < Shape.Integers && !((Shape.Skipped >> P) & 1);
+  };
+  const auto Floating = [&](unsigned P) {
+    return P < Shape.Floats && !((Shape.FloatSkipped >> P) & 1);
+  };
+  if (Registers.SharesArgumentPositions) {
+    for (unsigned P = 0; P < std::max(Shape.Integers, Shape.Floats); ++P) {
+      if (Integer(P))
+        Visit(false, P);
+      if (Floating(P))
+        Visit(true, P);
+    }
+    return;
+  }
+  for (unsigned P = 0; P < Shape.Integers; ++P)
+    if (Integer(P))
+      Visit(false, P);
+  for (unsigned P = 0; P < Shape.Floats; ++P)
+    if (Floating(P))
+      Visit(true, P);
+}
+
 class FunctionFlow {
 public:
   /// \p Image, where there is one, says which numbers are addresses of

@@ -19158,6 +19158,13 @@ say the same; a default that a condition replaces is what such machine
 code is most often compiled from, and a conditional expression what the
 other choices are. A floating choice stays an expression.
 
+A heading and every call of its function list the arguments passed in
+registers in one order (`forEachRegisterArgument`). Win64 gives each position
+one register, an integer or a floating one, so there they come by position,
+as the source declares them: `f(double xmm0_0, uint32_t rdx)`. Where the
+convention numbers the two kinds apart the code does not say how the source
+mixed them, and the integer ones come first.
+
 An integer argument register is a parameter as wide as the function reads
 it. Where every value the text can show reads what a block was entered
 with in the register through its low one, two or four bytes, the heading

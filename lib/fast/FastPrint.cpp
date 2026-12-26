@@ -3085,22 +3085,20 @@ void FunctionPrinter::arguments(const Statement &S) {
           return;
         }
       }
-  // The argument after one the call leaves out says where it is.
-  bool LeftOut = false;
-  for (unsigned I = 0; I < Shape.Integers; ++I) {
-    if ((Shape.Skipped >> I) & 1) {
-      LeftOut = true;
-      continue;
-    }
-    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX,
-             /*FloatCell=*/false,
-             I < kParameterFacts && ((LibraryPointers >> I) & 1));
-    LeftOut = false;
-  }
-  for (unsigned I = 0; I < Shape.Floats; ++I)
-    if (!((Shape.FloatSkipped >> I) & 1))
-      Argument(Operands[Registers.IntegerArguments.size() + I], UINT32_MAX,
-               /*FloatCell=*/true);
+  // The argument after one the call leaves out says where it is. Where a
+  // position has one register for both kinds, the one after a floating
+  // argument is where the reader counts it.
+  unsigned Expected = 0;
+  forEachRegisterArgument(Registers, Shape, [&](bool Floating, unsigned I) {
+    const bool Counted = !Floating || Registers.SharesArgumentPositions;
+    const uint32_t Cell =
+        Floating ? Registers.FloatArguments[I] : Registers.IntegerArguments[I];
+    Argument(Operands[(Floating ? Registers.IntegerArguments.size() : 0) + I],
+             Counted && I != Expected ? Cell : UINT32_MAX, Floating,
+             !Floating && I < kParameterFacts && ((LibraryPointers >> I) & 1));
+    if (Counted)
+      Expected = I + 1;
+  });
   if (S.MissingStackInput) {
     if (!First)
       Out->append(", ");
@@ -7555,19 +7553,17 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
     Parameter(Registers.ResultAddress);
-  for (unsigned I = 0; I < Registers.IntegerArguments.size(); ++I)
-    if ((Listed >> I) & 1)
-      Parameter(Registers.IntegerArguments[I]);
-  if (Variadic) {
-    // The cells it names, then the variable ones. Where words on the stack
-    // are named too, they come first.
-    if (Fl.facts()->find(F.Entry, false)->Arguments.Stack == 0)
-      Text.append(First ? "..." : ", ...");
-  } else {
-    for (unsigned I = 0; I < Takes.Floats; ++I)
-      if (!((Takes.FloatSkipped >> I) & 1))
-        Parameter(Registers.FloatArguments[I]);
-  }
+  // A function with a variable argument list names the ones its facts
+  // count, then the variable ones. Where words on the stack are named too,
+  // they come first.
+  const ArgumentShape &Named =
+      Variadic ? Fl.facts()->find(F.Entry, false)->Arguments : Takes;
+  forEachRegisterArgument(Registers, Named, [&](bool Floating, unsigned I) {
+    Parameter(Floating ? Registers.FloatArguments[I]
+                       : Registers.IntegerArguments[I]);
+  });
+  if (Variadic && Named.Stack == 0)
+    Text.append(First ? "..." : ", ...");
   if (F.TakesStackInput)
     Parameter(Registers.StackCellBegin);
   // The words it is passed on the stack, each named as the slot it is
