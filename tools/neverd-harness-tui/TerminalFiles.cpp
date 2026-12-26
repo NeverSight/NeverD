@@ -183,8 +183,9 @@ void WorkspaceScreen::files(QString query, bool edit, int selected) {
       const auto back = resume();
       picker(location.isEmpty() ? relative : relative + ":" + location);
       Back = back;
-      choose(guiText("EditorWorkspace", "Edit file"),
-             [this, path, location] { openLocation(path, false, location); });
+      choose(guiText("EditorWorkspace", "Edit file"), [this, path, location] {
+        openLocation(path, false, location.section('-', 0, 0));
+      });
       for (const bool staged : {false, true}) {
         if (!(staged ? status.Staged : status.Working))
           continue;
@@ -299,31 +300,54 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
   const auto language = mode.isEmpty() ? detected : mode;
   const auto changeMode = guiText("Conversation", "Select language mode: %1")
                               .arg(codeModeName(language));
+  // Column jumps highlight a character. Quote the containing source line
+  // so the reference has useful context without attaching the entire file.
+  const auto excerpt =
+      location.contains(':')
+          ? selectionBounds(preview, location.section(':', 0, 0))
+          : bounds;
+  auto attach = [this, preview, excerpt, title] {
+    if (excerpt)
+      Client.attachSelection(
+          preview.sliced(excerpt->first, excerpt->second - excerpt->first),
+          title, isSide());
+    else
+      Client.attachPreview(isSide());
+    chat();
+  };
+  auto edit = [this, path, location] {
+    openLocation(path, false, location.section('-', 0, 0));
+  };
+  auto go = [this, path, location, back, mode] {
+    const auto top = ReaderTop;
+    ask(guiText("SourceBar",
+                "Line, line:column or range, e.g. 12, 12:4 or 12-18"),
+        {}, [this, path, back, mode](const QString &input) {
+          filePage(path, input, back, mode);
+          return false;
+        });
+    Back = [this, path, location, back, mode, top] {
+      filePage(path, location, back, mode, top);
+    };
+  };
   details(
       title, preview, guiText("Main", "Project files"),
       [this, path, title, relative, location, back, mode, detected, changeMode,
-       preview, bounds] {
+       attach, edit, go] {
         const auto top = ReaderTop;
         auto reopen = [this, path, location, back, top](QString language) {
           filePage(path, location, back, language, top);
         };
         picker(title);
         Back = [reopen, mode] { reopen(mode); };
-        const bool excerpt = bounds && !location.contains(':');
-        const auto label = guiText("EvidenceView", "Attach as reference");
-        choose(label + "   ·   " + (excerpt ? title : relative),
-               [this, preview, excerpt, title, bounds] {
-                 if (excerpt)
-                   Client.attachSelection(
-                       preview.sliced(bounds->first,
-                                      bounds->second - bounds->first),
-                       title, isSide());
-                 else
-                   Client.attachPreview(isSide());
-                 chat();
-               });
-        choose(guiText("EditorWorkspace", "Edit file"),
-               [this, path, location] { openLocation(path, false, location); });
+        choose(guiText("EvidenceView", "Attach as reference") + "   ·   " +
+                   title,
+               attach);
+        choose(guiText("EditorWorkspace", "Edit file"), edit);
+        choose(guiText("SourceBar", "Go to line"), go);
+        if (!location.isEmpty())
+          choose(guiText("SourceBar", "Copy file location"),
+                 [this, path, location] { copyText(path + ":" + location); });
         choose(changeMode, [this, detected, mode, reopen] {
           codeModes(detected, mode, reopen, [reopen, mode] { reopen(mode); });
         });
@@ -331,6 +355,12 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
                [this, relative] { copyText(relative); });
         choose(guiText("Main", "Project files"), back);
       });
+  ReaderKeys.push_back({Event::a, TerminalText::tr("A Attach"), attach});
+  ReaderKeys.push_back(
+      {Event::CtrlG, "Ctrl-G " + guiText("SourceBar", "Go to line"), go});
+  ReaderKeys.push_back({Event::CtrlO,
+                        "Ctrl-O " + guiText("EditorWorkspace", "Edit file"),
+                        edit});
   ReaderLanguage = language;
   if (bounds) {
     const auto [start, end] = *bounds;
@@ -340,8 +370,10 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
     const auto size =
         plain(preview.sliced(start, end - start), true).toUtf8().size();
     ReaderSelection.emplace(first, first + size);
+    if (top < 0)
+      ReaderAnchor = first;
   }
-  ReaderTop = bounds ? top : std::max(0, top);
+  ReaderTop = std::max(0, top);
   Back = std::move(back);
 }
 

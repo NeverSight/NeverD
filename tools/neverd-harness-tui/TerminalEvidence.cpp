@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
+#include <memory>
 
 namespace neverd::harness::terminal {
 namespace {
@@ -76,6 +77,11 @@ struct Reference {
   QString Address, Kind, Location;
 };
 
+struct ReferenceIndex {
+  // UTF-8 offsets after fitting columns and before line wrapping.
+  std::vector<qsizetype> Groups, Anchors;
+};
+
 struct CrossReferences {
   bool Incoming;
   qint64 Total;
@@ -83,7 +89,12 @@ struct CrossReferences {
   int AddressWidth = 0;
   int KindWidth = 0;
 
-  StyledText render(int width, const QString &metadata) const {
+  static constexpr qsizetype PageSize = 24;
+
+  StyledText render(int width, const QString &metadata,
+                    ReferenceIndex &index) const {
+    index.Groups = {0};
+    index.Anchors.clear();
     QString count = QString::number(Rows.size());
     if (Total > Rows.size())
       count += " / " + QString::number(Total);
@@ -97,8 +108,21 @@ struct CrossReferences {
       page.append("\n" + guiText("EvidenceView", "No references found."),
                   "comment");
     const bool wide = AddressWidth + KindWidth + 14 <= width;
-    for (const auto &row : Rows) {
+    for (qsizetype i = 0; i < Rows.size(); ++i) {
+      const auto &row = Rows[i];
+      if (Rows.size() > PageSize && i % PageSize == 0) {
+        page.append("\n");
+        if (i > 0)
+          index.Groups.push_back(page.byteLength());
+        index.Anchors.push_back(page.byteLength());
+        page.append(QString("%1–%2 / %3")
+                        .arg(i + 1)
+                        .arg(std::min(i + PageSize, Rows.size()))
+                        .arg(Rows.size()),
+                    "comment");
+      }
       page.append("\n");
+      index.Anchors.push_back(page.byteLength());
       page.append(row.Address, "number");
       page.append(wide ? QString(AddressWidth + 2 - columns(row.Address), ' ')
                        : "  ·  ");
@@ -293,7 +317,7 @@ void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
 
 // Inspection has already loaded the record by the time evidenceOpened fires.
 // Present that page directly. Opening it again would reset the byte cursor.
-void WorkspaceScreen::showEvidencePage(bool raw) {
+void WorkspaceScreen::showEvidencePage(bool raw, qsizetype otherView) {
   const auto record = Client.evidence();
   const QString opened = field(record, "id");
   const auto start = record.value("offset").toLongLong();
@@ -327,16 +351,57 @@ void WorkspaceScreen::showEvidencePage(bool raw) {
   auto table = references(record, page);
   details(TerminalText::tr("Evidence") + " · " + range, prefix + page,
           guiText("Main", "Function evidence"),
-          [this, raw] { evidenceOptions(raw); });
+          [this, raw, otherView] { evidenceOptions(raw, otherView); });
   EvidenceId = opened;
   if (!table && !listing)
     return;
   const bool assembly = field(record, "representation") == "disasm";
-  if (!raw && table)
-    ReaderLayout = [prefix, rows = std::move(*table)](int width) {
-      return rows.render(width, prefix);
+  if (!raw && table) {
+    // Keep the whole table searchable. N and P land on the same groups
+    // as the desktop pager, even after reflow in a narrow terminal.
+    auto index = std::make_shared<ReferenceIndex>();
+    if (table->Rows.size() > CrossReferences::PageSize) {
+      auto move = [this, index](bool next) {
+        const auto &starts = index->Groups;
+        if (ReaderLines.empty() ||
+            static_cast<size_t>(ReaderTop) >= ReaderLines.size())
+          return;
+        const auto offset = ReaderLines[ReaderTop].SourceOffset;
+        auto target =
+            next ? std::upper_bound(starts.begin(), starts.end(), offset)
+                 : std::lower_bound(starts.begin(), starts.end(), offset);
+        if (next ? target == starts.end() : target == starts.begin())
+          return;
+        if (!next)
+          --target;
+        const auto line =
+            std::lower_bound(ReaderLines.begin(), ReaderLines.end(), *target,
+                             [](const Line &line, qsizetype byte) {
+                               return line.SourceOffset < byte;
+                             });
+        ReaderTop = static_cast<int>(line - ReaderLines.begin());
+      };
+      ReaderKeys.push_back(
+          {Event::n, TerminalText::tr("N Next"), [move] { move(true); }});
+      ReaderKeys.push_back(
+          {Event::p, TerminalText::tr("P Prev"), [move] { move(false); }});
+    }
+    ReaderLayout = [this, prefix, index, rows = std::move(*table)](int width) {
+      // Changing column widths can put the location on a separate line.
+      // Carry the row index across the change, not the old byte offset.
+      const auto &anchors = index->Anchors;
+      size_t row = 0;
+      if (!ReaderFinding && !anchors.empty() &&
+          static_cast<size_t>(ReaderTop) < ReaderLines.size())
+        row = std::upper_bound(anchors.begin(), anchors.end(),
+                               ReaderLines[ReaderTop].SourceOffset) -
+              anchors.begin();
+      auto page = rows.render(width, prefix, *index);
+      if (row && row <= anchors.size())
+        ReaderAnchor = anchors[row - 1];
+      return page;
     };
-  else if (!raw) {
+  } else if (!raw) {
     auto text = renderSource(prefix, *listing, assembly ? "asm" : "c");
     ReaderLayout = [text = std::move(text)](int) { return text; };
   }
@@ -344,22 +409,30 @@ void WorkspaceScreen::showEvidencePage(bool raw) {
                     : table    ? guiText("EvidenceView", "Cross references")
                     : assembly ? guiText("EvidenceView", "Disassembly")
                                : guiText("EvidenceView", "Pseudocode");
-  ReaderKeys.push_back({Event::r, "R " + mode, [this, raw, opened] {
-                          if (field(Client.evidence(), "id") == opened)
-                            showEvidencePage(!raw);
-                        }});
+  ReaderKeys.push_back(
+      {Event::r, "R " + mode, [this, raw, opened, otherView] {
+         if (field(Client.evidence(), "id") != opened)
+           return;
+         // Each view keeps its own position. The raw header or JSON rows do
+         // not have a one-to-one correspondence with the formatted lines.
+         const auto here = static_cast<size_t>(ReaderTop) < ReaderLines.size()
+                               ? ReaderLines[ReaderTop].SourceOffset
+                               : 0;
+         showEvidencePage(!raw, here);
+         ReaderAnchor = otherView;
+       }});
 }
 
-void WorkspaceScreen::evidenceOptions(bool raw) {
+void WorkspaceScreen::evidenceOptions(bool raw, qsizetype otherView) {
   const auto record = Client.evidence();
   const auto id = field(record, "id");
   const auto offset = record.value("offset").toLongLong();
   if (id.isEmpty() || id != EvidenceId)
     return;
   picker(guiText("Main", "Function evidence") + "  ·  " + id);
-  Back = [this, id, offset, top = ReaderTop, raw] {
+  Back = [this, id, offset, top = ReaderTop, raw, otherView] {
     if (Client.openEvidence(id, offset)) {
-      showEvidencePage(raw);
+      showEvidencePage(raw, otherView);
       ReaderTop = top;
     }
   };

@@ -1009,13 +1009,11 @@ void WorkspaceScreen::activity() {
 
 void WorkspaceScreen::wrapReader(int width) {
   const bool sameBody = WrappedReaderBody == Body;
-  if (width == ReaderWidth && sameBody)
+  if (width == ReaderWidth && sameBody && !ReaderAnchor)
     return;
-  qsizetype anchor = -1;
-  if (ReaderSelection && ReaderTop < 0)
-    anchor = ReaderSelection->first;
-  else if (sameBody && ReaderTop >= 0 &&
-           static_cast<size_t>(ReaderTop) < ReaderLines.size())
+  qsizetype anchor = std::exchange(ReaderAnchor, std::nullopt).value_or(-1);
+  if (anchor < 0 && sameBody && ReaderTop >= 0 &&
+      static_cast<size_t>(ReaderTop) < ReaderLines.size())
     anchor = ReaderLines[ReaderTop].SourceOffset;
   ReaderLines.clear();
   const auto kind = ReaderLanguage == "markdown" ? LineKind::Prose
@@ -1869,7 +1867,7 @@ Element WorkspaceScreen::sectionTabs(int width) {
   return hbox(std::move(tabs));
 }
 
-Element WorkspaceScreen::pickerView(int width, int height) {
+Element WorkspaceScreen::pickerView(int width, int height, bool &hasDetails) {
   const bool finding = Current == Page::Search;
   if (finding)
     updateSearch();
@@ -1919,6 +1917,7 @@ Element WorkspaceScreen::pickerView(int width, int height) {
   const int count =
       static_cast<int>(finding ? SearchHits.size() : matching.size());
   Selected = std::clamp(Selected, 0, std::max(0, count - 1));
+  hasDetails = !finding && count && Choices[matching[Selected]].Details;
   QStringList notes;
   if (!finding && count && height >= 10) {
     const auto &choice = Choices[matching[Selected]];
@@ -2065,6 +2064,16 @@ Element WorkspaceScreen::readerView(int width, int height) {
     auto row = evidence && line.Colors.empty()
                    ? sourceLine(line.Text, begin, end)
                    : readingRow(line, begin, end);
+    // A persistent excerpt can span the whole viewport. Reserve the
+    // stronger inverse video for search hits and low-color terminals.
+    if (begin < end && !ReaderFinding &&
+        Terminal::ColorSupport() >= Terminal::Color::Palette256) {
+      const std::string_view source(line.Text);
+      row = hbox({text(source.substr(0, begin)),
+                  text(source.substr(begin, end - begin)) | color(Accent) |
+                      bgcolor(Selection),
+                  text(source.substr(end))});
+    }
     if (evidence && i == 0)
       row |= bold;
     rows.push_back(std::move(row));
@@ -2243,6 +2252,7 @@ Element WorkspaceScreen::render() {
   if (auto *target = side())
     heading = guiText("Main", "Side chat") + "  /  " + target->title() +
               "  ·  " + heading;
+  bool hasDetails = false;
   const bool setup = Client.connected() && needsSetup();
   QString state = !Client.connected() ? TerminalText::tr("DISCONNECTED")
                   : running()         ? TerminalText::tr("RUNNING")
@@ -2289,7 +2299,7 @@ Element WorkspaceScreen::render() {
       view.push_back(label(Body));
     view.push_back(filler());
   } else if (listPage()) {
-    view.push_back(pickerView(width, height));
+    view.push_back(pickerView(width, height, hasDetails));
   } else {
     view.push_back(readerView(width, height));
   }
@@ -2368,12 +2378,8 @@ Element WorkspaceScreen::render() {
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Back");
     if (Browsing)
       hint = "F6 " + guiText("PathDialog", "Locations") + "   " + hint;
-    if (ListedFiles) {
-      const auto matching = matches();
-      if (static_cast<size_t>(Selected) < matching.size() &&
-          Choices[matching[Selected]].Details)
-        hint = "F6 " + guiText("ExecutionView", "Details") + "   " + hint;
-    }
+    if (ListedFiles && hasDetails)
+      hint = "F6 " + guiText("ExecutionView", "Details") + "   " + hint;
     break;
   case Page::ProviderModels:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Model settings");
@@ -2669,6 +2675,7 @@ bool WorkspaceScreen::handle(Event event) {
       if (!key.enabled())
         continue;
       if (event == key.Key || (event == Event::R && key.Key == Event::r) ||
+          (event == Event::A && key.Key == Event::a) ||
           (event == Event::S && key.Key == Event::s) ||
           (event == Event::N && key.Key == Event::n) ||
           (event == Event::P && key.Key == Event::p)) {

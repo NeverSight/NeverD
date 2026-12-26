@@ -75,7 +75,7 @@ Existing installations use their saved model and tool access settings.
 | F5 | Send the draft, or queue it when a turn is running. Bracketed paste preserves tabs and empty lines, and normalizes CRLF to one newline. Pasted text stays in the editor until submitted. |
 | F6 / F7 | Add the draft to the running turn / stop that turn. |
 | F3 | Read current activity and the input queue. |
-| F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range and P the previous one. R jumps back to the first range or toggles raw text on a complete cross-reference table. Press A to attach it to the next question or Esc to return. |
+| F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range and P the previous one. For complete reference tables, N and P jump between groups of 24 rows. R toggles raw text on verified source and reference views or jumps back to the first range of a paged record. Press A to attach it to the next question or Esc to return. |
 | Ctrl-P | Open the command list, including the interface language and tool access for all chats. |
 | Ctrl-R | Recall a previous prompt. After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
 | F8 | Review pending analysis objects. |
@@ -174,10 +174,14 @@ starts in the project that owns the conversation.
 Use `/files` to read a project file without opening an editor. Enter expands
 a folder. Type parts of a path in any order to narrow the list. For example,
 `/files chapter notes:12-18` shows the matching files in expanded folders.
-Press Enter to highlight the lines, then Enter again to attach just that
-range or edit the file. Esc returns to the filtered list. In a trusted Git
-project, the two marks beside a changed file show staged and working-tree
-status. **F6** opens file actions, including either diff when available.
+Press Enter to highlight the lines. Use **A** to attach the displayed range,
+**Ctrl-G** to move to another location or **Ctrl-O** to edit at that line.
+At a specific column, the preview highlights one character and **A** attaches
+the line containing it. Without a location, **A** attaches the file. Enter
+lists all actions. Esc returns to the filtered list.
+
+In a trusted Git project, the two marks beside a changed file show staged and
+working-tree status. **F6** opens file actions, including either diff when available.
 Status comes from the last Git refresh. Opening the file picker never runs Git.
 
 Open an editor directly with `/open notes.md:12:4` or create a file with
@@ -271,12 +275,19 @@ evidence bytes, search queries and saved messages keep their original text.
 
 ## Conversation and evidence
 
-For a function, open `/inspect`, choose the analysis object, enter a name
-or address, then select **Cross references**. The reader shows the direction,
-count, addresses and locations for a complete reference table. Press **R** to
-switch between the table and the stored text. A page boundary, damaged row or
-revision mismatch leaves the stored text visible. Press **Enter** for actions
-on the verified record. Individual table cells cannot open a file or run a command.
+For a function, open `/inspect`, choose the analysis object and enter a name
+or address. **Disassembly** and **Pseudocode** use source colors for complete
+records whose metadata matches the object address and revision. Press **R**
+to check the original text, including the metadata line. An unexpected header,
+partial page or mismatch leaves the source text visible in its original form.
+
+The **Cross references** view shows the direction, count, addresses and
+locations of a complete table. Use **N** and **P** to jump by groups of 24
+or scroll one row at a time. **Ctrl-F** searches across all groups. Resizing the terminal keeps
+the current row in view. Press **R** to check the stored text and again to
+return to your place in the table. Incomplete or malformed tables open as
+plain text. Press **Enter** for actions on the verified record. Individual
+table cells cannot open a file or run a command.
 
 Evidence attachments retain the exact ID of the saved record. To let the model
 read its contents during a follow-up, select **Ctrl-P → Tool access for all

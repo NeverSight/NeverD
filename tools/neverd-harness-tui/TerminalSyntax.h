@@ -43,6 +43,7 @@ using TextRanges = std::vector<TextRange>;
 struct StyledText {
   QString Text;
   TextRanges Colors;
+  qsizetype byteLength() const { return static_cast<qsizetype>(Bytes); }
   void append(const QString &part, const QString &role = {},
               Face style = Face::Normal);
 

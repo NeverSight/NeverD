@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from terminal_mouse import click
 from terminal_session import F4, SAMPLE_INSTRUCTION, Workspace, native_elf, run_fixture, terminal
 from terminal_syntax import capture, highlighted
 from terminal_workspace import command, ESC
@@ -84,6 +85,38 @@ def check_references(tui, root, ws, address, original):
         view.expect("R Show raw data")
         view.write(b"R")
         view.expect('"columns"', "R Cross references")
+        view.quit()
+
+    # Jump by the desktop's groups of 24 without losing global search.
+    # Making the location wrap must leave the same group in view.
+    many = [[f"folder/long-path/item-{index:02d}.cpp:49", hex(0x402000 + index), "call"]
+            for index in range(1, 59)]
+    install(dict(source, total=len(many), rows=many))
+    with terminal(tui, root, columns=84, rows=18, mouse=True) as view:
+        open_snapshot(view)
+        view.expect("1–24 / 58", "N Next", "P Prev", "item-01.cpp")
+        click(view, "N Next")
+        view.expect("25–48 / 58", "item-25.cpp")
+        view.write(b"r")
+        view.expect('"columns"', "R Cross references")
+        view.write(b"\r")
+        view.expect("Attach as reference", "Change review")
+        view.write(ESC)
+        view.expect("R Cross references")
+        view.write(b"R")
+        view.expect("25–48 / 58", "item-25.cpp")
+        view.resize(38, 18)
+        view.expect("25–48 / 58", "0x402019", "item-25.cpp")
+        view.write(b"N")
+        view.expect("49–58 / 58", "item-49.cpp", "P Prev")
+        click(view, "P Prev")
+        view.expect("25–48 / 58", "item-25.cpp")
+        view.write(b"\x06item-02")
+        view.expect("1/1", "0x402002", "item-02.cpp")
+        view.write(ESC)
+        view.expect("N Next")
+        view.write(b"r")
+        view.expect('"revision"', "R Cross references")
         view.quit()
 
     # Never interpret an old revision, a malformed row or a contradictory

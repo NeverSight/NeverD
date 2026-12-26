@@ -135,6 +135,7 @@ void WorkspaceScreen::resetActions() {
   LayoutWidth = 0;
   ReaderFinding = false;
   ReaderSelection.reset();
+  ReaderAnchor.reset();
   ReaderHits.clear();
   ReaderMatch = -1;
   ReaderQuery.clear();

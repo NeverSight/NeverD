@@ -220,6 +220,8 @@ private:
   std::vector<Line> ReaderLines;
   int ReaderWidth = 0;
   bool ReaderFinding = false;
+  // Source byte to align on the next wrap (file jump or table reflow).
+  std::optional<qsizetype> ReaderAnchor;
   std::optional<std::pair<qsizetype, qsizetype>> ReaderSelection;
   int ReaderStart = 0;
   // Half-open UTF-8 byte ranges in the displayed reader body.
@@ -317,7 +319,7 @@ private:
   Element transcript(int width, int rows);
   Element home(int width, int height);
   Element conversation(int width, int height, bool setup);
-  Element pickerView(int width, int height);
+  Element pickerView(int width, int height, bool &hasDetails);
   Element readerView(int width, int height);
   Element providerView(int width, int height);
   Element setupHint(int width) const;
@@ -327,7 +329,7 @@ private:
   void evidence(const QString &run = {});
   void evidenceTurns();
   void readEvidence(const QString &id, qint64 offset = 0);
-  void showEvidencePage(bool raw = false);
+  void showEvidencePage(bool raw = false, qsizetype otherView = 0);
   void wrapReader(int width);
   void approvals();
   void actions();
@@ -463,7 +465,7 @@ private:
   void review();
   void objectMenu();
   void inspect();
-  void evidenceOptions(bool raw);
+  void evidenceOptions(bool raw, qsizetype otherView);
   void showModes();
   void showReview(QVariantMap entry);
   void projectCommands();

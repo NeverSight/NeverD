@@ -77,9 +77,9 @@ def exercise(tui, cli, root, server):
             # in the source location, even when displayed at double width.
             command(view, "files tabbed:61:4", "Project files", "tabbed.txt:61:4")
             hit = capture(view, b"\r", "tabbed.txt:61:4", "A😀界Z")
-            highlighted(hit, "界".encode())
-            view.write(ESC)
-            view.expect("Project files", "tabbed:61:4")
+            colored(hit, "界".encode())
+            view.write(CTRL_O)
+            view.expect("Ln 61, Col 4", "A😀界Z")
             view.write(ESC)
             view.expect("Draft survives")
             command(view, "files small.cpp", "Project files", "small.cpp")
