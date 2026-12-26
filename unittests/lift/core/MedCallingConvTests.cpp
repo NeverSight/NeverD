@@ -11534,6 +11534,120 @@ TEST(LowToMedCallingConv,
   EXPECT_TRUE(hasParameterIn(Convert(Arch::X64, true), x86reg::XMM0));
 }
 
+TEST(LowToMedCallingConv, AMaskOverAnIncomingRegisterReadsItInEveryWidth) {
+  // `return -x;` flips one bit of the incoming register and hands it back:
+  // `xorpd xmm0, [rdi]` in place, `vxorpd` with the register then widened from
+  // its own low bytes, as AArch64 widens every D register it writes.  A copy
+  // of the register onto itself changes nothing.  After `cvtsi2sd xmm0, edi`
+  // the same mask covers a value of the function's own, and only the lanes
+  // the conversion kept come in.
+  struct Case {
+    Arch Architecture;
+    bool Widens, CopiesItself, Converts;
+  };
+  for (const Case &C :
+       {Case{Arch::X64, false, false, false},
+        Case{Arch::X64, true, false, false}, Case{Arch::X64, true, true, false},
+        Case{Arch::X64, false, false, true}, Case{Arch::X64, true, false, true},
+        Case{Arch::AArch64, true, false, false},
+        Case{Arch::AArch64, true, true, false}}) {
+    SCOPED_TRACE(testing::Message() << getArchName(C.Architecture) << C.Widens
+                                    << C.CopiesItself << C.Converts);
+    const bool IsX64 = C.Architecture == Arch::X64;
+    const uint64_t Register =
+        IsX64 ? uint64_t(x86reg::XMM0) : uint64_t(a64reg::V0);
+    const uint16_t Bytes = IsX64 ? 16 : 8, Wide = IsX64 ? 64 : 16;
+    const NdVar Low = NdVar::reg(Register, Bytes);
+    const NdVar Pointer =
+        NdVar::reg(getTargetRegInfo(C.Architecture).IntParamRegs.front(), 8);
+    const LowFunc Func = makeOneBlockLow(0x1000, "flip", [&](auto Push) {
+      if (C.Converts) {
+        Push(NdOp::FLOAT_INT2FLOAT, NdVar::tmp(1, 8),
+             {NdVar::reg(x86reg::RDI, 4)});
+        Push(NdOp::SUBBYTES, NdVar::tmp(2, 8), {Low, NdVar::cst(8, 4)});
+        Push(NdOp::CONCAT, Low, {NdVar::tmp(2, 8), NdVar::tmp(1, 8)});
+      }
+      Push(NdOp::LOAD, NdVar::tmp(3, Bytes), {Pointer});
+      Push(NdOp::INT_XOR, Low, {Low, NdVar::tmp(3, Bytes)});
+      if (C.CopiesItself)
+        Push(NdOp::COPY, Low, {Low});
+      if (C.Widens)
+        Push(NdOp::INT_ZEXT, NdVar::reg(Register, Wide), {Low});
+    });
+    EXPECT_EQ(hasParameterIn(LowToMedConverter().convert(Func, C.Architecture),
+                             Register),
+              !C.Converts);
+  }
+}
+
+TEST(LowToMedCallingConv, AJoinIsJudgedByEachWayIntoIt) {
+  // `if (n) return n;` in a `double f(long)` leaves XMM0 alone on one way out
+  // and converts into it on the other, above the incoming lanes: neither way
+  // returns anything that came in.  Where a third way moves an incoming
+  // register there, that one is read.
+  const NdVar XMM0 = NdVar::reg(x86reg::XMM0, 16);
+  const NdVar XMM1 = NdVar::reg(x86reg::XMM1, 16);
+  const NdVar RDI = NdVar::reg(x86reg::RDI, 8);
+  enum class Third { None, Zero, Scaled, Second };
+  const auto Convert = [&](Third Way) {
+    LowFunc Low;
+    Low.Entry = 0x1000;
+    Low.Name = "joined";
+    const int Ways = Way == Third::None ? 2 : 3;
+    Low.Blocks.resize(Ways + 2);
+    LowBlock &Join = Low.Blocks.back();
+    for (int I = 0; I < Ways + 2; ++I) {
+      Low.Blocks[I].Id = I;
+      Low.Blocks[I].StartAddr = 0x1000 + 0x20 * I;
+      Low.Blocks[I].EndAddr = Low.Blocks[I].StartAddr + 0x20;
+    }
+    const auto Push = [](LowBlock &Block, NdOp Opcode, NdVar Out,
+                         std::initializer_list<NdVar> In) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Addr = Block.StartAddr + 4 * Block.Ops.size();
+      Op.Output = Out;
+      for (const NdVar &V : In)
+        Op.addInput(V);
+      Block.Ops.push_back(Op);
+    };
+    for (int I = 1; I <= Ways; ++I) {
+      Low.Blocks[0].Succs.push_back(I);
+      Low.Blocks[I].Preds = {0};
+      Low.Blocks[I].Succs = {Ways + 1};
+      Join.Preds.push_back(I);
+    }
+    LowBlock &Entry = Low.Blocks[0];
+    Push(Entry, NdOp::INT_ADD, NdVar::tmp(9, 8), {RDI, NdVar::cst(8, 8)});
+    Push(Entry, NdOp::INDIR_BR, NdVar(), {NdVar::tmp(9, 8)});
+    // The first way changes nothing.
+    LowBlock &Converts = Low.Blocks[2];
+    Push(Converts, NdOp::FLOAT_INT2FLOAT, NdVar::tmp(1, 8), {RDI});
+    Push(Converts, NdOp::SUBBYTES, NdVar::tmp(2, 8), {XMM0, NdVar::cst(8, 4)});
+    Push(Converts, NdOp::CONCAT, XMM0, {NdVar::tmp(2, 8), NdVar::tmp(1, 8)});
+    LowBlock &Last = Low.Blocks[Ways];
+    if (Way == Third::Zero)
+      Push(Last, NdOp::INT_XOR, XMM0, {XMM0, XMM0});
+    if (Way == Third::Scaled) {
+      Push(Last, NdOp::SUBBYTES, NdVar::tmp(3, 8), {XMM0, NdVar::cst(0, 4)});
+      Push(Last, NdOp::FLOAT_ADD, NdVar::tmp(4, 8),
+           {NdVar::tmp(3, 8), NdVar::tmp(3, 8)});
+      Push(Last, NdOp::INT_ZEXT, XMM0, {NdVar::tmp(4, 8)});
+    }
+    if (Way == Third::Second)
+      Push(Last, NdOp::COPY, XMM0, {XMM1});
+    Push(Join, NdOp::RETURN, NdVar(), {NdVar::reg(x86reg::RAX, 8)});
+    return LowToMedConverter().convert(Low, Arch::X64);
+  };
+  for (const Third Way : {Third::None, Third::Zero}) {
+    const MedFunc Med = Convert(Way);
+    EXPECT_FALSE(hasParameterIn(Med, x86reg::XMM0));
+    EXPECT_TRUE(hasParameterIn(Med, x86reg::RDI));
+  }
+  EXPECT_TRUE(hasParameterIn(Convert(Third::Scaled), x86reg::XMM0));
+  EXPECT_TRUE(hasParameterIn(Convert(Third::Second), x86reg::XMM1));
+}
+
 TEST(LowToMedX86CallingConv, AScalarReadOfAnXMMArgumentIsAFloatOrDouble) {
   // `mulsd xmm0, xmm1` of `double f(double a, double b)` reads only each
   // register's low eight bytes: both are double parameters.  `cvtsi2sd xmm1,

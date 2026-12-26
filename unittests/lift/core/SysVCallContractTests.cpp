@@ -4172,6 +4172,67 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, ASignFlipOfAConversionTakesNoFloat) {
+  // scale(out, m, e, neg) scales (double)m by out[1] one way or the other and
+  // flips its sign with the 16-byte mask at out[2].  The conversions keep
+  // whatever the caller left above the low lane, the mask covers it, and the
+  // store reads the low lane alone: nobody passes scale a float, and what fill
+  // leaves in XMM0 is no result of fill.
+  constexpr va_t Scale = Text, Fill = Text + 0x30, Both = Text + 0x40;
+  std::vector<uint8_t> Code(0x70, 0xCC);
+  put(Code, Scale, {0x85, 0xD2,                   // test edx, edx
+                    0x78, 0x0C,                   // js +12
+                    0xF2, 0x48, 0x0F, 0x2A, 0xC6, // cvtsi2sd xmm0, rsi
+                    0xF2, 0x0F, 0x59, 0x47, 0x08, // mulsd xmm0, [rdi+8]
+                    0xEB, 0x0A,                   // jmp +10
+                    0xF2, 0x48, 0x0F, 0x2A, 0xC6, // cvtsi2sd xmm0, rsi
+                    0xF2, 0x0F, 0x5E, 0x47, 0x08, // divsd xmm0, [rdi+8]
+                    0x85, 0xC9,                   // test ecx, ecx
+                    0x74, 0x05,                   // je +5
+                    0x66, 0x0F, 0x57, 0x47, 0x10, // xorpd xmm0, [rdi+16]
+                    0xF2, 0x0F, 0x11, 0x07,       // movsd [rdi], xmm0
+                    0xC3});                       // ret
+  put(Code, Fill,
+      {0x0F, 0x57, 0xC0, // xorps xmm0, xmm0
+       0x0F, 0x11, 0x07, // movups [rdi], xmm0
+       0xC3});           // ret
+  put(Code, Both,
+      {0x53,                         // push rbx
+       0x48, 0x89, 0xFB,             // mov rbx, rdi
+       0x48, 0x89, 0xF7,             // mov rdi, rsi
+       0xE8, 0xE4, 0xFF, 0xFF, 0xFF, // call fill
+       0x48, 0x89, 0xDF,             // mov rdi, rbx
+       0xBE, 0x06, 0x00, 0x00, 0x00, // mov esi, 6
+       0xBA, 0x01, 0x00, 0x00, 0x00, // mov edx, 1
+       0xB9, 0x01, 0x00, 0x00, 0x00, // mov ecx, 1
+       0xE8, 0x9D, 0xFF, 0xFF, 0xFF, // call scale
+       0x5B,                         // pop rbx
+       0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(
+      std::move(Code), {{Scale, "scale"}, {Fill, "fill"}, {Both, "both"}}, {});
+  const std::set<va_t> Entries = {Scale, Fill, Both};
+  const std::string High = liftEntries(Img, Entries);
+  EXPECT_NE(High.find(" scale(void* arg0, int64_t arg1, int32_t arg2, "
+                      "int32_t arg3) {"),
+            std::string::npos)
+      << High;
+  EXPECT_NE(High.find("\nvoid fill("), std::string::npos) << High;
+  for (const std::string &Source : {High, liftLLVMCEntries(Img, Entries)}) {
+    SCOPED_TRACE(Source);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos);
+    compileAndRun(Source + R"(
+int main(void) {
+  _Alignas(16) double value[4] = {0, 2.5, -0.0, 0}, zeroed[2] = {1, 1};
+  both((intptr_t)value, (intptr_t)zeroed);
+  if (value[0] != -15.0 || zeroed[0] != 0 || zeroed[1] != 0)
+    return 1;
+  scale((void *)value, 10, -1, 0);
+  return value[0] == 4.0 ? 0 : 2;
+}
+)");
+  }
+}
+
 TEST(SysVCallContract, AnUpperLaneACallLeavesIsNoFloatResult) {
   // scaled(text): `call atoi; cvtsi2sd xmm0, eax; addsd xmm0, xmm0`.  The
   // conversion writes the low lane and keeps what the call left above it,

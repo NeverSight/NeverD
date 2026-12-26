@@ -155,6 +155,15 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           return true;
         continue;
       }
+      // A mask over the whole register takes each byte from its own place: a
+      // sign flip of the scalar leaves the rest as unknown as it was.
+      if ((Def->Opcode == NdOp::INT_XOR || Def->Opcode == NdOp::INT_AND ||
+           Def->Opcode == NdOp::INT_OR) &&
+          Def->NumInputs == 2 && !(Def->Inputs[0] == Def->Inputs[1])) {
+        Work.push_back(&Def->Inputs[0]);
+        Work.push_back(&Def->Inputs[1]);
+        continue;
+      }
       // A later merge keeps the bytes above its own low part.
       if (Def->Opcode != NdOp::CONCAT || Def->NumInputs != 2 ||
           From < Def->Inputs[1].Size)
@@ -169,17 +178,29 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return false;
   };
   auto ReturnRegisterValue = [&](const MedVar &Register) -> llvm::Value * {
-    if (CurMedFunc && RetTy->isVectorTy() && CurMedFunc->ReturnType &&
-        CurMedFunc->ReturnType->Kind == NdTypeKind::Float &&
-        !CurMedFunc->ReturnsVectorRegister && !CurMedFunc->FPReturnViaX87)
-      if (const MedOp *Def = lookupDef(CopiedFrom(Register));
-          Def && Def->Opcode == NdOp::CONCAT && Def->NumInputs == 2 &&
-          !Def->Inputs[1].isConst() &&
-          Def->Inputs[1].Size == CurMedFunc->ReturnType->Size &&
-          Def->Inputs[1].Size < Register.Size &&
-          UnknownFrom(Register, Def->Inputs[1].Size))
-        return GetReturnValue(Def->Inputs[1]);
-    return GetReturnValue(Register);
+    if (!CurMedFunc || !RetTy->isVectorTy() || !CurMedFunc->ReturnType ||
+        CurMedFunc->ReturnType->Kind != NdTypeKind::Float ||
+        CurMedFunc->ReturnsVectorRegister || CurMedFunc->FPReturnViaX87 ||
+        CurMedFunc->ReturnType->Size >= Register.Size ||
+        !UnknownFrom(Register, CurMedFunc->ReturnType->Size))
+      return GetReturnValue(Register);
+    const uint16_t Scalar = CurMedFunc->ReturnType->Size;
+    if (const MedOp *Def = lookupDef(CopiedFrom(Register));
+        Def && Def->Opcode == NdOp::CONCAT && Def->NumInputs == 2 &&
+        !Def->Inputs[1].isConst() && Def->Inputs[1].Size == Scalar)
+      return GetReturnValue(Def->Inputs[1]);
+    // A join or a mask holds the scalar in its low bytes.
+    llvm::Value *Whole = GetReturnValue(Register);
+    if (Whole && !Whole->getType()->isIntegerTy() &&
+        Whole->getType()->getPrimitiveSizeInBits().getFixedValue())
+      Whole = Builder.CreateBitCast(
+          Whole,
+          Builder.getIntNTy(static_cast<unsigned>(
+              Whole->getType()->getPrimitiveSizeInBits().getFixedValue())));
+    return Whole && Whole->getType()->isIntegerTy() &&
+                   Whole->getType()->getIntegerBitWidth() > Scalar * 8u
+               ? Builder.CreateTrunc(Whole, Builder.getIntNTy(Scalar * 8u))
+               : Whole;
   };
   llvm::Value *FilterResult = nullptr;
   if (AnalysisRecoveryForSource && TargetArch == Arch::X86 &&

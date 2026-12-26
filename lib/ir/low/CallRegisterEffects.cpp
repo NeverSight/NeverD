@@ -86,6 +86,26 @@ std::optional<unsigned> wholeVectorFamily(Arch A, const NdVar &V) {
   return Family->first;
 }
 
+/// The families the bitwise operation \p Op reads and writes, where it writes
+/// a whole vector argument register and reads one or two
+/// (RegisterStep::Bitwise).
+std::optional<RegisterStep::VectorBitwise> vectorBitwise(Arch A,
+                                                         const LowOp &Op) {
+  if ((Op.Opcode != NdOp::INT_XOR && Op.Opcode != NdOp::INT_AND &&
+       Op.Opcode != NdOp::INT_OR) ||
+      Op.NumInputs != 2)
+    return std::nullopt;
+  const auto Output = wholeVectorFamily(A, Op.Output);
+  const auto Left = wholeVectorFamily(A, Op.Inputs[0]);
+  const auto Right = wholeVectorFamily(A, Op.Inputs[1]);
+  if (!Output || (!Left && !Right))
+    return std::nullopt;
+  return RegisterStep::VectorBitwise{
+      static_cast<uint8_t>(*Output),
+      static_cast<uint8_t>(Left ? *Left : *Right),
+      static_cast<uint8_t>(Right ? *Right : *Left)};
+}
+
 void joinReads(GPRReadWidths &Into, const GPRReadWidths &From) {
   for (size_t I = 0; I < Into.size(); ++I)
     Into[I] = std::max(Into[I], From[I]);
@@ -1959,9 +1979,10 @@ namespace {
 /// leaves for nowhere and copies no vector register.
 bool isPlainStep(const RegisterStep &Step) {
   return Step.Callee == InvalidVA && !Step.TailCallee &&
-         !Step.UnknownTailCall && !Step.VectorCopy && !Step.UnknownCall &&
-         Step.ImportCallee == InvalidVA && Step.ArgumentsFrom == InvalidVA &&
-         !Step.Exits && !Step.FixedArguments && !Step.FixedTailCall &&
+         !Step.UnknownTailCall && !Step.VectorCopy && !Step.Bitwise &&
+         !Step.UnknownCall && Step.ImportCallee == InvalidVA &&
+         Step.ArgumentsFrom == InvalidVA && !Step.Exits &&
+         !Step.FixedArguments && !Step.FixedTailCall &&
          !Step.CpuidIgnoresSubleaf && Step.SlotRead < 0;
 }
 } // namespace
@@ -2637,6 +2658,12 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         // nothing of the register, as LowToMed folds it.
         if (isLowSelfXor(Op) || lowAbsorbingConstant(Op))
           continue;
+        if (const auto Bitwise = vectorBitwise(Img.Arch, Op);
+            Bitwise && !MaskedInputs.count({I, In}) &&
+            wholeVectorFamily(Img.Arch, Op.Inputs[In])) {
+          Step.Bitwise = Bitwise;
+          continue;
+        }
         if (In == 0 && SlicedVector) {
           addRead(Img.Arch, Step.Reads,
                   Op.Inputs[0].Offset + Op.Inputs[1].Offset, Op.Output.Size);
@@ -2942,12 +2969,31 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               const std::set<va_t> &VariadicImports) {
   const GPRFamilyMask VolatileFamilies =
       F.CallClobbers.value_or(ConventionVolatile);
-  auto Clear = [](GPRReadWidths &Live, GPRFamilyMask Mask) {
-    for (size_t I = 0; I < Live.size(); ++I)
-      if ((Mask >> I) & 1)
-        Live[I] = 0;
+  // The low bytes of each family that are live, and the vector families a
+  // bitwise operation reads whole unless the function wrote their low lane
+  // (RegisterStep::Bitwise).
+  struct LiveFamilies {
+    GPRReadWidths Widths{};
+    GPRFamilyMask Whole = 0;
+    bool operator==(const LiveFamilies &) const = default;
   };
-  auto Transfer = [&](const RegisterBlock &Block, GPRReadWidths Live) {
+  auto Clear = [](LiveFamilies &Live, GPRFamilyMask Mask) {
+    for (size_t I = 0; I < Live.Widths.size(); ++I)
+      if ((Mask >> I) & 1)
+        Live.Widths[I] = 0;
+    Live.Whole &= ~Mask;
+  };
+  auto EndLives = [&](LiveFamilies &Live, const RegisterStep &Step) {
+    Clear(Live, Step.Kills);
+    for (size_t I = 0; I < Live.Widths.size(); ++I) {
+      if (Step.LowWrites[I] && Live.Widths[I] <= Step.LowWrites[I])
+        Live.Widths[I] = 0;
+      if (Step.LowWrites[I] >= sizeof(float))
+        Live.Whole &= ~(GPRFamilyMask(1) << I);
+    }
+  };
+  auto Transfer = [&](const RegisterBlock &Block, LiveFamilies State) {
+    GPRReadWidths &Live = State.Widths;
     for (auto It = Block.Steps.rbegin(); It != Block.Steps.rend(); ++It) {
       const RegisterStep &Step = *It;
       // An import with a prototype reads exactly its parameters, and a call
@@ -2960,29 +3006,25 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                                    ? EntryReads.find(ReadsFrom)
                                    : EntryReads.end();
       if (Step.Exits)
-        Live.fill(0);
+        State = {};
       // A call writes its result after its callee has read what it was
       // entered with: the write ends no read of the callee's.  Go passes its
       // first argument in the register it returns its first result in, so a
       // function that passes RAX on as it came reads it.
       const bool CallsFirst = Step.FixedArguments || Step.UnknownTailCall ||
                               Step.UnknownCall || Step.Callee != InvalidVA;
-      if (CallsFirst) {
-        Clear(Live, Step.Kills);
-        for (size_t I = 0; I < Live.size(); ++I)
-          if (Step.LowWrites[I] && Live[I] <= Step.LowWrites[I])
-            Live[I] = 0;
-      }
+      if (CallsFirst)
+        EndLives(State, Step);
       if (Step.FixedArguments) {
         // A call with fixed arguments reads exactly those; a tail call
         // passes nothing else on.
         if (Step.FixedTailCall)
-          Live.fill(0);
+          State = {};
         else
-          Clear(Live, VolatileFamilies);
+          Clear(State, VolatileFamilies);
         joinReads(Live, *Step.FixedArguments);
       } else if (Step.UnknownTailCall) {
-        Live.fill(0);
+        State = {};
         if (ImportReads != EntryReads.end())
           joinReads(Live, ImportReads->second);
         else if (!Step.ResumesContext && !Certain)
@@ -2991,12 +3033,12 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
               Live[I] = 8;
       } else if (Step.UnknownCall || (Step.Callee != InvalidVA &&
                                       DispatchThunks.count(Step.Callee))) {
-        Clear(Live, VolatileFamilies);
+        Clear(State, VolatileFamilies);
         if (ImportReads != EntryReads.end())
           joinReads(Live, ImportReads->second);
       } else if (Step.Callee != InvalidVA) {
         auto W = MayWrite.find(Step.Callee);
-        Clear(Live, W != MayWrite.end() ? W->second : VolatileFamilies);
+        Clear(State, W != MayWrite.end() ? W->second : VolatileFamilies);
         if (auto R = EntryReads.find(Step.Callee); R != EntryReads.end()) {
           joinReads(Live, R->second);
           // The callee's summary leaves out the vector registers it saves
@@ -3014,15 +3056,15 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
           joinReads(Live, R->second);
         }
       }
-      // The bytes of the copy that later reads need, before the copy's
-      // write ends their life.
-      const uint8_t Copied = Step.VectorCopy ? Live[Step.VectorCopy->first] : 0;
-      if (!CallsFirst) {
-        Clear(Live, Step.Kills);
-        for (size_t I = 0; I < Live.size(); ++I)
-          if (Step.LowWrites[I] && Live[I] <= Step.LowWrites[I])
-            Live[I] = 0;
-      }
+      // The bytes of the copy, or of the bitwise result, that later reads
+      // need, before the step's write ends their life.
+      const uint8_t Copied = Step.VectorCopy ? Live[Step.VectorCopy->first]
+                             : Step.Bitwise  ? Live[Step.Bitwise->Output]
+                                             : 0;
+      const bool CopiedWhole =
+          Step.VectorCopy && ((State.Whole >> Step.VectorCopy->first) & 1);
+      if (!CallsFirst)
+        EndLives(State, Step);
       const uint8_t Subleaf = Live[x86reg::RCX / 8];
       joinReads(Live, Step.Reads);
       if (Step.SlotRead >= 0) {
@@ -3032,13 +3074,22 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       }
       if (Step.CpuidIgnoresSubleaf)
         Live[x86reg::RCX / 8] = Subleaf;
-      if (Step.VectorCopy)
-        Live[Step.VectorCopy->second] =
-            std::max(Live[Step.VectorCopy->second], Copied);
+      if (Step.VectorCopy) {
+        const uint8_t Source = Step.VectorCopy->second;
+        Live[Source] = std::max(Live[Source], Copied);
+        if (CopiedWhole)
+          State.Whole |= GPRFamilyMask(1) << Source;
+      }
+      if (Step.Bitwise)
+        for (const uint8_t Operand :
+             {Step.Bitwise->Left, Step.Bitwise->Right}) {
+          Live[Operand] = std::max(Live[Operand], Copied);
+          State.Whole |= GPRFamilyMask(1) << Operand;
+        }
     }
-    return Live;
+    return State;
   };
-  std::vector<GPRReadWidths> LiveIn(F.Blocks.size(), GPRReadWidths{});
+  std::vector<LiveFamilies> LiveIn(F.Blocks.size());
   // Where every successor follows its block, the pass from the last block
   // reads each block's successors at their fixed point already, and a second
   // pass would change nothing.
@@ -3049,14 +3100,16 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
   for (bool Changed = true; Changed;) {
     Changed = false;
     for (size_t B = F.Blocks.size(); B-- > 0;) {
-      GPRReadWidths LiveOut{};
+      LiveFamilies LiveOut;
       for (size_t S : F.Blocks[B].Succs)
-        if (S < LiveIn.size())
-          joinReads(LiveOut, LiveIn[S]);
+        if (S < LiveIn.size()) {
+          joinReads(LiveOut.Widths, LiveIn[S].Widths);
+          LiveOut.Whole |= LiveIn[S].Whole;
+        }
       if (F.Blocks[B].Succs.empty())
-        LiveOut = returnedVectorCopies(F.Blocks[B]);
-      const GPRReadWidths In = Transfer(F.Blocks[B], LiveOut);
-      if (In != LiveIn[B]) {
+        LiveOut.Widths = returnedVectorCopies(F.Blocks[B]);
+      const LiveFamilies In = Transfer(F.Blocks[B], LiveOut);
+      if (!(In == LiveIn[B])) {
         LiveIn[B] = In;
         Changed = true;
       }
@@ -3066,9 +3119,13 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
   }
   if (LiveIn.empty())
     return {};
+  LiveFamilies &Entry = LiveIn.front();
   if (F.WrittenBeforeArgumentReads)
-    Clear(LiveIn.front(), F.WrittenBeforeArgumentReads);
-  return LiveIn.front();
+    Clear(Entry, F.WrittenBeforeArgumentReads);
+  for (size_t I = 0; I < Entry.Widths.size(); ++I)
+    if ((Entry.Whole >> I) & 1)
+      Entry.Widths[I] = familyBytes(I);
+  return Entry.Widths;
 }
 } // namespace
 

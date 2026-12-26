@@ -28816,6 +28816,14 @@ upper lanes with `vzeroupper` on another; the join reached the return and made
 both registers arguments, which every call passed as unknown values. SQLite's
 `sqlite3Fts3SegReaderStep(p, pCsr)` took a third, `__int128` parameter the
 same way.
+A scalar the code writes into the low lane keeps the lanes above it in place
+as well, and a mask over the whole register moves no byte: the sign flip in
+`cvtsi2sd xmm0, edi; xorps xmm0, [sign]` hands back nothing the conversion
+alone does not, where it made the register a parameter that no caller sets.
+Each way into a join is judged by itself, beside the scalar that way wrote; one
+that moved bytes into the register makes the return read them. The summaries
+that tell callers which vector registers a function reads at its entry follow
+the same rule (`RegisterStep::VectorBitwise`, `entryLiveWidths`).
 ARM32's register owner describes the
 complete D0-D31 bank independently of its D0-D7 argument bank.
 
