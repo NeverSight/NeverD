@@ -1533,25 +1533,24 @@ void BlockEvaluator::snapshotResults(Statement &S) {
   for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
                         Registers.FloatResult})
     Body->Operands.push_back(Cell == UINT32_MAX ? NoValue : cell(Cell));
-  const CalleeFacts *Own = Facts ? Facts->stated(Function->Entry) : nullptr;
   // A floating result stated narrower than the register is its low bytes: a
   // function that converts to float writes a lane above them too. What an
   // earlier block left there stays the register, which the text looks up in
   // that block.
-  if (Own && Own->Stated->Returns == StatedFunction::Result::Floating) {
+  if (OwnStated && OwnStated->Returns == StatedFunction::Result::Floating) {
     Value &Floating = Body->Operands[S.FirstOperand + 2];
     if (const ValueNode &N = Values.node(Floating);
-        N.Kind != ValueKind::Entry && Own->Stated->ResultBytes &&
-        Own->Stated->ResultBytes < N.Size)
-      Floating = Values.bytes(Floating, 0, Own->Stated->ResultBytes);
+        N.Kind != ValueKind::Entry && OwnStated->ResultBytes &&
+        OwnStated->ResultBytes < N.Size)
+      Floating = Values.bytes(Floating, 0, OwnStated->ResultBytes);
   }
   // Low bytes written over what the result register merely still held are
   // the whole result, but where the function is stated to return more.
   if (Registers.IntegerResult != UINT32_MAX && !ReturnsPair) {
     Value &Integer = Body->Operands[S.FirstOperand];
     if (const Value Low = Values.lowOnly(Integer); Low != NoValue) {
-      if (!Own || Own->Stated->Returns != StatedFunction::Result::Integer ||
-          Own->Stated->ResultBytes <= Values.node(Low).Size)
+      if (!OwnStated || OwnStated->Returns != StatedFunction::Result::Integer ||
+          OwnStated->ResultBytes <= Values.node(Low).Size)
         Integer = Values.zeroExtended(Low, Values.node(Integer).Size);
     }
   }
@@ -3413,6 +3412,8 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   Function = &F;
   Graph = &G;
   Facts = Known;
+  const CalleeFacts *Own = Known ? Known->stated(F.Entry) : nullptr;
+  OwnStated = Own ? Own->Stated : nullptr;
   Body = &B;
   Refusal.clear();
   // Instructions are numbered from the start of each function.

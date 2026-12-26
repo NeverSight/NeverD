@@ -806,6 +806,8 @@ private:
   }
 
   const CallFacts *Facts = nullptr;
+  /// What is stated of the function being evaluated, or null.
+  const StatedFunction *OwnStated = nullptr;
   const ImageNames *ImportSlots = nullptr;
   const BinaryImage *ModuleImage = nullptr;
   std::optional<va_t> SharedModule;

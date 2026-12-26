@@ -498,14 +498,15 @@ private:
   /// Which bytes of each value something reads: a statement all of what it
   /// names but a store nothing reads, what a callee takes and what the
   /// function returns; a later block what it reads of a register; and a
-  /// value as much of each operand as its own bytes read take. By block and
-  /// tracked cell, \p Out gets the bytes later blocks read of what it holds
-  /// where the block ends, and \p In those the block reads of what it holds
-  /// where it starts. With \p AnyResult the function is taken to return
-  /// what every return finds in the result cells, whether or not it does.
+  /// value as much of each operand as its own bytes read take. Demanded gets
+  /// them. With \p AnyResult the function is taken to return what every
+  /// return finds in the result cells, whether or not it does. The search
+  /// ends once readAtEntry() has every cell of \p Sought, if any.
   void demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
-                     bool AnyResult, std::vector<uint64_t> &In,
-                     std::vector<uint64_t> &Out) const;
+                     bool AnyResult, uint64_t Sought = 0) const;
+  /// The cells, by index, of which demandedBytes() found something read that
+  /// they held where the function starts.
+  uint64_t readAtEntry() const;
   /// Above the bytes something reads of a cell of at most eight: those that
   /// only a call reads, of what it is passed in the register.
   static constexpr unsigned PassedShift = 8;
@@ -586,6 +587,24 @@ private:
   std::vector<uint64_t> Held;
   std::vector<uint64_t> HeldOut;
   uint32_t OwnReads = 0;
+  /// What demandedBytes() found last, kept for its room.
+  struct ByteDemand {
+    /// By block and tracked cell, Block * Tracked.size() + index: the bytes
+    /// the block reads of what the cell holds where it starts, and those
+    /// later blocks read of what it holds where the block ends.
+    std::vector<uint64_t> In;
+    std::vector<uint64_t> Out;
+    /// By block: the cells In and Out have something of, and those of which
+    /// Out has more than the values the block leaves were asked for.
+    std::vector<uint64_t> InCells;
+    std::vector<uint64_t> OutCells;
+    std::vector<uint64_t> Grown;
+    /// By value, the bytes something reads of it, and a bit for each value
+    /// whose operands were not asked for all of what those take.
+    std::vector<uint64_t> OfValue;
+    std::vector<uint64_t> Asked;
+  };
+  mutable ByteDemand Demanded;
   /// What undemandedArguments() found of the function analyze() was
   /// given: no argument the liveness has where the function starts.
   uint64_t UndemandedArguments = 0;
