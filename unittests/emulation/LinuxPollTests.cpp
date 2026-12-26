@@ -321,6 +321,31 @@ TEST_P(LinuxPoll, MissingReadObservationReportsAcceptedBytesAcrossAliases) {
   EXPECT_EQ(Kernel->clock().elapsed(), 0u);
 }
 
+TEST_P(LinuxPoll, UnknownReadObservationDoesNotPublishEarlierWriteReadiness) {
+  auto &C = Options.LinuxNetwork->Connections.front();
+  C.Receive.clear();
+  C.ReceiveEOF = false;
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+  require(cpu().write(Base + 128, C.ExpectedSend));
+  ASSERT_EQ(call(ServiceKind::SendTo, 4, Base + 128, 2), 2u);
+
+  // One contracted byte remains, so the write interest alone is ready.
+  entry(0, 4, 4);
+  ASSERT_EQ(call(ServiceKind::Poll, Base + 256, 1, 1), 1u);
+  ASSERT_EQ(events(0), 4u);
+
+  entry(0, 4, 4);
+  entry(1, 3, 1);
+  EXPECT_FALSE(call(ServiceKind::Poll, Base + 256, 2, 1));
+  EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
+                               "(TCP connection index 0, read readiness), "
+                               "sent bytes 2");
+  EXPECT_EQ(events(0), 0xa5a5u);
+  EXPECT_EQ(events(1), 0xa5a5u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 0u);
+}
+
 TEST_P(LinuxPoll, UnknownReadinessAndClosedDescriptorsNeverBecomeTimeouts) {
   auto &C = Options.LinuxNetwork->Connections[0];
   C.Receive.clear();
