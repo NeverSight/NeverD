@@ -105,6 +105,60 @@ Slice readSlice(const SymContext &Ctx, SymRef R, WorkBudget &Budget) {
   return F;
 }
 
+// Reconstruct the bits used by a product independently from the
+// interval decoder. Undo the actual operations on a bit mask. Reject
+// any live sign padding or disconnected selection.
+Slice checkedField(const SymContext &Ctx, SymRef V, WorkBudget &Budget) {
+  const unsigned Width = Ctx.width(V);
+  if (Ctx.isVar(V))
+    return {V, 0, Width, 0, false};
+  Slice Whole{V, 0, Width, 0, false};
+  llvm::APInt Mask = llvm::APInt::getAllOnes(Width);
+  unsigned Right = 0;
+  while (true) {
+    const auto Op = Ctx.op(V);
+    const auto W = Ctx.width(V);
+    if (!Budget.consume(llvm::APInt::getNumWords(W)))
+      return {};
+    if (Op == SymOp::And && Ctx.numOperands(V) == 2 &&
+        Ctx.isConst(Ctx.operand(V, 0))) {
+      Mask &= Ctx.constValue(Ctx.operand(V, 0));
+      V = Ctx.operand(V, 1);
+      continue;
+    }
+    if (Op == SymOp::ZExt || Op == SymOp::SExt) {
+      const auto Narrow = Ctx.width(Ctx.operand(V, 0));
+      if (Op == SymOp::SExt && Mask.getActiveBits() > Narrow)
+        break;
+      if (W == Width && Mask.isShiftedMask())
+        Whole = {V, Mask.countr_zero(), Mask.getActiveBits(), Right, false};
+      Mask = Mask.trunc(Narrow);
+    } else if (Op == SymOp::Extract) {
+      const auto Offset = Ctx.node(V).Aux;
+      const auto Wide = Ctx.width(Ctx.operand(V, 0));
+      if (Wide > Width)
+        break;
+      Mask = Mask.zext(Wide);
+      Mask <<= Offset;
+      Right += Offset;
+    } else if ((Op == SymOp::LShr || Op == SymOp::AShr) &&
+               Ctx.isConst(Ctx.operand(V, 1))) {
+      const unsigned N = Ctx.constWords(Ctx.operand(V, 1)).front();
+      if (Op == SymOp::AShr && W < Width && Mask.countl_zero() < N)
+        break;
+      Mask <<= N;
+      Right += N;
+    } else
+      break;
+    V = Ctx.operand(V, 0);
+  }
+  if (Ctx.width(V) != Width)
+    return Whole;
+  if (!Mask.isShiftedMask())
+    return {};
+  return {V, Mask.countr_zero(), Mask.getActiveBits(), Right, false};
+}
+
 using Suffix = std::pair<SymRef, unsigned>;
 using Product = llvm::SmallVector<Suffix, 4>;
 
@@ -411,7 +465,13 @@ struct SliceSum {
       unsigned Begin, End;
     };
     std::array<MaskRun, limits::kStructuralFactorMaxTerms> RunsByMask{};
-    const size_t Storage = Terms.size() * sizeof(Band) + sizeof(RunsByMask);
+    struct OperandView {
+      SymRef Value;
+      Slice Field;
+    };
+    std::array<OperandView, limits::kStructuralFactorMaxTerms> ViewsByOperand{};
+    const size_t Storage = Terms.size() * sizeof(Band) + sizeof(RunsByMask) +
+                           sizeof(ViewsByOperand);
     if (Bytes < Storage || !Budget.canConsume(Work))
       return {};
     auto Masked = [&](SymRef V) {
@@ -423,49 +483,81 @@ struct SliceSum {
              Ctx.isConst(Ctx.operand(V, 1));
     };
     auto ReadMask = [&](SymRef V, Slice &F) {
-      F.Word = Ctx.operand(V, 1);
       auto Mask = Ctx.operand(V, 0);
       auto &Run = RunsByMask[Mask.index() % RunsByMask.size()];
-      if (Run.Bits == Mask) {
-        F.Begin = Run.Begin;
-        F.End = Run.End;
-        return true;
+      if (Run.Bits != Mask) {
+        Work += Blocks;
+        unsigned Begin, End;
+        if (!Budget.canConsume(Work) ||
+            !maskInterval(Ctx.constWords(Mask), Begin, End))
+          return false;
+        Run = {Mask, Begin, End};
       }
-      Work += Blocks;
-      if (!Budget.canConsume(Work))
-        return false;
-      if (!maskInterval(Ctx.constWords(Mask), F.Begin, F.End))
-        return false;
-      Run = {Mask, F.Begin, F.End};
+      F.Begin = std::max(F.Begin, Run.Begin);
+      F.End = std::min(F.End, Run.End);
       return true;
     };
+    // Walk from the product to the source. [Begin, End) stays in
+    // the current operand's coordinates; Right records only discarded
+    // low bits. A mask can clip either end at any stage.
     auto Read = [&](SymRef V) -> Slice {
-      Slice F{V, 0, Width, 0, false};
-      if (Ctx.op(V) == SymOp::ZExt &&
-          Ctx.op(Ctx.operand(V, 0)) == SymOp::Extract) {
-        auto E = Ctx.operand(V, 0);
-        const unsigned A = Ctx.node(E).Aux;
-        return {Ctx.operand(E, 0), A, A + Ctx.width(E), A, false};
-      }
-      const bool OuterMask = Masked(V);
-      if (OuterMask && !ReadMask(V, F))
+      auto &Hit = ViewsByOperand[V.index() % ViewsByOperand.size()];
+      if (Hit.Value == V)
+        return Hit.Field;
+      // The first mask/shift or extend/extract pair is one field read.
+      // Bound deeper chains even when they repeatedly change width.
+      if (!Budget.canConsume(++Work))
         return {};
-      if (Shifted(F.Word)) {
-        F.Right = Ctx.constWords(Ctx.operand(F.Word, 1)).front();
-        F.Word = Ctx.operand(F.Word, 0);
-        // With the right shift restored, even arithmetic sign fill is
-        // outside the result. Intersect in source coordinates.
-        if (!OuterMask && Masked(F.Word)) {
-          if (!ReadMask(F.Word, F))
+      Slice F{V, 0, Width, 0, false};
+      Slice Whole = F;
+      unsigned Depth = 0;
+      while (true) {
+        auto Node = F.Word;
+        auto Op = Ctx.op(Node);
+        if (Masked(Node)) {
+          if (!ReadMask(Node, F)) {
+            if (Ctx.width(Node) == Width || !Budget.canConsume(Work))
+              return {};
+            break;
+          }
+        } else if (Op == SymOp::ZExt || Op == SymOp::SExt) {
+          const auto Source = Ctx.operand(Node, 0);
+          const auto W = Ctx.width(Source);
+          if (Op == SymOp::SExt && F.End > W)
+            break;
+          // A plain extension of a narrow input is itself a valid
+          // product axis. Keep it if no full-width source emerges.
+          if (Ctx.width(Node) == Width)
+            Whole = F;
+          F.End = std::min(F.End, W);
+        } else if (Op == SymOp::Extract) {
+          if (Ctx.width(Ctx.operand(Node, 0)) > Width)
+            break;
+          const auto Offset = Ctx.node(Node).Aux;
+          F.Begin += Offset;
+          F.End += Offset;
+          F.Right += Offset;
+        } else if (Shifted(Node)) {
+          const auto W = Ctx.width(Node);
+          const unsigned N = Ctx.constWords(Ctx.operand(Node, 1)).front();
+          // Restoring this shift puts sign fill outside the result
+          // only at full width. Narrow sign bits can still be live.
+          if (Op == SymOp::AShr && W < Width && F.End > W - N)
+            break;
+          if (F.Begin >= W - N)
             return {};
-          F.Begin = std::max(F.Begin, F.Right);
-        } else {
-          if (F.Begin >= Width - F.Right)
-            return {};
-          F.Begin += F.Right;
-          F.End = std::min(F.End, Width - F.Right) + F.Right;
-        }
+          F.Begin += N;
+          F.End = std::min(F.End, W - N) + N;
+          F.Right += N;
+        } else
+          break;
+        if (F.Begin >= F.End || (++Depth > 2 && !Budget.canConsume(++Work)))
+          return {};
+        F.Word = Ctx.operand(Node, Op == SymOp::And ? 1 : 0);
       }
+      if (Ctx.width(F.Word) != Width)
+        F = Whole;
+      Hit = {V, F};
       return F;
     };
     size_t Corners = 0, MaxFields = 0;
@@ -492,7 +584,6 @@ struct SliceSum {
         if (V == Previous) {
           Fields.push_back(Fields.back());
         } else {
-          ++Work;
           auto F = Read(V);
           if (!F.Word || F.Begin >= F.End)
             return {};
@@ -1751,15 +1842,22 @@ struct SliceSum {
         Bytes -= sizeof(Part);
         Parts.push_back({&It->second, Power, Negative});
       }
-      if (Copies != 1) {
-        // Only full-width scales are grouped. Modular wrap is exact here.
-        if (Words * sizeof(uint64_t) > Bytes || !Budget.consume(Words))
-          return false;
-        auto Total = Scale;
+      // Zeros includes Power plus the low zeros of this suffix product.
+      // The latter are a property of the key, so every contribution to
+      // the proof can use the same reduced precision, regardless of its
+      // scale or sign. Keep native weights in their original limb.
+      const unsigned Bits = CheckingBands && Width > 64
+                                ? std::max(64u, Width - Zeros + Power)
+                                : Width;
+      if (Copies == 1 && Scale.getBitWidth() <= Bits)
+        return It->second.accumulate(Scale, Power, Negative, Bits, Budget);
+      const size_t Limbs = llvm::APInt::getNumWords(Bits);
+      if (Limbs * sizeof(uint64_t) > Bytes || !Budget.consume(Limbs))
+        return false;
+      auto Total = Scale.sextOrTrunc(Bits);
+      if (Copies != 1)
         Total *= uint64_t(Copies);
-        return It->second.accumulate(Total, Power, Negative, Width, Budget);
-      }
-      return It->second.accumulate(Scale, Power, Negative, Width, Budget);
+      return It->second.accumulate(Total, Power, Negative, Bits, Budget);
     }
     const auto &F = Fields.front();
     // The independent check has already removed every right shift.
@@ -1906,7 +2004,8 @@ struct SliceSum {
         if (Bytes < EntryBytes)
           return false;
         Bytes -= EntryBytes;
-        F = readSlice(Ctx, V, Budget);
+        F = CheckingBands ? checkedField(Ctx, V, Budget)
+                          : readSlice(Ctx, V, Budget);
         if (!F.Word)
           return false;
         Views.try_emplace(V.index(), F);
@@ -2204,10 +2303,13 @@ bool proveBandProduct(SymContext &Ctx, SymRef Before, SymRef After,
   WorkBudget Proof(llvm::SaturatingMultiply(
       Words * Nodes, static_cast<size_t>(Opts.VerifySamples - 1)));
   const auto Storage = Ctx.numOperands(Before) * sizeof(SymRef);
-  if (Opts.MaxTableBytes < Storage + Words * sizeof(uint64_t))
+  // While projecting a field, the current mask and the next literal
+  // can both be live alongside the coefficient table.
+  const auto Scratch = 2 * Words * sizeof(uint64_t);
+  if (Opts.MaxTableBytes < Storage + Scratch)
     return false;
-  SliceSum Check{Ctx, Proof, Opts.MaxTableBytes - Storage, Width, Words,
-                 {},  {}};
+  SliceSum Check{
+      Ctx, Proof, Opts.MaxTableBytes - Storage - Scratch, Width, Words, {}, {}};
   Check.CheckingBands = true;
   auto Factors = Check.unscaled(After);
   if (Factors.size() > limits::kMaxSliceProductFactors)
