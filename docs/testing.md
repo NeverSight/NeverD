@@ -17692,9 +17692,14 @@ image on an x86-64 Linux host, it then compiles each function the rewrite
 covers and runs it beside the function's own machine code, mapped from the
 image, on the same pseudo-random arguments and memory. Both sides must fault
 or not fault together, write the same memory and, where the text returns a
-value, return the same. A function the text calls runs as machine code on
-both sides, so this is the check of what the text says a call is passed and
-what it says survives the call. The rewrite takes the address of a frame slot as C
+value, return the same, compared as wide as the heading declares the result:
+beside a narrow one a register holds whatever the code left there, and the
+summary counts the trials where that is not zero. A function the text calls
+runs as machine code on both sides, so this is the check of what the text
+says a call is passed and what it says survives the call. What such a call
+gives is cut to the type the callee's heading declares, as C would, so a
+heading narrower than what a caller reads shows as a disagreement of the
+caller. The rewrite takes the address of a frame slot as C
 does, a pointer of the slot's type, so the run checks the text's arithmetic on
 it.
 A parameter the heading declares narrower than its register is a variable of
