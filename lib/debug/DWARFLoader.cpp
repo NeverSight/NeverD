@@ -26,6 +26,7 @@
 #include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/SymbolSpelling.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/types/DWARFCallingConvention.h"
 
@@ -356,6 +357,12 @@ struct DWARFDebugContext::Impl {
   mutable std::map<va_t, std::optional<GoRegisterResults>> GoRegisterResultsAt;
   std::map<va_t, std::vector<AuthenticatedRecordParameter>> RecordParameters;
   llvm::Triple::ArchType MachineArch = llvm::Triple::UnknownArch;
+  /// Where the object's symbols say GCC put a copy of a function with
+  /// parameters of its own (namesChangedCopy): the section of a relocatable
+  /// object, whose sections all start at zero, and the address in it.  Read
+  /// before the units, whose readers share it.
+  using SectionedAddress = std::pair<uint64_t, va_t>;
+  std::shared_ptr<const llvm::DenseSet<SectionedAddress>> ChangedCopies;
 
   using AddressRange = std::pair<va_t, va_t>;
 
@@ -448,6 +455,14 @@ struct DWARFDebugContext::Impl {
   SourceABIValueLocation parameterEntryLocation(llvm::DWARFDie Param,
                                                 va_t Entry) const;
   static DeclaredTypeResolution resolveDeclaredType(llvm::DWARFDie Die);
+  /// Whether the code of the subprogram \p Die, entered at \p Entry of the
+  /// section \p Section, takes other parameters than those the DIE lists, one
+  /// to a position: the optimizer dropped some, folded a constant into the
+  /// body or passes what a pointer addressed in its place.  Its symbol says so
+  /// (GCC), its calling convention (LLVM), or a list that is not the declared
+  /// function's.
+  bool changedParameters(llvm::DWARFDie Die, uint64_t Section,
+                         va_t Entry) const;
   static bool visitWordParameters(
       llvm::DWARFDie Die, unsigned Word,
       llvm::function_ref<bool(llvm::DWARFDie, uint16_t, bool)> Visit);
@@ -704,6 +719,35 @@ dwarfFramePointerRegister(llvm::Triple::ArchType Arch) {
   }
 }
 
+/// Where \p Object's symbols name a copy of a function with parameters of its
+/// own (DWARFDebugContext::Impl::ChangedCopies).
+static std::shared_ptr<const llvm::DenseSet<std::pair<uint64_t, va_t>>>
+changedCopies(const llvm::object::ObjectFile &Object) {
+  auto Copies = std::make_shared<llvm::DenseSet<std::pair<uint64_t, va_t>>>();
+  const bool Relocatable = Object.isRelocatableObject();
+  for (const llvm::object::SymbolRef &Symbol : Object.symbols()) {
+    auto Name = Symbol.getName();
+    if (!Name) {
+      llvm::consumeError(Name.takeError());
+      continue;
+    }
+    if (!namesChangedCopy(*Name))
+      continue;
+    auto Address = Symbol.getAddress();
+    auto Section = Symbol.getSection();
+    if (Address && Section && *Section != Object.section_end())
+      Copies->insert({Relocatable
+                          ? (*Section)->getIndex()
+                          : llvm::object::SectionedAddress::UndefSection,
+                      *Address});
+    if (!Address)
+      llvm::consumeError(Address.takeError());
+    if (!Section)
+      llvm::consumeError(Section.takeError());
+  }
+  return Copies;
+}
+
 std::unique_ptr<DWARFDebugContext>
 DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
                         BinaryFormat Format, DWARFLoadTrust Trust,
@@ -816,6 +860,7 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
   uint64_t LargestUnit = 0;
   for (const auto &Unit : Ctx->PImpl->DwarfCtx->info_section_units())
     LargestUnit = std::max(LargestUnit, Unit->getLength());
+  Ctx->PImpl->ChangedCopies = changedCopies(*Obj);
   Ctx->PImpl->parseCompileUnits(*Obj);
   Ctx->PImpl->Object = std::move(Obj);
   Ctx->PImpl->Readers = std::make_unique<DWARFReaderPool>(
@@ -2185,6 +2230,51 @@ DWARFDebugContext::Impl::declaredTypeDie(llvm::DWARFDie Die) const {
              : llvm::DWARFDie();
 }
 
+/// Whether the formals the concrete function \p Die lists are those of the
+/// abstract instance it was made from, in the instance's order.  It may leave
+/// some out: a constructor of a class with virtual bases lists `__vtt_parm`
+/// only where it takes one.  GCC lists what the code of a changed copy still
+/// takes ahead of what it dropped, and a formal it took apart twice.
+static bool listsFormalsInOrder(llvm::DWARFDie Die) {
+  using namespace llvm::dwarf;
+  const auto Origin =
+      Die.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+  if (!Origin)
+    return true;
+  auto Next = Origin.begin();
+  const auto End = Origin.end();
+  for (const llvm::DWARFDie Child : Die.children()) {
+    if (Child.getTag() != DW_TAG_formal_parameter)
+      continue;
+    const auto Formal =
+        Child.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
+    if (!Formal)
+      continue;
+    while (Next != End && *Next != Formal)
+      ++Next;
+    if (Next == End)
+      return false;
+    ++Next;
+  }
+  return true;
+}
+
+bool DWARFDebugContext::Impl::changedParameters(llvm::DWARFDie Die,
+                                                uint64_t Section,
+                                                va_t Entry) const {
+  using namespace llvm::dwarf;
+  constexpr uint64_t Linked = llvm::object::SectionedAddress::UndefSection;
+  if (ChangedCopies && (ChangedCopies->contains({Section, Entry}) ||
+                        ChangedCopies->contains({Linked, Entry})))
+    return true;
+  // A function that "does not obey standard calling conventions": LLVM's
+  // mark on one it dropped or promoted arguments of.  Its abstract instance
+  // carries the mark where it was inlined too.
+  return toUnsigned(Die.findRecursively(DW_AT_calling_convention),
+                    DW_CC_normal) == DW_CC_nocall ||
+         !listsFormalsInOrder(Die);
+}
+
 // GCC can emit a concrete out-of-line copy of an inlined C function.
 // Use the prototype only if every concrete formal names the corresponding
 // abstract formal. Equal arity alone doesn't exclude a specialized clone.
@@ -3083,7 +3173,15 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
         ParamDie.isValid() ? signatureType(ParamDie, Records) : nullptr;
     Sym.Params.emplace_back(std::move(Name), std::move(Type));
   }
-  Sym.PlatformConvention = platformConvention(Die);
+  // What the DIE lists is what the declared function takes.  No convention
+  // places it where the code takes something else.
+  const auto EntryRange =
+      llvm::find_if(*DwarfRanges, [&](const llvm::DWARFAddressRange &Range) {
+        return Range.LowPC <= Addr && Addr < Range.HighPC;
+      });
+  Sym.PlatformConvention =
+      platformConvention(Die) &&
+      !changedParameters(Die, EntryRange->SectionIndex, Addr);
   if (goRegisterABIFunction(Die, Addr))
     Sym.CallConv = DebugCallConv::GoRegisterABI;
   Sym.ParamEntryLocations = parameterEntryLocations(Die, Addr);
@@ -3176,6 +3274,7 @@ void DWARFDebugContext::Impl::parseCompileUnits(
       if (!Part->DwarfCtx || Part->DwarfCtx->getNumCompileUnits() != Units)
         return;
       Part->MachineArch = MachineArch;
+      Part->ChangedCopies = ChangedCopies;
       Part->DwarfStackPointerReg = DwarfStackPointerReg;
       Part->DwarfFramePointerReg = DwarfFramePointerReg;
       Part->AuthenticatedObjectExtents = AuthenticatedObjectExtents;

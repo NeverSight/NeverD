@@ -1171,8 +1171,8 @@ bool MedLLVMEmitter::entryRegisterUnspecified(const MedVar &V) const {
   const std::optional<FunctionSym> Source =
       Dbg->resolveFunction(CurMedFunc->Entry);
   return Source && Source->Addr == CurMedFunc->Entry &&
-         Source->PlatformConvention && Source->ParamEntryLocations.empty() &&
-         !Source->IsVariadic && (Source->ReturnType || !Source->Params.empty());
+         Source->takesParamsInOrder() && !Source->IsVariadic &&
+         (Source->ReturnType || !Source->Params.empty());
 }
 
 llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,

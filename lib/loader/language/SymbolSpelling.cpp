@@ -14,6 +14,9 @@
 
 #include "SymbolSpellingDetail.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+
 #include <cstdlib>
 #include <utility>
 
@@ -48,6 +51,21 @@ std::pair<SymbolScheme, llvm::StringRef> classify(llvm::StringRef Name) {
 }
 
 } // namespace
+
+bool neverd::namesChangedCopy(llvm::StringRef Name) {
+  // No C identifier or mangled name holds a '.'.  Behind the first are GCC's
+  // words for what it did, each with the number of the copy.
+  llvm::StringRef Rest = Name.split('.').second;
+  while (!Rest.empty()) {
+    const auto [Word, Next] = Rest.split('.');
+    const llvm::StringRef Number = Next.split('.').first;
+    if ((Word == "isra" || Word == "constprop" || Word == "part") &&
+        !Number.empty() && llvm::all_of(Number, llvm::isDigit))
+      return true;
+    Rest = Next;
+  }
+  return false;
+}
 
 std::string symbol_spelling::joinStemWords(llvm::ArrayRef<std::string> Words) {
   std::string Stem;

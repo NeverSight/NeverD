@@ -8,6 +8,9 @@ add_neverd_unittest(NeverDDebugInfoTests
   DebugInfo
   Loader
   Support
+
+  LINK_LIBS
+  LLVMObjectYAML
 )
 
 target_include_directories(NeverDDebugInfoTests PRIVATE

@@ -81,7 +81,7 @@ variadicCallArguments(const FunctionSym &Function, Arch A, BinaryFormat F) {
   if (!Function.IsVariadic ||
       (!Function.PrototypeFromHeader && !Function.PrototypeFromCLibrary &&
        !isUserFunctionDeclaration(Function)) ||
-      !Function.PlatformConvention || !Function.ParamEntryLocations.empty() ||
+      !Function.takesParamsInOrder() ||
       (Function.CallConv != DebugCallConv::Unknown &&
        Function.CallConv != DebugCallConv::Cdecl) ||
       F != BinaryFormat::COFF ||

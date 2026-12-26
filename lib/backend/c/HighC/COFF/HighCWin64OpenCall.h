@@ -21,8 +21,7 @@ namespace neverd::c_detail {
 
 inline bool hasOnlyWin64SymbolName(const FunctionSym &Sym) {
   return !Sym.ReturnType && Sym.Params.empty() && !Sym.IsVariadic &&
-         Sym.PlatformConvention && Sym.ParamEntryLocations.empty() &&
-         Sym.CallConv == DebugCallConv::Unknown &&
+         Sym.takesParamsInOrder() && Sym.CallConv == DebugCallConv::Unknown &&
          !Sym.ExplicitEntryDeclaration && !Sym.PrototypeFromHeader &&
          !Sym.PrototypeFromCLibrary && Sym.PrototypeLibrary.empty() &&
          Sym.PrototypeDeclaration.empty();

@@ -8754,6 +8754,17 @@ only by `DW_AT_abstract_origin`, and a variable is defined only by
 for the signature, the authenticated record parameter, the local's width and
 the data object's size, where the loader used to guess `int32_t`.
 
+`DWARFChangedCopies.*` builds copies of one declared function whose code takes
+other parameters, told by GCC's symbol, by LLVM's `DW_CC_nocall` or by the
+order of the listed parameters alone, among copies that take the declared ones.
+It reads them with one worker and with several, and from an object file whose
+sections all start at zero. In `NativeCallSignatures.*`,
+`CodeWithParametersOfItsOwnIsCalledWithWhatItTakes` calls such code on both C
+routes: with the one argument it takes, and without the name, enumerator or
+pointer type of the declared parameter at that position.
+`AnObjectForCodeWithParametersOfItsOwnStaysWhole` passes it an array where the
+declared function takes a pointer to a smaller record.
+
 `MapFileTest.*` holds every safety fixture's linker MAP against its image, all
 six reading as consistent, changes a section's size or a link.exe build stamp
 to see another build refused, and reads GNU ld's file-aligned PE section sizes

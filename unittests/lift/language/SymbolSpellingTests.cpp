@@ -209,6 +209,19 @@ TEST(SymbolSpelling, ObjCMethodsTakeTheGnuRuntimeName) {
     EXPECT_EQ(symbolScheme(Name), SymbolScheme::None) << Name;
 }
 
+TEST(SymbolSpelling, GCCNamesItsCopiesWithParametersOfTheirOwn) {
+  for (const char *Name : {"pop.isra.0", "copy.constprop.12", "walk.part.0",
+                           "show.constprop.0.isra.0", "scan.part.3.cold",
+                           "_ZN1a1bEi.isra.0", "sum.lto_priv.0.constprop.1"})
+    EXPECT_TRUE(namesChangedCopy(Name)) << Name;
+  // Another symbol of the whole function, or a part of it entered by a jump,
+  // and names that hold the words without GCC's number.
+  for (const char *Name :
+       {"", "pop", "pop.cold", "pop.localalias", "sum.lto_priv.0", "main.part",
+        "isra.0", "part", "main.isra.x", "main.constprop.", ".part", "a..0"})
+    EXPECT_FALSE(namesChangedCopy(Name)) << Name;
+}
+
 TEST(SymbolSpelling, UnmangledNamesReadAsTheyAre) {
   for (const char *Name : {"printf", "main.main", "fmt.(*pp).doPrintf",
                            "foo.constprop.0", "__libc_start_main"}) {

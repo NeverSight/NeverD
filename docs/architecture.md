@@ -5010,6 +5010,22 @@ inherited declaration. The reader does not substitute a four-byte integer.
 Consumers that require a complete source signature must reject that missing
 parameter; its independently declared return contract remains available.
 
+An optimizer may give a function's code other parameters than the function
+declares, and DWARF goes on listing the declared ones. GCC's `pop.isra.0` takes
+the members it reads in place of the pointer to them, `copy.constprop.0` has
+lost an argument every call passes the same constant for, and LLVM drops the
+arguments no code reads. The reader tells such code by the symbol at its entry
+(`namesChangedCopy`), by `DW_CC_nocall`, LLVM's mark, or by a list of
+parameters that is not the declared function's in its order; a constructor
+that only leaves `__vtt_parm` out keeps the order. It clears
+`FunctionSym::PlatformConvention` for it, as for a language with a convention
+of its own, so the stated names, types and number of parameters bind nothing by
+position: calls pass what the code takes, and its definition names its own
+parameters. The stated result stays. A reader that finds the declared parameter
+of an argument by its position asks `FunctionSym::takesParamsInOrder` first.
+The calls used to be printed by the declared list, which shifted arguments and
+left a trap for each one the code no longer takes.
+
 The locals of a function are read when a query first needs them, not at load:
 kept for every function they would be a second copy of the location lists. The
 queries come from every worker at once, and an LLVM `DWARFContext` fills its
