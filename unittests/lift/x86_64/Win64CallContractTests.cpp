@@ -10660,3 +10660,79 @@ TEST(Win64CallContract, ASmallRecordByReferenceBindsItsResultPointer) {
     EXPECT_NE(Source.find("return result;"), std::string::npos) << Source;
   }
 }
+
+/// The C source of both views of the functions at \p Entries of \p Img.
+std::vector<std::pair<const char *, std::string>>
+bothViews(const BinaryImage &Img, const std::set<va_t> &Entries) {
+  std::vector<std::pair<const char *, std::string>> Views;
+  for (const bool LLVM : {false, true}) {
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.OnlyFunctionEntries = Entries;
+    Opts.LiftMode = LLVM;
+    Opts.SourceProjection = LLVM;
+    const PipelineResult Lifted = Pipeline().run(Img, Ctx, Opts);
+    EXPECT_TRUE(Lifted.Success) << Lifted.Error;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    if (!LLVM)
+      EXPECT_TRUE(HighCEmitter().emit(Lifted.HighFuncs, Out, COptions));
+    else if (Lifted.LlvmModule)
+      EXPECT_TRUE(LLVMCEmitter().emit(*Lifted.LlvmModule, Out, COptions,
+                                      nullptr, &Img));
+    Out.flush();
+    Views.emplace_back(LLVM ? "LLVM-C" : "HighC", std::move(Source));
+  }
+  return Views;
+}
+
+TEST(Win64CallContract, ADirectCallPassesTheVectorOfASharedPosition) {
+  // An argument's position names an integer and a vector register.  The
+  // routine takes a double there, while the integer register still holds a
+  // parameter of the caller that shares the position:
+  //   double doubles(double a, int b) { return weigh(a, b + b) * 2; }
+  //   double swapped(int a, double b) { return weigh(b, a); }
+  constexpr va_t Weigh = Text, Doubles = Text + 0x10, Swapped = Text + 0x40;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  // addsd xmm0, xmm0; addsd xmm0, xmm1; ret
+  put(Code, Weigh, {0xF2, 0x0F, 0x58, 0xC0, 0xF2, 0x0F, 0x58, 0xC1, 0xC3});
+  const auto Calls = [&](va_t At, const std::vector<uint8_t> &Setup,
+                         const std::vector<uint8_t> &Behind) {
+    std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+    Body.insert(Body.end(), Setup.begin(), Setup.end());
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(At + Body.size() + 4, Weigh))
+      Body.push_back(B);
+    Body.insert(Body.end(), Behind.begin(), Behind.end());
+    Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+    put(Code, At, Body);
+  };
+  // xorps xmm1, xmm1; cvtsi2sd xmm1, edx; addsd xmm1, xmm1
+  Calls(Doubles,
+        {0x0F, 0x57, 0xC9, 0xF2, 0x0F, 0x2A, 0xCA, 0xF2, 0x0F, 0x58, 0xC9},
+        {0xF2, 0x0F, 0x58, 0xC0}); // addsd xmm0, xmm0
+  // xorps xmm2, xmm2; cvtsi2sd xmm2, ecx; movaps xmm0, xmm1; movaps xmm1, xmm2
+  Calls(Swapped,
+        {0x0F, 0x57, 0xD2, 0xF2, 0x0F, 0x2A, 0xD1, 0x0F, 0x28, 0xC1, 0x0F, 0x28,
+         0xCA},
+        {});
+  const BinaryImage Img = makeImage(
+      Code, {{Weigh, "weigh"}, {Doubles, "doubles"}, {Swapped, "swapped"}}, {});
+  for (const auto &[View, Source] : bothViews(Img, {Weigh, Doubles, Swapped})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source + R"(
+int main(void) {
+  if (((double (*)(double, int))(void *)doubles)(1.5, 3) != 18) return 1;
+  return ((double (*)(int, double))(void *)swapped)(5, 2.25) != 9.5;
+}
+)",
+                                                {Level, "-std=gnu17"});
+  }
+}

@@ -1881,7 +1881,9 @@ bool loadsStackPointerBefore(const BinaryImage &Img, const LowBlock &Block,
 /// the authorizer's context into RDI and RCX's successor R9 and leaves the
 /// four between as it got them.  A register the setup writes and then reads
 /// holds the function's own value, a base the target is loaded through or
-/// the target itself, and proves nothing below it.
+/// the target itself, and proves nothing below it.  On Windows x64 the two
+/// banks share their positions: one whose vector register the setup writes
+/// passes that, and no integer register the caller was entered with.
 std::vector<uint64_t> forwardedArgumentRegisters(const BinaryImage &Img,
                                                  const LowBlock &Block,
                                                  size_t Call) {
@@ -1907,7 +1909,12 @@ std::vector<uint64_t> forwardedArgumentRegisters(const BinaryImage &Img,
         return static_cast<int>(K);
     return -1;
   };
-  std::vector<bool> Written(Arguments.size()), ReadAgain(Arguments.size());
+  const llvm::ArrayRef<uint64_t> SharedVectors =
+      Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF
+          ? getTargetRegInfo(Img.Arch).floatingParamRegs(Img.abiFormat())
+          : llvm::ArrayRef<uint64_t>();
+  std::vector<bool> Written(Arguments.size()), ReadAgain(Arguments.size()),
+      VectorWritten(Arguments.size());
   for (size_t I = Begin; I <= Call && I < Block.Ops.size(); ++I) {
     const LowOp &Op = Block.Ops[I];
     for (unsigned In = 0; In < Op.NumInputs; ++In)
@@ -1919,6 +1926,10 @@ std::vector<uint64_t> forwardedArgumentRegisters(const BinaryImage &Img,
       Written[K] = true;
       ReadAgain[K] = false;
     }
+    if (Op.Output.isReg())
+      if (const auto *At = llvm::find(SharedVectors, Op.Output.Offset);
+          At != SharedVectors.end())
+        VectorWritten[At - SharedVectors.begin()] = true;
   }
   int Highest = -1;
   for (size_t K = 0; K < Arguments.size(); ++K)
@@ -1926,7 +1937,7 @@ std::vector<uint64_t> forwardedArgumentRegisters(const BinaryImage &Img,
       Highest = static_cast<int>(K);
   std::vector<uint64_t> Forwarded;
   for (int K = 0; K < Highest; ++K)
-    if (!Written[K])
+    if (!Written[K] && !VectorWritten[K])
       Forwarded.push_back(Arguments[K]);
   return Forwarded;
 }

@@ -3748,9 +3748,20 @@ void recoverCallAbi(
       // floating-point register arguments; such slots must be assembled as
       // stack arguments (after the FP arguments), not as register arguments.
       std::vector<bool> FromStackScan(MaxArgs, false);
+      // A call to a positional routine that takes floating arguments has them
+      // all bound, each in its register (LowToMed).  The integer register that
+      // shares such a position, the caller's own parameter perhaps (`double
+      // f(double a, int b) { return g(a, b * 2.5); }` holds b there), is no
+      // argument.
+      const bool BoundPositions =
+          Convention && Convention->PositionalArgumentSlots &&
+          Op.CalleeVectorSlots && !CI.ArgumentsInCalleeRegisterOrder &&
+          HandedOnRegisters == 0 && Op.CalleeRegisterArgs >= 0 &&
+          Op.CalleeRegisterArgs <= static_cast<int>(IntParamRegs.size()) &&
+          Op.NumInputs >= 1u + Op.CalleeRegisterArgs;
       // The checked prefix and proven register tail already passed through
       // SSA. Keep those values when no setup write exists in this block.
-      if (HeaderVariadic || SummarizedIntegerOperands)
+      if (HeaderVariadic || SummarizedIntegerOperands || BoundPositions)
         for (int K = 0;
              K < Op.CalleeRegisterArgs && K < MaxArgs && K + 1 < Op.NumInputs;
              ++K) {
@@ -5762,7 +5773,7 @@ void recoverCallAbi(
                   llvm::none_of(Func.Params, [&](const MedVar &P) {
                     return P.RegOff == Found[Position].RegOff;
                   });
-              if ((SummarizedIntegerOperands &&
+              if (((SummarizedIntegerOperands || BoundPositions) &&
                    Position < Op.CalleeRegisterArgs) ||
                   (!SpeculativeIncoming &&
                    !callLeftovers().containsForRegister(

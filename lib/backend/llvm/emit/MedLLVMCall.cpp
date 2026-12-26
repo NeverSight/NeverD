@@ -2489,8 +2489,12 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     std::vector<llvm::Type *> ParamTys;
     for (size_t AI = 0; AI < Args.size(); ++AI) {
       bool IsFP = CI && AI < CI->Args.size() &&
-                  CI->Args[AI].Kind == MedVar::Reg &&
-                  ITRI.isFPArgReg(CI->Args[AI].RegOff);
+                  ((CI->Args[AI].Kind == MedVar::Reg &&
+                    ITRI.isFPArgReg(CI->Args[AI].RegOff)) ||
+                   // An operand bound to a vector register before SSA stays
+                   // one where the value it holds took the register's place.
+                   (Op.vectorArgumentWidth(AI + 1) && AI + 1 < Op.NumInputs &&
+                    CI->Args[AI] == Op.Inputs[AI + 1]));
       bool IsVariadicTail =
           IsVariadicCall && AI >= static_cast<size_t>(CI->VarArgFixedCount);
       if (CI &&
