@@ -184,3 +184,160 @@ class PackageCliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def write_elf(path: Path, machine: int = 62) -> None:
+    """Write a minimal ELF64 little-endian header with the given e_machine."""
+    header = bytearray(64)
+    header[:4] = b"\x7fELF"
+    header[4] = 2  # ELFCLASS64
+    header[5] = 1  # ELFDATA2LSB
+    header[6] = 1
+    header[16:18] = (3).to_bytes(2, "little")  # ET_DYN
+    header[18:20] = machine.to_bytes(2, "little")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(header))
+
+
+READELF_LIBNEVERD = """
+Dynamic section at offset 0x100 contains 3 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libpython3.12.so.1.0]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN]
+"""
+
+
+class LinuxDependencyTests(unittest.TestCase):
+    def test_system_library_check_keeps_libpython(self):
+        for path in ("/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0",
+                     "/lib/aarch64-linux-gnu/libpython3.12.so.1.0",
+                     "/usr/lib/libpython3.13.so.1.0",
+                     "/usr/lib/libpython3.12.so",
+                     "C:\\Windows\\System32\\python312.dll",
+                     "/Library/Frameworks/Python.framework/Versions/3.12/Python"):
+            with self.subTest(path=path):
+                self.assertFalse(pack.is_system_library(path))
+        for path in ("/lib/x86_64-linux-gnu/libc.so.6",
+                     "/usr/lib/x86_64-linux-gnu/libstdc++.so.6",
+                     "/lib/aarch64-linux-gnu/libm.so.6",
+                     "/lib64/ld-linux-x86-64.so.2",
+                     "libc.so.6",
+                     "libm.so.6",
+                     "C:\\Windows\\System32\\kernel32.dll",
+                     "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                     "/usr/lib/libSystem.B.dylib"):
+            with self.subTest(path=path):
+                self.assertTrue(pack.is_system_library(path))
+
+    def test_elf_dependencies_use_readelf_when_ldd_cannot_inspect_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory) / "libneverd.so"
+            write_elf(library, machine=183)
+
+            def fake_run(command):
+                if command[0] == "ldd":
+                    return "\tnot a dynamic executable\n"
+                if Path(command[0]).name in ("readelf", "llvm-readelf"):
+                    return READELF_LIBNEVERD
+                return ""
+
+            with mock.patch.object(pack, "run_text", side_effect=fake_run), \
+                    mock.patch.object(pack.shutil, "which", side_effect=lambda name: "/usr/bin/" + name):
+                self.assertEqual(pack.elf_dependencies(library),
+                                 ["libpython3.12.so.1.0", "libc.so.6"])
+                self.assertEqual(pack.ldd_dependencies(library), [])
+
+    def test_collect_runtime_bundles_cross_arch_libpython_from_search_dirs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            staged_bin = root / "payload" / "bin"
+            build_lib = root / "build" / "lib"
+            host_lib = root / "host"
+            write_elf(staged_bin / "libneverd.so", machine=183)
+            write_elf(build_lib / "libpython3.12.so.1.0", machine=183)
+            # A host-architecture library with the same name must not be picked.
+            write_elf(host_lib / "libpython3.12.so.1.0", machine=62)
+
+            def fake_run(command):
+                if command[0] == "ldd":
+                    return "\tnot a dynamic executable\n"
+                if Path(command[0]).name in ("readelf", "llvm-readelf"):
+                    if Path(command[-1]).name == "libneverd.so":
+                        return READELF_LIBNEVERD
+                    return "Dynamic section at offset 0x100 contains 0 entries:\n"
+                return ""
+
+            with mock.patch.object(pack, "run_text", side_effect=fake_run), \
+                    mock.patch.object(pack.shutil, "which", side_effect=lambda name: "/usr/bin/" + name), \
+                    mock.patch.object(pack, "elf_host_machine", return_value=62):
+                runtime = pack.collect_runtime(
+                    [staged_bin / "libneverd.so"], [host_lib, build_lib])
+            self.assertEqual(runtime, [build_lib / "libpython3.12.so.1.0"])
+            self.assertEqual(pack.elf_identity(runtime[0]), (2, 183))
+
+    def test_collect_runtime_bundles_system_libpython_for_native_arch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_elf(root / "bin" / "libneverd.so", machine=62)
+            system_python = root / "usr" / "lib" / "libpython3.12.so.1.0"
+            write_elf(system_python, machine=62)
+
+            def fake_run(command):
+                if command[0] == "ldd":
+                    return ("\tlibpython3.12.so.1.0 => " + str(system_python) + " (0x0)\n"
+                            "\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x0)\n")
+                return ""
+
+            # readelf unavailable: fall back to the sonames reported by ldd.
+            with mock.patch.object(pack, "run_text", side_effect=fake_run), \
+                    mock.patch.object(pack.shutil, "which", return_value=None), \
+                    mock.patch.object(pack, "elf_host_machine", return_value=62):
+                self.assertEqual(pack.elf_dependencies(root / "bin" / "libneverd.so"),
+                                 ["libpython3.12.so.1.0", "libc.so.6"])
+                runtime = pack.collect_runtime([root / "bin" / "libneverd.so"], [])
+            self.assertEqual(runtime, [system_python])
+
+    def test_linux_staging_drops_unused_icu_and_harness_but_keeps_libpython(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build_bin = root / "build" / "bin"
+            for name in ("neverd", "neverd-mcp", "neverd-harness", "ndh"):
+                write_elf(build_bin / name, machine=62)
+            for name in ("libneverd.so", "libicudata.so.73.2", "libicuuc.so.73.2",
+                         "libicui18n.so.73.2"):
+                write_elf(build_bin / name, machine=62)
+            needed = {
+                "neverd": ["libneverd.so", "libc.so.6"],
+                "neverd-mcp": ["libneverd.so", "libc.so.6"],
+                "libneverd.so": ["libpython3.12.so.1.0", "libc.so.6"],
+            }
+
+            def fake_run(command):
+                if Path(command[0]).name in ("readelf", "llvm-readelf"):
+                    names = needed.get(Path(command[-1]).name, [])
+                    return "Dynamic section at offset 0x100 contains 1 entries:\n" + "".join(
+                        f" 0x0000000000000001 (NEEDED)             Shared library: [{n}]\n"
+                        for n in names)
+                return ""
+
+            # libpython is only available from the system library directory.
+            system_lib = root / "usr-lib"
+            write_elf(system_lib / "libpython3.12.so.1.0", machine=62)
+            original_search_dirs = pack.elf_search_dirs
+
+            def search_dirs(owner, search):
+                return [*original_search_dirs(owner, search), system_lib]
+
+            payload = root / "payload"
+            payload.mkdir()
+            with mock.patch.object(pack, "run_text", side_effect=fake_run), \
+                    mock.patch.object(pack.shutil, "which",
+                                      side_effect=lambda name: "/usr/bin/readelf" if "readelf" in name else None), \
+                    mock.patch.object(pack, "elf_search_dirs", side_effect=search_dirs):
+                pack.stage_payload(build_bin.parent, payload, "linux-x86_64")
+            names = {path.name for path in (payload / "bin").iterdir()}
+            self.assertIn("libneverd.so", names)
+            self.assertIn("libpython3.12.so.1.0", names)
+            self.assertFalse({n for n in names if "icu" in n}, names)
+            self.assertFalse(names & {"neverd-harness", "ndh"}, names)
