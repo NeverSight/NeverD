@@ -21059,9 +21059,12 @@ view for both the load and the comparison.
 For a named, aligned array in linked x86 kernel `.rodata`, the
 individual string targets need not have symbols. Publish the slots as
 absolute data pointers only when the retained section relocation run
-covers every word exactly once and each word points back into that
-section. Require the linked target to agree with the explicit addend
-on amd64. Do not infer missing fields from adjacent addresses.
+covers both endpoints and every nonzero word exactly once. Each
+relocated word must point back into that section and agree with the
+explicit addend on amd64. Keep unrelocated interior zero words null.
+A register MOV can name the table only when its own retained absolute
+field identifies the exact validated base. This does not tag other
+occurrences of the number or a seed with just a section addend.
 
 For the i386 inline fallback in `padata_do_parallel`, the work object's
 parallel method receives the object in EAX. Require the method load from

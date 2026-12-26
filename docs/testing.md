@@ -9350,8 +9350,13 @@ subsequent calls, not just the first delimiter string.
 
 For a linked array of pointers to unnamed strings, move both targets
 and dereference each element. Check i386 REL and amd64 RELA separately.
-Gaps, duplicate fields, patched bytes, wrong owners or relocation types
-and conflicting addends must not publish the array.
+Reject a missing endpoint, an unrelocated nonzero word, duplicate
+fields, patched bytes, wrong owners or types and conflicting addends.
+For a sparse flag-name table, test both the populated entries and an
+interior null slot. Pass its base through a register and read the
+strings in the callee; the bytes of the pointer array itself can look
+like printable text in one link layout. An unrelated immediate with
+the same bits must not acquire the relocation.
 
 Compile i386 callers with `-mregparm=3`. Execute the original atomic64
 read helper with distinct EAX and ECX inputs, without a register shim;

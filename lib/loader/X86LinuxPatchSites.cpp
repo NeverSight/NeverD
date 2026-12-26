@@ -105,11 +105,13 @@ void indexLinkedRun(const BinaryImage &Image, size_t First,
 
 // A named array of pointers to anonymous data has no object symbol for
 // the individual targets. Retained absolute relocations against .rodata
-// still identify every pointer. A missing, overlapping or unsupported
-// field disqualifies the entire array, not just one initializer.
+// still identify every pointer. Permit interior null slots between two
+// proven pointers, but not a missing field for a nonzero word or an
+// unproven prefix or suffix. Reject a bad array as a whole.
 void linkedPointerArrays(BinaryImage &Image, const Section &Data,
                          RelocationRun Run,
-                         const llvm::DenseMap<va_t, uint64_t> &Objects) {
+                         const llvm::DenseMap<va_t, uint64_t> &Objects,
+                         X86LinuxPatchSites &Sites) {
   const unsigned Word = Image.getPointerSize();
   const bool Wide = Word == 8;
   const unsigned Type =
@@ -122,7 +124,7 @@ void linkedPointerArrays(BinaryImage &Image, const Section &Data,
       continue;
     auto Field = llvm::lower_bound(
         Fields, Start, [](const auto &R, va_t At) { return R.Address < At; });
-    if (Size / Word > size_t(Fields.end() - Field) || Field->Address != Start ||
+    if (Field == Fields.end() || Field->Address != Start ||
         (Field != Fields.begin() && Start - std::prev(Field)->Address < Word) ||
         Image.hasBytePatchIn(Start, Size))
       continue;
@@ -130,12 +132,15 @@ void linkedPointerArrays(BinaryImage &Image, const Section &Data,
     if (!Bytes)
       continue;
     const size_t First = Slots.size();
-    for (uint64_t Offset = 0; Offset < Size; Offset += Word, ++Field) {
+    uint64_t Offset = 0;
+    for (; Offset < Size && Field != Fields.end(); Offset += Word) {
+      const auto Target = readPtr(Bytes + Offset, Wide);
+      if (!Target && Offset + Word < Size && Field->Address > Start + Offset)
+        continue;
       if (Field->Address != Start + Offset || Field->Type != Type ||
           !Field->ELF->Symbol)
         break;
       const auto &Sym = *Field->ELF->Symbol;
-      const auto Target = readPtr(Bytes + Offset, Wide);
       if (Sym.Type != llvm::ELF::STT_SECTION || !Sym.isDefined() ||
           Sym.SectionIndex >= llvm::ELF::SHN_LORESERVE ||
           Sym.Value != Data.VA || !Data.contains(Target) ||
@@ -143,10 +148,13 @@ void linkedPointerArrays(BinaryImage &Image, const Section &Data,
                     Target - Sym.Value != uint64_t(Field->Addend))))
         break;
       Slots.push_back({Field->Address, Target, Data.VA});
+      ++Field;
     }
-    if (Slots.size() - First != Size / Word ||
+    if (Offset != Size ||
         (Field != Fields.end() && Field->Address - Start < Size))
       Slots.resize(First);
+    else
+      Sites.PointerArrays.try_emplace(Start, Size);
   }
   recordAbsolutePointerRelocations(Image, Slots);
 }
@@ -326,7 +334,7 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
   }
 
   if (DataRun && DataRun->Count)
-    linkedPointerArrays(Image, *Rodata, *DataRun, Arrays);
+    linkedPointerArrays(Image, *Rodata, *DataRun, Arrays, Sites);
 
   // A mutable cursor or callback and a code literal naming the same
   // object must compare equal even when the unit is relocated. Record

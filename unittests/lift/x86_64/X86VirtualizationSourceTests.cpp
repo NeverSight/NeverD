@@ -16595,6 +16595,106 @@ TEST(X86LinuxKernelSource, RetainedImmediateMovesTheStackCursorNotItsTwin) {
   }
 }
 
+static RelocationEntry linkedStringSlot(BinaryImage &I, unsigned Slot,
+                                        unsigned Ordinal, unsigned Offset) {
+  const bool Wide = I.Arch == Arch::X64;
+  const unsigned At = Slot * I.getPointerSize();
+  auto *Bytes = I.Segments.back().Data.data() + At;
+  if (Wide)
+    llvm::support::endian::write64le(Bytes, SiteTable + Offset);
+  else
+    llvm::support::endian::write32le(Bytes, SiteTable + Offset);
+  RelocationEntry R;
+  R.Address = SiteTable + At;
+  R.SectionName = Wide ? ".rela.rodata" : ".rel.rodata";
+  R.HasExplicitAddend = Wide;
+  R.Addend = Wide ? Offset : 0;
+  R.Type =
+      Wide ? unsigned(llvm::ELF::R_X86_64_64) : unsigned(llvm::ELF::R_386_32);
+  R.ELF.emplace().Ordinal = Ordinal;
+  auto &Sym = R.ELF->Symbol.emplace();
+  Sym.Type = llvm::ELF::STT_SECTION;
+  Sym.SectionIndex = 2;
+  Sym.Value = SiteTable;
+  return R;
+}
+
+TEST(X86LinuxKernelSource, CallArgumentOwnsOnlyItsLinkedTableOperand) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    const bool Wide = A == Arch::X64;
+    SCOPED_TRACE(Wide);
+    const unsigned Word = Wide ? 8 : 4;
+    // Pass the same bits twice. Only the first register names the array;
+    // the second has no relocation. The callee reads the first slot.
+    std::vector<uint8_t> Code = Wide ? std::vector<uint8_t>{0x48, 0xc7, 0xc7}
+                                     : std::vector<uint8_t>{0xb8};
+    const auto Field = Entry + Code.size();
+    Code.insert(Code.end(), {0, 0x20, 0, 0});
+    if (Wide)
+      Code.insert(Code.end(), {0x48, 0xc7, 0xc6});
+    else
+      Code.push_back(0xba);
+    Code.insert(Code.end(), {0, 0x20, 0, 0, 0xe8, 1, 0, 0, 0, 0xc3});
+    const auto Callee = Code.size();
+    if (Wide)
+      Code.insert(Code.end(), {0x48, 0x8b, 7, 0x48, 0x31, 0xf0, 0xc3});
+    else
+      Code.insert(Code.end(), {0x8b, 0, 0x31, 0xd0, 0xc3});
+    auto I = linkedSiteImage(A, std::move(Code), ".rodata", 96);
+    I.LoadsAtLinkAddress = true;
+    I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
+    I.Symbols.front().Size = Callee;
+    I.addSymbol("consume", Entry + Callee, Wide ? 7 : 5, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("names", SiteTable, 3 * Word).Origin = NameOrigin::Stated;
+    // The middle slot is a null pointer without a relocation.
+    I.Relocations.push_back(linkedStringSlot(I, 0, 0, 32));
+    I.Relocations.push_back(linkedStringSlot(I, 2, 1, 48));
+    RelocationEntry R;
+    R.Address = Field;
+    R.SectionName = Wide ? ".rela.text" : ".rel.text";
+    R.HasExplicitAddend = Wide;
+    R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
+                  : unsigned(llvm::ELF::R_386_32);
+    auto &Sym = R.ELF.emplace().Symbol.emplace();
+    Sym.Type = llvm::ELF::STT_SECTION;
+    Sym.SectionIndex = 2;
+    Sym.Value = SiteTable;
+    I.Relocations.push_back(std::move(R));
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(I.X86LinuxSites);
+    EXPECT_EQ(I.X86LinuxSites->PointerArrays.lookup(SiteTable), 3 * Word);
+    EXPECT_FALSE(I.DataPtrRelocSlots.count(SiteTable + Word));
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          bool Found = false;
+          for (const auto &B : F.Blocks)
+            for (size_t J = 0; J < B.Ops.size(); ++J) {
+              const auto &Op = B.Ops[J];
+              if (Op.Opcode != NdOp::CALL)
+                continue;
+              Found = true;
+              const auto *Call = F.findCall(B.Id, J);
+              const auto Args = Call ? llvm::ArrayRef(Call->Args)
+                                     : llvm::ArrayRef(Op.Inputs)
+                                           .take_front(Op.NumInputs)
+                                           .drop_front();
+              ASSERT_EQ(Args.size(), 2u) << C.str();
+              EXPECT_EQ(Args[0].ConstVal, SiteTable);
+              EXPECT_EQ(Args[0].Provenance,
+                        ConstantAddressProvenance::DataAddress);
+              EXPECT_EQ(Args[0].AddressOwnerVA, SiteTable);
+              EXPECT_EQ(Args[1].ConstVal, SiteTable);
+              EXPECT_EQ(Args[1].Provenance, ConstantAddressProvenance::Unknown);
+            }
+          EXPECT_TRUE(Found) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap"));
+        },
+        Entry + Callee);
+  }
+}
+
 TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
   enum Case {
     Valid,
@@ -16604,13 +16704,14 @@ TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
     WrongKind,
     Patched,
     WrongAddend,
-    Sparse
+    MissingSuffix,
+    NonzeroGap
   };
   for (bool Wide : {false, true}) {
     SCOPED_TRACE(Wide);
     const unsigned WordBytes = Wide ? 8 : 4;
     for (auto K : {Valid, Missing, Duplicate, WrongOwner, WrongKind, Patched,
-                   WrongAddend, Sparse}) {
+                   WrongAddend, MissingSuffix, NonzeroGap}) {
       SCOPED_TRACE(K);
       if (K == WrongAddend && !Wide)
         continue;
@@ -16624,38 +16725,26 @@ TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
                                  ".rodata", 96);
       I.LoadsAtLinkAddress = true;
       I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
-      I.addSymbol("names", SiteTable, (K == Sparse ? 3 : 2) * WordBytes)
+      I.addSymbol("names", SiteTable,
+                  (K == MissingSuffix || K == NonzeroGap ? 3 : 2) * WordBytes)
           .Origin = NameOrigin::Stated;
       auto *Bytes = I.Segments.back().Data.data();
+      if (K == NonzeroGap)
+        Bytes[WordBytes] = 1;
       for (unsigned J = 0; J != 2; ++J) {
         const unsigned Offset = 32 + 16 * J;
-        if (Wide)
-          llvm::support::endian::write64le(Bytes + J * 8, SiteTable + Offset);
-        else
-          llvm::support::endian::write32le(Bytes + J * 4, SiteTable + Offset);
+        auto R = linkedStringSlot(I, K == NonzeroGap ? 2 * J : J, J, Offset);
         const llvm::StringRef Word = J ? "selected" : "alternate";
         std::copy(Word.begin(), Word.end(), Bytes + Offset);
         if (K == Missing && J)
           continue;
-        RelocationEntry R;
-        R.Address = SiteTable + J * WordBytes;
-        R.SectionName = Wide ? ".rela.rodata" : ".rel.rodata";
         if (K == WrongOwner && J)
           R.SectionName = Wide ? ".rela.data" : ".rel.data";
-        R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_64)
-                      : unsigned(llvm::ELF::R_386_32);
         if (K == WrongKind && J)
           R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_PC32)
                         : unsigned(llvm::ELF::R_386_PC32);
-        if (Wide) {
-          R.HasExplicitAddend = true;
-          R.Addend = Offset + (K == WrongAddend && J);
-        }
-        R.ELF.emplace().Ordinal = J;
-        auto &Sym = R.ELF->Symbol.emplace();
-        Sym.Type = llvm::ELF::STT_SECTION;
-        Sym.SectionIndex = 2;
-        Sym.Value = SiteTable;
+        if (K == WrongAddend && J)
+          ++R.Addend;
         I.Relocations.push_back(R);
         if (K == Duplicate && J)
           I.Relocations.push_back(R);
@@ -16663,8 +16752,8 @@ TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
       if (K == Patched)
         I.BytePatchRanges.emplace_back(SiteTable + 5, 1);
       readX86LinuxPatchSites(I);
-      for (unsigned Offset : {0u, WordBytes})
-        EXPECT_EQ(I.DataPtrRelocSlots.count(SiteTable + Offset), K == Valid);
+      for (unsigned Offset : {0u, WordBytes, 2 * WordBytes})
+        EXPECT_EQ(I.DataPtrRelocSlots.count(SiteTable + Offset), K == Valid && Offset < 2 * WordBytes);
       if (K == Valid)
         checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
           EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
