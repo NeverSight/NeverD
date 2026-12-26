@@ -39,7 +39,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 ## 選項與結果
 
-選項是最多 64 KiB 的 JSON 物件。未知/null 欄位、型別錯誤、字串內嵌 NUL、非正數限制都會遭拒。
+選項是 JSON 物件，中繼資料上限為 64 KiB，總大小上限為 34880 KiB。經驗證的 Android DEX、日誌寫入資料、Linux 一般檔案、標準輸入和離線 TCP/UDP 資料，每個位元組的兩個十六進位字元不計入中繼資料。TCP 和 UDP 共用 1 MiB 的解碼資料額度。對端位址和 JSON 跳脫開銷仍計入中繼資料。未知/null 欄位、型別錯誤、字串內嵌 NUL、非正數限制都會遭拒。
 
 | 選項 | 預設值 | 契約 |
 |---|---|---|
@@ -177,7 +177,7 @@ x64 的 `arch_prctl` 支援 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS`、`ARC
 
 各次開啟擁有獨立游標；Bionic、`syscall`、原始陷阱和 guest 執行緒共用描述符表。關閉後重用最低可用編號。支援唯讀 `open/openat`、`read/close` 及一般 `lseek`，可選 `O_CLOEXEC` 和架構對應的 `O_LARGEFILE`。只有 Bionic 轉換 errno。讀取故障保留已複製前綴；stdin 只含 `stdin_hex` 宣告的內容。相對名稱從已宣告的 `working_directory` 起算：`open`/`openat` 像從目錄 FD 出發一樣逐段走訪，包括 `.` 與 `..`；其他路徑服務把不含 `..` 的名稱接在其後；沒有該宣告時停止。目錄、寫入與連結需要各自的明確宣告。
 
-C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
+C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON 中繼資料 ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 
 零長度讀取的位址可以等於使用者位址範圍的末端。先驗證原始位址範圍，再檢查檔案位置加原始長度是否超過 `INT64_MAX`；超過時即使已到 EOF 也回傳 `EINVAL`，游標保持不變。
 

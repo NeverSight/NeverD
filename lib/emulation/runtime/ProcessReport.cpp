@@ -66,6 +66,7 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
   if (!Object)
     return invalid(field::ObjectRequired);
   ProcessOptions Options;
+  uint64_t NetworkPayloadBytes = 0;
   for (const auto &[Key, V] : *Object) {
     const llvm::StringRef Name = Key;
     if (Name == field::Darwin) {
@@ -104,7 +105,7 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
       continue;
     }
     if (Name == field::LinuxNetwork) {
-      auto Network = linuxNetworkOptionsFromJSON(V);
+      auto Network = linuxNetworkOptionsFromJSON(V, NetworkPayloadBytes);
       if (!Network)
         return Network.takeError();
       Options.LinuxNetwork = std::move(*Network);
@@ -199,9 +200,10 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
     return invalid(field::UnknownField, Name);
   }
   // Only payloads already admitted by their decoded-byte owners earn wire
-  // capacity. Paths, other binary fields, whitespace and JSON escape
-  // overhead remain metadata; no field name alone grants an exemption.
-  uint64_t EncodedPayloadBytes = 0;
+  // capacity. Paths, peers, other binary fields, whitespace and JSON
+  // escape overhead remain metadata. Reuse the network validator's total
+  // rather than walking the stream, packet and event lists again.
+  uint64_t EncodedPayloadBytes = NetworkPayloadBytes * 2;
   if (Options.Android)
     for (const auto &Image : Options.Android->DexImages)
       EncodedPayloadBytes += Image.size() * 2;

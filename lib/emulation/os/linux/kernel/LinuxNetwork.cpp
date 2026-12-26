@@ -94,7 +94,8 @@ uint16_t networkAddressFamily(llvm::ArrayRef<uint8_t> Address) {
     return Family;
   return 0;
 }
-llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options) {
+llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options,
+                                   uint64_t *PayloadBytes) {
   using ::neverd::limits::emulation::kMaxNetworkConnections;
   const auto Streams = Options.Connections.size();
   const auto Datagrams = Options.DatagramConnections.size();
@@ -187,6 +188,8 @@ llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options) {
   for (size_t I = 0; I != Datagrams; ++I)
     if (auto E = ValidateDatagram(Options.DatagramConnections[I]))
       return ConnectionError(std::move(E), "UDP", I);
+  if (PayloadBytes)
+    *PayloadBytes = Bytes;
   return llvm::Error::success();
 }
 

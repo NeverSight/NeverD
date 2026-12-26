@@ -39,7 +39,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 ## 옵션과 결과
 
-옵션은 최대 64 KiB JSON 객체입니다. 알 수 없는/null 필드, 잘못된 유형, 문자열 안의 NUL, 양수가 아닌 한도는 거부됩니다.
+옵션은 JSON 객체로, 메타데이터는 최대 64 KiB, 전체 크기는 최대 34880 KiB입니다. 검증된 Android DEX, 로그 쓰기 데이터, Linux 일반 파일, 표준 입력 및 오프라인 TCP/UDP 데이터는 바이트당 두 개의 16진수 문자를 메타데이터에서 제외합니다. 디코딩한 TCP와 UDP 데이터의 합계는 1 MiB로 제한합니다. 상대 주소와 JSON 이스케이프로 늘어난 크기는 메타데이터에 포함합니다. 알 수 없는/null 필드, 잘못된 유형, 문자열 안의 NUL, 양수가 아닌 한도는 거부됩니다.
 
 | 옵션 | 기본값 | 계약 |
 |---|---|---|
@@ -179,7 +179,7 @@ x64 `arch_prctl`은 `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS`, `ARCH_GET_GS`�
 
 각 open은 독립된 위치를 가지며 Bionic, `syscall`, 원시 트랩과 guest 스레드는 설명자 표를 공유합니다. close 후 가장 작은 빈 번호를 재사용합니다. 읽기 전용 `open/openat`, `read/close`, 일반 `lseek`, `O_CLOEXEC`와 아키텍처별 `O_LARGEFILE`을 지원합니다. Bionic만 errno를 변환합니다. 읽기 오류는 복사한 접두부를 보존합니다. stdin에는 `stdin_hex`로 선언한 내용만 있습니다. 상대 이름은 선언한 `working_directory`에서 시작하며, `open`/`openat`은 디렉터리 FD에서처럼 `.`와 `..`를 포함해 따라가고, 다른 경로 서비스는 `..`가 없는 이름을 거기에 이어 붙입니다. 선언이 없으면 중지합니다. 디렉터리, 쓰기와 링크는 명시적 선언이 필요합니다.
 
-C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
+C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON 메타데이터 ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 
 길이가 0인 읽기는 사용자 주소 범위의 끝에서 시작할 수 있습니다. 원래 주소 범위를 검증한 뒤 파일 위치와 원래 요청 길이의 합이 `INT64_MAX`를 초과하면 EOF에서도 `EINVAL`을 반환하며 커서는 바뀌지 않습니다.
 

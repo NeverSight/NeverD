@@ -39,7 +39,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 ## Optionen und Ergebnisse
 
-Optionen sind ein JSON-Objekt bis 64 KiB. Unbekannte/null-Felder, falsche Typen, eingebettete NULs und nichtpositive Limits werden abgelehnt.
+Das JSON-Objekt für die Optionen darf 64 KiB Metadaten und insgesamt 34880 KiB enthalten. Bei geprüften Android-DEX-Abbildern und Protokollschreibvorgängen, regulären Linux-Dateien, Standardeingabe und Offline-TCP/UDP-Daten zählen zwei Hexadezimalzeichen je Byte nicht zu den Metadaten. TCP und UDP teilen sich 1 MiB dekodierter Nutzdaten. Gegenstellenadressen und der Mehraufwand für JSON-Escapes zählen als Metadaten. Unbekannte/null-Felder, falsche Typen, eingebettete NULs und nichtpositive Limits werden abgelehnt.
 
 | Option | Standard | Vertrag |
 |---|---|---|
@@ -179,7 +179,7 @@ Die eigene TID der aktuellen Aufgabe bezeichnet ebenfalls ihre Prozessgruppe, au
 
 Jedes Öffnen hat einen eigenen Cursor; Bionic, `syscall`, rohe Traps und Gastthreads teilen Deskriptoren. Schließen erlaubt die Wiederverwendung der kleinsten freien Nummer. Unterstützt werden schreibgeschütztes `open/openat`, `read/close`, normales `lseek`, `O_CLOEXEC` und das architekturspezifische `O_LARGEFILE`. Nur Bionic wandelt errno um. Lesefehler erhalten das kopierte Präfix. stdin enthält nur, was `stdin_hex` deklariert. Relative Namen beginnen beim deklarierten `working_directory`: `open`/`openat` gehen sie wie von einem Verzeichnis-FD ab, einschließlich `.` und `..`, andere Pfaddienste hängen Namen ohne `..` daran an; ohne Arbeitsverzeichnis stoppen sie. Verzeichnisse, Schreiben und Links brauchen ihre expliziten Deklarationen.
 
-C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
+C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON-Metadaten ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 
 Ein Lesezugriff der Länge null darf an der Grenze des Benutzeradressraums beginnen. Nach Prüfung des ursprünglichen Adressbereichs führt eine Dateiposition plus ursprünglicher Anforderungslänge oberhalb von `INT64_MAX` auch bei EOF zu `EINVAL`; der Cursor bleibt unverändert.
 

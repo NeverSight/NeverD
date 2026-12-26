@@ -18,6 +18,7 @@
 #include "os/linux/kernel/LinuxFiles.h"
 
 #include "neverd/dalvik/Limits.h"
+#include "neverd/emulation/Limits.h"
 #include "neverd/emulation/ProcessReport.h"
 #include "neverd/emulation/ProcessReportFields.h"
 
@@ -3477,6 +3478,55 @@ TEST(ProcessReport, DexWireBudgetPreservesTheMetadataAndDecodedByteBounds) {
     EXPECT_EQ(llvm::toString(Rejected.takeError()), field::TooLarge);
   }
 }
+TEST(ProcessReport, NetworkWireBudgetChargesPeersAndEscapeOverhead) {
+  // TCP send, legacy receive, a receive event, two nonempty UDP datagrams
+  // and a UDP receive event contribute six chunks. The escaped digit still
+  // earns only one hex character; peers and JSON syntax earn none.
+  const std::string Chunk(16384, 'a');
+  const std::string Peer = R"("peer_hex":"020023297f0000010000000000000000")";
+  std::string Text = R"({"linux_network":{"connections":[{)" + Peer +
+                     R"(,"expected_send_hex":"\u0061)" + Chunk.substr(1) +
+                     R"(","receive_hex":")" + Chunk + R"("},{)" + Peer +
+                     R"(,"receive_events":[{"receive_hex":")" + Chunk +
+                     R"("}]}],"datagram_connections":[{)" + Peer +
+                     R"(,"expected_datagrams":[")" + Chunk + R"(","",")" +
+                     Chunk + R"("],"receive_events":[{"receive_hex":")" +
+                     Chunk + R"("}]}]}})";
+  const size_t WireLimit = field::JSONMetadataLimit + 6 * Chunk.size();
+  ASSERT_LT(Text.size(), WireLimit);
+  Text.resize(WireLimit, ' ');
+  auto Exact = processOptionsFromJSON(Text);
+  ASSERT_TRUE(bool(Exact)) << llvm::toString(Exact.takeError());
+  ASSERT_TRUE(Exact->LinuxNetwork);
+  const auto &N = *Exact->LinuxNetwork;
+  ASSERT_EQ(N.Connections.size(), 2u);
+  EXPECT_EQ(N.Connections.front().ExpectedSend.size(), Chunk.size() / 2);
+  ASSERT_EQ(N.DatagramConnections.size(), 1u);
+  ASSERT_EQ(N.DatagramConnections.front().ExpectedSend.size(), 3u);
+  EXPECT_TRUE(N.DatagramConnections.front().ExpectedSend[1].empty());
+  auto Excess = processOptionsFromJSON(Text + " ");
+  ASSERT_FALSE(bool(Excess));
+  EXPECT_EQ(llvm::toString(Excess.takeError()), field::TooLarge);
+}
+
+TEST(ProcessReport, NetworkWireBudgetKeepsOneDecodedLimitAcrossProtocols) {
+  const size_t Limit = ::neverd::limits::emulation::kMaxNetworkInputBytes;
+  const std::string Prefix =
+      R"({"linux_network":{"connections":[{"peer_hex":"020023297f0000010000000000000000","expected_send_hex":")" +
+      std::string(2 * (Limit - 1), 'b') +
+      R"("}],"datagram_connections":[{"peer_hex":"020023297f0000010000000000000000","expected_datagrams":[")";
+  const std::string Suffix = R"("]}]}})";
+  auto Exact = processOptionsFromJSON(Prefix + "cc" + Suffix);
+  ASSERT_TRUE(bool(Exact)) << llvm::toString(Exact.takeError());
+  ASSERT_TRUE(Exact->LinuxNetwork);
+  EXPECT_EQ(Exact->LinuxNetwork->Connections.front().ExpectedSend.size(),
+            Limit - 1);
+  auto Excess = processOptionsFromJSON(Prefix + "ccdd" + Suffix);
+  ASSERT_FALSE(bool(Excess));
+  EXPECT_EQ(llvm::toString(Excess.takeError()),
+            "offline network byte limit exceeded (UDP connection index 0)");
+}
+
 TEST(ProcessReport, LinuxFileWireBudgetPreservesMetadataAndDecodedBounds) {
   const size_t FileLimit = 16u * 1024u * 1024u;
   const std::string Prefix =

@@ -41,7 +41,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 ## 选项与结果
 
-选项为不超过 64 KiB 的 JSON object。未知或 null 字段、类型无效、字符串内含 NUL、非正数限制都会被拒绝。
+选项是 JSON 对象，元数据上限为 64 KiB，总大小上限为 34880 KiB。已验证的 Android DEX、日志写入数据、Linux 普通文件、标准输入和离线 TCP/UDP 数据，每字节的两个十六进制字符不计入元数据。TCP 和 UDP 共用 1 MiB 的解码数据额度。对端地址和 JSON 转义开销仍计入元数据。未知或 null 字段、类型无效、字符串内含 NUL、非正数限制都会被拒绝。
 
 | 选项 | 默认值 | 约定 |
 |---|---|---|
@@ -179,7 +179,7 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 
 每次打开建立独立游标，所有 guest 线程、Bionic、`syscall` 与原始陷阱共用描述符表；关闭释放最低可用编号。0–2 初始保留 stdin/stdout/stderr，stdin 没有默认内容。支持只读 `open/openat`、`read/close` 和普通 `lseek`，可选 `O_CLOEXEC` 及架构对应的 `O_LARGEFILE`。Bionic 单独处理 errno。读取故障保留已复制前缀，EOF 不探测目标映射。stdin 只含 `stdin_hex` 声明的内容。相对名称从已声明的 `working_directory` 起算：`open`/`openat` 像从目录 FD 出发一样逐段遍历，包括 `.` 和 `..`；其他路径服务把不含 `..` 的名称接在其后；没有该声明时停止。目录、写入和链接需要各自的显式声明，未知形式仍不支持。
 
-`descriptor_limit`: 3–4096 (256). `files`: ≤ 256. `path`: < 4096 bytes; component ≤ 255 bytes. Total bytes + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Complete contract / 完整约定](../process-emulation.md#explicit-memory-files).
+`descriptor_limit`: 3–4096 (256). `files`: ≤ 256. `path`: < 4096 bytes; component ≤ 255 bytes. Total bytes + paths + NUL ≤ 16 MiB; JSON 元数据 ≤ 64 KiB. [Complete contract / 完整约定](../process-emulation.md#explicit-memory-files).
 
 零长度读取的地址可以等于用户地址范围的末端。先验证原始地址范围，再检查文件位置加原始长度是否超过 `INT64_MAX`；超过时即使已到 EOF 也返回 `EINVAL`，游标保持不变。
 

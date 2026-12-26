@@ -39,7 +39,7 @@ output = bytes.fromhex(report["stdout_hex"])
 
 ## Opzioni e risultati
 
-Le opzioni sono un oggetto JSON massimo 64 KiB. Campi sconosciuti/null, tipi errati, NUL incorporati e limiti non positivi vengono rifiutati.
+L’oggetto JSON delle opzioni ammette 64 KiB di metadati e 34880 KiB in totale. Sono esclusi dai metadati due caratteri esadecimali per byte convalidato delle immagini DEX e delle scritture nei log di Android, dei file regolari e dell’ingresso standard di Linux e dei dati TCP/UDP offline. Il limite di 1 MiB di dati decodificati è condiviso tra TCP e UDP. Gli indirizzi dei peer e i caratteri aggiuntivi di escape JSON restano metadati. Campi sconosciuti/null, tipi errati, NUL incorporati e limiti non positivi vengono rifiutati.
 
 | Opzione | Predefinito | Contratto |
 |---|---|---|
@@ -179,7 +179,7 @@ Il TID della stessa attività corrente identifica anche il suo gruppo, inclusi i
 
 Ogni apertura ha un cursore indipendente; Bionic, `syscall`, trap e thread guest condividono i descrittori. La chiusura rende riutilizzabile il numero libero più basso. Sono ammessi `open/openat` in sola lettura, `read/close`, `lseek` ordinario, `O_CLOEXEC` e l’`O_LARGEFILE` dell’architettura. Solo Bionic converte errno. I fault di lettura conservano il prefisso copiato. stdin contiene solo ciò che dichiara `stdin_hex`. I nomi relativi partono dalla `working_directory` dichiarata: `open`/`openat` li percorrono come da un FD di directory, compresi `.` e `..`, e gli altri servizi di percorso vi uniscono nomi senza `..`; senza di essa si fermano. Directory, scritture e link richiedono le loro dichiarazioni esplicite.
 
-C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
+C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; Metadati JSON ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 
 Una lettura di lunghezza zero può iniziare al limite dello spazio utente. Dopo la verifica dell’intervallo di indirizzi originale, se la posizione del file più la lunghezza richiesta supera `INT64_MAX`, viene restituito `EINVAL` anche a EOF, senza modificare il cursore.
 

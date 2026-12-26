@@ -1402,9 +1402,10 @@ DEX images. This is an explicit classpath for this workload; the model never
 searches the host, phone, APK store or network. The Android API 28 profile admits
 versions 035, 037, 038 and 039, at most 16 images, 4096 supplied classes across
 all images and 1 MiB of input, further
-limited by the process memory allowance. The process JSON contract reserves
-2 MiB for this hexadecimal payload in addition to its 64 KiB metadata budget;
-other fields and escape overhead receive no extra allowance. The shared DEX reader checks container
+limited by the process memory allowance. The process JSON contract counts
+up to 2 MiB of DEX hex outside its 64 KiB metadata budget. Escape overhead
+still counts as metadata, and the total wire limit is shared with all other
+payloads. The shared DEX reader checks container
 checksums, metadata, instruction boundaries and code flow before native guest
 constructors run. Duplicate definitions and platform class replacements fail.
 The reader's existing annotation and format restrictions also apply.

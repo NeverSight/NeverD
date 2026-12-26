@@ -24470,10 +24470,12 @@ which delegates refill, write, seek and close to this same kernel owner. Neither
 the JSON adapter nor a private workload supplies a second descriptor table.
 
 `processOptionsFromJSON` owns request wire accounting for every frontend.
-Only validated DEX and Linux regular-file bytes earn hexadecimal payload
-capacity beyond the metadata ceiling. The Android and Linux input owners
-retain their independent decoded and aggregate budgets; strings, paths,
-other binary fields and JSON escape overhead remain metadata. The C ABI
+Validated Android DEX and log writes, Linux regular files, standard input
+and offline TCP/UDP data share the hexadecimal payload allowance. The Linux
+network validator returns its decoded payload total during admission, so
+the JSON adapter does not rescan packets or receive events. The Android and
+Linux owners retain their decoded and aggregate budgets; paths, peers, other
+binary fields and JSON escape overhead remain metadata. The C ABI
 uses the same outer limit before scanning its NUL-terminated input.
 
 `LinuxFiles` also owns the opt-in directory creation provider, mutable directory
