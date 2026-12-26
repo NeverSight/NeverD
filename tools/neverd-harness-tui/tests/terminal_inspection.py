@@ -1,11 +1,87 @@
 """Capture a synthetic function in the worker and reuse the saved record from the TUI."""
 
+import hashlib
+import json
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F4, SAMPLE_INSTRUCTION, Workspace, native_elf, run_fixture, terminal
 from terminal_workspace import command, ESC
+
+
+def check_references(tui, root, ws, address, original):
+    # Start with the worker's real empty reference snapshot and its verified
+    # project binding. The following payloads only exercise presentation.
+    with terminal(tui, root) as view:
+        view.expect("Keep my draft", "1 attached")
+        command(view, "inspect", "Function evidence", "sample.elf")
+        view.write(b"\r" + hex(address).encode() + b"\r")
+        view.expect("Cross references")
+        view.write(b"cross references\r")
+        view.expect("Incoming references", "No references found.", "R Show raw data")
+        view.write(b"r")
+        view.expect('"columns"', "R Cross references")
+        view.write(b"\r")
+        view.expect("Attach as reference", "Change review")
+        view.write(ESC)
+        view.expect('"columns"', "R Cross references")
+        view.write(b"R")
+        view.expect("Incoming references", "R Show raw data")
+        view.write(b"a")
+        view.expect("Keep my draft", "2 attached")
+        view.quit()
+
+    try:
+        ws.open()
+        ids = {item["evidenceId"] for item in ws.state["draftContext"]}
+        assert len(ids) == 2 and original in ids
+        evidence, = ids - {original}
+    finally:
+        ws.close()
+    descriptor = next(p for p in (root / "book").rglob("evidence.json") if p.parent.name == evidence)
+    record = json.loads(descriptor.read_bytes())
+    assert record["tool"] == "list_xrefs"
+    content = descriptor.with_name("content.txt")
+    revision = record["revision"]
+
+    def install(payload):
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        data = text.encode("utf-8")
+        content.write_bytes(data)
+        record.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        descriptor.write_text(json.dumps(record), encoding="utf-8")
+
+    def open_snapshot(view):
+        view.expect("Keep my draft")
+        view.write(F4 + b"open evidence by id\r" + evidence.encode() + b"\r")
+
+    source = {"revision": revision, "columns": ["location", "to", "kind"], "total": 8,
+              "rows": [["示例.cpp:12", "0x401002", "call"], ["notes.md:21", "0x401020", "read"]]}
+    install(source)
+    with terminal(tui, root) as view:
+        open_snapshot(view)
+        screen = view.expect("Outgoing references", "2 / 8", "示例.cpp:12", "notes.md:21")
+        assert screen.index("0x401002") < screen.index("call") < screen.index("示例.cpp:12")
+        assert '"columns"' not in screen
+        view.resize(38, 22)
+        view.expect("Outgoing references", "0x401020", "notes.md:21")
+        view.write(b"\x06notes.md")
+        view.expect("1/1", "notes.md:21")
+        view.write(ESC + b"R")
+        view.expect('"columns"', "R Cross references")
+        view.quit()
+
+    # Never interpret an old revision, a malformed row or a contradictory
+    # result count as a trusted table. Keep the page available verbatim.
+    for malformed in (dict(source, revision="mismatch"), dict(source, rows=[[2, "x", "y"]]),
+                      dict(source, total=1), dict(source, columns=["to", "to", "kind"])):
+        install(malformed)
+        with terminal(tui, root) as view:
+            open_snapshot(view)
+            screen = view.expect('"columns"', "A Attach")
+            assert "R Show raw data" not in screen and "Outgoing references" not in screen
+            view.quit()
 
 
 def exercise(tui, cli, root, server):
@@ -55,6 +131,7 @@ def exercise(tui, cli, root, server):
         view.write(ESC)
         view.expect("Keep my draft")
         view.quit()
+    check_references(tui, root, ws, address, evidence)
     assert not server.requests, "Reading a local record should not call a model"
 
 

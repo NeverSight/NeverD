@@ -55,6 +55,8 @@ void configureOptions(QCommandLineParser &parser) {
       TerminalText::tr("Open the NeverD Harness terminal workspace."));
   parser.addHelpOption();
   parser.addVersionOption();
+  parser.addOption(
+      {"mouse", TerminalText::tr("Enable mouse clicks and wheel scrolling.")});
   parser.addOption({"project",
                     TerminalText::tr("Open an existing Harness project."),
                     TerminalText::tr("directory")});
@@ -116,6 +118,7 @@ int main(int argc, char **argv) {
   QTextStream input(stdin);
   QTextStream errors(stderr);
   TerminalState state;
+  state.mouse = parser.isSet("mouse");
   for (;;) {
     WorkspaceClient workspace(directory);
     QString error;

@@ -813,6 +813,10 @@ F10      終了
       <source>Go to source</source>
       <translation>引用元へ移動</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>マウスのクリックとホイールスクロールを有効にします。</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

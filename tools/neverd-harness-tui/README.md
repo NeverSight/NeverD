@@ -11,6 +11,15 @@ The welcome mark collapses in small windows. At 100 columns or more, opening
 an evidence record shows it beside the conversation. Narrower terminals give
 the record the full width. Press Esc to return to the same conversation.
 
+For mouse navigation, start with `ndh-tui --mouse`. Use the wheel to read
+older messages and evidence or move through a list. Click a row to select
+its action, a category to switch groups, or a shortcut such as **F4 Evidence**
+to open its view. In chat, click the model name, context meter, attachment
+count, queue or tool access setting to inspect it. Dragging off a control
+cancels a click. Confirmations and approvals still require the indicated
+keys. Leave out `--mouse` to keep the terminal's usual mouse selection and
+copy behavior.
+
 ## First question
 
 If the API URL or model needs attention, press **F9** on the welcome screen
@@ -117,7 +126,9 @@ use Markdown export or the terminal's own text selection.
 Open `/messages` to select a saved question or reply. The reply outline
 jumps to a heading or code block. Choose a numbered block to copy it, add it
 to the draft or attach it with a link to the original message. **Details** opens
-the whole block. The terminal uses the GUI's language names and fenced code
+the whole block. In the conversation, headings, emphasis, links and fenced
+code use the reading theme. Search shows the original Markdown for matching
+the exact text. The terminal uses the GUI's language names and fenced code
 aliases. Copy and quote use the stored text, including any original Markdown.
 To quote a shorter passage, keep just that text in the quote editor, then press
 **F5**.
@@ -217,6 +228,13 @@ evidence bytes, search queries and saved messages keep their original text.
 
 ## Conversation and evidence
 
+For a function, open `/inspect`, choose the analysis object, enter a name
+or address, then select **Cross references**. The reader shows the direction,
+count, addresses and locations for a complete reference table. Press **R** to
+switch between the table and the stored text. A page boundary, damaged row or
+revision mismatch leaves the stored text visible. Press **Enter** for actions
+on the verified record. Individual table cells cannot open a file or run a command.
+
 Evidence attachments retain the exact ID of the saved record. To let the model
 read its contents during a follow-up, select **Ctrl-P → Tool access for all
 chats → Read only**. Ctrl-P also lets you review or remove a draft attachment.
@@ -269,12 +287,16 @@ Unicode, line ranges and a 60,000-line document. The syntax fixture checks
 language selection, a multiline comment spanning hundreds of lines and an
 unchanged save after undo. The tool fixture registers a temporary profile,
 checks discovery without an installed client and restores the original state.
-Git tests use a disposable
-local repository and verify the actual index after resizing a split diff
-and unstaging a single row. Reply tests cover duplicate passages,
+Git tests use a disposable local repository and verify the actual index
+after resizing a split diff and unstaging a single row. Reply tests cover duplicate passages,
 clipboard output in a private PTY and missing sources. The Linux package
 check cancels a slow request, retries against a loopback manifest and stops
 before downloading an update.
+
+The mouse test uses terminal cell positions to navigate a saved conversation,
+open and attach evidence, switch between wide and narrow layouts and choose
+a language. The inspection test checks the original evidence ID, table layout,
+raw data and fallback behavior for malformed cross references.
 
 The language test checks translated help, setup and error messages in every
 GUI language. It switches languages during a saved chat and verifies the

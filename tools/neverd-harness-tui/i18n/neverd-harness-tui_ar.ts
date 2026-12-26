@@ -813,6 +813,10 @@ F10      خروج
       <source>Go to source</source>
       <translation>الانتقال إلى المصدر</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>تفعيل النقر بالماوس والتمرير بالعجلة.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

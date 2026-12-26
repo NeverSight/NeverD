@@ -25,8 +25,8 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Core Concurrent LinguistTools)
 qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
-qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalSyntax.cpp
-  TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp
+qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalMouse.cpp TerminalSyntax.cpp
+  TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp TerminalEvidence.cpp
   TerminalProjects.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
   TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
   TerminalNavigation.cpp TerminalUpdates.cpp
@@ -70,10 +70,14 @@ else()
   qt_add_resources(neverd-harness-tui harness_translations PREFIX "/i18n"
     BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${harness_qm})
 endif()
+# The Qt command-line parser writes local 8-bit output, including to pipes.
 if(MSVC)
-  # The Qt command-line parser writes local 8-bit output, including to pipes.
   target_sources(neverd-harness-tui PRIVATE utf8.manifest)
   target_compile_options(neverd-harness-tui PRIVATE /utf-8 /W4)
+elseif(MINGW)
+  target_sources(neverd-harness-tui PRIVATE utf8.rc)
+  set_source_files_properties(utf8.rc PROPERTIES
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/utf8.manifest")
 endif()
 if(APPLE)
   set_property(TARGET neverd-harness-tui PROPERTY INSTALL_RPATH
@@ -124,6 +128,7 @@ if(BUILD_TESTING)
       neverd_terminal_test(Syntax terminal_syntax.py 180)
       neverd_terminal_test(Shortcuts terminal_shortcuts.py 180)
       neverd_terminal_test(Picker terminal_picker.py 180)
+      neverd_terminal_test(Mouse terminal_mouse.py 180)
       neverd_terminal_test(Markdown terminal_markdown.py 180)
       neverd_terminal_test(Execution terminal_execution.py 180)
       neverd_terminal_test(Preferences terminal_preferences.py 180)

@@ -279,58 +279,6 @@ void WorkspaceScreen::inspect() {
   }
 }
 
-void WorkspaceScreen::evidenceOptions() {
-  const auto record = Client.evidence();
-  const auto id = field(record, "id");
-  const auto offset = record.value("offset").toLongLong();
-  if (id.isEmpty() || id != EvidenceId)
-    return;
-  picker(guiText("Main", "Function evidence") + "  ·  " + id);
-  Back = [this, id, offset, top = ReaderTop] {
-    readEvidence(id, offset);
-    if (EvidenceId == id)
-      ReaderTop = top;
-  };
-  choose(guiText("EvidenceView", "Attach as reference"), [this, id] {
-    Client.attachEvidence(id, isSide());
-    chat();
-  });
-  if (record.value("hasWorkbenchLocation").toBool()) {
-    auto open = [this, id](int choice) {
-      Client.openEvidenceInGui(id, choice);
-      const auto options =
-          Client.evidence().value("workbenches").toStringList();
-      if (options.isEmpty() || choice >= 0) {
-        chat();
-        return;
-      }
-      picker(guiText("EvidenceView",
-                     "Choose the workbench project for this build. The saved "
-                     "evidence stays in its original project."));
-      for (int i = 0; i < options.size(); ++i)
-        choose(options.at(i), [this, id, i] {
-          Client.openEvidenceInGui(id, i);
-          chat();
-        });
-      Back = [this, id] { readEvidence(id); };
-    };
-    choose(guiText("EvidenceView", "Open in the NeverD workbench"),
-           [open] { open(-1); });
-    choose(guiText("EvidenceView", "Propose rename"), [this, id] {
-      ask(guiText("EvidenceView", "New function name"), {},
-          [this, id](const QString &name) {
-            if (name.isEmpty())
-              return false;
-            Client.proposeRename(id, name);
-            review();
-            return false;
-          });
-    });
-  }
-  choose(guiText("Main", "Function evidence"), [this] { inspect(); });
-  choose(guiText("Main", "Change review"), [this] { review(); });
-}
-
 void WorkspaceScreen::review() {
   picker(guiText("Main", "Change review"));
   PendingReview = true;

@@ -813,6 +813,10 @@ F10      Выход
       <source>Go to source</source>
       <translation>Перейти к источнику</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>Включить щелчки мышью и прокрутку колёсиком.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

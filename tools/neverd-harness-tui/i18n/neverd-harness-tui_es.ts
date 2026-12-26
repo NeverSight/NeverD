@@ -813,6 +813,10 @@ F10      Salir
       <source>Go to source</source>
       <translation>Ir al origen</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>Activar los clics y el desplazamiento con la rueda del ratón.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

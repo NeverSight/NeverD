@@ -1,0 +1,4 @@
+// Keep redirected localized help in UTF-8 on Windows with GNU windres.
+#include <windows.h>
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "utf8.manifest"

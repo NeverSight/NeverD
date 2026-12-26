@@ -25,10 +25,12 @@
 #include <QTimer>
 #include <QVariantMap>
 #include <array>
+#include <deque>
 #include <ftxui/component/app.hpp>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
 #include <functional>
 #include <optional>
 #include <string>
@@ -142,6 +144,27 @@ private:
   qint64 Ticket = 0;
   bool Pasting = false, BracketedPasteConfirmed = false, PasteAfterCR = false;
   QPointer<SideChatClient> ObservedSide;
+
+  // Mouse input is opt-in. The DOM keeps references to the rendered boxes.
+  struct ClickTarget {
+    ftxui::Box Bounds;
+    QString Id;
+    Action Run;
+  };
+  struct Click {
+    Page View;
+    int X, Y;
+    QString Id;
+  };
+  std::deque<ClickTarget> ClickTargets;
+  std::optional<Click> Press;
+  Element clickable(Element content, QString id, Action run);
+  Element listItem(Element row, int index, const QString &caption);
+  Element shortcut(Element content, const QString &key);
+  Element commandLink(Element content, const QString &command);
+  Element shortcuts(const QString &hint, int width);
+  void handleMouse(const ftxui::Mouse &mouse);
+  void scrollTranscript(int lines);
 
   // Conversation and search.
   QVariantList Messages, WrappedMessages;
@@ -277,11 +300,11 @@ private:
   void evidence(const QString &run = {});
   void evidenceTurns();
   void readEvidence(const QString &id, qint64 offset = 0);
-  void showEvidencePage();
+  void showEvidencePage(bool raw = false);
   void wrapReader(int width);
   void approvals();
   void actions();
-  Element sectionTabs(int width) const;
+  Element sectionTabs(int width);
   void languages();
   void provider();
   void editProvider(Event event);
@@ -400,7 +423,7 @@ private:
   void review();
   void objectMenu();
   void inspect();
-  void evidenceOptions();
+  void evidenceOptions(bool raw);
   void showModes();
   void showReview(QVariantMap entry);
   void projectCommands();

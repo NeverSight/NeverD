@@ -813,6 +813,10 @@ F10      結束
       <source>Go to source</source>
       <translation>前往原文</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>啟用滑鼠點擊與滾輪捲動。</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

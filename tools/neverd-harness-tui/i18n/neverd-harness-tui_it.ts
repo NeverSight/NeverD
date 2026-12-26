@@ -813,6 +813,10 @@ F10      Esci
       <source>Go to source</source>
       <translation>Vai alla fonte</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>Abilita i clic del mouse e lo scorrimento con la rotellina.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

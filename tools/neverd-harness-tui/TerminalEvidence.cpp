@@ -1,0 +1,347 @@
+//===- TerminalEvidence.cpp - Saved evidence -----------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Keep saved byte ranges, display options and verified evidence IDs together.
+
+#include "TerminalScreen.h"
+
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
+#include <algorithm>
+
+namespace neverd::harness::terminal {
+namespace {
+struct Reference {
+  QString Address, Kind, Location;
+};
+
+struct CrossReferences {
+  bool Incoming;
+  qint64 Total;
+  QList<Reference> Rows;
+  int AddressWidth = 0;
+  int KindWidth = 0;
+
+  QString render(int width) const {
+    QString count = QString::number(Rows.size());
+    if (Total > Rows.size())
+      count += " / " + QString::number(Total);
+    const auto title = Incoming
+                           ? guiText("EvidenceView", "Incoming references")
+                           : guiText("EvidenceView", "Outgoing references");
+    QStringList lines{title + "  ·  " + count};
+    if (Rows.isEmpty())
+      lines << guiText("EvidenceView", "No references found.");
+    const bool wide = AddressWidth + KindWidth + 14 <= width;
+    for (const auto &row : Rows) {
+      if (wide) {
+        const auto prefix =
+            row.Address +
+            QString(AddressWidth + 2 - columns(row.Address), ' ') + row.Kind +
+            QString(KindWidth + 2 - columns(row.Kind), ' ');
+        if (AddressWidth + KindWidth + 4 + columns(row.Location) <= width) {
+          lines << prefix + row.Location;
+          continue;
+        }
+        lines << prefix.trimmed();
+      } else {
+        lines << row.Address + "  ·  " + row.Kind;
+      }
+      if (!row.Location.isEmpty())
+        lines << "  " + row.Location;
+    }
+    return lines.join('\n');
+  }
+};
+
+// Match the desktop evidence reader. Cells are plain text, never commands,
+// paths or navigation targets. Invalid or paged snapshots stay readable.
+std::optional<CrossReferences> references(const QVariantMap &record,
+                                          const QString &page) {
+  if (field(record, "representation") != "xrefs" ||
+      !field(record, "issue").isEmpty() ||
+      record.value("offset").toLongLong() != 0 ||
+      record.value("nextOffset", -1).toLongLong() >= 0)
+    return {};
+  const auto revision = QJsonValue::fromVariant(record.value("revision"));
+  auto bytes = page.toUtf8();
+  if (const auto end = bytes.indexOf('\n'); end > 0) {
+    const auto header = QJsonDocument::fromJson(bytes.first(end)).object();
+    if (header.value("revision") == revision &&
+        (header.contains("representation") || header.contains("address")))
+      bytes.remove(0, end + 1);
+  }
+  const auto data = QJsonDocument::fromJson(bytes).object();
+  if (!data.value("rows").isArray() ||
+      (data.contains("revision") && data.value("revision") != revision))
+    return {};
+  const auto fields = data.value("columns").toArray();
+  if (fields.size() != 3)
+    return {};
+  QStringList names;
+  for (const auto &field : fields)
+    names << field.toString();
+  const bool incoming = names.contains("from");
+  const auto address = names.indexOf(incoming ? "from" : "to");
+  const auto kind = names.indexOf("kind");
+  const auto location = names.indexOf("location");
+  if (address < 0 || kind < 0 || location < 0)
+    return {};
+  const auto rows = data.value("rows").toArray();
+  const auto number = data.value("total");
+  const auto total = number.isNull() || number.isUndefined()
+                         ? rows.size()
+                         : number.toInteger(-1);
+  if (total < rows.size() || total > 9007199254740991LL)
+    return {};
+
+  CrossReferences result{incoming, total, {}};
+  for (const auto &value : rows) {
+    const auto row = value.toArray();
+    if (row.size() != 3 || !row.at(address).isString() ||
+        !row.at(kind).isString() || !row.at(location).isString())
+      return {};
+    auto cell = [&row](qsizetype index) {
+      return plain(row.at(index).toString());
+    };
+    auto &item = result.Rows.emplaceBack(
+        Reference{cell(address), cell(kind), cell(location)});
+    result.AddressWidth = std::max(result.AddressWidth, columns(item.Address));
+    result.KindWidth = std::max(result.KindWidth, columns(item.Kind));
+  }
+  return result;
+}
+} // namespace
+
+void WorkspaceScreen::evidenceTurns() {
+  picker(TerminalText::tr("Choose an earlier reply"));
+  QString question;
+  QSet<QString> seen;
+  int turn = 0;
+  for (const auto &item : Messages) {
+    const auto row = item.toMap();
+    if (field(row, "role") == "user") {
+      question = field(row, "text").simplified();
+      ++turn;
+    }
+    const auto run = field(row, "runId");
+    if (field(row, "role") != "assistant" || run.isEmpty() ||
+        seen.contains(run))
+      continue;
+    seen.insert(run);
+    const auto excerpt =
+        question.isEmpty() ? field(row, "text").simplified() : question;
+    choose(TerminalText::tr("Turn %1  ·  %2")
+               .arg(turn)
+               .arg(excerpt.isEmpty() ? run : excerpt),
+           [this, run] { evidence(run); });
+  }
+  std::reverse(Choices.begin(), Choices.end());
+}
+
+void WorkspaceScreen::evidence(const QString &run) {
+  picker(run.isEmpty() ? TerminalText::tr("Evidence")
+                       : TerminalText::tr("Evidence from this reply"));
+  QStringList order;
+  QHash<QString, QStringList> descriptions;
+  // Preserve citation order and enrich the same row when the runtime has
+  // a tool name or attached object for an ID already cited in prose.
+  auto add = [&](const QString &id, const QString &description = {}) {
+    if (id.isEmpty())
+      return;
+    if (!descriptions.contains(id))
+      order.append(id);
+    auto &names = descriptions[id];
+    if (!description.isEmpty() && !names.contains(description))
+      names.append(description);
+  };
+  QString latest;
+  QSet<QString> runs;
+  static const QRegularExpression reference(
+      R"((?:\[([^\]\r\n]+)\]\()?nd-evidence://([A-Za-z0-9_-]+))");
+  // User attachments belong to the immediately following reply. Some saved
+  // user messages have no run ID of their own.
+  QString nextReply;
+  for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
+    const auto row = it->toMap();
+    const auto role = field(row, "role");
+    const auto id = field(row, "runId");
+    if (role == "assistant") {
+      nextReply = id;
+      if (!id.isEmpty()) {
+        runs.insert(id);
+        if (latest.isEmpty())
+          latest = id;
+      }
+    }
+    const bool belongs = id == run || (role == "user" && nextReply == run);
+    if (role == "user")
+      nextReply.clear();
+    if (!run.isEmpty() && !belongs)
+      continue;
+    auto links = reference.globalMatch(field(row, "text"));
+    while (links.hasNext()) {
+      const auto match = links.next();
+      const auto citation = match.captured(1);
+      add(match.captured(2),
+          citation.isEmpty() ? QString{} : "[" + citation + "]");
+    }
+    for (const auto &item : row.value("context").toList())
+      add(field(item.toMap(), "evidenceId"), field(item.toMap(), "title"));
+  }
+  if (run.isEmpty()) {
+    const auto current = Client.evidence();
+    add(field(current, "id"), field(current, "objectName"));
+  }
+  const QString target = run.isEmpty() ? latest : run;
+  if (!target.isEmpty())
+    for (const auto &item : Client.execution(target)) {
+      const auto record = item.toMap();
+      add(field(record, "evidenceId"), field(record, "name"));
+    }
+  for (const auto &id : order) {
+    const auto names = descriptions.value(id);
+    choose(names.isEmpty() ? id : names.join(" · ") + "  " + id,
+           [this, id] { readEvidence(id); });
+  }
+  if (!run.isEmpty()) {
+    if (order.isEmpty())
+      Feedback = TerminalText::tr("This reply has no saved evidence.");
+    choose(TerminalText::tr("Choose another reply…"), [this] {
+      Feedback.clear();
+      evidenceTurns();
+    });
+    return;
+  }
+  if (runs.size() > 1)
+    choose(TerminalText::tr("Evidence from an earlier reply…"),
+           [this] { evidenceTurns(); });
+  choose(TerminalText::tr("Open evidence by ID…"), [this] {
+    ask(TerminalText::tr("Evidence ID or nd-evidence URL"), {},
+        [this](const QString &id) {
+          readEvidence(id);
+          return false;
+        });
+  });
+}
+
+void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
+  if (Client.openEvidence(id, offset))
+    showEvidencePage();
+}
+
+// Inspection has already loaded the record by the time evidenceOpened fires.
+// Present that page directly. Opening it again would reset the byte cursor.
+void WorkspaceScreen::showEvidencePage(bool raw) {
+  const auto record = Client.evidence();
+  const QString opened = field(record, "id");
+  const auto start = record.value("offset").toLongLong();
+  EvidenceNext = record.value("nextOffset").toLongLong();
+  // The runtime may extend a page past the nominal size to complete UTF-8.
+  // Only its returned cursors identify a previous page's start.
+  if (opened != EvidenceHistoryId || start == 0)
+    EvidenceOffsets.clear();
+  while (!EvidenceOffsets.isEmpty() && EvidenceOffsets.last() >= start)
+    EvidenceOffsets.removeLast();
+  EvidenceOffsets.append(start);
+  EvidenceHistoryId = opened;
+  QStringList source{field(record, "objectName"), field(record, "address")};
+  const auto revision = field(record, "revision");
+  if (!revision.isEmpty())
+    source << TerminalText::tr("Revision %1").arg(revision);
+  source.removeAll({});
+  QStringList metadata{source.join("  ·  "), "ID  " + opened,
+                       field(record, "issue")};
+  metadata.removeAll({});
+  const QString page = field(record, "text");
+  const auto end =
+      EvidenceNext >= 0 ? EvidenceNext : start + page.toUtf8().size();
+  QString range = page.isEmpty()
+                      ? TerminalText::tr("Empty record")
+                      : TerminalText::tr("Bytes %1–%2").arg(start + 1).arg(end);
+  if (EvidenceNext < 0)
+    range = TerminalText::tr("Last page") + " · " + range;
+  const auto prefix = metadata.join('\n') + "\n\n";
+  auto table = references(record, page);
+  details(TerminalText::tr("Evidence") + " · " + range, prefix + page,
+          guiText("Main", "Function evidence"),
+          [this, raw] { evidenceOptions(raw); });
+  EvidenceId = opened;
+  if (!table)
+    return;
+  if (!raw)
+    ReaderLayout = [prefix, rows = std::move(*table)](int width) {
+      return prefix + rows.render(width);
+    };
+  const auto mode = raw ? guiText("EvidenceView", "Cross references")
+                        : guiText("EvidenceView", "Show raw data");
+  ReaderKeys.push_back({Event::r, "R " + mode, [this, raw, opened] {
+                          if (field(Client.evidence(), "id") == opened)
+                            showEvidencePage(!raw);
+                        }});
+}
+
+void WorkspaceScreen::evidenceOptions(bool raw) {
+  const auto record = Client.evidence();
+  const auto id = field(record, "id");
+  const auto offset = record.value("offset").toLongLong();
+  if (id.isEmpty() || id != EvidenceId)
+    return;
+  picker(guiText("Main", "Function evidence") + "  ·  " + id);
+  Back = [this, id, offset, top = ReaderTop, raw] {
+    if (Client.openEvidence(id, offset)) {
+      showEvidencePage(raw);
+      ReaderTop = top;
+    }
+  };
+  choose(guiText("EvidenceView", "Attach as reference"), [this, id] {
+    Client.attachEvidence(id, isSide());
+    chat();
+  });
+  if (record.value("hasWorkbenchLocation").toBool()) {
+    auto open = [this, id](int choice) {
+      Client.openEvidenceInGui(id, choice);
+      const auto options =
+          Client.evidence().value("workbenches").toStringList();
+      if (options.isEmpty() || choice >= 0) {
+        chat();
+        return;
+      }
+      picker(guiText("EvidenceView",
+                     "Choose the workbench project for this build. The saved "
+                     "evidence stays in its original project."));
+      for (int i = 0; i < options.size(); ++i)
+        choose(options.at(i), [this, id, i] {
+          Client.openEvidenceInGui(id, i);
+          chat();
+        });
+      Back = [this, id] { readEvidence(id); };
+    };
+    const auto label =
+        field(record, "representation") == "xrefs"
+            ? guiText("EvidenceView", "Open references in NeverD")
+            : guiText("EvidenceView", "Open in the NeverD workbench");
+    choose(label, [open] { open(-1); });
+    choose(guiText("EvidenceView", "Propose rename"), [this, id] {
+      ask(guiText("EvidenceView", "New function name"), {},
+          [this, id](const QString &name) {
+            if (name.isEmpty())
+              return false;
+            Client.proposeRename(id, name);
+            review();
+            return false;
+          });
+    });
+  }
+  choose(guiText("Main", "Function evidence"), [this] { inspect(); });
+  choose(guiText("Main", "Change review"), [this] { review(); });
+}
+
+} // namespace neverd::harness::terminal

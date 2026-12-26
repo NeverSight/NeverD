@@ -813,6 +813,10 @@ F10      Quitter
       <source>Go to source</source>
       <translation>Aller à la source</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>Activer les clics et le défilement à la molette.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

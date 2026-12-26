@@ -17,10 +17,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
-#include <QHash>
 #include <QLocale>
-#include <QRegularExpression>
-#include <QSet>
 #include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QTranslator>
@@ -267,7 +264,7 @@ Element menuRow(const QString &value, bool selected, const QString &query = {},
   return hbox({text("   "), name});
 }
 
-Element shortcuts(const QString &hint, int width) {
+Element WorkspaceScreen::shortcuts(const QString &hint, int width) {
   // The translations separate actions with two or more spaces. Keep keys
   // with their actions when a narrower window cannot fit the entire row.
   Elements keys;
@@ -280,9 +277,11 @@ Element shortcuts(const QString &hint, int width) {
       break;
     const auto split = entry.indexOf(' ');
     keys.push_back(text(std::string(gap, ' ')));
-    keys.push_back(label(entry.left(split)) | bold);
+    const auto key = entry.left(split);
+    auto content = label(key) | bold;
     if (split >= 0)
-      keys.push_back(label(entry.mid(split)) | color(Muted));
+      content = hbox({content, label(entry.mid(split)) | color(Muted)});
+    keys.push_back(shortcut(std::move(content), key));
   }
   return hbox(std::move(keys));
 }
@@ -998,160 +997,6 @@ void WorkspaceScreen::activity() {
              : rows.join("\n\n");
 }
 
-void WorkspaceScreen::evidenceTurns() {
-  picker(TerminalText::tr("Choose an earlier reply"));
-  QString question;
-  QSet<QString> seen;
-  int turn = 0;
-  for (const auto &item : Messages) {
-    const auto row = item.toMap();
-    if (field(row, "role") == "user") {
-      question = field(row, "text").simplified();
-      ++turn;
-    }
-    const auto run = field(row, "runId");
-    if (field(row, "role") != "assistant" || run.isEmpty() ||
-        seen.contains(run))
-      continue;
-    seen.insert(run);
-    const auto excerpt =
-        question.isEmpty() ? field(row, "text").simplified() : question;
-    choose(TerminalText::tr("Turn %1  ·  %2")
-               .arg(turn)
-               .arg(excerpt.isEmpty() ? run : excerpt),
-           [this, run] { evidence(run); });
-  }
-  std::reverse(Choices.begin(), Choices.end());
-}
-
-void WorkspaceScreen::evidence(const QString &run) {
-  picker(run.isEmpty() ? TerminalText::tr("Evidence")
-                       : TerminalText::tr("Evidence from this reply"));
-  QStringList order;
-  QHash<QString, QStringList> descriptions;
-  // Preserve citation order and enrich the same row when the runtime has
-  // a tool name or attached object for an ID already cited in prose.
-  auto add = [&](const QString &id, const QString &description = {}) {
-    if (id.isEmpty())
-      return;
-    if (!descriptions.contains(id))
-      order.append(id);
-    auto &names = descriptions[id];
-    if (!description.isEmpty() && !names.contains(description))
-      names.append(description);
-  };
-  QString latest;
-  QSet<QString> runs;
-  static const QRegularExpression reference(
-      R"((?:\[([^\]\r\n]+)\]\()?nd-evidence://([A-Za-z0-9_-]+))");
-  // User attachments belong to the immediately following reply. Some saved
-  // user messages have no run ID of their own.
-  QString nextReply;
-  for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-    const auto row = it->toMap();
-    const auto role = field(row, "role");
-    const auto id = field(row, "runId");
-    if (role == "assistant") {
-      nextReply = id;
-      if (!id.isEmpty()) {
-        runs.insert(id);
-        if (latest.isEmpty())
-          latest = id;
-      }
-    }
-    const bool belongs = id == run || (role == "user" && nextReply == run);
-    if (role == "user")
-      nextReply.clear();
-    if (!run.isEmpty() && !belongs)
-      continue;
-    auto links = reference.globalMatch(field(row, "text"));
-    while (links.hasNext()) {
-      const auto match = links.next();
-      const auto citation = match.captured(1);
-      add(match.captured(2),
-          citation.isEmpty() ? QString{} : "[" + citation + "]");
-    }
-    for (const auto &item : row.value("context").toList())
-      add(field(item.toMap(), "evidenceId"), field(item.toMap(), "title"));
-  }
-  if (run.isEmpty()) {
-    const auto current = Client.evidence();
-    add(field(current, "id"), field(current, "objectName"));
-  }
-  const QString target = run.isEmpty() ? latest : run;
-  if (!target.isEmpty())
-    for (const auto &item : Client.execution(target)) {
-      const auto record = item.toMap();
-      add(field(record, "evidenceId"), field(record, "name"));
-    }
-  for (const auto &id : order) {
-    const auto names = descriptions.value(id);
-    choose(names.isEmpty() ? id : names.join(" · ") + "  " + id,
-           [this, id] { readEvidence(id); });
-  }
-  if (!run.isEmpty()) {
-    if (order.isEmpty())
-      Feedback = TerminalText::tr("This reply has no saved evidence.");
-    choose(TerminalText::tr("Choose another reply…"), [this] {
-      Feedback.clear();
-      evidenceTurns();
-    });
-    return;
-  }
-  if (runs.size() > 1)
-    choose(TerminalText::tr("Evidence from an earlier reply…"),
-           [this] { evidenceTurns(); });
-  choose(TerminalText::tr("Open evidence by ID…"), [this] {
-    ask(TerminalText::tr("Evidence ID or nd-evidence URL"), {},
-        [this](const QString &id) {
-          readEvidence(id);
-          return false;
-        });
-  });
-}
-
-void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
-  if (Client.openEvidence(id, offset))
-    showEvidencePage();
-}
-
-// Inspection has already loaded the record by the time evidenceOpened fires.
-// Present that page directly. Opening it again would reset the byte cursor.
-void WorkspaceScreen::showEvidencePage() {
-  const auto record = Client.evidence();
-  const QString opened = field(record, "id");
-  const auto start = record.value("offset").toLongLong();
-  EvidenceNext = record.value("nextOffset").toLongLong();
-  // The runtime may extend a page past the nominal size to complete UTF-8.
-  // Only its returned cursors identify a previous page's start.
-  if (opened != EvidenceHistoryId || start == 0)
-    EvidenceOffsets.clear();
-  while (!EvidenceOffsets.isEmpty() && EvidenceOffsets.last() >= start)
-    EvidenceOffsets.removeLast();
-  EvidenceOffsets.append(start);
-  EvidenceHistoryId = opened;
-  QStringList source{field(record, "objectName"), field(record, "address")};
-  const auto revision = field(record, "revision");
-  if (!revision.isEmpty())
-    source << TerminalText::tr("Revision %1").arg(revision);
-  source.removeAll({});
-  QStringList metadata{source.join("  ·  "), "ID  " + opened,
-                       field(record, "issue")};
-  metadata.removeAll({});
-  const QString page = field(record, "text");
-  const auto end =
-      EvidenceNext >= 0 ? EvidenceNext : start + page.toUtf8().size();
-  QString range = page.isEmpty()
-                      ? TerminalText::tr("Empty record")
-                      : TerminalText::tr("Bytes %1–%2").arg(start + 1).arg(end);
-  if (EvidenceNext < 0)
-    range = TerminalText::tr("Last page") + " · " + range;
-  details(TerminalText::tr("Evidence") + " · " + range,
-          metadata.join('\n') + "\n\n" + page,
-          guiText("Main", "Function evidence"), [this] { evidenceOptions(); });
-  EvidenceId = opened;
-}
-
 void WorkspaceScreen::wrapReader(int width) {
   const bool sameBody = WrappedReaderBody == Body;
   if (width == ReaderWidth && sameBody)
@@ -1752,8 +1597,10 @@ Element WorkspaceScreen::home(int width, int height) {
   if (matching.empty())
     items.push_back(label(TerminalText::tr("No matches.")) | color(Muted));
   const int start = std::max(0, Selected - PageRows + 1);
-  for (int i = start; i < count && i < start + PageRows; ++i)
-    items.push_back(menuRow(Choices[matching[i]].Label, i == Selected));
+  for (int i = start; i < count && i < start + PageRows; ++i) {
+    const auto &name = Choices[matching[i]].Label;
+    items.push_back(listItem(menuRow(name, i == Selected), i, name));
+  }
   if (height >= 11)
     items.push_back(text(""));
   if (needsSetup())
@@ -1761,6 +1608,7 @@ Element WorkspaceScreen::home(int width, int height) {
   else
     items.push_back(hbox({text("F9 ") | color(Accent) | bold,
                           label(field(Client.modelSettings(), "model"))}));
+  items.back() = shortcut(std::move(items.back()), "F9");
   if (!Feedback.isEmpty())
     items.push_back(label(Feedback) | color(Gold));
   auto keys = TerminalText::tr("↑↓ Choose   Enter Select   F1 Help   F10 Quit");
@@ -1812,6 +1660,7 @@ Element WorkspaceScreen::providerView(int width, int height) {
   for (size_t i = 0; i < names.size(); ++i) {
     const bool active = ProviderInputs[i]->Active();
     auto caption = hbox({text(active ? " › " : "   "), label(names[i])});
+    auto focus = [this, i] { ProviderInputs[i]->TakeFocus(); };
     if (active)
       caption |= color(Accent) | bold;
     auto input =
@@ -1831,10 +1680,14 @@ Element WorkspaceScreen::providerView(int width, int height) {
                              : QString{};
       if (columns(names[i]) + columns(detail) + 4 > column)
         detail.clear();
-      form.push_back(hbox({caption, filler(), label(detail) | color(Muted)}));
-      form.push_back(hbox({text("   "), input}));
+      form.push_back(
+          clickable(hbox({caption, filler(), label(detail) | color(Muted)}),
+                    names[i], focus));
+      form.push_back(clickable(hbox({text("   "), input}), names[i], focus));
     } else {
-      form.push_back(hbox({caption | size(WIDTH, EQUAL, captionWidth), input}));
+      form.push_back(
+          clickable(hbox({caption | size(WIDTH, EQUAL, captionWidth), input}),
+                    names[i], focus));
     }
   }
   if (!spacious && height >= 7 + stackUrl &&
@@ -1876,20 +1729,40 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
                 size(HEIGHT, EQUAL, editorRows);
 
   // Keep attachment counts and tool access visible even with a long model ID.
-  QStringList scope{field(sessionModel(), "model"),
-                    field(Client.selectedObject(), "name")};
-  scope.removeAll(QString{});
-  QStringList badges;
+  struct Badge {
+    QString Label, Command;
+  };
+  QList<Badge> scope, badges;
+  const auto model = field(sessionModel(), "model");
+  const auto object = field(Client.selectedObject(), "name");
+  if (!model.isEmpty())
+    scope.append({model, "chatmodel"});
+  if (!object.isEmpty())
+    scope.append({object, "objects"});
   if (!attachments.isEmpty())
-    badges << TerminalText::tr("%1 attached").arg(attachments.size());
+    badges.append({TerminalText::tr("%1 attached").arg(attachments.size()),
+                   "attachments"});
   const auto queued = pending().size();
   if (queued)
-    badges << TerminalText::tr("%1 queued").arg(queued);
+    badges.append({TerminalText::tr("%1 queued").arg(queued), "queue"});
   if (paused())
-    badges << TerminalText::tr("queue paused");
+    badges.append({TerminalText::tr("queue paused"), "queue"});
   const auto inset = !welcome && width >= 60 ? "  " : "";
   if (stashed() >= 0)
-    badges << "Ctrl-S " + guiText("ChatComposer", "Restore draft");
+    badges.append(
+        {"Ctrl-S " + guiText("ChatComposer", "Restore draft"), "stash"});
+  const auto joined = [](const QList<Badge> &items) {
+    QStringList labels;
+    for (const auto &item : items)
+      labels << item.Label;
+    return labels.join("  ·  ");
+  };
+  const auto fits = [&](const QString &extra) {
+    return columns(joined(scope) + extra + joined(badges) +
+                   accessLabel(access)) +
+               14 <=
+           column;
+  };
   // Match the desktop meter: the denominator is the compaction threshold,
   // not the total model window. Never crowd out attachment or queue status.
   const auto meter = usage();
@@ -1903,30 +1776,36 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
         guiText("ContextMeter", "Context") + " " +
         (meter.value("estimated").toBool() && fraction >= .01 ? "~" : "") +
         percent + "%";
-    if (columns(scope.join("  ·  ") + detail + badges.join("  ·  ") +
-                accessLabel(access)) +
-            14 <=
-        column)
-      scope << detail;
+    if (fits(detail))
+      scope.append({detail, "preview"});
   }
   if (!welcome && column >= 68) {
     const auto rate =
         outputRate(Messages, meter.value("run").toMap(), running());
-    if (!rate.isEmpty() && columns(scope.join("  ·  ") + rate +
-                                   badges.join("  ·  ") + accessLabel(access)) +
-                                   14 <=
-                               column)
-      scope << rate;
+    if (!rate.isEmpty() && fits(rate))
+      scope.append({rate, "usage"});
   }
   const auto goal =
       isSide() || welcome || height < 13 ? QVariantMap{} : Client.goal();
   const bool showGoal =
       !field(goal, "id").isEmpty() && field(goal, "status") != "completed";
+  auto badgeRow = [&](const QList<Badge> &items) {
+    if (!State.mouse || items.isEmpty())
+      return label(joined(items));
+    Elements row;
+    for (const auto &item : items) {
+      if (!row.empty())
+        row.push_back(text("  ·  "));
+      row.push_back(commandLink(label(item.Label), item.Command));
+    }
+    return hbox(std::move(row));
+  };
   auto status =
-      hbox({text(inset), label(scope.join("  ·  ")) | color(Muted) | xflex,
-            label(badges.isEmpty() ? QString{} : "  " + badges.join("  ·  ")) |
-                color(Accent),
-            label("  " + accessLabel(access)) | color(Muted), text(inset)});
+      hbox({text(inset), badgeRow(scope) | color(Muted) | xflex,
+            text(badges.isEmpty() ? "" : "  "),
+            badgeRow(badges) | color(Accent), text("  "),
+            commandLink(label(accessLabel(access)), "access") | color(Muted),
+            text(inset)});
 
   Elements view;
   if (welcome) {
@@ -1945,7 +1824,8 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
       const auto state =
           columns(progress) + 10 <= column ? progress : goalStatus(goal);
       view.push_back(hbox(
-          {text(inset), text("/goal  ") | color(Accent) | bold,
+          {text(inset),
+           commandLink(text("/goal  ") | color(Accent) | bold, "goal"),
            label(state) | color(Muted),
            label("    " + field(goal, "objective").simplified()) | xflex}));
     }
@@ -1954,14 +1834,16 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
     editor |= borderEmpty;
   view.push_back(editor | bgcolor(Panel));
   if (setup)
-    view.push_back(hbox({text(inset), setupHint(column)}));
+    view.push_back(hbox({text(inset), shortcut(setupHint(column), "F9")}));
   if (needsReadAccess) {
     auto hint = TerminalText::tr(
         "Read-only access lets the model read attached evidence");
     if (columns(hint) + 7 + string_width(inset) > column)
       hint = TerminalText::tr("Read-only access for evidence");
-    view.push_back(
-        hbox({text(inset), text("Ctrl-P ") | bold | color(Gold), label(hint)}));
+    view.push_back(hbox(
+        {text(inset),
+         shortcut(hbox({text("Ctrl-P ") | bold | color(Gold), label(hint)}),
+                  "Ctrl-P")}));
   }
   if (welcome && Draft.empty() &&
       height >= WordmarkHeight + editorRows + 8 + setup + needsReadAccess) {
@@ -1978,11 +1860,11 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
   return panel | flex;
 }
 
-Element WorkspaceScreen::sectionTabs(int width) const {
+Element WorkspaceScreen::sectionTabs(int width) {
   int need = 6;
   for (const auto &tab : Sections)
     need += columns(tab.Label) + 2;
-  Elements tabs{text("‹  ") | color(Muted)};
+  Elements tabs{shortcut(text("‹  ") | color(Muted), "←")};
   for (size_t i = 0; i < Sections.size(); ++i) {
     if (need > width && i != Section)
       continue;
@@ -1991,9 +1873,15 @@ Element WorkspaceScreen::sectionTabs(int width) const {
       name |= bold | bgcolor(Selection) | color(Accent);
     else
       name |= color(Muted);
-    tabs.push_back(std::move(name));
+    tabs.push_back(
+        clickable(std::move(name), "tab-" + Sections[i].Label, [this, i] {
+          if (i < Sections.size() && Section != i) {
+            Section = i;
+            Selected = 0;
+          }
+        }));
   }
-  tabs.push_back(text("  ›") | color(Muted));
+  tabs.push_back(shortcut(text("  ›") | color(Muted), "→"));
   if (need > width) {
     tabs.push_back(filler());
     tabs.push_back(
@@ -2075,15 +1963,16 @@ Element WorkspaceScreen::pickerView(int width, int height) {
     const auto query = Current == Page::Commands && Filter.startsWith('/')
                            ? Filter.mid(1)
                            : Filter;
-    auto row = menuRow(finding ? searchLabel(i, column) : choice->Label,
-                       Selected == i, query, space, Current == Page::Commands);
+    const auto caption = finding ? searchLabel(i, column) : choice->Label;
+    auto row = menuRow(caption, Selected == i, query, space,
+                       Current == Page::Commands);
     if (!token.isEmpty()) {
       row = hbox(
           {row | xflex, label(token) | color(Selected == i ? Accent : Muted)});
       if (Selected == i)
         row |= bgcolor(Selection);
     }
-    rows.push_back(std::move(row));
+    rows.push_back(listItem(std::move(row), i, caption));
   }
   if (count > PageRows && columns(Title) + columns(prompt) +
                                   QString::number(count).size() * 2 + 5 <=
@@ -2240,6 +2129,7 @@ Element WorkspaceScreen::fileView(int width, int height) {
 }
 
 Element WorkspaceScreen::render() {
+  ClickTargets.clear();
   const auto dims = ftxui::Terminal::Size();
   const int width = std::max(1, dims.dimx);
   if (Current == Page::Home && Client.connected())
@@ -2426,12 +2316,14 @@ Element WorkspaceScreen::render() {
              << TerminalText::tr("R First");
       if (EvidenceNext >= 0)
         keys << TerminalText::tr("N Next");
-      keys << TerminalText::tr("A Attach") << TerminalText::tr("Esc Chat")
-           << TerminalText::tr("Ctrl-F Find");
+      keys << TerminalText::tr("A Attach");
+      for (const auto &key : ReaderKeys)
+        keys << key.Hint;
+      keys << TerminalText::tr("Esc Chat") << TerminalText::tr("Ctrl-F Find");
       if (width >= 80)
         keys << "Enter " + guiText("Main", "Function evidence")
              << TerminalText::tr("PgUp/PgDn Scroll");
-      hint = keys.join(width < 64 ? " " : "   ");
+      hint = keys.join(width < 64 ? "  " : "   ");
     }
     break;
   }
@@ -2519,6 +2411,12 @@ bool WorkspaceScreen::handleList(Event event) {
 bool WorkspaceScreen::handle(Event event) {
   if (event == Event::Custom)
     return true;
+  if (event.is_mouse()) {
+    if (State.mouse && !Pasting)
+      handleMouse(event.mouse());
+    return true;
+  }
+  Press.reset();
   if (event == Event::CtrlZ && Current != Page::File && !Pasting)
     return false;
   if (!Pasting && (event.input() == "\x1b[?2004;1$y" ||
@@ -2593,7 +2491,8 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   if (Current == Page::Reader && !ReaderFinding && Client.connected()) {
     for (const auto &key : ReaderKeys) {
-      if (event == key.Key) {
+      if (event == key.Key || (event == Event::R && key.Key == Event::r) ||
+          (event == Event::S && key.Key == Event::s)) {
         auto action = key.Run;
         action();
         return true;
@@ -2852,10 +2751,7 @@ bool WorkspaceScreen::handle(Event event) {
     Follow = event == Event::End;
     Top = 0;
   } else if (event == Event::PageUp || event == Event::PageDown) {
-    Located.reset();
-    Follow = false;
-    Top += event == Event::PageUp ? -PageRows : PageRows;
-    Follow = Top >= static_cast<int>(Transcript.size()) - PageRows;
+    scrollTranscript(event == Event::PageUp ? -PageRows : PageRows);
   } else if (event == Event::F5 || event == Event::F6 ||
              (BracketedPasteConfirmed && event == Event::Return)) {
     send(event == Event::F6);
@@ -2878,7 +2774,8 @@ void TerminalText::installLanguage(const QString &code) {
 
 int runTerminal(WorkspaceClient &client, TerminalState &state) {
   auto screen = ftxui::App::FullscreenAlternateScreen();
-  screen.TrackMouse(false);
+  screen.TrackMouse(state.mouse);
+  screen.TrackMouseHover(false);
   screen.ForceHandleCtrlC(false);
   // Undo in the editor consumes Ctrl-Z, everywhere else the shell can suspend.
   screen.ForceHandleCtrlZ(false);

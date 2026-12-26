@@ -113,8 +113,10 @@ class Terminal:
 
 
 @contextmanager
-def terminal(tui, root, columns=125, language="en", rows=40, *, project="book"):
+def terminal(tui, root, columns=125, language="en", rows=40, *, project="book", mouse=False):
     command = [tui, "--data-dir", root / "home"]
+    if mouse:
+        command.append("--mouse")
     if language is not None:
         command.extend(["--language", language])
     if project is not None:

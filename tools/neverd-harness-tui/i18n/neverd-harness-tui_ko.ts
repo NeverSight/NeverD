@@ -813,6 +813,10 @@ F10      종료
       <source>Go to source</source>
       <translation>원문으로 이동</translation>
     </message>
+    <message>
+      <source>Enable mouse clicks and wheel scrolling.</source>
+      <translation>마우스 클릭과 휠 스크롤을 사용합니다.</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>
