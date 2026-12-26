@@ -151,6 +151,20 @@ class AuditInventoryTests(unittest.TestCase):
         semantic = next(record for record in result.selected_records if record.name == "semantic/a")
         self.assertEqual(semantic.labels, frozenset({SEMANTIC}))
 
+    def test_full_inventory_is_retained_only_for_reuse(self):
+        plain = self.audit("linux-semantic", r"^NeverDPatchFullTests$")
+        self.assertEqual(plain.full_records, ())
+        result = audit_inventory(
+            valid_inventory(), "linux-semantic", r"^NeverDPatchFullTests$",
+            semantic_minimum=2, patch_minimum=2, retain_full_records=True,
+        )
+        self.assertEqual(len(result.full_records), result.full_count)
+        self.assertEqual(result.selected_records, plain.selected_records)
+        full_by_name = {record.name: record for record in result.full_records}
+        self.assertTrue(any(PATCH in record.labels for record in result.full_records))
+        for record in result.selected_records:
+            self.assertIs(record, full_by_name[record.name])
+
     def test_failure_integrity_suites_must_exist_and_be_selected(self):
         for label, name in zip(INTEGRITY_LABELS, INTEGRITY_NAMES):
             for exclude in (False, True):

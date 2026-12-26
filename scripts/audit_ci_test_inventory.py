@@ -92,6 +92,7 @@ class AuditResult:
     selected_count: int
     excluded_count: int
     selected_records: tuple[TestRecord, ...]
+    full_records: tuple[TestRecord, ...] = ()
 
     @property
     def selected_names(self) -> tuple[str, ...]:
@@ -158,6 +159,7 @@ def audit_inventory(
     # registrations. Keep the complete deduplicated baseline as the floor.
     semantic_minimum: int = 15_481,
     patch_minimum: int = 22_000,
+    retain_full_records: bool = False,
 ) -> AuditResult:
     expected_expression = PROFILE_EXCLUSIONS.get(profile)
     if expected_expression is None:
@@ -350,6 +352,9 @@ def audit_inventory(
         selected_count=len(selected),
         excluded_count=len(excluded),
         selected_records=selected,
+        # Only reuse needs to recognize completed identities outside its
+        # selected profile; ordinary audits do not retain excluded records.
+        full_records=records if retain_full_records else (),
     )
 
 
