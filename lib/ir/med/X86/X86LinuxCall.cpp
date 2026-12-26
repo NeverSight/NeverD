@@ -7145,6 +7145,44 @@ void preserveWarnCompare(MedBlock &B, MedBlock &Pred) {
 }
 } // namespace
 
+bool publishesX86LinuxFrame(const BinaryImage &Image, const MedFunc &Func,
+                            const MedOp &Store) {
+  if (!Store.SourceObserved || !Image.X86LinuxSites || Func.SkippedSSA ||
+      Func.Blocks.empty() || Store.Opcode != NdOp::STORE ||
+      Store.NumInputs != 2)
+    return false;
+  // Copy propagation has replaced BP by the SP version it was set from.
+  // Neither an address computed from BP nor SP at a similar depth suffices.
+  const auto &Value = Store.Inputs[1];
+  const unsigned Word = Image.getPointerSize();
+  if (Value.Kind != MedVar::Reg || Value.RegOff != x86reg::RSP ||
+      Value.Size != Word || Value.SSAVer <= 0)
+    return false;
+
+  // The decoded store itself must publish BP. In MOV r/m,reg the source
+  // is ModRM.reg; REX.W must be set and REX.R clear (not R13).
+  const bool Wide = Word == 8;
+  const auto *P = Image.readVA(Store.Addr, Wide ? 3 : 2);
+  if (!P || (Wide && (P[0] & 0xfc) != 0x48))
+    return false;
+  const auto *Mov = P + (Wide ? 1 : 0);
+  if (Mov[0] != 0x89 || (Mov[1] & 0x38) != 0x28 || (Mov[1] & 0xc0) == 0xc0)
+    return false;
+
+  // Match the very same SSA value at the entry push of the incoming BP.
+  // The compiler can schedule argument moves between the push and mov bp,sp.
+  const auto &Ops = Func.Blocks.front().Ops;
+  const auto Adjust = llvm::find_if(
+      Ops, [](const MedOp &Op) { return !Op.Dead && Op.Opcode != NdOp::COPY; });
+  if (Adjust == Ops.end() || Adjust->Opcode != NdOp::INT_SUB ||
+      Adjust->Output != Value || !Adjust->Inputs[1].isConst() ||
+      Adjust->Inputs[1].ConstVal != Word ||
+      !isEntryLiveInValue(Func, Adjust->Inputs[0], x86reg::RSP))
+    return false;
+  const auto *Push = Image.readVA(Adjust->Addr, 1);
+  return Push && *Push == 0x55;
+}
+
 void preserveX86LinuxObservations(MedFunc &Func, const BinaryImage &Image) {
   const Arch TheArch = Image.Arch;
   if (Func.SkippedSSA)

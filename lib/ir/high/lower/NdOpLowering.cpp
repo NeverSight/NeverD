@@ -224,7 +224,8 @@ void MedToHighConverter::lowerStore(HighFunc &Func, const MedOp &CurOp) {
         sourcePointerOperand(CurOp, memoryAddressExpr(CurOp.Inputs[0]));
 
     const auto ValKey = varKey(CurOp.Inputs[1]);
-    if (ReturnProtectionAddressReads.contains(&CurOp)) {
+    if (ReturnProtectionAddressReads.contains(&CurOp) ||
+        (Image && CurMed && publishesX86LinuxFrame(*Image, *CurMed, CurOp))) {
       auto Frame = HighExpr::makeCall(
           "__builtin_frame_address", 0,
           {HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar)});

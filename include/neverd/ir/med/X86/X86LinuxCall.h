@@ -252,6 +252,11 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
+/// An observable field store publishes the frame link established by
+/// this function, not the address of a local copy of the saved BP.
+bool publishesX86LinuxFrame(const BinaryImage &Image, const MedFunc &Func,
+                            const MedOp &Store);
+
 /// Preserve stored text addresses, bit-update widths, repeated guard reads,
 /// post-write readbacks and linked
 /// warning checks whose predicates can fold away during source emission.

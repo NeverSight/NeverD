@@ -20368,6 +20368,13 @@ add the CPU base, as in `this_cpu_ptr`.
 Explicit provenance and user declarations take precedence. This lookup
 uses the CU address index for the selection, not a full debug import.
 
+The same check applies to a full-width constant selected in the current
+call's argument setup or passed through a two-input SSA join. Match the
+actual SSA argument, not the instruction immediately preceding the call.
+Only bind a second occurrence in a cache store if the other edge supplies
+the value loaded from the same slot. Do not type the condition, a different
+slot, or a duplicate numeric argument by association.
+
 An unused formal is still passed. Without lockdep the initializers of a
 mutex, rwsem or wait queue still take the name and class key. On i386
 `__devres_alloc_node` receives the release callback, size and GFP flags
@@ -21258,6 +21265,12 @@ publishing arm is enough to retain the shared write, not to infer a type or
 a pointer identity for other arms. This does not make a private frame slot
 observable or turn a store into an atomic access.
 
+An observed store of the current x86 frame pointer is not a pointer to a
+local copy of the saved register. After copy propagation, require both a
+full-width BP store and the same SSA stack pointer that pushed the incoming
+BP. HighC and LLVMC then use the compiler's current frame address. Keep
+the incoming frame link (depth one) and addresses of locals distinct.
+
 An increment before an indexed load can leave the encoded displacement in
 the previous symbol. Use the old index and the next object's base only for
 a zero-based feedback loop with an exact stride, bound and declared object
@@ -21268,7 +21281,9 @@ immutable text in the kernel's read-only data. Check the complete terminated
 string and keep that identity on the stored operand, not on other uses of the
 number. Local spill bindings remain with their ABI consumers. In HighC, a
 string address stored or returned as a value uses its image object rather
-than a new anonymous literal that the linker can pool. For a short suffix
+than a new anonymous literal that the linker can pool. This also applies
+to linked x86 kernel data relocations in a table or copied record: reuse
+storage for the same target, not for equal spelling. For a short suffix
 of a merged literal, retain the bytes from the referenced address through
 its terminator.
 

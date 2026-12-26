@@ -2828,6 +2828,92 @@ const OmittedCalleeBodies &omittedCalleeBodies(const BinaryImage &Img,
   return *Result.OmittedCallees;
 }
 
+static MedBlock *callBlock(MedFunc &F, int Id) {
+  if (size_t(Id) < F.Blocks.size() && F.Blocks[Id].Id == Id)
+    return &F.Blocks[Id];
+  auto I =
+      llvm::find_if(F.Blocks, [&](const MedBlock &B) { return B.Id == Id; });
+  return I == F.Blocks.end() ? nullptr : &*I;
+}
+
+// A pointer formal proves the constant coming into the join, not every
+// occurrence of that number. To bind a second occurrence in a cache store,
+// require that the other edge supplies the word read from the same slot.
+static MedVar *cachedPointerStore(const BinaryImage &Img, MedFunc &F,
+                                  const MedBlock &Join, const PhiNode &Phi,
+                                  unsigned I) {
+  const auto &[InitId, Default] = Phi.Args[I];
+  const auto &[ReadId, Value] = Phi.Args[1 - I];
+  auto *Init = callBlock(F, InitId);
+  if (!Init || Init->Preds.size() != 1 || Init->Preds.front() != ReadId ||
+      Init->Succs.size() != 1 || Init->Succs.front() != Join.Id)
+    return nullptr;
+  // A RIP-relative memory operand can still have the instruction's
+  // address COPY. Match the full operand, not the temporary number.
+  auto SlotAddress = [](const MedBlock &B, const MedOp &Mem) -> const MedVar & {
+    const auto &Addr = Mem.Inputs[0];
+    if (Addr.isConst() || &Mem == B.Ops.data())
+      return Addr;
+    const auto &Copy = *(&Mem - 1);
+    if (!Copy.Dead && Copy.Addr == Mem.Addr && Copy.Opcode == NdOp::COPY &&
+        Copy.Output == Addr && Copy.Inputs[0].Size == Addr.Size)
+      return Copy.Inputs[0];
+    return Addr;
+  };
+  MedVar *Stored = nullptr;
+  const MedVar *Slot = nullptr;
+  for (auto &Op : Init->Ops) {
+    if (Op.Dead || Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::BRANCH)
+      continue;
+    if (Stored || Op.Opcode != NdOp::STORE || Op.Inputs[1] != Default)
+      return nullptr;
+    Slot = &SlotAddress(*Init, Op);
+    if (!Slot->isConst() || !isExactAddressProvenance(Slot->Provenance) ||
+        isCodeAddressProvenance(Slot->Provenance))
+      return nullptr;
+    const auto *Segment = Img.getSegmentFor(Slot->ConstVal);
+    if (!Segment || !Segment->isWritable() ||
+        !Segment->contains(Slot->ConstVal + Default.Size - 1))
+      return nullptr;
+    Stored = &Op.Inputs[1];
+  }
+  const auto *Read = callBlock(F, ReadId);
+  if (!Stored || !Read)
+    return nullptr;
+  auto Source = Value;
+  for (const auto &Op : llvm::reverse(Read->Ops)) {
+    if (Op.Dead || Op.Output != Source)
+      continue;
+    if (Op.Opcode == NdOp::COPY && Op.Inputs[0].Size == Default.Size) {
+      Source = Op.Inputs[0];
+      continue;
+    }
+    if (Op.Opcode == NdOp::LOAD && Op.Output.Size == Default.Size &&
+        SlotAddress(*Read, Op) == *Slot)
+      return Stored;
+    break;
+  }
+  return nullptr;
+}
+
+// Search the argument setup once, rather than rescanning a block for
+// every formal. Register allocation can schedule unrelated instructions
+// between a conditional move and the consuming call.
+static void collectPointerDefaults(MedBlock &B, size_t Index, unsigned Word,
+                                   llvm::SmallVectorImpl<MedOp *> &Selects) {
+  for (auto &Op :
+       llvm::reverse(llvm::MutableArrayRef<MedOp>(B.Ops).take_front(Index))) {
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      break;
+    if (Op.Opcode == NdOp::SELECT && Op.Output.Size == Word &&
+        Op.Inputs[1].Size == Word && Op.Inputs[2].Size == Word &&
+        Op.Inputs[1].isConst() != Op.Inputs[2].isConst())
+      Selects.push_back(&Op);
+  }
+}
+
 // A linked kernel can encode a pointer to static data as a plain
 // immediate. Relocate that occurrence only: the same number in an integer
 // argument is not a pointer. Query the CU index once for the whole selection.
@@ -2841,11 +2927,13 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
     va_t Target;
     size_t Arity, Index;
     MedVar *Arg, *Operand;
+    bool IndirectValue;
   };
   llvm::SmallVector<Site, 8> Sites;
   llvm::SmallVector<va_t, 8> Entries;
   const auto Word = Img.getPointerSize();
-  auto Collect = [&](MedOp &Op, MedCallInfo *CI) {
+  auto Collect = [&](MedFunc &F, MedBlock &B, size_t Index, MedCallInfo *CI) {
+    auto &Op = B.Ops[Index];
     if (Op.Opcode != NdOp::CALL || Op.Dead || Op.SourceCallHint ||
         !Op.NumInputs || !Op.Inputs[0].isConst())
       return;
@@ -2857,13 +2945,48 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
     if ((CI && CI->TargetAddr != Target) ||
         (!Inputs.empty() && Inputs.size() != Args.size()))
       return;
+    llvm::SmallVector<MedOp *, 2> Selects;
+    if (!F.SkippedSSA && llvm::any_of(Args, [&](const MedVar &V) {
+          return !V.isConst() && V.Size == Word;
+        }))
+      collectPointerDefaults(B, Index, Word, Selects);
     for (size_t I = 0; I < Args.size(); ++I) {
-      auto &Arg = Args[I];
-      if (!Arg.isConst() || Arg.Size != Word || !Arg.ConstVal ||
+      if (Args[I].Size != Word || (!Inputs.empty() && Inputs[I] != Args[I]))
+        continue;
+      const bool IndirectValue = !Args[I].isConst();
+      MedVar *Candidate = &Args[I];
+      MedVar *Operand = CI && !Inputs.empty() ? &Inputs[I] : nullptr;
+      if (IndirectValue) {
+        if (F.SkippedSSA)
+          continue;
+        Operand = nullptr;
+        auto Sel = llvm::find_if(
+            Selects, [&](const MedOp *S) { return S->Output == Args[I]; });
+        if (Sel != Selects.end()) {
+          auto &Arms = (*Sel)->Inputs;
+          Candidate = Arms[1].isConst() ? &Arms[1] : &Arms[2];
+        } else {
+          if (B.Preds.size() != 2)
+            continue;
+          auto Phi = llvm::find_if(B.Phis, [&](const PhiNode &P) {
+            return P.Output == Args[I] && P.Output.Size == Word;
+          });
+          if (Phi == B.Phis.end() || Phi->ExceptionalEntry ||
+              Phi->Args.size() != 2)
+            continue;
+          const unsigned K = Phi->Args[0].second.isConst() ? 0 : 1;
+          Candidate = &Phi->Args[K].second;
+          const auto &Other = Phi->Args[1 - K].second;
+          if (!Candidate->isConst() || Candidate->Size != Word ||
+              Other.isConst() || Other.Size != Word)
+            continue;
+          Operand = cachedPointerStore(Img, F, B, *Phi, K);
+        }
+      }
+      auto &Arg = *Candidate;
+      if (!Arg.ConstVal ||
           Arg.Provenance != ConstantAddressProvenance::Unknown ||
-          Arg.AddressOwnerVA != InvalidVA ||
-          (!Inputs.empty() && Inputs[I] != Arg) ||
-          !Img.isDataAddress(Arg.ConstVal) ||
+          Arg.AddressOwnerVA != InvalidVA || !Img.isDataAddress(Arg.ConstVal) ||
           Result.CallUserPrototypes.count(Target))
         continue;
       // A pointer formal can be __percpu. Its zero-based template symbol
@@ -2878,8 +3001,7 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
             S->Origin != NameOrigin::Stated)
           continue;
       }
-      Sites.push_back({Target, Args.size(), I, &Arg,
-                       CI && !Inputs.empty() ? &Inputs[I] : nullptr});
+      Sites.push_back({Target, Args.size(), I, &Arg, Operand, IndirectValue});
       Entries.push_back(Target);
     }
   };
@@ -2889,21 +3011,20 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
       // The direct HighC path already has the final SysV arguments and
       // doesn't construct CallInfos. Don't trigger a second ABI recovery.
       for (auto &B : F.Blocks)
-        for (auto &Op : B.Ops)
+        for (auto [Index, Op] : llvm::enumerate(B.Ops))
           if (Op.Opcode == NdOp::CALL && Op.NumInputs > 1 &&
               !Op.ExactArguments && !Op.ScalarCallSignature &&
               Op.CalleeVectorArgs <= 0 && !Op.X87ArgumentInput &&
               Op.CalleeVariadicFrom < 0 && Op.CalleeVariadicRegisterFrom < 0)
-            Collect(Op, nullptr);
+            Collect(F, B, Index, nullptr);
       continue;
     }
     for (auto &CI : F.CallInfos) {
       if (CI.IsIndirect || CI.SourceCallHint || CI.VarArgFixedCount >= 0 ||
-          CI.FloatingRegisterArgCount > 0 ||
-          !llvm::any_of(CI.Args, [&](const MedVar &Arg) {
-            return Arg.isConst() && Arg.Size == Word && Arg.ConstVal &&
-                   Arg.Provenance == ConstantAddressProvenance::Unknown;
-          }))
+          CI.FloatingRegisterArgCount > 0)
+        continue;
+      auto *B = callBlock(F, CI.BlockId);
+      if (!B || size_t(CI.OpIdx) >= B->Ops.size())
         continue;
       // Local i386 calls use the alternate (regparm) bank even when
       // the callee wasn't selected. Don't assume a custom order.
@@ -2919,16 +3040,7 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
             !llvm::equal(R->second, Bank))
           continue;
       }
-      auto B = size_t(CI.BlockId) < F.Blocks.size() &&
-                       F.Blocks[CI.BlockId].Id == CI.BlockId
-                   ? F.Blocks.begin() + CI.BlockId
-                   : llvm::find_if(
-                         F.Blocks,
-                         [&](const MedBlock &Block) {
-                           return Block.Id == CI.BlockId;
-                         });
-      if (B != F.Blocks.end() && size_t(CI.OpIdx) < B->Ops.size())
-        Collect(B->Ops[CI.OpIdx], &CI);
+      Collect(F, *B, CI.OpIdx, &CI);
     }
   }
   if (Sites.empty())
@@ -2937,13 +3049,15 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
   Entries.erase(std::unique(Entries.begin(), Entries.end()), Entries.end());
   const auto Positions =
       DWARFDebugContext::embeddedWordPointerParameters(Img, Entries);
-  for (auto [Target, Arity, Index, Arg, Operand] : Sites) {
+  for (auto [Target, Arity, Index, Arg, Operand, IndirectValue] : Sites) {
     const auto It = Positions.find(Target);
     if (It == Positions.end() || It->second.size() != Arity)
       continue;
     if (It->second[Index]) {
       Arg->Provenance = ConstantAddressProvenance::DataAddress;
       Arg->AddressOwnerVA = Arg->ConstVal;
+    } else if (IndirectValue) {
+      continue;
     } else {
       // Do not let value-based image heuristics turn an integer with
       // the same bits into a second pointer in the LLVM projection.
