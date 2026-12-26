@@ -10179,9 +10179,10 @@ TEST(SummarizedCallArguments, ALoopsLastCallPassesItsNextCallbackNothing) {
   // `for (...) { fn_t f = handler; f(17); log(); }` with `f` in the frame at
   // [rsp+0x28], where a sixth argument would lie. RDX comes to the loop's head
   // from the caller on the first turn and from `log` on every other, and
-  // nothing sets it for the handler. A write before the loop does.
-  for (bool SetBefore : {false, true}) {
-    SCOPED_TRACE(SetBefore);
+  // nothing sets it for the handler: neither does a write before the loop,
+  // which `log` undoes. Only one on each way does.
+  for (unsigned Writes : {0, 1, 2}) {
+    SCOPED_TRACE(Writes);
     BinaryImage Image;
     Image.Arch = Arch::X64;
     Image.Format = BinaryFormat::COFF;
@@ -10232,12 +10233,13 @@ TEST(SummarizedCallArguments, ALoopsLastCallPassesItsNextCallbackNothing) {
     Add(0, NdOp::INT_SUB, Frame,
         {Register(70, 0, x86reg::RSP), MedVar::makeConst(0x38, 8)});
     // Version -1 is the register as the function was entered.
-    const MedVar Before = Register(60, SetBefore ? 3 : -1, x86reg::RDX);
-    if (SetBefore)
+    const MedVar Before = Register(60, Writes ? 3 : -1, x86reg::RDX);
+    if (Writes)
       Add(0, NdOp::COPY, Before, {MedVar::makeConst(29, 8)});
     PhiNode Head;
     Head.Output = Register(60, 4, x86reg::RDX);
-    Head.Args = {{0, Before}, {2, Register(60, 2, x86reg::RDX)}};
+    Head.Args = {{0, Before},
+                 {2, Register(60, Writes > 1 ? 5 : 2, x86reg::RDX)}};
     Function.Blocks[1].Phis = {Head};
     Add(1, NdOp::INT_ADD, Temporary(80), {Frame, MedVar::makeConst(0x28, 8)});
     Add(1, NdOp::STORE, {}, {Temporary(80), MedVar::makeConst(0x3000, 8)});
@@ -10253,12 +10255,15 @@ TEST(SummarizedCallArguments, ALoopsLastCallPassesItsNextCallbackNothing) {
     Log.CallSiteId = 2;
     Log.CalleeRegisterArgs = Log.CalleeStackArgs = 0;
     Function.CallClobbers.push_back({Register(60, 2, x86reg::RDX), 2});
+    if (Writes > 1)
+      Add(2, NdOp::COPY, Register(60, 5, x86reg::RDX),
+          {MedVar::makeConst(31, 8)});
     Add(2, NdOp::COND_BR, {},
         {MedVar::makeConst(0x1020, 8), Register(10, 2, x86reg::RAX)});
     Add(3, NdOp::RETURN, {}, {});
     recoverCallAbi(Function, Arch::X64, {}, &Image);
     ASSERT_EQ(Function.CallInfos.size(), 2u);
-    EXPECT_EQ(Function.CallInfos.front().Args.size(), SetBefore ? 2u : 1u);
+    EXPECT_EQ(Function.CallInfos.front().Args.size(), Writes > 1 ? 2u : 1u);
   }
 }
 

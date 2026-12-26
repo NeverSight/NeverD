@@ -170,6 +170,8 @@ struct AbiCallContext {
   const MedBlockIdIndex *Blocks = nullptr;
   /// A known frame store can kill a slot without supplying an argument.
   llvm::function_ref<bool(const MedVar &)> IsFrameLocal = nullptr;
+  /// Func's definitions, for a policy that asks what a register holds.
+  MedDefSiteIndex *Definitions = nullptr;
 };
 
 /// The common call SP where one path stores a doubleword and others

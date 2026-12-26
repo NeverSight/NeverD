@@ -55,7 +55,10 @@ void resolveFirstArgAfterCall(AbiCallContext &C, bool &Arg0FromInBlock) {
 }
 
 /// A virtual call's object is arg0; when this function already has an rdx
-/// param, the result buffer it passes on is arg1.
+/// param, the result buffer it passes on is arg1.  The register then still
+/// holds what the function was entered with: a value of its own there serves
+/// something else, and after a call it holds what that left, as in the loop
+/// `for (i = 0; i < n; ++i) sum += each(i)`.
 void takeVirtualCallResultBuffer(AbiCallContext &C) {
   if (!C.FoundMask[0] || C.FoundMask[1] || C.Layout.Registers.size() <= 1)
     return;
@@ -69,7 +72,9 @@ void takeVirtualCallResultBuffer(AbiCallContext &C) {
     if (auto V =
             findReachingArgReg(C.Func, C.TRI, C.TheArch, C.Blk.Id, 1, C.Layout,
                                /*AllowUnknownLiveIn=*/false, nullptr, nullptr,
-                               C.CallIdx, BinaryFormat::COFF, C.Blocks)) {
+                               C.CallIdx, BinaryFormat::COFF, C.Blocks);
+        V && C.Definitions &&
+        isEntryValueOf(C.Func, *V, SretOff, *C.Definitions)) {
       C.Found[1] = *V;
       C.FoundMask[1] = true;
     }

@@ -4096,6 +4096,7 @@ void recoverCallAbi(
                          MaxArgs,
                          CallRelativeStackOffset,
                          &BlockIds};
+      Ctx.Definitions = &DefSites;
       if (OpenKernelTail)
         Ctx.IsFrameLocal = IsFrameLocal;
 
