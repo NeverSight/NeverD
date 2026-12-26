@@ -670,6 +670,7 @@ find() { return 0; }
             "tools/neverd-harness/gateway/Gateway.cpp",
             "tools/neverd-harness/tests/fixtures/message_codec.c",
             "tools/neverd-harness-gui/ui/Main.qml",
+            "tools/neverd-harness-tui/Terminal.cpp",
             "cmake/NeverDHarness.cmake",
             "cmake/NeverDMacHarnessDeploy.cmake",
             "plugins/neverd-harness-ui/plugin.json.in",

@@ -542,3 +542,7 @@ jobs:
           grep -E 'PASS +: ChangeReviewTests::unavailableWriterNeverReceivesTheRequest\(\)' handoff.log
           grep -E 'PASS +: ChangeReviewTests::markedRenameRejectsReuseAndInterveningHistory\(\)' handoff.log
           if grep -E 'SKIP +:|\*\*\*Skipped|Not Run' handoff.log; then exit 1; fi
+      - name: Verify Harness terminal workspace
+        run: |
+          ctest --test-dir build-handoff -C Release --no-tests=error --output-on-failure \
+            -R '^NeverDHarness[.]Terminal'

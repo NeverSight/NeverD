@@ -1,0 +1,569 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="zh_CN" sourcelanguage="en">
+  <context>
+    <name>neverd::harness::TerminalText</name>
+    <message>
+      <source>
+
+Project  </source>
+      <translation>
+
+项目  </translation>
+    </message>
+    <message>
+      <source>
+From     </source>
+      <translation>
+来源  </translation>
+    </message>
+    <message>
+      <source>
+[r] Retry   [Enter] Exit
+</source>
+      <translation>
+[r] 重试   [Enter] 退出
+</translation>
+    </message>
+    <message>
+      <source>  F8 APPROVAL</source>
+      <translation>  F8 待审批</translation>
+    </message>
+    <message>
+      <source>  ·  %1 attached</source>
+      <translation>  ·  %1 个附件</translation>
+    </message>
+    <message>
+      <source>  ·  %1 queued</source>
+      <translation>  ·  %1 条排队消息</translation>
+    </message>
+    <message>
+      <source>  ·  queue paused</source>
+      <translation>  ·  队列已暂停</translation>
+    </message>
+    <message>
+      <source>+ Add analysis object…</source>
+      <translation>+ 添加分析对象…</translation>
+    </message>
+    <message>
+      <source>+ New conversation</source>
+      <translation>+ 新建会话</translation>
+    </message>
+    <message>
+      <source>API URL</source>
+      <translation>API 地址</translation>
+    </message>
+    <message>
+      <source>API key (empty keeps saved key)</source>
+      <translation>API 密钥（留空保留已保存的密钥）</translation>
+    </message>
+    <message>
+      <source>Activity</source>
+      <translation>运行动态</translation>
+    </message>
+    <message>
+      <source>Allow adding this analysis object?</source>
+      <translation>允许添加此分析对象？</translation>
+    </message>
+    <message>
+      <source>Analysis object approvals</source>
+      <translation>分析对象审批</translation>
+    </message>
+    <message>
+      <source>Analysis object path</source>
+      <translation>分析对象路径</translation>
+    </message>
+    <message>
+      <source>Change model for this conversation…</source>
+      <translation>更改当前会话的模型…</translation>
+    </message>
+    <message>
+      <source>Chat only · conversation and attachments</source>
+      <translation>仅聊天 · 会话和附件</translation>
+    </message>
+    <message>
+      <source>Choose an earlier reply</source>
+      <translation>选择历史回复</translation>
+    </message>
+    <message>
+      <source>Choose another reply…</source>
+      <translation>选择其他回复…</translation>
+    </message>
+    <message>
+      <source>Commands</source>
+      <translation>命令</translation>
+    </message>
+    <message>
+      <source>Configure model provider…</source>
+      <translation>配置模型服务…</translation>
+    </message>
+    <message>
+      <source>Connection lost before the receipt. Review the saved conversation after reconnecting.</source>
+      <translation>连接中断，尚未收到提交回执。重连后请先核对已保存的会话。</translation>
+    </message>
+    <message>
+      <source>Conversation </source>
+      <translation>会话 </translation>
+    </message>
+    <message>
+      <source>Conversation model ID (empty inherits provider default)</source>
+      <translation>会话模型 ID（留空使用服务默认模型）</translation>
+    </message>
+    <message>
+      <source>Create project in directory…</source>
+      <translation>在目录中新建项目…</translation>
+    </message>
+    <message>
+      <source>Ctrl-N   New line in chat
+PgUp / PgDn   Scroll the transcript or detail view
+Ctrl-P   Commands, including resume paused queue
+Esc      Return to chat</source>
+      <translation>Ctrl-N   在草稿中换行
+PgUp / PgDn   翻阅会话或详情
+Ctrl-P   打开命令，包括恢复已暂停的队列
+Esc      返回会话</translation>
+    </message>
+    <message>
+      <source>Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit</source>
+      <translation>Ctrl-R 重连   PgUp/PgDn 历史记录   F10 退出</translation>
+    </message>
+    <message>
+      <source>DISCONNECTED</source>
+      <translation>已断开</translation>
+    </message>
+    <message>
+      <source>Directory for new project</source>
+      <translation>新项目目录</translation>
+    </message>
+    <message>
+      <source>Draft attachments</source>
+      <translation>草稿附件</translation>
+    </message>
+    <message>
+      <source>Enter    New line in chat; select in lists
+</source>
+      <translation>Enter    在草稿中换行，在列表中选择
+</translation>
+    </message>
+    <message>
+      <source>Enter    Send or queue in chat; select in lists
+</source>
+      <translation>Enter    发送或排队，在列表中选择
+</translation>
+    </message>
+    <message>
+      <source>Enter Apply   Esc Cancel</source>
+      <translation>Enter 确认   Esc 取消</translation>
+    </message>
+    <message>
+      <source>Enter Send  Ctrl-N New line  Ctrl-P Commands</source>
+      <translation>Enter 发送  Ctrl-N 换行  Ctrl-P 命令</translation>
+    </message>
+    <message>
+      <source>Enter Send/Queue  Ctrl-N New line  F2 Workspace  F4 Evidence  Ctrl-P Commands</source>
+      <translation>Enter 发送/排队  Ctrl-N 换行  F2 工作区  F4 证据  Ctrl-P 命令</translation>
+    </message>
+    <message>
+      <source>Enter a file path.</source>
+      <translation>请输入文件路径。</translation>
+    </message>
+    <message>
+      <source>Enter a project directory.</source>
+      <translation>请输入项目目录。</translation>
+    </message>
+    <message>
+      <source>Esc Chat   PgUp/PgDn Scroll</source>
+      <translation>Esc 返回会话   PgUp/PgDn 翻页</translation>
+    </message>
+    <message>
+      <source>Evidence</source>
+      <translation>证据</translation>
+    </message>
+    <message>
+      <source>Evidence ID or nd-evidence URL</source>
+      <translation>证据 ID 或 nd-evidence 链接</translation>
+    </message>
+    <message>
+      <source>Evidence from an earlier reply…</source>
+      <translation>按历史回复查找证据…</translation>
+    </message>
+    <message>
+      <source>Evidence from this reply</source>
+      <translation>本轮回复的证据</translation>
+    </message>
+    <message>
+      <source>Existing project directory</source>
+      <translation>已有项目的目录</translation>
+    </message>
+    <message>
+      <source>F1   Keyboard help</source>
+      <translation>F1   快捷键帮助</translation>
+    </message>
+    <message>
+      <source>F10  Quit</source>
+      <translation>F10  退出</translation>
+    </message>
+    <message>
+      <source>F2       Projects, conversations, objects and model settings
+F3       Live activity and queued messages
+F4       Read saved evidence
+F5       Send (or queue during a run)
+F6       Add the current draft to the running turn
+F7       Stop the current run
+F8       Resolve object approvals
+F10      Quit
+
+</source>
+      <translation>F2       项目、会话、对象和模型设置
+F3       运行动态和排队消息
+F4       查看已保存的证据
+F5       发送（运行期间加入队列）
+F6       将草稿补充到正在运行的一轮
+F7       停止本轮运行
+F8       审批分析对象
+F10      退出
+
+</translation>
+    </message>
+    <message>
+      <source>F2   Workspace</source>
+      <translation>F2   工作区</translation>
+    </message>
+    <message>
+      <source>F2  Configure a model provider</source>
+      <translation>按 F2 配置模型服务</translation>
+    </message>
+    <message>
+      <source>F2  Open or create a project</source>
+      <translation>按 F2 打开或新建项目</translation>
+    </message>
+    <message>
+      <source>F2 Workspace  F3 Activity  F4 Evidence  F5 Send/Queue  F7 Stop  Ctrl-P Commands</source>
+      <translation>F2 工作区  F3 动态  F4 证据  F5 发送/排队  F7 停止  Ctrl-P 命令</translation>
+    </message>
+    <message>
+      <source>F3   Activity and queue</source>
+      <translation>F3   运行动态和队列</translation>
+    </message>
+    <message>
+      <source>F4   Evidence</source>
+      <translation>F4   证据</translation>
+    </message>
+    <message>
+      <source>F5   Send or queue message</source>
+      <translation>F5   发送或排队</translation>
+    </message>
+    <message>
+      <source>F5 Send/Queue  Ctrl-P Commands  F1 Help</source>
+      <translation>F5 发送/排队  Ctrl-P 命令  F1 帮助</translation>
+    </message>
+    <message>
+      <source>F6   Steer current run</source>
+      <translation>F6   补充本轮指令</translation>
+    </message>
+    <message>
+      <source>F7   Stop current run</source>
+      <translation>F7   停止本轮</translation>
+    </message>
+    <message>
+      <source>F8   Analysis object approvals</source>
+      <translation>F8   分析对象审批</translation>
+    </message>
+    <message>
+      <source>Fetching models…</source>
+      <translation>正在获取模型…</translation>
+    </message>
+    <message>
+      <source>Filter  </source>
+      <translation>筛选  </translation>
+    </message>
+    <message>
+      <source>Full access · commands, files and network</source>
+      <translation>完全访问 · 命令、文件和网络</translation>
+    </message>
+    <message>
+      <source>Harness</source>
+      <translation>Harness</translation>
+    </message>
+    <message>
+      <source>Interrupted input</source>
+      <translation>中断时的输入</translation>
+    </message>
+    <message>
+      <source>Keyboard</source>
+      <translation>快捷键</translation>
+    </message>
+    <message>
+      <source>Model ID</source>
+      <translation>模型 ID</translation>
+    </message>
+    <message>
+      <source>Model provider</source>
+      <translation>模型服务</translation>
+    </message>
+    <message>
+      <source>Model settings saved.</source>
+      <translation>模型设置已保存。</translation>
+    </message>
+    <message>
+      <source>No active tasks or queued messages.</source>
+      <translation>当前没有运行中的任务或排队消息。</translation>
+    </message>
+    <message>
+      <source>No matches.</source>
+      <translation>没有匹配项。</translation>
+    </message>
+    <message>
+      <source>No model</source>
+      <translation>未选择模型</translation>
+    </message>
+    <message>
+      <source>No pending items.</source>
+      <translation>没有待处理的项目。</translation>
+    </message>
+    <message>
+      <source>Object   </source>
+      <translation>对象   </translation>
+    </message>
+    <message>
+      <source>Object   Whole project</source>
+      <translation>对象   整个项目</translation>
+    </message>
+    <message>
+      <source>Open a project in Workspace to send a message.</source>
+      <translation>请先在工作区打开一个项目。</translation>
+    </message>
+    <message>
+      <source>Open an existing Harness project.</source>
+      <translation>打开已有的 Harness 项目。</translation>
+    </message>
+    <message>
+      <source>Open evidence by ID…</source>
+      <translation>按 ID 打开证据…</translation>
+    </message>
+    <message>
+      <source>Open project directory…</source>
+      <translation>打开项目目录…</translation>
+    </message>
+    <message>
+      <source>Open the NeverD Harness terminal workspace.</source>
+      <translation>打开 NeverD Harness 终端工作区。</translation>
+    </message>
+    <message>
+      <source>PgUp/PgDn Scroll   N Next   R First   A Attach to draft   Esc Chat</source>
+      <translation>PgUp/PgDn 翻页   N 下一段   R 首段   A 附到草稿   Esc 返回</translation>
+    </message>
+    <message>
+      <source>Project  </source>
+      <translation>项目  </translation>
+    </message>
+    <message>
+      <source>Protocol (responses / messages / chat-completions)</source>
+      <translation>协议（responses / messages / chat-completions）</translation>
+    </message>
+    <message>
+      <source>Provider models</source>
+      <translation>服务端模型</translation>
+    </message>
+    <message>
+      <source>Queued
+</source>
+      <translation>已排队
+</translation>
+    </message>
+    <message>
+      <source>Quit and stop active work?</source>
+      <translation>退出并停止正在运行的任务？</translation>
+    </message>
+    <message>
+      <source>READY</source>
+      <translation>就绪</translation>
+    </message>
+    <message>
+      <source>RUNNING</source>
+      <translation>运行中</translation>
+    </message>
+    <message>
+      <source>Read only · built-in project reads</source>
+      <translation>只读 · 允许内置工具读取项目</translation>
+    </message>
+    <message>
+      <source>Reconnected. Review the conversation and recover interrupted input in Ctrl-P.</source>
+      <translation>已重连。请先核对会话，再用 Ctrl-P 找回中断时的输入。</translation>
+    </message>
+    <message>
+      <source>Restore interrupted input to empty draft</source>
+      <translation>将中断时的输入恢复到空草稿</translation>
+    </message>
+    <message>
+      <source>Resume paused queue</source>
+      <translation>恢复已暂停的队列</translation>
+    </message>
+    <message>
+      <source>Run %1   %2 steps   %3 tokens</source>
+      <translation>运行 %1   %2 步   %3 个 token</translation>
+    </message>
+    <message>
+      <source>SENDING</source>
+      <translation>提交中</translation>
+    </message>
+    <message>
+      <source>Saving credential…</source>
+      <translation>正在保存凭据…</translation>
+    </message>
+    <message>
+      <source>Select the interface language.</source>
+      <translation>选择界面语言。</translation>
+    </message>
+    <message>
+      <source>Start a conversation</source>
+      <translation>输入第一条消息</translation>
+    </message>
+    <message>
+      <source>Tab Next field   F3 Browse models   F5 Save   Esc Cancel</source>
+      <translation>Tab 下一项   F3 浏览模型   F5 保存   Esc 取消</translation>
+    </message>
+    <message>
+      <source>The current run uses another object scope. F5 queues the draft.</source>
+      <translation>本轮使用了其他对象范围。按 F5 将草稿加入队列。</translation>
+    </message>
+    <message>
+      <source>This reply has no saved evidence.</source>
+      <translation>本轮回复没有已保存的证据。</translation>
+    </message>
+    <message>
+      <source>This turn cannot accept steering now. F5 queues the draft.</source>
+      <translation>本轮暂时无法接收补充指令。按 F5 将草稿加入队列。</translation>
+    </message>
+    <message>
+      <source>Tool  %1   %2 active   %3 finished   %4 failed</source>
+      <translation>工具 %1   %2 项运行中   %3 项完成   %4 项失败</translation>
+    </message>
+    <message>
+      <source>Tool access for all chats…</source>
+      <translation>所有会话的工具权限…</translation>
+    </message>
+    <message>
+      <source>Tool access · All chats</source>
+      <translation>工具权限 · 所有会话</translation>
+    </message>
+    <message>
+      <source>Turn %1  ·  %2</source>
+      <translation>第 %1 轮  ·  %2</translation>
+    </message>
+    <message>
+      <source>Type to filter</source>
+      <translation>输入文字筛选</translation>
+    </message>
+    <message>
+      <source>Use this Harness data directory.</source>
+      <translation>指定 Harness 数据目录。</translation>
+    </message>
+    <message>
+      <source>View draft attachments</source>
+      <translation>查看草稿附件</translation>
+    </message>
+    <message>
+      <source>View interrupted input</source>
+      <translation>查看中断时的输入</translation>
+    </message>
+    <message>
+      <source>Waiting for the submitted input to be acknowledged.</source>
+      <translation>正在等待提交回执。</translation>
+    </message>
+    <message>
+      <source>Workspace</source>
+      <translation>工作区</translation>
+    </message>
+    <message>
+      <source>Write a message</source>
+      <translation>输入消息</translation>
+    </message>
+    <message>
+      <source>Y Allow   N Decline   PgUp/PgDn Scroll   Esc Chat</source>
+      <translation>Y 允许   N 拒绝   PgUp/PgDn 翻页   Esc 返回会话</translation>
+    </message>
+    <message>
+      <source>You</source>
+      <translation>你</translation>
+    </message>
+    <message>
+      <source>neverd-harness-tui requires an interactive terminal. Use neverd-harness run for headless prompts.
+</source>
+      <translation>neverd-harness-tui 需要交互式终端。无终端时请使用 neverd-harness run。
+</translation>
+    </message>
+    <message>
+      <source>↑↓ Choose   Enter Select   Esc Chat</source>
+      <translation>↑↓ 移动   Enter 选择   Esc 返回会话</translation>
+    </message>
+    <message>
+      <source>↑↓ Choose   Enter Select   Esc Model settings</source>
+      <translation>↑↓ 移动   Enter 选择   Esc 返回模型设置</translation>
+    </message>
+    <message>
+      <source>Quit the workspace?</source>
+      <translation>退出工作区？</translation>
+    </message>
+    <message>
+      <source>Interrupted input will be discarded.</source>
+      <translation>退出后将丢弃尚未恢复的输入。</translation>
+    </message>
+    <message>
+      <source>Y Quit   Esc Back</source>
+      <translation>Y 退出   Esc 返回</translation>
+    </message>
+    <message>
+      <source>Ctrl-R Reconnect   Y Quit   Esc Back</source>
+      <translation>Ctrl-R 重连   Y 退出   Esc 返回</translation>
+    </message>
+    <message>
+      <source>A Attach   N Next   Esc Chat</source>
+      <translation>A 附到草稿   N 下一段   Esc 返回</translation>
+    </message>
+    <message>
+      <source>running</source>
+      <translation>运行中</translation>
+    </message>
+    <message>
+      <source>failed</source>
+      <translation>失败</translation>
+    </message>
+    <message>
+      <source>partial</source>
+      <translation>部分完成</translation>
+    </message>
+    <message>
+      <source>cancelled</source>
+      <translation>已取消</translation>
+    </message>
+    <message>
+      <source>interrupted</source>
+      <translation>已中断</translation>
+    </message>
+    <message>
+      <source>chat-only</source>
+      <translation>仅聊天</translation>
+    </message>
+    <message>
+      <source>read-only</source>
+      <translation>只读</translation>
+    </message>
+    <message>
+      <source>full</source>
+      <translation>完全访问</translation>
+    </message>
+    <message>
+      <source>Remove a draft attachment…</source>
+      <translation>移除草稿附件…</translation>
+    </message>
+    <message>
+      <source>Choose the attachment to remove</source>
+      <translation>选择要移除的附件</translation>
+    </message>
+    <message>
+      <source>Ctrl-P  Read-only access lets the model read attached evidence</source>
+      <translation>Ctrl-P  选择只读权限可让模型读取所附证据</translation>
+    </message>
+  </context>
+</TS>

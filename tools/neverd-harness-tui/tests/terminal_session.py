@@ -12,6 +12,7 @@ import pty
 import re
 import select
 import struct
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,10 @@ class Terminal:
 
     def write(self, data):
         os.write(self.master, data)
+
+    def resize(self, columns):
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
+        self.process.send_signal(signal.SIGWINCH)
 
     def expect(self, *texts):
         deadline = time.monotonic() + 25
@@ -76,12 +81,12 @@ class Terminal:
 
 
 @contextmanager
-def terminal(tui, root, columns=125):
+def terminal(tui, root, columns=125, language="en"):
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
         previous = termios.tcgetattr(slave)
-        command = [tui, "--language", "en", "--data-dir", root / "home", "--project", root / "book"]
+        command = [tui, "--language", language, "--data-dir", root / "home", "--project", root / "book"]
         with subprocess.Popen(
             command, stdin=slave, stdout=slave, stderr=slave, cwd=root
         ) as process:
@@ -126,22 +131,22 @@ def prepare(cli, server, root):
         workspace.close()
 
 
-def exercise(args, server, root):
+def exercise(tui, cli, root, server):
     noninteractive = subprocess.run(
-        [args.tui, "--data-dir", root / "noninteractive"], stdin=subprocess.DEVNULL,
+        [tui, "--data-dir", root / "noninteractive"], stdin=subprocess.DEVNULL,
         capture_output=True, timeout=10,
     )
     assert noninteractive.returncode == 2 and b"interactive terminal" in noninteractive.stderr
     assert not (root / "noninteractive").exists()
     server.plan, server.requests, server.times = [stream("COPPER noted.")], [], []
-    session_id, evidence_id = prepare(args.cli, server, root)
+    session_id, evidence_id = prepare(cli, server, root)
     # The picker must locate the structured attachment even when the model
     # does not echo an evidence URL in its answer.
     reply = "Record ready."
     server.plan.extend([stream(reply), stream("COPPER confirmed.")])
     question = "打开记录。\nShow the sample."
     followup = "Which prefix did we agree on?\nAnswer briefly."
-    with terminal(args.tui, root) as view:
+    with terminal(tui, root) as view:
         view.expect("COPPER noted.")
         assert view.paste_query, "The TUI did not query bracketed-paste support"
         view.write(b"\x1b[?2004;1$y")
@@ -153,6 +158,16 @@ def exercise(args, server, root):
         view.write(b"\r")
         view.expect("mov", "Record ready.")
         view.write(b"a")
+        view.expect("1 attached", "Read-only access")
+        view.write(b"\x10remove a draft attachment\r")
+        view.expect("Choose the attachment to remove", evidence_id)
+        view.write(b"\r")
+        view.expect("F4 Evidence")
+        view.write(F4)
+        view.expect("Open evidence by ID")
+        view.write(b"\r")
+        view.expect("mov")
+        view.write(b"A")
         view.expect("1 attached")
         view.write(b"Which prefix did we agree on?\x0eAnswer briefly.\r")
         view.expect("COPPER confirmed.")
@@ -165,7 +180,7 @@ def exercise(args, server, root):
     assert all(text in turns for text in ("COPPER noted.", evidence_id, "Record ready.", followup))
     last_user = next(row for row in reversed(server.requests[-1]["messages"]) if row["role"] == "user")
     assert followup in last_user["content"] and evidence_id in last_user["content"]
-    workspace = Workspace(args.cli, server, root)
+    workspace = Workspace(cli, server, root)
     try:
         workspace.open()
         assert workspace.state["activeProject"]["sessionId"] == session_id
@@ -174,19 +189,19 @@ def exercise(args, server, root):
         ]
         assert workspace.rows[-4]["context"][0]["evidenceId"] == evidence_id
         assert workspace.rows[-2]["context"][0]["evidenceId"] == evidence_id
-        with terminal(args.tui, root, columns=68) as reopened:
-            reopened.expect("[r] Retry")
+        with terminal(tui, root, columns=68, language="zh-CN") as reopened:
+            reopened.expect("[r] 重试")
             workspace.close()
             reopened.write(b"r\n")
             reopened.expect("COPPER confirmed.")
             reopened.write(F4)
-            reopened.expect("Open evidence by ID")
+            reopened.expect("按 ID 打开证据")
             reopened.write(b"\r")
             reopened.expect("mov", "sample.elf")
             # This PTY does not acknowledge bracketed paste. Normal Return
             # must edit the draft, so a pasted line cannot launch a model.
             reopened.write(b"\x1b")
-            reopened.expect("F5 Send/Queue")
+            reopened.expect("F5 发送/排队")
             reopened.write(b"Saved\rline two.")
             reopened.expect("line two.")
             reopened.quit()
@@ -197,8 +212,8 @@ def exercise(args, server, root):
         workspace.close()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def run_fixture(exercise_scenario, description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("tui", type=lambda p: Path(p).resolve())
     parser.add_argument("cli", type=lambda p: Path(p).resolve())
     args = parser.parse_args()
@@ -216,11 +231,11 @@ def main():
         worker.start()
         try:
             with patch.dict(os.environ, env):
-                exercise(args, server, root)
+                exercise_scenario(args.tui, args.cli, root, server)
         finally:
             server.shutdown()
             worker.join()
 
 
 if __name__ == "__main__":
-    main()
+    run_fixture(exercise, __doc__)

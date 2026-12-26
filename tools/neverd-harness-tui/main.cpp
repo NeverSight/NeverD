@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Terminal.h"
+#include "TerminalText.h"
 #include "client/WorkspaceClient.h"
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
@@ -13,6 +14,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QTextStream>
+#include <QTranslator>
 #include <cstdio>
 #ifdef Q_OS_WIN
 #include <io.h>
@@ -28,6 +30,21 @@ bool terminal(FILE *stream) {
   return ::isatty(::fileno(stream));
 #endif
 }
+void configureOptions(QCommandLineParser &parser) {
+  using neverd::harness::TerminalText;
+  parser.setApplicationDescription(
+      TerminalText::tr("Open the NeverD Harness terminal workspace."));
+  parser.addHelpOption();
+  parser.addVersionOption();
+  parser.addOption({"project",
+                    TerminalText::tr("Open an existing Harness project."),
+                    "directory"});
+  parser.addOption({"data-dir",
+                    TerminalText::tr("Use this Harness data directory."),
+                    "directory"});
+  parser.addOption(
+      {"language", TerminalText::tr("Select the interface language."), "code"});
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -37,34 +54,51 @@ int main(int argc, char **argv) {
   app.setApplicationVersion("0.1.0");
   app.setOrganizationName("NeverSight");
 
+  QCommandLineParser languageOptions;
+  configureOptions(languageOptions);
+  languageOptions.parse(app.arguments());
+  const auto language = installTranslations(
+      languageOptions.isSet("language") ? languageOptions.value("language")
+                                        : workbenchLanguage());
+  QTranslator terminalTranslator;
+  if (language == "zh-CN" &&
+      terminalTranslator.load(":/i18n/neverd-harness-tui_zh_CN.qm"))
+    app.installTranslator(&terminalTranslator);
   QCommandLineParser parser;
-  parser.setApplicationDescription("Open the NeverD Harness terminal workspace.");
-  parser.addHelpOption();
-  parser.addVersionOption();
-  parser.addOption({"project", "Open an existing Harness project.", "directory"});
-  parser.addOption({"data-dir", "Use this Harness data directory.", "directory"});
-  parser.addOption({"language", "Select the language for Harness runtime messages.", "code"});
+  configureOptions(parser);
   parser.process(app);
   if (!parser.positionalArguments().isEmpty())
     parser.showHelp(2);
   if (!terminal(stdin) || !terminal(stdout)) {
-    QTextStream(stderr) << "neverd-harness-tui requires an interactive terminal. "
-                           "Use neverd-harness run for headless prompts.\n";
+    QTextStream(stderr) << TerminalText::tr(
+        "neverd-harness-tui requires an interactive terminal. "
+        "Use neverd-harness run for headless prompts.\n");
     return 2;
   }
-  installTranslations(parser.isSet("language") ? parser.value("language")
-                                                : workbenchLanguage());
   const QString directory = harnessHome(parser.value("data-dir"));
   QTextStream input(stdin);
   QTextStream errors(stderr);
+  TerminalState state;
   for (;;) {
     WorkspaceClient workspace(directory);
     QString error;
-    if (workspace.initialize(parser.value("project"), error)) {
+    const auto project =
+        state.reconnect ? state.directory : parser.value("project");
+    if (workspace.initialize(project, error)) {
       workspace.captureDiagnostics();
-      return runTerminal(workspace);
+      if (state.reconnect && !state.session.isEmpty() &&
+          state.project == workspace.activeId() &&
+          state.session !=
+              workspace.activeProject().value("sessionId").toString())
+        workspace.selectSession(state.project, state.session);
+      state.reconnect = false;
+      const int result = runTerminal(workspace, state);
+      if (!state.reconnect)
+        return result;
+      continue;
     }
-    errors << error << "\n[r] Retry   [Enter] Exit\n" << Qt::flush;
+    errors << error << TerminalText::tr("\n[r] Retry   [Enter] Exit\n")
+           << Qt::flush;
     if (input.readLine().trimmed().compare("r", Qt::CaseInsensitive) != 0)
       return 1;
   }

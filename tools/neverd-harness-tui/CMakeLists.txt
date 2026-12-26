@@ -30,6 +30,10 @@ target_compile_features(neverd-harness-tui PRIVATE cxx_std_20)
 target_include_directories(neverd-harness-tui PRIVATE "${harness_dir}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
 target_link_libraries(neverd-harness-tui PRIVATE Qt6::Core ftxui::component)
+qt_add_lrelease(TS_FILES "${CMAKE_CURRENT_SOURCE_DIR}/i18n/neverd-harness-tui_zh_CN.ts"
+  LRELEASE_TARGET neverd-harness-tui-ui-lrelease QM_FILES_OUTPUT_VARIABLE terminal_qm)
+qt_add_resources(neverd-harness-tui terminal_translations PREFIX "/i18n"
+  BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${terminal_qm})
 if(TARGET neverd-harness)
   target_link_libraries(neverd-harness-tui PRIVATE neverd-harness-model-defaults
     neverd-harness-translations)
@@ -68,6 +72,9 @@ if(BUILD_TESTING)
   add_test(NAME NeverDHarness.TerminalHelp COMMAND neverd-harness-tui --help)
   set_tests_properties(NeverDHarness.TerminalHelp PROPERTIES
     LABELS NeverDHarness PASS_REGULAR_EXPRESSION "--project")
+  add_test(NAME NeverDHarness.TerminalChineseHelp COMMAND neverd-harness-tui --language zh-CN --help)
+  set_tests_properties(NeverDHarness.TerminalChineseHelp PROPERTIES
+    LABELS NeverDHarness PASS_REGULAR_EXPRESSION "打开已有的 Harness 项目")
   if(UNIX)
     if(TARGET neverd-harness AND TARGET neverd-worker)
       set(harness_test_cli "$<TARGET_FILE:neverd-harness>")
@@ -82,6 +89,18 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/terminal_session.py"
           "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
       set_tests_properties(NeverDHarness.TerminalSession PROPERTIES LABELS NeverDHarness TIMEOUT 180)
+      add_test(NAME NeverDHarness.TerminalHistory
+        COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/historical_evidence.py"
+          "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
+      add_test(NAME NeverDHarness.TerminalRecovery
+        COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/terminal_recovery.py"
+          "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
+      set_tests_properties(NeverDHarness.TerminalHistory NeverDHarness.TerminalRecovery
+        PROPERTIES LABELS NeverDHarness TIMEOUT 90)
+      add_test(NAME NeverDHarness.TerminalModels
+        COMMAND "${Python3_EXECUTABLE}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tests/provider_models.py"
+          "$<TARGET_FILE:neverd-harness-tui>" "${harness_test_cli}")
+      set_tests_properties(NeverDHarness.TerminalModels PROPERTIES LABELS NeverDHarness TIMEOUT 90)
     endif()
   endif()
 endif()

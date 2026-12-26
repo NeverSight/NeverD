@@ -101,7 +101,7 @@ After an approved change to the trigger or policies, verify both outcomes:
 
 [Request Harness handoff](workflows/harness-handoff-pr.yml) uses GitHub's
 ordered path filters on the whole PR diff against `dev`. It covers Harness
-and its GUI, the workbench plugin and its integration points, MCP and the
+and its GUI and TUI, the workbench plugin and its integration points, MCP and the
 shared tools layer, plus the handoff workflows themselves. The workflow is
 the path list: do not duplicate it in a second selector. A documentation-only
 or unrelated PR does not request a build. A mixed PR still qualifies on each

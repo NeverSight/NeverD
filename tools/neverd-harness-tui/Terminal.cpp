@@ -8,6 +8,7 @@
 
 #include "Terminal.h"
 
+#include "TerminalText.h"
 #include "client/WorkspaceClient.h"
 
 #include <QCoreApplication>
@@ -40,6 +41,7 @@ using namespace ftxui;
 enum class Page {
   Chat,
   Picker,
+  ProviderModels,
   Field,
   Reader,
   Activity,
@@ -54,6 +56,7 @@ struct Choice {
 struct Line {
   std::string Text;
   bool Heading = false;
+  qsizetype SourceOffset = -1;
 };
 
 QString field(const QVariantMap &row, const char *key) {
@@ -76,37 +79,68 @@ QString plain(QString value, bool multiline = false) {
 
 void appendLines(std::vector<Line> &lines, const QString &value, int width,
                  bool heading = false) {
+  qsizetype offset = 0;
   for (const auto &paragraph : plain(value, true).split('\n')) {
     auto cells = Utf8ToGlyphs(paragraph.toStdString());
     std::string line;
     int used = 0;
+    auto start = offset;
     for (size_t i = 0; i < cells.size(); ++i) {
       if (cells[i].empty())
         continue;
       const int count = (i + 1 < cells.size() && cells[i + 1].empty()) ? 2 : 1;
       if (used && used + count > width) {
-        lines.push_back({std::move(line), heading});
+        lines.push_back({std::move(line), heading, start});
+        start = offset;
         line.clear();
         used = 0;
       }
+      offset += static_cast<qsizetype>(cells[i].size());
       line += cells[i];
       used += count;
     }
-    lines.push_back({std::move(line), heading});
+    lines.push_back({std::move(line), heading, start});
+    ++offset; // Paragraph break.
   }
 }
 
 Element label(const QString &value) { return text(plain(value).toStdString()); }
 
+QString statusLabel(const QString &status) {
+  if (status == "running")
+    return TerminalText::tr("running");
+  if (status == "failed")
+    return TerminalText::tr("failed");
+  if (status == "cancelled")
+    return TerminalText::tr("cancelled");
+  if (status == "partial")
+    return TerminalText::tr("partial");
+  if (status == "interrupted")
+    return TerminalText::tr("interrupted");
+  return status;
+}
+
+QString accessLabel(const QString &mode) {
+  if (mode == "chat-only")
+    return TerminalText::tr("chat-only");
+  if (mode == "read-only")
+    return TerminalText::tr("read-only");
+  if (mode == "full")
+    return TerminalText::tr("full");
+  return mode;
+}
+
 class WorkspaceScreen : public QObject {
 public:
-  WorkspaceScreen(WorkspaceClient &client, ScreenInteractive &screen)
-      : Client(client), Screen(screen) {
+  WorkspaceScreen(WorkspaceClient &client, ScreenInteractive &screen,
+                  TerminalState &state)
+      : Client(client), Screen(screen), State(state) {
     InputOption editor;
     editor.cursor_position = &DraftCursor;
     editor.multiline = true;
     editor.on_change = [this] { SaveDraft.start(); };
-    Composer = Input(&Draft, "Write a message", editor);
+    Composer = Input(&Draft, TerminalText::tr("Write a message").toStdString(),
+                     editor);
 
     InputOption dialog;
     dialog.multiline = false;
@@ -118,6 +152,8 @@ public:
       InputOption option;
       option.multiline = false;
       option.password = i == 3;
+      if (i != 3)
+        option.on_change = [this] { PickedModel.clear(); };
       ProviderInputs[i] = Input(&ProviderValues[i], "", option);
       providerFields.push_back(ProviderInputs[i]);
     }
@@ -168,8 +204,9 @@ public:
               if (accepted || Client.connected())
                 restoreDraft();
               else
-                Feedback =
-                    "Connection lost. The unsent draft is still visible.";
+                Feedback = TerminalText::tr(
+                    "Connection lost before the receipt. Review the saved "
+                    "conversation after reconnecting.");
               repaint();
             });
     auto message = [this, repaint](const QString &value) {
@@ -183,7 +220,33 @@ public:
             });
     connect(&client, &WorkspaceClient::notice, this, message);
     connect(&client, &WorkspaceClient::modelSettingsSaved, this,
-            [message] { message("Model settings saved."); });
+            [message] { message(TerminalText::tr("Model settings saved.")); });
+    connect(&client, &WorkspaceClient::modelListResolved, this,
+            [this, repaint](int id, const QVariantList &models,
+                            const QString &error) {
+              if (Current != Page::ProviderModels || id != ModelListRequest)
+                return;
+              FetchingModels = false;
+              if (!error.isEmpty()) {
+                Current = Page::Provider;
+                Feedback = error;
+              } else {
+                for (const auto &item : models) {
+                  const auto row = item.toMap();
+                  const auto model = field(row, "id");
+                  const auto name = field(row, "displayName");
+                  choose(name.isEmpty() || name == model
+                             ? model
+                             : model + "  ·  " + name,
+                         [this, row, model] {
+                           ProviderValues[2] = model.toStdString();
+                           PickedModel = row;
+                           returnToProvider();
+                         });
+                }
+              }
+              repaint();
+            });
     syncSession();
     Messages = Client.messages();
     restoreDraft();
@@ -201,10 +264,14 @@ public:
 private:
   WorkspaceClient &Client;
   ScreenInteractive &Screen;
+  TerminalState &State;
   Page Current = Page::Chat;
   Component Composer, Entry, ProviderForm;
   std::array<Component, 4> ProviderInputs;
   std::array<std::string, 4> ProviderValues;
+  QVariantMap PickedModel;
+  int ModelListRequest = 0;
+  bool FetchingModels = false;
   std::string Draft, FieldValue;
   int DraftCursor = 0, FieldCursor = 0;
   QString ProjectId, SessionId, Feedback, Title, Body, ApprovalId, EvidenceId;
@@ -241,10 +308,22 @@ private:
     SaveDraft.stop();
     Follow = true;
     restoreDraft();
+    Feedback.clear();
+    const auto key = qMakePair(ProjectId, SessionId);
+    auto drafts = State.interruptedDrafts.find(key);
+    if (drafts != State.interruptedDrafts.end()) {
+      drafts.value().removeAll(QString::fromStdString(Draft));
+      if (drafts.value().isEmpty())
+        State.interruptedDrafts.erase(drafts);
+      else
+        Feedback = TerminalText::tr("Reconnected. Review the conversation and "
+                                    "recover interrupted input in Ctrl-P.");
+    }
     Messages = Client.messages();
     TranscriptDirty = true;
   }
   void chat() {
+    stopModelList();
     syncSession();
     Current = Page::Chat;
     ProviderValues[3].clear();
@@ -279,11 +358,28 @@ private:
   Element transcript(int width, int rows);
   void workspace();
   void activity();
-  void evidence();
+  void evidence(const QString &run = {});
+  void evidenceTurns();
   void readEvidence(const QString &id, qint64 offset = 0);
   void approvals();
   void actions();
+  void reconnect() {
+    State.directory = field(Client.activeProject(), "directory");
+    State.project = ProjectId;
+    State.session = SessionId;
+    State.reconnect = true;
+    const auto input = QString::fromStdString(Draft);
+    if (!input.isEmpty()) {
+      auto &drafts = State.interruptedDrafts[{ProjectId, SessionId}];
+      if (!drafts.contains(input))
+        drafts.append(input);
+    }
+    Screen.Exit();
+  }
   void provider();
+  void browseModels();
+  void stopModelList();
+  void returnToProvider();
   void saveProvider();
   void help();
   void send(bool steer);
@@ -296,7 +392,7 @@ void WorkspaceScreen::workspace() {
   if (Ticket)
     return;
   saveDraft();
-  picker("Workspace");
+  picker(TerminalText::tr("Workspace"));
   const auto project = Client.activeProject();
   const auto active = Client.activeId();
   const auto projects = Client.projects();
@@ -313,73 +409,77 @@ void WorkspaceScreen::workspace() {
     const auto id = field(session, "id");
     QString name = field(session, "title");
     if (name.isEmpty())
-      name = "Conversation " + field(session, "number");
+      name = TerminalText::tr("Conversation ") + field(session, "number");
     choose((id == SessionId ? "• " : "  ") + name, [this, active, id] {
       if (Client.selectSession(active, id))
         chat();
     });
   }
   if (!active.isEmpty())
-    choose("+ New conversation", [this, active] {
+    choose(TerminalText::tr("+ New conversation"), [this, active] {
       if (Client.createSession(active))
         chat();
     });
   if (!active.isEmpty())
-    choose("Object   Whole project", [this] {
+    choose(TerminalText::tr("Object   Whole project"), [this] {
       Client.selectObject({});
       chat();
     });
   for (const auto &item : project.value("objects").toList()) {
     const auto object = item.toMap();
     const auto id = field(object, "id");
-    choose("Object   " + field(object, "name"), [this, id] {
+    choose(TerminalText::tr("Object   ") + field(object, "name"), [this, id] {
       Client.selectObject(id);
       chat();
     });
   }
   if (!active.isEmpty())
-    choose("+ Add analysis object…", [this] {
-      ask("Analysis object path", {}, [this](const QString &path) {
-        if (path.isEmpty()) {
-          Feedback = "Enter a file path.";
-          return false;
-        }
-        Client.addObject(QFileInfo(path).absoluteFilePath());
-        return true;
-      });
+    choose(TerminalText::tr("+ Add analysis object…"), [this] {
+      ask(TerminalText::tr("Analysis object path"), {},
+          [this](const QString &path) {
+            if (path.isEmpty()) {
+              Feedback = TerminalText::tr("Enter a file path.");
+              return false;
+            }
+            Client.addObject(QFileInfo(path).absoluteFilePath());
+            return true;
+          });
     });
   for (const auto &item : projects) {
     const auto row = item.toMap();
     const auto id = field(row, "id");
-    choose("Project  " + field(row, "name"), [this, id] {
+    choose(TerminalText::tr("Project  ") + field(row, "name"), [this, id] {
       if (Client.selectProject(id))
         chat();
     });
   }
-  choose("Open project directory…", [this] {
-    ask("Existing project directory", {}, [this](const QString &path) {
-      if (path.isEmpty()) {
-        Feedback = "Enter a project directory.";
-        return false;
-      }
-      return Client.openProject(QFileInfo(path).absoluteFilePath());
-    });
+  choose(TerminalText::tr("Open project directory…"), [this] {
+    ask(TerminalText::tr("Existing project directory"), {},
+        [this](const QString &path) {
+          if (path.isEmpty()) {
+            Feedback = TerminalText::tr("Enter a project directory.");
+            return false;
+          }
+          return Client.openProject(QFileInfo(path).absoluteFilePath());
+        });
   });
-  choose("Create project in directory…", [this] {
-    ask("Directory for new project", {}, [this](const QString &path) {
-      if (path.isEmpty()) {
-        Feedback = "Enter a project directory.";
-        return false;
-      }
-      const QFileInfo info(QDir::cleanPath(path));
-      return Client.createProject(info.fileName(), info.absoluteFilePath());
-    });
+  choose(TerminalText::tr("Create project in directory…"), [this] {
+    ask(TerminalText::tr("Directory for new project"), {},
+        [this](const QString &path) {
+          if (path.isEmpty()) {
+            Feedback = TerminalText::tr("Enter a project directory.");
+            return false;
+          }
+          const QFileInfo info(QDir::cleanPath(path));
+          return Client.createProject(info.fileName(), info.absoluteFilePath());
+        });
   });
-  choose("Configure model provider…", [this] { provider(); });
+  choose(TerminalText::tr("Configure model provider…"), [this] { provider(); });
   if (!active.isEmpty() && Client.modelConfigured())
-    choose("Change model for this conversation…", [this] {
+    choose(TerminalText::tr("Change model for this conversation…"), [this] {
       const auto state = Client.sessionModel();
-      ask("Conversation model ID (empty inherits provider default)",
+      ask(TerminalText::tr(
+              "Conversation model ID (empty inherits provider default)"),
           field(state, "model"), [this, state](const QString &model) {
             auto overrides = state.value("overrides").toMap();
             if (model.isEmpty())
@@ -397,11 +497,37 @@ void WorkspaceScreen::workspace() {
 
 void WorkspaceScreen::provider() {
   Current = Page::Provider;
+  PickedModel.clear();
   const auto settings = Client.modelSettings();
   ProviderValues = {field(settings, "protocol").toStdString(),
                     field(settings, "url").toStdString(),
                     field(settings, "model").toStdString(), ""};
   ProviderInputs[0]->TakeFocus();
+}
+
+void WorkspaceScreen::browseModels() {
+  picker(TerminalText::tr("Provider models"));
+  Current = Page::ProviderModels;
+  Feedback.clear();
+  FetchingModels = true;
+  const QVariantMap server{
+      {"protocol", QString::fromStdString(ProviderValues[0]).trimmed()},
+      {"url", QString::fromStdString(ProviderValues[1]).trimmed()},
+      {"anthropicVersion", Client.modelSettings().value("anthropicVersion")}};
+  Client.requestModelList(++ModelListRequest, server,
+                          QString::fromStdString(ProviderValues[3]), false);
+}
+
+void WorkspaceScreen::stopModelList() {
+  if (FetchingModels && Client.connected())
+    Client.cancelModelList();
+  FetchingModels = false;
+}
+
+void WorkspaceScreen::returnToProvider() {
+  stopModelList();
+  Current = Page::Provider;
+  ProviderInputs[2]->TakeFocus();
 }
 
 void WorkspaceScreen::saveProvider() {
@@ -410,9 +536,26 @@ void WorkspaceScreen::saveProvider() {
   const auto protocol = QString::fromStdString(ProviderValues[0]).trimmed();
   const auto endpoint = QString::fromStdString(ProviderValues[1]).trimmed();
   const auto model = QString::fromStdString(ProviderValues[2]).trimmed();
-  if (field(settings, "protocol") != protocol ||
-      field(settings, "url") != endpoint || field(settings, "model") != model)
+  const bool changed = field(settings, "protocol") != protocol ||
+                       field(settings, "url") != endpoint ||
+                       field(settings, "model") != model;
+  if (changed)
     settings.remove("capabilities");
+  const auto capabilities = PickedModel.value("capabilities").toMap();
+  if (!PickedModel.isEmpty())
+    settings["capabilities"] = capabilities;
+  const int advertised = PickedModel.value("contextTokens").toInt();
+  if (settings.value("useModelDefaults").toBool() &&
+      (changed || !PickedModel.isEmpty())) {
+    const auto defaults =
+        Client.modelDefaults(model, QUrl(endpoint), advertised,
+                             capabilities.value("max_output_tokens").toInt());
+    settings["useModelDefaults"] = defaults.value("known");
+    settings["contextTokens"] = defaults.value("contextTokens");
+    settings["outputTokens"] = defaults.value("outputTokens");
+  } else if (settings.value("followModelContext").toBool() && advertised > 0) {
+    settings["contextTokens"] = advertised;
+  }
   settings["protocol"] = protocol;
   settings["url"] = endpoint;
   settings["model"] = model;
@@ -420,8 +563,9 @@ void WorkspaceScreen::saveProvider() {
                                  QString::fromStdString(ProviderValues[3]),
                                  false, Client.mcpPath())) {
     chat();
-    Feedback = Client.credentialBusy() ? "Saving credential…"
-                                       : "Model settings saved.";
+    Feedback = Client.credentialBusy()
+                   ? TerminalText::tr("Saving credential…")
+                   : TerminalText::tr("Model settings saved.");
   }
 }
 
@@ -429,33 +573,61 @@ void WorkspaceScreen::activity() {
   QStringList rows;
   const auto run = Client.contextUsage().value("run").toMap();
   if (!field(run, "id").isEmpty()) {
-    rows << QString("Run %1   %2 steps   %3 tokens")
+    rows << TerminalText::tr("Run %1   %2 steps   %3 tokens")
                 .arg(field(run, "id"), field(run, "steps"),
                      field(run, "tokens"));
     if (!field(run, "tool").isEmpty())
-      rows << QString("Tool  %1   %2 active   %3 finished   %4 failed")
+      rows << TerminalText::tr("Tool  %1   %2 active   %3 finished   %4 failed")
                   .arg(field(run, "tool"), field(run, "activeTools"),
                        field(run, "finishedTools"), field(run, "failedTools"));
   }
   for (const auto &item : Client.progress()) {
     const auto row = item.toMap();
-    rows << field(row, "label") + "  " + field(row, "state") + "\n" +
-                field(row, "activity");
+    rows << field(row, "label") + "  " + statusLabel(field(row, "state")) +
+                "\n" + field(row, "activity");
   }
   for (const auto &item : Client.pendingInputs()) {
     const auto row = item.toMap();
-    rows << "Queued\n" + field(row, "text");
+    rows << TerminalText::tr("Queued\n") + field(row, "text");
   }
   if (Current != Page::Activity)
     ReaderTop = 0;
   Current = Page::Activity;
-  Title = "Activity";
-  Body = rows.isEmpty() ? "No active tasks or queued messages."
-                        : rows.join("\n\n");
+  Title = TerminalText::tr("Activity");
+  Body = rows.isEmpty()
+             ? TerminalText::tr("No active tasks or queued messages.")
+             : rows.join("\n\n");
 }
 
-void WorkspaceScreen::evidence() {
-  picker("Evidence");
+void WorkspaceScreen::evidenceTurns() {
+  picker(TerminalText::tr("Choose an earlier reply"));
+  QString question;
+  QSet<QString> seen;
+  int turn = 0;
+  for (const auto &item : Messages) {
+    const auto row = item.toMap();
+    if (field(row, "role") == "user") {
+      question = field(row, "text").simplified();
+      ++turn;
+    }
+    const auto run = field(row, "runId");
+    if (field(row, "role") != "assistant" || run.isEmpty() ||
+        seen.contains(run))
+      continue;
+    seen.insert(run);
+    const auto excerpt =
+        question.isEmpty() ? field(row, "text").simplified() : question;
+    choose(TerminalText::tr("Turn %1  ·  %2")
+               .arg(turn)
+               .arg(excerpt.isEmpty() ? run : excerpt),
+           [this, run] { evidence(run); });
+  }
+  std::reverse(Choices.begin(), Choices.end());
+}
+
+void WorkspaceScreen::evidence(const QString &run) {
+  picker(run.isEmpty() ? TerminalText::tr("Evidence")
+                       : TerminalText::tr("Evidence from this reply"));
   QSet<QString> existing;
   auto add = [this, &existing](const QString &id, const QString &name = {}) {
     if (id.isEmpty() || existing.contains(id))
@@ -464,33 +636,63 @@ void WorkspaceScreen::evidence() {
     choose(name.isEmpty() ? id : name + "  " + id,
            [this, id] { readEvidence(id); });
   };
+  QString latest;
+  QSet<QString> runs;
   static const QRegularExpression reference("nd-evidence://([A-Za-z0-9_-]+)");
+  // User attachments belong to the immediately following reply. Some saved
+  // user messages have no run ID of their own.
+  QString nextReply;
   for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
     const auto row = it->toMap();
+    const auto role = field(row, "role");
+    const auto id = field(row, "runId");
+    if (role == "assistant") {
+      nextReply = id;
+      if (!id.isEmpty()) {
+        runs.insert(id);
+        if (latest.isEmpty())
+          latest = id;
+      }
+    }
+    const bool belongs = id == run || (role == "user" && nextReply == run);
+    if (role == "user")
+      nextReply.clear();
+    if (!run.isEmpty() && !belongs)
+      continue;
     auto links = reference.globalMatch(field(row, "text"));
     while (links.hasNext())
       add(links.next().captured(1));
     for (const auto &item : row.value("context").toList())
       add(field(item.toMap(), "evidenceId"), field(item.toMap(), "title"));
   }
-  const auto current = Client.evidence();
-  add(field(current, "id"), field(current, "objectName"));
-  // Include evidence produced by the latest run even before it is cited.
-  for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-    const auto run = field(it->toMap(), "runId");
-    if (run.isEmpty())
-      continue;
-    for (const auto &item : Client.execution(run)) {
-      const auto record = item.toMap();
-      add(field(record, "evidenceId"), field(record, "tool"));
-    }
-    break;
+  if (run.isEmpty()) {
+    const auto current = Client.evidence();
+    add(field(current, "id"), field(current, "objectName"));
   }
-  choose("Open evidence by ID…", [this] {
-    ask("Evidence ID or nd-evidence URL", {}, [this](const QString &id) {
-      readEvidence(id);
-      return false;
+  const QString target = run.isEmpty() ? latest : run;
+  if (!target.isEmpty())
+    for (const auto &item : Client.execution(target)) {
+      const auto record = item.toMap();
+      add(field(record, "evidenceId"), field(record, "name"));
+    }
+  if (!run.isEmpty()) {
+    if (existing.isEmpty())
+      Feedback = TerminalText::tr("This reply has no saved evidence.");
+    choose(TerminalText::tr("Choose another reply…"), [this] {
+      Feedback.clear();
+      evidenceTurns();
     });
+    return;
+  }
+  if (runs.size() > 1)
+    choose(TerminalText::tr("Evidence from an earlier reply…"),
+           [this] { evidenceTurns(); });
+  choose(TerminalText::tr("Open evidence by ID…"), [this] {
+    ask(TerminalText::tr("Evidence ID or nd-evidence URL"), {},
+        [this](const QString &id) {
+          readEvidence(id);
+          return false;
+        });
   });
 }
 
@@ -503,49 +705,77 @@ void WorkspaceScreen::readEvidence(const QString &id, qint64 offset) {
                        field(record, "address"), field(record, "revision"),
                        field(record, "issue")};
   metadata.removeAll({});
-  reader("Evidence", metadata.join("  ") + "\n\n" + field(record, "text"));
+  reader(TerminalText::tr("Evidence"),
+         metadata.join("  ") + "\n\n" + field(record, "text"));
 }
 
 void WorkspaceScreen::approvals() {
-  picker("Analysis object approvals");
+  picker(TerminalText::tr("Analysis object approvals"));
   for (const auto &item : Client.analysisObjectApprovals()) {
     const auto row = item.toMap();
     choose(field(row, "path"), [this, row] {
       Current = Page::Approval;
       ApprovalId = field(row, "id");
-      Title = "Allow adding this analysis object?";
-      Body = field(row, "path") + "\n\nProject  " + field(row, "project") +
-             "\nFrom     " + field(row, "source") + "\n\n" +
-             field(row, "reason");
+      Title = TerminalText::tr("Allow adding this analysis object?");
+      Body = field(row, "path") + TerminalText::tr("\n\nProject  ") +
+             field(row, "project") + TerminalText::tr("\nFrom     ") +
+             field(row, "source") + "\n\n" + field(row, "reason");
       ReaderTop = 0;
     });
   }
 }
 
 void WorkspaceScreen::actions() {
-  picker("Commands");
-  choose("F2   Workspace", [this] { workspace(); });
-  choose("F3   Activity and queue", [this] { activity(); });
-  choose("F4   Evidence", [this] { evidence(); });
-  choose("F5   Send or queue message", [this] {
+  picker(TerminalText::tr("Commands"));
+  const auto key = qMakePair(ProjectId, SessionId);
+  const auto interrupted = State.interruptedDrafts.value(key);
+  for (const auto &input : interrupted) {
+    const QString excerpt = interrupted.size() > 1
+                                ? "  ·  " + input.simplified().left(64)
+                                : QString{};
+    choose(TerminalText::tr("View interrupted input") + excerpt, [this, input] {
+      reader(TerminalText::tr("Interrupted input"), input);
+    });
+    if (Draft.empty() && !Ticket)
+      choose(TerminalText::tr("Restore interrupted input to empty draft") +
+                 excerpt,
+             [this, key, input] {
+               if (key != qMakePair(ProjectId, SessionId) || !Draft.empty() ||
+                   Ticket)
+                 return;
+               Draft = input.toStdString();
+               DraftCursor = static_cast<int>(Draft.size());
+               auto &drafts = State.interruptedDrafts[key];
+               drafts.removeAll(input);
+               if (drafts.isEmpty())
+                 State.interruptedDrafts.remove(key);
+               saveDraft();
+               Feedback.clear();
+               chat();
+             });
+  }
+  choose(TerminalText::tr("F2   Workspace"), [this] { workspace(); });
+  choose(TerminalText::tr("F3   Activity and queue"), [this] { activity(); });
+  choose(TerminalText::tr("F4   Evidence"), [this] { evidence(); });
+  choose(TerminalText::tr("F5   Send or queue message"), [this] {
     chat();
     send(false);
   });
-  choose("F6   Steer current run", [this] {
+  choose(TerminalText::tr("F6   Steer current run"), [this] {
     chat();
     send(true);
   });
-  choose("F7   Stop current run", [this] {
+  choose(TerminalText::tr("F7   Stop current run"), [this] {
     Client.cancelRun();
     chat();
   });
   if (Client.queuePaused() && !Client.pendingInputs().isEmpty())
-    choose("Resume paused queue", [this] {
+    choose(TerminalText::tr("Resume paused queue"), [this] {
       Client.resumeInputQueue();
       chat();
     });
-  if (!Client.draftContext().isEmpty())
-    choose("View draft attachments", [this] {
+  if (!Client.draftContext().isEmpty()) {
+    choose(TerminalText::tr("View draft attachments"), [this] {
       QStringList entries;
       for (const auto &item : Client.draftContext()) {
         const auto row = item.toMap();
@@ -555,16 +785,36 @@ void WorkspaceScreen::actions() {
         lines.removeAll({});
         entries << lines.join("\n");
       }
-      reader("Draft attachments", entries.join("\n\n"));
+      reader(TerminalText::tr("Draft attachments"), entries.join("\n\n"));
     });
-  choose("F8   Analysis object approvals", [this] { approvals(); });
-  choose("Configure model provider…", [this] { provider(); });
-  choose("Tool access for all chats…", [this] {
-    picker("Tool access · All chats");
+    choose(TerminalText::tr("Remove a draft attachment…"), [this] {
+      picker(TerminalText::tr("Choose the attachment to remove"));
+      for (const auto &item : Client.draftContext()) {
+        const auto row = item.toMap();
+        const QString name =
+            field(row, "title") + "  " + field(row, "evidenceId");
+        choose(name.trimmed().isEmpty() ? field(row, "kind") : name,
+               [this, item] {
+                 const auto index = Client.draftContext().indexOf(item);
+                 if (index >= 0)
+                   Client.removeContext(static_cast<int>(index), false);
+                 chat();
+               });
+      }
+    });
+  }
+  choose(TerminalText::tr("F8   Analysis object approvals"),
+         [this] { approvals(); });
+  choose(TerminalText::tr("Configure model provider…"), [this] { provider(); });
+  choose(TerminalText::tr("Tool access for all chats…"), [this] {
+    picker(TerminalText::tr("Tool access · All chats"));
     const std::array modes{
-        std::pair{"chat-only", "Chat only · conversation and attachments"},
-        std::pair{"read-only", "Read only · built-in project reads"},
-        std::pair{"full", "Full access · commands, files and network"}};
+        std::pair{"chat-only",
+                  TerminalText::tr("Chat only · conversation and attachments")},
+        std::pair{"read-only",
+                  TerminalText::tr("Read only · built-in project reads")},
+        std::pair{"full", TerminalText::tr(
+                              "Full access · commands, files and network")}};
     for (const auto &[key, detail] : modes)
       choose(QString(Client.toolAccess() == key ? "• " : "  ") + detail,
              [this, key] {
@@ -572,48 +822,53 @@ void WorkspaceScreen::actions() {
                  chat();
              });
   });
-  choose("F1   Keyboard help", [this] { help(); });
-  choose("F10  Quit", [this] { quit(); });
+  choose(TerminalText::tr("F1   Keyboard help"), [this] { help(); });
+  choose(TerminalText::tr("F10  Quit"), [this] { quit(); });
 }
 
 void WorkspaceScreen::help() {
-  const auto enter = BracketedPasteConfirmed
-                         ? "Enter    Send or queue in chat; select in lists\n"
-                         : "Enter    New line in chat; select in lists\n";
-  reader(
-      "Keyboard",
-      QString("F2       Projects, conversations, objects and model settings\n"
-              "F3       Live activity and queued messages\n"
-              "F4       Read saved evidence\n"
-              "F5       Send (or queue during a run)\n"
-              "F6       Add the current draft to the running turn\n"
-              "F7       Stop the current run\n"
-              "F8       Resolve object approvals\n"
-              "F10      Quit\n\n") +
-          enter +
-          "Ctrl-N   New line in chat\n"
-          "PgUp / PgDn   Scroll the transcript or detail view\n"
-          "Ctrl-P   Commands, including resume paused queue\n"
-          "Esc      Return to chat");
+  const auto enter =
+      BracketedPasteConfirmed
+          ? TerminalText::tr(
+                "Enter    Send or queue in chat; select in lists\n")
+          : TerminalText::tr("Enter    New line in chat; select in lists\n");
+  reader(TerminalText::tr("Keyboard"),
+         TerminalText::tr(
+             "F2       Projects, conversations, objects and model settings\n"
+             "F3       Live activity and queued messages\n"
+             "F4       Read saved evidence\n"
+             "F5       Send (or queue during a run)\n"
+             "F6       Add the current draft to the running turn\n"
+             "F7       Stop the current run\n"
+             "F8       Resolve object approvals\n"
+             "F10      Quit\n\n") +
+             enter +
+             TerminalText::tr(
+                 "Ctrl-N   New line in chat\n"
+                 "PgUp / PgDn   Scroll the transcript or detail view\n"
+                 "Ctrl-P   Commands, including resume paused queue\n"
+                 "Esc      Return to chat"));
 }
 
 void WorkspaceScreen::send(bool steer) {
   if (Ticket || QString::fromStdString(Draft).trimmed().isEmpty())
     return;
   if (!Client.connected() || Client.activeId().isEmpty()) {
-    Feedback = "Open a project in Workspace to send a message.";
+    Feedback =
+        TerminalText::tr("Open a project in Workspace to send a message.");
     return;
   }
   const auto run = Client.contextUsage().value("run").toMap();
   const auto target = steer ? field(run, "id") : QString{};
   if (steer && (!Client.running() || target.isEmpty() ||
                 !run.value("canSteer").toBool())) {
-    Feedback = "This turn cannot accept steering now. F5 queues the draft.";
+    Feedback = TerminalText::tr(
+        "This turn cannot accept steering now. F5 queues the draft.");
     return;
   }
   if (steer && field(run, "objectId") != Client.selectedObjectId()) {
-    Feedback =
-        "The current run uses another object scope. F5 queues the draft.";
+    Feedback = TerminalText::tr(
+        "The current run uses another object scope. F5 queues the draft.");
     return;
   }
   saveDraft();
@@ -626,7 +881,8 @@ void WorkspaceScreen::send(bool steer) {
 
 void WorkspaceScreen::quit() {
   if (Ticket) {
-    Feedback = "Waiting for the submitted input to be acknowledged.";
+    Feedback =
+        TerminalText::tr("Waiting for the submitted input to be acknowledged.");
     return;
   }
   saveDraft();
@@ -635,7 +891,14 @@ void WorkspaceScreen::quit() {
   for (const auto &project : projects)
     for (const auto &session : project.toMap().value("sessions").toList())
       busy = busy || session.toMap().value("running").toBool();
-  if (Current != Page::Quit && busy) {
+  const bool unrecovered = !State.interruptedDrafts.isEmpty() ||
+                           (!Client.connected() && !Draft.empty());
+  if (Current != Page::Quit && (busy || unrecovered)) {
+    Title = busy ? TerminalText::tr("Quit and stop active work?")
+                 : TerminalText::tr("Quit the workspace?");
+    Body = unrecovered
+               ? TerminalText::tr("Interrupted input will be discarded.")
+               : QString{};
     Current = Page::Quit;
     return;
   }
@@ -658,6 +921,23 @@ std::vector<size_t> WorkspaceScreen::matches() const {
 
 Element WorkspaceScreen::transcript(int width, int rows) {
   if (TranscriptDirty || TranscriptWidth != width) {
+    // Preserve the first visible passage when resizing or opening split
+    // evidence.
+    int anchorMessage = -1;
+    qsizetype anchorOffset = -1;
+    bool anchorHeading = false;
+    if (!Follow && TranscriptWidth != width && Top >= 0 &&
+        static_cast<size_t>(Top) < Transcript.size() &&
+        !MessageOffsets.empty()) {
+      anchorMessage =
+          static_cast<int>(std::upper_bound(MessageOffsets.begin(),
+                                            MessageOffsets.end(),
+                                            static_cast<size_t>(Top)) -
+                           MessageOffsets.begin()) -
+          1;
+      anchorOffset = Transcript[Top].SourceOffset;
+      anchorHeading = Transcript[Top].Heading;
+    }
     qsizetype first = 0;
     if (TranscriptWidth == width) {
       while (first < Messages.size() && first < WrappedMessages.size() &&
@@ -675,14 +955,29 @@ Element WorkspaceScreen::transcript(int width, int rows) {
       auto state = field(row, "status");
       if (state == "saved" || state == "succeeded")
         state.clear();
-      QString by = role == "user"        ? "You"
-                   : role == "assistant" ? "Harness"
+      QString by = role == "user"        ? TerminalText::tr("You")
+                   : role == "assistant" ? TerminalText::tr("Harness")
                                          : role;
       if (!state.isEmpty())
-        by += "  ·  " + state;
+        by += "  ·  " + statusLabel(state);
       appendLines(Transcript, by, width, true);
       appendLines(Transcript, field(row, "text"), width);
       Transcript.push_back({});
+    }
+    if (anchorMessage >= 0 && anchorMessage < Messages.size() &&
+        Messages[anchorMessage] == WrappedMessages[anchorMessage]) {
+      const auto begin = MessageOffsets[anchorMessage];
+      const auto end =
+          static_cast<size_t>(anchorMessage + 1) < MessageOffsets.size()
+              ? MessageOffsets[anchorMessage + 1]
+              : Transcript.size();
+      Top = static_cast<int>(anchorOffset < 0 ? end - 1 : begin);
+      for (auto i = begin; anchorOffset >= 0 && i < end; ++i) {
+        const auto &line = Transcript[i];
+        if (line.Heading == anchorHeading && line.SourceOffset >= 0 &&
+            line.SourceOffset <= anchorOffset)
+          Top = static_cast<int>(i);
+      }
     }
     WrappedMessages = Messages;
     TranscriptDirty = false;
@@ -698,11 +993,13 @@ Element WorkspaceScreen::transcript(int width, int rows) {
     body.push_back(line.Heading ? row | bold | color(Color::CyanLight) : row);
   }
   if (body.empty())
-    body.push_back(text(ProjectId.isEmpty() ? "F2  Open or create a project"
-                        : !Client.modelConfigured()
-                            ? "F2  Configure a model provider"
-                            : "Start a conversation") |
-                   dim);
+    body.push_back(
+        label(ProjectId.isEmpty()
+                  ? TerminalText::tr("F2  Open or create a project")
+              : !Client.modelConfigured()
+                  ? TerminalText::tr("F2  Configure a model provider")
+                  : TerminalText::tr("Start a conversation")) |
+        dim);
   return vbox(std::move(body)) | flex;
 }
 
@@ -715,12 +1012,14 @@ Element WorkspaceScreen::render() {
   QString heading = field(project, "name");
   if (!field(project, "sessionTitle").isEmpty())
     heading += "  /  " + field(project, "sessionTitle");
-  QString state = Client.connected() ? Client.running() ? "RUNNING" : "READY"
-                                     : "DISCONNECTED";
+  QString state = Client.connected() ? Client.running()
+                                           ? TerminalText::tr("RUNNING")
+                                           : TerminalText::tr("READY")
+                                     : TerminalText::tr("DISCONNECTED");
   if (Ticket)
-    state = "SENDING";
+    state = TerminalText::tr("SENDING");
   if (!Client.analysisObjectApprovals().isEmpty())
-    state += "  F8 APPROVAL";
+    state += TerminalText::tr("  F8 APPROVAL");
   Elements view{hbox({text(" NeverD Harness ") | bold | color(Color::CyanLight),
                       label(heading) | flex, label(state + " ") | bold}),
                 separator()};
@@ -731,28 +1030,38 @@ Element WorkspaceScreen::render() {
     PageRows = std::max(1, dims.dimy - editorRows - 6 - (!Feedback.isEmpty()));
     view.push_back(transcript(width, PageRows));
     view.push_back(separator());
-    QString context = model.isEmpty() ? "No model" : model;
+    QString context = model.isEmpty() ? TerminalText::tr("No model") : model;
     if (!object.isEmpty())
       context += "  ·  " + object;
     const auto attachments = Client.draftContext();
     if (!attachments.isEmpty())
-      context += QString("  ·  %1 attached").arg(attachments.size());
+      context += TerminalText::tr("  ·  %1 attached").arg(attachments.size());
     if (!Client.pendingInputs().isEmpty())
-      context += QString("  ·  %1 queued").arg(Client.pendingInputs().size());
+      context +=
+          TerminalText::tr("  ·  %1 queued").arg(Client.pendingInputs().size());
     if (Client.queuePaused())
-      context += "  ·  queue paused";
+      context += TerminalText::tr("  ·  queue paused");
     if (!Client.toolAccess().isEmpty())
-      context += "  ·  " + Client.toolAccess();
+      context += "  ·  " + accessLabel(Client.toolAccess());
+    if (Client.toolAccess() == "chat-only" &&
+        std::any_of(attachments.begin(), attachments.end(),
+                    [](const QVariant &item) {
+                      return field(item.toMap(), "kind") == "evidence";
+                    }))
+      context = TerminalText::tr("Ctrl-P  Read-only access lets the model read "
+                                 "attached evidence") +
+                "  ·  " + context;
     view.push_back(label(context) | dim);
     view.push_back(Composer->Render() | size(HEIGHT, EQUAL, editorRows));
   } else if (Current == Page::Provider) {
-    view.push_back(text("Model provider") | bold);
-    constexpr std::array names{
-        "Protocol (responses / messages / chat-completions)", "API URL",
-        "Model ID", "API key (empty keeps saved key)"};
+    view.push_back(label(TerminalText::tr("Model provider")) | bold);
+    const std::array names{
+        TerminalText::tr("Protocol (responses / messages / chat-completions)"),
+        TerminalText::tr("API URL"), TerminalText::tr("Model ID"),
+        TerminalText::tr("API key (empty keeps saved key)")};
     Elements form;
     for (size_t i = 0; i < names.size(); ++i) {
-      auto name = text(names[i]);
+      auto name = label(names[i]);
       form.push_back(ProviderInputs[i]->Active()
                          ? name | color(Color::CyanLight) | bold
                          : name);
@@ -760,21 +1069,28 @@ Element WorkspaceScreen::render() {
     }
     view.push_back(vbox(std::move(form)) | yframe | flex);
   } else if (Current == Page::Quit) {
-    view.push_back(text("Quit and stop active work?") | bold);
+    view.push_back(label(Title) | bold);
+    if (!Body.isEmpty())
+      view.push_back(label(Body));
     view.push_back(filler());
   } else {
     view.push_back(label(Title) | bold | color(Color::CyanLight));
     PageRows = std::max(1, dims.dimy - 6 - (!Feedback.isEmpty()));
     Elements rows;
-    if (Current == Page::Picker) {
-      view.push_back(
-          label(Filter.isEmpty() ? "Type to filter" : "Filter  " + Filter) |
-          dim);
+    if (Current == Page::Picker || Current == Page::ProviderModels) {
+      view.push_back(label(Filter.isEmpty()
+                               ? TerminalText::tr("Type to filter")
+                               : TerminalText::tr("Filter  ") + Filter) |
+                     dim);
       PageRows = std::max(1, PageRows - 1);
       const auto matching = matches();
       if (matching.empty())
         rows.push_back(
-            text(Choices.empty() ? "No pending items." : "No matches.") | dim);
+            label(FetchingModels ? TerminalText::tr("Fetching models…")
+                  : Current == Page::ProviderModels || !Choices.empty()
+                      ? TerminalText::tr("No matches.")
+                      : TerminalText::tr("No pending items.")) |
+            dim);
       const int start = std::max(0, Selected - PageRows + 1);
       for (int i = start;
            i < static_cast<int>(matching.size()) && i < start + PageRows; ++i) {
@@ -808,41 +1124,58 @@ Element WorkspaceScreen::render() {
   if (!Feedback.isEmpty())
     view.push_back(label(Feedback) | color(Color::YellowLight));
   view.push_back(separator());
-  const char *hint = "Esc Chat   PgUp/PgDn Scroll";
+  QString hint = TerminalText::tr("Esc Chat   PgUp/PgDn Scroll");
   switch (Current) {
   case Page::Chat:
-    hint = width >= 80 ? "F2 Workspace  F3 Activity  F4 Evidence  F5 "
-                         "Send/Queue  F7 Stop  Ctrl-P Commands"
-                       : "F5 Send/Queue  Ctrl-P Commands  F1 Help";
+    hint = width >= 80
+               ? TerminalText::tr("F2 Workspace  F3 Activity  F4 Evidence  F5 "
+                                  "Send/Queue  F7 Stop  Ctrl-P Commands")
+               : TerminalText::tr("F5 Send/Queue  Ctrl-P Commands  F1 Help");
     if (BracketedPasteConfirmed)
-      hint = width >= 80 ? "Enter Send/Queue  Ctrl-N New line  F2 Workspace  "
-                           "F4 Evidence  Ctrl-P Commands"
-                         : "Enter Send  Ctrl-N New line  Ctrl-P Commands";
+      hint = width >= 80
+                 ? TerminalText::tr(
+                       "Enter Send/Queue  Ctrl-N New line  F2 Workspace  "
+                       "F4 Evidence  Ctrl-P Commands")
+                 : TerminalText::tr(
+                       "Enter Send  Ctrl-N New line  Ctrl-P Commands");
     break;
   case Page::Picker:
-    hint = "↑↓ Choose   Enter Select   Esc Chat";
+    hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Chat");
+    break;
+  case Page::ProviderModels:
+    hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Model settings");
     break;
   case Page::Field:
-    hint = "Enter Apply   Esc Cancel";
+    hint = TerminalText::tr("Enter Apply   Esc Cancel");
     break;
   case Page::Approval:
-    hint = "Y Allow   N Decline   PgUp/PgDn Scroll   Esc Chat";
+    hint =
+        TerminalText::tr("Y Allow   N Decline   PgUp/PgDn Scroll   Esc Chat");
     break;
   case Page::Quit:
-    hint = "Y Quit and stop   Esc Back";
+    hint = Client.connected()
+               ? TerminalText::tr("Y Quit   Esc Back")
+               : TerminalText::tr("Ctrl-R Reconnect   Y Quit   Esc Back");
     break;
   case Page::Provider:
-    hint = "Tab Next field   F5 Save   Esc Cancel";
+    hint = TerminalText::tr(
+        "Tab Next field   F3 Browse models   F5 Save   Esc Cancel");
     break;
   case Page::Activity:
     break;
   case Page::Reader:
     if (!EvidenceId.isEmpty())
-      hint =
-          "PgUp/PgDn Scroll   N Next   R First   A Attach to draft   Esc Chat";
+      hint = TerminalText::tr(
+          "PgUp/PgDn Scroll   N Next   R First   A Attach to draft   Esc Chat");
     break;
   }
-  view.push_back(text(hint) | dim);
+  if (width < 64 && Current == Page::Reader && !EvidenceId.isEmpty())
+    hint = TerminalText::tr("A Attach   N Next   Esc Chat");
+  view.push_back(label(hint) | dim);
+  if (!Client.connected() && Current != Page::Quit)
+    view.back() = label(TerminalText::tr(
+                      "Ctrl-R Reconnect   PgUp/PgDn History   F10 Exit")) |
+                  bold;
   return vbox(std::move(view));
 }
 
@@ -863,29 +1196,41 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (Pasting) {
-    if (Current == Page::Picker && event.is_character()) {
+    if ((Current == Page::Picker || Current == Page::ProviderModels) &&
+        event.is_character()) {
       Filter += QString::fromStdString(event.character());
       Selected = 0;
       return true;
     }
-    Component target = Current == Page::Chat && !Ticket ? Composer
-                       : Current == Page::Field         ? Entry
-                       : Current == Page::Provider      ? ProviderForm
-                                                        : nullptr;
+    Component target =
+        !Client.connected()                                        ? nullptr
+        : Current == Page::Chat && !Ticket && !ProjectId.isEmpty() ? Composer
+        : Current == Page::Field                                   ? Entry
+        : Current == Page::Provider ? ProviderForm
+                                    : nullptr;
     if (target && event.is_character())
       target->OnEvent(event);
-    else if (target == Composer &&
+    else if (target && target == Composer &&
              (event == Event::Return || event == Event::CtrlJ))
       Composer->OnEvent(Event::Return);
-    else if (target == Composer && event == Event::Tab)
+    else if (target && target == Composer && event == Event::Tab)
       Composer->OnEvent(Event::Character("    "));
     return true;
   }
+  if (!Client.connected() && event == Event::CtrlR) {
+    reconnect();
+    return true;
+  }
   if (event == Event::F10 || event == Event::CtrlQ || event == Event::CtrlC) {
-    quit();
+    if (Current != Page::Quit)
+      quit();
     return true;
   }
   if (event == Event::Escape) {
+    if (Current == Page::ProviderModels) {
+      returnToProvider();
+      return true;
+    }
     FinishClose.stop();
     chat();
     return true;
@@ -901,6 +1246,8 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (event == Event::CtrlP) {
+    if (!Client.connected())
+      return true;
     chat();
     actions();
     return true;
@@ -920,6 +1267,10 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (event == Event::F3) {
+    if (Current == Page::Provider) {
+      browseModels();
+      return true;
+    }
     chat();
     activity();
     return true;
@@ -955,20 +1306,23 @@ bool WorkspaceScreen::handle(Event event) {
       ReaderTop -= PageRows;
     else if (event == Event::PageDown)
       ReaderTop += PageRows;
-    else if (!EvidenceId.isEmpty() && event == Event::n) {
+    else if (!EvidenceId.isEmpty() &&
+             (event == Event::n || event == Event::N)) {
       const auto offset =
           Client.evidence().value("nextOffset", -1).toLongLong();
       if (offset >= 0)
         readEvidence(EvidenceId, offset);
-    } else if (!EvidenceId.isEmpty() && event == Event::r)
+    } else if (!EvidenceId.isEmpty() &&
+               (event == Event::r || event == Event::R))
       readEvidence(EvidenceId);
-    else if (!EvidenceId.isEmpty() && event == Event::a) {
+    else if (!EvidenceId.isEmpty() &&
+             (event == Event::a || event == Event::A)) {
       Client.attachEvidence(EvidenceId);
       chat();
     }
     return true;
   }
-  if (Current == Page::Picker) {
+  if (Current == Page::Picker || Current == Page::ProviderModels) {
     if (event.is_character()) {
       Filter += QString::fromStdString(event.character());
       Selected = 0;
@@ -1034,11 +1388,11 @@ bool WorkspaceScreen::handle(Event event) {
 
 } // namespace
 
-int runTerminal(WorkspaceClient &client) {
+int runTerminal(WorkspaceClient &client, TerminalState &state) {
   auto screen = ftxui::ScreenInteractive::FullscreenAlternateScreen();
   screen.TrackMouse(false);
   screen.ForceHandleCtrlC(false);
-  WorkspaceScreen workspace(client, screen);
+  WorkspaceScreen workspace(client, screen, state);
   ftxui::Loop loop(&screen, workspace.component());
   // Treat Return as submit only when the terminal confirms bracketed paste.
   // Unmarked multi-line pastes on older terminals remain edits to the draft.
