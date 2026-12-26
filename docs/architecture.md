@@ -913,6 +913,15 @@ contract from these source seeds. The x87 control word a function reads before
 writing it is not unavailable: it is the one the function entered with, which
 source LLVM reads at entry with the FNSTCW that X87ReadControl lowers to, as
 HighC reads it through its control-word helper.
+
+In LLVM C, an unknown entry register saved into a private 32-bit frame
+need not be materialized if no reachable load observes any of its bytes.
+For a constant-step byte counter, the proof follows each reachable block
+with its counter value. It takes both edges of unproved conditions and
+does not treat indexed writes as overwrites. A frame escape, an unsupported
+read, a partial overlap or an exhausted work budget keeps the unknown
+value check. This does not make the frame eligible for typed promotion.
+
 Deferred payload assignments use the same declared C carrier conversions as
 ordinary assignments; availability does not turn a library pointer result into
 an implicitly assignable integer.
@@ -6037,7 +6046,15 @@ same half-open field-start selection, target-owner checks and instruction-end
 relative adjustment on every architecture and format. No cached range or
 mutation invalidation is introduced.
 The jump-table resolver shares complete guest-address COPY/ZEXT tracing across
-ordinary, unscaled and two-level loads. An AArch64 compact load whose index is
+ordinary, unscaled and two-level loads.
+For a bit-test clamp selecting a constant or a program byte, an original
+AArch64 register-offset LDRB can supply the byte. Its full-width index must
+match the bit-test counter and stay within the immutable program object
+at the load. The whole address range must be independent of address controls.
+Each possible selected value must fit the target table. A register name or
+an adjacent data object alone does not establish these facts.
+
+An AArch64 compact load whose index is
 a same-block zero-extend of a dense low-bit AND uses that mask as the selector
 domain when no controlling compare reads the lane. The other operand's origin
 is not part of the fact, so an incomplete origin walk does not withdraw the

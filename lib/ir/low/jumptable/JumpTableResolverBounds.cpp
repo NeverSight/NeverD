@@ -7611,13 +7611,24 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
     return false;
 
   const int ByteDef = peelCopyZext(ByteValue, ByteFrom).second;
-  if (ByteDef < 0 || Ops[ByteDef].Opcode != NdOp::LOAD ||
-      Ops[ByteDef].Output.Size != 1) {
+  if (ByteDef < 0 || Ops[ByteDef].Output.Size != 1)
+    return false;
+  const LowOp &ByteLoad = Ops[ByteDef];
+  if (ByteLoad.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const auto NativeLoad = originalAArch64TableLoad(ByteLoad);
+  if (NativeLoad) {
+    // LDRB keeps the base and the unscaled X index in the original
+    // instruction. A narrowed index would not prove the same bit test.
+    if (Img.Arch != Arch::AArch64 || NativeLoad->accessBytes() != 1 ||
+        !NativeLoad->usesFullWidthIndex())
+      return false;
+  } else if (ByteLoad.Opcode != NdOp::LOAD || !ByteLoad.NumInputs) {
     return false;
   }
-  const LowOp &ByteLoad = Ops[ByteDef];
   const NdVar &LoadAddr =
-      ByteLoad.NumInputs >= 2 ? ByteLoad.Inputs[1] : ByteLoad.Inputs[0];
+      NativeLoad ? ByteLoad.Inputs[kAddressMemoryBaseOperand + 1]
+                 : ByteLoad.Inputs[ByteLoad.NumInputs >= 2 ? 1 : 0];
   const va_t FoldAt = ByteLoad.Addr;
   std::optional<uint64_t> ProgBase;
   NdVar ProgBaseInput;
@@ -7640,8 +7651,11 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
   if (ProgBase) {
     ProgBaseInput = LoadAddr;
     ProgBaseUse = &ByteLoad;
-  }
-  if (!ProgBase) {
+    if (NativeLoad) {
+      ByteIndex = ByteLoad.Inputs[kAddressMemoryIndexOperand + 1];
+      ByteIndexFrom = ByteDef - 1;
+    }
+  } else if (!NativeLoad) {
     // Address operands are commonly carried through a COPY (AArch64) or
     // widened after the target-width address arithmetic (i386).  Inspect the
     // actual address producer before looking for its base and index; the
@@ -7670,6 +7684,10 @@ bool CFGBuilder::inferBoundsFromBitTestClamp(const BinaryImage &Img,
     return false;
   const uint64_t ProgSize = Img.dataObjectSizeAt(*ProgBase);
   if (ProgSize < 2 || ProgSize > 64)
+    return false;
+  if (NativeLoad &&
+      (!NativeLoad->controlIndependentAddressRange(*ProgBase, ProgSize - 1) ||
+       !exactImmutableDataSpanOwner(Img, *ProgBase, ProgSize)))
     return false;
 
   bool PredicateNegated = false;

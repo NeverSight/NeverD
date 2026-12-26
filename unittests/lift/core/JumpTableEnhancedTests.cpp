@@ -13017,6 +13017,35 @@ TEST_F(JTE_AArch64, MaskAfterTheDispatchBoundsAByteTable) {
   EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
 }
 
+TEST_F(JTE_AArch64, BitClampRequiresABoundedIdenticalProgramCounter) {
+  auto ImageOrErr = neverd::loadBinary(fs::path(TEST_OBJ_DIR) /
+                                       "test_jumptable_bit_clamp_a64.o");
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  for (const char *Name :
+       {"byte_clamp", "unrelated_counter", "overrun_counter", "wrong_mask",
+        "writable_bytes", "narrowed_counter"}) {
+    SCOPED_TRACE(Name);
+    const auto *Function = Image.findSymbol(Name);
+    ASSERT_NE(Function, nullptr);
+    neverd::CFGBuilder Builder;
+    const auto Low = Builder.build(Image, Decoder, Function->Addr, Name);
+    if (Function->Name != "byte_clamp") {
+      EXPECT_TRUE(Low.JumpTables.empty());
+      continue;
+    }
+    ASSERT_EQ(Low.JumpTables.size(), 1u);
+    const auto &Table = Low.JumpTables.front();
+    ASSERT_EQ(Table.Targets.size(), 5u);
+    for (unsigned I = 0; I != 5; ++I)
+      EXPECT_EQ(Table.Targets[I], Table.InsnAddr + 4 + 8 * I);
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+  }
+}
+
 // `masked_lane_dispatch` bounds `w1 & 0xf` with `cmp w8, #0xc; b.hi`, then
 // indexes its 13-entry table with `x1 & 0xf`, computed again from the whole
 // register. The guard's 32-bit mask is the low half of that index, so the

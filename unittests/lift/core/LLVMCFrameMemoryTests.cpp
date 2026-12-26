@@ -178,6 +178,87 @@ TEST(LLVMCFrameMemory, EntrySpillNeedsAFullOverwriteOnEveryReadingPath) {
   }
 }
 
+TEST(LLVMCFrameMemory, CounterPrunesOnlyInfeasibleSpillReads) {
+  enum Case {
+    Disjoint,
+    Overlap,
+    Partial,
+    EarlyExit,
+    UnknownExit,
+    Escape,
+    ExtraIndex,
+    Volatile,
+    UnknownStart,
+    UnknownStep,
+    OutOfRange
+  };
+  for (Case Kind :
+       {Disjoint, Overlap, Partial, EarlyExit, UnknownExit, Escape, ExtraIndex,
+        Volatile, UnknownStart, UnknownStep, OutOfRange}) {
+    SCOPED_TRACE(Kind);
+    FrameFixture F;
+    F.Module.setTargetTriple(llvm::Triple("arm-unknown-linux-gnueabihf"));
+    F.Module.setDataLayout("e-p:32:32");
+    auto &B = F.B;
+    auto *Bytes = B.CreatePtrToInt(F.Frame, B.getInt32Ty());
+    auto *Ptr = B.CreateGEP(B.getInt8Ty(), F.Frame, B.getInt32(32));
+    auto *Seed = llvm_source_unknown::createEntrySeed(B, B.getInt32Ty());
+    auto *Store = B.CreateStore(Seed, Ptr);
+    Store->setVolatile(Kind == Volatile);
+    auto *Variable = B.CreateZExt(F.Fn->getArg(0), B.getInt32Ty());
+    if (Kind == Escape) {
+      auto Inspect =
+          F.Module.getOrInsertFunction("inspect", B.getVoidTy(), B.getPtrTy());
+      B.CreateCall(Inspect, {Ptr});
+    }
+    auto Block = [&](const char *Name) {
+      return llvm::BasicBlock::Create(F.Context, Name, F.Fn);
+    };
+    auto *Header = Block("header");
+    auto *Test = Block("test");
+    auto *Read = Block("read");
+    auto *Latch = Block("latch");
+    auto *Done = Block("done");
+    B.CreateBr(Header);
+    B.SetInsertPoint(Header);
+    auto *Count = B.CreatePHI(B.getInt32Ty(), 2);
+    Count->addIncoming(Kind == UnknownStart ? Variable : B.getInt32(0),
+                       &F.Fn->getEntryBlock());
+    auto *Indexed = B.CreateAdd(Bytes, Count);
+    const unsigned Offset = Kind == Overlap      ? 28
+                            : Kind == Partial    ? 26
+                            : Kind == OutOfRange ? 148
+                                                 : 24;
+    auto *Addr = B.CreateAdd(Indexed, B.getInt32(Offset));
+    if (Kind == ExtraIndex)
+      Addr = B.CreateAdd(Addr, B.CreateZExt(F.Fn->getArg(0), B.getInt32Ty()));
+    auto *Word =
+        B.CreateLoad(B.getInt32Ty(), B.CreateIntToPtr(Addr, B.getPtrTy()));
+    B.CreateCondBr(B.CreateICmpEQ(Count, B.getInt32(0)), Latch, Test);
+    B.SetInsertPoint(Test);
+    auto *Pred =
+        Kind == UnknownExit
+            ? F.Fn->getArg(0)
+            : B.CreateICmpEQ(Count, B.getInt32(Kind == EarlyExit ? 8 : 4));
+    B.CreateCondBr(Pred, Latch, Read);
+    B.SetInsertPoint(Read);
+    B.CreateRet(B.CreateLoad(B.getInt32Ty(), Ptr));
+    B.SetInsertPoint(Latch);
+    auto *Next =
+        B.CreateAdd(Count, Kind == UnknownStep ? Variable : B.getInt32(4));
+    Count->addIncoming(Next, Latch);
+    B.CreateCondBr(B.CreateICmpEQ(Next, B.getInt32(8)), Done, Header);
+    B.SetInsertPoint(Done);
+    B.CreateRet(Word);
+    ASSERT_FALSE(llvm::verifyFunction(*F.Fn, &llvm::errs()));
+    LLVMCAnalysisState State;
+    analyzeDeadFrameStores(State, *F.Fn);
+    EXPECT_EQ(State.DeadFrameStores.count(Store), Kind == Disjoint ? 1u : 0u);
+    EXPECT_TRUE(State.RawFrameAllocas.count(F.Frame));
+    EXPECT_FALSE(hasOnlyBoundedFrameAccesses(State, *F.Frame));
+  }
+}
+
 TEST(LLVMCFrameMemory, EarlierOverlappingReadMattersOnlyOnABackEdge) {
   for (bool Loop : {false, true}) {
     SCOPED_TRACE(Loop);
