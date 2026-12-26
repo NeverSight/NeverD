@@ -16,12 +16,17 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -347,6 +352,253 @@ private slots:
                               .arg(tabs->width())
                               .arg(tabs->sizeHint().width())));
     }
+  }
+
+  void connectionFeedbackFollowsTabAndLanguage() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    ConnectionsDialog dialog(session, mcp, broker);
+    dialog.resize(600, 440);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *tabs = dialog.findChild<QTabBar *>();
+    auto *list = dialog.findChild<QListWidget *>();
+    auto *empty = dialog.findChild<QLabel *>("mcpCatalogHint");
+    auto *result = dialog.findChild<QPlainTextEdit *>("mcpResult");
+    auto *prompt = dialog.findChild<QLabel *>("mcpResultHint");
+    QVERIFY(tabs && list && empty && result && prompt);
+    QVERIFY(empty->isVisible() && prompt->isVisible());
+    QCOMPARE(list->count(), 0);
+    QCOMPARE(empty->text(),
+             QStringLiteral("Connect to a server to list its catalog."));
+    QCOMPARE(list->toolTip(), empty->text());
+    QCOMPARE(list->accessibleDescription(), empty->text());
+    QCOMPARE(result->accessibleDescription(), prompt->text());
+    QVERIFY(result->toPlainText().isEmpty());
+    result->setPlainText(QStringLiteral("preview"));
+    QVERIFY(prompt->isHidden() && result->accessibleDescription().isEmpty());
+    result->clear();
+    QVERIFY(prompt->isVisible());
+
+    tabs->setCurrentIndex(1);
+    for (const auto *button : dialog.findChildren<QPushButton *>())
+      if (button->text() == "Schema" || button->text() == "Call tool" ||
+          button->text() == "Cancel call")
+        QVERIFY(!button->isVisible());
+    tabs->setCurrentIndex(2);
+    QCOMPARE(empty->text(), QStringLiteral("No calls yet."));
+    applyLanguage(QStringLiteral("zh-CN"));
+    QTRY_COMPARE(empty->text(), QStringLiteral("暂无调用记录。"));
+    QCOMPARE(list->accessibleName(), tabs->tabText(2));
+    QCOMPARE(list->toolTip(), empty->text());
+    QCOMPARE(list->accessibleDescription(), empty->text());
+    QVERIFY(!mcp.connected() && !broker.enabled());
+  }
+
+  void connectionHintsFitShortTranslatedPanes() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("de"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    ConnectionsDialog dialog(session, mcp, broker);
+    auto font = dialog.font();
+    font.setPixelSize(18);
+    dialog.setFont(font);
+    auto *tabs = dialog.findChild<QTabBar *>();
+    auto *catalog = dialog.findChild<QLabel *>("mcpCatalogHint");
+    auto *result = dialog.findChild<QLabel *>("mcpResultHint");
+    QVERIFY(tabs && catalog && result);
+    result->setFont(font);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    for (int tab : {1, 2, 0}) {
+      tabs->setCurrentIndex(tab);
+      dialog.resize(760, 486);
+      for (auto *hint : {catalog, result}) {
+        QTRY_VERIFY(hint->isVisible() &&
+                    hint->height() >= hint->heightForWidth(hint->width()));
+      }
+    }
+  }
+
+  void connectionArgumentsRetireStaleErrors() {
+    const auto saved = currentLanguage();
+    auto &theme = Theme::instance();
+    const auto choice = theme.choice();
+    const auto restore = qScopeGuard([&] {
+      theme.setChoice(choice);
+      applyLanguage(saved);
+    });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    ConnectionsDialog dialog(session, mcp, broker);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *args = dialog.findChild<QLineEdit *>("mcpArguments");
+    auto *status = dialog.findChild<QLabel *>("mcpClientStatus");
+    auto *transport = dialog.findChild<QComboBox *>("mcpTransport");
+    QVERIFY(args && status && transport);
+    // Invalid input is refused locally, without starting a server.
+    args->setText(QStringLiteral("[1]"));
+    QTest::keyClick(args, Qt::Key_Return);
+    QCOMPARE(status->text(),
+             QStringLiteral("Arguments must be a JSON array of strings."));
+    QCOMPARE(args->accessibleDescription(), status->text());
+    applyLanguage(QStringLiteral("zh-CN"));
+    QTRY_COMPARE(status->text(),
+                 QStringLiteral("参数必须是 JSON 字符串数组。"));
+    for (auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      QTRY_COMPARE(status->palette().color(QPalette::WindowText),
+                   theme.chrome("IconError"));
+    }
+    args->setText(QStringLiteral("[]"));
+    QVERIFY(args->accessibleDescription().isEmpty());
+    QVERIFY(!status->text().contains("JSON"));
+    const auto idle = status->text();
+    args->setText(QStringLiteral("{"));
+    QTest::keyClick(args, Qt::Key_Return);
+    QVERIFY(status->text().contains("JSON"));
+    transport->setCurrentIndex(1);
+    QCOMPARE(status->text(), idle);
+    QVERIFY(args->isHidden() && args->accessibleDescription().isEmpty());
+    QVERIFY(!mcp.connected() && !broker.enabled());
+  }
+
+  void connectionSelectionFollowsTheCatalogWithoutReplayingActions() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    ConnectionsDialog dialog(session, mcp, broker);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>();
+    auto *tabs = dialog.findChild<QTabBar *>();
+    QPlainTextEdit *arguments = nullptr;
+    for (auto *edit : dialog.findChildren<QPlainTextEdit *>())
+      if (!edit->isReadOnly())
+        arguments = edit;
+    auto *connection = dialog.findChild<QPushButton *>("mcpConnect");
+    auto *transport = dialog.findChild<QComboBox *>("mcpTransport");
+    QVERIFY(list && tabs && arguments && connection && transport);
+    mcp.connectStdio(TEST_PYTHON, {TEST_SERVER});
+    // The transport is already running while the catalog is loading.
+    QCOMPARE(connection->text(), QStringLiteral("Disconnect"));
+    QVERIFY(!transport->isEnabled());
+    connection->click();
+    QTRY_COMPARE(connection->text(), QStringLiteral("Connect"));
+    QVERIFY(connection->isEnabled());
+    QVERIFY(!mcp.connected() && !mcp.hasTransport());
+
+    auto *endpoint = dialog.findChild<QLineEdit *>("mcpEndpoint");
+    auto *args = dialog.findChild<QLineEdit *>("mcpArguments");
+    QVERIFY(endpoint && args);
+    endpoint->setText(TEST_PYTHON);
+    args->setText(QString::fromUtf8(
+        QJsonDocument(QJsonArray{TEST_SERVER}).toJson(QJsonDocument::Compact)));
+    endpoint->setFocus();
+    QTRY_VERIFY(endpoint->hasFocus());
+    // Starting the transport disables the field. The same Return must
+    // not activate Disconnect as focus moves to the next control.
+    QSignalSpy clicks(connection, &QPushButton::clicked);
+    QTest::keyClick(endpoint, Qt::Key_Return);
+    QCOMPARE(clicks.count(), 1);
+    QTRY_COMPARE(mcp.tools().size(), 1);
+    QTRY_COMPARE(mcp.resources().size(), 1);
+
+    // Tools have names, not call IDs. A retranslation must preserve both
+    // the current row and the contents and selection of the draft.
+    list->setCurrentRow(0);
+    QVERIFY(arguments->isVisible());
+    arguments->setPlainText(QStringLiteral(R"({"page":3})"));
+    arguments->selectAll();
+    applyLanguage(QStringLiteral("zh-CN"));
+    QTRY_COMPARE(list->currentRow(), 0);
+    QCOMPARE(arguments->textCursor().selectedText(), arguments->toPlainText());
+    QCOMPARE(arguments->toPlainText(), QStringLiteral(R"({"page":3})"));
+    QVERIFY(mcp.callHistory().isEmpty());
+
+    // A restored resource selection must not submit another read.
+    tabs->setCurrentIndex(1);
+    QCOMPARE(list->currentRow(), -1);
+    list->setCurrentRow(0);
+    QTRY_VERIFY(mcp.lastResult().contains("fixture resource"));
+    mcp.retranslate();
+    QCOMPARE(list->currentRow(), 0);
+    QCOMPARE(mcp.callHistory().size(), 1);
+    QVERIFY(!arguments->isVisible());
+
+    tabs->setCurrentIndex(0);
+    list->setCurrentRow(0);
+    QVERIFY(arguments->isVisible());
+    connection->click();
+    QCOMPARE(list->count(), 0);
+    QVERIFY(!arguments->isVisible());
+    // The list clears synchronously. The process stops asynchronously.
+    QVERIFY(!connection->isEnabled() || !mcp.hasTransport());
+    QTRY_VERIFY(connection->isEnabled() && transport->isEnabled());
+    QVERIFY(!mcp.hasTransport());
+    mcp.connectStdio(TEST_PYTHON, {TEST_SERVER});
+    QTRY_COMPARE(list->count(), 1);
+    QCOMPARE(list->currentRow(), -1);
+    QVERIFY(!arguments->isVisible());
+    QVERIFY(!broker.enabled());
+    mcp.disconnectServer();
+  }
+
+  void longToolNamesLeaveRoomForSchema() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    McpConnectionManager mcp;
+    GuiSessionBroker broker;
+    ConnectionsDialog dialog(session, mcp, broker);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>();
+    auto *title = dialog.findChild<QLabel *>("mcpSelection");
+    QVERIFY(list && title);
+    // A catalog selection, not a published server or a tool call.
+    const auto name = QStringLiteral("<b>Preview</b>") + QString(400, 'x');
+    auto *tool = new QListWidgetItem(name, list);
+    tool->setData(Qt::UserRole,
+                  QVariantMap{{"name", name}, {"description", name}});
+    list->setCurrentItem(tool);
+    dialog.resize(580, 480);
+    QTRY_VERIFY(dialog.width() < 1000);
+    QCOMPARE(title->textFormat(), Qt::PlainText);
+    QCOMPARE(title->accessibleName(), name);
+    QVERIFY(title->text().size() < name.size());
+    QVERIFY(!title->toolTip().contains("<b>Preview</b>"));
+    QPushButton *schema = nullptr;
+    for (auto *button : dialog.findChildren<QPushButton *>())
+      if (button->text() == "Schema")
+        schema = button;
+    QVERIFY(schema && schema->isVisible() && schema->isEnabled());
+    QVERIFY(schema->width() >= schema->sizeHint().width());
+    schema->click();
+    auto *preview = dialog.findChild<QDialog *>("toolSchemaDialog");
+    QVERIFY(preview && preview->isVisible());
+    dialog.findChild<QTabBar *>()->setCurrentIndex(1);
+    bool keepsName = false;
+    for (const auto *label : preview->findChildren<QLabel *>())
+      keepsName |= label->accessibleName() == name;
+    QVERIFY(keepsName);
+    QVERIFY(!mcp.connected() && !broker.enabled());
   }
 
   void exportFormatKeepsItsFileOnlyQualifier() {

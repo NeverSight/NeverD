@@ -15,8 +15,11 @@
 #include "EmptyState.h"
 #include "FlowLayout.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
 #include "PluginServices.h"
 #include "RecordDetails.h"
+#include "SecondaryTextDelegate.h"
+#include "Theme.h"
 #include "WorkbenchStyle.h"
 
 #include <QAbstractItemView>
@@ -32,10 +35,16 @@
 #include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStringList>
 #include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <optional>
 
 namespace neverd::gui {
 namespace {
@@ -57,6 +66,45 @@ protected:
     QSplitter::resizeEvent(Event);
   }
 };
+
+class VersionDelegate final : public QStyledItemDelegate {
+public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+  QSize sizeHint(const QStyleOptionViewItem &Option,
+                 const QModelIndex &Index) const override {
+    // A build identifier can be longer than the entire list. Never let it
+    // push the activation state offscreen. The details keep the full value.
+    auto Size = QStyledItemDelegate::sizeHint(Option, Index);
+    if (Option.widget)
+      Size.setWidth(std::min(Size.width(), Option.widget->width() /
+                                               Index.model()->columnCount()));
+    return Size;
+  }
+
+protected:
+  void initStyleOption(QStyleOptionViewItem *Option,
+                       const QModelIndex &Index) const override {
+    QStyledItemDelegate::initStyleOption(Option, Index);
+    Option->palette.setColor(QPalette::Text,
+                             Theme::instance().chrome("SecondaryText"));
+    Option->text = leftToRight(Option->text);
+  }
+};
+
+// Show why a name matched without replacing it. A path may be much longer
+// than the column; keep the component(s) containing the literal query.
+QString matchingAlias(const QString &Text, const QString &Id,
+                      const QString &Path) {
+  if (Id.contains(Text, Qt::CaseInsensitive))
+    return Id;
+  const auto At = Path.indexOf(Text, 0, Qt::CaseInsensitive);
+  if (At < 0)
+    return {};
+  const auto Start = Path.left(At).lastIndexOf(QLatin1Char('/')) + 1;
+  const auto End = Path.indexOf(QLatin1Char('/'), At + Text.size());
+  return Path.mid(Start, End < 0 ? -1 : End - Start);
+}
 
 QString activationText(PluginJobs &Jobs, const QString &Id) {
   using neverd::plugin::OwnerPhase;
@@ -128,6 +176,13 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Plugins->setHeaderLabels(
       {tr("Plugin"), tr("Version"), tr("Enabled"), tr("Activation")});
   Plugins->setRootIsDecorated(false);
+  Plugins->headerItem()->setTextAlignment(2, Qt::AlignCenter);
+  Plugins->setAllColumnsShowFocus(true);
+  Names = new SecondaryTextDelegate(std::nullopt, Plugins,
+                                    SecondaryTextDelegate::Hint::MatchedSource);
+  Plugins->setItemDelegateForColumn(0, Names);
+  Plugins->setItemDelegateForColumn(1, new VersionDelegate(Plugins));
+  navigateFromFilter(*Filter, *Plugins);
   Plugins->setSelectionMode(QAbstractItemView::SingleSelection);
   Plugins->setEditTriggers(QAbstractItemView::NoEditTriggers);
   // Measure the translated headings before loading the catalog. A long
@@ -155,6 +210,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Layout->addWidget(Splitter, 1);
   Status = new QLabel(this);
   Status->setObjectName(QStringLiteral("pluginManagerStatus"));
+  Status->setTextFormat(Qt::PlainText);
   Status->setProperty("statusLine", true);
   Status->setWordWrap(true);
   Status->setText(tr("Import a plugin manifest to add workbench commands or "
@@ -215,6 +271,8 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   connect(&Services, &PluginServices::pluginsChanged, this,
           &PluginManagerDialog::refresh);
   refresh();
+  if (Plugins->topLevelItemCount())
+    Filter->setFocus();
 }
 
 QString PluginManagerDialog::selectedId() const {
@@ -226,20 +284,27 @@ void PluginManagerDialog::refresh() {
   const QSignalBlocker Blocker(Plugins);
   Plugins->clear();
   for (const auto &Installation : Services.pluginInstallations()) {
-    const auto State = Services.jobs().retiring(Installation.Id)
-                           ? tr("Stopping")
-                       : !Services.jobs().componentOwner(Installation.Id) &&
-                               !Installation.Diagnostic.isEmpty()
-                           ? tr("Unavailable")
-                           : activationText(Services.jobs(), Installation.Id);
+    auto &Jobs = Services.jobs();
+    const bool Unavailable = !Installation.Diagnostic.isEmpty() &&
+                             !Jobs.retiring(Installation.Id) &&
+                             !Jobs.componentOwner(Installation.Id);
+    const auto State =
+        Unavailable ? tr("Unavailable") : activationText(Jobs, Installation.Id);
+    const auto Version = Installation.Version.isEmpty() ? QStringLiteral("—")
+                                                        : Installation.Version;
     auto *Item = new QTreeWidgetItem(
-        Plugins, {Installation.Name, Installation.Version,
+        Plugins, {Installation.Name, Version,
                   Installation.Enabled ? tr("Yes") : tr("No"), State});
+    Item->setTextAlignment(2, Qt::AlignCenter);
     Item->setData(0, Qt::UserRole, Installation.Id);
-    Item->setIcon(0, rowIcon(QStringLiteral("extensions")));
+    Item->setIcon(0, Unavailable ? icon(QStringLiteral("message_warning"))
+                                 : rowIcon(QStringLiteral("extensions")));
     Item->setData(0, Qt::UserRole + 1, Installation.Path);
-    Item->setToolTip(0,
-                     Installation.Id + QLatin1Char('\n') + Installation.Path);
+    const auto Source = leftToRight(Installation.Id) + QLatin1Char('\n') +
+                        leftToRight(Installation.Path);
+    Item->setToolTip(0, Qt::convertFromPlainText(Source));
+    Item->setToolTip(1, Qt::convertFromPlainText(Version));
+    Item->setData(0, Qt::AccessibleDescriptionRole, Source);
   }
   // Filtering to zero must not move the field while the user types.
   const bool HasPlugins = Plugins->topLevelItemCount() != 0;
@@ -252,22 +317,30 @@ void PluginManagerDialog::refresh() {
 
 void PluginManagerDialog::filterPlugins() {
   const auto Text = Filter->text().trimmed();
+  Names->setSearchWords(Text.isEmpty() ? QStringList{} : QStringList{Text});
+  // A different part of the same visible names may now match.
+  Plugins->viewport()->update();
   QTreeWidgetItem *Visible = nullptr;
   for (int Row = 0; Row < Plugins->topLevelItemCount(); ++Row) {
     auto *Item = Plugins->topLevelItem(Row);
-    const auto Search = Item->text(0) + QLatin1Char('\n') +
-                        Item->data(0, Qt::UserRole).toString() +
-                        QLatin1Char('\n') +
-                        Item->data(0, Qt::UserRole + 1).toString();
-    Item->setHidden(!Search.contains(Text, Qt::CaseInsensitive));
-    if (!Item->isHidden() &&
-        (!Visible || Item->data(0, Qt::UserRole).toString() == LastVisibleId))
+    const auto Id = Item->data(0, Qt::UserRole).toString();
+    const bool ByName = Item->text(0).contains(Text, Qt::CaseInsensitive);
+    const auto Alias =
+        ByName ? QString()
+               : matchingAlias(Text, Id,
+                               Item->data(0, Qt::UserRole + 1).toString());
+    Item->setData(0, SecondaryTextDelegate::SearchAliasRole, Alias);
+    Item->setHidden(!ByName && Alias.isEmpty());
+    if (!Item->isHidden() && (!Visible || Id == LastVisibleId))
       Visible = Item;
   }
   // Hiding a row leaves it current in Qt. Never let a command act on it.
   // Keep the last visible ID across zero results, not a hidden selection.
   if (Plugins->currentItem() != Visible)
     Plugins->setCurrentItem(Visible);
+  else if (Visible && !Plugins->viewport()->rect().intersects(
+                          Plugins->visualItemRect(Visible)))
+    Plugins->scrollToItem(Visible, QAbstractItemView::PositionAtCenter);
   if (!Visible)
     Empty->setText(Text.isEmpty() ? tr("No plugins installed")
                                   : tr("No matching plugins"));
@@ -336,10 +409,16 @@ void PluginManagerDialog::selectPlugin() {
                           .arg(Descriptor->queries.isEmpty()
                                    ? QStringLiteral("—")
                                    : Descriptor->queries.join(", ")));
+    // An unreadable manifest has only the saved ID, not a name or version.
+    const auto Identifier = tr("ID: %1").arg(leftToRight(Id));
+    const bool IdOnly = Installation.Name == Id;
+    QString Lead;
+    if (!Installation.Version.isEmpty())
+      Lead += Sep + tr("Version: %1").arg(leftToRight(Installation.Version));
+    if (!IdOnly)
+      Lead += Sep + Identifier;
     Details->setRecord(
-        tr("Plugin: %1").arg(Installation.Name),
-        Sep + tr("Version: %1").arg(leftToRight(Installation.Version)) + Sep +
-            tr("ID: %1").arg(leftToRight(Id)),
+        IdOnly ? Identifier : tr("Plugin: %1").arg(Installation.Name), Lead,
         QLatin1Char('\n') + Lines.join(QLatin1Char('\n')),
         Metadata.isEmpty()
             ? QString()

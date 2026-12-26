@@ -21,6 +21,7 @@
 #include "PluginManagerDialog.h"
 #include "PluginServices.h"
 #include "ResourceLimits.h"
+#include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "Theme.h"
 #include "mcp/GuiSessionBroker.h"
@@ -59,11 +60,13 @@
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <vector>
 
 using namespace neverd::gui;
 
 namespace {
-QString prepare(const QString &directory, bool developer = true) {
+QString prepare(const QString &directory, bool developer = true,
+                const QString &version = {}) {
   QDir().mkpath(directory);
   QFile::copy(QStringLiteral(TEST_GUI_SDK "/neverd_gui_plugin.py"),
               directory + QStringLiteral("/neverd_gui_plugin.py"));
@@ -82,6 +85,8 @@ QString prepare(const QString &directory, bool developer = true) {
     return {};
   auto manifest = QJsonDocument::fromJson(source.readAll()).object();
   manifest.insert("program", QStringLiteral(TEST_PYTHON));
+  if (!version.isEmpty())
+    manifest.insert("version", version);
   const auto path = directory + QStringLiteral("/plugin.json");
   QFile output(path);
   if (!output.open(QIODevice::WriteOnly))
@@ -441,9 +446,9 @@ raise SystemExit(run(handler))
     ActionRegistry registry;
     AnalysisPlugins pane(session, registry);
     QString error;
-    QVERIFY2(
-        pane.installPlugin(prepare(directory.filePath("wide"), false), error),
-        qPrintable(error));
+    const auto version = QStringLiteral("1.0.0-rc.") + QString(52, 'W');
+    const auto file = prepare(directory.filePath("wide"), false, version);
+    QVERIFY2(pane.installPlugin(file, error), qPrintable(error));
     PluginManagerDialog manager(session.pluginServices());
     manager.resize(640, 560);
     manager.show();
@@ -454,6 +459,10 @@ raise SystemExit(run(handler))
     auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
     QVERIFY(split && list && details && filter);
     QCOMPARE(split->orientation(), Qt::Vertical);
+    QTRY_VERIFY(list->header()->length() <= list->viewport()->width());
+    QVERIFY(list->columnWidth(0) > list->columnWidth(1));
+    QCOMPARE(list->currentItem()->text(1), version);
+    QVERIFY(details->toPlainText().contains(version));
     details->selectAll();
     const auto selected = details->textCursor().selectedText();
     QVERIFY(!selected.isEmpty());
@@ -479,6 +488,85 @@ raise SystemExit(run(handler))
     QTRY_VERIFY(details->isVisible() && details->width() > 0 &&
                 list->width() > 0);
     QVERIFY(!details->toPlainText().isEmpty());
+  }
+
+  void managerBrowsesFilteredInstallationsWithoutLeavingTheQuery() {
+    // Missing manifests are still actionable saved registrations. No provider
+    // or persisted settings are needed for this list.
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    std::vector<neverd::plugin::InstallationRecord> records;
+    for (int i = 0; i < 12; ++i) {
+      const auto suffix = QStringLiteral("%1").arg(i, 2, 10, QLatin1Char('0'));
+      const auto prefix =
+          i == 1 ? QStringLiteral("nested-").repeated(10) : QString();
+      QFile file(directory.filePath(prefix + "reports-" + suffix + ".json"));
+      records.push_back(
+          {("tools-" + suffix).toStdString(), file.filesystemFileName()});
+    }
+    Session session(QStringLiteral(TEST_WORKER));
+    auto &services = session.pluginServices();
+    neverd::plugin::Diagnostic error;
+    QVERIFY2(services.jobs().catalog().restore(records, error),
+             error.Message.c_str());
+    PluginManagerDialog manager(services);
+    manager.resize(640, 480);
+    manager.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&manager));
+    auto *list = manager.findChild<QTreeWidget *>("pluginManagerList");
+    auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
+    auto *details = manager.findChild<QPlainTextEdit *>("pluginManagerDetails");
+    QVERIFY(list && filter && details);
+    QCOMPARE(list->topLevelItemCount(), 12);
+    filter->setFocus();
+    QTRY_VERIFY(filter->hasFocus());
+    filter->setText("REPORTS");
+    filter->setCursorPosition(2);
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(list->currentItem(), list->topLevelItem(1));
+    QCOMPARE(list->currentItem()->text(0), QStringLiteral("tools-01"));
+    const auto text = details->toPlainText();
+    QVERIFY(text.contains("reports-01.json"));
+    // A path can match beyond the end of the visible name column.
+    // Removing its alias must change the actual painted row.
+    auto *row = list->currentItem();
+    const int role = SecondaryTextDelegate::SearchAliasRole;
+    const auto path = row->data(0, role);
+    QVERIFY(list->fontMetrics().horizontalAdvance(path.toString()) >
+            list->columnWidth(0));
+    const auto painted = [&] {
+      return list->viewport()->grab(list->visualItemRect(row)).toImage();
+    };
+    const auto highlighted = painted();
+    row->setData(0, role, {});
+    QVERIFY(highlighted != painted());
+    row->setData(0, role, path);
+    QVERIFY(text.contains("Unavailable"));
+    QVERIFY(!text.contains("Version:"));
+    QCOMPARE(text.section(QLatin1Char('\n'), 0, 0).count("tools-01"), 1);
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(list->currentItem(), list->topLevelItem(0));
+    QTest::keyClick(filter, Qt::Key_PageDown);
+    QVERIFY(list->indexOfTopLevelItem(list->currentItem()) > 0);
+    QTest::keyClick(filter, Qt::Key_PageUp);
+    QCOMPARE(list->currentItem(), list->topLevelItem(0));
+    QVERIFY(filter->hasFocus());
+    QCOMPARE(filter->cursorPosition(), 2);
+
+    // Revealing the preceding rows must not scroll the selection out of view.
+    filter->setText("reports-11");
+    auto *last = list->topLevelItem(11);
+    QCOMPARE(list->currentItem(), last);
+    filter->clear();
+    QCOMPARE(list->currentItem(), last);
+    QTRY_VERIFY(
+        list->viewport()->rect().intersects(list->visualItemRect(last)));
+    filter->setText("no-match");
+    QTest::keyClick(filter, Qt::Key_Down);
+    QVERIFY(!list->currentItem());
+    QVERIFY(details->toPlainText().isEmpty());
+    filter->clear();
+    QCOMPARE(list->currentItem(), last);
   }
 
   void managerProjectsTheSharedCatalog() {
@@ -511,6 +599,19 @@ raise SystemExit(run(handler))
     }
     QVERIFY(!list->header()->stretchLastSection());
     const auto initial = details->toPlainText();
+    auto *item = list->currentItem();
+    const auto alias = [&] {
+      return item->data(0, SecondaryTextDelegate::SearchAliasRole).toString();
+    };
+    filter->setText("BENCH-EX");
+    QCOMPARE(alias(), QStringLiteral("workbench-explorer"));
+    filter->setText("manager/plugin");
+    QCOMPARE(alias(), QStringLiteral("manager/plugin.json"));
+    QCOMPARE(item->text(0), QStringLiteral("Workbench Explorer"));
+    filter->setText("explorer");
+    QVERIFY(alias().isEmpty());
+    filter->clear();
+    QCOMPARE(details->toPlainText(), initial);
     QVERIFY(initial.contains(manifest));
     QVERIFY(initial.contains("workbench-explorer"));
     QVERIFY(initial.contains("Enabled on startup: Yes"));

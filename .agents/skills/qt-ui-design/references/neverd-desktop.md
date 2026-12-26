@@ -1279,7 +1279,17 @@ One thing drawn two ways:
   tabs), the version comparison graph (its pages' tabs stood on the line)
   and Dependency evidence (the operations' title against the side's list)
   take `kPaneGutter`, the measure Binary comparison's gutter became, and put
-  their first rows level.
+  their first rows level. In MCP connections, keep empty hints outside
+  selectable response text. Show only the commands for the current tab.
+  Correct an invalid argument array and switch transports without leaving
+  an old error behind. Check a long tool name in both the selection and
+  the open schema; the latter must not follow a later selection. Keep
+  tool drafts across language changes, but not an actionable selection
+  from a disconnected server. Restore resource rows without another read.
+  Disconnect during initialization, then reconnect as soon as the button
+  allows it. A cleared catalog does not mean the stdio process has exited.
+  Press Return with a valid endpoint, not just malformed arguments: a
+  disabled field can pass its key on to a newly focused Disconnect.
 
 Commands and forms:
 
@@ -1599,7 +1609,11 @@ replacement and deletion with Cancel as the default.
   the active tab of another pane. Keep the result on a line of its own:
   “End of search range” used to clip both the message and Previous. Compare
   empty, typing, waiting, a match, both ends with wrapping off, and a miss.
-  The buttons and keyboard hints must stay put.
+  Keep the count when showing the boundary. Share one trailing slot for
+  the boundary and Clear filters; they cannot be needed together. Use
+  the match color for a result and search ink for a miss, not error red.
+  Check Up and Down in the query, then click Next mid-edit: the caret,
+  button row and keyboard hints must stay put. Leave pane arrows alone.
 - Use one magnifier in the Find caption. Use the result line for the count
   or recovery action. Give the query the same raised surface as a command
   field. Emphasize Next, not all three commands. Keep a larger gap between
@@ -1981,6 +1995,10 @@ replacement and deletion with Cancel as the default.
   initial layout. On a narrow window it belongs above the action row.
 - In the plugin manager measure the empty, polished header before loading
   the catalog. Give long names an ellipsis, not a missing column title.
+  Try a full build ID in Version. Can you still read Activation? Filter by
+  a directory or ID absent from the name and show the matching fragment
+  without changing the name or the details. Browse from the field, reduce
+  the result to the last row and clear the filter. Keep that row in view.
 - At a narrow width, give variable data a scrollbar rather than clipping
   the labels or collapsing the controls. In a function list, reserve the
   name in measured digits. A fixed pixel width is not evidence that an
@@ -3182,6 +3200,15 @@ the workbench.
   with the target label in each accessible name. Check that they open
   the correct pickers without adding a source. Check both contrast
   themes, translated text and the list clip at fractional scale.
+  Wrap grants before losing Remove. Start a confirmation on the last
+  visible row and press Esc. Both Cancel and the restored Remove must
+  be visible when focused. Scroll a checked row under the edge: the tick
+  must not appear over the footer. At large type, repeat a click on the
+  original Remove position. It must not confirm removal. Add six arguments
+  to a short form and type in the last one without scrolling by hand.
+  Test rapid additions too: check geometry after layout, not the initial
+  zero position. Remove a field by keyboard. Focus the next input, or
+  Add after the last row, never another Remove or the top of the form.
 - In backup forms, size action groups against the available page or
   footer, not the grid's collapsed width. Check wide → narrow → wide with
   translated labels. Keep Back at the trailing edge. Give a short confirmation
@@ -4213,7 +4240,10 @@ instead of locking the whole dialog with `setFixedSize`.
   a full manager width to itself. At smaller sizes they stack. Turn the same
   splitter so selecting text survives the change. Drag the handle, filter
   to no results, resize and clear the filter. After the pending Qt layout,
-  check the actual widths of both panes, not just their visibility.
+  check the actual widths of both panes, not just their visibility. Unlike
+  a command's optional English alias, a plugin's ID or path may be the only
+  evidence of a match. Check the painted excerpt, not just its data role,
+  with the hit near the end of a long filename.
 - Remember a user's chosen size where useful. Bound restored dimensions to
   the available screen, and save normal geometry when closing a maximized
   window. Avoid persisting a size that makes controls unreachable.

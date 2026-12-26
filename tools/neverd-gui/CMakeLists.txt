@@ -733,6 +733,8 @@ if(BUILD_TESTING)
   if(NEVERD_TRANSLATIONS)
     qt_add_executable(neverd-gui-language-tests tests/LanguageSwitchTests.cpp)
     target_link_libraries(neverd-gui-language-tests PRIVATE neverd_gui_app Qt6::Test)
+    target_compile_definitions(neverd-gui-language-tests PRIVATE
+      TEST_PYTHON="${Python3_EXECUTABLE}" TEST_SERVER="${CMAKE_CURRENT_SOURCE_DIR}/mcp/tests/fake_mcp.py")
     qt_add_resources(neverd-gui-language-tests "test_translations" PREFIX /i18n
       BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${NEVERD_QM_FILES})
     add_test(NAME NeverDGuiLanguages COMMAND neverd-gui-language-tests)

@@ -194,7 +194,7 @@ void SecondaryTextDelegate::paint(QPainter *painter,
                                   const QStyleOptionViewItem &option,
                                   const QModelIndex &index) const {
   const QString secondary = index.data(SecondaryTextRole).toString();
-  const QString alias = index.data(SearchAliasRole).toString();
+  QString alias = index.data(SearchAliasRole).toString();
   if (secondary.isEmpty() && alias.isEmpty() && words_.isEmpty()) {
     QStyledItemDelegate::paint(painter, option, index);
     return;
@@ -247,6 +247,25 @@ void SecondaryTextDelegate::paint(QPainter *painter,
       hintSlot = QRect(slot.left(), slot.top() + line, width, slot.height());
     else if (showHint)
       slot.setWidth(qMin(slot.width(), room));
+    if (hint_ == Hint::MatchedSource && !alias.isEmpty()) {
+      // A plugin's path or ID can be the only visible reason for a hit.
+      // Split a crowded cell, letting a short name donate its spare room.
+      const int available = qMax(
+          0,
+          right - slot.left() -
+              ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryGap);
+      const int share =
+          qMax(available / 2,
+               available - item.fontMetrics.horizontalAdvance(item.text));
+      alias = filterExcerpt(alias, words_, QFontMetricsF(item.font), share,
+                            Qt::ElideRight);
+      if (alias.contains(words_.first(), Qt::CaseInsensitive)) {
+        slot.setWidth(available - item.fontMetrics.horizontalAdvance(alias));
+        alias = leftToRight(alias);
+      } else {
+        alias.clear();
+      }
+    }
     item.text = filterExcerpt(item.text, words_, QFontMetricsF(item.font),
                               slot.width(), item.textElideMode);
     paintFiltered(*painter, QStyle::visualRect(item.direction, item.rect, slot),
@@ -256,8 +275,8 @@ void SecondaryTextDelegate::paint(QPainter *painter,
                   item.direction);
   }
 
-  // Use only leftover space between the command and its keycap. Never
-  // truncate a translated title just to show its English search alias.
+  // Commands use only leftover space between the title and its keycap.
+  // Never truncate a translation just to show its English search alias.
   if (!alias.isEmpty()) {
     const int start =
         text.left() + item.fontMetrics.horizontalAdvance(item.text) +

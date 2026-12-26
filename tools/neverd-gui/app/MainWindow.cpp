@@ -348,51 +348,6 @@ QString commandAlias(const QStringList &words, const QString &label,
   return {};
 }
 
-/// Keep typing in the query. The view knows which rows are hidden and how
-/// many fit on a page, even after the user resizes the dialog.
-class FilterNavigation final : public QObject {
-public:
-  FilterNavigation(QLineEdit &filter, QAbstractItemView &view)
-      : QObject(&view), view_(view) {
-    filter.installEventFilter(this);
-  }
-
-protected:
-  bool eventFilter(QObject *, QEvent *event) override {
-    if (event->type() != QEvent::ShortcutOverride &&
-        event->type() != QEvent::KeyPress)
-      return false;
-    const auto *key = static_cast<QKeyEvent *>(event);
-    const int code = key->key();
-    if ((key->modifiers() & ~Qt::KeypadModifier) ||
-        (code != Qt::Key_Up && code != Qt::Key_Down && code != Qt::Key_PageUp &&
-         code != Qt::Key_PageDown))
-      return false;
-    event->accept();
-    if (event->type() == QEvent::ShortcutOverride)
-      return true;
-    // The palette has only matching commands. Wrap one step, never a page.
-    if (auto *list = qobject_cast<QListWidget *>(&view_)) {
-      if (!list->count())
-        return true;
-      if (code == Qt::Key_Up && list->currentRow() == 0) {
-        list->setCurrentRow(list->count() - 1);
-        return true;
-      }
-      if (code == Qt::Key_Down && list->currentRow() == list->count() - 1) {
-        list->setCurrentRow(0);
-        return true;
-      }
-    }
-    QKeyEvent move(QEvent::KeyPress, code, Qt::NoModifier);
-    QApplication::sendEvent(&view_, &move);
-    return true;
-  }
-
-private:
-  QAbstractItemView &view_;
-};
-
 /// Open on whole rows once the count or the first status tip is in place.
 /// Filtering and manual resizing must not move the dialog.
 int fitCommandRows(QDialog &dialog, QAbstractItemView &view,
@@ -672,7 +627,7 @@ public:
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(chooser);
     if (chooser->model().filterable())
-      new FilterNavigation(*chooser->filterEditor(), *chooser->table());
+      navigateFromFilter(*chooser->filterEditor(), *chooser->table());
 
     auto *footer = new FlowLayout;
     auto *target = new JumpTarget(symbol, session.bitness(), this);
@@ -5868,7 +5823,7 @@ void MainWindow::showShortcuts() {
   tree->setItemDelegate(new ShortcutDelegate(tree));
   auto *titles = new SecondaryTextDelegate(std::nullopt, tree);
   tree->setItemDelegateForColumn(0, titles);
-  new FilterNavigation(*filter, *tree);
+  navigateFromFilter(*filter, *tree);
   // The first item fixes the uniform height, including style sheet padding.
   tree->ensurePolished();
   // An entry without an icon keeps the icon's room, so every name lines up.
@@ -6028,7 +5983,7 @@ void MainWindow::showCommandPalette() {
   filter->setPlaceholderText(tr("Type a command"));
   filter->setAccessibleName(dialog->windowTitle());
   auto *list = dialog->commands;
-  new FilterNavigation(*filter, *list);
+  navigateFromFilter(*filter, *list);
   activateOnReturn(*list);
   // Shortcuts line up at the right of their commands.
   auto *titles = new SecondaryTextDelegate(

@@ -22,6 +22,7 @@ class QTreeWidget;
 namespace neverd::gui {
 class PluginServices;
 class RecordDetails;
+class SecondaryTextDelegate;
 
 class PluginManagerDialog final : public WrappingDialog {
   Q_OBJECT
@@ -39,6 +40,7 @@ private:
   PluginServices &Services;
   QLineEdit *Filter;
   QTreeWidget *Plugins;
+  SecondaryTextDelegate *Names;
   QLabel *Empty;
   QString LastVisibleId;
   RecordDetails *Details;

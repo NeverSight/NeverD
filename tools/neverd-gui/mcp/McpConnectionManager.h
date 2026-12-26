@@ -27,6 +27,11 @@ public:
   explicit McpConnectionManager(QObject *parent = nullptr);
   ~McpConnectionManager() override;
   bool connected() const { return ready_; }
+  // A transport also exists during initialization and stdio shutdown.
+  bool hasTransport() const {
+    return !endpoint_.isEmpty() || process_.state() != QProcess::NotRunning;
+  }
+  bool disconnecting() const { return stopping_ && hasTransport(); }
   QString status() const;
   QVariantList tools() const { return tools_; }
   QVariantList resources() const { return resources_; }

@@ -18,8 +18,17 @@ constexpr auto Protocol = neverd::mcp::kCurrentVersion;
 
 McpConnectionManager::McpConnectionManager(QObject *parent) : QObject(parent) {
   setStatus(QT_TR_NOOP("Disconnected"));
-  connect(&process_, &QProcess::started, this,
-          &McpConnectionManager::initialize);
+  connect(&process_, &QProcess::started, this, [this] {
+    if (!stopping_)
+      initialize();
+  });
+  // A disconnect clears the catalog immediately, but connectStdio and
+  // connectHttp cannot start a new session until the process has exited.
+  connect(&process_, &QProcess::stateChanged, this,
+          [this](QProcess::ProcessState state) {
+            if (stopping_ && state == QProcess::NotRunning)
+              emit changed();
+          });
   connect(&process_, &QProcess::readyReadStandardOutput, this, [this] {
     const auto chunk = process_.readAllStandardOutput();
     // A stopped console process may still have buffered stdout. The first

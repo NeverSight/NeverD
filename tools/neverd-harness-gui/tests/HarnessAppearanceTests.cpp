@@ -11844,6 +11844,130 @@ Window {
     QVERIFY(draft.bottom() <= window->height());
   }
 
+  void toolSourcesKeepActionsAndNewArgumentsInView() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    const auto path = QFINDTESTDATA("../ui/ToolCenter.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow {
+    id: host
+    width: 490; height: 620; visible: true
+    property int writes: 0
+    ToolCenter {
+        id: center
+        parent: Overlay.overlay
+        backend: QtObject {
+            signal gatewayTested(int id, var reply)
+            signal backupEncryptionFinished(int id, var reply)
+            function manageTools(args) {
+                if (args[0] !== "list") {
+                    host.writes++
+                    return {error: "Read-only fixture"}
+                }
+                return {gateway: "", providers: [
+                    {id: "local_documentation_collection_for_workspace_samples", type: "mcp",
+                     command: "/projects/tools/local_docs", enabled: true, agent: true, external: false}
+                ]}
+            }
+        }
+    }
+    Component.onCompleted: center.open()
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("SourceLayout.qml")));
+    std::unique_ptr<QObject> owner(component.create());
+    QVERIFY2(owner, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(owner.get());
+    QVERIFY(window && QTest::qWaitForWindowActive(window));
+    const auto item = [&](const QString &name) {
+      return visibleItem(window->contentItem(), name);
+    };
+    const auto inside = [](QQuickItem *view, QQuickItem *control) {
+      return view && control &&
+             view->boundingRect().contains(control->mapRectToItem(
+                 view, QRectF(0, 0, control->width(), control->height())));
+    };
+    auto *list = item("toolSources");
+    auto *ask = item("askRemoveTool0");
+    QTRY_VERIFY(inside(list, ask) && inside(list, item("toolExternal0")));
+    QVERIFY(item("toolSourceName0") &&
+            item("toolSourceName0")->property("truncated").toBool());
+
+    const auto trigger = ask->mapRectToScene(ask->boundingRect());
+    // Neither a second Space nor Escape should remove the source or close
+    // the dialog. Return focus to the same row's non-destructive trigger.
+    ask->forceActiveFocus(Qt::TabFocusReason);
+    for (const auto dismiss : {Qt::Key_Space, Qt::Key_Escape}) {
+      QTest::keyClick(window, Qt::Key_Space);
+      QTRY_VERIFY(inside(list, item("cancelRemoveTool0")) &&
+                  item("cancelRemoveTool0")->hasActiveFocus() &&
+                  inside(list, item("removeTool0")));
+      // Inline confirmation can reflow at the same height as the trigger.
+      // The original click position must never become destructive.
+      auto *remove = item("removeTool0");
+      const auto action = [&] {
+        return remove->mapRectToScene(remove->boundingRect());
+      };
+      QTRY_VERIFY(action().right() <= trigger.left() ||
+                  action().left() >= trigger.right());
+      QTest::keyClick(window, dismiss);
+      QTRY_VERIFY(ask->isVisible() && ask->hasActiveFocus());
+      QCOMPARE(owner->property("writes").toInt(), 0);
+    }
+
+    // A failed grant must leave the saved check state unchanged.
+    auto *external = item("toolExternal0");
+    QVERIFY(external && !external->property("checked").toBool());
+    external->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Space);
+    QCOMPARE(owner->property("writes").toInt(), 1);
+    QVERIFY(!external->property("checked").toBool());
+
+    window->resize(550, 504);
+    auto *add = item("addMcpServer");
+    QVERIFY(add);
+    add->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Space);
+    auto *form = item("toolSourceForm");
+    auto *append = item("addToolArgument");
+    QVERIFY(form && append);
+    for (int i = 0; i < 6; ++i) {
+      append->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(window, Qt::Key_Space);
+      // Before the first layout, the new editor can still be at (0, 0)
+      // and appear to fit next to the old Add button.
+      QVERIFY(waitForFrame(*window));
+      const auto name = QString("toolArgument%1").arg(i);
+      QTRY_VERIFY(inside(form, item(name)) && item(name)->hasActiveFocus() &&
+                  inside(form, append));
+    }
+
+    // Never leave focus on another Remove, or at the top of the form.
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(item("removeToolArgument5") &&
+                item("removeToolArgument5")->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Space);
+    QTRY_VERIFY(!item("toolArgument5") && append->hasActiveFocus() &&
+                inside(form, append));
+    auto *penultimate = item("removeToolArgument3");
+    auto *last = item("toolArgument4");
+    QVERIFY(penultimate && last);
+    penultimate->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Space);
+    QTRY_VERIFY(item("toolArgument3") == last && last->hasActiveFocus() &&
+                inside(form, last));
+    QCOMPARE(owner->property("writes").toInt(), 1);
+  }
+
   void backupActionsUseTheDialogWidth() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

@@ -58,7 +58,7 @@ private:
   QLineEdit *Input;
   QCheckBox *MatchCase, *WholeWords, *Wrap;
   IconLabel *ScopeIcon;
-  QLabel *Scope, *Status;
+  QLabel *Scope, *Status, *Boundary;
   QToolButton *Relax;
   QPushButton *Previous, *Next;
   QTimer Delay;

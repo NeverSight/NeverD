@@ -1500,11 +1500,13 @@ or press Esc to cancel.
 **Search → Find in view** shows the pane it searches and its scope. In
 disassembly it searches the loaded lines, including visible addresses. In a
 code pane it searches the current function, including folded text. The result
-line shows your position among the matches. In the search field, Return or
-F3 steps forward; add Shift to step back. If a search with **Match case** or
-**Whole words** finds nothing, **Clear filters** retries without those two
-restrictions. It keeps the text and **Wrap around** setting. Esc closes Find
-and returns focus to the pane.
+line keeps your position visible even when you reach either end with
+**Wrap around** off. In the field, press Down or Up to step through matches.
+Clicking **Previous** or **Next** also leaves the caret where you were typing.
+Return or F3 steps forward; add Shift to step back. If **Match case** or
+**Whole words** leaves no matches, **Clear filters** retries without those
+two restrictions. It keeps the text and **Wrap around** setting. Esc closes
+Find and returns focus to the pane.
 
 For Linux kernels, **From BTF** selects types read from the loaded arm64
 Image or the linked arm64 or x86 kernel ELF. **From system headers** shows
@@ -2579,13 +2581,20 @@ The separate `neverd plugins` command lists or runs executable plugins.
 ### MCP connections
 
 **View → Open subviews → MCP connections** starts connections only on
-request. It supports local
-stdio programs with an explicit argument list and Streamable HTTP with TLS
-verification, optional bearer credentials and a custom CA file. Tool schemas,
-arguments and results are inspectable, and the call history keeps parameters,
-results and cancellation states. MCP is an interoperability client, not a model
-provider. NeverD's own MCP server, the native, Qt-free `neverd-mcp` installed
-beside the worker, uses MCP **2025-11-25** newline JSON-RPC and runs the engine
+request. For a local stdio program, enter its arguments as a JSON array
+of strings. Editing the array clears a validation message without connecting.
+Streamable HTTP supports TLS verification, optional bearer credentials and
+a custom CA file. Open **Schema** on **Tools** to inspect the selected tool.
+The schema window keeps its original tool name even if you switch tabs.
+**History** keeps parameters, results and cancellation states. Switching the
+interface language keeps the current tool and its draft arguments. You can
+disconnect while a connection is starting. For stdio, **Connect** becomes
+available again when the previous process exits. After reconnecting, select
+a tool again before calling it.
+
+MCP is an interoperability client, not a model provider. NeverD's own MCP
+server, the native, Qt-free `neverd-mcp` installed beside the worker, uses
+MCP **2025-11-25** newline JSON-RPC and runs the engine
 in its own process:
 
 ```sh
@@ -2738,10 +2747,12 @@ refuses an externally modified patch sidecar instead of overwriting it.
 
 Use **Plugins → Plugin manager…** to import a process manifest, change saved
 enablement, retry activation, inspect a diagnostic or uninstall a registration.
-Filter by name, ID or path. If nothing matches, the previous details
-disappear and commands for that plugin are unavailable. Import remains
-available. Clear the filter to return to the last visible plugin, if it
-is still installed.
+Filter by name, ID or path. If only an ID or path matches, look for the
+matching text in the name column. Use Up, Down, Page Up and Page Down to
+browse the results while typing. The details keep the full version and
+path. If nothing matches, the previous details disappear and commands for
+that plugin are unavailable. Import remains available. Clear the filter to
+return to the last visible plugin, if it is still installed.
 
 Widen the manager to read the list and details side by side. Narrow it to
 put the details below the list. Text selected in the details remains selected

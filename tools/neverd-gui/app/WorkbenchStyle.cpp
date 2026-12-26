@@ -905,6 +905,17 @@ void TableTextWidths::fit(QHeaderView &header, int viewportWidth) {
   }
 }
 
+void setStatusTone(QLabel &label, const QString &tone) {
+  if (label.property("statusTone").toString() == tone)
+    return;
+  label.setProperty("statusTone", tone);
+  if (label.testAttribute(Qt::WA_WState_Polished)) {
+    label.style()->unpolish(&label);
+    label.style()->polish(&label);
+  }
+  label.update();
+}
+
 QLineEdit *makeFilterEdit(QWidget *parent) { return new FilterEdit(parent); }
 
 QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol) {

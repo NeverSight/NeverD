@@ -21,6 +21,7 @@
 
 #include <QAbstractButton>
 #include <QCheckBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -39,6 +40,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
       MatchCase(new QCheckBox(this)), WholeWords(new QCheckBox(this)),
       Wrap(new QCheckBox(this)), ScopeIcon(new IconLabel({}, this)),
       Scope(new QLabel(this)), Status(new QLabel(this)),
+      Boundary(new QLabel(this)),
       Relax(makeRowTool(this, rowIcon(QStringLiteral("undo")))),
       Previous(new QPushButton(this)), Next(new QPushButton(this)) {
   setObjectName(QStringLiteral("findInViewDialog"));
@@ -54,12 +56,19 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Status->setObjectName(QStringLiteral("findInViewStatus"));
   Status->setTextFormat(Qt::PlainText);
   Status->setProperty("statusLine", true);
+  Boundary->setObjectName(QStringLiteral("findInViewBoundary"));
+  Boundary->setTextFormat(Qt::PlainText);
+  Boundary->setProperty("statusLine", true);
+  Boundary->hide();
   ScopeIcon->setObjectName(QStringLiteral("findInViewScopeIcon"));
   Scope->setObjectName(QStringLiteral("findInViewScope"));
   Scope->setTextFormat(Qt::PlainText);
   Scope->setProperty("statusLine", true);
   Previous->setObjectName(QStringLiteral("findInViewPrevious"));
   Next->setObjectName(QStringLiteral("findInViewNext"));
+  // A pointer step should not interrupt typing or select the query again.
+  Previous->setFocusPolicy(Qt::TabFocus);
+  Next->setFocusPolicy(Qt::TabFocus);
   Next->setDefault(true);
   Previous->setFlat(true);
 
@@ -83,18 +92,18 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   options->addStretch();
   layout->addLayout(options);
 
-  // A boundary message used to take width from Previous. Reserve one
-  // result line even when there are no restrictions to clear.
-  auto *result = new QHBoxLayout;
-  // The title identifies Find; keep the result aligned with the scope
-  // rather than repeating the title's magnifier on every update.
-  result->addWidget(Status, 1);
+  // A boundary and Clear filters are mutually exclusive. Share their slot
+  // so neither displaces the count or the buttons at the minimum width.
+  auto *result = new QGridLayout;
+  result->addWidget(Status, 0, 0);
+  result->setColumnStretch(0, 1);
+  result->addWidget(Boundary, 0, 1, Qt::AlignTrailing);
   Relax->setObjectName(QStringLiteral("findInViewRelax"));
   Relax->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   auto policy = Relax->sizePolicy();
   policy.setRetainSizeWhenHidden(true);
   Relax->setSizePolicy(policy);
-  result->addWidget(Relax);
+  result->addWidget(Relax, 0, 1, Qt::AlignTrailing);
   layout->addLayout(result);
   layout->addStretch();
   auto *buttons = new QHBoxLayout;
@@ -268,9 +277,10 @@ void FindInViewDialog::rebuildMatches(bool select) {
   if (Listing)
     Listing->setSearchHighlight(Query);
   Pending = select && !Ready;
-  if (select && Ready)
+  if (select && Ready && !Matches.isEmpty())
     step(true, false);
-  updateStatus();
+  else
+    updateStatus();
 }
 
 std::pair<int, int> FindInViewDialog::selection() const {
@@ -302,8 +312,10 @@ void FindInViewDialog::step(bool forward, bool skipSelected) {
   }
   if (index < 0 || index >= Matches.size()) {
     if (!Wrap->isChecked()) {
-      Status->setText(forward ? tr("End of search range")
-                              : tr("Start of search range"));
+      updateStatus();
+      Boundary->setText(forward ? tr("End of search range")
+                                : tr("Start of search range"));
+      Boundary->show();
       return;
     }
     index = forward ? 0 : int(Matches.size()) - 1;
@@ -319,8 +331,12 @@ void FindInViewDialog::updateStatus() {
   const bool available = Ready && !Matches.isEmpty();
   Previous->setEnabled(available);
   Next->setEnabled(available);
-  Relax->setVisible(Ready && !Delay.isActive() && !Query.Text.isEmpty() &&
-                    Matches.isEmpty() &&
+  Boundary->hide();
+  const bool settled = Ready && !Delay.isActive() && !Query.Text.isEmpty();
+  setStatusTone(*Status, !settled    ? QString()
+                         : available ? QStringLiteral("match")
+                                     : QStringLiteral("miss"));
+  Relax->setVisible(settled && !available &&
                     (MatchCase->isChecked() || WholeWords->isChecked()));
   if (!Ready) {
     Status->setText(Code && Code->loading()
@@ -354,17 +370,18 @@ bool FindInViewDialog::eventFilter(QObject *object, QEvent *event) {
   if (isVisible() && (event->type() == QEvent::ShortcutOverride ||
                       event->type() == QEvent::KeyPress)) {
     auto *key = static_cast<QKeyEvent *>(event);
+    const auto mods = key->modifiers() & ~Qt::KeypadModifier;
     const bool dialog = object != target();
     const bool find = dialog && key->matches(QKeySequence::Find);
-    const bool next =
-        key->key() == Qt::Key_F3 && !(key->modifiers() & ~Qt::ShiftModifier);
+    const bool next = key->key() == Qt::Key_F3 && !(mods & ~Qt::ShiftModifier);
+    const bool arrow = object == Input && mods == Qt::NoModifier &&
+                       (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down);
     const bool enter =
         dialog &&
         (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
-        !(key->modifiers() & ~Qt::ShiftModifier);
-    const bool escape =
-        key->key() == Qt::Key_Escape && key->modifiers() == Qt::NoModifier;
-    if (find || next || enter || escape) {
+        !(mods & ~Qt::ShiftModifier);
+    const bool escape = key->key() == Qt::Key_Escape && mods == Qt::NoModifier;
+    if (find || next || arrow || enter || escape) {
       event->accept();
       if (event->type() == QEvent::KeyPress) {
         if (escape)
@@ -372,11 +389,12 @@ bool FindInViewDialog::eventFilter(QObject *object, QEvent *event) {
         else if (find) {
           Input->setFocus();
           Input->selectAll();
-        } else if (enter && key->modifiers() == Qt::NoModifier &&
+        } else if (enter && mods == Qt::NoModifier &&
                    (object == Relax || qobject_cast<QPushButton *>(object))) {
           static_cast<QAbstractButton *>(object)->click();
         } else
-          step(!(key->modifiers() & Qt::ShiftModifier));
+          step(arrow ? key->key() == Qt::Key_Down
+                     : !(mods & Qt::ShiftModifier));
       }
       return true;
     }

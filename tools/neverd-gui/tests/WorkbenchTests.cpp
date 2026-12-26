@@ -5256,6 +5256,29 @@ private slots:
     QCOMPARE(code->selectedText(), QStringLiteral("v7"));
     const auto firstStatus = status->text();
     QVERIFY(firstStatus.contains(" of "));
+    // Browse while editing the middle of the query, including a pointer
+    // step between keys. Only plain arrows in the field navigate matches.
+    auto *next = dialog->findChild<QPushButton *>("findInViewNext");
+    auto *previous = dialog->findChild<QPushButton *>("findInViewPrevious");
+    QVERIFY(next && previous);
+    input->setCursorPosition(1);
+    QTest::keyClick(input, Qt::Key_Down);
+    QCOMPARE(code->searchSelection().first, first + 5);
+    QTest::keyClick(input, Qt::Key_Up);
+    QCOMPARE(code->searchSelection().first, first);
+    QTest::mouseClick(next, Qt::LeftButton);
+    QCOMPARE(code->searchSelection().first, first + 5);
+    QVERIFY(input->hasFocus());
+    QTest::mouseClick(previous, Qt::LeftButton);
+    QCOMPARE(code->searchSelection().first, first);
+    QVERIFY(input->hasFocus());
+    QCOMPARE(input->cursorPosition(), 1);
+    QCOMPARE(status->text(), firstStatus);
+    QTest::keyClick(input, Qt::Key_Enter, Qt::KeypadModifier);
+    QCOMPARE(code->searchSelection().first, first + 5);
+    QTest::keyClick(input, Qt::Key_Enter,
+                    Qt::ShiftModifier | Qt::KeypadModifier);
+    QCOMPARE(code->searchSelection().first, first);
     // Two matches on the same current row, then wrap around to the prelude.
     QTest::keyClick(input, Qt::Key_Return);
     QCOMPARE(code->searchSelection().first, first + 5);
@@ -5358,6 +5381,7 @@ private slots:
   }
 
   void findInViewUnfoldsHiddenMatchesAndHonorsOptions() {
+    Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
@@ -5395,20 +5419,34 @@ private slots:
     QCOMPARE(code->lineCount(), 19);
     QCOMPARE(code->selectedText(), QStringLiteral("--v7"));
     QCOMPARE(code->commentTarget()->value("line").toInt(), 5);
+    const auto &theme = Theme::instance();
+    QCOMPARE(status->palette().color(QPalette::WindowText),
+             theme.chrome("FilterMatch"));
     wrap->setChecked(false);
     QTest::keyClick(input, Qt::Key_Return);
-    QCOMPARE(status->text(), QStringLiteral("End of search range"));
+    QCOMPARE(status->text(), QStringLiteral("1 of 1"));
+    auto *boundary = dialog->findChild<QLabel *>("findInViewBoundary");
+    QVERIFY(boundary && boundary->isVisible());
+    QCOMPARE(boundary->text(), QStringLiteral("End of search range"));
     dialog->layout()->activate();
     QCOMPARE(previous->geometry(), buttonRow);
     QVERIFY(previous->width() >= previous->minimumSizeHint().width());
     QVERIFY(status->width() >= status->minimumSizeHint().width());
     QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
-    QCOMPARE(status->text(), QStringLiteral("Start of search range"));
+    QCOMPARE(status->text(), QStringLiteral("1 of 1"));
+    QCOMPARE(boundary->text(), QStringLiteral("Start of search range"));
+    dialog->layout()->activate();
+    QVERIFY(boundary->width() >= boundary->minimumSizeHint().width());
+    QVERIFY(!boundary->geometry().intersects(status->geometry()));
+    QCOMPARE(previous->geometry(), buttonRow);
     wrap->setChecked(true);
+    QVERIFY(!boundary->isVisible());
     input->setText("V7");
     QTRY_VERIFY(status->text().contains(" of "));
     caseSensitive->setChecked(true);
     QCOMPARE(status->text(), QStringLiteral("No matches"));
+    QCOMPARE(status->palette().color(QPalette::WindowText),
+             theme.chrome("IconSearch"));
     input->setText("int32");
     QTRY_VERIFY(status->text().contains(" of "));
     words->setChecked(true);
@@ -5420,7 +5458,7 @@ private slots:
     dialog->layout()->activate();
     QCOMPARE(previous->geometry(), buttonRow);
     relax->setFocus(Qt::TabFocusReason);
-    QTest::keyClick(relax, Qt::Key_Return);
+    QTest::keyClick(relax, Qt::Key_Enter, Qt::KeypadModifier);
     QVERIFY(!caseSensitive->isChecked());
     QVERIFY(!words->isChecked());
     QVERIFY(!wrap->isChecked());
@@ -5437,6 +5475,8 @@ private slots:
     input->clear();
     QVERIFY(!relax->isVisible());
     QCOMPARE(status->text(), QStringLiteral("Enter text to find"));
+    QCOMPARE(status->palette().color(QPalette::WindowText),
+             theme.chrome("SecondaryText"));
     // Metacharacters are literals, not regular expressions.
     words->setChecked(false);
     input->setText("if (");

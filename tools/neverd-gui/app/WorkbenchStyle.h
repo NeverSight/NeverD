@@ -5,6 +5,7 @@
 #include <initializer_list>
 
 class QHeaderView;
+class QLabel;
 class QLineEdit;
 class QPushButton;
 class QToolButton;
@@ -33,6 +34,10 @@ QRect iconButtonFaceRect(const QRect &target, int side);
 QSize keyHintSize(const QFontMetrics &metrics, const QString &keys);
 void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
                   const QColor &ink);
+
+/// Change a status line's ink only when its role changes. The theme sheet
+/// supplies the match, miss and error colors; an empty tone restores the hint.
+void setStatusTone(QLabel &label, const QString &tone);
 
 /// The same magnifier leads the command center and list filters.
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,

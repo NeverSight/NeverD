@@ -252,6 +252,13 @@ SheetDialog {
         onClicked: picker.choose(field)
     }
 
+    component GrantField: CheckField {
+        // The check is a Shape. Clip only the indicator at the list edge;
+        // never cache the label or offer an optimistic permission change.
+        indicator.layer.enabled: checked && Theme.clipsGlyph(indicator, sources)
+        nextCheckState: () => checkState
+    }
+
     component GatewayText: TextArea {
         id: gatewayText
         textFormat: TextEdit.PlainText
@@ -374,6 +381,7 @@ SheetDialog {
                 Layout.fillWidth: true
                 spacing: Theme.spaceSmall
                 ActionButton {
+                    objectName: "addMcpServer"
                     text: qsTr("Add MCP server…")
                     compactFace: true
                     primary: true
@@ -412,21 +420,52 @@ SheetDialog {
             }
             ScrollList {
                 id: sources
+                objectName: "toolSources"
                 anchors.fill: parent
                 anchors.margins: Theme.spaceSmall
                 clip: true
+                // A confirmation can grow below the fold. Reveal the focused
+                // control, not the top of a row with a multi-line path.
+                function revealControl() {
+                    const control = Window.window?.activeFocusItem
+                    if (!activeFocus || !control || control === sources) return
+                    forceLayout()
+                    const y = control.mapToItem(sources, 0, 0).y
+                    const delta = y < 0 ? y : Math.max(0, y + control.height - height)
+                    if (!delta) return
+                    stopWheel()
+                    cancelFlick()
+                    contentY += delta
+                }
+                Connections {
+                    target: sources.visible ? sources.Window.window : null
+                    function onActiveFocusItemChanged() {
+                        if (sources.activeFocus) Qt.callLater(sources.revealControl)
+                    }
+                }
                 // Keep the row and keyboard focus when a grant changes.
                 model: dialog.providers.length
                 delegate: ColumnLayout {
                     id: row
                     required property int index
                     readonly property var source: dialog.providers[index] || ({})
-                    width: sources.width - Theme.spaceLarge
-                    x: Theme.spaceSmall
+                    width: Math.max(0, sources.width - sources.bar.width)
+                    transform: sources.rowInset
                     spacing: Theme.spaceTiny
+                    // Wrapping a translated confirmation can shift the buttons
+                    // after the initial focus change.
+                    onHeightChanged: {
+                        if (cancelRemoval.activeFocus || requestRemoval.activeFocus)
+                            Qt.callLater(sources.revealControl)
+                    }
+                    function askRemove(ask, keyboard) {
+                        dialog.removing = ask ? row.source.id : ""
+                        const target = ask ? cancelRemoval : requestRemoval
+                        target.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.MouseFocusReason)
+                    }
                     RowLayout {
                         Layout.topMargin: Theme.spaceSmall
-                        Layout.fillWidth: true
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
                         spacing: Theme.spaceSmall
                         Icon {
                             name: row.source.type === "mcp" ? "options" : "extensions"
@@ -437,7 +476,8 @@ SheetDialog {
                         // Keep the kind readable even when a long ID needs elision.
                         Label {
                             id: sourceName
-                            Layout.fillWidth: true
+                            objectName: "toolSourceName" + row.index
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
                             textFormat: Text.PlainText
                             text: row.source.id || ""
                             // Keep Latin IDs next to the icon in mirrored layouts.
@@ -450,6 +490,8 @@ SheetDialog {
                         }
                         Label {
                             textFormat: Text.PlainText
+                            Layout.maximumWidth: Math.max(1, row.width / 2)
+                            wrapMode: Text.Wrap
                             text: row.source.type === "mcp" ? qsTr("MCP server") : qsTr("Process plugin")
                             color: Theme.secondary
                             font.pointSize: Theme.smallPointSize
@@ -457,64 +499,120 @@ SheetDialog {
                     }
                     Label {
                         textFormat: Text.PlainText
-                        Layout.fillWidth: true
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
                         text: row.source.command || (row.source.manifest + "\n" + row.source.catalog)
                         horizontalAlignment: Text.AlignLeft
                         color: Theme.secondary
                         font.pointSize: Theme.smallPointSize
                         wrapMode: Text.WrapAnywhere
                     }
-                    RowLayout {
+                    GridLayout {
+                        id: grants
                         visible: dialog.removing !== row.source.id
-                        Layout.fillWidth: true
-                        spacing: Theme.spaceMedium
-                        // Only the CLI's saved state changes a check mark.
-                        CheckField {
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        columnSpacing: Theme.spaceMedium
+                        rowSpacing: Theme.spaceTiny
+                        // Never squeeze a grant name or push Remove out of the list.
+                        columns: {
+                            const single = available.implicitWidth + agent.implicitWidth
+                                + external.implicitWidth + requestRemoval.implicitWidth + 3 * columnSpacing
+                            if (row.width >= single) return 4
+                            const pair = Math.max(available.implicitWidth, external.implicitWidth)
+                                + Math.max(agent.implicitWidth, requestRemoval.implicitWidth) + columnSpacing
+                            return row.width >= pair ? 2 : 1
+                        }
+                        GrantField {
+                            id: available
                             text: qsTr("Enabled")
                             checked: !!row.source.enabled
-                            nextCheckState: () => checkState
                             onClicked: dialog.manage([checked ? "disable" : "enable", row.source.id])
                         }
-                        CheckField {
+                        GrantField {
+                            id: agent
                             text: qsTr("NeverD Harness")
                             checked: !!row.source.agent
-                            nextCheckState: () => checkState
                             onClicked: dialog.manage([checked ? "revoke" : "grant", row.source.id, "agent"])
                         }
-                        CheckField {
+                        GrantField {
+                            id: external
+                            objectName: "toolExternal" + row.index
                             text: qsTr("External clients")
                             checked: !!row.source.external
-                            nextCheckState: () => checkState
                             onClicked: dialog.manage([checked ? "revoke" : "grant", row.source.id, "external"])
                         }
-                        Item { Layout.fillWidth: true }
-                        ActionButton { quiet: true; text: qsTr("Remove…"); onClicked: dialog.removing = row.source.id }
-                    }
-                    RowLayout {
-                        visible: dialog.removing === row.source.id
-                        Layout.fillWidth: true
-                        Label {
-                            textFormat: Text.PlainText
+                        // Let empty space expand, never a grant's hit target.
+                        Item {
                             Layout.fillWidth: true
+                            implicitWidth: requestRemoval.implicitWidth
+                            implicitHeight: requestRemoval.implicitHeight
+                            ActionButton {
+                                id: requestRemoval
+                                objectName: "askRemoveTool" + row.index
+                                anchors.right: parent.right
+                                quiet: true; text: qsTr("Remove…")
+                                glyph: "trash"; glyphSize: Theme.iconSize - 2
+                                clipGlyph: Theme.clipsGlyph(this, sources)
+                                glyphColor: hovered || visualFocus ? Theme.error : Theme.secondary
+                                onClicked: row.askRemove(true, visualFocus)
+                            }
+                        }
+                    }
+                    GridLayout {
+                        visible: dialog.removing === row.source.id
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        columns: row.width >= warning.implicitWidth + decisions.implicitWidth + columnSpacing ? 2 : 1
+                        columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
+                        Keys.onEscapePressed: row.askRemove(false, true)
+                        Label {
+                            id: warning
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
                             text: qsTr("Remove %1 from the list? Its files will be kept.").arg(dialog.removing)
                             color: Theme.text
                             wrapMode: Text.Wrap
                         }
-                        ActionButton { text: qsTr("Cancel"); onClicked: dialog.removing = "" }
-                        ActionButton { text: qsTr("Remove"); onClicked: dialog.manage(["remove", row.source.id]) }
+                        RowLayout {
+                            id: decisions
+                            Layout.alignment: Qt.AlignRight
+                            spacing: Theme.spaceSmall
+                            ActionButton {
+                                objectName: "removeTool" + row.index
+                                text: qsTr("Remove")
+                                onClicked: dialog.manage(["remove", row.source.id])
+                            }
+                            // Keep the trigger's whole trailing slot safe if a
+                            // second click lands before the pointer has moved.
+                            ActionButton {
+                                id: cancelRemoval
+                                objectName: "cancelRemoveTool" + row.index
+                                Layout.preferredWidth: Math.max(implicitWidth, requestRemoval.implicitWidth)
+                                text: qsTr("Cancel")
+                                onClicked: row.askRemove(false, visualFocus)
+                            }
+                        }
                     }
                     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine; visible: row.index + 1 < sources.count }
                 }
             }
         }
-        ScrollPane {
+        FormScrollView {
+            id: sourceForm
+            objectName: "toolSourceForm"
             visible: dialog.adding
+            horizontalInset: 0
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.preferredHeight: sourceFields.implicitHeight
-            clip: true; contentWidth: availableWidth
+            // After the new row is laid out, leave Add ready for another
+            // click. If only one row fits, the editor takes priority.
+            function revealArgument(field) {
+                if (!field?.activeFocus) return
+                revealItem(addArgument)
+                const top = field.mapToItem(sourceForm, 0, 0).y
+                if (top < 0) contentItem.contentY += top
+            }
             ColumnLayout {
                 id: sourceFields
-                width: parent.width
+                width: sourceForm.availableWidth
                 spacing: Theme.spaceSmall
                 Label {
                     textFormat: Text.PlainText
@@ -582,28 +680,45 @@ SheetDialog {
                     color: Theme.secondary
                 }
                 Repeater {
+                    id: argumentRows
                     model: argumentsList
                     delegate: RowLayout {
                         id: argument
                         required property int index
                         required property string value
                         Layout.fillWidth: true
+                        property alias editor: valueField
+                        // A second append may arrive before the first layout
+                        // settles. Reveal only the row that actually moved.
+                        onYChanged: {
+                            if (valueField.activeFocus && index === argumentsList.count - 1)
+                                Qt.callLater(sourceForm.revealArgument, valueField)
+                        }
                         Field {
+                            id: valueField
                             Layout.fillWidth: true
                             placeholderText: qsTr("Argument %1").arg(argument.index + 1)
                             Accessible.name: placeholderText
                             text: argument.value
                             onTextEdited: argumentsList.setProperty(argument.index, "value", text)
+                            objectName: "toolArgument" + argument.index
                             Component.onCompleted: forceActiveFocus()
                         }
                         ActionButton {
                             glyph: "close_small"
                             hint: qsTr("Remove argument %1").arg(argument.index + 1)
-                            onClicked: argumentsList.remove(argument.index)
+                            objectName: "removeToolArgument" + argument.index
+                            onClicked: {
+                                const next = argumentRows.itemAt(argument.index + 1)?.editor ?? addArgument
+                                argumentsList.remove(argument.index)
+                                next.forceActiveFocus(Qt.TabFocusReason)
+                            }
                         }
                     }
                 }
                 ActionButton {
+                    id: addArgument
+                    objectName: "addToolArgument"
                     visible: dialog.page === "mcp"
                     glyph: "plus"; glyphColor: Theme.activityInk; text: qsTr("Add argument")
                     onClicked: argumentsList.append({value: ""})
@@ -885,6 +1000,8 @@ SheetDialog {
             ActionButton {
                 objectName: "externalClients"
                 visible: dialog.page === "list"
+                // Let the link elide before it widens the list and hides Close.
+                Layout.maximumWidth: Math.max(0, dialog.availableWidth - back.implicitWidth - 2 * footer.spacing)
                 glyph: "link"; text: qsTr("Connect external clients…")
                 glyphColor: Theme.workbenchInk
                 enabled: !!dialog.gateway

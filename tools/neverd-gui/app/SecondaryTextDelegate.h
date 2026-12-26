@@ -30,7 +30,7 @@ class SecondaryTextDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int SecondaryTextRole = Qt::UserRole + 100;
   static constexpr int SearchAliasRole = Qt::UserRole + 101;
-  enum class Hint { Dimmed, FullContrast, Shortcut, Address };
+  enum class Hint { Dimmed, FullContrast, Shortcut, Address, MatchedSource };
   enum class Priority { Hint, Title };
 
   /// \p font, when given, is the font the secondary text prints in.

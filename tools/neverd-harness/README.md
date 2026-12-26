@@ -1857,6 +1857,11 @@ or a process plugin with its manifest and Tools catalog. Enable access for
 Both grants start off and apply to a whole source. Programs run as your user,
 not in a sandbox. Only add trusted programs and keep secrets out of arguments.
 
+In a narrow window the grants wrap under the source name. Choose **Remove…**
+to review a source before removing it. Press Esc in the confirmation to
+return to that source without changing it. When adding a server, each new
+argument scrolls into view.
+
 The window and CLI manage the same catalog. Replace the example path before
 running these commands:
 
