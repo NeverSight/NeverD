@@ -817,6 +817,18 @@ F10      Quitter
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>Activer les clics et le défilement à la molette.</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>Sélectionner du texte</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>Étendre la sélection</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>Fixer le début</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

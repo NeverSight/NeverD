@@ -26,6 +26,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QVariantMap>
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <ftxui/component/app.hpp>
@@ -230,6 +231,36 @@ private:
   // Source byte to align on the next wrap (file jump or table reflow).
   std::optional<qsizetype> ReaderAnchor;
   std::optional<std::pair<qsizetype, qsizetype>> ReaderSelection;
+  // Only readers with an explicit source offer passage actions. An ordinary
+  // status panel or confirmation must not be transferred as a quotation.
+  struct PassageSource {
+    QString Title;
+    Action Reopen;
+    QString Message = {};
+    qsizetype Offset = 0;
+  };
+  using Cell = std::pair<qsizetype, qsizetype>;
+  struct PassageMark {
+    Cell Anchor, Cursor;
+    QString Body;
+    int Column = -1;
+    bool Dragging = false;
+    bool Moved = false;
+    Cell range() const {
+      return {std::min(Anchor.first, Cursor.first),
+              std::max(Anchor.second, Cursor.second)};
+    }
+  };
+  std::optional<PassageSource> Passage;
+  std::optional<PassageMark> Mark;
+  std::deque<ftxui::Box> ReaderBoxes;
+  void passageAction(const Event &event);
+  bool handlePassage(const Event &event);
+  bool dragPassage(const ftxui::Mouse &mouse);
+  void askInSideChat(const QString &text, Action back = {});
+  void showMessageText(const QVariantMap &row, const QString &title,
+                       const QString &text, const QString &language,
+                       qsizetype offset = 0);
   int ReaderStart = 0;
   // Half-open UTF-8 byte ranges in the displayed reader body.
   QList<std::pair<qsizetype, qsizetype>> ReaderHits;
@@ -425,7 +456,7 @@ private:
   void jumpTo(const QVariantMap &message, qsizetype position = 0,
               qsizetype length = 0);
   void editMessage(QVariantMap message);
-  void copyText(const QString &text);
+  void copyText(const QString &text, Action back = {});
   void copyReply(QString index);
   void quoteSelection(QVariantMap message);
   void quoteMatches(QVariantMap message, QString quote, qsizetype from = 0);

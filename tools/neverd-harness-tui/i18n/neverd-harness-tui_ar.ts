@@ -817,6 +817,18 @@ F10      خروج
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>تفعيل النقر بالماوس والتمرير بالعجلة.</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>تحديد النص</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>توسيع التحديد</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>تعيين البداية</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

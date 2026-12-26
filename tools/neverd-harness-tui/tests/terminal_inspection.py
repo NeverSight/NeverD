@@ -210,6 +210,19 @@ def exercise(tui, cli, root, server):
         view.write(b"disassembly\r")
         shown = view.expect(SAMPLE_INSTRUCTION, "Last page", "A Attach", "R Show raw data")
         assert '"revision"' not in shown and '"next_address"' not in shown
+        # A selected excerpt is plain text. Cancel its side-chat preview
+        # before attaching the complete record by immutable ID.
+        view.write(b"\x06eax")
+        view.expect("F6 Select text", "Find  eax")
+        view.write(b"\x1b[17~")
+        view.expect("Enter Quote", "Ctrl-B Ask in side chat")
+        view.write(b"\x02")
+        preview = view.expect("Ask in side chat", "Y Confirm")
+        assert "eax" in preview.lower() and "ID  " not in preview
+        view.write(ESC)
+        view.expect("Enter Quote", SAMPLE_INSTRUCTION)
+        view.write(ESC)
+        view.expect("R Show raw data", "A Attach")
         view.write(b"r")
         view.expect(SAMPLE_INSTRUCTION, '"revision"', '"next_address"', "R Disassembly")
         view.write(b"R")

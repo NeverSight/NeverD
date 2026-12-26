@@ -362,6 +362,10 @@ void WorkspaceScreen::filePage(const QString &path, const QString &location,
                         "Ctrl-O " + guiText("EditorWorkspace", "Edit file"),
                         edit});
   ReaderLanguage = language;
+  if (!preview.isEmpty())
+    Passage = PassageSource{relative, [this, path, location, back, mode] {
+                              filePage(path, location, back, mode);
+                            }};
   if (bounds) {
     const auto [start, end] = *bounds;
     // appendLines expands tabs for display. Keep the actual excerpt

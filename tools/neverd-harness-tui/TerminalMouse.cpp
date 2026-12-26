@@ -95,7 +95,7 @@ Element WorkspaceScreen::shortcut(Element content, const QString &key) {
       {"Ctrl-S", Event::CtrlS}, {"Ctrl-T", Event::CtrlT},
       {"Ctrl-Y", Event::CtrlY}, {"Alt-G", Event::AltG},
       {"←", Event::ArrowLeft},  {"→", Event::ArrowRight},
-      {"↑", Event::ArrowUp}};
+      {"↑", Event::ArrowUp},    {"Space", Event::Character(" ")}};
   if (auto it = actions.constFind(key); it != actions.cend())
     return clickable(std::move(content), "key-" + key,
                      [this, event = it.value()] { handle(event); });
@@ -123,11 +123,17 @@ void WorkspaceScreen::scrollTranscript(int lines) {
 void WorkspaceScreen::handleMouse(const Mouse &mouse) {
   if (mouse.control || mouse.shift || mouse.meta) {
     Press.reset();
+    if (Mark && Mark->Dragging)
+      Mark.reset();
     return;
   }
+  if (dragPassage(mouse))
+    return;
   if ((mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelDown) &&
       mouse.motion == Mouse::Pressed) {
     Press.reset();
+    if (Mark)
+      Mark->Dragging = false;
     const int step = mouse.button == Mouse::WheelUp ? -1 : 1;
     const int delta = step * std::min(3, PageRows);
     if (Guide)

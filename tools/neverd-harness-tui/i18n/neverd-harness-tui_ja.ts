@@ -817,6 +817,18 @@ F10      終了
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>マウスのクリックとホイールスクロールを有効にします。</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>テキストを選択</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>選択範囲を変更</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>始点を設定</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

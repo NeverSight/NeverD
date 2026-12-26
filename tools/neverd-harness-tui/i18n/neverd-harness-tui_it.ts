@@ -817,6 +817,18 @@ F10      Esci
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>Abilita i clic del mouse e lo scorrimento con la rotellina.</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>Seleziona testo</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>Estendi selezione</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>Imposta inizio</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

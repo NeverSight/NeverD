@@ -817,6 +817,18 @@ F10      Quit
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>Enable mouse clicks and wheel scrolling.</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>Select text</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>Extend selection</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>Set start</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

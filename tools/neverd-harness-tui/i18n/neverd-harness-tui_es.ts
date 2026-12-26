@@ -817,6 +817,18 @@ F10      Salir
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>Activar los clics y el desplazamiento con la rueda del ratón.</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>Seleccionar texto</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>Ampliar selección</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>Fijar inicio</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

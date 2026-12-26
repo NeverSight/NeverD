@@ -25,7 +25,7 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Core Concurrent LinguistTools)
 qt_standard_project_setup(REQUIRES 6.12)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
-qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalMouse.cpp TerminalSyntax.cpp
+qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalMouse.cpp TerminalSelection.cpp TerminalSyntax.cpp
   TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp TerminalEvidence.cpp
   TerminalProjects.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
   TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
@@ -132,6 +132,7 @@ if(BUILD_TESTING)
       neverd_terminal_test(Paths terminal_paths.py 180)
       neverd_terminal_test(Mouse terminal_mouse.py 180)
       neverd_terminal_test(Markdown terminal_markdown.py 180)
+      neverd_terminal_test(Selection terminal_selection.py 180)
       neverd_terminal_test(Execution terminal_execution.py 180)
       neverd_terminal_test(Preferences terminal_preferences.py 180)
       neverd_terminal_test(Research terminal_research.py 180)

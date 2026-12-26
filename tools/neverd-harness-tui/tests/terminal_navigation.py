@@ -97,7 +97,7 @@ def exercise(tui, cli, root, server):
         view.write(b"\r")
         view.expect("2/11", "sentinel-110")
         view.write(ESC)
-        view.expect("sentinel-110", "Ctrl-F Find")
+        view.expect("sentinel-110", "Ctrl-F Find", "F6 Select text")
         view.write(ESC)
         view.expect("Project files")
         command(view, "next", "Spare chat", "Second draft")

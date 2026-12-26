@@ -376,6 +376,15 @@ void WorkspaceScreen::showEvidencePage(bool raw, EvidencePosition position) {
           [this, raw, bookmark] { evidenceOptions(raw, bookmark()); });
   EvidenceId = opened;
   ReaderAnchor = raw ? position.Raw : position.Formatted;
+  // The formatted table has synthetic padding and headings. Its exact
+  // stored text can be selected in the raw view.
+  if ((!table || raw) && !page.isEmpty())
+    Passage = PassageSource{source.join(" · "), [this, opened, raw, position] {
+                              if (field(Client.evidence(), "id") == opened)
+                                showEvidencePage(raw, position);
+                              else
+                                chat();
+                            }};
   if (!table && !listing)
     return;
   const bool assembly = field(record, "representation") == "disasm";

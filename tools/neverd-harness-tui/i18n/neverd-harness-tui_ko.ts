@@ -817,6 +817,18 @@ F10      종료
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>마우스 클릭과 휠 스크롤을 사용합니다.</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>텍스트 선택</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>선택 범위 조정</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>시작점 설정</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

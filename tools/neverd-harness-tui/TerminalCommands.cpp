@@ -135,6 +135,9 @@ void WorkspaceScreen::resetActions() {
   LayoutWidth = 0;
   ReaderFinding = false;
   ReaderSelection.reset();
+  Passage.reset();
+  Mark.reset();
+  ReaderBoxes.clear();
   ReaderAnchor.reset();
   ReaderHits.clear();
   ReaderMatch = -1;
@@ -457,6 +460,17 @@ void WorkspaceScreen::help() {
                                             : 0;
   std::rotate(guide.Groups.begin(), guide.Groups.begin() + first,
               guide.Groups.end());
+  if (Passage) {
+    QStringList keys{"F6   " + TerminalText::tr("Select text"),
+                     "← → ↑ ↓   " + TerminalText::tr("Extend selection"),
+                     "Space   " + TerminalText::tr("Set start"),
+                     "Enter   " + guiText("SelectionActions", "Quote")};
+    if (!isSide())
+      keys << "Ctrl-B   " + guiText("SelectionActions", "Ask in side chat");
+    keys << "Ctrl-Y   " + guiText("MarkdownView", "Copy selected text");
+    guide.Groups.insert(guide.Groups.begin(),
+                        {TerminalText::tr("Select text"), keys});
+  }
 }
 
 void WorkspaceScreen::executeChoice(size_t index) {

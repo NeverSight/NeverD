@@ -817,6 +817,18 @@ F10      Выход
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>Включить щелчки мышью и прокрутку колёсиком.</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>Выделить текст</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>Изменить выделение</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>Задать начало</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

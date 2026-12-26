@@ -2044,12 +2044,25 @@ Element WorkspaceScreen::readerView(int width, int height) {
                                                     100 / ReaderLines.size())) |
                               color(Muted)});
   }
+  // Keep the selection off a file that changed while confirmation was open.
+  if (Mark && Mark->Body != Body)
+    Mark.reset();
   auto selection = ReaderSelection;
-  if (ReaderFinding) {
+  if (Mark) {
+    selection = Mark->range();
+    rows[1] = shortcuts("←→↑↓ " + TerminalText::tr("Extend selection") +
+                            "  Space " + TerminalText::tr("Set start"),
+                        bodyWidth);
+  } else if (ReaderFinding) {
     selection.reset();
     if (ReaderMatch >= 0 && ReaderMatch < ReaderHits.size())
       selection = ReaderHits[ReaderMatch];
+  } else if (Passage) {
+    rows[1] = shortcuts(TerminalText::tr("Ctrl-F Find") + "   F6 " +
+                            TerminalText::tr("Select text"),
+                        bodyWidth);
   }
+  ReaderBoxes.clear();
   for (int i = ReaderTop;
        i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
        ++i) {
@@ -2076,6 +2089,8 @@ Element WorkspaceScreen::readerView(int width, int height) {
     }
     if (evidence && i == 0)
       row |= bold;
+    if (Passage && State.mouse)
+      row = row | xflex | reflect(ReaderBoxes.emplace_back());
     rows.push_back(std::move(row));
   }
   const std::string gutter(margin, ' ');
@@ -2420,13 +2435,25 @@ Element WorkspaceScreen::render() {
              hint;
     break;
   case Page::Reader: {
+    if (Mark) {
+      QStringList marked{"Enter " + guiText("SelectionActions", "Quote")};
+      if (!isSide())
+        marked << "Ctrl-B " + guiText("SelectionActions", "Ask in side chat");
+      marked << "Ctrl-Y " + guiText("ChatTranscript", "Copy")
+             << "Esc " + guiText("Main", "Cancel");
+      hint = marked.join("  ");
+      break;
+    }
     if (ReaderFinding) {
       hint = "Enter " + guiText("ChatFindBar", "Next match") + "   ↑ " +
              guiText("ChatFindBar", "Previous match") + "   Esc " +
              guiText("ChatFindBar", "Close search");
+      if (Passage && ReaderMatch >= 0)
+        hint = "F6 " + TerminalText::tr("Select text") + "   " + hint;
       break;
     }
-    hint += "   " + TerminalText::tr("Ctrl-F Find");
+    if (!Passage)
+      hint += "   " + TerminalText::tr("Ctrl-F Find");
     QStringList extra;
     if (More)
       extra << "Enter " + MoreLabel;
@@ -2447,7 +2474,9 @@ Element WorkspaceScreen::render() {
       for (const auto &key : ReaderKeys)
         if (key.enabled())
           keys << key.Hint;
-      keys << TerminalText::tr("Esc Chat") << TerminalText::tr("Ctrl-F Find");
+      keys << TerminalText::tr("Esc Chat");
+      if (!Passage)
+        keys << TerminalText::tr("Ctrl-F Find");
       if (width >= 80)
         keys << "Enter " + guiText("Main", "Function evidence")
              << TerminalText::tr("PgUp/PgDn Scroll");
@@ -2668,6 +2697,8 @@ bool WorkspaceScreen::handle(Event event) {
       quit();
     return true;
   }
+  if (Current == Page::Reader && handlePassage(event))
+    return true;
   if (ReaderFinding && handleReaderSearch(event))
     return true;
   if (Current == Page::Reader && !ReaderFinding && Client.connected()) {

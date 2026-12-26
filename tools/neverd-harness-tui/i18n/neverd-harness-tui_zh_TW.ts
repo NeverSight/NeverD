@@ -817,6 +817,18 @@ F10      結束
       <source>Enable mouse clicks and wheel scrolling.</source>
       <translation>啟用滑鼠點擊與滾輪捲動。</translation>
     </message>
+    <message>
+      <source>Select text</source>
+      <translation>選取文字</translation>
+    </message>
+    <message>
+      <source>Extend selection</source>
+      <translation>調整選取範圍</translation>
+    </message>
+    <message>
+      <source>Set start</source>
+      <translation>設為起點</translation>
+    </message>
   </context>
   <context>
     <name>QCommandLineParser</name>

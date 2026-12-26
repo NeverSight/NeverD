@@ -136,9 +136,30 @@ the whole block. In the conversation, headings, emphasis, links and fenced
 code use the reading theme. Search shows the original Markdown for matching
 the exact text. The terminal uses the GUI's language names and fenced code
 aliases. Copy and quote use the stored text, including any original Markdown.
-To quote a shorter passage, keep just that text in the quote editor, then press
-**F5**.
-If the same passage occurs more than once, choose a line and column.
+### Select part of a reply, file or evidence record
+
+Open **Details** on a message or code block, preview a file, or read a saved
+record with **F4**. For a formatted cross-reference table, press **R** first
+to see the original text.
+
+1. Press **Ctrl-F** and search for the passage. Press Enter to choose the
+   exact occurrence, then **F6** to select it. Without a search, **F6** begins
+   at the visible file range or the top of the reader. With `--mouse`, drag
+   across the text in either direction.
+2. Use the arrow keys to extend the selection. Home and End move to the
+   edges of the displayed line. Space sets a new starting point.
+3. Press **Enter** to quote the selection in your draft, **Ctrl-B** to ask
+   about it in a new side chat from the main conversation, or **Ctrl-Y** to
+   copy it. Review the text and press **Y** to confirm. Esc returns to your
+   selection. Press Esc again to resume reading.
+
+A quoted message keeps a link to the selected occurrence. A file or evidence
+excerpt is a text attachment. Press **A** outside selection mode to attach
+the saved evidence record by ID. A side question stays in its own draft
+until you send it. Esc returns to the original draft.
+
+You can also choose **Quote** in the message menu, leave the desired text in
+the quote editor and press **F5**. For repeated text, choose a line and column.
 
 Use **Go to source** on an attachment in `/context` or on a sent message.
 Harness checks both the message ID and the saved position. Older desktop

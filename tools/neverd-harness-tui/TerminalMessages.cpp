@@ -138,11 +138,9 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
   picker(speakerLabel(role) + "  ·  " + messageSummary(role, text));
   Back = [this] { messagePicker(); };
   choose(guiText("ExecutionView", "Details"), [this, row, text, role] {
-    reader(speakerLabel(role) + "  ·  " + localStamp(field(row, "createdAt")),
-           text);
-    if (role == "assistant")
-      ReaderLanguage = "markdown";
-    Back = [this, row] { messageActions(row); };
+    showMessageText(
+        row, speakerLabel(role) + "  ·  " + localStamp(field(row, "createdAt")),
+        text, role == "assistant" ? "markdown" : QString{});
   });
   choose(TerminalText::tr("Links and file locations"),
          [this, row] { messageSource(row); });
@@ -182,12 +180,11 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
                [this, block, title, row, id] {
                  picker(title);
                  Back = [this, row] { messageActions(row); };
-                 choose(guiText("ExecutionView", "Details"),
-                        [this, block, title, row] {
-                          reader(title, block.Text);
-                          ReaderLanguage = syntax::fence(block.Language);
-                          Back = [this, row] { messageActions(row); };
-                        });
+                 choose(guiText("ExecutionView", "Details"), [this, block,
+                                                              title, row] {
+                   showMessageText(row, title, block.Text,
+                                   syntax::fence(block.Language), block.Start);
+                 });
                  choose(guiText("MarkdownView", "Copy code block"),
                         [this, block] { copyText(block.Text); });
                  choose(guiText("MarkdownView", "Attach as reference"),
@@ -218,18 +215,10 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
                        });
              });
     if (!isSide())
-      choose(guiText("SelectionActions", "Ask in side chat"), [this, text] {
-        confirm(guiText("SelectionActions", "Ask in side chat"), text,
-                [this, text] {
-                  const auto old =
-                      Client.sideChat() ? Client.sideChat()->id() : QString{};
-                  Client.createSideChatFromSelection(text);
-                  if (Client.sideChat() && Client.sideChat()->id() != old)
-                    switchChat(true);
-                  else
-                    chat();
-                });
-      });
+      choose(guiText("SelectionActions", "Ask in side chat"),
+             [this, row, text] {
+               askInSideChat(text, [this, row] { messageActions(row); });
+             });
   }
   if (!running() && !Client.reviewBusy() &&
       (status == "saved" || status == "succeeded"))
@@ -420,18 +409,52 @@ void WorkspaceScreen::quoteMatches(QVariantMap row, QString quote,
            [this, row, quote] { quoteMatches(row, quote); });
 }
 
-void WorkspaceScreen::copyText(const QString &value) {
+void WorkspaceScreen::showMessageText(const QVariantMap &row,
+                                      const QString &title, const QString &text,
+                                      const QString &language,
+                                      qsizetype offset) {
+  reader(title, text);
+  ReaderLanguage = language;
+  Back = [this, row] { messageActions(row); };
+  if (!text.isEmpty()) {
+    Passage =
+        PassageSource{guiText("ChatTranscript", "Conversation selection"),
+                      [this, row, title, text, language, offset] {
+                        showMessageText(row, title, text, language, offset);
+                      },
+                      field(row, "id"), offset};
+  }
+}
+
+void WorkspaceScreen::askInSideChat(const QString &text, Action back) {
+  confirm(
+      guiText("SelectionActions", "Ask in side chat"), text,
+      [this, text] {
+        const auto old =
+            Client.sideChat() ? Client.sideChat()->id() : QString{};
+        Client.createSideChatFromSelection(text);
+        if (Client.sideChat() && Client.sideChat()->id() != old)
+          switchChat(true);
+        else
+          chat();
+      },
+      std::move(back));
+}
+
+void WorkspaceScreen::copyText(const QString &value, Action back) {
   // OSC 52 can only write. Never issue a clipboard query. Encode even
   // control characters in the selected text and require an explicit action.
   confirm(
-      guiText("ChatTranscript", "Copy") + "  ·  OSC 52", value, [this, value] {
+      guiText("ChatTranscript", "Copy") + "  ·  OSC 52", value,
+      [this, value] {
         const auto data =
             QByteArray("\x1b]52;c;") + value.toUtf8().toBase64() + '\a';
         std::fwrite(data.data(), 1, static_cast<size_t>(data.size()), stdout);
         std::fflush(stdout);
         chat();
         Feedback = guiText("ChatTranscript", "Copy") + "  ·  OSC 52";
-      });
+      },
+      std::move(back));
 }
 
 void WorkspaceScreen::copyReply(QString index) {
