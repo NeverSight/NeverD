@@ -501,9 +501,12 @@ private:
   /// value as much of each operand as its own bytes read take. Demanded gets
   /// them. With \p AnyResult the function is taken to return what every
   /// return finds in the result cells, whether or not it does. The search
-  /// ends once readAtEntry() has every cell of \p Sought, if any.
+  /// ends once readAtEntry() has every cell of \p Sought, if any. Where
+  /// \p Itself is given, it gets what readAtEntry() has before what a
+  /// transfer to a later function passes in integer registers is counted.
   void demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
-                     bool AnyResult, uint64_t Sought = 0) const;
+                     bool AnyResult, uint64_t Sought = 0,
+                     uint64_t *Itself = nullptr) const;
   /// The cells, by index, of which demandedBytes() found something read that
   /// they held where the function starts.
   uint64_t readAtEntry() const;
@@ -513,8 +516,11 @@ private:
   /// The argument cells, by index, whose incoming value the function reads
   /// no byte of, though the liveness has it read where a write of some of
   /// a cell's bytes keeps the others (RegisterModel::WritesArgumentBytes).
+  /// \p ForLater gets those it reads only in what it passes a later
+  /// function, while the facts of those are to come.
   uint64_t undemandedArguments(const FunctionGraph &Graph,
-                               const FunctionBody &Body) const;
+                               const FunctionBody &Body,
+                               uint64_t &ForLater) const;
   /// What resultBytes() answers where nothing is stated of the result; with
   /// \p AnyResult, taking the function to return what every return finds in
   /// the result cell.
@@ -606,8 +612,10 @@ private:
   };
   mutable ByteDemand Demanded;
   /// What undemandedArguments() found of the function analyze() was
-  /// given: no argument the liveness has where the function starts.
+  /// given: no argument the liveness has where the function starts, and
+  /// none it reads itself.
   uint64_t UndemandedArguments = 0;
+  uint64_t ArgumentsForLater = 0;
   /// By block, while the facts of later functions are to come: what its
   /// statements read but in what a transfer passes one of those, and the
   /// cells a path to where it starts, and to where it ends, may have

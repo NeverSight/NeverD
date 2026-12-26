@@ -469,8 +469,11 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
     if (EndsUnknown(Id))
       Direct |= ~ChangedOut[Id];
   }
+  const auto ReadsItself = [&](unsigned Index) {
+    return !((ArgumentsForLater >> Index) & 1);
+  };
   for (const auto &[Bit, Index] : Live)
-    if ((Direct >> Index) & 1)
+    if (((Direct >> Index) & 1) && ReadsItself(Index))
       OwnReads |= uint32_t(1) << Bit;
     else
       HeldArguments.push_back({Bit, Index});
@@ -482,7 +485,8 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
         return later(S) && passed(S) != 0;
       })) {
     for (const auto &[Bit, Index] : HeldArguments)
-      OwnReads |= uint32_t(1) << Bit;
+      if (ReadsItself(Index))
+        OwnReads |= uint32_t(1) << Bit;
     HeldArguments.clear();
     return;
   }
@@ -525,7 +529,9 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
   for (uint32_t Id : Graph.Order) {
     const bool Unknown = EndsUnknown(Id);
     for (size_t A = 0; A < K; ++A)
-      if ((ReadsNow[Id] & Held[Id * K + A]) || (Unknown && HeldOut[Id * K + A]))
+      if (ReadsItself(HeldArguments[A].second) &&
+          ((ReadsNow[Id] & Held[Id * K + A]) ||
+           (Unknown && HeldOut[Id * K + A])))
         OwnReads |= uint32_t(1) << HeldArguments[A].first;
   }
 }
@@ -943,6 +949,24 @@ uint64_t byteMask(unsigned Size) {
   return Size >= 64 ? ~uint64_t(0) : (uint64_t(1) << Size) - 1;
 }
 
+/// The bytes \p Bits has a bit set in.
+uint64_t bytesOf(uint64_t Bits) {
+  uint64_t Mask = 0;
+  for (unsigned K = 0; K < 8; ++K)
+    if ((Bits >> (8 * K)) & 0xff)
+      Mask |= uint64_t(1) << K;
+  return Mask;
+}
+
+/// All bits of the low eight of \p Bytes.
+uint64_t bitsOf(uint64_t Bytes) {
+  uint64_t Bits = 0;
+  for (unsigned K = 0; K < 8; ++K)
+    if ((Bytes >> K) & 1)
+      Bits |= uint64_t(0xff) << (8 * K);
+  return Bits;
+}
+
 /// Calls \p Take with each operand of \p N and the bytes of it that the
 /// bytes \p Read of N's value take. A write of part of a value keeps the
 /// rest of it; a choice takes only its condition.
@@ -990,21 +1014,56 @@ void takenBytes(const ValueGraph &Values, const ValueNode &N, uint64_t Read,
     case NdOp::INT_AND:
     case NdOp::INT_OR:
     case NdOp::INT_XOR: {
-      // Byte by byte; an and with a constant takes none of the other
-      // operand's bytes where the constant's are zero.
+      // Byte by byte; an and takes none of an operand's bytes where the
+      // other's are zero, as past the end of a narrower one.
       uint64_t Kept = Read;
-      for (Value Side : {N.A, N.B})
-        if (N.Opcode == NdOp::INT_AND && Values.isConstant(Side) &&
-            Values.node(Side).Size <= 8) {
-          const uint64_t Bits = Values.constantBits(Side);
-          uint64_t Mask = 0;
-          for (unsigned K = 0; K < 8; ++K)
-            if ((Bits >> (8 * K)) & 0xff)
-              Mask |= uint64_t(1) << K;
-          Kept &= Mask;
+      if (N.Opcode == NdOp::INT_AND)
+        for (Value Side : {N.A, N.B}) {
+          const ValueNode &By = Values.node(Side);
+          if (Values.isConstant(Side) && By.Size <= 8)
+            Kept &= bytesOf(Values.constantBits(Side));
+          else if (By.Kind == ValueKind::Operation &&
+                   By.Opcode == NdOp::INT_ZEXT)
+            Kept &= byteMask(Values.node(By.A).Size);
         }
+      // Of a number shifted by a constant, the bits a mask keeps.
+      if (N.Opcode == NdOp::INT_AND && N.Size <= 8 && Values.isConstant(N.B))
+        if (const ValueNode &Moved = Values.node(N.A);
+            Moved.Kind == ValueKind::Operation &&
+            (Moved.Opcode == NdOp::INT_LEFT || Moved.Opcode == NdOp::INT_RIGHT))
+          if (const auto By = Values.asConstant(Moved.B); By && *By < 64) {
+            const uint64_t Bits = Values.constantBits(N.B) & bitsOf(Kept);
+            Take(Moved.A,
+                 bytesOf(Moved.Opcode == NdOp::INT_LEFT ? Bits >> *By
+                                                        : Bits << *By));
+            break;
+          }
       Take(N.A, Kept);
       Take(N.B, Kept);
+      break;
+    }
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_MULT: {
+      // Nothing above a byte reaches it.
+      const uint64_t Below = byteMask(llvm::bit_width(Read));
+      Take(N.A, Below);
+      Take(N.B, Below);
+      break;
+    }
+    case NdOp::INT_LEFT:
+    case NdOp::INT_RIGHT: {
+      // Bytes of a number shifted by a constant are those of the number so
+      // many bits away.
+      const auto By = Values.asConstant(N.B);
+      if (!By || *By >= 64 || N.Size > 8) {
+        Take(N.A, ~uint64_t(0));
+        Take(N.B, ~uint64_t(0));
+        break;
+      }
+      const uint64_t Bits = bitsOf(Read);
+      Take(N.A,
+           bytesOf(N.Opcode == NdOp::INT_LEFT ? Bits >> *By : Bits << *By));
       break;
     }
     default:
@@ -1814,7 +1873,7 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
 
 void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
                                  const FunctionBody &Body, bool AnyResult,
-                                 uint64_t Sought) const {
+                                 uint64_t Sought, uint64_t *Itself) const {
   const size_t Nodes = Values.size();
   const size_t Blocks = Graph.Blocks.size();
   const size_t Cells = Tracked.size();
@@ -1866,6 +1925,9 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     else
       Operand(V, Mask);
   };
+  // What transfers to later functions pass is counted last, where it is to
+  // be told from the rest.
+  bool Deferring = Itself != nullptr, Deferred = false;
   const auto ReadBy = [&](const Statement &S, uint32_t I) {
     const auto Whole = [&](Value V) { Operand(V, ~uint64_t(0)); };
     switch (S.Kind) {
@@ -1888,6 +1950,8 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
       const CalleeFacts *Callee = Facts && S.A == NoValue
                                       ? Facts->find(S.Target, S.ThroughSlot)
                                       : nullptr;
+      const bool Later = Deferring && later(S);
+      Deferred |= Later;
       forEachUnplaced(Body, S, Whole);
       forEachPassed(
           Body, S,
@@ -1896,6 +1960,8 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
               Whole(V);
               return;
             }
+            if (Later)
+              return;
             // A callee that is known reads no more than its facts say.
             const uint32_t Cell = Registers.IntegerArguments[Position];
             const unsigned Width = Registers.cellBytes(Cell);
@@ -1961,7 +2027,21 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
         Operand(Held.V, ~uint64_t(0));
   }
   const auto FoundAll = [&] { return Sought && !(Sought & ~readAtEntry()); };
-  for (bool Changed = true; Changed && !FoundAll();) {
+  for (bool Changed = true; !FoundAll();) {
+    if (!Changed) {
+      if (!Deferred)
+        break;
+      // Everything else is followed: now what later functions are passed.
+      *Itself = readAtEntry();
+      Deferring = Deferred = false;
+      for (uint32_t Id : Graph.Order) {
+        const BlockBody &B = Body.Blocks[Id];
+        for (uint32_t I = B.FirstStatement;
+             I != B.FirstStatement + B.StatementCount; ++I)
+          if (later(Body.Statements[I]))
+            ReadBy(Body.Statements[I], I);
+      }
+    }
     for (uint32_t Id : Graph.Order) {
       const uint64_t More = std::exchange(Grown[Id], 0);
       if (!More)
@@ -1990,7 +2070,7 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
           ReadsEntry(N.B, Index, Demand[V]);
       }
     if (FoundAll())
-      return;
+      break;
     // What a block's successors read of a cell, through those that leave
     // it as they find it.
     Changed = false;
@@ -2016,10 +2096,14 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
       return More != 0;
     });
   }
+  if (Deferring)
+    *Itself = readAtEntry();
 }
 
 uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
-                                           const FunctionBody &Body) const {
+                                           const FunctionBody &Body,
+                                           uint64_t &ForLater) const {
+  ForLater = 0;
   // The argument cells the liveness has read as the function was passed
   // them, of more than a byte, that some write of a few of a cell's bytes
   // keeps the rest of: everything else reads what it names.
@@ -2039,8 +2123,14 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
       Candidates |= uint64_t(1) << Index;
   if (!Candidates)
     return 0;
-  demandedBytes(Graph, Body, /*AnyResult=*/false, Candidates);
-  return Candidates & ~readAtEntry();
+  uint64_t Itself = 0;
+  const bool Later = Facts && Facts->Later;
+  demandedBytes(Graph, Body, /*AnyResult=*/false, Candidates,
+                Later ? &Itself : nullptr);
+  const uint64_t Read = readAtEntry();
+  if (Later)
+    ForLater = Candidates & Read & ~Itself;
+  return Candidates & ~Read;
 }
 
 uint64_t FunctionFlow::readAtEntry() const {
@@ -2457,7 +2547,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // What is read, with every store taken to read what it stores; and once
   // more where that shows a store of an argument as the function was
   // passed it to be one nothing reads.
-  UndemandedArguments = 0;
+  UndemandedArguments = ArgumentsForLater = 0;
   for (bool Again = true; Again;) {
     computeLiveness(Graph, Body);
     Again =
@@ -2470,7 +2560,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // none.
   if (Registers.WritesArgumentBytes && EntryBlock != NoBlock &&
       !Body.OpaqueFloating && Body.Unknowns.empty()) {
-    UndemandedArguments = undemandedArguments(Graph, Body);
+    UndemandedArguments = undemandedArguments(Graph, Body, ArgumentsForLater);
     LiveIn[EntryBlock] &= ~UndemandedArguments;
   }
   Analyzed = true;

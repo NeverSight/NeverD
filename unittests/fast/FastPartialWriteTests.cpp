@@ -259,4 +259,16 @@ TEST(FastPartialWrite, WhatStandsAboveTheByteIsNoPartOfASumsLowBytes) {
       Text, "masks_more",
       {"masks_more(uint8_t *rdi, uint64_t rsi, uint64_t rdx)\n", "& 0x17f;"});
 }
+
+// Nor is the register a parameter for that where two ways set the byte, and
+// a mask, a shift or a sum hands on only bytes made of it.
+TEST(FastPartialWrite, WhatTheRegisterHeldAboveTheByteIsNoParameter) {
+  const std::string Text = lowText();
+  expectHas(Text, "masks_low",
+            {"uint32_t masks_low(uint8_t *rdi, uint64_t rsi)\n",
+             "return (uint32_t)rdx << 6 & 0xfc0;"});
+  expectHas(Text, "adds_low",
+            {"void adds_low(uint8_t *rdi, uint64_t rsi)\n",
+             "rdi[2] = (uint8_t)((uint32_t)rcx + (uint32_t)rdx << 2);"});
+}
 } // namespace
