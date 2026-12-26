@@ -73,6 +73,9 @@ MedFunc decodedFunction(std::initializer_list<uint32_t> Words,
   auto Low = Builder.build(Image, Dec, 0x1000, "protected_return");
   LowToMedConverter Converter;
   Converter.setBinaryImage(&Image);
+  // As in the LLVMC source pipeline, prove the frame without discovering
+  // runtime call signatures.
+  Converter.setSourceCallRuntimeHintsEnabled(false);
   Converter.setSourceReturnProjectionEnabled(ProjectSource);
   auto Med = Converter.convert(Low, Image.Arch, Format);
   markSourceStackAccesses(Med, Image.Arch, Format);

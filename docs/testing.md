@@ -18042,7 +18042,13 @@ for all three arm64 Linux groups. The tests are `NeverDArm64LinuxAlternatives`
 signatures) and `NeverDArm64LinuxKallsyms` (table layouts, address origins
 and MOPS). The Calls group includes legacy warning arguments, observable
 frame links, ThinLTO queue helpers, idle poll literal widths and nested
-callback joins with and without a post-call w2 write. Kallsyms checks
+callback joins with and without a post-call w2 write. In both Image and
+ELF fixtures, two conditional void calls leave the incoming w0 or x0 on
+the other path. Check that a system-register write survives and that only
+the control with an explicit w0 result returns a value. The per-CPU cursor
+fixtures check both the backing alignment and the address residue used by
+exclusive and LSE operations. Run `NeverDAArch64ShadowCallStack` alongside
+these groups for the x18 and ordinary-register controls. Kallsyms checks
 versioned scheduler signatures, the masked preemption argument at the
 RCU call site, text-only BUG/WARN evidence and the boot clearing loop
 in Images without an allocation size. The same group compares split and

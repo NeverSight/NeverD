@@ -28300,8 +28300,12 @@ a PHI for the result. Return recovery follows the predecessors to their
 last writes, PHIs, clobbers or entry values and accepts the state they
 agree on. It shares resolved block-end states across returns in the same
 body. On AArch64 a void source call ends the walk when it can overwrite
-the register. Actual writes reaching the exit across preserving calls
-retain their value contract. A typed external call keeps the linked
+the register. A conditional void call can leave the untouched first
+argument on one path and a clobber on another. The PHI itself does not
+write w0 or x0. For a complete SSA body with no unsafe indirect edges,
+return recovery still checks for real writes and caller reads. A mixed
+answer cannot be cached as the state of either predecessor. An actual
+post-call w0 definition wins. A typed external call keeps the linked
 symbol spelling when its C identifier needs normalization.
 
 Linux static jump records give a relative patch site, a branch target and a

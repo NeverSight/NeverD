@@ -2461,6 +2461,75 @@ def check_idle_calls(neverd, folder, start, base, *, elf=False):
                                  source), source
 
 
+def check_exclusive_cursor(neverd, folder, start, base):
+    # Materialize a per-CPU address before the retry block. The loop uses
+    # an address temporary, not the original image constant.
+    data = make_image(start, percpu=bool(base), recovery=True, version="5.10.209")
+    caller, counter = start + 0x520, start + 0x554
+    adr_x10 = 0x1000000A | (((counter - caller) >> 2) << 5)
+    setup = (adr_x10, 0xD538D089, 0x8B0A0129)  # mrs x9,tpidr_el1; add x9,x9,x10
+    exclusive = (0x885F7D28, 0x11000508, 0x880B7D28, 0x35FFFFAB)  # ldxr/add/stxr/cbnz
+    lse = (0x52800028, 0xB828012B, 0xB828012B)  # mov w8,#1; ldadd w8,w11,[x9] twice
+    for ops, expected in ((exclusive, "__builtin_arm_strex("), (lse, "__atomic_fetch_add(")):
+        code = (*setup, *ops, RET)
+        struct.pack_into("<" + "I" * len(code), data, caller, *code)
+        path = folder / ("counter-lse.Image" if ops == lse else "counter.Image")
+        path.write_bytes(data)
+        opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+        for i, text in enumerate(kernel_sources(neverd, opts, base + caller, folder / "counter.c")):
+            assert expected in text, text
+            if i == 0:
+                storage = f"g_{base + counter:X}_bytes"
+                decl = re.search(rf"_Alignas\((\d+)\) unsigned char {storage}\[(\d+)\]", text)
+                use = re.search(rf"&{storage}\[(\d+)\]", text)
+                assert decl and use and int(decl[1]) >= 4, text
+                assert int(use[1]) == (base + counter) % int(decl[1]), text
+                assert int(decl[2]) >= int(use[1]) + 4, text
+
+
+def check_entry_word_join(neverd, folder, start, base, *, elf=False):
+    # Neither testing w0 nor merging its incoming value with a void-call
+    # clobber writes a result. A later write to w0 is a real definition.
+    path = folder / ("entry.vmlinux" if elf else "entry.Image")
+    helper = start + 0x2A0
+    functions = [(helper, "Tpreempt_schedule_notrace", (BTI, 0x910003E0, RET))]
+    cases = (("update_flags", False, False),
+             ("update_flags_and_report", False, True),
+             ("update_mask", True, False))
+    for i, (name, wide, returns_value) in enumerate(cases):
+        at = start + 0xC0 + i * 0x60
+        # Save w0 or x0, take two independent paths to the scheduler,
+        # then update the system register, not x0.
+        code = (BTI, 0xA9BF7BF3, 0xAA0003F3 if wide else 0x2A0003F3,
+                0xB4000053 if wide else 0x34000053,
+                branch(at + 16, helper) | 1 << 31, 0x36000053,
+                branch(at + 24, helper) | 1 << 31,
+                0xD5300249, 0xD5100249,  # mrs/msr mdscr_el1
+                0x528001A0 if returns_value else NOP, 0xA8C17BF3, RET)
+        functions.append((at, "T" + name, code))
+    data = make_image(start, contexts=True, version="6.12.0",
+                      extra_symbols=[(at, name) for at, name, _ in functions])
+    for at, _, code in functions:
+        struct.pack_into("<" + "I" * len(code), data, at, *code)
+    opts = [str(path)]
+    if elf:
+        data = linked_elf(data, start, base, contexts=True, extra_symbols=[
+            (name[1:], 0x12, 1, at, 4 * len(code)) for at, name, code in functions])
+    else:
+        opts.extend(["--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"])
+    path.write_bytes(data)
+    for (at, name, _), (_, _, returns_value) in zip(functions[1:], cases):
+        for text in kernel_sources(neverd, opts, base + at, folder / "entry.c"):
+            result = r"(?:u?int\d+_t|int)" if returns_value else "void"
+            symbol = rf"(?:{name[1:]}|sub_{base + at:X})"
+            assert re.search(rf"\b{result}\s+{symbol}\([^)]*arg0\)", text), text
+            assert text.count("preempt_schedule_notrace();") >= 2, text
+            if returns_value:
+                assert re.search(r"\breturn (?:0xD|13);", text), text
+            assert '__arm_wsr64("mdscr_el1",' in text, text
+            assert "__builtin_trap" not in text and "no recovered" not in text, text
+
+
 def check_idle_poll_return_join(neverd, folder, start, base, *, elf=False):
     schedule, untyped = start + 0x2A0, start + 0x2B0
     first_poll = start + 0xC0
@@ -2800,6 +2869,9 @@ def check_calls(neverd):
         check_kernel_calls(neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_calls(neverd, Path(directory), 0x140, 0)
         check_idle_calls(neverd, Path(directory), 0x220, 0x530000, elf=True)
+        check_exclusive_cursor(neverd, Path(directory), 0x140, 0)
+        check_entry_word_join(neverd, Path(directory), 0x140, 0)
+        check_entry_word_join(neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_poll_return_join(neverd, Path(directory), 0x140, 0)
         check_idle_poll_return_join(neverd, Path(directory), 0x220, 0x530000, elf=True)
         check_idle_poll_shared_graph(neverd, Path(directory), 0x140, 0)
