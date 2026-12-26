@@ -83,6 +83,9 @@ struct X86LinuxPatchSites {
     size_t Count;
   };
   llvm::DenseMap<va_t, RelocationRun> CodeRelocations;
+  // Exact named table extents proved by the retained .rodata relocations.
+  llvm::DenseMap<va_t, uint64_t> PointerArrays;
+
   /// Section owning a linked absolute data immediate at the end of the
   /// decoded instruction. The operand role and width come from the decoder.
   std::optional<va_t> dataImmediateOwner(const BinaryImage &Image, va_t At,

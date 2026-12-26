@@ -393,9 +393,11 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   CallExpr->IsLocalUnwind =
       Image && Target && isLowSEHLocalUnwindCallee(*Image, Target);
   CallExpr->SourceCallHint = CurOp.SourceCallHint;
-  if (!CallExpr->IsIndirectCall && TargetArch == Arch::X86)
-    CallExpr->I386Regparm =
-        i386LinuxWordRegparm(Image, CurOp, CallExpr->Operands.size(), Info);
+  if (!CallExpr->IsIndirectCall && TargetArch == Arch::X86) {
+    const auto Count = CallExpr->Operands.size();
+    CallExpr->I386Regparm = i386LinuxWordRegparm(Image, CurOp, Count, Info);
+    CallExpr->I386ECXArgument = i386LinuxECXArgument(Image, CurOp, Count);
+  }
   CallExpr->VariadicVectorCount = CurOp.VariadicVectorCount;
   if (Info) {
     CallExpr->SourceCalleeType = Info->SourceCalleeType;

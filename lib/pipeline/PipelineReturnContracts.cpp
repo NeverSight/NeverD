@@ -274,8 +274,8 @@ struct FunctionFacts {
   std::vector<ReturnSite> Returns;
   bool SelectsReturnValue = false;
   bool HasScalarShift = false;
-  /// Whether any operation or PHI writes the return register. A function
-  /// that never writes it can hand an entry parameter back as its result.
+  /// Whether the return register is written, rather than simply handed
+  /// back from an incoming parameter.
   bool WritesReturnRegister = false;
   /// The calls whose result an operation reads though nothing depends on a
   /// byte of it, such as the rest of a register a `setcc` wrote a byte of.
@@ -397,6 +397,11 @@ public:
     }
   }
 
+  bool canJoinEntryWithVoid() const {
+    return TRI.TheArch == Arch::AArch64 && Func.CompleteLiftCoverage &&
+           !Func.SkippedSSA && Func.UnsafeIndirectBranchAddresses.empty();
+  }
+
   bool leavesVoid(const MedOp &Op) const {
     return BoundVoidCalls.contains(&Op) || leavesVoidCallClobber(Image, Op) ||
            returnsFloatElsewhere(Op, TRI);
@@ -422,10 +427,22 @@ public:
     bool Resumed = false;
     llvm::SmallPtrSet<const MedBlock *, 8> Visited;
     llvm::SmallVector<const MedBlock *, 8> Work;
+    bool MixedEntry = false;
     const auto Agree = [&](ReturnRegister Register) {
-      if (Register.From == Origin::Unresolved ||
-          (Common && *Common != Register))
+      if (Register.From == Origin::Unresolved)
         return false;
+      if (Common && *Common != Register) {
+        // A w0-only PHI does not define x0. A path through a void call
+        // contributes no result; the untouched entry value on the other
+        // edge still needs the usual check for writes and caller reads.
+        if (!canJoinEntryWithVoid() || !((Common->From == Origin::Entry &&
+                                          Register.From == Origin::VoidCall) ||
+                                         (Register.From == Origin::Entry &&
+                                          Common->From == Origin::VoidCall)))
+          return false;
+        MixedEntry = true;
+        Register = {Origin::Entry};
+      }
       Common = Register;
       return true;
     };
@@ -467,6 +484,8 @@ public:
     }
     if (!Common)
       return Resumed ? ReturnRegister{Origin::Runtime} : ReturnRegister{};
+    if (MixedEntry)
+      return *Common; // The two origins are not interchangeable in Ends.
     // All reachable witnesses agreed, so each transparent block visited by
     // this walk has that same value at its end.
     for (const MedBlock *Pred : Visited)
@@ -715,10 +734,11 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
                                       medLeavesOtherRegisters(Func));
   MedByteDemand &Demand = OmittedBodyDemand ? *OmittedBodyDemand : CallerDemand;
   ReturnRegisterLookup ReturnRegisters(Func, TRI, Img);
+  bool JoinsReturnRegister = false;
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
-      Facts.WritesReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
-                                    Phi.Output.RegOff == TRI.IntReturnReg;
+      JoinsReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
+                             Phi.Output.RegOff == TRI.IntReturnReg;
       Facts.Phis.try_emplace(keyOf(Phi.Output),
                              FunctionFacts::Join{&Phi, &Block});
       Demand.define(Phi);
@@ -768,6 +788,11 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Clobber.Value.RegOff == TRI.IntReturnReg &&
           !Clobber.PreservedPrefixSize && VoidSites.count(Clobber.CallSiteId))
         Facts.VoidCallClobbers.insert(keyOf(Clobber.Value));
+  // A conditional void call can leave either the untouched first argument
+  // or a clobber in x0. Joining them is not a machine write. Let classify
+  // inspect the incoming edges; a real write to w0/x0 still counts above.
+  if (!ReturnRegisters.canJoinEntryWithVoid() || Facts.VoidCallClobbers.empty())
+    Facts.WritesReturnRegister |= JoinsReturnRegister;
   Demand.settle();
   // A call's callee is known once every definition is: an indirect call may
   // load its slot in a later block.

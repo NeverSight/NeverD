@@ -20706,6 +20706,11 @@ not a C scalar return followed by an independent register read.
 The i386 Linux atomic64 set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
 accumulator pair without returning it. Exchange and the wide arithmetic
 helpers return EDX:EAX; the conditional increment returns EAX alone.
+The read helpers instead take just ECX and return EDX:EAX. A one-word
+regparm prefix would place the pointer in EAX. When the fixed MedIR
+signature proves this single ECX carrier on a direct call, both C views
+declare the external helper with one 32-bit fastcall parameter. This
+does not change the kernel's default calling convention.
 A synthetic continuation to an inner i386 register jump forwards the
 physical jump register without moving the caller's regparm arguments.
 Some assembly entries cannot use a C prologue at all. In the source
@@ -20836,6 +20841,10 @@ The ACPICA table operations `acpi_tb_resize_root_table_list`,
 `acpi_tb_initialize_facs` and `acpi_tb_load_namespace` return a 32-bit
 status without reading arguments, even after a logging call.
 On i386 the variadic prefix is stack-based even for a regparm kernel.
+For a selected ACPICA logger, the fixed consumer `acpi_os_vprintf`
+takes the format in EAX and the list value in EDX. Recover a native
+list only when the format is the named parameter and the value points
+exactly past the named stack words. A nearby spill is not a list.
 A complete immutable format requiring only single-word arguments can
 exclude contiguous caller locals beyond the last argument. A wide
 conversion alone does not establish that bound.
@@ -21063,6 +21072,22 @@ displacement, store width and order, even for an idempotent write.
 When the linked kernel lacks relocation records, HighC's own storage must
 initialize both links to that same object. LLVMC uses the relocated image
 view for both the load and the comparison.
+
+For a named, aligned array in linked x86 kernel `.rodata`, the
+individual string targets need not have symbols. Publish the slots as
+absolute data pointers only when the retained section relocation run
+covers both endpoints and every nonzero word exactly once. Each
+relocated word must point back into that section and agree with the
+explicit addend on amd64. Keep unrelocated interior zero words null.
+A register MOV can name the table only when its own retained absolute
+field identifies the exact validated base. This does not tag other
+occurrences of the number or a seed with just a section addend.
+An i386 static cursor can start at an unnamed default before the first
+table lookup. For a named, aligned word in writable `.data`, a unique
+retained R_386_32 against the `.rodata` section proves that initial
+pointer when its linked word lies inside that section. Use the linked
+word itself, not the section base or a second application of the addend.
+The slot remains writable and this proof does not apply to code operands.
 
 For the i386 inline fallback in `padata_do_parallel`, the work object's
 parallel method receives the object in EAX. Require the method load from
@@ -28355,8 +28380,12 @@ a PHI for the result. Return recovery follows the predecessors to their
 last writes, PHIs, clobbers or entry values and accepts the state they
 agree on. It shares resolved block-end states across returns in the same
 body. On AArch64 a void source call ends the walk when it can overwrite
-the register. Actual writes reaching the exit across preserving calls
-retain their value contract. A typed external call keeps the linked
+the register. A conditional void call can leave the untouched first
+argument on one path and a clobber on another. The PHI itself does not
+write w0 or x0. For a complete SSA body with no unsafe indirect edges,
+return recovery still checks for real writes and caller reads. A mixed
+answer cannot be cached as the state of either predecessor. An actual
+post-call w0 definition wins. A typed external call keeps the linked
 symbol spelling when its C identifier needs normalization.
 
 Linux static jump records give a relative patch site, a branch target and a

@@ -18,6 +18,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
@@ -157,7 +158,11 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     // admitted, including branches into filler before a distant prologue.
     if (Forward)
       Entries.recordConditionalTarget(Cur + *Displacement);
-    if (Marker)
+    // A frame save after zero padding is the same weak evidence the
+    // loader checked. Do not reintroduce a rejected interior prologue.
+    // Keep independent BL targets above and BTI/PAC markers here.
+    if (Marker &&
+        (!isAArch64FramePushWord(Word) || matchesKernelTextStart(Img, Cur)))
       Entries.EntryCandidates.push_back(Cur);
   }
 }

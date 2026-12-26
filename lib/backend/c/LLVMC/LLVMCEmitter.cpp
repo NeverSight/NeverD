@@ -3504,6 +3504,11 @@ LLVMCWriter::definitionConvention(const llvm::Function &Fn) const {
   }
   if (Opts.TheArch != Arch::X86 || Fn.isVarArg())
     return {};
+  if (Fn.hasFnAttribute(LLVMSourceI386ECXArgument)) {
+    if (Fn.arg_size() != 1 || !Fn.getArg(0)->getType()->isIntegerTy(32))
+      throw std::invalid_argument("Invalid i386 ECX argument");
+    return I386ECXConvention;
+  }
   if (const auto Attr = Fn.getFnAttribute(LLVMSourceI386Regparm);
       Attr.isValid())
     return i386RegparmAttribute(Attr.getValueAsString(), Fn.arg_size());

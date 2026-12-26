@@ -386,6 +386,20 @@ return is dropped, check loop PHIs and forwarded loads: only copies
 feeding the omitted result can disappear. Retest a real post-call w0
 write in HighC and both LLVMC optimization modes.
 
+For `enable_debug_monitors` and `disable_debug_monitors`, check both ELs,
+with and without scheduling. A join of incoming w0 and the clobber from
+`preempt_schedule_notrace` is not a return definition. Test a real w0
+write as a counterexample. Check the ordered counter writes, MDSCR_EL1
+mask and DAIF restore, including the path after a genuine WARN. Enable
+LLVMC source projection without runtime call discovery when checking
+shadow-stack transfers. An unrelated x18 access still needs its own input.
+
+Recompile all three outputs at O0 and O2. Give TPIDR_EL1 a nonzero offset,
+check the address **after** adding the backing-array index, and run both
+the LSE replacement and the exclusive retry loop. To exercise a failed
+store, change the counter between LDXR and STXR and require a second
+attempt. Do not skip the store or supply its status in the harness.
+
 For the Linux SMCCC wrappers, check the first four result registers and the
 post-call x6 used by the Qualcomm quirk path. A regenerated store of the
 incoming x6 can look correct when the test firmware leaves x6 untouched.

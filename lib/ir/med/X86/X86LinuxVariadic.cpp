@@ -611,15 +611,19 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
       Stacked = &C;
       continue;
     }
-    if (C.Args.size() != 3 || C.IntegerRegisterArgCount != 3 ||
-        C.Args[2].Size != 4 || C.Args[2].isConst())
+    const size_t Count = C.Args.size();
+    if ((Count != 2 && Count != 3) || C.IntegerRegisterArgCount != Count ||
+        C.Args.back().Size != 4 || C.Args.back().isConst())
       continue;
     const auto Name = Image.statedFunctionNameAt(C.TargetAddr);
-    if (Name != "seq_buf_vprintf" && Name != "seq_vprintf" &&
-        Name != "trace_seq_vprintf" && Name != "trace_check_vprintf" &&
-        Name != "bpf_verifier_vlog")
+    if (Count == 2) {
+      if (Name != "acpi_os_vprintf")
+        continue;
+    } else if (Name != "seq_buf_vprintf" && Name != "seq_vprintf" &&
+               Name != "trace_seq_vprintf" && Name != "trace_check_vprintf" &&
+               Name != "bpf_verifier_vlog")
       continue;
-    if (C.Args[1] != Format) {
+    if (C.Args[Count - 2] != Format) {
       // trace_event_format(iter, fmt) can replace the format string.
       // Only its actual result, not any later value in EAX, carries
       // the named format to a trace consumer. Keep that result in EDX.
@@ -638,7 +642,7 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
         return false;
     }
     if (Use || Image.functionHasBytePatch(C.TargetAddr) ||
-        Offsets.offset(C.Args[2]) != First)
+        Offsets.offset(C.Args.back()) != First)
       return false;
     Use = &C;
   }
@@ -655,10 +659,12 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
   auto &Ops = B->Ops;
   const size_t At = Use->OpIdx;
   auto &Call = Ops[At];
+  const size_t List = Use->Args.size();
   if (Call.Opcode != NdOp::CALL || Call.IsTailCall || Call.DoesNotReturn ||
-      !Call.IntegerCallSignature || Call.NumInputs != 4 ||
+      !Call.IntegerCallSignature || Call.NumInputs != List + 1 ||
       !Call.Inputs[0].isConst() || Call.Inputs[0].ConstVal != Use->TargetAddr ||
-      Call.Inputs[2] != Use->Args[1] || Call.Inputs[3] != Use->Args.back())
+      Call.Inputs[List - 1] != Use->Args[List - 2] ||
+      Call.Inputs[List] != Use->Args.back())
     return false;
   if (Stacked) {
     const auto Other = BlockFor(*Stacked);
@@ -683,7 +689,7 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
   Read.addInput(Start.Output);
   Read.Output = Start.Output;
   ++Read.Output.Id;
-  Call.Inputs[3] = Use->Args.back() = Read.Output;
+  Call.Inputs[List] = Use->Args.back() = Read.Output;
   auto End = linuxVaLifetime(Intrinsic::X86LinuxVaEnd, Call, Start.Output);
   std::array Forward{std::move(Start), std::move(Read), std::move(Call)};
   Call = std::move(End);

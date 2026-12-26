@@ -2972,11 +2972,13 @@ MedFunc LowToMedConverter::convertFunction(
         !Low.Blocks.empty() && Low.Blocks.front().StartAddr == Low.Entry &&
             lowBlocksShowEveryEntry(CallRegisterBodyView(Low)));
 
-  const auto ShadowStack = Image && TheArch == Arch::AArch64 &&
-                                   SourceReturnProjectionEnabled &&
-                                   SourceCallRuntimeHintsEnabled
-                               ? detail::shadowCallStackAccesses(*Image, Low)
-                               : detail::ShadowCallStackAccesses();
+  // The shadow transfers are proved from the instruction boundaries,
+  // not from a runtime call signature. LLVMC projects source returns too,
+  // even though it disables discovery of runtime call hints.
+  const auto ShadowStack =
+      Image && TheArch == Arch::AArch64 && SourceReturnProjectionEnabled
+          ? detail::shadowCallStackAccesses(*Image, Low)
+          : detail::ShadowCallStackAccesses();
   detail::I386LinuxStackCall IRQ;
   llvm::ArrayRef<LowOp> IRQ64;
   if (LinuxCalls && Image && SourceReturnProjectionEnabled &&

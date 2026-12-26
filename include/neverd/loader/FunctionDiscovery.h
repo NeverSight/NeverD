@@ -47,6 +47,10 @@ inline bool insideInterval(const std::vector<std::pair<va_t, va_t>> &Ivs,
 /// prologue for the given architecture.
 bool checkPrologueAtOffset(const Segment &Seg, size_t Off, Arch A);
 
+/// A heuristic start in a flat kernel with a text index must agree with
+/// that index. An explicit entry or a direct call is independent evidence.
+bool matchesKernelTextStart(const BinaryImage &Img, va_t Address);
+
 /// Register the initialization and termination code the loader runs (ELF
 /// DT_INIT, DT_FINI and the preinit, init and fini arrays, Mach-O
 /// initializers) as function symbols: the format names them function entries

@@ -64,6 +64,7 @@
 #include "neverd/ir/high/SEHFinallyBodies.h"
 #include "neverd/ir/high/X86/X86FPStateShape.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
 #include "neverd/ir/intrinsics/X86/X86FourSource.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
@@ -383,6 +384,12 @@ bool HighCWriter::isProgramMain(const HighFunc &Func) const {
 bool HighCWriter::takesMainSignature(const HighFunc &Func) const {
   return hasMainSignature(Func, Dbg && Func.Entry ? debugFunction(Func)
                                                   : std::nullopt);
+}
+
+static bool isAtomicReadModifyWrite(const HighExpr &E) {
+  return E.Kind == ExprKind::BinOp &&
+         (E.Op == NdOp::ATOMIC_ADD || E.Op == NdOp::ATOMIC_XCHG ||
+          E.Op == NdOp::ATOMIC_CMPXCHG);
 }
 
 static bool isImageCursorBase(const HighExpr &E) {
@@ -903,10 +910,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         NeedsMsvcIntrinsics = true;
       const bool IsMemoryExpr =
           E.Kind == ExprKind::Load || E.Kind == ExprKind::Store ||
-          (E.Kind == ExprKind::BinOp &&
-           (E.Op == NdOp::ATOMIC_XCHG || E.Op == NdOp::ATOMIC_ADD ||
-            E.Op == NdOp::ATOMIC_CMPXCHG)) ||
-          E.Kind == ExprKind::Call;
+          isAtomicReadModifyWrite(E) || E.Kind == ExprKind::Call;
       if (!IsMemoryExpr)
         llvm::report_fatal_error(
             "HighIR address space is attached to a non-memory expression");
@@ -2372,6 +2376,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     bool IntegerCallsOnly = true;
     bool Win64WordPairCallsOnly = true;
     std::optional<uint8_t> I386Regparm;
+    bool I386ECXArgument = false;
     bool Win32MathCallsOnly = true;
   };
   std::map<std::string, CallUse> CallUses;
@@ -2479,8 +2484,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             }
           auto [UseIt, First] = CallUses.try_emplace(Name);
           CallUse &Use = UseIt->second;
-          if (First)
+          if (First) {
+            Use.I386ECXArgument = E.I386ECXArgument;
             Use.I386Regparm = E.I386Regparm;
+          } else if (Use.I386ECXArgument != E.I386ECXArgument)
+            Disagree("HighC calls disagree on the ECX argument: " + Name);
           else if (Use.I386Regparm != E.I386Regparm)
             Use.I386Regparm.reset();
           Use.Win64WordPairCallsOnly &= E.Win64WordPairCall;
@@ -3300,11 +3308,15 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         // keeps no value in a register across the call then.
         const bool ReturnsTwice =
             !ImportSlot && libc::isReturnsTwiceFunction(Symbol);
+        const bool ECX = Read != CallUses.end() && Read->second.I386ECXArgument;
         OS << "extern " << (Stdcall ? "__attribute__((stdcall)) " : "")
+           << (ECX ? llvm::StringRef(I386ECXConvention) : llvm::StringRef{})
            << (ReturnsTwice ? "__attribute__((returns_twice)) " : "") << Return
            << " " << Declared << "(";
-        if (const auto Signature = RegisterRecordSignatures.find(Name);
-            Signature != RegisterRecordSignatures.end()) {
+        if (ECX)
+          OS << "uint32_t";
+        else if (const auto Signature = RegisterRecordSignatures.find(Name);
+                 Signature != RegisterRecordSignatures.end()) {
           const auto Types =
               floatingCallTypes(Opts.TheArch, Opts.Format, Signature->second);
           if (!Types)
@@ -3997,11 +4009,23 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       const HighExpr *E = Expressions.pop_back_val();
       if (!Inspected.insert(E).second)
         continue;
-      if ((E->Kind == ExprKind::Load || E->Kind == ExprKind::Store) &&
-          E->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-          !E->Operands.empty() && E->Operands[0])
-        Pending.push_back(
-            {E->Operands[0].get(), false, E->Kind == ExprKind::Store});
+      if (E->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+        if (E->Kind == ExprKind::Load || E->Kind == ExprKind::Store ||
+            (Opts.TheArch == Arch::AArch64 && isAtomicReadModifyWrite(*E))) {
+          if (!E->Operands.empty() && E->Operands[0])
+            Pending.push_back(
+                {E->Operands[0].get(), false, E->Kind != ExprKind::Load});
+        } else if (E->Kind == ExprKind::Call && Opts.TheArch == Arch::AArch64) {
+          // Per-CPU addresses can be materialized before an exclusive retry
+          // loop. HighIR omits the intrinsic ID, so STXR's address follows
+          // its value, whereas LDXR takes the address first.
+          if (const auto Roles = intrinsicMemoryAccessRoles(E->IntrinsicId);
+              Roles && E->Operands.size() + 1 == Roles->NumInputs)
+            if (const auto &Address = E->Operands[Roles->Address - 1])
+              Pending.push_back(
+                  {Address.get(), false, Roles->StoredValue != 0});
+        }
+      }
       for (const MedVar &Output : E->IntrinsicOutputs)
         WrittenOtherwise.insert(varKey(Output));
       if (E->Kind == ExprKind::Addr)
@@ -4848,9 +4872,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       }
     }
     // A read-modify-write reads and writes the object it addresses.
-    if (E.Kind == ExprKind::BinOp &&
-        (E.Op == NdOp::ATOMIC_ADD || E.Op == NdOp::ATOMIC_XCHG ||
-         E.Op == NdOp::ATOMIC_CMPXCHG) &&
+    if (isAtomicReadModifyWrite(E) &&
         E.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
         !E.Operands.empty() && E.Operands[0]) {
       NoteAccessAddress(E.Operands[0]);

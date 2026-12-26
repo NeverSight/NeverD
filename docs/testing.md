@@ -9359,6 +9359,28 @@ In execution checks, move the data and run the tokenizer on empty and
 multi-token buffers. Check cursor advancement, delimiter restoration and
 subsequent calls, not just the first delimiter string.
 
+For a linked array of pointers to unnamed strings, move both targets
+and dereference each element. Check i386 REL and amd64 RELA separately.
+Reject a missing endpoint, an unrelocated nonzero word, duplicate
+fields, patched bytes, wrong owners or types and conflicting addends.
+For a sparse flag-name table, test both the populated entries and an
+interior null slot. Pass its base through a register and read the
+strings in the callee; the bytes of the pointer array itself can look
+like printable text in one link layout. An unrelated immediate with
+the same bits must not acquire the relocation.
+For a mutable result initially pointing to an unnamed default, test an
+invalid index before any update, then a valid index, a null slot and an
+out-of-range index in sequence. Dereference the returned pointer and
+verify each write and the value retained after an invalid index. Reject
+a missing word symbol, overlapping fields, changed bytes and a target
+past the owning section.
+
+Compile i386 callers with `-mregparm=3`. Execute the original atomic64
+read helper with distinct EAX and ECX inputs, without a register shim;
+compare both return words. For a selected variadic logger, compare
+the actual format and anonymous words at the register consumer.
+Include a negative case with the cursor advanced by one word.
+
 On i386, compare EAX/EDX plus two stacked words with
 the corresponding live-ECX case. Check both the wrapper definition and
 the omitted callee declaration; errors on both sides can cancel. With a
@@ -18042,17 +18064,26 @@ for all three arm64 Linux groups. The tests are `NeverDArm64LinuxAlternatives`
 signatures) and `NeverDArm64LinuxKallsyms` (table layouts, address origins
 and MOPS). The Calls group includes legacy warning arguments, observable
 frame links, ThinLTO queue helpers, idle poll literal widths and nested
-callback joins with and without a post-call w2 write. Kallsyms checks
+callback joins with and without a post-call w2 write. In both Image and
+ELF fixtures, two conditional void calls leave the incoming w0 or x0 on
+the other path. Check that a system-register write survives and that only
+the control with an explicit w0 result returns a value. The per-CPU cursor
+fixtures check both the backing alignment and the address residue used by
+exclusive and LSE operations. Run `NeverDAArch64ShadowCallStack` alongside
+these groups for the x18 and ordinary-register controls. Kallsyms checks
 versioned scheduler signatures, the masked preemption argument at the
 RCU call site, text-only BUG/WARN evidence and the boot clearing loop
 in Images without an allocation size. The same group compares split and
 mixed EFI permissions with the flat file layout. The EFI strings fixture
 requires both linker bounds, excludes neighboring bytes in executable
 text and checks that strings in a separate data segment appear only once.
-Non-EFI fixtures vary the linker aliases, init mapping and text-only
-mapping calls. They check that slices, unknown call arguments and
-contradictory bounds stay flat, and that a number in read-only data
-cannot create a mid-function entry.
+For a non-EFI Image with indexed text, verify that a frame push after
+padding is not rediscovered inside the body. A direct BL can still name
+it, and independent BTI and PAC entries must survive. Non-EFI fixtures
+also vary the linker aliases, init mapping and text-only mapping calls.
+They check that slices, unknown call arguments and contradictory bounds
+stay flat, and that a number in read-only data cannot create a mid-function
+entry.
 Plain C export and both LLVM C optimization settings exercise addresses
 in those mappings. `NeverDNativeBufferTests` checks the boot branch that
 resembles COFF machine zero. The Kallsyms group also covers relocated absolute slots,

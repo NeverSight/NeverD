@@ -184,6 +184,8 @@ struct HighExpr {
   int8_t VariadicVectorCount = -1;
   /// A native Win64 word argument and register-pair result, proved in MedIR.
   bool Win64WordPairCall = false;
+  /// A single word passed in ECX rather than the kernel's usual EAX.
+  bool I386ECXArgument = false;
   /// Register prefix of a direct i386 Linux call expressed in words.
   std::optional<uint8_t> I386Regparm;
   std::shared_ptr<const SourceCallTypeHint> SourceCallHint;

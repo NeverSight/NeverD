@@ -30,7 +30,7 @@ def check(neverd, folder, base):
         assert result.returncode == 0, (result.args, result.stdout, result.stderr)
         return output.read_text()
 
-    for route in ([], ["--llvm"]):
+    for route in ([], ["--llvm"], ["--llvm", "--llvm-opt=O0"]):
         # The child must see the advanced cursor. Returning must use the load
         # with writeback, even if C's compiler owns the final return sequence.
         body = decompile(

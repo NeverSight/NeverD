@@ -52,10 +52,18 @@ bool headSymbol(const Symbol &S, unsigned Word) {
          !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated;
 }
 
+using RelocationRun = X86LinuxPatchSites::RelocationRun;
+
+struct LinkedDataRuns {
+  std::optional<RelocationRun> Arrays;
+  std::optional<RelocationRun> Initializers;
+};
+
 // Record a slice, not a second copy of every relocation. A second
 // table or an out-of-order field makes absence inconclusive.
-void indexCodeRun(const BinaryImage &Image, size_t First,
-                  X86LinuxPatchSites &Sites) {
+void indexLinkedRun(const BinaryImage &Image, size_t First,
+                    X86LinuxPatchSites &Sites, const Section *Rodata,
+                    LinkedDataRuns &Data) {
   const bool Wide = Image.Arch == Arch::X64;
   const auto &R = Image.Relocations[First];
   if (!R.ELF || R.ELF->Source != ELFRelocationSource::SectionTable ||
@@ -63,16 +71,30 @@ void indexCodeRun(const BinaryImage &Image, size_t First,
     return;
   const auto *S = Image.getSectionFor(R.Address);
   auto Name = llvm::StringRef(R.SectionName);
-  if (!S || !S->isExecutable() ||
-      !Name.consume_front(Wide ? ".rela" : ".rel") || Name != S->Name)
+  if (!S || !Name.consume_front(Wide ? ".rela" : ".rel") || Name != S->Name)
     return;
-  auto [It, Inserted] = Sites.CodeRelocations.try_emplace(
-      S->VA, X86LinuxPatchSites::RelocationRun{First, 1});
-  auto &Run = It->second;
-  if (!Inserted) {
-    Run.Count = 0;
-    return;
+  RelocationRun *Slice;
+  if (S == Rodata ||
+      (!Wide && Rodata && S->Name == ".data" && S->isReadable() &&
+       S->isWritable() && !S->isExecutable())) {
+    auto &DataRun = S == Rodata ? Data.Arrays : Data.Initializers;
+    if (DataRun) {
+      DataRun->Count = 0;
+      return;
+    }
+    Slice = &DataRun.emplace(RelocationRun{First, 1});
+  } else {
+    if (!S->isExecutable())
+      return;
+    auto [It, Inserted] =
+        Sites.CodeRelocations.try_emplace(S->VA, RelocationRun{First, 1});
+    if (!Inserted) {
+      It->second.Count = 0;
+      return;
+    }
+    Slice = &It->second;
   }
+  auto &Run = *Slice;
   for (size_t I = First + 1; I < Image.Relocations.size(); ++I) {
     const auto &Next = Image.Relocations[I];
     if (!Next.ELF || Next.ELF->TableFileOffset != R.ELF->TableFileOffset ||
@@ -89,6 +111,99 @@ void indexCodeRun(const BinaryImage &Image, size_t First,
   }
 }
 
+// The run already establishes the section table and REL/RELA format.
+bool pointsIntoRodata(const RelocationEntry &R, const Section &Rodata,
+                      va_t Target) {
+  const unsigned Type = R.HasExplicitAddend ? unsigned(llvm::ELF::R_X86_64_64)
+                                            : unsigned(llvm::ELF::R_386_32);
+  if (R.Type != Type || !R.ELF->Symbol || !Rodata.contains(Target))
+    return false;
+  const auto &Sym = *R.ELF->Symbol;
+  return Sym.Type == llvm::ELF::STT_SECTION && Sym.isDefined() &&
+         Sym.SectionIndex < llvm::ELF::SHN_LORESERVE &&
+         Sym.Value == Rodata.VA &&
+         (!R.HasExplicitAddend ||
+          (R.Addend >= 0 && Target - Sym.Value == uint64_t(R.Addend)));
+}
+
+// Unlike RELA, a linked i386 REL has no separate addend. Only use
+// the final S + A word when its own named storage and the target section
+// are both known. In particular, a static cursor may initially name an
+// anonymous default string before the first store from a pointer table.
+void linkedWordInitializers(BinaryImage &Image, const Section &Rodata,
+                            RelocationRun Run,
+                            const llvm::DenseSet<va_t> &Words) {
+  constexpr unsigned Word = 4;
+  const auto Fields =
+      llvm::ArrayRef(Image.Relocations).slice(Run.First, Run.Count);
+  llvm::SmallVector<AbsolutePointerRelocation, 16> Slots;
+  for (const auto &[I, R] : llvm::enumerate(Fields)) {
+    const va_t At = R.Address;
+    if (At % Word || !Words.contains(At) ||
+        (I && At - Fields[I - 1].Address < Word) ||
+        (I + 1 < Fields.size() && Fields[I + 1].Address - At < Word) ||
+        Image.hasBytePatchIn(At, Word))
+      continue;
+    const auto *Storage = Image.getSectionFor(At);
+    if (!Storage || Storage->Size - (At - Storage->VA) < Word)
+      continue;
+    const auto *Bytes = Image.readVA(At, Word);
+    if (!Bytes)
+      continue;
+    const auto Target = readLE<uint32_t>(Bytes);
+    if (pointsIntoRodata(R, Rodata, Target))
+      Slots.push_back({At, Target, Rodata.VA});
+  }
+  recordAbsolutePointerRelocations(Image, Slots);
+}
+
+// A named array of pointers to anonymous data has no object symbol for
+// the individual targets. Retained absolute relocations against .rodata
+// still identify every pointer. Permit interior null slots between two
+// proven pointers, but not a missing field for a nonzero word or an
+// unproven prefix or suffix. Reject a bad array as a whole.
+void linkedPointerArrays(BinaryImage &Image, const Section &Data,
+                         RelocationRun Run,
+                         const llvm::DenseMap<va_t, uint64_t> &Objects,
+                         X86LinuxPatchSites &Sites) {
+  const unsigned Word = Image.getPointerSize();
+  const bool Wide = Word == 8;
+  const auto Fields =
+      llvm::ArrayRef(Image.Relocations).slice(Run.First, Run.Count);
+  llvm::SmallVector<AbsolutePointerRelocation, 16> Slots;
+  for (const auto &[Start, Size] : Objects) {
+    if (!Size)
+      continue;
+    auto Field = llvm::lower_bound(
+        Fields, Start, [](const auto &R, va_t At) { return R.Address < At; });
+    if (Field == Fields.end() || Field->Address != Start ||
+        (Field != Fields.begin() && Start - std::prev(Field)->Address < Word) ||
+        Image.hasBytePatchIn(Start, Size))
+      continue;
+    const auto *Bytes = Image.readVA(Start, Size);
+    if (!Bytes)
+      continue;
+    const size_t First = Slots.size();
+    uint64_t Offset = 0;
+    for (; Offset < Size && Field != Fields.end(); Offset += Word) {
+      const auto Target = readPtr(Bytes + Offset, Wide);
+      if (!Target && Offset + Word < Size && Field->Address > Start + Offset)
+        continue;
+      if (Field->Address != Start + Offset ||
+          !pointsIntoRodata(*Field, Data, Target))
+        break;
+      Slots.push_back({Field->Address, Target, Data.VA});
+      ++Field;
+    }
+    if (Offset != Size ||
+        (Field != Fields.end() && Field->Address - Start < Size))
+      Slots.resize(First);
+    else
+      Sites.PointerArrays.try_emplace(Start, Size);
+  }
+  recordAbsolutePointerRelocations(Image, Slots);
+}
+
 // --emit-relocs can retain the exact operand of CMP even when the
 // cursor is a PHI, or SETcc consumes the flags instead of a branch.
 // Publish that field only, never every occurrence of its value.
@@ -98,13 +213,27 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
     return;
   const unsigned Word = Image.getPointerSize();
   const bool Wide = Word == 8;
+  const auto *Rodata = Image.getSectionByName(".rodata");
+  if (Rodata && (!Rodata->isReadable() || Rodata->isExecutable()))
+    Rodata = nullptr;
+  LinkedDataRuns DataRuns;
+  llvm::DenseMap<va_t, uint64_t> Arrays;
   llvm::DenseSet<va_t> Heads, Words;
   for (const auto &S : Image.Symbols) {
     if (headSymbol(S, Word) && circularLinks(Image, S.Addr, Word))
       Heads.insert(S.Addr);
-    if (S.Size == Word && !S.Name.empty() && !S.IsFunc && !S.IsSection &&
-        !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated)
+    if (S.Size < Word || S.Name.empty() || S.IsFunc || S.IsSection ||
+        S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
+      continue;
+    if (S.Size == Word)
       Words.insert(S.Addr);
+    else if (Rodata && S.Size % Word == 0 && S.Addr % Word == 0 &&
+             Rodata->contains(S.Addr) &&
+             S.Size <= Rodata->Size - (S.Addr - Rodata->VA)) {
+      auto [It, New] = Arrays.try_emplace(S.Addr, S.Size);
+      if (!New && It->second != S.Size)
+        It->second = 0;
+    }
   }
   llvm::DenseMap<va_t, llvm::SmallVector<va_t, 2>> Initializers;
   llvm::SmallVector<std::pair<va_t, va_t>, 16> Literals;
@@ -149,7 +278,7 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
     if (R.Address < First)
       continue;
     if (R.ELF && !R.ELF->Ordinal)
-      indexCodeRun(Image, I, Sites);
+      indexLinkedRun(Image, I, Sites, Rodata, DataRuns);
     const bool Slot = R.Type == PointerType && Words.contains(R.Address);
     if ((!Slot && R.Type != Type) || R.HasExplicitAddend != Wide || !R.ELF ||
         R.ELF->Source != ELFRelocationSource::SectionTable || !R.ELF->Symbol ||
@@ -248,6 +377,11 @@ void linkedDataFields(BinaryImage &Image, X86LinuxPatchSites &Sites,
       Image.DataAddressRelocOperands.try_emplace(
           R.Address, RelocatedAddressField{Bits, Target, 4, Data->VA});
   }
+
+  if (DataRuns.Arrays && DataRuns.Arrays->Count)
+    linkedPointerArrays(Image, *Rodata, *DataRuns.Arrays, Arrays, Sites);
+  if (DataRuns.Initializers && DataRuns.Initializers->Count)
+    linkedWordInitializers(Image, *Rodata, *DataRuns.Initializers, Words);
 
   // A mutable cursor or callback and a code literal naming the same
   // object must compare equal even when the unit is relocated. Record
