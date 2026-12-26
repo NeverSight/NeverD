@@ -18740,6 +18740,29 @@ is written with a test of the count first, on every architecture: C leaves
 such a shift undefined, while the operation leaves nothing of the value, or
 only its sign. Only ARM shifts by a count its instruction does not mask.
 
+Whether a function returns anything, where nothing states it, the first
+pass asks every way out for what stands in the integer result register
+there (`Worker::resultEvidence`), in one walk back from all of them. What the
+function wrote there to hand back is a result. What it wrote and read again
+before it returned was written for that read, in the block or in a later
+one, and so was a call's result it used. The check of a stack protector
+changes nothing but its argument's register, where the loader knows the
+routine (`DynamicInfo::SecurityCookieCheckVAs`), so a result computed before
+it is still there after it. A way out that never returns, as one through
+the routine that reports a broken protector, says nothing. Where the
+register carries no argument either
+(`RegisterModel::DedicatedIntegerResult`, x86's `rax`), one more thing
+decides: a way out that leaves it as the function found it hands back
+nothing, for no function that returns a value does, and so does a way out
+that hands back only what such a function left.
+
+The decision takes the evidence of all functions together. One whose own
+code shows it to return nothing stays so, whoever calls it, unless an
+instruction of a caller reads what it leaves. For the others a value set on
+a way out counts where the image does not show every caller, as for one
+whose address lies in data or is exported, and what a callee leaves on a
+way out is a result where that callee's is.
+
 Fast normally decides which register a return gives back from writes
 reaching that exit. In a fully tracked leaf, another exit can establish
 that an unwritten first argument is already the result. That needs an

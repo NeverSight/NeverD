@@ -2692,6 +2692,15 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                             Registers.cellBytes(Registers.IntegerResult)
                       : Known->Returns != StatedFunction::Result::Unknown;
           }
+        if (Facts && Named &&
+            std::binary_search(Facts->CookieChecks.begin(),
+                               Facts->CookieChecks.end(), *Named)) {
+          // An x64 check rotates its argument, which a PE32 one only reads.
+          Written &=
+              AllFlags | (Registers.IntegerArguments.empty()
+                              ? 0
+                              : uint64_t(1) << Registers.IntegerArguments[0]);
+        }
         // What is called returns with the module register as it found it.
         if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
             Registers.ModuleRegister < 64)

@@ -129,10 +129,10 @@ TEST(FastPartialWrite, AByteWrittenIsTheWholeArgument) {
   expectHas(Text, "passes_byte",
             {"passes_byte(void *rcx)", "return takes(rcx, 2, 1);"});
   expectHas(Text, "passes_either",
-            {"return takes(rcx, 0, r8);", "return takes(rcx, 1, r8);"});
+            {"takes(rcx, 0, r8);", "takes(rcx, 1, r8);"});
   // An address the register held was read before the truth value replaced it.
   expectHas(Text, "passes_test",
-            {"return takes(rcx, *(uint64_t *)(rcx + 8) != 0, r8);"});
+            {"takes(rcx, *(uint64_t *)(rcx + 8) != 0, r8);"});
   for (const char *Name : {"passes_byte", "passes_either", "passes_test"})
     expectHasNo(Text, Name, {"0xffffffffffffff00"});
 }

@@ -1823,6 +1823,10 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
   // unspecified, low bytes the function wrote over what the register held
   // are all that a later call passes in it, whatever that call reads.
   const bool LowPasses = Registers.ExtendedArgumentBytes == 0;
+  // A function that returns nothing is asked for what it would return.
+  const unsigned Returned = AnyResult && ReturnsNothing
+                                ? lowResult(Graph, Body, /*AnyResult=*/true)
+                                : ResultBytes;
   std::vector<uint64_t> Demand(Nodes, 0);
   Out.assign(Blocks * 64, 0);
   In.assign(Blocks * 64, 0);
@@ -1854,7 +1858,7 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
       if (!AnyResult && !returnsInteger(S))
         break;
       Operand(Body.operands(S)[0],
-              ResultBytes ? byteMask(ResultBytes) : ~uint64_t(0));
+              Returned ? byteMask(Returned) : ~uint64_t(0));
       if (AnyResult)
         Whole(Body.operands(S)[2]);
       return;
@@ -2018,7 +2022,8 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
 }
 
 unsigned FunctionFlow::lowResult(const FunctionGraph &Graph,
-                                 const FunctionBody &Body) const {
+                                 const FunctionBody &Body,
+                                 bool AnyResult) const {
   const uint32_t Cell = Registers.IntegerResult;
   if (Cell == UINT32_MAX || llvm::none_of(Graph.Order, [&](uint32_t Id) {
         return Body.Blocks[Id].ResultLowBytes != 0;
@@ -2043,7 +2048,7 @@ unsigned FunctionFlow::lowResult(const FunctionGraph &Graph,
     const llvm::ArrayRef<Statement> Statements =
         Body.statements(Body.Blocks[Id]);
     if (Statements.empty() || Statements.back().Kind != StatementKind::Return ||
-        !returnsInteger(Statements.back()))
+        !(AnyResult || returnsInteger(Statements.back())))
       continue;
     // A value of two registers is as wide as both.
     if (Values.node(Body.operands(Statements.back())[0]).Size >
@@ -2417,7 +2422,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   analyzeResultSources(Graph, Body);
   ResultBytes = StatedResult == Result::Integer ? StatedBytes
                 : StatedResult == Result::Unknown && !ReturnsNothing
-                    ? lowResult(Graph, Body)
+                    ? lowResult(Graph, Body, /*AnyResult=*/false)
                     : 0;
   UnreadStore.clear();
   Revised = false;

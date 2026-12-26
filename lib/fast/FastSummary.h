@@ -243,6 +243,12 @@ struct CallFacts {
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
   llvm::DenseSet<va_t> FloatingEnvironment;
+  /// The image's checks of a stack protector's cookie, by entry, ascending.
+  /// One that returns leaves every register but its argument's and the flags
+  /// as its caller had them, which its own reading comes to say as well: a
+  /// caller is read before that is known, and the result it returns stands
+  /// in its register across the check.
+  llvm::ArrayRef<va_t> CookieChecks;
   /// Where the convention passes arguments on the stack: by function
   /// entry, the bytes a function takes off the stack as it returns, beside
   /// the address it returns to, for the functions that take any; UnknownPops

@@ -514,9 +514,11 @@ private:
   /// a cell's bytes keeps the others (RegisterModel::WritesArgumentBytes).
   uint64_t undemandedArguments(const FunctionGraph &Graph,
                                const FunctionBody &Body) const;
-  /// What resultBytes() answers where nothing is stated of the result.
-  unsigned lowResult(const FunctionGraph &Graph,
-                     const FunctionBody &Body) const;
+  /// What resultBytes() answers where nothing is stated of the result; with
+  /// \p AnyResult, taking the function to return what every return finds in
+  /// the result cell.
+  unsigned lowResult(const FunctionGraph &Graph, const FunctionBody &Body,
+                     bool AnyResult) const;
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);

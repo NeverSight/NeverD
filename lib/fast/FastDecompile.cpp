@@ -169,8 +169,10 @@ struct Summary {
   /// function or stub called and by the slot called through; the calls and
   /// jumps whose integer result it hands back as its own, likewise; whether
   /// a way out leaves in the integer result cell nothing it wrote there to
-  /// return, and whether one hands back what nothing is known of or a
-  /// floating result.
+  /// return, whether one leaves the cell as the function found it, where
+  /// that is nothing it could return, and whether one leaves what a call
+  /// returned that an instruction then read; and whether one hands back
+  /// what nothing is known of, or a floating result.
   AddressList ResultReads;
   AddressList SlotResultReads;
   /// The functions and stubs of whose calls it reads what they leave in the
@@ -180,9 +182,15 @@ struct Summary {
   AddressList ResultFrom;
   AddressList SlotResultFrom;
   bool ResultUnset = false;
+  bool ResultAsFound = false;
+  bool ResultUsed = false;
   bool ResultUnknown = false;
-  /// A way out leaves in it what the function wrote there to return.
+  bool ResultFloats = false;
+  /// A way out leaves in it what the function wrote there to return, and
+  /// one leaves a constant: any other value may have been written for a store
+  /// as well, which leaves it there.
   bool ResultSet = false;
+  bool ResultConstant = false;
   /// The integer results it passes on in a register to a call or a jump,
   /// as PassedHigh has them: a read where that callee takes the argument.
   llvm::SmallVector<PassedHigh, 0> ResultPassed;
@@ -447,6 +455,17 @@ public:
   /// Whether no path of the function returns once a call of itself is
   /// taken to end its path, and it has such a call.
   bool returnsOnlyThroughItself();
+  /// Whether the function or the import's slot that \p S, a jump that leaves
+  /// or a call, goes to never returns: by the image's names, or as found of
+  /// it.
+  bool neverReturnsFrom(const Statement &S) {
+    if (S.A != NoValue)
+      return false;
+    if (S.ThroughSlot)
+      return Explorer.neverReturnsThrough(S.Target);
+    return S.Kind != StatementKind::ComputedJump &&
+           Explorer.neverReturnsFrom(S.Target);
+  }
   /// Whether the function saves its argument registers for a variable
   /// argument list: it stores the trailing integer argument cells in its
   /// frame, in order, never reads them back by address, and keeps the
@@ -495,7 +514,7 @@ public:
   uint16_t highArguments() const;
   /// Fills what \p Out says of whether the function returns anything, for
   /// a function summarize() read.
-  void resultEvidence(Summary &Out) const;
+  void resultEvidence(Summary &Out);
   /// The first pass treated calls as clobbering the result register. Check
   /// for newly live results once the actual write sets are available.
   void usedResults(const CallFacts &Facts,
@@ -1620,16 +1639,12 @@ bool Worker::returnsOnlyThroughItself() {
           CallsItself = true;
           break;
         }
-        if (!(Direct && NeverReturns.count(S.Target)) &&
-            !(S.A == NoValue && S.ThroughSlot &&
-              Explorer.neverReturnsThrough(S.Target)))
+        if (!neverReturnsFrom(S))
           return false;
         break;
       case StatementKind::ComputedJump:
         // One that leaves, or whose destinations are not known.
-        if (S.Jump != JumpKind::Table &&
-            !(S.A == NoValue && S.ThroughSlot &&
-              Explorer.neverReturnsThrough(S.Target)))
+        if (S.Jump != JumpKind::Table && !neverReturnsFrom(S))
           return false;
         break;
       default:
@@ -1750,9 +1765,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
         if (S.A == NoValue && S.ThroughSlot)
           Out.SlotCallees.push_back(S.Target);
         // It returns when what it jumps to does.
-        if (Leaves && !(Direct && NeverReturns.count(S.Target)) &&
-            !(S.A == NoValue && S.ThroughSlot &&
-              Explorer.neverReturnsThrough(S.Target)))
+        if (Leaves && !neverReturnsFrom(S))
           Out.MayReturn = true;
         if (S.A == NoValue) {
           const uint16_t Positions = Flow.forwarded(S);
@@ -2355,13 +2368,15 @@ void Worker::usedResults(const CallFacts &Facts,
   }
 }
 
-void Worker::resultEvidence(Summary &Out) const {
+void Worker::resultEvidence(Summary &Out) {
   Out.ResultReads.clear();
   Out.SlotResultReads.clear();
   Out.SecondReads.clear();
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
-  Out.ResultUnset = Out.ResultUnknown = Out.ResultSet = false;
+  Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
+  Out.ResultUnknown = Out.ResultFloats = false;
+  Out.ResultSet = Out.ResultConstant = false;
   Out.ResultPassed.clear();
   Out.Addresses.clear();
   const auto Unique = [](AddressList &List) {
@@ -2491,31 +2506,39 @@ void Worker::resultEvidence(Summary &Out) const {
     (S.ThroughSlot ? Out.SlotResultFrom : Out.ResultFrom).push_back(S.Target);
   };
   // What the ways out hand back is the same whichever return a block is
-  // walked back from: one walk from all of them.
+  // walked back from: one walk from all of them, which goes through a block
+  // once for the ways on which a later block reads the cell and once for
+  // the others.
+  enum : uint32_t { ReadLater = 1, NotReadLater = 2 };
   std::vector<uint32_t> &Seen = PairSeen;
-  Seen.assign(Graph.Blocks.size(), NoBlock);
-  llvm::SmallVector<uint32_t, 16> Work;
+  Seen.assign(Graph.Blocks.size(), 0);
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 16> Work;
+  const auto Visit = [&](uint32_t Id, uint32_t Way) {
+    if (Seen[Id] & Way)
+      return;
+    Seen[Id] |= Way;
+    Work.push_back({Id, Way});
+  };
   for (uint32_t Id : Graph.Order)
     for (const Statement &S : Body.statements(Body.Blocks[Id])) {
       if (S.Kind == StatementKind::TailCall ||
           S.Kind == StatementKind::RunsInto ||
           (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail)) {
-        From(S);
+        // What never returns hands nothing back.
+        if (!neverReturnsFrom(S))
+          From(S);
         continue;
       }
       if (S.Kind != StatementKind::Return)
         continue;
       if (Flow.returnsFloat(S)) {
-        Out.ResultUnknown = true;
+        Out.ResultFloats = true;
         continue;
       }
-      if (Seen[Id] == NoBlock) {
-        Seen[Id] = Id;
-        Work.push_back(Id);
-      }
+      Visit(Id, NotReadLater);
     }
   while (!Work.empty()) {
-    const uint32_t At = Work.pop_back_val();
+    const auto [At, Way] = Work.pop_back_val();
     const BlockBody &B = Body.Blocks[At];
     if (const auto Left = llvm::find_if(
             Body.outs(B), [&](const CellValue &C) { return C.Cell == Result; });
@@ -2523,26 +2546,30 @@ void Worker::resultEvidence(Summary &Out) const {
       // The check of a stack protector is computed in a register the
       // function has nothing to hand back in: a compiler keeps a result
       // out of the way of the check. What the check left there is nothing
-      // the function wrote to return; nor is a value the block wrote and
-      // then read itself, which was written for that read; nor the zero a
-      // compiler told to clear the registers a call may change left there
-      // with the argument registers.
-      if (Registers.isProtectorCheck(
+      // the function wrote to return; nor is a value the block wrote that
+      // it or a later block read, which was written for that read; nor the
+      // zero a compiler told to clear the registers a call may change left
+      // there with the argument registers.
+      if (Way == ReadLater || (B.ResultUses[0] & ResultReadSince) ||
+          Registers.isProtectorCheck(
               Values, Left->V,
               [&](va_t Slot) { return Names.importAt(Slot); }) ||
-          (B.ResultUses[0] & ResultReadSince) ||
           (Flow.clearedResults(At) & FunctionFlow::IntegerResultCleared))
         Out.ResultUnset = true;
-      else
+      else {
         Out.ResultSet = true;
+        Out.ResultConstant |= Values.isConstant(Left->V);
+      }
       continue;
     }
     if (B.ResultOf[0] != NoStatement) {
-      // What a call left and the block itself then read was called for to
-      // be read there, as a register an instruction wrote and another
-      // read was written for that one: it is left over, not handed back.
-      if (B.ResultUses[0] & ResultReadSince)
-        Out.ResultUnset = true;
+      // What a call left and an instruction then read may have been called
+      // for to be read there, as a register an instruction wrote and
+      // another read was written for that one: it is left over, not handed
+      // back. A function that tests what it got before it returns it leaves
+      // the same.
+      if (Way == ReadLater || (B.ResultUses[0] & ResultReadSince))
+        Out.ResultUsed = true;
       else
         From(Body.Statements[B.ResultOf[0]]);
       continue;
@@ -2550,13 +2577,13 @@ void Worker::resultEvidence(Summary &Out) const {
     const Block &Node = Graph.Blocks[At];
     if (At == Graph.Entry || Node.ExceptionEntry || Graph.preds(Node).empty()) {
       Out.ResultUnset = true;
+      Out.ResultAsFound |=
+          At == Graph.Entry && Registers.DedicatedIntegerResult;
       continue;
     }
+    const uint32_t Before = B.ResultUses[0] & ResultReadFirst ? ReadLater : Way;
     for (uint32_t Pred : Graph.preds(Node))
-      if (Seen[Pred] == NoBlock) {
-        Seen[Pred] = Pred;
-        Work.push_back(Pred);
-      }
+      Visit(Pred, Before);
   }
   Unique(Out.ResultFrom);
   Unique(Out.SlotResultFrom);
@@ -3545,6 +3572,7 @@ llvm::Error run(const BinaryImage &Image,
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
   CallFacts Facts;
+  Facts.CookieChecks = Image.DynInfo.SecurityCookieCheckVAs;
   // What is stated of the listed functions is known before any is read, as
   // what the catalog says of an import is.
   if (LocalIndex)
@@ -5116,8 +5144,17 @@ llvm::Error run(const BinaryImage &Image,
 
   std::vector<PairSummary>().swap(High);
 
-  // A function returns nothing where no caller reads what it leaves in the
-  // result cells, and some way out of it leaves the integer one with
+  // A function that leaves the result cell on some way out as its caller
+  // had it returns nothing, unless an instruction of a caller reads the
+  // cell: what callees left there on the other ways out is left over. So
+  // does one that hands back on some way out what such a function left
+  // there. Where it writes a constant there on another way out, which it
+  // could only do to return it, the source has no `return` at the end of a
+  // function that returns something: that one returns nothing only where
+  // every caller is known.
+  //
+  // Of the others, one returns nothing where no caller reads what it leaves
+  // in the result cells, and some way out of it leaves the integer one with
   // nothing it wrote there to return, or none leaves there anything but
   // what a callee left. Only a function the image calls,
   // does not export, and whose address nothing in code or data holds is
@@ -5125,9 +5162,11 @@ llvm::Error run(const BinaryImage &Image,
   // nothing where its own code says so: no way out of it leaves in the
   // cell a value it wrote there to return, only what its caller had
   // there, a value it wrote and then read itself, which it wrote for
-  // that read, or what functions that return nothing left. A single-body
-  // reading cannot exclude result uses in the other listed functions,
-  // even for a recursive call.
+  // that read, or what functions that return nothing left. What a call
+  // left there and the function then read says so only where every caller
+  // is known: a function also tests what it got before it returns it. A
+  // single-body reading cannot exclude result uses in the other listed
+  // functions, even for a recursive call.
   if (!Only && Count != 0) {
     // Only listed entries can lose their result. A call of a stub reads
     // through to its owner, but only a direct call counts for Called.
@@ -5276,6 +5315,70 @@ llvm::Error run(const BinaryImage &Image,
     for (va_t Slot : SlotRead)
       if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
         Keep(Found->second);
+    // Whether every caller is one of the image's own direct calls.
+    const auto Closed = [&](size_t I) { return Called[I] && !Held[I]; };
+    // One stated to return nothing does, unless an instruction of a caller
+    // reads what it leaves.
+    const auto StatedNothing = [&](size_t I) {
+      return I != NoFunction && !(ReadBy[I] & SeenRead) &&
+             ResultOf(I) == StatedFunction::Result::Nothing;
+    };
+    // The functions each one hands back the result of, by index, looked up
+    // once: the passes below go over them again.
+    std::vector<size_t> FromAt(Count + 1, 0), FromOf;
+    for (size_t I = 0; I < Count; ++I) {
+      for (va_t Target : Summaries[I].ResultFrom)
+        FromOf.push_back(Defined(Target));
+      FromAt[I + 1] = FromOf.size();
+    }
+    const auto From = [&](size_t I) {
+      return llvm::ArrayRef(FromOf).slice(FromAt[I], FromAt[I + 1] - FromAt[I]);
+    };
+    // Those that leave nothing in the cell on some way out: found from the
+    // ones whose own code shows it to the ones that hand back what these
+    // left. Where the one called does not write the cell, what stands there
+    // is what was there before.
+    std::vector<uint8_t> Nothing(Count, 0);
+    {
+      std::vector<size_t> UsedAt(Count + 1, 0), UsedBy(FromOf.size());
+      for (size_t Source : FromOf)
+        if (Source != NoFunction)
+          ++UsedAt[Source + 1];
+      for (size_t I = 0; I < Count; ++I)
+        UsedAt[I + 1] += UsedAt[I];
+      std::vector<size_t> Next(UsedAt.begin(), UsedAt.end() - 1);
+      for (size_t I = 0; I < Count; ++I)
+        for (size_t Source : From(I))
+          if (Source != NoFunction)
+            UsedBy[Next[Source]++] = I;
+      const uint32_t Cell = Registers.IntegerResult;
+      const auto CanBeNothing = [&](size_t I) {
+        const Summary &S = Summaries[I];
+        return S.Read && !S.ResultFloats && !StatesResult(I) &&
+               !(ReadBy[I] & SeenRead) && Entries[I] != Image.Entry &&
+               (!S.ResultConstant || Closed(I)) &&
+               !Facts.PairResults.count(Entries[I]) &&
+               !Facts.StackResults.count(Entries[I]);
+      };
+      std::vector<size_t> Found;
+      for (size_t I = 0; I < Count; ++I)
+        if (StatedNothing(I) ||
+            (Summaries[I].ResultAsFound && CanBeNothing(I))) {
+          Nothing[I] = 1;
+          Found.push_back(I);
+        }
+      while (!Found.empty()) {
+        const size_t Source = Found.back();
+        Found.pop_back();
+        if (Cell < 64 && !((Writes[Source] >> Cell) & 1))
+          continue;
+        for (size_t At = UsedAt[Source]; At < UsedAt[Source + 1]; ++At)
+          if (const size_t I = UsedBy[At]; !Nothing[I] && CanBeNothing(I)) {
+            Nothing[I] = 1;
+            Found.push_back(I);
+          }
+      }
+    }
     // From every function that may return nothing, to a fixed point: one
     // goes that hands back something of its own, which is neither what
     // its caller left in the cell nor only what functions that return
@@ -5283,8 +5386,6 @@ llvm::Error run(const BinaryImage &Image,
     // hands back from its callees is read.
     std::vector<uint8_t> Void(Count, 0);
     std::vector<size_t> PendingResultSources;
-    // Whether every caller is one of the image's own direct calls.
-    const auto Closed = [&](size_t I) { return Called[I] && !Held[I]; };
     // Whether a function that may have callers the image does not show
     // hands back what this one leaves.
     std::vector<uint8_t> HandedOn(Count, 0);
@@ -5293,24 +5394,18 @@ llvm::Error run(const BinaryImage &Image,
       if (Closed(I) || ResultOf(I) == StatedFunction::Result::Nothing ||
           ResultOf(I) == StatedFunction::Result::Floating)
         continue;
-      for (va_t Target : Summaries[I].ResultFrom)
-        if (const size_t Own_ = Defined(Target); Own_ != NoFunction)
-          HandedOn[Own_] = 1;
+      for (size_t Source : From(I))
+        if (Source != NoFunction)
+          HandedOn[Source] = 1;
       for (va_t Slot : Summaries[I].SlotResultFrom)
         if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
           HandedOn[Found->second] = 1;
     }
-    // One stated to return nothing does, unless an instruction of a caller
-    // reads what it leaves. What only hands that back returns nothing
-    // either: the way out has nothing there the function would return.
-    const auto StatedNothing = [&](size_t I) {
-      return I != NoFunction && !(ReadBy[I] & SeenRead) &&
-             ResultOf(I) == StatedFunction::Result::Nothing;
-    };
-    const auto Unset = [&](const Summary &S) {
-      return S.ResultUnset || llvm::any_of(S.ResultFrom, [&](va_t Target) {
-               return StatedNothing(Defined(Target));
-             });
+    // What only hands back what one stated to return nothing left returns
+    // nothing either: the way out has nothing there the function would
+    // return.
+    const auto Unset = [&](size_t I) {
+      return Summaries[I].ResultUnset || llvm::any_of(From(I), StatedNothing);
     };
     // The image's entry where the processor reads nothing it hands back:
     // a result of it is one a call of it in the image reads.
@@ -5322,20 +5417,24 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
-      if (StatesResult(I)) {
-        Void[I] = StatedNothing(I);
+      if (Nothing[I] || StatesResult(I)) {
+        Void[I] = Nothing[I];
         continue;
       }
+      // What an unknown callee returned may be a result: not where another
+      // way out has none, or where every caller is known to leave it.
+      const bool Unknown =
+          S.ResultUnknown && (S.ResultSet || !(S.ResultUnset || Closed(I)));
       Void[I] =
           S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
           !Facts.StackResults.count(Entry) &&
-          (Unread(I) || (!S.ResultUnknown && (Closed(I) || !S.ResultSet) &&
-                         Entry != Image.Entry));
+          (Unread(I) || (!S.ResultFloats && !Unknown &&
+                         (Closed(I) || !S.ResultSet) && Entry != Image.Entry));
     }
     for (bool Changed = true; Changed;) {
       Changed = false;
       const auto Drop = [&](size_t I) {
-        if (I != NoFunction && Void[I] &&
+        if (I != NoFunction && Void[I] && !Nothing[I] &&
             ResultOf(I) != StatedFunction::Result::Nothing) {
           Void[I] = 0;
           Changed = true;
@@ -5350,14 +5449,13 @@ llvm::Error run(const BinaryImage &Image,
       for (size_t K = 0; K < Total; ++K) {
         const size_t I = Initial ? K : PendingResultSources[K];
         const Summary &S = Summaries[I];
-        if (Void[I] && Unread(I))
+        if (Void[I] && (Nothing[I] || Unread(I)))
           continue;
         if (Void[I]) {
           const auto FromNothing = [&] {
-            return S.SlotResultFrom.empty() &&
-                   llvm::all_of(S.ResultFrom, [&](va_t Target) {
-                     const size_t Own_ = Defined(Target);
-                     return Own_ != NoFunction && Void[Own_];
+            return !S.ResultUnknown && S.SlotResultFrom.empty() &&
+                   llvm::all_of(From(I), [&](size_t Source) {
+                     return Source != NoFunction && Void[Source];
                    });
           };
           // With every caller known and none reading, what a way out
@@ -5369,11 +5467,14 @@ llvm::Error run(const BinaryImage &Image,
           // way out leaves the cell with nothing put there to return, as
           // no function that returns a value does: what a callee left on
           // another way out is then no result of it either.
-          if (Closed(I)
-                  ? Unset(S) || (!S.ResultSet &&
-                                 (!HandedOn[I] ||
-                                  (!S.ResultFrom.empty() && FromNothing())))
-                  : !S.ResultSet && (Unset(S) || FromNothing())) {
+          if (Closed(I) ? Unset(I) || S.ResultUsed ||
+                              (!S.ResultSet &&
+                               (!HandedOn[I] ||
+                                (!S.ResultFrom.empty() && FromNothing())))
+                        : !S.ResultSet &&
+                              (Unset(I) ||
+                               ((!S.ResultUsed || !S.ResultFrom.empty()) &&
+                                FromNothing()))) {
             if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
               if (Initial)
                 PendingResultSources.push_back(I);
@@ -5387,8 +5488,8 @@ llvm::Error run(const BinaryImage &Image,
         }
         if (ResultOf(I) == StatedFunction::Result::Floating)
           continue;
-        for (va_t Target : S.ResultFrom)
-          Drop(Defined(Target));
+        for (size_t Source : From(I))
+          Drop(Source);
         for (va_t Slot : S.SlotResultFrom)
           if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
             Drop(Found->second);

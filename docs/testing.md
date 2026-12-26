@@ -17682,6 +17682,12 @@ operand in memory, and locked changes as wide as they are.
 registers: a counter in two halves as one number, whole and by half, a
 third result kept apart from it, and four results by the name of each
 register.
+`FastResultTests.cpp` covers which functions return something where nothing
+states it, on x64 Windows and System V code: a value kept across the check of
+a stack protector, the ways out that never return, a way out that leaves the
+result register as the function found it and one that hands back what such a
+function left, a value a later block reads, and a call's result tested before
+it is returned.
 `FastPrototypeTests.cpp` states what functions take and return: a heading with
 an argument the code never reads, a call that passes what is stated and no
 more, a result stated as nothing, as a number and as four bytes, a statement
