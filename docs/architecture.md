@@ -6568,6 +6568,11 @@ call named no import, and a thunk no call of the image names, as the
 exception directory alone names `__C_specific_handler`'s, took no argument
 and passed the import unknown values. A bit an instruction both keeps and
 sets makes no such merge.
+Within a block, a register the image's convention has a call keep still holds
+the callee after it (`PreSSAMedCallTargets`), as in SSA renaming
+(`callClobbersRegister`): `lea f(%rip), %r13; call *%r13; ...; call *%r13`
+passes `f` its arguments twice. Go's own convention keeps none, so nothing is
+kept in an image that holds Go code.
 `CallPrototypeArguments` carries that declaration provenance through final
 call recovery for both selected and omitted callees. A narrower recovered
 gate body cannot truncate arguments already established by its entry summary;

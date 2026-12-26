@@ -14302,6 +14302,10 @@ route traps there.
 `ARegisterThatCopiesOrClearsMemoryHoldsNoResult` returns no value on two ways,
 past functions that move and clear memory through XMM0, which is no float of
 theirs.
+`ACallThroughAKeptRegisterTakesItsRoutinesContract` calls one routine twice
+through a register the first call keeps;
+`MedCachedCallTarget.ACallKeepsTheRegistersTheConventionHasItKeep` lists which
+registers that holds for on each platform.
 `X86_64_StructReturn.*` in `NeverDLiftTests` compiles such callers at `-O0`,
 `-O1`, `-O2` and `-Os` and runs the C of both routes against the source.
 

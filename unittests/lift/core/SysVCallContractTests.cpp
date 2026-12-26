@@ -4657,6 +4657,66 @@ int main(void) {
   }
 }
 
+TEST(SysVCallContract, ACallThroughAKeptRegisterTakesItsRoutinesContract) {
+  // mark(n, scale) returns {n & 1, n * *scale}.  pair calls it twice through
+  // RBX, which the first call keeps, the second time from R8: both are calls
+  // of mark, and both results are its record.
+  constexpr va_t Mark = Text, Pair = Text + 0x20, Both = Text + 0x60;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  put(Code, Mark,
+      {0x89, 0xF8,                         // mov eax, edi
+       0x83, 0xE0, 0x01,                   // and eax, 1
+       0xF2, 0x48, 0x0F, 0x2A, 0xC7,       // cvtsi2sd xmm0, rdi
+       0xF2, 0x0F, 0x59, 0x06,             // mulsd xmm0, [rsi]
+       0xC3});                             // ret
+  put(Code, Pair, {0x53,                   // push rbx
+                   0x41, 0x54,             // push r12
+                   0x41, 0x55,             // push r13
+                   0x41, 0x56,             // push r14
+                   0x48, 0x83, 0xEC, 0x08, // sub rsp, 8
+                   0x49, 0x89, 0xF4,       // mov r12, rsi
+                   0x49, 0x89, 0xD5,       // mov r13, rdx
+                   0x48, 0x8D, 0x1D, 0xC8, 0xFF, 0xFF, 0xFF, // lea rbx, [mark]
+                   0x48, 0x89, 0xD6,                         // mov rsi, rdx
+                   0xFF, 0xD3,                               // call rbx
+                   0x49, 0x89, 0xC6,                         // mov r14, rax
+                   0x49, 0x89, 0xD8,                         // mov r8, rbx
+                   0x4C, 0x89, 0xE7,                         // mov rdi, r12
+                   0x4C, 0x89, 0xEE,                         // mov rsi, r13
+                   0x41, 0xFF, 0xD0,                         // call r8
+                   0x48, 0x01, 0xC0,                         // add rax, rax
+                   0x4C, 0x09, 0xF0,                         // or rax, r14
+                   0x48, 0x83, 0xC4, 0x08,                   // add rsp, 8
+                   0x41, 0x5E,                               // pop r14
+                   0x41, 0x5D,                               // pop r13
+                   0x41, 0x5C,                               // pop r12
+                   0x5B,                                     // pop rbx
+                   0xC3});                                   // ret
+  put(Code, Both, {0x48, 0x83, 0xEC, 0x08,                   // sub rsp, 8
+                   0xE8, 0x97, 0xFF, 0xFF, 0xFF,             // call mark
+                   0xF2, 0x48, 0x0F, 0x2C, 0xC8, // cvttsd2si rcx, xmm0
+                   0x48, 0x01, 0xC8,             // add rax, rcx
+                   0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+                   0xC3});                       // ret
+  const BinaryImage Img = makeImportImage(
+      std::move(Code), {{Mark, "mark"}, {Pair, "pair"}, {Both, "both"}}, {});
+  for (const bool LLVM : {false, true}) {
+    const std::string Source = liftWhole(Img, LLVM);
+    SCOPED_TRACE(Source);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos);
+    compileAndRun(Source + R"(
+int main(void) {
+  double half = 0.5;
+  const intptr_t scale = (intptr_t)&half;
+  if (pair(4, 7, scale) != 2 || pair(5, 8, scale) != 1 ||
+      pair(5, 7, scale) != 3)
+    return 1;
+  return both(9, scale) == 5 ? 0 : 2;
+}
+)");
+  }
+}
+
 TEST(SysVCallContract, ASignFlipOfAConversionTakesNoFloat) {
   // scale(out, m, e, neg) scales (double)m by out[1] one way or the other and
   // flips its sign with the 16-byte mask at out[2].  The conversions keep

@@ -1084,17 +1084,27 @@ bool PreSSAMedCallTargets::version(const MedOp &Original,
   MedOp Op = Original;
   for (unsigned I = 0; I < Op.NumInputs; ++I)
     Op.Inputs[I] = read(Op.Inputs[I]);
-  if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-      (Op.Opcode == NdOp::INTRINSIC &&
-       endsCallArgumentSetup(Op, /*RegistersOnly=*/true)))
+  const bool Calls = Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+  if (Calls || (Op.Opcode == NdOp::INTRINSIC &&
+                endsCallArgumentSetup(Op, /*RegistersOnly=*/true))) {
+    const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
+    // A call keeps the registers the image's convention has it keep, as SSA
+    // renaming has it: `lea f(%rip), %r13; call *%r13; ...; call *%r13`.
+    // Go's own convention keeps none.
+    const bool Convention =
+        Calls && Image && !Image->ExceptionMetadata.GoModule;
     for (auto &[K, Version] : Versions) {
       if (!consumeCallTargetWork(WorkRemaining))
         return false;
-      if (std::get<0>(K) == MedVar::Reg &&
-          (Op.Opcode == NdOp::INTRINSIC ||
-           std::get<2>(K) != getTargetRegInfo(Architecture).StackPointer))
-        Version = Next++;
+      const uint64_t RegOff = std::get<2>(K);
+      if (std::get<0>(K) != MedVar::Reg ||
+          (Calls && RegOff == TRI.StackPointer) ||
+          (Convention &&
+           TRI.isCallPreserved(RegOff, std::get<3>(K), Image->abiFormat())))
+        continue;
+      Version = Next++;
     }
+  }
   if (Op.Output.Size && !Op.Output.isConst()) {
     // A narrow write also invalidates the old wider register value. Its
     // missing definition becomes an opaque root, never the preceding bits.
