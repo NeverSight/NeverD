@@ -103,10 +103,6 @@
         <translation>나</translation>
     </message>
     <message>
-        <source>Harness</source>
-        <translation>Harness</translation>
-    </message>
-    <message>
         <source>Working…</source>
         <translation>처리 중…</translation>
     </message>

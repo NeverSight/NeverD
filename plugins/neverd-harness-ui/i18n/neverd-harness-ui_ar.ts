@@ -103,10 +103,6 @@
         <translation>أنت</translation>
     </message>
     <message>
-        <source>Harness</source>
-        <translation>الوكيل</translation>
-    </message>
-    <message>
         <source>Working…</source>
         <translation>جارٍ العمل…</translation>
     </message>

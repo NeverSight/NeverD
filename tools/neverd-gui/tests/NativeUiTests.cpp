@@ -2432,6 +2432,9 @@ private slots:
     QVERIFY(update.contains(QStringLiteral("整理一下这周").toUtf8()));
     auto *reply = panel->findChild<QWidget *>("NeverDHarnessReply");
     QVERIFY(reply);
+    auto *replySpeaker = reply->findChild<QLabel *>("NeverDHarnessSpeaker");
+    QVERIFY(replySpeaker);
+    QCOMPARE(replySpeaker->text(), QStringLiteral("NeverD"));
     QCOMPARE(panel->size(), chosen);
     capture("updated");
     model.respond(

@@ -30,16 +30,16 @@ From     </source>
       <translation>  F8 待审批</translation>
     </message>
     <message>
-      <source>  ·  %1 attached</source>
-      <translation>  ·  %1 个附件</translation>
+      <source>%1 attached</source>
+      <translation>%1 个附件</translation>
     </message>
     <message>
-      <source>  ·  %1 queued</source>
-      <translation>  ·  %1 条排队消息</translation>
+      <source>%1 queued</source>
+      <translation>%1 条排队消息</translation>
     </message>
     <message>
-      <source>  ·  queue paused</source>
-      <translation>  ·  队列已暂停</translation>
+      <source>queue paused</source>
+      <translation>队列已暂停</translation>
     </message>
     <message>
       <source>+ Add analysis object…</source>
@@ -52,10 +52,6 @@ From     </source>
     <message>
       <source>API URL</source>
       <translation>API 地址</translation>
-    </message>
-    <message>
-      <source>API key (empty keeps saved key)</source>
-      <translation>API 密钥（留空保留已保存的密钥）</translation>
     </message>
     <message>
       <source>Activity</source>
@@ -156,12 +152,16 @@ Esc      返回会话</translation>
       <translation>Enter 确认   Esc 取消</translation>
     </message>
     <message>
-      <source>Enter Send  Ctrl-N New line  Ctrl-P Commands</source>
-      <translation>Enter 发送  Ctrl-N 换行  Ctrl-P 命令</translation>
+      <source>Ctrl-N New line</source>
+      <translation>Ctrl-N 换行</translation>
     </message>
     <message>
-      <source>Enter Send/Queue  Ctrl-N New line  F2 Workspace  F4 Evidence  Ctrl-P Commands</source>
-      <translation>Enter 发送/排队  Ctrl-N 换行  F2 工作区  F4 证据  Ctrl-P 命令</translation>
+      <source>Ctrl-P Commands</source>
+      <translation>Ctrl-P 命令</translation>
+    </message>
+    <message>
+      <source>Enter Send/Queue</source>
+      <translation>Enter 发送/排队</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -211,6 +211,7 @@ F5       Send (or queue during a run)
 F6       Add the current draft to the running turn
 F7       Stop the current run
 F8       Resolve object approvals
+F9       Set the API URL, model and key
 F10      Quit
 
 </source>
@@ -221,6 +222,7 @@ F5       发送（运行期间加入队列）
 F6       将草稿补充到正在运行的一轮
 F7       停止本轮运行
 F8       审批分析对象
+F9       设置 API 地址、模型和密钥
 F10      退出
 
 </translation>
@@ -230,16 +232,20 @@ F10      退出
       <translation>F2   工作区</translation>
     </message>
     <message>
-      <source>F2  Configure a model provider</source>
-      <translation>按 F2 配置模型服务</translation>
+      <source>F2 Workspace</source>
+      <translation>F2 工作区</translation>
     </message>
     <message>
-      <source>F2  Open or create a project</source>
-      <translation>按 F2 打开或新建项目</translation>
+      <source>F3 Activity</source>
+      <translation>F3 动态</translation>
     </message>
     <message>
-      <source>F2 Workspace  F3 Activity  F4 Evidence  F5 Send/Queue  F7 Stop  Ctrl-P Commands</source>
-      <translation>F2 工作区  F3 动态  F4 证据  F5 发送/排队  F7 停止  Ctrl-P 命令</translation>
+      <source>F4 Evidence</source>
+      <translation>F4 证据</translation>
+    </message>
+    <message>
+      <source>F7 Stop</source>
+      <translation>F7 停止</translation>
     </message>
     <message>
       <source>F3   Activity and queue</source>
@@ -254,8 +260,8 @@ F10      退出
       <translation>F5   发送或排队</translation>
     </message>
     <message>
-      <source>F5 Send/Queue  Ctrl-P Commands  F1 Help</source>
-      <translation>F5 发送/排队  Ctrl-P 命令  F1 帮助</translation>
+      <source>F5 Send/Queue</source>
+      <translation>F5 发送/排队</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -280,10 +286,6 @@ F10      退出
     <message>
       <source>Full access · commands, files and network</source>
       <translation>完全访问 · 命令、文件和网络</translation>
-    </message>
-    <message>
-      <source>Harness</source>
-      <translation>Harness</translation>
     </message>
     <message>
       <source>Interrupted input</source>
@@ -312,10 +314,6 @@ F10      退出
     <message>
       <source>No matches.</source>
       <translation>没有匹配项。</translation>
-    </message>
-    <message>
-      <source>No model</source>
-      <translation>未选择模型</translation>
     </message>
     <message>
       <source>No pending items.</source>
@@ -352,10 +350,6 @@ F10      退出
     <message>
       <source>Project  </source>
       <translation>项目  </translation>
-    </message>
-    <message>
-      <source>Protocol (responses / messages / chat-completions)</source>
-      <translation>协议（responses / messages / chat-completions）</translation>
     </message>
     <message>
       <source>Provider models</source>
@@ -410,10 +404,6 @@ F10      退出
     <message>
       <source>Select the interface language.</source>
       <translation>选择界面语言。</translation>
-    </message>
-    <message>
-      <source>Start a conversation</source>
-      <translation>输入第一条消息</translation>
     </message>
     <message>
       <source>Tab Next field   F3 Browse models   F5 Save   Esc Cancel</source>
@@ -472,8 +462,16 @@ F10      退出
       <translation>工作区</translation>
     </message>
     <message>
-      <source>Write a message</source>
-      <translation>输入消息</translation>
+      <source>Ask about this project…</source>
+      <translation>想了解这个项目的哪些细节？</translation>
+    </message>
+    <message>
+      <source>Ask a follow-up…</source>
+      <translation>继续追问…</translation>
+    </message>
+    <message>
+      <source>Type to replace</source>
+      <translation>输入或粘贴以替换</translation>
     </message>
     <message>
       <source>Y Allow   N Decline   PgUp/PgDn Scroll   Esc Chat</source>
@@ -554,12 +552,16 @@ F10      退出
       <translation>选择要移除的附件</translation>
     </message>
     <message>
-      <source>Ctrl-P  Read-only access lets the model read attached evidence</source>
-      <translation>Ctrl-P  选择只读权限可让模型读取所附证据</translation>
+      <source>Read-only access lets the model read attached evidence</source>
+      <translation>选择只读权限可让模型读取所附证据</translation>
     </message>
     <message>
-      <source>   Ctrl-F Find</source>
-      <translation>   Ctrl-F 查找</translation>
+      <source>Read-only access for evidence</source>
+      <translation>切换为只读以读取证据</translation>
+    </message>
+    <message>
+      <source>Ctrl-F Find</source>
+      <translation>Ctrl-F 查找</translation>
     </message>
     <message>
       <source>%1 matches  ·  %2</source>
@@ -646,6 +648,78 @@ F10      退出
     <message>
       <source>P Prev</source>
       <translation>P 上段</translation>
+    </message>
+    <message>
+      <source>API key</source>
+      <translation>API 密钥</translation>
+    </message>
+    <message>
+      <source>Check the API URL and choose a model</source>
+      <translation>确认 API 地址并选择模型</translation>
+    </message>
+    <message>
+      <source>Ctrl-U Clear</source>
+      <translation>Ctrl-U 清空</translation>
+    </message>
+    <message>
+      <source>Draft kept. Save your settings, then send when ready.</source>
+      <translation>已保留草稿。保存设置后，可返回会话继续发送。</translation>
+    </message>
+    <message>
+      <source>Enter a model ID or press F3 to choose one.</source>
+      <translation>请输入模型 ID，或按 F3 选择模型。</translation>
+    </message>
+    <message>
+      <source>Enter the API URL and model ID.</source>
+      <translation>请填写 API 地址和模型 ID。</translation>
+    </message>
+    <message>
+      <source>Enter the API URL before browsing models.</source>
+      <translation>请先填写 API 地址，再浏览模型。</translation>
+    </message>
+    <message>
+      <source>Enter the API URL.</source>
+      <translation>请填写 API 地址。</translation>
+    </message>
+    <message>
+      <source>F9   Configure model provider…</source>
+      <translation>F9   配置模型服务…</translation>
+    </message>
+    <message>
+      <source>Leave blank to keep the saved key</source>
+      <translation>留空保留已保存的密钥</translation>
+    </message>
+    <message>
+      <source>Only if your provider requires one</source>
+      <translation>仅在服务商要求时填写</translation>
+    </message>
+    <message>
+      <source>Protocol</source>
+      <translation>协议</translation>
+    </message>
+    <message>
+      <source>SETUP</source>
+      <translation>待配置</translation>
+    </message>
+    <message>
+      <source>Set API URL and model</source>
+      <translation>设置 API 地址和模型</translation>
+    </message>
+    <message>
+      <source>Type an ID or press F3 to browse</source>
+      <translation>输入模型 ID 或按 F3 浏览</translation>
+    </message>
+    <message>
+      <source>← → Switch</source>
+      <translation>← → 切换</translation>
+    </message>
+    <message>
+      <source>↑↓ Choose   Enter Select   F1 Help   F10 Quit</source>
+      <translation>↑↓ 移动   Enter 选择   F1 帮助   F10 退出</translation>
+    </message>
+    <message>
+      <source>↑↓ Choose  Enter Select  F10 Quit</source>
+      <translation>↑↓ 移动  Enter 选择  F10 退出</translation>
     </message>
   </context>
 </TS>

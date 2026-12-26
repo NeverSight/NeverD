@@ -31,7 +31,7 @@ def exercise(tui, cli, root, server):
         view.write(b"\x1b")
         view.expect("Row 149", "保留这条未发送的草稿")
         view.write(b"\x06" + "重复字段".encode())
-        view.expect("2 处匹配", "FIRST", "SECOND")
+        view.expect("2 处匹配", "NeverD  ", "FIRST", "SECOND")
         view.write(b"\x1b[B\r")
         view.expect("SECOND", "Context following", "本轮证据")
         view.resize(105)

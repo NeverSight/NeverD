@@ -103,10 +103,6 @@
         <translation>Sie</translation>
     </message>
     <message>
-        <source>Harness</source>
-        <translation>Harness</translation>
-    </message>
-    <message>
         <source>Working…</source>
         <translation>Arbeitet…</translation>
     </message>

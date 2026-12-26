@@ -103,10 +103,6 @@
         <translation>あなた</translation>
     </message>
     <message>
-        <source>Harness</source>
-        <translation>Harness</translation>
-    </message>
-    <message>
         <source>Working…</source>
         <translation>処理中…</translation>
     </message>

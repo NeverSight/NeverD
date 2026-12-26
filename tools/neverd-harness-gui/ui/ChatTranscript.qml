@@ -834,13 +834,12 @@ ListView {
             if (editButton.visible) editButton.forceActiveFocus()
         }
         readonly property bool fromUser: entry.role === "user"
-        // Who spoke shows by where a message stands: the person's in a
-        // bubble at the trailing edge, the answer plain across the column.
-        // A name is written only where it says more than that.
+        // Sign replies consistently across clients. An ordinary question
+        // already has a distinct bubble at the trailing edge.
         readonly property string speaker: (entry.inherited ? qsTr("%1 · Main conversation") : "%1").arg(
             fromUser ? (entry.goalId ? qsTr("Goal") : qsTr("You"))
                      : entry.goalRound > 0 ? qsTr("NeverD · Goal round %1").arg(entry.goalRound) : "NeverD")
-        readonly property bool named: !!entry.inherited || !!entry.goalId || entry.goalRound > 0
+        readonly property bool named: !fromUser || !!entry.inherited || !!entry.goalId
         readonly property string recovery: !fromUser && !entry.inherited && !entry.contextSkipped
             && !entry.edited && (entry.status === "interrupted" || entry.status === "failed")
             ? entry.turnUsage?.recovery || "" : ""

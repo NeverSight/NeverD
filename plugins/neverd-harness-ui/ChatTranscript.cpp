@@ -39,6 +39,7 @@ namespace neverd::gui::pluginui {
 namespace {
 constexpr int BubblePadding = 14;
 constexpr int UserWidthPercent = 82;
+const auto AssistantName = QStringLiteral("NeverD");
 } // namespace
 
 class ChatTranscript::Bubble final : public QFrame {
@@ -53,8 +54,8 @@ public:
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(BubblePadding, 11, BubblePadding, 12);
     layout->setSpacing(6);
-    Speaker = new QLabel(
-        User ? ChatTranscript::tr("You") : ChatTranscript::tr("Harness"), this);
+    Speaker =
+        new QLabel(User ? ChatTranscript::tr("You") : AssistantName, this);
     Speaker->setObjectName("NeverDHarnessSpeaker");
     Header = new QHBoxLayout;
     Header->setSpacing(2);
@@ -151,7 +152,7 @@ public:
         static_cast<QVBoxLayout *>(layout())->addWidget(Brief);
       }
       Brief->setText(brief);
-      Brief->setAccessibleName(ChatTranscript::tr("Harness"));
+      Brief->setAccessibleName(AssistantName);
     }
     if (Brief)
       Brief->setVisible(Update && !brief.isEmpty());
@@ -269,12 +270,11 @@ public:
   QString markdown() const {
     auto message = QStringLiteral("## ") + Speaker->text() + "\n\n" + Source;
     if (hasBrief())
-      message += "\n\n" + ChatTranscript::tr("Harness") + ": " + Brief->text();
+      message += "\n\n" + AssistantName + ": " + Brief->text();
     return message;
   }
   void updateLabels() {
-    auto name =
-        User ? ChatTranscript::tr("You") : ChatTranscript::tr("Harness");
+    auto name = User ? ChatTranscript::tr("You") : AssistantName;
     if (Edited)
       name += " · " + ChatTranscript::tr("Edited");
     if (Sending)

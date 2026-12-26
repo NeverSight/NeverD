@@ -83,7 +83,7 @@ class Terminal:
             if all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
                    for text in texts):
                 self.output = b""
-                return
+                return screen
             data = self.transport.read(max(0, deadline - time.monotonic()))
             if not data:
                 break
@@ -105,8 +105,10 @@ class Terminal:
 
 
 @contextmanager
-def terminal(tui, root, columns=125, language="en", rows=40):
-    command = [tui, "--language", language, "--data-dir", root / "home", "--project", root / "book"]
+def terminal(tui, root, columns=125, language="en", rows=40, *, project="book"):
+    command = [tui, "--language", language, "--data-dir", root / "home"]
+    if project is not None:
+        command.extend(["--project", root / project])
     if os.name == "nt":
         # Python's isolated mode omits the script directory from sys.path.
         sys.path.insert(0, str(Path(__file__).resolve().parent))

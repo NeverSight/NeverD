@@ -103,10 +103,6 @@
         <translation>你</translation>
     </message>
     <message>
-        <source>Harness</source>
-        <translation>Harness</translation>
-    </message>
-    <message>
         <source>Working…</source>
         <translation>正在处理…</translation>
     </message>

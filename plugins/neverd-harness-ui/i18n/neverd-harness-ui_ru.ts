@@ -103,10 +103,6 @@
         <translation>Вы</translation>
     </message>
     <message>
-        <source>Harness</source>
-        <translation>Harness</translation>
-    </message>
-    <message>
         <source>Working…</source>
         <translation>Обработка…</translation>
     </message>

@@ -1,8 +1,31 @@
 # NeverD Harness terminal workspace
 
 Run `ndh-tui --project .` in an existing Harness project to resume its selected
-main conversation. Run `ndh-tui` to restore the last workspace or open the
-project picker on first use. The long command is `neverd-harness-tui`.
+main conversation. Run `ndh-tui` to restore the last workspace. On first use,
+the welcome screen lets you open or create a project. Type to filter the menu,
+move with the arrow keys and press Enter to select. The long command is
+`neverd-harness-tui`.
+
+## First question
+
+If the API URL or model needs attention, press **F9** on the welcome screen
+or in a conversation. You can still read saved messages and evidence before
+configuring a provider.
+
+1. Type or paste an API URL over the selected suggestion, or press Tab to
+   accept it. Use Up/Down to move between fields, Left/Right on the protocol
+   to switch it, and Ctrl-U to clear a field.
+2. Type a model ID or press **F3** to browse models. If the provider requires
+   an API key, enter it before browsing. Type to filter the list, then press
+   Enter to select or Esc to return to the form.
+3. Press **F5** to save or Esc to cancel. If you tried to send a question
+   before setup, your draft is still in the editor. Review it and press
+   **F5** in the conversation to send it.
+
+Harness masks the API key and saves it in its normal credential store.
+Existing installations use their saved model and tool access settings.
+
+## Keyboard shortcuts
 
 | Key | Action |
 | --- | --- |
@@ -17,15 +40,11 @@ project picker on first use. The long command is `neverd-harness-tui`.
 | Ctrl-P | Open the command list, including tool access for all chats. |
 | Ctrl-R | After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
 | F8 | Review pending analysis objects. |
+| F9 | Configure the API URL, protocol, model and optional API key. |
 | PgUp / PgDn | Scroll through the conversation or the open evidence. |
 | F10 | Save and close the workspace. |
 
-On first use, open **F2 → Configure model provider**. Enter the protocol,
-endpoint and optional API key. Press **F3** to fetch the provider's model
-list, type to filter, and select a model with Enter. Esc returns to the form.
-You can also enter a model ID directly. Press **F5** to save.
-Harness masks the API key and saves it in its normal credential store. Existing installations use their saved model and
-tool access settings. `--data-dir` selects the Harness store. `--language`
+`--data-dir` selects the Harness store. `--language`
 selects the interface language. Terminal menus support English and Simplified
 Chinese (`--language zh-CN`) and default to the workbench language. Other
 workbench languages use English terminal menus with localized runtime messages.
@@ -56,16 +75,20 @@ build-harness-tui/bin/ndh-tui --project /path/to/project
 For a standalone test build, set
 `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness` (or `neverd-harness.exe`
 on Windows). Keep the matching worker and runtime libraries in their installed
-layout. To run the saved conversation test, use the following command.
+layout. To test first use and saved conversations, run
 
 ```sh
-ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]TerminalSession$' --no-tests=error -V
+ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]Terminal(Startup|Session)$' --no-tests=error -V
 ```
 
-The scenario restores a temporary project through a macOS or Linux PTY or a
+The startup test configures a provider before and after project creation,
+checks missing URL and model prompts, and verifies that saving settings
+keeps the draft without sending it.
+
+The session test restores a temporary project through a macOS or Linux PTY or a
 Windows ConPTY. It checks that the first question includes the old conversation,
 F4 displays the real worker's disassembly, and the loopback model reads that
 same evidence before citing it in the follow-up. Reopening the project checks
 the session ID, citation, attachments and unsent draft.
 The `terminal_only` input of the Desktop GUI workflow builds the current TUI and
-runs this scenario on macOS and Windows against pinned official runtime packages.
+runs the session test on macOS and Windows against pinned official runtime packages.
