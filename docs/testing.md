@@ -27859,8 +27859,17 @@ run by omitting `after_connections`. A second case checks that successful
 retries preserve `errno` after a refusal. It keeps one socket alive via
 `dup` while reusing its FD for the same peer. Both `send` and `syscall`
 must stay pending with bytes supplied only to the other socket, then return
-the byte count once the selected stream has its own input. Select
-`--backend hvf` on Apple Silicon to repeat the check with the signed native probe.
+the byte count once the selected stream has its own input.
+
+The short-send case follows `sendto` or `syscall` into `write` on a duplicate
+and `poll` on the original FD. It checks the exact accepted byte count and
+mismatch offset. A wrong byte or a quiet interval one nanosecond short must
+leave both call lists unchanged. At the deadline, silence yields a timeout
+while an arrival yields readable data that the duplicate can still receive.
+Both outcomes must advance the monotonic clock by exactly one millisecond,
+including when the wait crosses a second boundary.
+Select `--backend hvf` on Apple Silicon to repeat the check with the signed
+native probe.
 
 `ProcessPublic.AndroidApplicationValuesMatchSDKAndCLI` compares 84 complete
 SDK/CLI reports across O0/O2 JNI callers. Resolver identity, UTF-16 builders,

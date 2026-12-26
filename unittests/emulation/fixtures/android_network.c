@@ -11,6 +11,10 @@ struct address_info {
 _Static_assert(sizeof(struct address_info) == 48, "Bionic LP64 addrinfo");
 _Static_assert(__builtin_offsetof(struct address_info, address) == 32,
                "address offset");
+struct poll_fd {
+  int fd;
+  unsigned short events, revents;
+};
 extern int getaddrinfo(const char *, const char *, const struct address_info *,
                        struct address_info **);
 extern void freeaddrinfo(struct address_info *);
@@ -28,6 +32,8 @@ extern int dup(int);
 extern long write(int, const void *, u64);
 extern long read(int, void *, u64);
 extern long syscall(long, ...);
+extern int poll(struct poll_fd *, unsigned, int);
+extern int clock_gettime(int, void *);
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
 extern void *checked_copy(void *, const void *, u64,
@@ -373,6 +379,37 @@ u64 network_stream_identity(u64 *out, u64 mode) {
   else
     send(selected, bytes, sizeof(bytes), 0);
   return 5;
+}
+
+u64 network_send_poll(u64 *out, u64 raw) {
+  const unsigned char peer[16] = {2, 0, 0x23, 0x29, 127, 0, 0, 1};
+  int fd = socket(2, 1, 6);
+  if (fd < 0 || connect(fd, peer, sizeof(peer)))
+    return 1;
+  int alias = dup(fd);
+  if (alias < 0)
+    return 2;
+
+  const unsigned char bytes[] = {0, 0xff, 0x42, 0x13};
+  *__errno() = 73;
+  out[0] = raw ? syscall(206, fd, bytes, sizeof(bytes), 0, 0UL, 0)
+               : sendto(fd, bytes, sizeof(bytes), 0, 0, 0);
+  if (out[0] != 2)
+    return 3;
+  out[1] = write(alias, bytes + 2, 2);
+
+  struct poll_fd request = {fd, 1, 0xa5a5};
+  out[2] = poll(&request, 1, 1);
+  out[3] = request.revents;
+  if (clock_gettime(1, out + 4))
+    return 4;
+  if (out[2] == 1) {
+    unsigned char byte;
+    if (recv(alias, &byte, 1, 0) != 1)
+      return 5;
+    out[6] = byte;
+  }
+  return close(alias) || close(fd);
 }
 
 u64 network_dynamic(u64 *out) {
