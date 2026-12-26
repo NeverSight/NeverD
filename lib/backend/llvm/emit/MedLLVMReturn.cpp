@@ -99,50 +99,85 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   // A scalar floating return carried in a vector register is the register's
   // low lane.  A scalar operation merges its result into the register it
   // found (`cvtsi2sd`, `movsd xmm, xmm`), so the bytes above the lane can be
-  // the register's own value at entry, which no parameter supplies: unknown
-  // machine state, and no part of what the function returns.  The lane is
-  // read without them and the type's widening leaves them zero, as an unset
-  // register reads on the native route; reading the whole register would
-  // make source output fail on a value no caller observes.  Bytes the body
-  // computed stay: a caller that reads past the scalar makes the function
-  // return the whole register (recoverPackedScalarReturnFromCallers).
-  auto EntryStateFrom = [&](const MedVar &Value, uint64_t From) {
+  // the register's own value at entry, which no parameter supplies, or what a
+  // call left there: unknown machine state, and no part of what the function
+  // returns.  The lane is read without them and the type's widening leaves
+  // them zero, as an unset register reads on the native route; reading the
+  // whole register would make source output fail on a value no caller
+  // observes.  Bytes the body computed stay: a caller that reads past the
+  // scalar makes the function return the whole register
+  // (recoverPackedScalarReturnFromCallers).
+  // What a register copied whole from another holds: `movapd %xmm1, %xmm0`
+  // hands back what the lane was merged into.
+  auto CopiedFrom = [&](const MedVar &Value) -> const MedVar & {
     const MedVar *Whole = &Value;
     for (;;) {
-      if (Whole->isConst() || Whole->Kind != MedVar::Reg || lookupPhi(*Whole))
-        return false;
-      const MedOp *Def = lookupDef(*Whole);
+      const MedOp *Def =
+          Whole->isConst() || lookupPhi(*Whole) ? nullptr : lookupDef(*Whole);
+      if (!Def || Def->Opcode != NdOp::COPY || Def->NumInputs != 1 ||
+          Def->Inputs[0].isConst() || Def->Inputs[0] == Def->Output ||
+          Def->Inputs[0].Size != Whole->Size)
+        return *Whole;
+      Whole = &Def->Inputs[0];
+    }
+  };
+  // Whether the bytes of \p Value from \p From on are such unknown state on
+  // some way here.  No way's own bytes there are a result then, since the
+  // function would return garbage on the other.
+  auto UnknownFrom = [&](const MedVar &Value, uint64_t From) {
+    std::vector<const MedVar *> Work{&Value};
+    std::set<const PhiNode *> Joins;
+    while (!Work.empty()) {
+      const MedVar &Whole = CopiedFrom(*Work.back());
+      Work.pop_back();
+      if (Whole.isConst() || Whole.Kind != MedVar::Reg)
+        continue;
+      if (const PhiNode *Join = lookupPhi(Whole)) {
+        if (Joins.insert(Join).second)
+          for (const auto &Argument : Join->Args)
+            Work.push_back(&Argument.second);
+        continue;
+      }
+      const MedOp *Def = lookupDef(Whole);
       const bool EntryMarker = Def && Def->Opcode == NdOp::COPY &&
                                Def->NumInputs == 1 &&
                                Def->Inputs[0] == Def->Output;
-      if (!Def || EntryMarker)
-        return Whole->SSAVer == 0 &&
-               llvm::none_of(CurMedFunc->Params, [&](const MedVar &Parameter) {
-                 return Parameter.RegOff == Whole->RegOff;
-               });
+      if (!Def || EntryMarker) {
+        if (const MedCallClobber *Left = lookupCallClobber(Whole)) {
+          if (From >= Left->PreservedPrefixSize)
+            return true;
+          continue;
+        }
+        if (Whole.SSAVer == 0 &&
+            llvm::none_of(CurMedFunc->Params, [&](const MedVar &Parameter) {
+              return Parameter.RegOff == Whole.RegOff;
+            }))
+          return true;
+        continue;
+      }
       // A later merge keeps the bytes above its own low part.
       if (Def->Opcode != NdOp::CONCAT || Def->NumInputs != 2 ||
           From < Def->Inputs[1].Size)
-        return false;
+        continue;
       const MedOp *High = lookupDef(Def->Inputs[0]);
-      if (!High || High->Opcode != NdOp::SUBBYTES || High->NumInputs != 2 ||
-          !High->Inputs[1].isConst() ||
-          High->Inputs[1].ConstVal != Def->Inputs[1].Size ||
-          High->Output.Size + Def->Inputs[1].Size != Whole->Size)
-        return false;
-      Whole = &High->Inputs[0];
+      if (High && High->Opcode == NdOp::SUBBYTES && High->NumInputs == 2 &&
+          High->Inputs[1].isConst() &&
+          High->Inputs[1].ConstVal == Def->Inputs[1].Size &&
+          High->Output.Size + Def->Inputs[1].Size == Whole.Size)
+        Work.push_back(&High->Inputs[0]);
     }
+    return false;
   };
   auto ReturnRegisterValue = [&](const MedVar &Register) -> llvm::Value * {
     if (CurMedFunc && RetTy->isVectorTy() && CurMedFunc->ReturnType &&
         CurMedFunc->ReturnType->Kind == NdTypeKind::Float &&
         !CurMedFunc->ReturnsVectorRegister && !CurMedFunc->FPReturnViaX87)
-      if (const MedOp *Def = lookupDef(Register);
+      if (const MedOp *Def = lookupDef(CopiedFrom(Register));
           Def && Def->Opcode == NdOp::CONCAT && Def->NumInputs == 2 &&
           !Def->Inputs[1].isConst() &&
           Def->Inputs[1].Size == CurMedFunc->ReturnType->Size &&
           Def->Inputs[1].Size < Register.Size &&
-          EntryStateFrom(Register, Def->Inputs[1].Size))
+          UnknownFrom(Register, Def->Inputs[1].Size))
         return GetReturnValue(Def->Inputs[1]);
     return GetReturnValue(Register);
   };

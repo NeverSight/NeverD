@@ -10772,9 +10772,11 @@ routes when a direct caller lets a byte past the scalar reach an operation
 (`recoverPackedScalarReturnFromCallers`). Otherwise the LLVM route reads
 the scalar's lane alone where a scalar operation merged it into the
 register's value at entry, which no parameter supplies (`cvtsi2sd` into an
-XMM0 the routine never set): the bytes above the lane are no part of the
-return, so source output reads no unknown machine state for them and they
-pass zero, as an unset register reads on the native route. A temporary no statement assigns,
+XMM0 the routine never set), or into what a call left there, on some way to
+the return and also where the whole register was then copied (`movapd`): the
+bytes above the lane are no part of the return, so source output reads no
+unknown machine state for them and they pass zero, as an unset register reads
+on the native route. A temporary no statement assigns,
 the bytes a partial write keeps of a register nothing set, is an unknown leaf
 as such a register is. Demand reaches an unknown leaf only through bits a
 reader takes: a comparison whose lowest bit is not demanded demands nothing

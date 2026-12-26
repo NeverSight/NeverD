@@ -4207,6 +4207,40 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, ADoubleCopiedToItsResultRegisterLeavesTheRest) {
+  // blend(n, d) adds in XMM1 and copies the register: the lane above the sum
+  // is what XMM1 held on entry, which is no part of the double it returns.
+  constexpr va_t Blend = Text;
+  std::vector<uint8_t> Code(0x10, 0xCC);
+  put(Code, Blend,
+      {0xF2, 0x48, 0x0F, 0x2A, 0xCF, // cvtsi2sd xmm1, rdi
+       0xF2, 0x0F, 0x58, 0xC8,       // addsd xmm1, xmm0
+       0x66, 0x0F, 0x28, 0xC1,       // movapd xmm0, xmm1
+       0xC3});                       // ret
+  const BinaryImage Img =
+      makeImportImage(std::move(Code), {{Blend, "blend"}}, {});
+  const std::string High = liftEntries(Img, {Blend});
+  EXPECT_EQ(High.find("__builtin_trap"), std::string::npos) << High;
+  {
+    SCOPED_TRACE(High);
+    compileAndRun(High + R"(
+int main(void) { return blend(5, 2.5) == 7.5 ? 0 : 1; }
+)");
+  }
+  // The LLVM route passes and returns the whole register.
+  const std::string Lanes = liftLLVMCEntries(Img, {Blend});
+  EXPECT_EQ(Lanes.find("__builtin_trap"), std::string::npos) << Lanes;
+  SCOPED_TRACE(Lanes);
+  compileAndRun(Lanes + R"(
+typedef uint64_t lanes __attribute__((vector_size(16)));
+int main(void) {
+  union { double d[2]; lanes v; } in = {{2.5, 0}}, out;
+  out.v = (lanes)blend(5, in.v);
+  return out.d[0] == 7.5 ? 0 : 1;
+}
+)");
+}
+
 TEST(SysVCallContract, ACalleeThatLeavesForUnknownCodeStillReadsItsArguments) {
   // size(db, p): `cmp rsi, [rdi+8]; jae other; mov eax, 0x80; ret; other:
   // mov rax, [rdi+0x18]; mov rdi, rsi; jmp rax`, as sqlite3DbMallocSize
