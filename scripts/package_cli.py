@@ -435,7 +435,6 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str) -> None:
     source_bin = bin_dir(prefix)
     dest_bin = payload / "bin"
     dest_bin.mkdir(parents=True)
-    cli_bins: list[Path] = []
     search = [source_bin, prefix, prefix / "lib"]
     if (prefix / "NeverD.app" / "Contents" / "Frameworks").is_dir():
         search.append(prefix / "NeverD.app" / "Contents" / "Frameworks")
@@ -444,21 +443,16 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str) -> None:
     for entry in sorted(source_bin.iterdir()):
         if entry.name in {"signature", "plugins"} or is_gui_name(entry.name) or is_qt_name(entry.name):
             continue
-        if entry.is_dir() and entry.name in {"sdk", "licenses"}:
-            shutil.copytree(entry, dest_bin / entry.name, symlinks=True)
-            continue
         if entry.is_dir():
+            if entry.name in {"sdk", "licenses"}:
+                shutil.copytree(entry, dest_bin / entry.name, symlinks=True)
             continue
         if is_cli_executable(entry) or entry.suffix.lower() in {".dylib", ".so", ".dll"}:
-            if is_qt_name(entry.name):
-                continue
             target = dest_bin / entry.name
             if entry.is_symlink():
                 target.symlink_to(os.readlink(entry))
             else:
                 shutil.copy2(entry, target)
-            if is_cli_executable(entry) or is_macho(entry) or is_elf(entry) or is_pe(entry):
-                cli_bins.append(target if not entry.is_symlink() else entry)
 
     runtime = collect_runtime(
         [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()],

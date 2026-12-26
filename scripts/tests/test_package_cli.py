@@ -6,6 +6,7 @@ from __future__ import annotations
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -85,6 +86,29 @@ class PackageCliTests(unittest.TestCase):
                                 for name in names))
             self.assertIn("neverd-3389.0.1-cli-windows-arm64/bin/neverd.exe", names)
             self.assertFalse(any(name.endswith("neverd-gui.exe") for name in names))
+
+    def test_staging_keeps_payload_and_filters_without_unused_source_probes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prefix = root / "stage"
+            bin_dir = prefix / "bin"
+            bin_dir.mkdir(parents=True)
+            for name in ("neverd.exe", "libsample.dll", "libsample.so",
+                         "libsample.dylib", "QtCore.dll", "unrelated.txt"):
+                (bin_dir / name).write_bytes(b"ordinary fixture")
+            for name in ("sdk", "licenses", "plugins"):
+                (bin_dir / name).mkdir()
+                (bin_dir / name / "marker").write_text(name)
+            payload = root / "payload"
+            payload.mkdir()
+            with mock.patch.object(pack, "magic", wraps=pack.magic) as probe:
+                pack.stage_payload(prefix, payload, "windows-x64")
+            files = {p.relative_to(payload / "bin").as_posix()
+                     for p in (payload / "bin").rglob("*") if p.is_file()}
+            self.assertEqual(files, {"neverd.exe", "libsample.dll", "libsample.so",
+                                     "libsample.dylib", "sdk/marker", "licenses/marker"})
+            for call in probe.call_args_list:
+                self.assertNotEqual(call.args[0].parent, bin_dir)
 
     def test_find_prefix_accepts_build_bin_and_install_trees(self):
         with tempfile.TemporaryDirectory() as directory:
