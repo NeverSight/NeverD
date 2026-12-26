@@ -15,6 +15,8 @@
 
 #include "FastTestImage.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
@@ -71,16 +73,55 @@ constexpr uint8_t Code[] = {
     0xcc, 0xcc, 0xcc, 0xcc, 0xc7, 0x07, 0x01, 0x00, 0x00, 0x00, 0xc3,
 };
 
+//   0x00 puts_back:      pushq %rbx; movq %rdi, %rbx; pushq %rsi; call sets;
+//                        popq %rsi; movq (%rbx), %rax; movq %rbx, %rdi;
+//                        callq *8(%rax); popq %rbx; ret
+//   0x20 gives_second:   pushq %rsi; call sets; popq %rax; ret
+//   0x30 reads_it:       pushq %rbx; movq %rdi, %rbx; call gives_second;
+//                        movq %rax, 8(%rbx); popq %rbx; ret
+//   0x40 pushes_later:   movl 8(%rdi), %edx; testl %edx, %edx; je 1f;
+//                        pushq %rdx; call sets; popq %rcx; 1: ret
+//   0x50 moves_second:   subq $8, %rsp; pushq %rdx; popq %rsi;
+//                        movq (%rdi), %rax; callq *16(%rax); addq $8, %rsp;
+//                        ret
+//   0x70 keeps_value:    pushq %rbx; movq %rdi, %rbx; pushq 8(%rdi);
+//                        call sets; popq %rsi; movq (%rbx), %rax;
+//                        movq %rbx, %rdi; callq *8(%rax); popq %rbx; ret
+//   0x90 starts_with:    popq %rsi; movq %rsp, %rdx; pushq %rax;
+//                        callq *(%rdi); hlt
+//   0xa0 sets:           movl $1, (%rdi); ret
+constexpr uint8_t KeptCode[] = {
+    0x53, 0x48, 0x89, 0xfb, 0x56, 0xe8, 0x96, 0x00, 0x00, 0x00, 0x5e, 0x48,
+    0x8b, 0x03, 0x48, 0x89, 0xdf, 0xff, 0x50, 0x08, 0x5b, 0xc3, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x56, 0xe8, 0x7a, 0x00,
+    0x00, 0x00, 0x58, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0x53, 0x48, 0x89, 0xfb, 0xe8, 0xe7, 0xff, 0xff, 0xff, 0x48, 0x89, 0x43,
+    0x08, 0x5b, 0xc3, 0xcc, 0x8b, 0x57, 0x08, 0x85, 0xd2, 0x74, 0x07, 0x52,
+    0xe8, 0x53, 0x00, 0x00, 0x00, 0x59, 0xc3, 0xcc, 0x48, 0x83, 0xec, 0x08,
+    0x52, 0x5e, 0x48, 0x8b, 0x07, 0xff, 0x50, 0x10, 0x48, 0x83, 0xc4, 0x08,
+    0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x53, 0x48, 0x89, 0xfb, 0xff, 0x77, 0x08, 0xe8,
+    0x24, 0x00, 0x00, 0x00, 0x5e, 0x48, 0x8b, 0x03, 0x48, 0x89, 0xdf, 0xff,
+    0x50, 0x08, 0x5b, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0x5e, 0x48, 0x89, 0xe2, 0x50, 0xff, 0x17, 0xf4, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xc7, 0x07, 0x01, 0x00, 0x00, 0x00, 0xc3,
+};
+
+BinaryImage image(llvm::ArrayRef<uint8_t> Bytes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.begin(), Bytes.end());
+  return Image;
+}
+
 const std::string &text() {
   static const std::string Whole = [] {
-    BinaryImage Image;
-    Image.Arch = Arch::X64;
-    Image.Bits = Bitness::Bits64;
-    Image.Format = BinaryFormat::ELF;
-    Image.Base = 0x400000;
-    fasttest::mapBytes(Image, ".text", Text,
-                       SegmentFlags::Readable | SegmentFlags::Executable,
-                       std::begin(Code), std::end(Code));
+    BinaryImage Image = image(Code);
     return fasttest::decompile(Image, {{Text, "calls_only"},
                                        {Text + 0x10, "leaves_by_jump"},
                                        {Text + 0x30, "stores_unread"},
@@ -94,9 +135,25 @@ const std::string &text() {
   return Whole;
 }
 
-void expectHas(const char *Name, std::initializer_list<const char *> Parts) {
-  const std::string Function = functionText(text(), Name);
-  ASSERT_FALSE(Function.empty()) << Name << "\n" << text();
+const std::string &keptText() {
+  static const std::string Whole = [] {
+    BinaryImage Image = image(KeptCode);
+    return fasttest::decompile(Image, {{Text, "puts_back"},
+                                       {Text + 0x20, "gives_second"},
+                                       {Text + 0x30, "reads_it"},
+                                       {Text + 0x40, "pushes_later"},
+                                       {Text + 0x50, "moves_second"},
+                                       {Text + 0x70, "keeps_value"},
+                                       {Text + 0x90, "starts_with"},
+                                       {Text + 0xa0, "sets"}});
+  }();
+  return Whole;
+}
+
+void expectHas(const char *Name, std::initializer_list<const char *> Parts,
+               const std::string &Whole = text()) {
+  const std::string Function = functionText(Whole, Name);
+  ASSERT_FALSE(Function.empty()) << Name << "\n" << Whole;
   for (const char *Part : Parts)
     EXPECT_NE(Function.find(Part), std::string::npos)
         << "missing: " << Part << "\n"
@@ -128,6 +185,47 @@ TEST(FastFrameRoom, APushWhoseWordIsReadKeepsItsRegister) {
   expectHas("gives_first", {"(void *", "/* rdi */)\n", "return "});
   expectHas("moves_by_stack", {"void *rsi)\n", "+ 0x10))(rsi);"});
   expectHas("passes_eight", {"/* r9 */)\n", "(rdi, 1, 2, 3, 4, 5);"});
+}
+
+// A register pushed over a call to be taken back into itself is still what
+// the function was passed, and so is one a caller reads the result of; one
+// pushed and popped into another register with no call between is copied; and
+// a value the function pushed is that value.
+TEST(FastFrameRoom, AWordTakenBackIsWhatWasPushed) {
+  expectHas(
+      "puts_back",
+      {"puts_back(void *rdi, ", "/* rsi */)\n", "sets(rdi);", "+ 8))(rdi, "},
+      keptText());
+  expectHas("gives_second",
+            {"gives_second(void *rdi, ", "/* rsi */)\n", "return "},
+            keptText());
+  expectHas("reads_it",
+            {"reads_it(void *rdi, uint64_t rsi)\n", "gives_second(rdi, rsi);"},
+            keptText());
+  expectHas("moves_second",
+            {"moves_second(void *rdi, uint64_t rsi, "
+             "uint64_t rdx)\n",
+             "+ 0x10))(rdi, rdx);"},
+            keptText());
+  expectHas(
+      "keeps_value",
+      {"keeps_value(void *rdi)\n", " = *(uint64_t *)(rdi + 8);", "+ 8))(rdi, "},
+      keptText());
+}
+
+// A register the function wrote before it pushes it for the room is nothing
+// the text keeps either.
+TEST(FastFrameRoom, ThePushMayFollowAWriteOfItsRegister) {
+  const std::string Function = functionText(keptText(), "pushes_later");
+  EXPECT_NE(Function.find("void pushes_later(void *rdi)\n"), std::string::npos)
+      << Function;
+  EXPECT_EQ(Function.find("rdx"), std::string::npos) << Function;
+}
+
+// The word at the stack pointer a function starts with is none it pushed: a
+// process finds the number of its arguments there.
+TEST(FastFrameRoom, WhatStoodOnTheStackIsNoRoom) {
+  expectHas("starts_with", {"*(uint64_t *)rdi)(rdi, v1, "}, keptText());
 }
 
 // What a repeated string instruction leaves in the registers it counts with

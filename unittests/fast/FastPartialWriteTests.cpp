@@ -111,6 +111,50 @@ constexpr uint8_t LowCode[] = {
     0xc7, 0x07, 0x01, 0x00, 0x00, 0x00, 0xc3,
 };
 
+//   masks_twice:     movb (%rdi), %al; andb $15, %al; movzbl %al, %eax;
+//                    andl $0x3f, %eax; ret
+//   masks_by_byte:   movb (%rdi), %dl; testq %rsi, %rsi; je 1f; movb $3, %dl;
+//                    1: movzbl 1(%rdi), %eax; andl %edx, %eax; ret
+//   keeps_test:      pushq %rbx; movq %rdi, %rbx; cmpq $7, (%rdi); sete %sil;
+//                    testq %rdx, %rdx; je 1f; movq (%rdi), %rax;
+//                    callq *8(%rax); xorl %esi, %esi;
+//                    1: movzbl %sil, %eax; popq %rbx; ret
+//   shifts_here:     movb (%rdi), %dl; movl %edx, %ecx; shll $2, %ecx;
+//                    movb %cl, 1(%rdi); ret
+//   keeps_for_later: movb (%rdi), %dl; testq %rsi, %rsi; je 1f; movb $3, %dl;
+//                    1: movl %edx, %eax; andl $15, %eax; movl %eax, 4(%rdi);
+//                    orl $64, %edx; pushq %rbx; call steps; popq %rbx; ret
+//   steps:           incl (%rdi); ret
+constexpr uint8_t ByteCode[] = {
+    0x8a, 0x07, 0x24, 0x0f, 0x0f, 0xb6, 0xc0, 0x83, 0xe0, 0x3f, 0xc3, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x8a, 0x17, 0x48, 0x85, 0xf6, 0x74, 0x02, 0xb2,
+    0x03, 0x0f, 0xb6, 0x47, 0x01, 0x21, 0xd0, 0xc3, 0x53, 0x48, 0x89, 0xfb,
+    0x48, 0x83, 0x3f, 0x07, 0x40, 0x0f, 0x94, 0xc6, 0x48, 0x85, 0xd2, 0x74,
+    0x08, 0x48, 0x8b, 0x07, 0xff, 0x50, 0x08, 0x31, 0xf6, 0x40, 0x0f, 0xb6,
+    0xc6, 0x5b, 0xc3, 0xcc, 0x8a, 0x17, 0x89, 0xd1, 0xc1, 0xe1, 0x02, 0x88,
+    0x4f, 0x01, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x8a, 0x17, 0x48, 0x85,
+    0xf6, 0x74, 0x02, 0xb2, 0x03, 0x89, 0xd0, 0x83, 0xe0, 0x0f, 0x89, 0x47,
+    0x04, 0x83, 0xca, 0x40, 0x53, 0xe8, 0x06, 0x00, 0x00, 0x00, 0x5b, 0xc3,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xff, 0x07, 0xc3,
+};
+
+std::string byteText() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Base;
+  fasttest::mapBytes(Image, ".text", Base + 0x1000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(ByteCode), std::end(ByteCode));
+  return fasttest::decompile(Image, {{Base + 0x1000, "masks_twice"},
+                                     {Base + 0x1010, "masks_by_byte"},
+                                     {Base + 0x1020, "keeps_test"},
+                                     {Base + 0x1040, "shifts_here"},
+                                     {Base + 0x1050, "keeps_for_later"},
+                                     {Base + 0x1070, "steps"}});
+}
+
 std::string lowText() {
   BinaryImage Image;
   Image.Arch = Arch::X64;
@@ -278,6 +322,37 @@ TEST(FastPartialWrite, AByteKeptOverACallIsNoArgumentOfIt) {
   expectHas(Text, "tests_byte",
             {"uint32_t tests_byte(void *rdi, uint64_t rsi)\n", "marks(rdi);"});
   expectHas(Text, "marks", {"void marks(void *rdi)\n"});
+}
+
+// The byte moved up is made of the byte; a mask of a masked byte adds
+// nothing where it keeps all of it; and what a byte is masked by reaches no
+// byte above.
+TEST(FastPartialWrite, AByteIsAllAMaskOrAShiftOfItReads) {
+  const std::string Text = byteText();
+  expectHas(Text, "shifts_here",
+            {"void shifts_here(uint8_t *rdi)\n", "rdi[1] = *rdi << 2;"});
+  expectHas(Text, "masks_twice", {"return *rdi & 0xf;"});
+  expectHas(Text, "masks_by_byte",
+            {"uint32_t masks_by_byte(uint8_t *rdi, uint64_t rsi)\n",
+             "return rdi[1] & (uint32_t)rdx;"});
+}
+
+// Where the convention widens what is passed, a condition a function keeps
+// in the low byte of a register it was passed something in is no part of
+// that and no argument of the call made meanwhile.
+TEST(FastPartialWrite, AConditionKeptInAnArgumentsRegisterIsItsOwn) {
+  const std::string Text = byteText();
+  expectHas(Text, "keeps_test",
+            {"\n    rsi = *(uint64_t *)rdi == 7;", "+ 8))(rdi);",
+             "return (uint8_t)rsi;"});
+}
+
+// What the register held above the byte, passed on only to a function not
+// read yet, is a parameter where that function takes it, and this one does
+// not.
+TEST(FastPartialWrite, WhatOnlyALaterFunctionCouldReadWaitsForIt) {
+  expectHas(byteText(), "keeps_for_later",
+            {"void keeps_for_later(void *rdi, uint64_t rsi)\n", "steps(rdi);"});
 }
 
 } // namespace

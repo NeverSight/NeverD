@@ -1024,7 +1024,7 @@ TEST(FastARM, AJumpEveryThumbOperationSharesGoesByTheAddress) {
                      std::begin(Ops), std::end(Ops));
   const std::string All = fasttest::decompile(Image, {{0x401000, "runs"}});
   const std::string Runs = functionText(All, "runs");
-  for (const char *Part : {"uint32_t runs(uint8_t *r0)\n",
+  for (const char *Part : {"uint32_t runs(uint8_t *r0)\n", "& 0xfffffffe) {\n",
                            "case 0x401010:", "case 0x401020:", "return r1;"})
     EXPECT_NE(Runs.find(Part), std::string::npos) << Part << "\n" << All;
 }
