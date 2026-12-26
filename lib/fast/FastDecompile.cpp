@@ -5295,11 +5295,14 @@ llvm::Error run(const BinaryImage &Image,
     };
     // What a function leaves in a result cell is a result only where it
     // writes the cell: a compiler that sees both functions leaves a value
-    // of its caller's there across the call.
+    // of its caller's there across the call. In the second cell it is the
+    // rest of a result that starts in the first, so a function with a way
+    // out that puts nothing in the first returns nothing in the second.
     const auto KeepCell = [&](size_t I, bool Second, uint8_t How = 1) {
       const uint32_t Cell =
           Second ? Registers.IntegerResultHigh : Registers.IntegerResult;
-      if (I != NoFunction && (Cell >= 64 || (Writes[I] >> Cell) & 1))
+      if (I != NoFunction && (Cell >= 64 || (Writes[I] >> Cell) & 1) &&
+          !(Second && Summaries[I].ResultUnset))
         Keep(I, How);
     };
     const auto KeepEntry = [&](va_t Address) {

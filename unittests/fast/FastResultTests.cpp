@@ -238,4 +238,32 @@ TEST(FastResult, ATestedCallResultMayBeReturned) {
       << Text;
 }
 
+// The second register of a result holds the rest of what starts in the
+// first. A function one way out of which puts nothing in the first has no
+// result, though a caller reads what it left in the second.
+//
+//   some:   testl %esi, %esi; je 1f; movq 8(%rdi), %rax;
+//           leaq 1(%rax), %rdx; movq %rdx, (%rdi); 1: ret
+//   caller: pushq %rbx; movq %rdi, %rbx; testl %esi, %esi; je 1f;
+//           call some; 1: movq %rdx, 16(%rbx); popq %rbx; ret
+TEST(FastResult, TheSecondRegisterAloneIsNoResult) {
+  constexpr uint8_t Pair[] = {
+      0x85, 0xf6, 0x74, 0x0b, 0x48, 0x8b, 0x47, 0x08, 0x48, 0x8d, 0x50, 0x01,
+      0x48, 0x89, 0x17, 0xc3, 0x53, 0x48, 0x89, 0xfb, 0x85, 0xf6, 0x74, 0x05,
+      0xe8, 0xe3, 0xff, 0xff, 0xff, 0x48, 0x89, 0x53, 0x10, 0x5b, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = Base - 0x1000;
+  fasttest::mapBytes(Image, ".text", Base,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Pair), std::end(Pair));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  const std::string Text = fasttest::decompile(
+      Image, {{Base + 0x00, "some"}, {Base + 0x10, "caller"}});
+  expectVoid(Text, "some");
+  EXPECT_EQ(functionText(Text, "some").find("return"), std::string::npos)
+      << Text;
+}
+
 } // namespace
