@@ -1296,8 +1296,15 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
     const int64_t Offset = Values.stackOffset(Address);
     const uint32_t After = Values.stackAfter(Address);
     storeInFrame(Offset, After, V);
-    if (After == 0)
+    if (After == 0) {
       Body->Blocks[Current].IncomingStored |= incomingWords(Offset, S.Size);
+      Body->FrameStores.push_back(Id);
+      if (const ValueNode &Kept = Values.node(V);
+          Kept.Kind == ValueKind::Entry && Kept.Size == Registers.AddressBytes)
+        Body->KeepsArguments |=
+            Kept.B != Graph->Entry || Graph->Blocks[Kept.B].PredCount != 0 ||
+            llvm::is_contained(Registers.IntegerArguments, Kept.A);
+    }
     // The slot the convention keeps the module register in now holds
     // this; a store that only overlaps it leaves it unknown.
     if (Registers.ModuleSave != UINT32_MAX)
@@ -3241,6 +3248,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     Out.KnownCount = static_cast<uint32_t>(Body->Facts.size()) - Out.FirstKnown;
   }
   // Reads of the block's one predecessor's memory continue under its order.
+  Out.FirstOrder = NextOrder + 1;
   Order =
       SinglePred != NoBlock ? Body->Blocks[SinglePred].OrderOut : ++NextOrder;
 

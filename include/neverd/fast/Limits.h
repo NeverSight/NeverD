@@ -270,6 +270,11 @@ inline constexpr unsigned kMaxCallTestNodes = 16;
 /// is counted from. An address of more says nothing of any.
 inline constexpr unsigned kMaxAddressTerms = 8;
 
+/// Slots of a function's frame followed as ones that hold an argument it was
+/// passed, one for each argument a slot may hold. A slot past these is a
+/// variable of which only its own reads tell anything.
+inline constexpr unsigned kMaxArgumentHomes = 64;
+
 /// Bytes from the start of a record that a field may lie at. A number of
 /// this size or more, added to a parameter in an address, is itself the
 /// address, as a device's registers are, and the parameter the index.

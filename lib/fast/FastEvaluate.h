@@ -304,6 +304,9 @@ struct BlockBody {
   uint32_t AssumedCount = 0;
   /// Its last call, or NoStatement.
   uint32_t LastCall = NoStatement;
+  /// The memory orders from this one up to OrderOut are its own: those it
+  /// made, and none where OrderOut is lower.
+  uint32_t FirstOrder = 0;
   /// The cells below 64 that hold, where it ends, what one of its calls
   /// left in them, and whether the wider cells a call does not preserve do.
   uint64_t Lost = 0;
@@ -415,6 +418,13 @@ struct FunctionBody {
   /// A call's second integer result was read in the block that made it.
   bool ReadSecondResults = false;
   std::vector<Statement> Statements;
+  /// The stores to the frame at an offset known from where the function
+  /// starts, by statement, in order.
+  std::vector<uint32_t> FrameStores;
+  /// One of those may keep an integer argument: as wide as an address, it
+  /// stores what an argument register holds where a block starts, or another
+  /// register where a block that control reaches again or later does.
+  bool KeepsArguments = false;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
   /// Sorted incoming and outgoing facts share storage. A successor with
@@ -443,6 +453,8 @@ struct FunctionBody {
     ReadSecondResults = false;
     Module = NoValue;
     Statements.clear();
+    FrameStores.clear();
+    KeepsArguments = false;
     Operands.clear();
     Outs.clear();
     Facts.clear();

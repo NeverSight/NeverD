@@ -19483,6 +19483,19 @@ or taken from it, is the pointer still, and the assignment moves it as one:
 them, stays a number; what a call merely leaves in it the text assigns
 nothing of.
 
+A slot of the frame holds the parameter in the same way. Code compiled
+without optimization keeps each parameter in a slot from its start, reads it
+back from there in every later block and gives it from there to its other
+variables; optimized code keeps one there across a call. Every slot that a
+store gives a whole argument as wide as an address is followed
+(`ParameterReads::isHeld`): a read of it is the argument where some path leads
+there with the argument still in the slot, as the function was passed it or
+moved in that slot, and any other store that reaches into the slot ends it.
+What the function reads, writes or passes on through such a read it does with
+the parameter, for its own heading and for its callers. A slot that may hold
+either of two arguments says nothing of them. A function that stores no
+argument in its frame is not searched for this.
+
 The first pass takes a call to lose every register its callee may write,
 and the text pass finds some of them kept, so the text can read more bytes
 of a register than the callers were told. A function whose text does is

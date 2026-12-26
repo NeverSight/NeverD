@@ -83,6 +83,257 @@ bool ParameterReads::isCopy(Value V, unsigned &Position) const {
   return false;
 }
 
+void ParameterReads::findHomes() {
+  if (HomesKnown)
+    return;
+  HomesKnown = true;
+  Homes.clear();
+  Holding.clear();
+  Always = 0;
+  if (!Body->KeepsArguments)
+    return;
+  const unsigned Word = Registers.AddressBytes;
+  const auto Add = [&](int64_t Offset, unsigned Position) {
+    if (Homes.size() == limits::kMaxArgumentHomes ||
+        llvm::any_of(Homes, [&](const Home &H) {
+          return H.Offset == Offset && H.Position == Position;
+        }))
+      return false;
+    Homes.push_back({Offset, static_cast<uint8_t>(Position)});
+    return true;
+  };
+  // The argument a stored value is, where a register still holds it.
+  const auto InRegister = [&](Value V, unsigned &Position) {
+    return (isArgument(V, Position) || isCopy(V, Position)) &&
+           Position < kParameterFacts;
+  };
+  // The slots given what another one holds, and that other one.
+  llvm::SmallVector<std::pair<int64_t, int64_t>, 16> Given;
+  for (const uint32_t I : Body->FrameStores) {
+    const Statement &S = Body->Statements[I];
+    if (S.Size != Word)
+      continue;
+    if (unsigned Position = 0; InRegister(S.B, Position))
+      Add(Values.stackOffset(S.A), Position);
+    else if (const std::optional<int64_t> From = slotRead(S.B))
+      Given.emplace_back(Values.stackOffset(S.A), *From);
+  }
+  if (Homes.empty())
+    return;
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (const auto &[To, From] : Given)
+      for (size_t K = 0; K != Homes.size(); ++K)
+        if (Homes[K].Offset == From)
+          Changed |= Add(To, Homes[K].Position);
+  }
+  // The stores that reach into one of these slots, those of a block after
+  // one another, each with a bit for every slot it does.
+  struct Reaching {
+    uint32_t Statement;
+    uint64_t Slots;
+  };
+  llvm::SmallVector<Reaching, 32> Stores;
+  uint64_t Once = 0, Again = 0;
+  for (const uint32_t I : Body->FrameStores) {
+    const Statement &S = Body->Statements[I];
+    const int64_t Offset = Values.stackOffset(S.A);
+    uint64_t Slots = 0;
+    for (size_t K = 0; K != Homes.size(); ++K)
+      if (Offset < Homes[K].Offset + int64_t(Word) &&
+          Homes[K].Offset < Offset + int64_t(S.Size))
+        Slots |= uint64_t(1) << K;
+    if (!Slots)
+      continue;
+    Stores.push_back({I, Slots});
+    Again |= Once & Slots;
+    Once |= Slots;
+  }
+  // A slot of the function's own, or of the room its caller keeps for the
+  // registers it passes, has nothing to read before something is stored
+  // there: where one store alone reaches into it, it holds what that one
+  // gives it wherever it is read. What gives another slot the argument was
+  // found before it.
+  const int64_t Passed = Registers.StackArgumentsAtEntry;
+  for (size_t K = 0; K != Homes.size(); ++K) {
+    const uint64_t Bit = uint64_t(1) << K;
+    const Home &H = Homes[K];
+    if ((Again & Bit) || (H.Offset >= 0 && (!Registers.CallerHomesArguments ||
+                                            H.Offset < int64_t(Word) ||
+                                            H.Offset + int64_t(Word) > Passed)))
+      continue;
+    const auto Only = llvm::find_if(
+        Stores, [&](const Reaching &Store) { return Store.Slots & Bit; });
+    const Value Stored = Body->Statements[Only->Statement].B;
+    unsigned Position = 0;
+    if ((InRegister(Stored, Position) || isHeld(Stored, Position)) &&
+        Position == H.Position)
+      Always |= Bit;
+  }
+  if (Always == Once)
+    return;
+  // Whether the value \p S stores in the slot of \p H, whole, is the
+  // argument kept there: the argument itself, what a slot that can hold it is
+  // read as, or what this slot held with other values added or taken.
+  const auto Keeps = [&](const Statement &S, const Home &H) {
+    if (S.Size != Word || Values.stackOffset(S.A) != H.Offset)
+      return false;
+    if (unsigned Position = 0; InRegister(S.B, Position))
+      return Position == H.Position;
+    const auto Holds = [&](Value V, bool Here) {
+      const std::optional<int64_t> From = slotRead(V);
+      const uint32_t Order = Values.node(V).B;
+      if (!From || Order >= Holding.size())
+        return false;
+      const uint64_t Held = Always | Holding[Order];
+      for (size_t K = 0; K != Homes.size(); ++K)
+        if (Homes[K].Offset == *From && Homes[K].Position == H.Position &&
+            (!Here || Homes[K].Offset == H.Offset) && ((Held >> K) & 1))
+          return true;
+      return false;
+    };
+    if (Holds(S.B, /*Here=*/false))
+      return true;
+    // The block that gives the slot the argument and moves it there stores
+    // the sum: it knows what the slot holds without a read of it.
+    return isMoved(S.B, [&](Value V) {
+      unsigned Position = 0;
+      return Holds(V, /*Here=*/true) ||
+             (InRegister(V, Position) && Position == H.Position);
+    });
+  };
+  uint32_t Orders = 0;
+  for (uint32_t Id : Graph->Order)
+    Orders = std::max(Orders, Body->Blocks[Id].OrderOut);
+  Holding.assign(size_t(Orders) + 1, 0);
+  // Forward, to a fixed point: a bit is only ever added. The blocks are read
+  // again only for one that leaves a block before it in the order what that
+  // one was not entered with. The orders of a block follow one another, and
+  // each says what the stores before it left; one it goes on with from its
+  // one predecessor says what that one left.
+  struct State {
+    uint64_t In = 0;
+    uint64_t Out = 0;
+    uint32_t First = 0;
+    uint32_t Count = 0;
+  };
+  llvm::SmallVector<State, 64> States(Graph->Blocks.size());
+  for (size_t I = 0; I != Stores.size(); ++I)
+    if (State &Own = States[Body->Statements[Stores[I].Statement].Block];
+        !Own.Count++)
+      Own.First = static_cast<uint32_t>(I);
+  for (bool Grown = true; Grown;) {
+    Grown = false;
+    for (uint32_t Id : Graph->Order) {
+      const Block &At = Graph->Blocks[Id];
+      State &Own = States[Id];
+      uint64_t Now = 0;
+      for (uint32_t Pred : Graph->preds(At))
+        Now |= States[Pred].Out;
+      Own.In = Now;
+      uint32_t Order = Body->Blocks[Id].FirstOrder;
+      const auto UpTo = [&](uint32_t Last) {
+        for (; Order <= Last; ++Order)
+          Holding[Order] |= Now;
+      };
+      for (const Reaching &Store :
+           llvm::ArrayRef(Stores).slice(Own.First, Own.Count)) {
+        const Statement &S = Body->Statements[Store.Statement];
+        UpTo(S.Order);
+        uint64_t Kept = 0;
+        for (uint64_t Left = Store.Slots; Left; Left &= Left - 1)
+          if (const unsigned K = llvm::countr_zero(Left); Keeps(S, Homes[K]))
+            Kept |= uint64_t(1) << K;
+        Now = (Now & ~Store.Slots) | Kept;
+      }
+      UpTo(Body->Blocks[Id].OrderOut);
+      const bool Grows = (Now & ~Own.Out) != 0;
+      Own.Out |= Now;
+      if (Grows && !Graph->Topological)
+        Graph->forEachSuccessor(At, [&](uint32_t To) {
+          Grown |= Graph->Blocks[To].OrderIndex <= At.OrderIndex &&
+                   (Own.Out & ~States[To].In) != 0;
+        });
+    }
+  }
+}
+
+std::optional<int64_t> ParameterReads::slotRead(Value V) const {
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Load || N.Aux != 0 ||
+      N.Size != Registers.AddressBytes || !Values.isStack(N.A))
+    return std::nullopt;
+  return Values.stackOffset(N.A);
+}
+
+bool ParameterReads::isMoved(Value V,
+                             llvm::function_ref<bool(Value)> Is) const {
+  for (unsigned Looked = 0; Looked != limits::kMaxAddressTerms; ++Looked) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Operation || N.B == NoValue ||
+        (N.Opcode != NdOp::INT_ADD && N.Opcode != NdOp::INT_SUB))
+      return false;
+    if (Is(N.A) || (N.Opcode == NdOp::INT_ADD && Is(N.B)))
+      return true;
+    V = N.A;
+  }
+  return false;
+}
+
+bool ParameterReads::isHeld(Value V, unsigned &Position) const {
+  if (Homes.empty())
+    return false;
+  const std::optional<int64_t> Offset = slotRead(V);
+  if (!Offset)
+    return false;
+  const uint32_t Order = Values.node(V).B;
+  const uint64_t Held =
+      Always | (Order < Holding.size() ? Holding[Order] : uint64_t(0));
+  if (!Held)
+    return false;
+  bool Found = false;
+  for (size_t K = 0; K != Homes.size(); ++K) {
+    if (Homes[K].Offset != *Offset || !((Held >> K) & 1))
+      continue;
+    if (Found)
+      return false;
+    Found = true;
+    Position = Homes[K].Position;
+  }
+  return Found;
+}
+
+bool ParameterReads::addsHeld(Value Address) const {
+  if (Homes.empty())
+    return false;
+  // Most addresses are one value, or a number of bytes from it.
+  for (;; Address = Values.node(Address).A) {
+    const ValueNode &N = Values.node(Address);
+    if (unsigned Position = 0; N.Kind == ValueKind::Load)
+      return isHeld(Address, Position);
+    if (N.Kind != ValueKind::Operation || N.Opcode != NdOp::INT_ADD ||
+        N.B == NoValue)
+      return false;
+    if (!Values.isConstant(N.B))
+      break;
+  }
+  llvm::SmallVector<Value, 8> Terms{Address};
+  for (unsigned Looked = 0; !Terms.empty(); ++Looked) {
+    if (Looked == limits::kMaxAddressTerms)
+      return true;
+    const Value V = Terms.pop_back_val();
+    if (unsigned Position = 0; isHeld(V, Position))
+      return true;
+    if (const ValueNode &N = Values.node(V); N.Kind == ValueKind::Operation &&
+                                             N.Opcode == NdOp::INT_ADD &&
+                                             N.B != NoValue) {
+      Terms.push_back(N.A);
+      Terms.push_back(N.B);
+    }
+  }
+  return false;
+}
+
 bool ParameterReads::assigns(uint32_t Cell) const {
   const uint32_t Results[3] = {Registers.IntegerResult,
                                Registers.IntegerResultHigh,
@@ -134,6 +385,8 @@ void ParameterReads::widths(
   if (Graph->Entry == NoBlock)
     return;
   const unsigned Integers = Registers.IntegerArguments.size();
+  if (Passes)
+    findHomes();
   // Only an argument register the function is entered with a value in,
   // and something reads the low bytes of, can be a narrower parameter. The
   // values record each such read, and a destination that reads the low
@@ -190,11 +443,12 @@ void ParameterReads::widths(
            K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
         unsigned From = 0;
         if (!isArgument(Operands[K], From, /*Variable=*/true)) {
-          // An argument kept in another register and passed on from there
-          // was read whole to be kept; where it is passed on to still says
-          // what it is.
-          if (Passes && isCopy(Operands[K], From) && From < kParameterFacts &&
-              !destination(S))
+          // An argument kept in another register, or in the frame, and passed
+          // on from there was read whole to be kept; where it is passed on
+          // to still says what it is.
+          if (Passes &&
+              (isCopy(Operands[K], From) || isHeld(Operands[K], From)) &&
+              From < kParameterFacts && !destination(S))
             Passes->push_back({S.Target, S.ThroughSlot,
                                static_cast<uint8_t>(From),
                                static_cast<uint8_t>(K)});
@@ -433,27 +687,30 @@ uint64_t ParameterReads::places(const Candidate &W, bool &Unplaced) const {
   return Mask;
 }
 
-void ParameterReads::accesses(
-    llvm::ArrayRef<Candidate> Candidates,
-    std::vector<std::pair<Value, uint8_t>> &Out) const {
+void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
+                              std::vector<std::pair<Value, uint8_t>> &Out) {
   Out.clear();
+  findHomes();
   uint64_t Mask = 0;
   bool Unplaced = false;
   for (const Candidate &W : Candidates)
     Mask |= places(W, Unplaced);
   if (Unplaced)
     Mask = ~uint64_t(0);
+  const auto Reads = [&](Value Address) {
+    return (Flow->leaves(Address) & Mask) != 0 || addsHeld(Address);
+  };
   // The stores first: they are few, and where no read is made from one of
   // the registers either, the values are not walked.
   for (const Statement &S : Body->Statements)
     if (S.Kind == StatementKind::Store && S.Space == 0 &&
-        (Flow->leaves(S.A) & Mask) && !Values.isStack(S.A))
+        !Values.isStack(S.A) && Reads(S.A))
       Out.emplace_back(S.A, S.Size);
-  if (!(Flow->loadLeaves() & Mask))
+  if (!(Flow->loadLeaves() & Mask) && Homes.empty())
     return;
   for (const Value V : Values.loads())
     if (const ValueNode &N = Values.node(V);
-        N.Aux == 0 && (Flow->leaves(N.A) & Mask) && !Values.isStack(N.A))
+        N.Aux == 0 && !Values.isStack(N.A) && Reads(N.A))
       Out.emplace_back(N.A, N.Size);
 }
 
@@ -596,6 +853,7 @@ void ParameterReads::pointers(
     llvm::ArrayRef<uint8_t> LeftOut, bool Records) {
   if (Candidates.empty())
     return;
+  findHomes();
   enum : uint8_t {
     Byte = ParameterFact::ReadsByte,
     Other = ParameterFact::ReadsOther,
@@ -616,11 +874,15 @@ void ParameterReads::pointers(
     InRegisters |= Places(W);
   }
   const auto MayName = [&](Value V) {
-    return Unplaced || (Flow->leaves(V) & InRegisters) != 0 ||
-           (InSlots && V < ValueBits.size() && (ValueBits[V] & MemoryBit));
+    if (Unplaced || (Flow->leaves(V) & InRegisters) != 0)
+      return true;
+    const bool Known = V < ValueBits.size();
+    if (Known && !(ValueBits[V] & MemoryBit))
+      return false;
+    return (Known && InSlots) || addsHeld(V);
   };
   // The candidate \p V is the variable of: its register as a block was
-  // entered with it, or the slot it is kept in.
+  // entered with it, or the slot it is kept in, or another that can hold it.
   const auto Variable = [&](Value V) -> Candidate * {
     const ValueNode &N = Values.node(V);
     if (N.Kind == ValueKind::Entry) {
@@ -634,6 +896,10 @@ void ParameterReads::pointers(
       for (Candidate &W : Candidates)
         if (W.Kept && W.Home == Offset)
           return &W;
+      if (unsigned Position = 0; isHeld(V, Position))
+        for (Candidate &W : Candidates)
+          if (W.Cell == Registers.IntegerArguments[Position])
+            return &W;
     }
     return nullptr;
   };
@@ -790,7 +1056,8 @@ void ParameterReads::pointers(
     const Statement &S = Body->Statements[I];
     // A block whose statements read none of their registers passes none
     // of those.
-    if ((!InSlots && !Unplaced && !(Flow->reads(S.Block) & InRegisters)) ||
+    if ((!InSlots && !Unplaced && Homes.empty() &&
+         !(Flow->reads(S.Block) & InRegisters)) ||
         (I < LeftOut.size() && LeftOut[I]))
       continue;
     const llvm::ArrayRef<Value> Operands = Body->operands(S);

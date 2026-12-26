@@ -1559,6 +1559,39 @@ TEST(FastDecompile, ALandingPadNamesTheExceptionAndTheRegistersKept) {
   }
 }
 
+// An argument kept in a slot nothing else is stored to is what every read of
+// the slot gives, one in a landing pad too, which no path of the function
+// leads to.
+TEST(FastDecompile, ALandingPadReadsTheArgumentKeptInTheFrame) {
+  constexpr uint8_t Code[] = {
+      0x53,                         // 0x401000 f: push rbx
+      0x48, 0x83, 0xec, 0x10,       //   sub rsp, 0x10
+      0x48, 0x89, 0xfb,             //   mov rbx, rdi
+      0x85, 0xf6,                   //   test esi, esi
+      0x74, 0x05,                   //   je 0x401011
+      0xe8, 0x2f, 0,    0,    0,    //   call g
+      0x48, 0x89, 0x5c, 0x24, 0x08, // 0x401011: mov [rsp+8], rbx
+      0xe8, 0x25, 0,    0,    0,    //   call g
+      0x48, 0x83, 0xc4, 0x10,       //   add rsp, 0x10
+      0x5b,                         //   pop rbx
+      0xc3,                         //   ret
+      0x48, 0x8b, 0x5c, 0x24, 0x08, // 0x401021 pad: mov rbx, [rsp+8]
+      0xc6, 0x03, 0x00,             //   mov byte [rbx], 0
+      0x0f, 0x0b,                   //   ud2
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, //
+      0xcc,                         // to 0x401040
+      0xc3,                         // 0x401040 g: ret
+  };
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401016, 0x40101b}}, 0x401021});
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "f"}, {0x401040, "g"}});
+  EXPECT_NE(Out.find("f(uint8_t *rdi, "), std::string::npos) << Out;
+}
+
 // The exception object and selector a pad starts with are the blocks' that
 // only pads lead to: the catch and the cleanup past a test of the selector,
 // and a block two pads of one function both jump to.

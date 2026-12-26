@@ -28,9 +28,11 @@
 #include "FastValue.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -63,6 +65,7 @@ public:
     this->Settled = Settled;
     this->Transfers = Transfers;
     findCopies();
+    HomesKnown = false;
   }
 
   /// Whether the text assigns \p Cell: a block leaves in it, for a later
@@ -99,6 +102,11 @@ public:
   /// function keeps an integer argument register in (findCopies), and then
   /// the position of that argument.
   bool isCopy(Value V, unsigned &Position) const;
+  /// Whether \p V is a read of a slot of the frame that can hold there an
+  /// integer argument as wide as an address, as the function was passed it or
+  /// moved in that slot (findHomes), and then the position of that argument.
+  /// A slot that can hold either of two there is read as neither.
+  bool isHeld(Value V, unsigned &Position) const;
 
   /// Sets \p Bytes, by cell, to the low bytes the function reads of each
   /// integer argument register it is entered with, 1, 2 or 4, where every
@@ -167,9 +175,13 @@ public:
   /// of \p Candidates may be read in, which are all that say anything of
   /// them. Nothing is walked where no address is made from one.
   void accesses(llvm::ArrayRef<Candidate> Candidates,
-                std::vector<std::pair<Value, uint8_t>> &Out) const;
+                std::vector<std::pair<Value, uint8_t>> &Out);
 
 private:
+  /// Whether \p V is a value \p Is answers for with others added or taken.
+  bool isMoved(Value V, llvm::function_ref<bool(Value)> Is) const;
+  /// The slot of the frame \p V reads, whole and as wide as an address.
+  std::optional<int64_t> slotRead(Value V) const;
   /// The registers \p W may be read in, as a mask of the cells the flow
   /// tracks: its own, and those the function keeps it in. \p Unplaced is
   /// set where the flow has no bit for one.
@@ -202,6 +214,29 @@ private:
   /// (arrives).
   llvm::SmallVector<std::pair<uint32_t, uint32_t>, 4> Copies;
   void findCopies();
+  /// A slot of the frame that some store gives an integer argument register
+  /// as wide as an address: code compiled without optimization keeps each
+  /// parameter in one from its start and copies it from there to its other
+  /// variables, and optimized code keeps one there across a call.
+  struct Home {
+    int64_t Offset;
+    uint8_t Position;
+  };
+  llvm::SmallVector<Home, 8> Homes;
+  /// By memory order, which every read of memory names: a bit for each of
+  /// Homes that some path leads to that order with the argument still in the
+  /// slot. Any other store that reaches into the slot ends it.
+  std::vector<uint64_t> Holding;
+  /// Those of Homes that hold the argument wherever they are read, which
+  /// Holding need not say.
+  uint64_t Always = 0;
+  bool HomesKnown = false;
+  /// Finds the above for the body start() was given, the first time one of
+  /// the calls below needs it.
+  void findHomes();
+  /// Whether a read isHeld() answers for is \p Address or one of the terms it
+  /// is the sum of, or may be: not every term of a long sum is looked at.
+  bool addsHeld(Value Address) const;
   /// By cell: one more than its position among the integer argument
   /// registers, or zero.
   std::vector<uint8_t> PositionOf;
