@@ -2675,13 +2675,26 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
   std::vector<Rewrite> Rewrites;
   bool Valid = true;
   const auto Observed = observedMedSourceEntryRegisters(Func, Hint);
+  // A naked save reads the vector bank as machine state, not as extra
+  // C arguments. Only the validated one-pointer context declaration can
+  // claim this exception. Keep checking every incoming integer carrier.
+  const bool PhysicalVectors =
+      Func.AArch64SVEContextRestore && TheArch == Arch::AArch64 &&
+      Hint.ReturnType->Kind == NdTypeKind::Void && Parameters.size() == 1 &&
+      Parameters.front().Type->Kind == NdTypeKind::Ptr &&
+      Parameters.front().Location.Kind != SourceABICarrierKind::Stack &&
+      TRI.regToArgIdx(Parameters.front().Location.RegisterOffset) == 0;
+  const auto sourceInput = [&](uint64_t Reg) {
+    return (!Observed || Observed->count(Reg)) &&
+           !(PhysicalVectors && TRI.isFPArgReg(Reg));
+  };
   bool HasGenericStack = false;
   for (const auto &P : Func.Params)
     HasGenericStack |= P.RegOff == kNoParamReg;
   for (const auto &P : Func.Params)
     if (P.Id >= 0 && P.RegOff != kNoParamReg &&
         RegisterParameter(P.RegOff) < 0 && !HasGenericStack &&
-        (!Observed || Observed->count(P.RegOff)))
+        sourceInput(P.RegOff))
       Valid = false;
   for (auto &Block : Func.Blocks) {
     for (auto &Op : Block.Ops) {
@@ -2813,7 +2826,7 @@ void inferMedTypes(MedFunc &Func, Arch TheArch,
           !UsedRegisters.count({Op.Output.Id, Op.Output.SSAVer}))
         continue;
       const auto Register = Op.Output.RegOff;
-      if (Observed && !Observed->count(Register))
+      if (!sourceInput(Register))
         continue;
       if ((TRI.regToArgIdx(Register) >= 0 ||
            std::find(TRI.FPParamRegs.begin(), TRI.FPParamRegs.end(),

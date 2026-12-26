@@ -45,6 +45,14 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       llvm::all_of(Hash, llvm::isHexDigit))
     Name = Base;
   using ABI = AArch64LinuxRoutineABI;
+  // Only these hyp assembly entries have the same contract in both
+  // namespaces. Do not apply host ABI rules to arbitrary nVHE helpers.
+  if (auto Hyp = Name;
+      Hyp.consume_front("__kvm_nvhe_") &&
+      (Hyp == "__guest_enter" || Hyp == "__guest_exit" ||
+       Hyp == "__guest_exit_panic" || Hyp == "__fpsimd_save_state" ||
+       Hyp == "__fpsimd_restore_state"))
+    Name = Hyp;
   // Fixed-width KASAN callbacks take just the address. Only the N forms
   // take a byte count. Do not match the reporting hooks or arbitrary clones.
   if (auto Access = Name; Access.consume_front("__asan_load") ||
@@ -98,7 +106,9 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
       .Case("copy_page", ABI::CopyPage)
       .Case("copy_highpage", ABI::CopyHighPage)
       .Case("copy_user_highpage", ABI::CopyUserHighPage)
-      .Cases({"fpsimd_save_state", "fpsimd_load_state"}, ABI::FPSIMDContext)
+      .Cases({"fpsimd_save_state", "fpsimd_load_state", "__fpsimd_save_state",
+              "__fpsimd_restore_state"},
+             ABI::FPSIMDContext)
       .Case("cpu_switch_to", ABI::TaskContextSwitch)
       .Case("__cpu_suspend_enter", ABI::SuspendEnter)
       .Cases({"cpu_do_suspend", "cpu_do_resume"}, ABI::SuspendRegisters)
@@ -157,8 +167,6 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
               "finish_ret_to_user",
               "__guest_exit",
               "__guest_exit_panic",
-              "abort_guest_exit_start",
-              "abort_guest_exit_end",
               "el0_sync",
               "el0_irq",
               "el0_error",
@@ -726,7 +734,7 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   };
   std::optional<size_t> Text, AltStart, AltEnd, BugStart, BugEnd, Banner;
   std::optional<size_t> StartText, CreateTables, EnableMMU, NopCallback;
-  std::optional<size_t> JumpStart, JumpEnd;
+  std::optional<size_t> JumpStart, JumpEnd, KVMExStart, KVMExEnd;
   std::optional<size_t> BSSStart, BSSStop, EData, ReadOnlyStart, ReadOnlyEnd;
   const auto FlatEntry = flatBootEntry(Bytes);
   ImageMarkers Image;
@@ -791,8 +799,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
           break;
         case 'a':
           if (!matches("alt_cb_patch_nops") && !matches("arm64_notify_") &&
-              !matches("arm64_serror_panic") && !matches("abort_guest_exit_") &&
-              !matches("arch_cpu_idle") && !matches("arch_local_irq_enable"))
+              !matches("arm64_serror_panic") && !matches("arch_cpu_idle") &&
+              !matches("arch_local_irq_enable"))
             continue;
           break;
         case 'b':
@@ -911,6 +919,12 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       continue;
     const llvm::StringRef Symbol = llvm::StringRef(Name).drop_front();
     const char Type = Name.front();
+    if (Type == 'T' || Type == 'R') {
+      if (Symbol == "__start___kvm_ex_table")
+        KVMExStart = I;
+      else if (Symbol == "__stop___kvm_ex_table")
+        KVMExEnd = I;
+    }
     // A linker assignment inherits the preceding output section's type.
     // The page directories follow either data or executable trampoline text.
     if ((llvm::StringRef("TDRB").contains(Type) && isLinkerAddress(Symbol)) ||
@@ -1122,6 +1136,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     Symbols.BugTable = address(*BugStart);
   if (BugEnd)
     Symbols.BugTableEnd = address(*BugEnd);
+  if (KVMExStart && KVMExEnd) {
+    Symbols.KVMExStart = address(*KVMExStart);
+    Symbols.KVMExEnd = address(*KVMExEnd);
+  }
   if (JumpStart)
     Symbols.JumpTable = address(*JumpStart);
   if (JumpEnd)
@@ -1418,7 +1436,8 @@ void KernelSymbols::forEachAddress(
   }
 }
 
-std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
+std::optional<Symbol>
+KernelSymbols::textSymbolAtOrBefore(va_t Address, bool LocalLabel) const {
   if (Address < ImageBase || Address - ImageBase > InvalidVA - LinkText)
     return std::nullopt;
   const size_t Count = count();
@@ -1441,6 +1460,8 @@ std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
     return std::nullopt;
   while (First && linkedAddress(First - 1) == Begin)
     --First;
+  if (LocalLabel && (Next - First != 1 || Begin != LinkAddress))
+    return std::nullopt;
   const size_t Group = First / MarkerStride;
   size_t Pos = marker(Group);
   for (size_t I = Group * MarkerStride; I < Next; ++I) {
@@ -1449,7 +1470,8 @@ std::optional<Symbol> KernelSymbols::textSymbolAtOrBefore(va_t Address) const {
       continue;
     KernelName Name;
     if (expandName(Encoded, Tokens, Name) &&
-        llvm::StringRef("TtWw").contains(Name.front())) {
+        (LocalLabel ? Name.front() == 't'
+                    : llvm::StringRef("TtWw").contains(Name.front()))) {
       Symbol S;
       S.Name = llvm::StringRef(Name).drop_front().str();
       S.Addr = ImageBase + (Begin - LinkText);

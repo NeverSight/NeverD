@@ -42,6 +42,15 @@ patch range. Check that storage bytes never claim an independent entry or
 contribute to the function's contiguous extent. A callback record requires
 its callback's patch behavior. [Linux patch application](https://github.com/torvalds/linux/blob/v5.10/arch/arm64/kernel/alternative.c)
 
+For KVM guest exits compare `arch/arm64/kvm/hyp/entry.S` and the
+`_kvm_extable` macro to both signed displacements in each record. The two
+local PCs straddle a single ISB. Neither is a C function, and the first RET
+is not the end of the fixup. Check that both relocated PCs reach the same
+exception handler, that ELR/ESR/SPSR and the saved exit code survive, and
+that RAS bytes remain in the replacement subsection. Keep the following
+FPSIMD functions separate even without BTI. Test VHE and nVHE separately;
+a stripped namespace is not evidence for borrowing the other's symbols.
+
 Check `alt_cb_patch_nops` by exact executable entry, callback bit, zero
 replacement length and a one-word B at the site. Do not follow callback code
 as a patch body. Check both successor addresses, an interior callback
