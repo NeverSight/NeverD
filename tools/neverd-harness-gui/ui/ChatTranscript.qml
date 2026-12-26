@@ -382,7 +382,10 @@ ListView {
         if (row < 0) return
         rememberReading()
         moveToRow(row)
-        followTail = atYEnd
+        // A recycled question can still have its one-line height here.
+        // Following the provisional end would scroll past the first line
+        // once Qt measures the question and the replies below it.
+        destination = {row, point: {id}, prompt: true}
     }
     function moveToRow(row) {
         stopReadingMotion()
@@ -450,6 +453,11 @@ ListView {
         destination = null
         if (!target || messages[target.row]?.id !== target.point.id) return
         forceLayout()
+        if (target.prompt) {
+            positionViewAtIndex(target.row, ListView.Beginning)
+            followTail = atYEnd
+            return
+        }
         const body = itemAtIndex(target.row)?.messageBody
         if (!body) return
         const start = Math.min(body.length, target.point.start)

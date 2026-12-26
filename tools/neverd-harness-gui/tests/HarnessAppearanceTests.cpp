@@ -11547,6 +11547,8 @@ Item {
         objectName: "thread"
         onFocusComposerRequested: input.forceActiveFocus()
         width: 360; height: 310
+        // Force the repeated prompt to be laid out again on return.
+        cacheBuffer: 0
         messages: [
             {id:"1", role:"user", text:"Alpha\nbeta @"},
             {id:"2", role:"user", text:"旅行 Notes"},
@@ -11692,14 +11694,24 @@ Item {
     QTRY_VERIFY(!visible());
     // The newest copy is message 7. The next two rows may extend below
     // the viewport, so reaching this question need not mean reaching the end.
-    QQmlExpression newest(qmlContext(thread), thread,
-                          "itemAtIndex(6)?.messageBody");
+    // Wait for layout and check the requested row is aligned at the top
+    // or clamped at the end before checking the message body.
+    QQmlExpression newest(qmlContext(thread), thread, R"(
+      (() => {
+        const row = itemAtIndex(6)
+        if (destination || !row || row.entry.id !== "7") return null
+        const top = row.y - contentY
+        if (top < -1 || top + row.height > height + 1) return null
+        return top <= 1 || atYEnd ? row.messageBody : null
+      })()
+    )");
     const auto questionInView = [&] {
       auto *body = newest.evaluate().value<QQuickItem *>();
       return body && thread->contains(body->mapToItem(
                          thread, body->boundingRect().center()));
     };
     QTRY_VERIFY(questionInView());
+    QCOMPARE(thread->property("followTail"), thread->property("atYEnd"));
     QCOMPARE(sends.count(), 0);
     QVERIFY(editor->hasActiveFocus());
     QCOMPARE(draft(), "Alpha\nbeta @");
