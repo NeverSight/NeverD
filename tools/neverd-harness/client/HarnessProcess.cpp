@@ -13,6 +13,7 @@
 #include "platform/JsonFrame.h"
 
 #include <QDebug>
+#include <QMetaMethod>
 #include <QScopedValueRollback>
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -34,9 +35,14 @@ HarnessProcess::HarnessProcess(QObject *parent) : QObject(parent) {
   connect(&Process, &QProcess::readyReadStandardOutput, this,
           &HarnessProcess::readOutput);
   connect(&Process, &QProcess::readyReadStandardError, this, [this] {
-    const auto diagnostic = Process.readAllStandardError().trimmed();
-    if (!diagnostic.isEmpty())
-      qWarning().noquote() << QString::fromUtf8(diagnostic);
+    const auto bytes = Process.readAllStandardError().trimmed();
+    if (bytes.isEmpty())
+      return;
+    const auto message = QString::fromUtf8(bytes);
+    if (isSignalConnected(QMetaMethod::fromSignal(&HarnessProcess::diagnostic)))
+      emit diagnostic(message);
+    else
+      qWarning().noquote() << message;
   });
   connect(&Process, &QProcess::errorOccurred, this, [this](auto error) {
     if (error == QProcess::FailedToStart || error == QProcess::WriteError ||

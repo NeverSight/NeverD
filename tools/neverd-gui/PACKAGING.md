@@ -72,6 +72,8 @@ By default each program also has a shortcut in `bin/`:
 | `nd` → `neverd` | `nd-gui` → `neverd-gui` | NeverD |
 | `ndh` → `neverd-harness` | `ndh-gui` → `neverd-harness-gui` | NeverD Harness |
 
+`ndh-tui` opens the [Harness terminal workspace](../neverd-harness-tui/README.md).
+
 Only supplied programs get shortcuts. Use the full names for CMake targets
 and application settings. Windows uses `.cmd` launchers. On macOS, GUI shortcuts
 run the actual bundle executable so Qt finds its private plugins. Linux shortcuts

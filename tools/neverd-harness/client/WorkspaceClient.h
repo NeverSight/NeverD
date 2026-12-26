@@ -1,10 +1,10 @@
-//===- WorkspaceClient.h - QML frontend to the Harness CLI ------*- C++ -*-===//
+//===- WorkspaceClient.h - Workspace frontend to the Harness CLI -*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Cache workspace state and expose the existing QML controller surface.
+/// Cache workspace state and expose actions and change signals to its views.
 
 #ifndef NEVERD_TOOLS_HARNESS_CLIENT_WORKSPACECLIENT_H
 #define NEVERD_TOOLS_HARNESS_CLIENT_WORKSPACECLIENT_H
@@ -154,6 +154,8 @@ public:
   explicit WorkspaceClient(const QString &directory, QObject *parent = nullptr);
   bool initialize(const QString &project, QString &error,
                   bool automaticTitles = false);
+  bool connected() const { return Ready; }
+  void captureDiagnostics();
   QString dataDirectory() const { return Directory; }
   int chatNameLimit() const;
   SideChatClient *sideChat() const { return Side; }

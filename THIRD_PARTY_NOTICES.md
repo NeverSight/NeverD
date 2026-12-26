@@ -1,5 +1,10 @@
 # Third-Party Notices
 
+## Harness terminal interface
+
+The terminal client uses [FTXUI 6.1.9](https://github.com/ArthurSonzogni/FTXUI/releases/tag/v6.1.9).
+Its MIT license is installed at `share/neverd/licenses/FTXUI/LICENSE`.
+
 ## Desktop fonts
 
 The desktop embeds unmodified Noto Sans, Noto Sans Arabic, Noto Sans Symbols 2,

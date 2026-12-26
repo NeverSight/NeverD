@@ -233,10 +233,12 @@ install(FILES ../../pluginsdk/gui/GuiPluginUi.h DESTINATION include/neverd/gui)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NEVERD_HARNESS_ENABLED)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-gui"
     "${CMAKE_BINARY_DIR}/harness-gui")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness-tui"
+    "${CMAKE_BINARY_DIR}/harness-tui")
 endif()
 if(NEVERD_HARNESS_ENABLED)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../plugins/neverd-harness-ui" harness-ui)
-  add_dependencies(neverd-gui neverd-harness-gui neverd-harness-ui)
+  add_dependencies(neverd-gui neverd-harness-gui neverd-harness-tui neverd-harness-ui)
   target_compile_definitions(neverd-gui PRIVATE
     NEVERD_GUI_BUNDLES_HARNESS
     NEVERD_BUNDLED_HARNESS_PACKAGE_DIR="$<TARGET_PROPERTY:neverd-harness-ui,NEVERD_PLUGIN_PACKAGE_DIR>")

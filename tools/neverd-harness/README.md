@@ -15,6 +15,10 @@ The [short commands](../neverd-gui/PACKAGING.md#short-commands) are `ndh` for
 the CLI and `ndh-gui` for the desktop workspace. For example, run
 `ndh --help` or `ndh-gui --show-settings` with `bin/` on your `PATH`.
 
+Open the [terminal workspace](../neverd-harness-tui/README.md) with
+`ndh-tui --project /path/to/project`. It resumes the project's selected
+conversation through the same standalone Harness runtime.
+
 The desktop workspace starts each request in a single conversation. That
 conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused

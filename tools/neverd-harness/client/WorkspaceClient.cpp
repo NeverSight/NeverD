@@ -1,10 +1,10 @@
-//===- WorkspaceClient.cpp - QML frontend to the Harness CLI --------------===//
+//===- WorkspaceClient.cpp - Workspace frontend to the Harness CLI --------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Apply CLI state updates before notifying QML bindings.
+/// Apply CLI state updates before notifying workspace views.
 
 #include "WorkspaceClient.h"
 
@@ -13,17 +13,20 @@
 #include "platform/AppPaths.h"
 #include "platform/Translation.h"
 
-#include <QClipboard>
 #include <QDeadlineTimer>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QGuiApplication>
-#include <QKeySequence>
 #include <QSaveFile>
 #include <QUrl>
 #include <utility>
+
+#ifdef QT_GUI_LIB
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QKeySequence>
+#endif
 
 namespace neverd::harness {
 namespace {
@@ -110,6 +113,11 @@ WorkspaceClient::WorkspaceClient(const QString &directory, QObject *parent)
   connect(&Process, &HarnessProcess::failed, this, &WorkspaceClient::fail);
 }
 
+void WorkspaceClient::captureDiagnostics() {
+  connect(&Process, &HarnessProcess::diagnostic, this, &WorkspaceClient::notice,
+          Qt::UniqueConnection);
+}
+
 bool WorkspaceClient::initialize(const QString &project, QString &error,
                                  bool automaticTitles) {
   if (!Process.start(Directory, interfaceLanguage(), error))
@@ -141,8 +149,12 @@ QString WorkspaceClient::pathFromUrl(const QString &url) const {
 }
 
 QString WorkspaceClient::shortcutText(const QString &sequence) const {
+#ifdef QT_GUI_LIB
   return QKeySequence::fromString(sequence, QKeySequence::PortableText)
       .toString(QKeySequence::NativeText);
+#else
+  return sequence;
+#endif
 }
 
 bool WorkspaceClient::exportSession(const QString &projectId,
@@ -180,9 +192,14 @@ bool WorkspaceClient::exportCurrentSession(const QString &fileName, bool side) {
     return false;
   QString path = QDir::fromNativeSeparators(fileName.trimmed());
   if (path.isEmpty()) {
+#ifdef QT_GUI_LIB
     QGuiApplication::clipboard()->setText(markdown);
     emit notice(tr("Conversation copied to the clipboard."));
     return true;
+#else
+    emit operationError(tr("Choose a local Markdown file."));
+    return false;
+#endif
   }
   if (path.startsWith("~/"))
     path = QDir::home().filePath(path.mid(2));
@@ -430,9 +447,13 @@ void WorkspaceClient::notify() {
                           event.value("title").toString());
     else if (type == "side_chat_opened" && ShowChat)
       emit sideChatOpened();
-    else if (type == "desktop_url" &&
-             !QDesktopServices::openUrl(QUrl(event.value("url").toString())))
+    else if (type == "desktop_url") {
+#ifdef QT_GUI_LIB
+      if (QDesktopServices::openUrl(QUrl(event.value("url").toString())))
+        continue;
+#endif
       emit operationError(text);
+    }
   }
 }
 } // namespace neverd::harness

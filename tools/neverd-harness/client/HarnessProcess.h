@@ -31,6 +31,9 @@ public:
 
 signals:
   void received(const QJsonObject &message);
+  /// Clients that own the terminal can present stderr in their own view.
+  /// Without a receiver, diagnostics use the normal Qt warning handler.
+  void diagnostic(const QString &message);
   void failed(const QString &error);
 
 private:

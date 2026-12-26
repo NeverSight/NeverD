@@ -17,7 +17,7 @@ def deploy(prefix: Path, qt: Path) -> list[Path]:
     origins = set()
     installed = []
     for product, commands in (("NeverD", ("neverd", "neverd-worker", "neverd-mcp", "neverd-plugin-host")),
-                              ("NeverD Harness", ("neverd-harness", "neverd-harness-python"))):
+                              ("NeverD Harness", ("neverd-harness", "neverd-harness-python", "neverd-harness-tui"))):
         app = prefix / (product + ".app")
         if not app.is_dir():
             continue
