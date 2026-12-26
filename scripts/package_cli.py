@@ -152,7 +152,22 @@ def is_pe(path: Path) -> bool:
     return magic(path)[:2] == b"MZ"
 
 
+def is_python_runtime_library(path: str) -> bool:
+    """Return True for CPython runtime libraries (libpython, pythonXY.dll, frameworks)."""
+    parts = [part.lower() for part in Path(path.replace("\\", "/")).parts]
+    name = parts[-1] if parts else ""
+    if name.startswith("libpython") and (".so" in name or name.endswith(".dylib")):
+        return True
+    if name.startswith("python") and name.endswith(".dll"):
+        return True
+    return any(part.endswith(".framework") and "python" in part for part in parts)
+
+
 def is_system_library(path: str) -> bool:
+    # Distributions ship libpython under /usr/lib, but it is not part of the
+    # base system (Debian 13 has no Python 3.12), so it must be bundled.
+    if is_python_runtime_library(path):
+        return False
     if path.startswith(SYSTEM_PREFIXES):
         return True
     lower = path.lower()
@@ -204,20 +219,132 @@ def macho_rpaths(path: Path) -> list[str]:
     return rpaths
 
 
-def elf_dependencies(path: Path) -> list[str]:
+def elf_identity(path: Path) -> tuple[int, int] | None:
+    """Return (ELF class, e_machine) without executing or loading the file."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(20)
+    except OSError:
+        return None
+    if len(header) < 20 or header[:4] != b"\x7fELF":
+        return None
+    order = "little" if header[5] == 1 else "big"
+    return header[4], int.from_bytes(header[18:20], order)
+
+
+def elf_host_machine() -> int | None:
+    machine = platform.machine().lower()
+    if machine in {"x86_64", "amd64"}:
+        return 62
+    if machine in {"aarch64", "arm64"}:
+        return 183
+    return None
+
+
+def readelf_dynamic(path: Path) -> str:
+    for tool in ("readelf", "llvm-readelf"):
+        executable = shutil.which(tool)
+        if executable:
+            output = run_text([executable, "-d", str(path)])
+            if "Dynamic section" in output or "NEEDED" in output:
+                return output
+    return ""
+
+
+def elf_needed(path: Path) -> list[str]:
+    needed = []
+    for line in readelf_dynamic(path).splitlines():
+        if "(NEEDED)" in line and "[" in line and "]" in line:
+            needed.append(line.split("[", 1)[1].split("]", 1)[0])
+    return needed
+
+
+def elf_runpaths(path: Path) -> list[str]:
+    paths = []
+    for line in readelf_dynamic(path).splitlines():
+        if ("(RPATH)" in line or "(RUNPATH)" in line) and "[" in line and "]" in line:
+            paths.extend(line.split("[", 1)[1].split("]", 1)[0].split(":"))
+    return [item for item in paths if item]
+
+
+def ldd_dependencies(path: Path) -> list[tuple[str, str | None]]:
+    """Return (soname, resolved path or None) pairs reported by ldd."""
     output = run_text(["ldd", str(path)])
     deps = []
     for line in output.splitlines():
-        if "=>" in line:
-            rhs = line.split("=>", 1)[1].strip()
+        stripped = line.strip()
+        if "=>" in stripped:
+            soname, rhs = (part.strip() for part in stripped.split("=>", 1))
             lib = rhs.split(" ", 1)[0]
-            if lib and lib != "not":
-                deps.append(lib)
-        else:
-            parts = line.strip().split(" ", 1)
-            if parts and parts[0].startswith("/"):
-                deps.append(parts[0])
+            deps.append((soname, lib if lib.startswith("/") else None))
+        elif stripped.startswith("/"):
+            lib = stripped.split(" ", 1)[0]
+            deps.append((Path(lib).name, lib))
     return deps
+
+
+def elf_dependencies(path: Path) -> list[str]:
+    """Return DT_NEEDED sonames, falling back to ldd when readelf is unavailable.
+
+    Sonames (not ldd paths) are returned so callers can resolve them against the
+    staged/build search directories; ldd cannot inspect foreign-architecture
+    binaries and resolves copied binaries against the host instead.
+    """
+    needed = elf_needed(path)
+    if needed:
+        return needed
+    return [soname for soname, _ in ldd_dependencies(path)]
+
+
+def compatible_elf(candidate: Path, owner_identity: tuple[int, int] | None) -> bool:
+    identity = elf_identity(candidate)
+    if identity is None:
+        return False
+    return owner_identity is None or identity == owner_identity
+
+
+def elf_search_dirs(owner: Path, search: list[Path]) -> list[Path]:
+    identity = elf_identity(owner)
+    dirs = [owner.parent]
+    for item in elf_runpaths(owner):
+        for origin in {str(owner.parent)}:
+            expanded = item.replace("${ORIGIN}", origin).replace("$ORIGIN", origin)
+            if not expanded.startswith("$") and Path(expanded).is_absolute():
+                dirs.append(Path(expanded))
+    dirs.extend(search)
+    # Host system directories are only valid for binaries of the host architecture.
+    if identity is not None and identity[1] == elf_host_machine() and identity[0] == 2:
+        triplet = {62: "x86_64-linux-gnu", 183: "aarch64-linux-gnu"}.get(identity[1])
+        for base in ("/lib", "/usr/lib", "/lib64", "/usr/lib64", "/usr/local/lib"):
+            dirs.append(Path(base))
+            if triplet:
+                dirs.append(Path(base) / triplet)
+    result = []
+    for directory in dirs:
+        if directory not in result:
+            result.append(directory)
+    return result
+
+
+def resolve_elf_dependency(soname: str, owner: Path, search: list[Path],
+                           ldd_map: dict[str, str] | None = None) -> Path | None:
+    identity = elf_identity(owner)
+    name = Path(soname).name
+    if soname.startswith("/") or "/" in soname:
+        candidate = Path(soname)
+        if not candidate.is_absolute():
+            candidate = owner.parent / candidate
+        if candidate.exists() and compatible_elf(candidate, identity):
+            return Path(os.path.abspath(candidate))
+    for directory in elf_search_dirs(owner, search):
+        candidate = directory / name
+        if candidate.exists() and compatible_elf(candidate, identity):
+            return Path(os.path.abspath(candidate))
+    if ldd_map and name in ldd_map:
+        candidate = Path(ldd_map[name])
+        if candidate.exists() and compatible_elf(candidate, identity):
+            return Path(os.path.abspath(candidate))
+    return None
 
 
 def pe_dependencies(path: Path) -> list[str]:
@@ -260,7 +387,9 @@ def collect_runtime(binaries: list[Path], search: list[Path]) -> list[Path]:
     seen: set[Path] = set()
     while queue:
         current = queue.pop()
-        resolved = current.resolve()
+        # Keep symlink names (SONAMEs such as libfoo.so.1 -> libfoo.so.1.2).
+        resolved = (Path(os.path.abspath(current)) if is_elf(current)
+                    else current.resolve())
         if resolved in seen or not resolved.exists():
             continue
         seen.add(resolved)
@@ -275,7 +404,18 @@ def collect_runtime(binaries: list[Path], search: list[Path]) -> list[Path]:
                 if not item.startswith("@")
             ]]
         elif is_elf(resolved):
-            deps = elf_dependencies(resolved)
+            ldd_map = {soname: lib for soname, lib in ldd_dependencies(resolved) if lib}
+            for soname in elf_dependencies(resolved):
+                if is_system_library(soname) or is_qt_name(Path(soname).name):
+                    continue
+                located = resolve_elf_dependency(soname, resolved, search, ldd_map)
+                if located is None or is_system_library(str(located)):
+                    continue
+                if is_qt_name(located.name):
+                    continue
+                found[located] = located
+                queue.append(located)
+            continue
         elif is_pe(resolved):
             deps = pe_dependencies(resolved)
         for raw in deps:
@@ -289,6 +429,34 @@ def collect_runtime(binaries: list[Path], search: list[Path]) -> list[Path]:
             found[located] = located
             queue.append(located)
     return sorted(found.values())
+
+
+def is_linux_shared_library(path: Path) -> bool:
+    name = path.name
+    return is_elf(path) and (".so." in name or name.endswith(".so"))
+
+
+def prune_unreachable_linux_libraries(dest_bin: Path, search: list[Path]) -> None:
+    """Drop shared libraries copied from the build tree that no CLI binary loads.
+
+    The build directory keeps every library next to the binaries, including
+    libraries only the Qt GUI/Harness use (for example ICU), so copying all
+    shared libraries would ship unused ones.
+    """
+    roots = [path for path in dest_bin.iterdir()
+             if path.is_file() and not path.is_symlink() and is_cli_executable(path)]
+    reachable = {Path(os.path.abspath(path)) for path in collect_runtime(roots, search)}
+    reachable_names = {path.name for path in reachable}
+    for path in sorted(dest_bin.iterdir()):
+        if path.is_dir() or not is_linux_shared_library(path):
+            continue
+        if path.name == "libneverd.so" or is_python_runtime_library(path.name):
+            continue
+        if Path(os.path.abspath(path)) in reachable or path.name in reachable_names:
+            continue
+        if path.resolve() in {item.resolve() for item in reachable}:
+            continue
+        path.unlink()
 
 
 def python_framework_for(library: Path) -> Path | None:
@@ -464,6 +632,9 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str) -> None:
             continue
         shutil.copy2(library, dest_bin / library.name)
         bundled_names.add(library.name)
+
+    if platform_id.startswith("linux-"):
+        prune_unreachable_linux_libraries(dest_bin, search)
 
     python_libs = [path for path in runtime if any(
         marker.lower() in str(path).lower() for marker in PYTHON_MARKERS)]
