@@ -26127,6 +26127,28 @@ wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 
+For a split word `Y = L + 2^a M + 2^b H` with an unsigned middle
+digit and `a + b` at least the result width, the two diagonal terms
+`L^2 + 2^(2a) M^2` equal `Y^2 - 2 L (2^a M + 2^b H)`. The simplifier
+checks the full diagonal coefficient and the multiset of common factors
+before adjusting either mixed coefficient. For a signed middle digit
+the omitted borrow contributes to both adjacent suffixes; the higher
+one is still live when more than two bits remain. When the comparison would
+exceed the work budget, it can still factor the original products.
+
+When twice the common cut reaches the native word width, only one high
+digit at a time can contribute to a product of low fields. Each repeated
+word contributes its multiplicity to the correction. Signed and unsigned
+readings stay separate unless their coefficient difference is invisible
+at the retained precision. A wrapped sum can donate an aligned multiple
+of its narrow product; any remainder retains the original extension.
+A factor index records operand positions so the simplifier can build
+the quotients without searching the products again.
+
+The wide evaluator also checks whether a
+literal is exactly `K - (K << d)` for a signed one-word K. Only a
+full-width match permits a multiply followed by a shifted subtraction.
+
 If the remaining work cannot cover a second traversal, the simplifier
 can instead factor the original terms or project individual shifted
 windows inside their existing wraps. A local result must still improve
