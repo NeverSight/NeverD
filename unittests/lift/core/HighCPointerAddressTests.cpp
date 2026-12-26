@@ -11344,6 +11344,38 @@ TEST(HighCPointerAddresses, IndirectCallPrintsNestedLoadedCallee) {
   EXPECT_EQ(Source.find("indirect("), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses, CalleeInALargerObjectIsReadThere) {
+  // `movw`, `movt` and `ldr` read the pointer: the two halves say nothing of
+  // an address.  Another read overlaps the slot, so one object holds both.
+  BinaryImage Img =
+      makeImageObjectFixture(0x140003000, std::vector<uint8_t>(8), true);
+  HighFunc Func;
+  Func.Name = "run";
+  Func.Entry = 0x140001000;
+  Func.ReturnType = NdType::makeVoid();
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall(
+      "indirect", 0,
+      {HighExpr::makeLoad(HighExpr::makeConst(0x140003004, 8),
+                          NdType::makeInt(4, false))});
+  Call.CallExpr->IsIndirectCall = true;
+  Call.CallExpr->IndirectTarget = HighExpr::makeLoad(
+      HighExpr::makeConst(0x140003000, 8), NdType::makeInt(8));
+  Func.Body = {Call};
+  const std::string Source = emitFunctions({Func}, Arch::X64, &Img);
+  EXPECT_EQ(Source.find("(0x140003000"), std::string::npos) << Source;
+  compileAndRunCallOrdering(Source + R"c(
+static unsigned long long Seen;
+static void take(unsigned Upper) { Seen = Upper; }
+int main(void) {
+  *(uintptr_t *)g_140003000_bytes = (uintptr_t)take;
+  run();
+  return Seen == (uintptr_t)take >> 32 ? 0 : 1;
+}
+)c");
+}
+
 TEST(HighCPointerAddresses, SlotCalleeThroughUnknownRegisterFailsAtUse) {
   // `jmp [rdi+0x70]` where RDI is not an argument register: the callee's base
   // fails at its use like any other read of the unknown register, instead of

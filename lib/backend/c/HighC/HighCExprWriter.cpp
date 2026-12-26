@@ -9161,12 +9161,15 @@ std::string HighCWriter::indirectCalleeStr(
                            std::string(Depth, '*') + ")(" + *Bound + "))");
     }
   }
-  // A slot of the image the code calls through prints as its object.
-  if (Depth == 1)
-    if (auto VA = constAddress(*Base))
-      if (auto Name = imageObjectName(*VA))
-        return UntypedCallee(*Name);
-  std::string B = pointerObjectStr(*Base);
+  // A slot of the image the code calls through prints as its object, or in
+  // the bytes that hold it.  The load is what makes the constant an address:
+  // the two halves an ARM routine builds it from say nothing of it.
+  const auto SlotVA = constAddress(*Base);
+  if (Depth == 1 && SlotVA)
+    if (auto Name = imageObjectName(*SlotVA))
+      return UntypedCallee(*Name);
+  const auto Held = SlotVA ? imageBackingAddress(*SlotVA) : std::nullopt;
+  std::string B = Held ? "(uintptr_t)" + *Held : pointerObjectStr(*Base);
   std::string Stars(Depth, '*');
   std::string Ptrs(Depth + 1, '*');
   return UntypedCallee("(" + Stars + "(void " + Ptrs + ")(" + B + "))");
