@@ -18892,6 +18892,12 @@ entry or to code the function reaches otherwise are not enough there, for a
 walk may take a function's own epilogue for an entry, and a call that comes
 back runs through the no-ops that align a loop.
 
+x64 code compiled for Control Flow Guard calls and jumps through a slot the
+load configuration names, whose routine goes on to the address in `rax`
+(`RegisterModel::CallDispatchers`). Such a transfer is written as the one to
+that address. Where `rax` is still what the function was entered with, the
+function is a dispatcher of the image itself, and the text names the slot.
+
 An M-profile processor leaves reset for the image's entry with a return
 address that faults, and reads nothing the entry leaves in the result
 registers (`RegisterModel::EntryResultUnread`): the entry returns nothing

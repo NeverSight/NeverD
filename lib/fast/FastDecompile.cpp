@@ -4597,12 +4597,18 @@ llvm::Error run(const BinaryImage &Image,
   const auto ResolveWrites = [&] {
     // A callee that never returns cannot change the registers the caller
     // sees on return. Keep the edge for argument and reachability analysis
-    // but exclude it from the transitive write set.
-    for (size_t I = 0; I < Count; ++I)
-      Writes[I] = Summaries[I].Read && !Summaries[I].CallsUnknown &&
-                          Summaries[I].ThunkSlot == InvalidVA
-                      ? Summaries[I].Writes
+    // but exclude it from the transitive write set. The caller's code may
+    // still go on after a call of one: what it finds in the result register
+    // is then what the last of the callee's own calls left there.
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      Writes[I] = S.Read && !S.CallsUnknown && S.ThunkSlot == InvalidVA
+                      ? S.Writes
                       : ~uint64_t(0);
+      if ((!S.MayReturn || S.ReturnsOnlyThroughItself) && !S.Callees.empty() &&
+          Registers.IntegerResult < 64)
+        Writes[I] |= uint64_t(1) << Registers.IntegerResult;
+    }
     // The functions each one calls, found once; one that calls something
     // not known may write anything.
     std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;

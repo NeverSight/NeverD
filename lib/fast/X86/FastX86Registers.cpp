@@ -22,6 +22,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFGNUProperty.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 
 using namespace neverd;
@@ -49,6 +50,15 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
     // declare.
     if (Model.CallerHomesArguments && windowsUserImage(Image))
       Model.DeclaredImportPositions = x64WindowsUserImportPositions;
+    if (Image.Format == BinaryFormat::COFF) {
+      Model.DispatchedAddress = x86reg::RAX;
+      for (const RuntimeCallablePointerSlot &Slot :
+           Image.RuntimeCallablePointerSlots)
+        if (Slot.Kind == RuntimeCallablePointerSlotKind::GuardCFDispatch ||
+            Slot.Kind == RuntimeCallablePointerSlotKind::GuardXFGDispatch)
+          Model.CallDispatchers.push_back(Slot.SlotVA);
+      llvm::sort(Model.CallDispatchers);
+    }
   }
   // The general registers lie eight bytes apart whatever their width, a
   // register of four bytes the first cell of its slot. The flags are one

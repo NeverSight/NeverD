@@ -1712,7 +1712,9 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       } else if (Op.Output.isReg() && Op.Output.Size) {
         uint32_t Cell = UINT32_MAX;
         const uint64_t Writes = outputCells(Registers, Op.Output, Cell);
-        LocalWrites |= Writes;
+        // What a call returns, its callee wrote.
+        if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+          LocalWrites |= Writes;
         // A new stack pointer names a different module save slot.
         if (Registers.ModuleSave < 64 && Cell == Registers.StackPointer)
           Extra |= uint64_t(1) << Registers.ModuleSave;
@@ -2541,9 +2543,25 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                     " names no destination");
       const bool Calls = Op.Opcode != NdOp::INDIR_BR;
       Value Destination = NoValue;
-      if (!Op.Inputs[0].isConst() &&
-          (Destination = read(Op.Inputs[0])) == NoValue)
-        return false;
+      if (!Op.Inputs[0].isConst()) {
+        if ((Destination = read(Op.Inputs[0])) == NoValue)
+          return false;
+      } else if (Op.Opcode != NdOp::CALL &&
+                 std::binary_search(Registers.CallDispatchers.begin(),
+                                    Registers.CallDispatchers.end(),
+                                    Op.Inputs[0].Offset)) {
+        // Through a dispatcher's slot the transfer goes where the register
+        // it reads says. Code that never sets it only hands on what its own
+        // caller asked for, as a dispatcher of the image does.
+        const Value Address =
+            read(NdVar::reg(Registers.DispatchedAddress,
+                            static_cast<uint16_t>(Registers.AddressBytes)));
+        if (Address == NoValue)
+          return false;
+        if (Graph->Blocks[Current].Dominator != NoBlock ||
+            Values.node(Address).Kind != ValueKind::Entry)
+          Destination = Address;
+      }
       // ARM64EC code calls a checker the system fills, with x11 naming the
       // destination: it gives back in x11 what to call for it and keeps the
       // registers that pass arguments. As a call it is nothing; the call of
@@ -2634,7 +2652,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             if (const auto Required = descriptorImportTOC(*ModuleImage, *Named))
               S.BoundModuleImport =
                   Values.asConstant(cell(Registers.ModuleRegister)) == Required;
-        } else if (Op.Inputs[0].isConst()) {
+        } else if (Destination == NoValue) {
           // The computed forms name the slot that holds the destination.
           S.Target = Op.Inputs[0].Offset;
           S.ThroughSlot = true;
@@ -3218,7 +3236,8 @@ uint64_t BlockEvaluator::ownWrites() const {
   uint64_t All = 0;
   for (const ExploredInstruction &Insn : Function->Instructions)
     for (const WalkOp &Op : Function->Ops[Insn])
-      if (Op.Output.isReg() && Op.Output.Size) {
+      if (Op.Output.isReg() && Op.Output.Size && Op.Opcode != NdOp::CALL &&
+          Op.Opcode != NdOp::INDIR_CALL) {
         uint32_t Cell = UINT32_MAX;
         All |= outputCells(Registers, Op.Output, Cell);
       }

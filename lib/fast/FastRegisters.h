@@ -285,6 +285,13 @@ struct RegisterModel {
   /// the route, as the checker gives back in x11 what to call for the
   /// destination x11 names and keeps the registers that pass arguments.
   std::vector<va_t> CallCheckers;
+  /// The slots x64 code compiled for Control Flow Guard calls and jumps
+  /// through, sorted (RuntimeCallablePointerSlotKind::GuardCFDispatch and
+  /// GuardXFGDispatch): the dispatcher the system puts in one goes on to the
+  /// address in DispatchedAddress, with everything else as its caller left
+  /// it.
+  std::vector<va_t> CallDispatchers;
+  uint64_t DispatchedAddress = 0;
   /// The image's x64 code, its ranges sorted, where ARM64EC code goes on
   /// through a destination a call checker was given: the checker gives back
   /// the exit thunk that enters the x64 function there, so the jump after

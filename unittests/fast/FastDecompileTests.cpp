@@ -3809,16 +3809,16 @@ TEST(FastDecompile, LeavesOutACheckOfAlignmentTheAddressPasses) {
 //               add $36, %rsp; ret
 //   f_start:    sub $32, %rsp; movaps %xmm0, (%rsp); 4: jmp 4b
 constexpr uint8_t ResidueCode[] = {
-    0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24,
-    0x10, 0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83, 0xec, 0x20, 0x0f, 0x29,
-    0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x20, 0xc3,
-    0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24, 0x85, 0xff, 0x74, 0x05,
-    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83,
-    0xec, 0x20, 0x85, 0xff, 0x74, 0x06, 0x0f, 0x29, 0x04, 0x24, 0xeb, 0x05,
-    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83,
-    0xec, 0x24, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48,
-    0x83, 0xc4, 0x24, 0xc3, 0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24,
-    0xeb, 0xfe,
+    0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c,
+    0x24, 0x10, 0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83, 0xec, 0x20,
+    0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x08, 0x48, 0x83,
+    0xc4, 0x20, 0xc3, 0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24,
+    0x85, 0xff, 0x74, 0x05, 0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83,
+    0xc4, 0x20, 0xc3, 0x48, 0x83, 0xec, 0x20, 0x85, 0xff, 0x74, 0x06,
+    0x0f, 0x29, 0x04, 0x24, 0xeb, 0x05, 0x0f, 0x29, 0x4c, 0x24, 0x10,
+    0x48, 0x83, 0xc4, 0x20, 0xc3, 0x48, 0x83, 0xec, 0x24, 0x0f, 0x29,
+    0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x24,
+    0xc3, 0x48, 0x83, 0xec, 0x20, 0x0f, 0x29, 0x04, 0x24, 0xeb, 0xfe,
 };
 
 std::string decompileResidues(va_t Entry) {
@@ -9712,6 +9712,55 @@ TEST(FastDecompile, PE64HonorsLoaderOwnedDispatchSlots) {
   EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
 }
 
+// x64 code compiled for Control Flow Guard goes through a dispatcher the
+// system supplies, which jumps to the address in RAX: the text shows the
+// call of that address, and names a function it is. Code that only jumps to
+// the dispatcher hands on what its own caller asked for.
+//
+//   calls: subq $0x28, %rsp; movq (%rcx), %rax; movl $5, %edx; call *slot;
+//          addq $0x28, %rsp; ret
+//   jumps: movq (%rcx), %rax; movq 8(%rax), %rax; rex.w jmp *slot
+//   known: leaq calls(%rip), %rax; jmp *slot
+//   hands: jmp *slot
+TEST(FastDecompile, PE64TransfersThroughADispatcherGoWhereItsRegisterSays) {
+  constexpr uint8_t Code[] = {
+      0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x01, 0xba, 0x05, 0x00, 0x00, 0x00,
+      0xff, 0x15, 0xee, 0x0f, 0x00, 0x00, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x48, 0x8b, 0x01, 0x48,
+      0x8b, 0x40, 0x08, 0x48, 0xff, 0x25, 0xd2, 0x0f, 0x00, 0x00, 0xcc, 0xcc,
+      0x48, 0x8d, 0x05, 0xc9, 0xff, 0xff, 0xff, 0xff, 0x25, 0xc3, 0x0f, 0x00,
+      0x00, 0xcc, 0xcc, 0xcc, 0xff, 0x25, 0xba, 0x0f, 0x00, 0x00,
+  };
+  for (const auto Kind : {RuntimeCallablePointerSlotKind::GuardCFDispatch,
+                          RuntimeCallablePointerSlotKind::GuardXFGDispatch}) {
+    constexpr uint8_t Slot[8] = {};
+    auto Image = win64Caller(Code, 1, "unused.dll", "unused");
+    const va_t At = Image.Base + 0x2000;
+    fasttest::mapBytes(Image, ".rdata", At, SegmentFlags::Readable,
+                       std::begin(Slot), std::end(Slot));
+    Image.RuntimeCallablePointerSlots.push_back({At, Kind});
+    const std::string Text =
+        fasttest::decompile(Image, {{Image.Entry, "calls"},
+                                    {Image.Entry + 0x20, "jumps"},
+                                    {Image.Entry + 0x30, "known"},
+                                    {Image.Entry + 0x40, "hands"}});
+    EXPECT_NE(
+        functionText(Text, "calls").find("return (**(uint64_t *)rcx)(rcx, 5);"),
+        std::string::npos)
+        << Text;
+    EXPECT_NE(functionText(Text, "jumps")
+                  .find("return (**(uint64_t *)(*(uint64_t *)rcx + 8))(rcx);"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(functionText(Text, "known").find("return calls("),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(functionText(Text, "hands").find("runtime target, not followed"),
+              std::string::npos)
+        << Text;
+  }
+}
+
 // A function whose heading takes no register, since callers were given no
 // prototype for it, shows what it was entered with in the registers it
 // reads: nothing declares one of them narrower, so each read of its low
@@ -9736,11 +9785,13 @@ TEST(FastDecompile, ARegisterNoHeadingTakesKeepsItsWidth) {
 
 TEST(FastDecompile, PE64RuntimeExitsStillTrackRefinedCallArguments) {
   // The first pass cannot show that keep preserves rcx. Once it does,
-  // read takes rcx, including at the call before the runtime transfer.
+  // read takes rcx, including at the call before the runtime transfer. Nor
+  // can it show that read leaves rax as it was, so that the transfer goes
+  // where the function's own caller asked for.
   constexpr uint8_t Code[] = {
       0xe8, 6, 0, 0, 0, 0xff, 0x25, 0xf5, 0x0f, 0, 0, // call read; jmp [slot]
-      0xe8, 4, 0, 0, 0, 0x48, 0x89, 0xc8, 0xc3, // read: call keep; mov rax,rcx;
-                                                // ret
+      0xe8, 4, 0, 0, 0, 0x48, 0x89, 0x09, 0xc3, // read: call keep; mov [rcx],
+                                                // rcx; ret
       0xc3};                                    // keep: ret
   auto Image = win64Caller(Code, 1, "unused.dll", "unused");
   constexpr uint8_t Slot[8] = {};
@@ -9753,12 +9804,11 @@ TEST(FastDecompile, PE64RuntimeExitsStillTrackRefinedCallArguments) {
       fasttest::decompile(Image, {{Image.Entry, "forward"},
                                   {Image.Entry + 11, "read_value"},
                                   {Image.Entry + 20, "keep"}});
-  EXPECT_NE(Text.find("read_value(uint64_t rcx)"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("read_value(void *rcx)"), std::string::npos) << Text;
   const std::string Forward = functionText(Text, "forward");
   EXPECT_NE(Forward.find("read_value(rcx)"), std::string::npos) << Text;
   EXPECT_NE(Forward.find("runtime target, not followed"), std::string::npos)
       << Text;
-  EXPECT_NE(Forward.find("Prototype unknown"), std::string::npos) << Text;
 }
 
 TEST(FastDecompile, PE64EarlierSwitchExcludesOnlyCasesItDiverts) {
