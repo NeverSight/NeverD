@@ -243,6 +243,24 @@ TEST(SymParse, WideHexDigitsKeepEveryLaneAndCanonicalCase) {
   }
 }
 
+TEST(SymParse, RepeatedHexLimbsRespectBothHalvesAndTheLeadingFragment) {
+  const std::string Block = "00aBcDEfABCDEf01";
+  for (unsigned I = 0; I < Block.size(); ++I) {
+    SCOPED_TRACE(I);
+    auto Different = Block;
+    Different[I] = Block[I] == '0' ? 'f' : '0';
+    std::string Digits = Block + Block + Different + Block + Block;
+    Digits.insert(0, I, 'B');
+    llvm::APInt Exact(4 * Digits.size(), Digits, 16);
+    for (unsigned Width : {129u, 191u, 257u, 319u, 320u, 321u, 513u}) {
+      SCOPED_TRACE(Width);
+      SymContext C;
+      EXPECT_EQ(C.constValue(parse(C, "0X" + Digits, Width)),
+                Exact.zextOrTrunc(Width));
+    }
+  }
+}
+
 TEST(SymParse, WideHexScanStopsAtTheFirstNonDigitInEveryLane) {
   for (unsigned I = 0; I < 32; ++I) {
     const std::string Left = "0x1" + std::string(I, 'A');

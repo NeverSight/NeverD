@@ -26179,6 +26179,9 @@ accumulate modulo the declared width, using a native limb for widths up to
 in one limb and an arbitrary-width parse for larger values. Hexadecimal
 validation uses byte-sized differences from ASCII zero and A. The lexer
 rescans a rejected block one byte at a time to preserve the token boundary.
+When decoding a wide literal from the low end, equal adjacent blocks of
+16 hex digits share the previous limb value. The high fragment is read
+separately before the declared width truncates it.
 Region candidates are independently proved over the completed abstraction,
 then instantiated with that abstraction's hidden-input mapping. The identity
 holds for arbitrary independent inputs, so restoring related sources cannot
