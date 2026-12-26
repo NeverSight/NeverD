@@ -671,6 +671,7 @@ find() { return 0; }
             "tools/neverd-harness/tests/fixtures/message_codec.c",
             "tools/neverd-harness-gui/ui/Main.qml",
             "tools/neverd-harness-tui/Terminal.cpp",
+            "third_party/FTXUI",
             "cmake/NeverDHarness.cmake",
             "cmake/NeverDMacHarnessDeploy.cmake",
             "plugins/neverd-harness-ui/plugin.json.in",
@@ -790,6 +791,16 @@ find() { return 0; }
                       "SKIP +:", "Not Run", "exit 1"):
             self.assertIn(check, verify)
         self.assertNotIn("continue-on-error:", handoff)
+
+    def test_harness_desktop_jobs_check_out_the_pinned_terminal_library(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        for job, source in (("desktop", "tools/neverd-gui"), ("terminal", "tools/neverd-harness-tui"),
+                            ("handoff", ".")):
+            with self.subTest(job=job):
+                steps = re.split(r"\n  \w+:\n", gui.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
+                configure = steps.index(f"cmake -S {source} ")
+                self.assertRegex(steps[:configure], r"git submodule update --init --depth 1 "
+                                                   r"(?:third_party/\S+ )*third_party/FTXUI\b")
 
     def test_native_harness_terminal_requires_the_saved_session_test_on_both_hosts(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")

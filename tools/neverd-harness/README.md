@@ -400,7 +400,10 @@ must provide an unlocked Secret Service, such as GNOME Keyring or a compatible
 KDE service. macOS uses the SDK's Security and CoreFoundation frameworks.
 
 The repository's build entry point refreshes its dependency snapshots for both
-standalone targets.
+standalone targets. Desktop builds also include the
+[terminal workspace](../neverd-harness-tui/README.md#build). Initialize its
+source with `git submodule update --init third_party/FTXUI` from the repository
+root before configuring the desktop.
 `NEVERD_BUILD_HARNESS` defaults to `AUTO` for desktop builds: the Harness is built
 with the workbench when its dependencies are present, and configuration names
 the missing one otherwise (on Linux, the libsecret development files). `ON`

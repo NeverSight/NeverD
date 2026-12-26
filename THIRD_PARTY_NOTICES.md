@@ -2,12 +2,12 @@
 
 ## Harness terminal interface
 
-The terminal client uses [FTXUI 6.1.9](https://github.com/ArthurSonzogni/FTXUI/releases/tag/v6.1.9).
-The build adapts its input parser to preserve line endings during bracketed paste
-and its glyph handling to display editable tabs. On Windows, the input loop joins
-UTF-16 surrogate pairs delivered in separate keyboard records. The changes are recorded in
-[the terminal build module](tools/neverd-harness-tui/cmake/FtxuiPaste.cmake).
-Its MIT license is installed at `share/neverd/licenses/FTXUI/LICENSE`.
+The terminal client builds the [NeverSight fork](https://github.com/NeverSight/FTXUI)
+of [FTXUI](https://github.com/ArthurSonzogni/FTXUI) by Arthur Sonzogni and
+contributors from the `third_party/FTXUI` submodule. The fork preserves line
+endings during bracketed paste, displays editable tabs and joins UTF-16
+surrogate pairs across Windows console reads. Its MIT license is installed
+at `share/neverd/licenses/FTXUI/LICENSE`.
 
 ## Desktop fonts
 

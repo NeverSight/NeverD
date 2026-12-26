@@ -54,10 +54,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # The Harness builds its sandbox interpreter from this submodule.
-      - name: Check out the Monty source
+      - name: Check out the Harness interpreter and terminal sources
         shell: bash
-        run: git submodule update --init --depth 1 third_party/monty
+        run: git submodule update --init --depth 1 third_party/monty third_party/FTXUI
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -531,6 +530,7 @@ jobs:
           PYTHON
       - name: Build the terminal from the checked-out commit
         run: |
+          git submodule update --init --depth 1 third_party/FTXUI
           cmake -S tools/neverd-harness-tui -B build-terminal -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
@@ -575,7 +575,7 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: Install Qt and build the non-executed fixture
         run: |
-          git submodule update --init --depth 1 third_party/capstone third_party/monty
+          git submodule update --init --depth 1 third_party/capstone third_party/monty third_party/FTXUI
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update
             sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libsecret-1-dev lld clang

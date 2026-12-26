@@ -41,6 +41,11 @@ elseif(_neverd_harness_auto OR NEVERD_BUILD_HARNESS)
         "the Monty source is not checked out (git submodule update --init third_party/monty)")
     endif()
   endif()
+  if(_neverd_harness_missing STREQUAL "" AND
+     NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/../third_party/FTXUI/CMakeLists.txt")
+    set(_neverd_harness_missing
+      "the FTXUI source is not checked out (git submodule update --init third_party/FTXUI)")
+  endif()
   if(_neverd_harness_missing STREQUAL "")
     set(NEVERD_HARNESS_ENABLED ON)
   elseif(_neverd_harness_auto)

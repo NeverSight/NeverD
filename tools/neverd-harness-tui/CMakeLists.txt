@@ -5,21 +5,24 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   include(CTest)
 endif()
 
+set(ftxui_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/FTXUI")
+if(NOT EXISTS "${ftxui_dir}/CMakeLists.txt")
+  message(FATAL_ERROR "The Harness terminal needs the NeverSight FTXUI submodule. "
+                      "Run git submodule update --init third_party/FTXUI from the repository root.")
+endif()
+
+# Compile the checkout in place so local changes participate in incremental builds.
+function(neverd_add_ftxui)
+  set(FTXUI_ENABLE_INSTALL OFF)
+  set(BUILD_SHARED_LIBS OFF)
+  set(CMAKE_AUTOMOC OFF)
+  set(CMAKE_AUTOUIC OFF)
+  add_subdirectory("${ftxui_dir}" "${CMAKE_CURRENT_BINARY_DIR}/ftxui" EXCLUDE_FROM_ALL)
+endfunction()
+neverd_add_ftxui()
+
 find_package(Qt6 6.12 REQUIRED COMPONENTS Core LinguistTools)
 qt_standard_project_setup(REQUIRES 6.12)
-include(FetchContent)
-set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
-set(FTXUI_ENABLE_INSTALL OFF)
-set(BUILD_SHARED_LIBS OFF)
-set(CMAKE_AUTOMOC OFF)
-set(CMAKE_AUTOUIC OFF)
-FetchContent_Declare(ftxui
-  URL https://codeload.github.com/ArthurSonzogni/FTXUI/tar.gz/refs/tags/v6.1.9
-  URL_HASH SHA256=45819c1e54914783d4a1ca5633885035d74146778a1f74e1213cdb7b76340e71
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(ftxui)
-include(cmake/FtxuiPaste.cmake)
-set(CMAKE_AUTOMOC ON)
 
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
 qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp
@@ -67,7 +70,7 @@ neverd_build_alias(neverd-harness-tui ndh-tui)
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME NeverDDesktop)
 install(TARGETS neverd-harness-tui RUNTIME DESTINATION bin)
 neverd_install_alias(neverd-harness-tui ndh-tui)
-install(FILES "${ftxui_SOURCE_DIR}/LICENSE" DESTINATION share/neverd/licenses/FTXUI)
+install(FILES "${ftxui_dir}/LICENSE" DESTINATION share/neverd/licenses/FTXUI)
 
 if(BUILD_TESTING)
   add_test(NAME NeverDHarness.TerminalHelp COMMAND neverd-harness-tui --help)

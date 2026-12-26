@@ -24,11 +24,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <ftxui/component/app.hpp>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_options.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/component/loop.hpp>
-#include <ftxui/component/screen_interactive.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
@@ -180,6 +180,16 @@ Element wordmark(bool full) {
 
 Element editStyle(InputState state) { return state.element; }
 
+// FTXUI posts on_change after other keys from the same read. Apply edits
+// synchronously so a following F5 can validate or submit the current value.
+// A typed character may also overwrite one of the same byte length.
+bool editInput(const Component &input, const std::string &value, Event event) {
+  const auto length = value.size();
+  const bool typed = event.is_character();
+  input->OnEvent(std::move(event));
+  return typed || length != value.size();
+}
+
 Element inputView(const Component &input, const std::string &value,
                   const QString &placeholder = {}) {
   if (!value.empty())
@@ -251,14 +261,13 @@ QString accessLabel(const QString &mode) {
 
 class WorkspaceScreen : public QObject {
 public:
-  WorkspaceScreen(WorkspaceClient &client, ScreenInteractive &screen,
-                  TerminalState &state)
+  WorkspaceScreen(WorkspaceClient &client, App &screen, TerminalState &state)
       : Client(client), Screen(screen), State(state) {
     InputOption editor;
     editor.transform = editStyle;
     editor.cursor_position = &DraftCursor;
     editor.multiline = true;
-    editor.on_change = [this] { SaveDraft.start(); };
+    editor.on_change = {};
     Composer = Input(&Draft, "", editor);
 
     InputOption dialog;
@@ -274,11 +283,7 @@ public:
       option.password = i == 3;
       option.cursor_position = &ProviderCursors[i];
       option.transform = editStyle;
-      option.on_change = [this, i] {
-        Feedback.clear();
-        if (i != 3)
-          PickedModel.clear();
-      };
+      option.on_change = {};
       ProviderInputs[i] = Input(&ProviderValues[i], "", option);
       providerFields.push_back(ProviderInputs[i]);
     }
@@ -391,7 +396,7 @@ public:
 
 private:
   WorkspaceClient &Client;
-  ScreenInteractive &Screen;
+  App &Screen;
   TerminalState &State;
   Page Current = Page::Chat;
   Component Composer, Entry, ProviderForm;
@@ -431,6 +436,10 @@ private:
       Draft = saved;
       DraftCursor = static_cast<int>(Draft.size());
     }
+  }
+  void editDraft(Event event) {
+    if (editInput(Composer, Draft, std::move(event)))
+      SaveDraft.start();
   }
   void saveDraft() {
     SaveDraft.stop();
@@ -705,13 +714,10 @@ void WorkspaceScreen::editProvider(Event event) {
       (replace && (event.is_character() || event == Event::Backspace ||
                    event == Event::Delete))) {
     setProviderValue(index, {});
-    if (index != 3)
-      PickedModel.clear();
-    Feedback.clear();
-    if (!event.is_character())
-      return;
-  }
-  if (index == 0 && (event == Event::ArrowLeft || event == Event::ArrowRight)) {
+    if (event.is_character())
+      ProviderForm->OnEvent(event);
+  } else if (index == 0 &&
+             (event == Event::ArrowLeft || event == Event::ArrowRight)) {
     static const QStringList protocols{"responses", "chat-completions",
                                        "messages"};
     const auto current =
@@ -719,11 +725,13 @@ void WorkspaceScreen::editProvider(Event event) {
     const auto step = event == Event::ArrowRight ? 1 : -1;
     setProviderValue(
         0, protocols[(current + step + protocols.size()) % protocols.size()]);
-    PickedModel.clear();
-    Feedback.clear();
+  } else if (!editInput(ProviderForm, ProviderValues[index],
+                        std::move(event))) {
     return;
   }
-  ProviderForm->OnEvent(event);
+  if (index != 3)
+    PickedModel.clear();
+  Feedback.clear();
 }
 
 void WorkspaceScreen::browseModels() {
@@ -1924,23 +1932,20 @@ bool WorkspaceScreen::handle(Event event) {
       Selected = 0;
       return true;
     }
-    if (Current == Page::Provider && Client.connected() &&
-        event.is_character()) {
-      editProvider(event);
+    if (!Client.connected())
       return true;
+    if (Current == Page::Provider && event.is_character()) {
+      editProvider(event);
+    } else if (Current == Page::Field && event.is_character()) {
+      Entry->OnEvent(event);
+    } else if (Current == Page::Chat && !Ticket && !ProjectId.isEmpty()) {
+      if (event.is_character())
+        editDraft(std::move(event));
+      else if (carriageReturn || event == Event::Return)
+        editDraft(Event::Return);
+      else if (event == Event::Tab)
+        editDraft(Event::Character("\t"));
     }
-    Component target =
-        !Client.connected()                                        ? nullptr
-        : Current == Page::Chat && !Ticket && !ProjectId.isEmpty() ? Composer
-        : Current == Page::Field                                   ? Entry
-                                                                   : nullptr;
-    if (target && event.is_character())
-      target->OnEvent(event);
-    else if (target && target == Composer &&
-             (carriageReturn || event == Event::Return))
-      Composer->OnEvent(Event::Return);
-    else if (target && target == Composer && event == Event::Tab)
-      Composer->OnEvent(Event::Character("\t"));
     return true;
   }
   if (!Client.connected() && event == Event::CtrlR) {
@@ -2097,7 +2102,7 @@ bool WorkspaceScreen::handle(Event event) {
              (BracketedPasteConfirmed && event == Event::Return)) {
     send(event == Event::F6);
   } else if (!Ticket && !ProjectId.isEmpty()) {
-    Composer->OnEvent(event == Event::CtrlN ? Event::Return : event);
+    editDraft(event == Event::CtrlN ? Event::Return : event);
   }
   return true;
 }
@@ -2105,7 +2110,7 @@ bool WorkspaceScreen::handle(Event event) {
 } // namespace
 
 int runTerminal(WorkspaceClient &client, TerminalState &state) {
-  auto screen = ftxui::ScreenInteractive::FullscreenAlternateScreen();
+  auto screen = ftxui::App::FullscreenAlternateScreen();
   screen.TrackMouse(false);
   screen.ForceHandleCtrlC(false);
   WorkspaceScreen workspace(client, screen, state);

@@ -66,16 +66,25 @@ restores the saved conversation. Shell scripts can continue using `ndh run`.
 ## Build
 
 Harness-enabled repository builds and desktop builds include the target.
-The terminal client also builds independently against Qt 6.12 Core and
-LinguistTools with CMake 3.24 or later and a C++20 compiler. CMake fetches
-the pinned FTXUI source. For a standalone build, make the matching Harness
-CLI and its runtime helpers available from the installation or on `PATH`.
+All three build paths compile the [NeverSight FTXUI fork](https://github.com/NeverSight/FTXUI)
+directly from `third_party/FTXUI`. Initialize the recorded revision from the
+NeverD repository root before configuring. The standalone terminal needs Qt
+6.12 Core and LinguistTools, CMake 3.24 or later and a C++20 compiler. Make
+the matching Harness CLI and its runtime helpers available from the installation
+or on `PATH`.
 
 ```sh
+git submodule update --init third_party/FTXUI
 cmake -S tools/neverd-harness-tui -B build-harness-tui -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-harness-tui --target neverd-harness-tui
 build-harness-tui/bin/ndh-tui --project /path/to/project
 ```
+
+For local terminal work, edit the files in `third_party/FTXUI` and rerun the
+build command. CMake picks up local changes without downloading a second copy
+or generating patched sources. When sharing a change, push the tested commit
+to the fork's `main` branch first, then stage `third_party/FTXUI` in NeverD to
+record that revision. See [third-party sources](../../third_party/README.md).
 
 For a standalone test build, set
 `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness` (or `neverd-harness.exe`
