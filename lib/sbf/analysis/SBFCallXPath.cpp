@@ -87,6 +87,30 @@ class PathConditions {
   // is needed: even an unknown store ends this interval.
   llvm::SmallDenseMap<int, View, 4> Loads;
 
+  // Only the optional guarded-join replay follows a saved argument.
+  // Its route must already have proved the same target without this fact.
+  callx::RouteFacts::JoinedGuard *Probe;
+  struct Spill {
+    RegisterValue Address;
+    View Value;
+  };
+  std::optional<Spill> LastSpill;
+
+  // A validator can return a narrow field via a caller spill. Its
+  // consumer may reload the same field through a displaced copy of the
+  // input pointer instead of using that spill. Track one input identity
+  // and one private frame copy. This is not a memory value for CALLX.
+  struct CheckedField {
+    size_t Base;
+    uint64_t Offset;
+    unsigned Width;
+    View Scalar;
+    uint64_t Spill = 0;
+    unsigned Bytes = 0;
+  };
+  std::optional<CheckedField> Field;
+  const size_t PrivateBytes;
+
   struct Comparison {
     size_t Left;
     size_t Right;
@@ -111,6 +135,132 @@ class PathConditions {
   llvm::SmallVector<Saved, 4> Callers;
   size_t Next = 1;
 
+  // The low word of (i + k) * s + d. A zero Base represents a
+  // bounded remainder in place of i*s, with the same k*s + d.
+  // No information about the upper half is implied.
+  struct Word {
+    size_t Base, Stride;
+    uint32_t Multiple, Bias, Maximum;
+    bool High = false;
+  };
+  struct WordGuard {
+    Word Value;
+    Range Allowed;
+    size_t Step;
+  };
+  struct Products {
+    std::array<std::optional<Word>, kRegisterCount> Registers;
+    std::optional<WordGuard> Last, Previous;
+  };
+  std::optional<Products> Scaled;
+
+  void transferWord(const MedInstruction &I, const MachineState &M) {
+    const auto Op = I.Op;
+    const bool Reg = I.Form == OperandForm::DstSrc;
+    const bool Wide = I.Width == kDoubleWordBitWidth;
+    const bool Product = Wide && Reg && Op == Operation::Mul &&
+                         M[I.Src].ValueKind == Kind::Unknown &&
+                         M[I.Dst].ValueKind == Kind::Unknown;
+    const bool Remainder =
+        Wide && Reg && Op == Operation::URem && !I.Semantics.SwapOperands &&
+        M[I.Dst].ValueKind == Kind::Constant && M[I.Dst].Value < UINT32_MAX;
+    if (!Scaled) {
+      if (!Product && !Remainder)
+        return;
+      Scaled.emplace();
+    }
+    auto &Dest = Scaled->Registers[I.Dst];
+    if (Wide && Reg && Op == Operation::Mov) {
+      Dest = Scaled->Registers[I.Src];
+      return;
+    }
+    if ((Product || Remainder) && !view(I.Src).Offset) {
+      const auto Stride = view(I.Src).Origin;
+      if (Product) {
+        const auto &Index = view(I.Dst);
+        Dest = Word{Index.Origin, Stride, uint32_t(Index.Offset), 0, 0};
+      } else
+        Dest = Word{0, Stride, 0, 0, uint32_t(M[I.Dst].Value)};
+      return;
+    }
+    if (!Dest)
+      return;
+    if (Wide && I.Form == OperandForm::DstImm && I.Immediate == kWordBitWidth &&
+        ((!Dest->High && Op == Operation::LSh) ||
+         (Dest->High && (Op == Operation::RSh || Op == Operation::ARSh)))) {
+      Dest->High = !Dest->High;
+      return;
+    }
+    if (Wide && !Dest->High &&
+        (Op == Operation::Add ||
+         (Op == Operation::Sub && !I.Semantics.SwapOperands))) {
+      const uint32_t Delta = Op == Operation::Add ? 1 : -1;
+      if (!Reg || M[I.Src].ValueKind == Kind::Constant) {
+        Dest->Bias += Delta * uint32_t(Reg ? M[I.Src].Value : I.Immediate);
+        return;
+      }
+      if (Views[I.Src].Origin == Dest->Stride && !Views[I.Src].Offset) {
+        Dest->Multiple += Delta;
+        return;
+      }
+    }
+    Dest.reset();
+  }
+
+  // A second test can bound the next element before checking it
+  // against a remainder. Keep the adjacent guard too.
+  void rememberWord(unsigned Reg, const Range &Allowed, size_t Step) {
+    if (!Scaled)
+      return;
+    const auto &V = Scaled->Registers[Reg];
+    if (!V || !V->Base || V->High)
+      return;
+    auto Low = Allowed.truncate(kWordBitWidth);
+    if (Low.isFullSet())
+      return;
+    // For repeated bounds on adjacent elements, prefer the first
+    // available arm when looking for another path. Only the actual
+    // value and its own range participate in contradiction checking.
+    const auto &Last = Scaled->Last;
+    if (Last && Last->Value.Stride == V->Stride &&
+        Last->Value.Bias == V->Bias && Last->Allowed == Low &&
+        (Last->Value.Multiple + 1 == V->Multiple ||
+         Last->Value.Multiple == V->Multiple + 1))
+      Step = Last->Step;
+    Scaled->Previous = std::move(Scaled->Last);
+    Scaled->Last = WordGuard{*V, std::move(Low), Step};
+  }
+
+  bool compatibleWords(unsigned A, unsigned B) {
+    auto X = Scaled->Registers[A], Y = Scaled->Registers[B];
+    if (!X || !Y || X->High || Y->High || X->Stride != Y->Stride)
+      return true;
+    if (!X->Base)
+      std::swap(X, Y);
+    if (!X->Base || Y->Base)
+      return true;
+    for (const auto *Bound : {&Scaled->Last, &Scaled->Previous}) {
+      if (!*Bound)
+        continue;
+      const auto &G = **Bound;
+      const auto &V = G.Value;
+      // X==Y implies V == V-X+Y. Only use this identity when the
+      // unknown product and every occurrence of the stride cancel.
+      if (V.Base != X->Base || V.Stride != X->Stride ||
+          V.Multiple + Y->Multiple != X->Multiple)
+        continue;
+      const uint32_t Start = V.Bias - X->Bias + Y->Bias;
+      const uint32_t End = Start + Y->Maximum + 1;
+      Range Implied(llvm::APInt(kWordBitWidth, Start),
+                    llvm::APInt(kWordBitWidth, End));
+      if (G.Allowed.intersectWith(Implied).isEmptySet()) {
+        Bypass = G.Step;
+        return false;
+      }
+    }
+    return true;
+  }
+
   View &view(unsigned Reg) {
     View &V = Views[Reg];
     if (!V.Origin)
@@ -128,6 +278,10 @@ class PathConditions {
         F(V);
     };
     llvm::for_each(Views, Apply);
+    if (LastSpill)
+      Apply(LastSpill->Value);
+    if (Field)
+      Apply(Field->Scalar);
     for (auto &Frame : Callers)
       llvm::for_each(Frame, Apply);
     for (auto &Load : Loads)
@@ -192,7 +346,11 @@ class PathConditions {
   }
 
 public:
+  PathConditions(size_t PrivateBytes, callx::RouteFacts::JoinedGuard *Probe)
+      : Probe(Probe), PrivateBytes(PrivateBytes) {}
+
   std::optional<size_t> Reconsider;
+  std::optional<size_t> Bypass;
 
   // Save the identities, not a snapshot of what we knew at entry. A
   // guard in the guest can constrain a saved value before replacing it.
@@ -205,12 +363,109 @@ public:
   }
 
   void leave() {
+    if (Field && !Field->Bytes)
+      forgetField();
     Views = {};
     llvm::copy(Callers.pop_back_val(),
                Views.begin() + kFirstCalleeSavedRegister);
   }
 
-  void forgetLoads() { Loads.clear(); }
+  void forgetField() { Field.reset(); }
+
+  void observeStore(const MedInstruction &I, const MachineState &M,
+                    size_t Step) {
+    if (!Probe)
+      return;
+    const auto A = memoryAddress(M[I.Dst], I.Offset);
+    const unsigned Bytes = I.Semantics.MemoryWidth / kBitsPerByte;
+    // Before the guard, keep a saved unknown across disjoint stores only
+    // when their complete addresses use the same frame coordinates.
+    const bool Frame = A && A->ValueKind == Kind::StackAddress;
+    auto overlaps = [&](const RegisterValue &Word) {
+      return A->Value < Word.Value ? Word.Value - A->Value < Bytes
+                                   : A->Value - Word.Value < sizeof(uint64_t);
+    };
+    if (LastSpill && (!Frame || overlaps(LastSpill->Address)))
+      LastSpill.reset();
+    // After binding, ordinary replay invalidates the concrete scratch
+    // word on any may-alias write. An exact rewrite, even with the same
+    // contents, must not establish provenance for the later reload.
+    if (Probe->Word && (!A || (Frame && overlaps(*Probe->Word))))
+      Probe->Word.reset();
+    if (Step >= Probe->GuardStep || !Frame || !Callers.empty() ||
+        I.Form != OperandForm::StoreReg || Bytes != sizeof(uint64_t) ||
+        M[I.Src].ValueKind != Kind::Unknown || A->Value < kStackStart ||
+        PrivateBytes < Bytes || A->Value - kStackStart > PrivateBytes - Bytes ||
+        !view(I.Src).sameValue(view(Probe->Register)))
+      return;
+    LastSpill = Spill{*A, view(I.Src)};
+  }
+
+  void store(const MedInstruction &I, const MachineState &Before, size_t Step) {
+    Loads.clear();
+    observeStore(I, Before, Step);
+    if (!Field)
+      return;
+    auto A = memoryAddress(Before[I.Dst], I.Offset);
+    const unsigned Bytes = I.Semantics.MemoryWidth / kBitsPerByte;
+    // Graph::initial uses the first automatic frame as the origin.
+    // Do not retain a spill from a frame that can return and be reused.
+    if (!A || A->ValueKind != Kind::StackAddress || A->Value < kStackStart ||
+        Bytes > PrivateBytes || A->Value - kStackStart > PrivateBytes - Bytes) {
+      forgetField();
+      return;
+    }
+    auto &F = *Field;
+    if (I.Form == OperandForm::StoreReg && Views[I.Src].sameValue(F.Scalar) &&
+        I.Semantics.MemoryWidth >= F.Width) {
+      F.Spill = A->Value;
+      F.Bytes = Bytes;
+    } else if (F.Bytes && A->Value < F.Spill + F.Bytes &&
+               F.Spill < A->Value + Bytes) {
+      F.Bytes = 0;
+    }
+  }
+
+  // Only the qualification query's private-frame premise separates
+  // incoming data from the validator's writes to local result storage.
+  // The ordinary path API must not make this assumption.
+  bool fieldLoad(const MedInstruction &I, const MachineState &Before) {
+    const unsigned Width = I.Semantics.MemoryWidth;
+    const auto &Base = Before[I.Src];
+    if (Base.ValueKind == Kind::StackAddress) {
+      if (!Field || Width != Field->Bytes * kBitsPerByte)
+        return false;
+      auto A = memoryAddress(Base, I.Offset);
+      if (!A || A->Value != Field->Spill)
+        return false;
+    } else {
+      if (Base.ValueKind != Kind::Unknown || Width >= kDoubleWordBitWidth)
+        return false;
+      const auto &B = view(I.Src);
+      const uint64_t Offset = B.Offset + I.Offset;
+      if (!Field) {
+        // The input has to survive this call in a saved register. A
+        // displacement on either copy belongs to the field's address.
+        if (Callers.size() != 1 ||
+            !llvm::any_of(Callers.front(),
+                          [&](const View &V) { return V.Origin == B.Origin; }))
+          return false;
+        View V;
+        V.Origin = Next++;
+        Field = CheckedField{B.Origin, Offset, Width, V};
+      } else if (!Field->Bytes || Field->Base != B.Origin ||
+                 Field->Offset != Offset || Field->Width != Width)
+        return false;
+    }
+    Views[I.Dst] = Field->Scalar;
+    return true;
+  }
+
+  void forgetLoads() {
+    Loads.clear();
+    LastSpill.reset();
+    Scaled.reset();
+  }
   void forget(unsigned Reg) { Views[Reg] = {}; }
 
   std::optional<bool> reflexiveResult(const MedInstruction &I) const {
@@ -238,12 +493,18 @@ public:
       Pred = Cmp::getSwappedPredicate(Pred);
     }
     if (Right.ValueKind == Kind::Constant) {
-      if (!constrain(Reg, Range::makeExactICmpRegion(Pred, bits(Right.Value)),
-                     Step))
+      const auto Allowed = Range::makeExactICmpRegion(Pred, bits(Right.Value));
+      rememberWord(Reg, Allowed, Step);
+      if (!constrain(Reg, Allowed, Step))
         return false;
-      // Only an explicit full-width equality supplies a register value.
+      // Only an explicit full-width equality supplies an exact value.
       if (Pred == Cmp::ICMP_EQ && Left.ValueKind == Kind::Unknown) {
         const View &A = Views[Reg];
+        if (Probe && Step == Probe->GuardStep && LastSpill &&
+            LastSpill->Value.sameValue(A)) {
+          State.Scratch.Values.writeValues(LastSpill->Address, Right);
+          Probe->Word = LastSpill->Address;
+        }
         for (unsigned R = 0; R < kRegisterCount; ++R) {
           if (!A.Offset && !Right.Value && Views[R].ZeroIf == A.Origin &&
               !constrain(R, Range(bits(0)), Step))
@@ -254,6 +515,8 @@ public:
       }
       return true;
     }
+    if (Scaled && Pred == Cmp::ICMP_EQ && !compatibleWords(I.Dst, I.Src))
+      return false;
     const View &A = view(I.Dst);
     const View &B = view(I.Src);
     if (A.Origin != B.Origin)
@@ -281,8 +544,12 @@ public:
   void transfer(const MedInstruction &I, const MachineState &Before) {
     if (!I.Semantics.WritesDestination)
       return;
-    if (I.Dst == kFramePointerRegister)
+    transferWord(I, Before);
+    if (I.Dst == kFramePointerRegister) {
       forgetLoads();
+      forgetField();
+    } else if (PrivateBytes && I.Op == Operation::Load && fieldLoad(I, Before))
+      return;
     if (I.Op == Operation::Load && I.Src == kFramePointerRegister &&
         I.Dst != kFramePointerRegister &&
         I.Semantics.MemoryWidth == kDoubleWordBitWidth) {
@@ -307,6 +574,15 @@ public:
         Views[I.Dst] = view(I.Src);
         return;
       }
+      if (FromReg && I.Op == Operation::Add &&
+          Before[I.Dst].ValueKind == Kind::Constant &&
+          Before[I.Src].ValueKind == Kind::Unknown) {
+        auto V = view(I.Src);
+        V.Offset += Before[I.Dst].Value;
+        V.ZeroIf = 0;
+        Views[I.Dst] = V;
+        return;
+      }
       if (I.Op == Operation::Or && FromReg) {
         const View &A = view(I.Dst);
         const View &B = view(I.Src);
@@ -329,6 +605,12 @@ public:
           V.ZeroIf = 0;
           return;
         }
+        // Loads zero-extend. A mask that keeps every bit of the
+        // original field cannot change its value, even after widening.
+        if (I.Op == Operation::And && Field &&
+            Views[I.Dst].sameValue(Field->Scalar) &&
+            ((~Amount) & ((uint64_t{1} << Field->Width) - 1)) == 0)
+          return;
         if (I.Op == Operation::RSh) {
           // A logical shift cannot leave any high bits set. A zero
           // shift preserves the original identity and all its guards.
@@ -552,7 +834,9 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       (Slots.empty() || *AssumedCallbackStep >= Slots.size() - 1))
     return llvm::createStringError(
         "callback step must precede the final CALLX");
-  PathConditions Predicates;
+  auto *Probe = Conditions && Conditions->Guard ? &*Conditions->Guard : nullptr;
+  PathConditions Predicates(
+      Conditions ? callx::privateFrameSize(Conditions->G) : 0, Probe);
   std::optional<FrameDiscipline> Frames;
   if (AssumeFrameDiscipline) {
     // The premise is checked on traces of programs whose automatic frames
@@ -669,6 +953,11 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
                      : std::nullopt;
       }
       if (Next == Fallthrough) {
+        if (Probe && Probe->Word && Step < Probe->ReadStep) {
+          Probe->OpaqueStep = Step;
+          Probe->Word.reset();
+        }
+        Predicates.forgetField();
         if (Conditions)
           Conditions->skip(Step, *It, Target, State);
         if (Target == Fallthrough)
@@ -683,7 +972,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         // the appropriate clobbers and retains only certified scratch facts.
         // Under frame discipline a passed-over guest keeps unexposed frames.
         if (Conditions && It->Call != CallKind::Syscall &&
-            Conditions->preserve(*It, State)) {
+            Conditions->preserve(*It, State, Slots.drop_front(Step + 1))) {
           applyRegisterTransfer(*It, State.Registers, Program.ExecutableImage,
                                 &State.Scratch.Values);
         } else if (Frames && It->Call != CallKind::Syscall) {
@@ -713,6 +1002,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         if (It->Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
             Program.isSyscallRegistered(static_cast<uint32_t>(It->Immediate))) {
           State = {};
+          Predicates.forgetField();
           for (unsigned R = 0; R < kRegisterCount; ++R)
             Predicates.forget(R);
         }
@@ -763,8 +1053,10 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
             It->BranchTarget != Fallthrough &&
             !Predicates.assume(*It, State, Right, It->BranchTarget == Next,
                                Step)) {
-          if (Conditions)
+          if (Conditions) {
             Conditions->Reconsider = Predicates.Reconsider;
+            Conditions->Bypass = Predicates.Bypass;
+          }
           Allowed = false;
         }
       }
@@ -775,8 +1067,13 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       return llvm::createStringError(
           "inconsistent path successor after slot %zu", Slot);
     }
+    if (Probe && Step == Probe->ReadStep && Probe->Word)
+      Probe->Reloaded =
+          Probe->Word == memoryAddress(State[It->Src], It->Offset) &&
+          State.Scratch.Values.readValues(*Probe->Word).singleton().ValueKind ==
+              Kind::Constant;
     if (It->Op == Operation::Store)
-      Predicates.forgetLoads();
+      Predicates.store(*It, State, Step);
     if (Frames) {
       Frames->transfer(*It, State);
       if (It->Op == Operation::Store &&

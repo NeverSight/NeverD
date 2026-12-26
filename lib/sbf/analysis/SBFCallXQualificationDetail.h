@@ -132,11 +132,13 @@ public:
   void reclose(const CallXProof &Hole);
 };
 
+enum class Detour { Shortest, AvoidOverflow, Forward };
+
 /// Change one conditional edge and rejoin the same invocation. A detour
 /// is only a proposal: always replay the complete route before accepting.
 bool detour(const Graph &G, llvm::SmallVectorImpl<unsigned> &Route, size_t Bad,
             std::optional<size_t> JoinBefore, std::optional<size_t> Avoid,
-            bool Feedback);
+            Detour Strategy);
 
 bool methodAdapter(const Graph &G, size_t PC, Adapter &A, bool Forwarded);
 bool borrowedArgument(const Graph &G, size_t Materialization, Adapter &A,

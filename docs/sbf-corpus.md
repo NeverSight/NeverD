@@ -56,7 +56,9 @@ supplied path, target list or previous report. Its per-image output is
 `output.callx-qualification.json`; the batch counters are under
 `summary.callx_qualification`. Check the number of completed queries
 before comparing site counts. A conditional exclusion is not a target,
-and neither kind of result changes the default CFG.
+and neither kind of result changes the default CFG. In particular, only
+qualification may reuse a checked input through a private out parameter.
+An ordinary route does not assume the input and frame are disjoint.
 
 ### Check a recorded invocation
 

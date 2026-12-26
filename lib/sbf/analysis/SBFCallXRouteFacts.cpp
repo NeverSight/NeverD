@@ -14,6 +14,7 @@
 
 #include "SBFCallXQualificationDetail.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <memory>
@@ -55,13 +56,62 @@ void RouteFacts::skip(size_t Step, const MedInstruction &I,
     Calls.push_back({Step, *Target, M.Registers});
 }
 
-bool RouteFacts::preserve(const MedInstruction &I, MachineState &M) {
+size_t privateFrameSize(const Graph &G) {
+  if (!G.Options.PrivateFrames ||
+      versionHasFeature(G.P.Low.TheVersion, VersionFeature::ManualStackFrames))
+    return 0;
+  return G.P.Config.StackFrameSize;
+}
+
+// A formatter can write a literal before looking up its first argument.
+// Identify the caller fields the dispatcher reads through a saved pointer
+// (including the scaled index). This is a filter on the private-frame
+// premise, not a summary of the write or a source of new field values.
+using Fields = llvm::SmallDenseSet<uint64_t, 4>;
+static void borrowedFields(const Graph &G, const MedInstruction &I,
+                           const MachineState &M, llvm::ArrayRef<unsigned> Tail,
+                           Fields &Read) {
+  if (I.Op != Operation::CallX || Tail.empty() ||
+      !G.Options.BorrowedFormatting || !G.WriterCallbacks.contains(Tail.back()))
+    return;
+  const auto Size = privateFrameSize(G);
+  const auto Frame = memoryAddress(M[kFramePointerRegister]);
+  if (!Size || !Frame || Frame->ValueKind != Kind::StackAddress ||
+      Frame->Value <= kStackStart + Size || M[2].ValueKind != Kind::Constant ||
+      M[3].ValueKind != Kind::Constant || !M[3].Value ||
+      !G.P.ExecutableImage.findRegion(M[2].Value, M[3].Value, true))
+    return;
+  for (auto R : kArgumentRegisters)
+    if (M[R].ValueKind == Kind::StackAddress)
+      return;
+
+  RegisterState Saved{};
+  for (unsigned R = kFirstCalleeSavedRegister; R < kFramePointerRegister; ++R)
+    Saved[R] = M[R];
+  for (auto PC : Tail.take_front(kCallXQualificationPrefix)) {
+    const auto *Next = G.Index.find(PC);
+    if (!Next || Next->Call != CallKind::None || Next->Op == Operation::Exit)
+      break;
+    if (Next->Op == Operation::Load &&
+        Next->Semantics.MemoryWidth == kDoubleWordBitWidth) {
+      auto A = memoryAddress(Saved[Next->Src], Next->Offset);
+      if (A && A->ValueKind == Kind::StackAddress && A->Value >= kStackStart &&
+          A->Value - kStackStart + sizeof(uint64_t) <= Size)
+        Read.insert(A->Value);
+    }
+    applyRegisterTransfer(*Next, Saved, G.P.ExecutableImage);
+  }
+}
+
+bool RouteFacts::preserve(const MedInstruction &I, MachineState &M,
+                          llvm::ArrayRef<unsigned> Tail) {
   auto &V = M.Scratch.Values;
   if (!G.Options.PrivateFrames || V.empty())
     return false;
-  // The conditional effect is limited to private pointer spills and the
-  // dispatch word in a borrowed box. Never freeze an output discriminant
-  // across an opaque call. Stores with known destinations are replayed.
+  Fields ReadBack;
+  borrowedFields(G, I, M, Tail, ReadBack);
+  // Never freeze an output discriminant across an opaque call.
+  // Stores with known destinations are replayed.
   // Do not assume privacy for a discriminator and fat-pointer payload
   // at an immediately consumed out argument. Other pointer spills still
   // require the conditional private-frame premise.
@@ -89,7 +139,8 @@ bool RouteFacts::preserve(const MedInstruction &I, MachineState &M) {
       // Its address need not have an LDDW of its own.
       // A private zero cursor can be used as a scaled index into
       // the first element of a freshly allocated inline collection.
-      if (InlineAllocation && Stack && !Word.Value)
+      if (Stack &&
+          ((InlineAllocation && !Word.Value) || ReadBack.contains(Cell.Value)))
         return true;
       if (G.Materialized.contains(Word.Value))
         return true;
@@ -125,7 +176,7 @@ bool aggregateCommit(const Graph &G, const MedInstruction &I,
 bool RouteFacts::store(const MedInstruction &I, MachineState &M) {
   const auto K = memoryAddress(M[I.Dst], I.Offset);
   if (!K)
-    return preserve(I, M);
+    return preserve(I, M, {});
   if (!G.Options.FreshAllocations || *K != Value{Kind::Constant, kHeapStart} ||
       I.Form != OperandForm::StoreReg ||
       I.Semantics.MemoryWidth != kDoubleWordBitWidth)

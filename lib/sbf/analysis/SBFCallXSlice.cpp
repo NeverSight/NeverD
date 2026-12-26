@@ -776,7 +776,7 @@ bool Slice::select(const Path &S) {
       llvm::consumeError(T.takeError());
       if (Repaired || !Facts.Reconsider || !Facts.Conflict ||
           !detour(G, Route, *Facts.Reconsider, *Facts.Conflict + 1,
-                  Facts.Conflict, /*Feedback=*/false))
+                  Facts.Conflict, Detour::Shortest))
         return false;
       Repaired = true;
       continue;
