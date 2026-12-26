@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import platform
 import shutil
@@ -15,6 +14,12 @@ import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+
+if __package__:
+    from .release_digest import sha256_file
+else:
+    from release_digest import sha256_file
+
 
 GUI_NAMES = {
     "neverd-gui",
@@ -59,14 +64,6 @@ SYSTEM_PREFIXES = (
 )
 QT_MARKERS = ("qt6", "qt5", "libqt", "qtcore", "qtgui", "qtwidgets")
 PYTHON_MARKERS = ("libpython", "python3", "Python.framework")
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def host_platform() -> str:

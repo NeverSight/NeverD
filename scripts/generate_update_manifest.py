@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import sys
+
+if __package__:
+    from .release_digest import sha256_file
+else:
+    from release_digest import sha256_file
+
 
 INSTALL_MODES = (
     "MacOSSignedPkg",
@@ -29,14 +34,6 @@ def release_id_from_tag(tag: str) -> str:
     if not tag:
         raise ValueError("release tag is empty")
     return tag
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def infer_modes(name: str) -> list[str]:
