@@ -42,13 +42,19 @@ def exercise(tui, cli, root, server):
     git("config", "core.hooksPath", str(root / "no-hooks"))
     note = ws.book / "story.txt"
     original = "start\n" + "\n".join(f"body {n}" for n in range(20)) + "\nend\n"
-    original = original.replace("body 1\n", "body 1 │ 对照\n")
+    original = original.replace("body 1\n", "body 1 │ 对照\t甲\n")
+    # A long shared line requires horizontal scrolling after resize.
+    original = original.replace("body 2\n", "body 2 " + "示例" * 9 + "END\n")
     note.write_bytes(original.encode())
-    git("add", "--", "story.txt")
+    sibling = ws.book / "z-note.txt"
+    sibling.write_bytes(b"one\n")
+    git("add", "--", "story.txt", "z-note.txt")
     git("commit", "-qm", "First edition")
     changed = original.replace("start", "opening").replace(
         "body 0", "body altered 0").replace("end", "closing")
+    changed = changed.replace("甲", "乙")
     note.write_bytes(changed.encode())
+    sibling.write_bytes(b"two\n")
 
     with terminal(tui, root, mouse=True) as view:
         view.expect("Still writing")
@@ -59,7 +65,11 @@ def exercise(tui, cli, root, server):
         view.write(b"y")
         view.expect("Source control", "main", "Changes")
         view.write(b"Changes\rstory.txt\r")
-        view.expect("View diff", "+opening", "+closing", "F7")
+        view.expect("View diff", "+opening", "+closing", "F7", "Next changed file")
+        view.write(b"N")
+        view.expect("z-note.txt", "+two", "Previous changed file")
+        view.write(b"p")
+        view.expect("story.txt", "+opening", "+closing")
         view.write(b"\x1b[18~")
         view.expect("1/2", "Stage block", "+opening", "Ctrl-O")
         view.write(b"\x1b[18~")
@@ -109,7 +119,8 @@ def exercise(tui, cli, root, server):
         assert "+closing" in git("diff")
         assert "+body altered 0" in git("diff", "--cached")
         view.write(b"staged\rstory.txt\r")
-        view.expect("View diff", "+opening")
+        staged_diff = view.expect("View diff", "+opening")
+        assert "Next changed file" not in staged_diff
         view.write(b"\redit file\r")
         staged = view.expect("story.txt", "closing", "Ctrl-S")
         assert "~ 22" not in staged and "F7 Next change" not in staged
@@ -123,21 +134,32 @@ def exercise(tui, cli, root, server):
         output = capture(view, None, "-body 0", "+body altered 0", "Unified diff", "body 1 │ 对照")
         split = view.screen.text()
         if os.name != "nt":
-            assert colored(output, b"-body 0") != colored(output, b"+body altered 0")
+            assert colored(output, b"-body 0") != colored(output, b"+body ")
+            # An inserted word and a single wide glyph after an expanded tab.
+            change = rb"\x1b\[[0-9;]*48;2;55;55;55m(?:\x1b\[[0-9;]*m)*"
+            for token in ("altered", "甲", "乙"):
+                assert re.search(change + token.encode(), output), (token, output[-2500:])
         # Use the row the terminal displayed after resizing. The two columns
         # share a row for each replacement, unlike a unified patch.
         number = re.search(r"(?m)^\s*(\d+) +2 -body 0[^\n]*\+body altered 0", split)
-        assert number, split
+        assert number and "END" not in split, split
+        view.write(b"\x1b[C" * 3)
+        scrolled = view.expect("示例END")
+        assert scrolled.count("示例END") == 2, scrolled
+        view.write(b"\x1b[D" * 3)
+        view.expect("-body 0", "+body altered 0", "body 1 │ 对照")
         view.write(b"s")
         view.expect("Unstage selected lines", "12-18")
-        view.write(number.group(1).encode() + b"\r")
-        selected = view.expect("Y Confirm", "-body 0", "+body altered 0")
+        first = int(number.group(1))
+        view.write(f"{first}-{first + 1}\r".encode())
+        selected = view.expect("Y Confirm", "-body 0", "+body altered 0", "甲", "乙")
         assert "+opening" not in selected
         view.write(b"y")
         view.expect("Source control", "Staged", "Commit staged")
         view.resize(125)
         view.expect("Source control", "Staged", "Commit staged")
         assert "+body altered 0" not in git("diff", "--cached")
+        assert "乙" not in git("diff", "--cached") and "乙" in git("diff")
         assert "+opening" in git("diff", "--cached")
         assert "+body altered 0" in git("diff")
         view.write(b"commit staged\r")

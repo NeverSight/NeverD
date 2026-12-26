@@ -20,7 +20,16 @@
 
 namespace neverd::harness::terminal {
 
-enum class Face { Normal, Marker, Code, Strong, Emphasis, Deleted, Link };
+enum class Face {
+  Normal,
+  Marker,
+  Code,
+  Strong,
+  Emphasis,
+  Deleted,
+  Link,
+  Change
+};
 struct TextRange {
   size_t Begin, End;
   ftxui::Color Ink;
@@ -34,7 +43,8 @@ using TextRanges = std::vector<TextRange>;
 struct StyledText {
   QString Text;
   TextRanges Colors;
-  void append(const QString &part, const QString &role = {});
+  void append(const QString &part, const QString &role = {},
+              Face style = Face::Normal);
 
 private:
   size_t Bytes = 0;

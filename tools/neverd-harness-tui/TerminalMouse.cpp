@@ -96,6 +96,12 @@ Element WorkspaceScreen::shortcut(Element content, const QString &key) {
   if (auto it = actions.constFind(key); it != actions.cend())
     return clickable(std::move(content), "key-" + key,
                      [this, event = it.value()] { handle(event); });
+  if (Current == Page::Reader && !ReaderFinding) {
+    for (const auto &entry : ReaderKeys)
+      if (entry.Hint.section(' ', 0, 0) == key)
+        return clickable(std::move(content), Title + key,
+                         [this, event = entry.Key] { handle(event); });
+  }
   if (Current == Page::Reader && !EvidenceId.isEmpty() &&
       (key == "N" || key == "P" || key == "R" || key == "A"))
     return clickable(std::move(content), EvidenceId + key, [this, key] {

@@ -482,8 +482,10 @@ private:
   void previewFileChange(bool previous);
   void fileGitActions();
   void gitBlock(int row, Action back);
+  void gitFileKeys();
   void gitKeys(int row, Action back);
-  StyledText splitPatch(int width);
+  struct GitComparison;
+  StyledText splitPatch(int width, GitComparison &view);
   void gitMenu();
   void gitWait(Action next);
   void gitChanges(bool staged);

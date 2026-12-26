@@ -110,13 +110,13 @@ bool needsShaping(QStringView line) {
 
 } // namespace
 
-void StyledText::append(const QString &part, const QString &role) {
+void StyledText::append(const QString &part, const QString &role, Face style) {
   if (part.isEmpty())
     return;
   const auto begin = Bytes;
   Bytes += static_cast<size_t>(part.toUtf8().size());
   if (!role.isEmpty())
-    Colors.push_back({begin, Bytes, codeColor(role)});
+    Colors.push_back({begin, Bytes, codeColor(role), style});
   Text += part;
 }
 
@@ -224,7 +224,9 @@ ftxui::Element styledRow(std::string_view value, const TextRanges &ranges,
                   part |= strikethrough;
                 else {
                   part |= color(range.Ink);
-                  if (range.Style == Face::Link)
+                  if (range.Style == Face::Change)
+                    part |= bold | bgcolor(Color::RGB(55, 55, 55));
+                  else if (range.Style == Face::Link)
                     part |= underlined;
                   else if (range.Style == Face::Code)
                     part |= bgcolor(Color::RGB(42, 42, 42));

@@ -196,7 +196,9 @@ control characters cannot be edited here.
 Open `/git` in a trusted project. Local Git filters and hooks can run. The
 Git view covers working and staged changes, file and line staging, commits,
 history, comparisons, remotes and explicit fetch and push actions.
-In a diff, **F7** and **F8** move between changes. **Ctrl-O** from a working
+In a diff, **F7** and **F8** move between changes in the current file.
+**N** and **P** step through the next and previous files in the same group
+of working, staged or committed changes. **Ctrl-O** from a working
 change opens the corresponding file line when available. Esc returns to
 the change. The editor marks added, modified and removed lines with **+**,
 **~** and **-** when the saved file matches the reviewed working changes.
@@ -205,7 +207,9 @@ previous block. Press Esc to return. Click a marker with `--mouse` to review
 that block. Markers disappear while you edit. **Ctrl-O** offers file history
 and available working or staged diffs after you trust the project.
 
-In **Compare side by side**, press **S** and enter the leftmost
+In **Compare side by side**, a subtle background marks the changed part of
+paired lines. Use **Left** and **Right** to scroll both columns together
+while the line numbers stay in place. Press **S** and enter the leftmost
 row number or a range to stage or unstage just those rows. The confirmation
 shows the complete selected lines, including both sides of a replacement.
 
@@ -310,7 +314,7 @@ language selection, a multiline comment spanning hundreds of lines and an
 unchanged save after undo. The tool fixture registers a temporary profile,
 checks discovery without an installed client and restores the original state.
 Git tests use a disposable local repository and verify the actual index
-after resizing a split diff and unstaging a single row. They also verify that
+after resizing a split diff and unstaging a pair of rows. They also verify that
 an unsaved edit hides the controls for staging that working change. The path
 fixture browses Unicode file names, cancels a folder creation and saves a
 conversation to the selected directory. Reply tests cover duplicate passages,

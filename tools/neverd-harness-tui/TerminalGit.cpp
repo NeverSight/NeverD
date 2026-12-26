@@ -14,6 +14,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 #include <ftxui/screen/string.hpp>
+#include <memory>
 #include <utility>
 
 namespace neverd::harness::terminal {
@@ -366,7 +367,54 @@ void WorkspaceScreen::fileGitActions() {
            [this, path] { gitHistory(0, path); });
 }
 
+void WorkspaceScreen::gitFileKeys() {
+  const bool history = !Git.diffCommit().isEmpty();
+  // A pinned comparison has no adjacent revisions. Opening the commit
+  // list again can also select a different group from the one on screen.
+  if (history &&
+      (!Git.diffBase().isEmpty() || Git.selectedCommit() != Git.diffCommit()))
+    return;
+  const bool staged = Git.diffStaged();
+  const auto files =
+      history ? Git.commitFiles() : (staged ? Git.staged() : Git.changes());
+  QStringList paths;
+  for (const auto &item : files) {
+    const auto row = item.toMap();
+    if (row.value("available").toBool())
+      paths.append(field(row, "path"));
+  }
+  const auto at = paths.indexOf(Git.diffPath());
+  if (at < 0 || paths.size() < 2)
+    return;
+
+  const auto visit = [this, history, staged,
+                      split = bool(ReaderLayout)](const QString &path) {
+    if (Git.busy())
+      return;
+    if (history)
+      Git.showCommitFile(path);
+    else
+      Git.showDiff(path, staged);
+    gitWait([this, split] {
+      if (split && Git.hunkCount())
+        gitCompare();
+      else
+        gitDiff();
+    });
+  };
+  const auto next = paths[(at + 1) % paths.size()];
+  const auto previous = paths[(at + paths.size() - 1) % paths.size()];
+  ReaderKeys.push_back({Event::n,
+                        "N " + guiText("GitDiffNavigator", "Next changed file"),
+                        [visit, next] { visit(next); }});
+  ReaderKeys.push_back(
+      {Event::p, "P " + guiText("GitDiffNavigator", "Previous changed file"),
+       [visit, previous] { visit(previous); }});
+}
+
 void WorkspaceScreen::gitKeys(int row, Action back) {
+  if (!row)
+    gitFileKeys();
   if (!ReaderLayout)
     ReaderLanguage = "diff";
   if (!Git.hunkCount())
@@ -418,52 +466,123 @@ void WorkspaceScreen::gitBlock(int row, Action back) {
   Back = std::move(back);
 }
 
+// A comparison owns one projection. Keep the paired rows stable when
+// scrolling horizontally, reflowing or selecting a range to (un)stage.
+struct WorkspaceScreen::GitComparison {
+  QStringList Left;
+  QStringList Right;
+  int Longest = 0;
+  int Column = 0;
+  int LastColumn = 0;
+  int Step = 1;
+};
+
 void WorkspaceScreen::gitCompare() {
   details(guiText("CodeEditor", "Compare side by side"), {},
           guiText("CodeEditor", "Unified diff"), [this] { gitDiff(); });
-  ReaderLayout = [this](int width) { return splitPatch(width); };
+  const auto sides = Git.splitText();
+  if (sides.size() != 2) {
+    Body = guiText("GitPanel", "No text changes.");
+    Back = [this] { gitDiff(); };
+    return;
+  }
+  auto view = std::make_shared<GitComparison>();
+  view->Left = sides[0].split('\n');
+  view->Right = sides[1].split('\n');
+  for (const auto &side : {&view->Left, &view->Right})
+    for (const auto &line : std::as_const(*side))
+      view->Longest = std::max(view->Longest, columns(plain(line)));
+  ReaderLayout = [this, view](int width) { return splitPatch(width, *view); };
+  const auto shift = [this, view](int direction) {
+    const int next =
+        std::clamp(view->Column + direction * view->Step, 0, view->LastColumn);
+    if (next != view->Column) {
+      view->Column = next;
+      LayoutWidth = 0;
+    }
+  };
   if (gitCanEdit()) {
     const auto label = Git.diffStaged()
                            ? guiText("CodeEditor", "Unstage selected lines")
                            : guiText("CodeEditor", "Stage selected lines");
     ReaderKeys.push_back({Event::s, "S " + label, [this] { gitRange(true); }});
   }
+  ReaderKeys.push_back({Event::ArrowLeft, "←", [shift] { shift(-1); }});
+  ReaderKeys.push_back({Event::ArrowRight, "→", [shift] { shift(1); }});
   gitKeys(0, [this] { gitCompare(); });
   Back = [this] { gitDiff(); };
 }
 
-StyledText WorkspaceScreen::splitPatch(int available) {
+StyledText WorkspaceScreen::splitPatch(int available, GitComparison &view) {
   StyledText result;
-  const auto sides = Git.splitText();
-  if (sides.size() != 2) {
-    result.append(guiText("GitPanel", "No text changes."));
-    return result;
-  }
-  const auto left = sides[0].split('\n'), right = sides[1].split('\n');
+  const auto &left = view.Left, &right = view.Right;
   // Retain the projection row even on small screens. It is the index used
   // for selection. The two source line numbers are additional context.
   const int digits = QString::number(left.size()).size();
   const int side = (available - digits - 4) / 2;
   const int sourceDigits = QString::number(Git.lastLine()).size();
   const int gutter = side > sourceDigits + 12 ? sourceDigits + 1 : 0;
-  const int width = std::max(2, side - gutter - 1);
-  auto fit = [width](const QString &text) {
+  const int width = std::max(3, side - gutter - 1);
+  view.Step = std::max(1, width / 2);
+  view.LastColumn = view.Longest > width ? view.Longest - width + 1 : 0;
+  view.Column = std::min(view.Column, view.LastColumn);
+  const int prefix = view.Column > 0;
+  const int limit = view.Column + width - prefix;
+  Title = guiText("CodeEditor", "Compare side by side");
+  if (view.LastColumn)
+    Title += QString("   %1–%2 / %3")
+                 .arg(view.Column + 1)
+                 .arg(limit - (limit < view.Longest))
+                 .arg(view.Longest);
+  Title += "   " + Git.diffPath();
+  auto appendSide = [&](int row, const QString &text, QChar sign,
+                        const QString &role) {
     const auto cells = ftxui::Utf8ToGlyphs(plain(text).toStdString());
+    const bool trimmed = cells.size() > static_cast<size_t>(limit);
+    int used = prefix;
+    QString lead(sign);
+    std::string hidden;
+    if (prefix) {
+      lead += text.isEmpty() ? u' ' : u'…';
+      // A wide glyph can straddle the left edge. Pad its remaining
+      // cell so both sides still show the same source columns.
+      for (int i = 0; i < view.Column && i < int(cells.size()); ++i)
+        hidden += cells[i];
+      if (view.Column < int(cells.size()) && cells[view.Column].empty()) {
+        lead += u' ';
+        ++used;
+      }
+    }
     std::string display;
-    int used = 0;
-    for (size_t i = 0; i < cells.size(); ++i) {
+    for (size_t i = view.Column; i < cells.size(); ++i) {
       if (cells[i].empty())
         continue;
       const int span = i + 1 < cells.size() && cells[i + 1].empty() ? 2 : 1;
-      if (used + span > width - (cells.size() > static_cast<size_t>(width))) {
-        display += "…";
-        ++used;
+      if (used + span > width - trimmed)
         break;
-      }
       used += span;
       display += cells[i];
     }
-    return QString::fromStdString(display) + QString(width - used, ' ');
+    const auto shown = QString::fromStdString(display);
+    const auto tail = (trimmed ? QStringLiteral("…") : QString{}) +
+                      QString(width - used - trimmed, ' ');
+    // The desktop Git model supplies grapheme-safe UTF-16 boundaries.
+    // Account for expanded tabs without highlighting ellipses or padding.
+    const auto change = Git.splitSpan(row);
+    if (change.isNull()) {
+      result.append(lead + shown + tail, role);
+      return;
+    }
+    const auto skipped = QString::fromStdString(hidden).size();
+    const auto boundary = [&](int offset) {
+      return std::clamp<qsizetype>(plain(text.first(offset)).size() - skipped,
+                                   0, shown.size());
+    };
+    const auto start = boundary(change.x());
+    const auto end = boundary(change.y());
+    result.append(lead + shown.first(start), role);
+    result.append(shown.sliced(start, end - start), role, Face::Change);
+    result.append(shown.mid(end) + tail, role);
   };
   auto number = [gutter](int line) {
     if (!gutter || !line)
@@ -481,11 +600,11 @@ StyledText WorkspaceScreen::splitPatch(int available) {
     const auto common = !changed && left[i].startsWith("@@") ? "keyword" : "";
     const bool removed = changed && pair.x();
     const bool added = changed && pair.y();
-    result.append((removed ? "-" : " ") + fit(left[i]),
-                  removed ? "removed" : common);
+    appendSide(pair.x(), left[i], removed ? u'-' : u' ',
+               removed ? "removed" : common);
     result.append(" │ " + number(Git.lineNumbers(pair.y()).y()), "comment");
-    result.append((added ? "+" : " ") + fit(right.value(i)),
-                  added ? "added" : common);
+    appendSide(pair.y(), right.value(i), added ? u'+' : u' ',
+               added ? "added" : common);
   }
   return result;
 }

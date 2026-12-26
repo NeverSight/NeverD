@@ -2572,7 +2572,9 @@ bool WorkspaceScreen::handle(Event event) {
   if (Current == Page::Reader && !ReaderFinding && Client.connected()) {
     for (const auto &key : ReaderKeys) {
       if (event == key.Key || (event == Event::R && key.Key == Event::r) ||
-          (event == Event::S && key.Key == Event::s)) {
+          (event == Event::S && key.Key == Event::s) ||
+          (event == Event::N && key.Key == Event::n) ||
+          (event == Event::P && key.Key == Event::p)) {
         auto action = key.Run;
         action();
         return true;
