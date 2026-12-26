@@ -185,9 +185,16 @@ bool WorkspaceClient::exportCurrentSession(const QString &fileName, bool side) {
   if (side && !Side)
     return false;
   const auto project = activeProject();
+  return exportToPath(project, project["sessionId"].toString(),
+                      side ? Side->id() : QString{}, fileName);
+}
+
+bool WorkspaceClient::exportToPath(const QVariantMap &project,
+                                   const QString &sessionId,
+                                   const QString &sideId,
+                                   const QString &fileName) {
   const auto markdown =
-      sessionMarkdown(activeId(), project["sessionId"].toString(),
-                      side ? Side->id() : QString{});
+      sessionMarkdown(project["id"].toString(), sessionId, sideId);
   if (markdown.isEmpty())
     return false;
   QString path = QDir::fromNativeSeparators(fileName.trimmed());

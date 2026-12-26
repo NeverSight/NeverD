@@ -7,7 +7,7 @@
 #include "ProjectGit.h"
 
 #include "Config.h"
-#include "ProjectDocument.h"
+#include "client/ProjectText.h"
 #include "platform/AppPaths.h"
 
 #include <QDir>

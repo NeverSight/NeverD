@@ -9,32 +9,18 @@
 #ifndef NEVERD_TOOLS_HARNESS_APP_SOURCESYNTAX_H
 #define NEVERD_TOOLS_HARNESS_APP_SOURCESYNTAX_H
 
+#include "client/SourceTokens.h"
+
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QVariantList>
 
 namespace neverd::harness::syntax {
 
-QVariantList languages();
 QVariantList lineOffsets(const QTextDocument &document, int first, int last);
 /// One-based UTF-16 column, or -1 for an invalid location. If a column
 /// bisects a grapheme, land at the start of that grapheme.
 int columnPosition(const QTextBlock &block, int column);
-QString detect(const QString &fileName, const QString &source);
-QString fence(const QString &label);
-
-// State at the start of a logical line. A stream may extend its last
-// line, so its input state must survive until the next full parse.
-struct State {
-  QString End;
-  bool Comment = false;
-  bool Raw = false;
-  bool InTag = false;
-  // An opening HTML tag selects its embedded mode before '>', even
-  // when the attributes and the closing bracket arrive on later lines.
-  QString Embedded;
-  bool operator==(const State &) const = default;
-};
 
 void highlight(const QTextBlock &block, const QString &language,
                const QVariantMap &palette, State &state);

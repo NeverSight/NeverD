@@ -18,6 +18,7 @@ add_library(neverd-harness-ui MODULE
   ChatTranscript.cpp
   ChatUsage.cpp
   MessageText.cpp
+  "${harness_dir}/client/SourceTokens.cpp"
   "${chat_dir}/MarkdownDocument.cpp" "${chat_dir}/SourceSyntax.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/platform/AppPaths.cpp")
 set_target_properties(neverd-harness-ui PROPERTIES AUTOMOC ON

@@ -1,4 +1,4 @@
-//===- WorkspaceClient.h - Workspace frontend to the Harness CLI -*- C++ -*-===//
+//===- WorkspaceClient.h - Harness workspace client ------------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -193,7 +193,12 @@ public:
                                  const QString &sessionId,
                                  const QString &sideChatId,
                                  const QUrl &destination);
+  QString sessionMarkdown(const QString &projectId, const QString &sessionId,
+                          const QString &sideChatId);
   Q_INVOKABLE bool exportCurrentSession(const QString &fileName, bool side);
+  /// Export a named chat from a typed path without replacing an existing file.
+  bool exportToPath(const QVariantMap &project, const QString &sessionId,
+                    const QString &sideId, const QString &fileName);
   Q_INVOKABLE bool renameSession(const QString &projectId,
                                  const QString &sessionId,
                                  const QString &sideChatId,
@@ -377,8 +382,6 @@ signals:
 
 private:
   friend class SideChatClient;
-  QString sessionMarkdown(const QString &projectId, const QString &sessionId,
-                          const QString &sideChatId);
   template <typename T> T call(const QString &name, const QJsonArray &args) {
     const auto result = request(name, args);
     if constexpr (!std::is_void_v<T>)

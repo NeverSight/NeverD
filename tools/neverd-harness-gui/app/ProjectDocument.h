@@ -11,6 +11,7 @@
 #define NEVERD_TOOLS_HARNESS_APP_PROJECTDOCUMENT_H
 
 #include "SourceSyntax.h"
+#include "client/ProjectText.h"
 
 #include <QPoint>
 #include <QPointer>
@@ -19,12 +20,6 @@
 #include <QTextDocument>
 
 namespace neverd::harness {
-
-/// Exclude Git metadata, Harness state and the original investigation inputs.
-/// Accept only literal paths below this project, not directory links.
-/// Only Git can refer to a deletion whose parent no longer exists.
-bool isProjectFile(const QString &root, const QString &relative,
-                   const QStringList &objects, bool deletion = false);
 
 class ProjectDocument : public QObject {
   Q_OBJECT
@@ -91,8 +86,6 @@ signals:
   void problemChanged();
 
 private:
-  bool fail(const QString &message, bool conflict = false);
-  bool unchanged(const QStringList &objects) const;
   const QList<int> &matches(const QString &term, bool matchCase,
                             bool wholeWord);
   QTextCursor FindStart;
@@ -105,17 +98,9 @@ private:
   } Search;
   QPointer<QTextDocument> Document;
   QPointer<syntax::EditorHighlighter> Highlighter;
-  QString Root;
-  QString CanonicalRoot;
-  QString Relative;
+  ProjectText File;
   QString Language;
   QString Indent = "    ";
-  QByteArray Original;
-  QString Problem;
-  bool Conflict = false;
-  bool NewFile = false;
-  bool Bom = false;
-  bool CrLf = false;
 };
 } // namespace neverd::harness
 

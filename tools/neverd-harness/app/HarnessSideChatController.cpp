@@ -845,6 +845,9 @@ void HarnessController::quoteSideAnswer(const QString &messageId) {
   text.replace('\n', "\n> ");
   text = tr("Quoted from side chat '%1':\n\n> %2").arg(chat->title(), text);
   setDraft(draft().isEmpty() ? text : draft() + "\n\n" + text);
+  // Unlike keystrokes, this edit originates outside the main composer.
+  // Publish it before the caller can switch back and save a stale draft.
+  emit conversationChanged();
   closePreview();
   emit notice(tr("Quoted in the main conversation draft."));
 }
