@@ -10,9 +10,9 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from terminal_session import F5, REPO, Workspace, run_fixture, stream, terminal
+from terminal_session import CTRL_L, F5, REPO, Workspace, run_fixture, stream, terminal
 
-F1, F9, CTRL_L = b"\x1bOP", b"\x1b[20~", b"\x0c"
+F1, F9 = b"\x1bOP", b"\x1b[20~"
 
 
 def catalog(code):

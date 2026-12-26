@@ -126,9 +126,11 @@ draft, the language of the next model request and the original GUI preference.
 Builds with FriBidi additionally check Arabic display and search.
 
 The session test restores a temporary project through a macOS or Linux PTY or a
-Windows ConPTY. It checks that the first question includes the old conversation,
-F4 displays the real worker's disassembly, and the loopback model reads that
-same evidence before citing it in the follow-up. Reopening the project checks
-the session ID, citation, attachments and unsent draft.
+Windows ConPTY. It checks that the first question includes the old conversation
+and F4 displays the real worker's disassembly. The test starts a follow-up
+in English, switches the interface to Japanese and verifies that the draft
+and attached evidence survive. The loopback model reads and cites that record.
+Reopening in Simplified Chinese checks the session ID, citation, attachments
+and unsent draft.
 The `terminal_only` input of the Desktop GUI workflow builds the current TUI and
 runs the session test on macOS and Windows against pinned official runtime packages.

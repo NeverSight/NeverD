@@ -33,6 +33,7 @@ from prepare_source_dialect_corpus import native_elf
 from terminal_screen import TerminalScreen
 
 F4, F5, F10 = b"\x1bOS", b"\x1b[15~", b"\x1b[21~"
+CTRL_L = b"\x0c"
 SAMPLE_INSTRUCTION = re.compile(r"\bmov\s+eax,\s*(?:0x0*7|7)\b", re.IGNORECASE)
 
 
@@ -244,15 +245,22 @@ def exercise(tui, cli, root, server):
         view.expect("Read only")
         view.write(b"read only\r")
         view.expect("read-only")
+        # Switch immediately, before the draft's delayed save. The selected
+        # evidence and first line must stay with this same conversation.
+        first_line, second_line = followup.split("\n")
+        view.write(first_line.encode() + CTRL_L + b"ja\r")
+        view.expect(first_line, "添付 1 件", "準備完了")
+        assert len(server.requests) == 2, "Changing language submitted a draft"
         submit = F5 if os.name == "nt" else b"\r"
-        view.write(followup.encode().replace(b"\n", b"\x0e") + submit)
+        view.write(b"\x0e" + second_line.encode() + submit)
         # The text can arrive before the runtime finishes saving this turn.
         # F10 intentionally asks for confirmation while work is still active.
-        view.expect(answer, "READY")
+        view.expect(answer, "準備完了")
         view.quit()
 
     assert len(server.requests) == 4, len(server.requests)
     followup_messages = server.requests[2]["messages"]
+    assert "Japanese" in followup_messages[0]["content"]
     turns = "\n".join(
         row["content"] for row in followup_messages if row["role"] in ("user", "assistant")
     )
