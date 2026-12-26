@@ -41,6 +41,42 @@ class UpdateCli(unittest.TestCase):
         env["NEVERD_UPDATE_CHANNEL"] = "stable"
         return env
 
+    def test_check_update_defaults_to_nightly_on_dev_builds(self):
+        self.assertIsNotNone(CLI)
+        with tempfile.TemporaryDirectory(prefix="neverd update default ") as directory:
+            root = Path(directory)
+            manifest = {
+                "tag": "v3389.9.9-nightly.20261225",
+                "release_id": "3389.9.9-nightly.20261225",
+                "commit": "abcdef123456",
+                "notes": "fixture",
+                "html_url": "https://example.test/nightly",
+                "assets": [],
+            }
+
+            class Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    if self.path.endswith("update-manifest.json"):
+                        body = json.dumps(manifest).encode()
+                    else:
+                        self.send_error(404)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, format, *args):
+                    return
+
+            origin = self.serve(Handler)
+            env = self.fixture_env(root, origin)
+            env.pop("NEVERD_UPDATE_CHANNEL", None)
+            result = self.run_cli(["--check-update"], env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Channel: nightly", result.stdout)
+            self.assertIn("Available: 3389.9.9-nightly.20261225", result.stdout)
+
     def test_check_update_reports_newer_release(self):
         self.assertIsNotNone(CLI)
         with tempfile.TemporaryDirectory(prefix="neverd update ") as directory:

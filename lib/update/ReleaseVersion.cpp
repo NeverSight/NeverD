@@ -106,9 +106,9 @@ bool isNewerRelease(const ReleaseVersion &Installed,
 }
 
 Channel parseChannel(std::string_view Text) {
-  if (Text == "nightly")
-    return Channel::Nightly;
-  return Channel::Stable;
+  if (Text == "stable")
+    return Channel::Stable;
+  return Channel::Nightly;
 }
 
 std::string_view channelName(Channel Value) {
@@ -116,7 +116,7 @@ std::string_view channelName(Channel Value) {
 }
 
 Channel defaultChannel(std::string_view InstalledChannel) {
-  return InstalledChannel == "nightly" ? Channel::Nightly : Channel::Stable;
+  return InstalledChannel == "stable" ? Channel::Stable : Channel::Nightly;
 }
 
 Channel selectedChannel(std::string_view Override) {

@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 #include <QHash>
 #include <QHostAddress>
+#include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -57,6 +58,7 @@ class HarnessUpdateTests : public QObject {
   Q_OBJECT
 private slots:
   void init();
+  void channelDefaultsToNightlyOnDevelopmentBuilds();
   void checkFindsNewerReleaseFromLocalManifest();
   void checkFallsBackToReleasesApi();
   void startupCheckDoesNotMarkBusyForever();
@@ -66,6 +68,18 @@ void HarnessUpdateTests::init() {
   QCoreApplication::setOrganizationName(QStringLiteral("NeverSight"));
   QCoreApplication::setOrganizationDomain(QStringLiteral("neversight.dev"));
   QCoreApplication::setApplicationName(QStringLiteral("NeverD"));
+  QSettings(QStringLiteral("neversight.dev"), QStringLiteral("NeverD"))
+      .remove(QStringLiteral("updates/channel"));
+  QSettings(QStringLiteral("NeverSight"), QStringLiteral("NeverD"))
+      .remove(QStringLiteral("updates/channel"));
+}
+
+void HarnessUpdateTests::channelDefaultsToNightlyOnDevelopmentBuilds() {
+  QCOMPARE(QLatin1String(neverd::ReleaseChannel), QLatin1String("dev"));
+  HarnessUpdate update;
+  QCOMPARE(update.channel(), QStringLiteral("nightly"));
+  update.setChannel(QStringLiteral("stable"));
+  QCOMPARE(update.channel(), QStringLiteral("stable"));
 }
 
 void HarnessUpdateTests::checkFindsNewerReleaseFromLocalManifest() {

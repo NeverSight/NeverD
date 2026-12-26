@@ -294,10 +294,11 @@ selection, **Ctrl+C** (**⌘C** on macOS) copies those lines without the open
 file, paths or machine name.
 
 **Options → General → Updates** turns the startup check on or off and
-chooses the Stable or Nightly channel. The startup check never downloads a
-package. When a newer release is found, the status bar shows **Update
-available**; click it to open **Software Update**. Development builds leave
-the startup check off.
+chooses the Stable or Nightly channel. Nightly is the default unless the
+install is stamped `stable` or Stable is requested. The startup check never
+downloads a package. When a newer release is found, the status bar shows
+**Update available**; click it to open **Software Update**. Development
+builds leave the startup check off.
 
 The command line uses the same check: `neverd --check-update` or
 `neverd update --check` prints the current release identity, install mode,

@@ -39,6 +39,7 @@ using neverd::update::isNewerRelease;
 using neverd::update::macPackageSignatureAccepted;
 using neverd::update::macTeamId;
 using neverd::update::manifestUrl;
+using neverd::update::parseChannel;
 using neverd::update::parseGitHubReleases;
 using neverd::update::parseManifest;
 using neverd::update::parseReleaseId;
@@ -54,6 +55,7 @@ using neverd::update::sumsAsset;
 using neverd::update::swapPortableDirectories;
 using neverd::update::systemPackageInstallCommand;
 using neverd::update::UpdateAsset;
+using neverd::update::UpdateCheck;
 using neverd::update::updatePathIsSafe;
 using neverd::update::UpdateRelease;
 using neverd::update::writePortableApplyHelper;
@@ -100,7 +102,22 @@ TEST(UpdateVersion, SameReleaseIdUsesGitCommit) {
 TEST(UpdateChannel, DefaultsFollowTheInstalledStamp) {
   EXPECT_EQ(defaultChannel("nightly"), Channel::Nightly);
   EXPECT_EQ(defaultChannel("stable"), Channel::Stable);
-  EXPECT_EQ(defaultChannel("dev"), Channel::Stable);
+  EXPECT_EQ(defaultChannel("dev"), Channel::Nightly);
+  EXPECT_EQ(defaultChannel(""), Channel::Nightly);
+  EXPECT_EQ(defaultChannel("unknown"), Channel::Nightly);
+}
+
+TEST(UpdateChannel, ParseChannelFallsBackToNightly) {
+  EXPECT_EQ(parseChannel("stable"), Channel::Stable);
+  EXPECT_EQ(parseChannel("nightly"), Channel::Nightly);
+  EXPECT_EQ(parseChannel(""), Channel::Nightly);
+  EXPECT_EQ(parseChannel("dev"), Channel::Nightly);
+  EXPECT_EQ(parseChannel("unknown"), Channel::Nightly);
+}
+
+TEST(UpdateChannel, CheckDefaultsToNightly) {
+  UpdateCheck Check;
+  EXPECT_EQ(Check.Selected, Channel::Nightly);
 }
 
 TEST(UpdateManifest, ParsesChannelPointerAndFallsBackToReleases) {
@@ -768,4 +785,15 @@ TEST(UpdateDigest, PrefersAssetShaThenSums) {
 TEST(UpdateChannel, SelectedChannelHonorsOverride) {
   EXPECT_EQ(selectedChannel("nightly"), Channel::Nightly);
   EXPECT_EQ(selectedChannel("stable"), Channel::Stable);
+}
+
+TEST(UpdateChannel, SelectedChannelFollowsTheInstalledStamp) {
+  const char *Previous = std::getenv("NEVERD_UPDATE_CHANNEL");
+  const std::string Saved = Previous ? Previous : "";
+  unsetenv("NEVERD_UPDATE_CHANNEL");
+  EXPECT_EQ(selectedChannel(), defaultChannel(neverd::ReleaseChannel));
+  if (std::string_view(neverd::ReleaseChannel) != "stable")
+    EXPECT_EQ(selectedChannel(), Channel::Nightly);
+  if (Previous)
+    setenv("NEVERD_UPDATE_CHANNEL", Saved.c_str(), 1);
 }
