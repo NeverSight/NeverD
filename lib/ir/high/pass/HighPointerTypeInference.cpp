@@ -14,8 +14,8 @@
 
 #include "HighFrameAddress.h"
 
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/Limits.h"
-#include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/AArch64AddressMemory.h"
 #include "neverd/ir/high/HighSourceFlow.h"
@@ -34,7 +34,7 @@ namespace {
 using Identity = HighSourceLocalIdentity;
 
 bool sameType(const TypeRef &Left, const TypeRef &Right) {
-  return Left == Right || (Left && Right && equalSourceTypes(Left, Right));
+  return Left == Right || sameDeclaredType(Left, Right);
 }
 
 bool sameLocation(const HighPointerLocation &Left,

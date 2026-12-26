@@ -65,6 +65,7 @@
 #include "neverd/backend/c/render/X86/X86LinuxSitesC.h"
 #include "neverd/backend/c/render/X86/X87GuardedValueRender.h"
 #include "neverd/debug/UserPrototype.h"
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -8208,12 +8209,10 @@ HighCWriter::recordMemberAccess(const HighExpr &Expression,
             }
         if (!Declared && BaseName != Raw)
           Declared = declaredTypeNamed(BaseName);
-        // The declared type can be the very type propagated to this use.
-        // Its identity also covers 32-bit pointers and display-only records,
-        // which the source ABI's structural validator does not admit.
+        // The declaration propagated to this use needs no cast, whether or
+        // not both read the same graph of its type.
         if (!Declared || Declared->Kind != NdTypeKind::Ptr ||
-            (Declared != Location->Type &&
-             !equalSourceTypes(Declared, Location->Type)))
+            !sameDeclaredType(Declared, Location->Type))
           BaseName = "((" + typeToC(Location->Type) + ")(uintptr_t)(" +
                      BaseName + "))";
       }

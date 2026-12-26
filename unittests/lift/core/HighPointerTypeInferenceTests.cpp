@@ -568,6 +568,72 @@ TEST(HighPointerTypeInference, DifferentRecordTypesDoNotMergeAtJoin) {
   EXPECT_FALSE(F.run());
 }
 
+// Debug information is read as a run asks for it, by whichever worker asks,
+// so one declaration reaches a function in several graphs. Which of them it
+// got may not show in its text.
+TEST(HighPointerTypeInference, TwoReadingsOfOneDeclarationMeetAtAJoin) {
+  for (Arch Architecture : PointerArchitectures) {
+    SCOPED_TRACE(getArchName(Architecture));
+    Fixture F(Architecture);
+    const Fixture Again(Architecture);
+    ASSERT_NE(F.Pointer, Again.Pointer);
+    F.Function.Params.push_back({"arg1", Again.Pointer});
+    const auto Second = F.variable(1, MedVar::Param, Again.Pointer);
+    HighStmt Branch;
+    Branch.Kind = StmtKind::IfElse;
+    Branch.Cond = F.parameter();
+    Branch.Body = {F.assign(1, F.parameter())};
+    Branch.ElseBody = {F.assign(1, Second)};
+    F.Function.Body = {Branch, F.returning(F.variable(1))};
+    ASSERT_TRUE(F.run());
+    EXPECT_EQ(F.inferred(F.variable(1)), F.Pointer);
+
+    auto Left = F.variable(1), Right = F.variable(1);
+    Left->SourcePointerType = F.Pointer;
+    Right->SourcePointerType = Again.Pointer;
+    EXPECT_TRUE(Left->structuralEq(*Right));
+  }
+}
+
+TEST(HighPointerTypeInference, ALocalHoldingTwoReadingsPrintsWithoutACast) {
+  for (Arch Architecture : PointerArchitectures) {
+    SCOPED_TRACE(getArchName(Architecture));
+    Fixture F(Architecture);
+    const Fixture Again(Architecture);
+    F.Function.Params.push_back({"arg1", Again.Pointer});
+    const auto value = [&] {
+      return HighExpr::makeLoad(
+          HighExpr::makeBinop(NdOp::INT_ADD, F.variable(1),
+                              HighExpr::makeConst(8, F.Bytes)),
+          NdType::makeInt(8, false));
+    };
+    auto Sum = HighExpr::makeBinop(
+        NdOp::INT_ADD, F.variable(2, MedVar::Temp, NdType::makeInt(8, false)),
+        value());
+    Sum->Type = NdType::makeInt(8, false);
+    F.Function.Body = {F.assign(1, F.parameter()),
+                       F.call(),
+                       F.assign(2, value(), NdType::makeInt(8, false)),
+                       F.assign(1, F.variable(1, MedVar::Param, Again.Pointer)),
+                       F.call(),
+                       F.returning(Sum)};
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Options;
+    Options.TheArch = Architecture;
+    Options.EmitComments = false;
+    Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Device { uint64_t flags; uint64_t value; };\n";
+      Definitions.Records["Device"] = false;
+      return Definitions;
+    };
+    ASSERT_TRUE(HighCEmitter().emit({F.Function}, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Text).count("->value"), 2u) << Text;
+    EXPECT_EQ(Text.find("(uintptr_t)"), std::string::npos) << Text;
+  }
+}
+
 TEST(HighPointerTypeInference, DisplayPathsShareValidatedConstantIndices) {
   EXPECT_EQ(canonicalizeDisplayPath("slots[1]"), "slots[1]");
   EXPECT_EQ(canonicalizeDisplayPath("rows[2][0].member"), "rows[2][0].member");

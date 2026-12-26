@@ -20,6 +20,7 @@
 #include "neverd/debug/DebugInfoDiscovery.h"
 #include "neverd/debug/MapDebugContextBase.h"
 #include "neverd/debug/MapFile.h"
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -1227,10 +1228,9 @@ std::vector<uint8_t> makeMIPSDWARFRecordValue(unsigned PointerBytes,
 /// its copy at 0x1000 names its parameter and local only by
 /// DW_AT_abstract_origin.  `table` is defined at 0x2000 through
 /// DW_AT_specification of its declaration.  Only the declarations hold types.
-std::vector<uint8_t>
-makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
-                          unsigned RegisterLocal = 0,
-                          unsigned ParameterType = 0) {
+std::vector<uint8_t> makeELFDWARFOriginFixture(
+    std::optional<bool> ConflictingGlobals = {}, unsigned RegisterLocal = 0,
+    unsigned ParameterType = 0, uint8_t PointerBytes = 8) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev;
   const auto declare =
@@ -1311,7 +1311,7 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
   Info.push_back(16);
   const uint32_t PairPointer = here();
   appendULEB(Info, 4);
-  Info.push_back(8);
+  Info.push_back(PointerBytes);
   appendU32LE(Info, Pair);
 
   const uint32_t Abstract = here();
@@ -1354,9 +1354,10 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
       expression({DW_OP_reg13, DW_OP_piece, 8});
     else
       expression({DW_OP_regx, 13});
-    if (RegisterLocal == 2) {
+    if (RegisterLocal == 2 || RegisterLocal == 4) {
       appendULEB(Info, 10);
-      appendU32LE(Info, AbstractLocal);
+      appendU32LE(Info,
+                  RegisterLocal == 2 ? AbstractLocal : AbstractRegisterLocal);
       expression({DW_OP_reg13});
     }
     Info.push_back(0);
@@ -3328,6 +3329,26 @@ TEST(DWARFSourceTypes, RegisterLocalsRequireWholeValuesAndExactScope) {
   }
 }
 
+// Two DIEs may give one register the same declaration, and each is converted
+// for itself: what decides is the type they declare, on every target.
+TEST(DWARFSourceTypes, ARegisterDeclaredTwiceAlikeHoldsOneVariable) {
+  for (uint8_t PointerBytes : {uint8_t(8), uint8_t(4)}) {
+    SCOPED_TRACE(int(PointerBytes));
+    ScratchDir Dir;
+    const auto Bytes = makeELFDWARFOriginFixture({}, 4, 0, PointerBytes);
+    const auto Path = Dir.writeBytes("declared-twice.elf", Bytes);
+    auto Context = DWARFDebugContext::load(Path, BinaryFormat::ELF,
+                                           DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context && Context->hasInfo());
+    const auto Local =
+        Context->resolveRegisterVariableAt(0x1000, 0x1004, x86reg::R13);
+    ASSERT_EQ(Local.Status, VariableExtentLookupStatus::Unique);
+    EXPECT_EQ(Local.Variable.Name, "child");
+    ASSERT_TRUE(Local.Variable.Type);
+    EXPECT_EQ(Local.Variable.Type->Size, PointerBytes);
+  }
+}
+
 TEST(DWARFSourceTypes, MissingFunctionParameterTypesRemainUnknown) {
   ScratchDir Dir;
   for (unsigned Kind : {0u, 1u, 2u}) {
@@ -3429,22 +3450,25 @@ TEST(DWARFSourceTypes, OriginsAndSpecificationsDeclareTheTypes) {
 }
 
 TEST(DWARFSourceTypes, GlobalDeclarationsAtOneAddressMustAgree) {
-  for (bool Conflict : {false, true}) {
+  for (const auto &[Conflict, PointerBytes] :
+       {std::pair{false, uint8_t(8)}, std::pair{true, uint8_t(8)},
+        std::pair{false, uint8_t(4)}, std::pair{true, uint8_t(4)}}) {
     SCOPED_TRACE(Conflict);
+    SCOPED_TRACE(int(PointerBytes));
     ScratchDir Dir;
-    const auto Bytes = makeELFDWARFOriginFixture(Conflict);
+    const auto Bytes = makeELFDWARFOriginFixture(Conflict, 0, 0, PointerBytes);
     const auto Path = Dir.writeBytes("globals.elf", Bytes);
     auto Context = DWARFDebugContext::load(Path, BinaryFormat::ELF,
                                            DWARFLoadTrust::InImage, Bytes);
     ASSERT_TRUE(Context);
     const auto Global = Context->resolveDataObject(0x2010);
     ASSERT_TRUE(Global);
-    EXPECT_EQ(bool(Global->Type), !Conflict);
+    ASSERT_EQ(bool(Global->Type), !Conflict);
     if (!Conflict) {
       ASSERT_EQ(Global->Type->Kind, NdTypeKind::Ptr);
       ASSERT_TRUE(Global->Type->Pointee);
       EXPECT_EQ(Global->Type->Pointee->SourceName, "Pair");
-      EXPECT_EQ(Global->Type->Size, 8u);
+      EXPECT_EQ(Global->Type->Size, PointerBytes);
     }
     EXPECT_FALSE(Context->resolveDataObject(0x2011));
   }

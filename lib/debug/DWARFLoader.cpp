@@ -13,6 +13,7 @@
 
 #include "neverd/debug/CompressedSections.h"
 #include "neverd/debug/Limits.h"
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/GoCallContract.h"
@@ -3286,7 +3287,7 @@ void DWARFDebugContext::Impl::indexDataObjects() {
     while (End < DataObjectByAddress.size() &&
            DataObjects[DataObjectByAddress[End]].Addr == First.Addr) {
       const TypeRef &Other = DataObjects[DataObjectByAddress[End]].Type;
-      if (Type && Other && !equalSourceTypes(Type, Other))
+      if (Type && Other && !sameDeclaredType(Type, Other))
         Conflict = true;
       else if (!Type)
         Type = Other;
@@ -3429,7 +3430,7 @@ VariableExtentLookup DWARFDebugContext::Impl::lookupLocal(
           dwarfIntegerRegister(MachineArch, Base) != uint64_t(Offset))
         continue;
       if (RegisterVariable &&
-          !equalSourceTypes(RegisterVariable->Type, Object.Variable.Type))
+          !sameDeclaredType(RegisterVariable->Type, Object.Variable.Type))
         return VariableExtentLookup::ambiguous();
       RegisterVariable = Object.Variable;
       continue;
