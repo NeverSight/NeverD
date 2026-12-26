@@ -20268,6 +20268,14 @@ add the CPU base, as in `this_cpu_ptr`.
 Explicit provenance and user declarations take precedence. This lookup
 uses the CU address index for the selection, not a full debug import.
 
+The same check applies to a full-width constant selected immediately
+before a call, or a cached pointer initialized on one incoming edge.
+For a cached default, require a two-input SSA join: the other edge loads
+the slot and the initializer writes that exact constant back to the same
+slot. Bind the incoming constant and that store together. Do not type
+the condition, a different slot, or a duplicate numeric argument by
+association.
+
 An unused formal is still passed. Without lockdep the initializers of a
 mutex, rwsem or wait queue still take the name and class key. On i386
 `__devres_alloc_node` receives the release callback, size and GFP flags

@@ -9299,6 +9299,10 @@ at entry after the push, not just with any stack pointer. Exercise a local
 and an unframed push at the same depth as negative controls. For relocated
 string tables, put equal text at distinct targets and compare addresses
 as well as bytes.
+For pointer defaults, exercise both a conditional move and a cached load
+with a write on one incoming edge. Check the join and the store separately.
+Change the store destination or the callee extent to invalidate the proof;
+a scalar argument with the same bits must remain numeric throughout.
 
 On i386, compare EAX/EDX plus two stacked words with
 the corresponding live-ECX case. Check both the wrapper definition and

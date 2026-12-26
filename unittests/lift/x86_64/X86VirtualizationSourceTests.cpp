@@ -9170,8 +9170,10 @@ TEST(X86LinuxKernelSource, I386DevresRelocatesOnlyTheCallbackAndStackName) {
 
 enum class ParameterOrigin { Direct, Inherited, Reordered };
 
-static void checkPointerOccurrence(ParameterOrigin Origin,
-                                   bool PerCpu = false) {
+enum class DefaultSource { None, SameSlot, OtherSlot, Select };
+
+static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
+                                   DefaultSource Source = DefaultSource::None) {
   for (auto A : {Arch::X86, Arch::X64}) {
     SCOPED_TRACE(static_cast<int>(A));
     const bool Wide = A == Arch::X64;
@@ -9181,6 +9183,40 @@ static void checkPointerOccurrence(ParameterOrigin Origin,
         Wide ? std::vector<uint8_t>{0x48, 0xc7, 0xc7, 0, 0x20, 0, 0,
                                     0x48, 0xc7, 0xc6, 0, 0x20, 0, 0}
              : std::vector<uint8_t>{0xb8, 0, 0x20, 0, 0, 0xba, 0, 0x20, 0, 0};
+    const bool Cached =
+        Source == DefaultSource::SameSlot || Source == DefaultSource::OtherSlot;
+    if (Source == DefaultSource::Select) {
+      // Set the scalar to the same bits, then use a conditional move to
+      // select the first argument's default without a control-flow join.
+      Code =
+          Wide ? std::vector<uint8_t>{0x48, 0xc7, 0xc6, 0,    0x20, 0,    0,
+                                      0x48, 0x85, 0xff, 0x48, 0x0f, 0x44, 0xfe}
+               : std::vector<uint8_t>{0xba, 0,    0x20, 0,    0,
+                                      0x85, 0xc0, 0x0f, 0x44, 0xc2};
+    } else if (Cached) {
+      // Load a cached word. On the null edge publish the default and pass
+      // it to consume. The same immediate also occurs as a scalar argument.
+      const bool Same = Source == DefaultSource::SameSlot;
+      std::vector<uint8_t> Prefix =
+          Wide ? std::vector<uint8_t>{0x48, 0x8b,
+                                      0x3d, 0xf9,
+                                      0x10, 0,
+                                      0,    0x48,
+                                      0x85, 0xff,
+                                      0x75, 18,
+                                      0x48, 0xc7,
+                                      5,    uint8_t(Same ? 0xe9 : 0xf1),
+                                      0x10, 0,
+                                      0,    0,
+                                      0x20, 0,
+                                      0}
+               : std::vector<uint8_t>{0xa1, 0,    0x21, 0,
+                                      0,    0x85, 0xc0, 0x75,
+                                      15,   0xc7, 5,    uint8_t(Same ? 0 : 8),
+                                      0x21, 0,    0,    0,
+                                      0x20, 0,    0};
+      Code.insert(Code.begin(), Prefix.begin(), Prefix.end());
+    }
     constexpr uint32_t Cursor = 0x40;
     if (PerCpu) {
       llvm::support::endian::write32le(Code.data() + (Wide ? 3 : 1), Cursor);
@@ -9203,6 +9239,18 @@ static void checkPointerOccurrence(ParameterOrigin Origin,
     I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
     I.Symbols.front().Size = Offset;
     I.addSymbol("label", SiteTable, 8, false).Origin = NameOrigin::Stated;
+    if (Cached) {
+      auto &Data = I.Segments.back();
+      Data.Size = Data.FileSz = 8;
+      Data.Data.resize(8);
+      Segment Cache;
+      Cache.VA = SiteData;
+      Cache.Size = Cache.FileSz = 16;
+      Cache.Data.resize(16);
+      Cache.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      I.Segments.push_back(std::move(Cache));
+      I.addSymbol("cached", SiteData, Word, false).Origin = NameOrigin::Stated;
+    }
     if (PerCpu) {
       Segment Area;
       Area.VA = 0;
@@ -9294,6 +9342,37 @@ static void checkPointerOccurrence(ParameterOrigin Origin,
           Args = F.CallInfos.front().Args;
         }
         ASSERT_EQ(Args.size(), 2u) << C.str();
+        if (Source != DefaultSource::None) {
+          using Role = ConstantAddressProvenance;
+          const MedVar *Stored = nullptr;
+          const MedVar *Default = nullptr;
+          for (const auto &B : F.Blocks) {
+            for (const auto &Phi : B.Phis)
+              if (Phi.Output == Args[0])
+                for (const auto &[Pred, V] : Phi.Args)
+                  if (V.isConst() && V.ConstVal == SiteTable)
+                    Default = &V;
+            for (const auto &Op : B.Ops) {
+              if (!Op.Dead && Op.Opcode == NdOp::SELECT && Op.Output == Args[0])
+                Default = &Op.Inputs[1];
+              if (!Op.Dead && Op.Opcode == NdOp::STORE &&
+                  Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == SiteTable)
+                Stored = &Op.Inputs[1];
+            }
+          }
+          ASSERT_NE(Default, nullptr) << C.str();
+          const bool Bound = Match && Source != DefaultSource::OtherSlot;
+          EXPECT_EQ(Default->Provenance == Role::DataAddress, Bound) << C.str();
+          if (Cached) {
+            ASSERT_NE(Stored, nullptr) << C.str();
+            EXPECT_EQ(Stored->Provenance == Role::DataAddress, Bound)
+                << C.str();
+          }
+          EXPECT_NE(Args[1].Provenance, Role::DataAddress);
+          if (Bound)
+            EXPECT_EQ(Default->AddressOwnerVA, SiteTable);
+          return;
+        }
         EXPECT_EQ(Args[0].Provenance == ConstantAddressProvenance::DataAddress,
                   Match)
             << C.str();
@@ -9314,6 +9393,17 @@ static void checkPointerOccurrence(ParameterOrigin Origin,
       });
     }
   }
+}
+
+TEST(X86LinuxKernelSource, PointerDefaultRelocatesAtJoinAndInSameSlot) {
+  checkPointerOccurrence(ParameterOrigin::Direct, false,
+                         DefaultSource::SameSlot);
+  checkPointerOccurrence(ParameterOrigin::Direct, false,
+                         DefaultSource::OtherSlot);
+}
+
+TEST(X86LinuxKernelSource, PointerDefaultRelocatesOnlyTheSelectedOperand) {
+  checkPointerOccurrence(ParameterOrigin::Direct, false, DefaultSource::Select);
 }
 
 TEST(X86LinuxKernelSource, EmbeddedDwarfRelocatesOnlyThePointerOccurrence) {
