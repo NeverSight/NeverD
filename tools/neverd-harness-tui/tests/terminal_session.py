@@ -1,65 +1,90 @@
 #!/usr/bin/env python3
-"""Continue a saved workspace chat and open its evidence through a real PTY."""
+"""Continue a saved chat through a native POSIX PTY or Windows ConPTY."""
 
 import argparse
 from contextlib import contextmanager
 import errno
-import fcntl
 from http.server import ThreadingHTTPServer
+import json
 import os
 from pathlib import Path
-import pty
 import re
-import select
-import struct
-import signal
 import subprocess
 import sys
 import tempfile
-import termios
 import threading
 import time
 from unittest.mock import patch
 
+if os.name != "nt":
+    import fcntl
+    import pty
+    import select
+    import signal
+    import struct
+    import termios
+
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "tools/neverd-harness/tests"))
 sys.path.insert(0, str(REPO / "scripts"))
-from ChatReplay import Handler, Workspace, stream
+from ChatReplay import Handler, Workspace, stream, tool_reply
 from prepare_source_dialect_corpus import native_elf
 
 F4, F5, F10 = b"\x1bOS", b"\x1b[15~", b"\x1b[21~"
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
+SAMPLE_INSTRUCTION = re.compile(r"\bmov\s+eax,\s*(?:0x0*7|7)\b", re.IGNORECASE)
 
 
-class Terminal:
+class PosixPty:
     def __init__(self, master, process):
         self.master = master
         self.process = process
-        self.output = b""
-        self.paste_query = False
 
     def write(self, data):
         os.write(self.master, data)
 
-    def resize(self, columns, rows=40):
+    def resize(self, columns, rows):
         fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         self.process.send_signal(signal.SIGWINCH)
+
+    def read(self, timeout):
+        if not select.select([self.master], [], [], timeout)[0]:
+            return b""
+        try:
+            return os.read(self.master, 65536)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            return b""
+
+
+class Terminal:
+    def __init__(self, transport):
+        self.transport = transport
+        self.process = transport.process
+        self.output = b""
+        self.paste_query = False
+
+    @property
+    def master(self):
+        # Expose the actual POSIX PTY for the termios restoration test.
+        return self.transport.master
+
+    def write(self, data):
+        self.transport.write(data)
+
+    def resize(self, columns, rows=40):
+        self.transport.resize(columns, rows)
 
     def expect(self, *texts):
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
             screen = CSI.sub(b"", self.output).decode("utf-8", errors="replace")
-            if all(text in screen for text in texts):
+            if all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
+                   for text in texts):
                 self.output = b""
                 return
-            if not select.select([self.master], [], [], max(0, deadline - time.monotonic()))[0]:
-                break
-            try:
-                data = os.read(self.master, 65536)
-            except OSError as error:
-                if error.errno != errno.EIO:
-                    raise
-                break
+            data = self.transport.read(max(0, deadline - time.monotonic()))
             if not data:
                 break
             self.output += data
@@ -75,23 +100,31 @@ class Terminal:
         # Drain the last redraws so a full PTY buffer cannot block shutdown.
         deadline = time.monotonic() + 15
         while self.process.poll() is None and time.monotonic() < deadline:
-            if select.select([self.master], [], [], 0.1)[0]:
-                os.read(self.master, 65536)
+            self.transport.read(0.1)
         assert self.process.poll() == 0, "TUI did not close cleanly"
 
 
 @contextmanager
 def terminal(tui, root, columns=125, language="en", rows=40):
+    command = [tui, "--language", language, "--data-dir", root / "home", "--project", root / "book"]
+    if os.name == "nt":
+        # Python's isolated mode omits the script directory from sys.path.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from windows_terminal import windows_terminal
+
+        with windows_terminal(command, root, columns, rows) as transport:
+            yield Terminal(transport)
+        return
+
     master, slave = pty.openpty()
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
         previous = termios.tcgetattr(slave)
-        command = [tui, "--language", language, "--data-dir", root / "home", "--project", root / "book"]
         with subprocess.Popen(
             command, stdin=slave, stdout=slave, stderr=slave, cwd=root
         ) as process:
             try:
-                yield Terminal(master, process)
+                yield Terminal(PosixPty(master, process))
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -121,7 +154,7 @@ def prepare(cli, server, root):
         while workspace.state["evidenceBusy"]:
             workspace.read()
         record = workspace.state["evidence"]
-        assert record.get("successful") and "mov" in record["text"], (record, workspace.notices)
+        assert record.get("successful") and SAMPLE_INSTRUCTION.search(record["text"]), (record, workspace.notices)
         workspace.invoke("attachEvidence", record["id"], False)
         assert workspace.state["draftContext"][0]["evidenceId"] == record["id"]
         session_id = workspace.state["activeProject"]["sessionId"]
@@ -133,7 +166,7 @@ def prepare(cli, server, root):
 
 def exercise(tui, cli, root, server):
     noninteractive = subprocess.run(
-        [tui, "--data-dir", root / "noninteractive"], stdin=subprocess.DEVNULL,
+        [tui, "--language", "en", "--data-dir", root / "noninteractive"], stdin=subprocess.DEVNULL,
         capture_output=True, timeout=10,
     )
     assert noninteractive.returncode == 2 and b"interactive terminal" in noninteractive.stderr
@@ -143,20 +176,49 @@ def exercise(tui, cli, root, server):
     # The picker must locate the structured attachment even when the model
     # does not echo an evidence URL in its answer.
     reply = "Record ready."
-    server.plan.extend([stream(reply), stream("COPPER confirmed.")])
-    question = "打开记录。\nShow the sample."
-    followup = "Which prefix did we agree on?\nAnswer briefly."
+    answer = "COPPER confirmed. The recorded instruction is mov eax, 7."
+    evidence_call = "read-attached-record"
+    result = {
+        "answer": answer,
+        "findings": [{"claim": "The recorded instruction is mov eax, 7.", "evidence_ids": [evidence_id]}],
+        "unresolved": [],
+    }
+    server.plan.extend([
+        stream(reply),
+        tool_reply((evidence_call, "read_evidence", {"evidence_id": evidence_id})),
+        tool_reply(("finish-with-source", "submit_result", {"result": result})),
+    ])
+    question = "打开记录📎。\nShow the sample."
+    followup = "Which prefix did we agree on?\nUse read_evidence on the attachment and quote one instruction."
+    native = {"darwin": "macOS PTY", "win32": "Windows ConPTY"}.get(sys.platform, "Linux PTY")
+    print(f"{native} started with {tui.name}, {cli.name} and a loopback fixture model.", flush=True)
     with terminal(tui, root) as view:
         view.expect("COPPER noted.")
-        assert view.paste_query, "The TUI did not query bracketed-paste support"
-        view.write(b"\x1b[?2004;1$y")
-        view.expect("Enter Send/Queue")
-        view.submit(question)
+        print(f"Restored prior assistant reply from saved session {session_id}.", flush=True)
+        if os.name == "nt":
+            # ConPTY hosts the console and negotiates VT mode itself. Ctrl-N
+            # and F5 work with either answer to the bracketed-paste query.
+            view.write(question.encode().replace(b"\n", b"\x0e") + F5)
+        else:
+            assert view.paste_query, "The TUI did not query bracketed-paste support"
+            view.write(b"\x1b[?2004;1$y")
+            view.expect("Enter Send/Queue")
+            view.submit(question)
         view.expect("Record ready.")
+        resumed_messages = server.requests[1]["messages"]
+        assert any(row["role"] == "user" and "Remember that our prefix is COPPER." in row["content"]
+                   for row in resumed_messages), resumed_messages
+        assert any(row["role"] == "assistant" and "COPPER noted." in row["content"]
+                   for row in resumed_messages), resumed_messages
+        assert resumed_messages[-1]["role"] == "user" and question in resumed_messages[-1]["content"]
         view.write(F4)
         view.expect("Open evidence by ID")
         view.write(b"\r")
-        view.expect("mov", "Record ready.")
+        if os.name == "nt":
+            view.expect(SAMPLE_INSTRUCTION)
+        else:
+            view.expect(SAMPLE_INSTRUCTION, reply)
+        print(f"F4 displayed worker disassembly from evidence {evidence_id}.", flush=True)
         view.write(b"a")
         view.expect("1 attached", "Read-only access")
         view.write(b"\x10remove a draft attachment\r")
@@ -166,48 +228,73 @@ def exercise(tui, cli, root, server):
         view.write(F4)
         view.expect("Open evidence by ID")
         view.write(b"\r")
-        view.expect("mov")
+        view.expect(SAMPLE_INSTRUCTION)
         view.write(b"A")
         view.expect("1 attached")
-        view.write(b"Which prefix did we agree on?\x0eAnswer briefly.\r")
-        view.expect("COPPER confirmed.")
+        view.write(b"\x10tool access for all chats\r")
+        view.expect("Read only")
+        view.write(b"read only\r")
+        view.expect("read-only")
+        submit = F5 if os.name == "nt" else b"\r"
+        view.write(followup.encode().replace(b"\n", b"\x0e") + submit)
+        view.expect(answer)
         view.quit()
 
-    assert len(server.requests) == 3, len(server.requests)
+    assert len(server.requests) == 4, len(server.requests)
+    followup_messages = server.requests[2]["messages"]
     turns = "\n".join(
-        row["content"] for row in server.requests[-1]["messages"] if row["role"] in ("user", "assistant")
+        row["content"] for row in followup_messages if row["role"] in ("user", "assistant")
     )
-    assert all(text in turns for text in ("COPPER noted.", evidence_id, "Record ready.", followup))
-    last_user = next(row for row in reversed(server.requests[-1]["messages"]) if row["role"] == "user")
+    assert all(text in turns for text in ("Remember that our prefix is COPPER.", "COPPER noted.",
+                                         question, evidence_id, reply, followup))
+    last_user = next(row for row in reversed(followup_messages) if row["role"] == "user")
     assert followup in last_user["content"] and evidence_id in last_user["content"]
+    tool_outputs = [row["content"] for row in server.requests[3]["messages"]
+                    if row["role"] == "tool" and row.get("tool_call_id") == evidence_call]
+    assert len(tool_outputs) == 1, tool_outputs
+    page = json.loads(tool_outputs[0])
+    assert page["id"] == evidence_id and page["successful"] and page["complete"], page
+    assert SAMPLE_INSTRUCTION.search(page["text"]), page
+    print("Follow-up included the prior reply and attached evidence ID. The model requested read_evidence "
+          "and received mov eax, 7 before submitting its cited answer.", flush=True)
     workspace = Workspace(cli, server, root)
     try:
         workspace.open()
         assert workspace.state["activeProject"]["sessionId"] == session_id
-        assert [row["text"] for row in workspace.rows[-4:]] == [
-            question, reply, followup, "COPPER confirmed."
-        ]
+        assert [row["text"] for row in workspace.rows[-4:-1]] == [question, reply, followup]
+        final = workspace.rows[-1]
+        assert final["role"] == "assistant" and final["status"] == "succeeded", final
+        assert answer in final["text"] and f"nd-evidence://{evidence_id}" in final["text"], final
+        trace = workspace.invoke("execution", final["runId"])
+        assert any(row["name"] == "read_evidence" and row["state"] == "succeeded"
+                   and row["arguments"]["evidence_id"] == evidence_id for row in trace), trace
+        assert any(row["name"] == "submit_result" and row["state"] == "succeeded" for row in trace), trace
         assert workspace.rows[-4]["context"][0]["evidenceId"] == evidence_id
         assert workspace.rows[-2]["context"][0]["evidenceId"] == evidence_id
         with terminal(tui, root, columns=68, language="zh-CN") as reopened:
             reopened.expect("[r] 重试")
             workspace.close()
-            reopened.write(b"r\n")
+            reopened.write(b"r\r")
             reopened.expect("COPPER confirmed.")
             reopened.write(F4)
-            reopened.expect("按 ID 打开证据")
+            reopened.expect("按 ID 打开证据", "[1]")
             reopened.write(b"\r")
-            reopened.expect("mov", "sample.elf")
-            # This PTY does not acknowledge bracketed paste. Normal Return
-            # must edit the draft, so a pasted line cannot launch a model.
+            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf")
             reopened.write(b"\x1b")
-            reopened.expect("F5 发送/排队")
-            reopened.write(b"Saved\rline two.")
+            if os.name == "nt":
+                reopened.expect("Ctrl-P")
+                reopened.write(b"Saved\x0eline two.")
+            else:
+                # This POSIX PTY withheld DECRQM. Return must edit the draft.
+                reopened.expect("F5 发送/排队")
+                reopened.write(b"Saved\rline two.")
             reopened.expect("line two.")
             reopened.quit()
         workspace.open()
         assert workspace.state["draft"] == "Saved\nline two."
-        assert len(server.requests) == 3, "Opening a conversation reissued a model request"
+        assert len(server.requests) == 4, "Opening a conversation reissued a model request"
+        print("Reopened the same session with both replies, evidence references and unsent draft intact.",
+              flush=True)
     finally:
         workspace.close()
 

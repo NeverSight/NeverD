@@ -53,8 +53,19 @@ cmake --build build-harness-tui --target neverd-harness-tui
 build-harness-tui/bin/ndh-tui --project /path/to/project
 ```
 
-On Unix, configuring with `-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness`
-enables the terminal integration tests for an independent build. The matching
-worker provides the test evidence. Run `ctest --test-dir build-harness-tui -R
-NeverDHarness.Terminal --output-on-failure` to exercise the PTY workflow with
-a local fixture model.
+For a standalone test build, set
+`-DNEVERD_HARNESS_TEST_CLI=/path/to/neverd-harness` (or `neverd-harness.exe`
+on Windows). Keep the matching worker and runtime libraries in their installed
+layout. To run the saved conversation test, use the following command.
+
+```sh
+ctest --test-dir build-harness-tui -C Release -R '^NeverDHarness[.]TerminalSession$' --no-tests=error -V
+```
+
+The scenario restores a temporary project through a macOS or Linux PTY or a
+Windows ConPTY. It checks that the first question includes the old conversation,
+F4 displays the real worker's disassembly, and the loopback model reads that
+same evidence before citing it in the follow-up. Reopening the project checks
+the session ID, citation, attachments and unsent draft.
+The `terminal_only` input of the Desktop GUI workflow builds the current TUI and
+runs this scenario on macOS and Windows against pinned official runtime packages.

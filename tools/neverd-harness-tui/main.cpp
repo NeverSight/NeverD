@@ -17,7 +17,9 @@
 #include <QTranslator>
 #include <cstdio>
 #ifdef Q_OS_WIN
+#include <QScopeGuard>
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -75,6 +77,22 @@ int main(int argc, char **argv) {
         "Use neverd-harness run for headless prompts.\n");
     return 2;
   }
+#ifdef Q_OS_WIN
+  // Startup diagnostics and the lock retry prompt precede FTXUI's screen.
+  // FTXUI also sets both console code pages while drawing the conversation.
+  const auto inputCodePage = GetConsoleCP();
+  const auto outputCodePage = GetConsoleOutputCP();
+  if (inputCodePage && inputCodePage != CP_UTF8)
+    SetConsoleCP(CP_UTF8);
+  if (outputCodePage && outputCodePage != CP_UTF8)
+    SetConsoleOutputCP(CP_UTF8);
+  const auto restoreCodePages = qScopeGuard([=] {
+    if (inputCodePage && inputCodePage != CP_UTF8)
+      SetConsoleCP(inputCodePage);
+    if (outputCodePage && outputCodePage != CP_UTF8)
+      SetConsoleOutputCP(outputCodePage);
+  });
+#endif
   const QString directory = harnessHome(parser.value("data-dir"));
   QTextStream input(stdin);
   QTextStream errors(stderr);

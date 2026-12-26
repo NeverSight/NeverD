@@ -1,9 +1,13 @@
 name: Desktop GUI
-run-name: ${{ inputs.handoff_only && 'Harness handoff' || inputs.harness_chat_only && 'Harness chat' || 'Desktop GUI' }} · ${{ github.ref_name }}
+run-name: ${{ inputs.handoff_only && 'Harness handoff' || inputs.harness_chat_only && 'Harness chat' || inputs.terminal_only && 'Native Harness terminal' || 'Desktop GUI' }} · ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
+      terminal_only:
+        description: Test saved terminal conversations with the released worker on macOS and Windows
+        type: boolean
+        default: false
       harness_chat_only:
         description: Run standalone Harness chat and compaction checks on all three desktops
         type: boolean
@@ -24,7 +28,7 @@ concurrency:
   # A branch can move between the PR check and dispatch. A stale request must
   # neither build the wrong commit nor cancel the new head's qualification.
   group: >-
-    ${{ inputs.handoff_only && 'desktop-handoff' || inputs.harness_chat_only && 'desktop-chat' || 'desktop-gui' }}-${{
+    ${{ inputs.handoff_only && 'desktop-handoff' || inputs.harness_chat_only && 'desktop-chat' || inputs.terminal_only && 'desktop-terminal' || 'desktop-gui' }}-${{
        inputs.handoff_head && inputs.handoff_head != github.sha && github.run_id || github.ref }}
   cancel-in-progress: true
 
@@ -35,7 +39,7 @@ jobs:
 
   desktop:
     name: Qt Widgets (${{ matrix.runner }})
-    if: ${{ !inputs.harness_chat_only && !inputs.handoff_only && github.event.action != 'closed' }}
+    if: ${{ !inputs.terminal_only && !inputs.harness_chat_only && !inputs.handoff_only && github.event.action != 'closed' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       # Leave runner slots for the main builds in the shared organization pool.
@@ -447,6 +451,95 @@ jobs:
           retention-days: 7
       # These binaries use a deterministic fixture, not the NeverD engine.
       # Intentionally do not upload or publish them as product artifacts.
+
+  terminal:
+    name: Native Harness terminal (${{ matrix.runner }})
+    if: ${{ inputs.terminal_only && !inputs.harness_chat_only && !inputs.handoff_only }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - runner: macos-15
+            host: mac
+            qt_arch: clang_64
+            qt_dir: macos
+            cxx: clang++
+            package: macos-arm64.tar.xz
+            digest: 62b872e08d94743871d9826cf83c095a9179b87c93548ff357898d7343962611
+          - runner: windows-2025
+            host: windows
+            qt_arch: win64_msvc2022_64
+            qt_dir: msvc2022_64
+            cxx: cl
+            package: windows-x64.zip
+            digest: f31fed0a60a97580e988230e3650e187b5f9d6d29c42d011daf5c32394a2b5b2
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Install Qt Core and LinguistTools
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m pip install 'aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b' ninja==1.11.1.3
+          else
+            python -m pip install aqtinstall==3.3.0 ninja==1.11.1.3
+          fi
+          python -m aqt install-qt '${{ matrix.host }}' desktop 6.12.0 '${{ matrix.qt_arch }}' -O "$RUNNER_TEMP/Qt"
+          echo "$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}/bin" >> "$GITHUB_PATH"
+      - name: Verify and unpack the matching official Harness and worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: neverd-3389.0.1-nightly.20261225-${{ matrix.package }}
+          SHA256: ${{ matrix.digest }}
+        run: |
+          gh release download v3389.0.1-nightly.20261225 --repo NeverSight/NeverD --pattern "$PACKAGE" --dir "$RUNNER_TEMP"
+          python - <<'PYTHON'
+          import hashlib, os
+          from pathlib import Path
+          package = Path(os.environ["RUNNER_TEMP"]) / os.environ["PACKAGE"]
+          with package.open("rb") as data:
+              if hashlib.file_digest(data, "sha256").hexdigest() != os.environ["SHA256"]:
+                  raise SystemExit(f"Release digest mismatch: {package.name}")
+          PYTHON
+          mkdir "$RUNNER_TEMP/harness-release"
+          cd "$RUNNER_TEMP/harness-release"
+          cmake -E tar xf "$RUNNER_TEMP/$PACKAGE"
+          python - <<'PYTHON'
+          import os
+          from pathlib import Path
+          suffix = ".exe" if os.name == "nt" else ""
+          cli, = (path for path in Path.cwd().rglob("neverd-harness" + suffix)
+                  if path.parent.name == "bin")
+          worker = cli.with_name("neverd-worker" + suffix)
+          if not worker.is_file():
+              raise SystemExit(f"Missing packaged worker: {worker}")
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as env:
+              print(f"HARNESS_TEST_CLI={cli.as_posix()}", file=env)
+          PYTHON
+      - name: Build the terminal from the checked-out commit
+        run: |
+          cmake -S tools/neverd-harness-tui -B build-terminal -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
+            -DNEVERD_HARNESS_TEST_CLI="$HARNESS_TEST_CLI"
+          cmake --build build-terminal --target neverd-harness-tui --parallel 4
+      - name: Resume a saved chat, open worker evidence and ask a follow-up
+        run: |
+          ctest --test-dir build-terminal -C Release --no-tests=error --output-on-failure -V \
+            -R '^NeverDHarness[.]TerminalSession$'
 
   handoff:
     name: Harness handoff (${{ matrix.runner }})

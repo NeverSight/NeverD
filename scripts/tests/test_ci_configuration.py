@@ -791,6 +791,20 @@ find() { return 0; }
             self.assertIn(check, verify)
         self.assertNotIn("continue-on-error:", handoff)
 
+    def test_native_harness_terminal_requires_the_saved_session_test_on_both_hosts(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        self.assert_manually_dispatched(gui)
+        terminal = gui.split("\n  terminal:\n", 1)[1].split("\n  handoff:\n", 1)[0]
+        self.assertIn("if: ${{ inputs.terminal_only && !inputs.harness_chat_only && !inputs.handoff_only }}", terminal)
+        self.assertCountEqual(re.findall(r"(?m)^          - runner: (\S+)$", terminal),
+                              ["macos-15", "windows-2025"])
+        self.assertIn("-DNEVERD_HARNESS_TEST_CLI=", terminal)
+        self.assertIn("cmake --build build-terminal --target neverd-harness-tui", terminal)
+        # A passing --help or an empty CTest selection cannot qualify a native session.
+        test = self.workflow_step_containing(terminal, "Resume a saved chat, open worker evidence and ask a follow-up")
+        self.assertIn("--no-tests=error", test)
+        self.assertIn("-R '^NeverDHarness[.]TerminalSession$'", test)
+
     def test_harness_chat_uses_three_native_runners_without_live_profiles(self):
         gui = WORKFLOW.with_name("gui.yml").read_text()
         self.assertIn("uses: ./.github/workflows/harness-chat.yml", gui)

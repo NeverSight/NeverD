@@ -1,6 +1,6 @@
 # FTXUI 6.1.9 maps CR to Return before a client can see whether its source
 # was a CRLF pair. Keep the originals in a source override or download intact.
-# Only the parser and glyph conversion used by the terminal build are adapted.
+# Adapt only the terminal build's input and glyph conversion code.
 include_guard(GLOBAL)
 
 function(neverd_ftxui_source target path)
@@ -61,3 +61,45 @@ neverd_ftxui_source(screen src/ftxui/screen/string.cpp
   [[return ucs != LINE_FEED;]] [[return ucs != LINE_FEED && ucs != '\t';]]
   [[const std::string append = input.substr(start, end - start);]]
   [[const std::string append = codepoint == '\t' ? "\xe2\x87\xa5" : input.substr(start, end - start);]])
+
+# ReadConsoleInputW supplies one UTF-16 code unit per keyboard record. The two
+# halves of a supplementary character can even arrive in separate batches.
+if(WIN32)
+  neverd_ftxui_source(component src/ftxui/component/screen_interactive.cpp
+    [[  auto console = GetStdHandle(STD_INPUT_HANDLE);
+  auto parser = TerminalInputParser(out->Clone());]]
+    [[  auto console = GetStdHandle(STD_INPUT_HANDLE);
+  auto parser = TerminalInputParser(out->Clone());
+  wchar_t pending_high_surrogate = 0;]]
+    [[          std::wstring wstring;
+          wstring += key_event.uChar.UnicodeChar;]]
+    [[          const wchar_t unit = key_event.uChar.UnicodeChar;
+          const bool low = unit >= 0xdc00 && unit <= 0xdfff;
+          std::wstring wstring;
+          if (pending_high_surrogate) {
+            wstring += low ? pending_high_surrogate : L'\ufffd';
+            pending_high_surrogate = 0;
+          }
+          if (unit >= 0xd800 && unit <= 0xdbff) {
+            pending_high_surrogate = unit;
+          } else {
+            wstring += low && wstring.empty() ? L'\ufffd' : unit;
+          }]]
+    [[    }
+  }
+}
+
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>]]
+    [[    }
+  }
+  if (pending_high_surrogate) {
+    for (char byte : to_string(L"\ufffd")) {
+      parser.Add(byte);
+    }
+  }
+}
+
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten.h>]])
+endif()
