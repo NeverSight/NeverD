@@ -5,7 +5,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/loader/ELF/ELFSymbolCollector.h"
-
 #include "gtest/gtest.h"
 
 #include <utility>

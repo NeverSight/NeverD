@@ -32,8 +32,8 @@ TEST(GraphCycles, GroupsNodesThatReachEachOther) {
 TEST(GraphCycles, DistinguishesActiveFromCompletedSuccessors) {
   // Node 2 reaches both a completed component (1) and an active ancestor
   // (0). Node 3 reaches only an already completed cyclic component.
-  const std::vector<std::vector<size_t>> Succs = {
-      {1, 2}, {}, {1, 0}, {2}, {4}, {1, 4}};
+  const std::vector<std::vector<size_t>> Succs = {{1, 2}, {},  {1, 0},
+                                                  {2},    {4}, {1, 4}};
   EXPECT_EQ(stronglyConnectedComponents(Succs),
             (std::vector<size_t>{1, 0, 1, 2, 3, 4}));
   EXPECT_EQ(nodesOnCycles(Succs),

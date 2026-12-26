@@ -38,8 +38,7 @@ TEST(SignatureMatcherCRC16, MatchesBitwiseAcrossSliceBoundaries) {
     for (size_t I = 0; I < Len; ++I) {
       CRC ^= Data[I];
       for (unsigned Bit = 0; Bit < 8; ++Bit)
-        CRC = static_cast<uint16_t>((CRC >> 1) ^
-                                    ((CRC & 1) ? 0x8408 : 0));
+        CRC = static_cast<uint16_t>((CRC >> 1) ^ ((CRC & 1) ? 0x8408 : 0));
     }
     CRC = static_cast<uint16_t>(~CRC);
     return static_cast<uint16_t>((CRC << 8) | (CRC >> 8));

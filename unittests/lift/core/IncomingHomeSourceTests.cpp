@@ -698,8 +698,8 @@ TEST(IncomingHomeSource, OmittedLeafReusesTheAdoptedMetadataOwners) {
       // A wholly rejected scan must not allocate an index solely for the gate.
       EXPECT_TRUE(readIncomingStackCallees(Image, Cached, {Bounded}).empty());
       EXPECT_EQ(Memo.existingCodeOwners(), nullptr);
-      ASSERT_TRUE(readIncomingStackCallees(Image, Cached, {Callee})
-                      .contains(Callee));
+      ASSERT_TRUE(
+          readIncomingStackCallees(Image, Cached, {Callee}).contains(Callee));
       const auto *Owners = Memo.existingCodeOwners();
       ASSERT_NE(Owners, nullptr);
       EXPECT_EQ(Memo.Adoptions, 1u);

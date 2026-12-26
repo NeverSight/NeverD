@@ -707,8 +707,7 @@ uint16_t SignatureMatcher::computeCRC16(const uint8_t *Data, size_t Len) {
   // little-endian word. The four table lookups have no serial dependency.
   for (; Len >= 4; Data += 4, Len -= 4) {
     const uint32_t Word = llvm::support::endian::read32le(Data) ^ CRC;
-    CRC = CRC16Slices[3][uint8_t(Word)] ^
-          CRC16Slices[2][uint8_t(Word >> 8)] ^
+    CRC = CRC16Slices[3][uint8_t(Word)] ^ CRC16Slices[2][uint8_t(Word >> 8)] ^
           CRC16Slices[1][uint8_t(Word >> 16)] ^ CRC16Table[Word >> 24];
   }
   for (; Len != 0; ++Data, --Len) {

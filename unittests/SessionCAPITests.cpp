@@ -16354,8 +16354,7 @@ TEST_F(SessionCAPITest, LargeAnnotationSidecarReadsWithoutTruncation) {
   std::string Text(2 * ChunkBytes + 17, 'x');
   Text[ChunkBytes - 1] = 'a';
   Text[ChunkBytes] = 'b';
-  const std::string Rows =
-      "[\r\n{\"addr\":37,\"text\":\"" + Text + "\"}\r\n]";
+  const std::string Rows = "[\r\n{\"addr\":37,\"text\":\"" + Text + "\"}\r\n]";
   write("long-notes.elf.neverd/annotations.json", Rows);
   ASSERT_EQ(neverd_annotations_load(Session), 0);
   EXPECT_EQ(takeString(neverd_annotation_get(Session, 37)), Text);

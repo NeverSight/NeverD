@@ -45,9 +45,9 @@ TEST(CProjectionIdentifiers, AnObjectLocalToAFunctionKeepsItsOwnName) {
   // The function and the static object inside it take different names; the
   // object once took the function's. Below its first scope a name drops the
   // anonymous namespace, as a class member's does.
-  EXPECT_EQ(canonicalizeCProjectionIdentifier(
-                "_ZN12_GLOBAL__N_113anchor_probesEv"),
-            "anonymous_namespace_anchor_probes");
+  EXPECT_EQ(
+      canonicalizeCProjectionIdentifier("_ZN12_GLOBAL__N_113anchor_probesEv"),
+      "anonymous_namespace_anchor_probes");
   EXPECT_EQ(canonicalizeCProjectionIdentifier(
                 "_ZZN12_GLOBAL__N_113anchor_probesEvE7anchors"),
             "anchor_probes_anchors");
@@ -56,8 +56,7 @@ TEST(CProjectionIdentifiers, AnObjectLocalToAFunctionKeepsItsOwnName) {
   // Two objects of one name in one function: the second has discriminator 0.
   EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x"), "main_x");
   EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x_0"), "main_x_0");
-  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x__12_"),
-            "main_x_12");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x__12_"), "main_x_12");
   EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZGVZ4mainE1x_0"),
             "main_x_0_guard");
   // An object's own name may end like a discriminator.
