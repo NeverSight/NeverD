@@ -492,6 +492,35 @@ TEST(SymMBAObservedWindow, VerifiesWideColumnsWithCarriesAndHighPadding) {
   }
 }
 
+TEST(SymMBAObservedWindow, WideResidualScalesCheckEveryLimb) {
+  std::mt19937_64 Random(7326741);
+  for (unsigned W : {193u, 257u, 513u, 1025u, 2049u}) {
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Negative = llvm::APInt(W, -13, true);
+    auto Flat = C.mkMul({C.mkConst(Negative), X, Y, X});
+    for (uint64_t Low :
+         {uint64_t(3), uint64_t(-5), uint64_t(6), uint64_t(1) << 63}) {
+      llvm::APInt Unit(W, Low, true);
+      auto K = Unit - Unit.shl(W / 2);
+      for (bool Damaged : {false, true}) {
+        if (Damaged)
+          K.flipBit(W - 2);
+        SymEvalPlan Plan(C, C.mkAdd(Flat, C.mkMul(C.mkConst(K), Y)));
+        for (unsigned I = 0; I < 12; ++I) {
+          auto Word = [&] {
+            llvm::SmallVector<uint64_t, 8> Words(llvm::APInt::getNumWords(W));
+            std::generate(Words.begin(), Words.end(), [&] { return Random(); });
+            return llvm::APInt(W, Words);
+          };
+          auto A = Word(), B = Word();
+          EXPECT_EQ(Plan.eval({A, B}), Negative * A * B * A + K * B);
+        }
+      }
+    }
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

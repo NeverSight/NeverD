@@ -188,6 +188,23 @@ LLVM_ATTRIBUTE_NOINLINE size_t prepareNativeResidues(
   return Out;
 }
 
+// A clipped product may leave a wide correction K = L - (L << D).
+// Derive D from the first differing bit, then check the entire literal.
+// There may be a borrow across many zero limbs.
+unsigned correctionDistance(const SymContext &Ctx, SymRef Literal) {
+  const uint64_t Low = Ctx.constWords(Literal).front();
+  if (!Low)
+    return 0;
+  const auto K = Ctx.constValue(Literal);
+  if (K.isSignedIntN(64))
+    return 0;
+  // K and Unit agree through bit 63, and Low is nonzero.
+  // Their nonzero difference has strictly more trailing zeros.
+  const llvm::APInt Unit(K.getBitWidth(), Low, true);
+  const unsigned D = (K - Unit).countr_zero() - std::countr_zero(Low);
+  return K == Unit - Unit.shl(D) ? D : 0;
+}
+
 // Run only for wide plans, after lowering has resolved every operand slot.
 // Keeping this pass out of the constructor also keeps its scratch storage and
 // register saves out of native plans. Step is SymEvalPlan's private step type.
@@ -276,6 +293,15 @@ prepareWidePrefixes(const SymContext &Ctx, SymRef Root, uint32_t RootSlot,
           const size_t N = llvm::APInt::getNumWords(Demand);
           if (N <= llvm::APInt::getNumWords(St.Width) / N)
             St.Width = Demand;
+          else if (Demand == St.Width &&
+                   N >= 2 * ::neverd::limits::symbolic::
+                                kSymExprMinProductLimbReduction &&
+                   Ctx.isConst(Ctx.operand(St.Node, 0))) {
+            // Low 32 bits denote a prefix width; a nonzero upper half
+            // instead records a verified correction distance.
+            St.Aux = uint64_t(correctionDistance(Ctx, Ctx.operand(St.Node, 0)))
+                     << 32;
+          }
         }
       });
   return Weighted;
@@ -1487,6 +1513,19 @@ llvm::APInt SymEvalPlan::evalWith(
     }
 
     if (St.Op == SymOp::Mul && St.Aux) {
+      if (unsigned Distance = St.Aux >> 32) {
+        const uint64_t L = ScratchAP[A[0]].getRawData()[0];
+        auto &Product = ScratchAP[I];
+        Product = ScratchAP[A[1]];
+        if (L >> 63) {
+          Product *= -L;
+          Product.negate();
+        } else {
+          Product *= L;
+        }
+        Product -= Product.shl(Distance);
+        continue;
+      }
       // Evaluate the remaining factors in their common low-bit modulus.
       // Only the coefficient needs its original width to restore the result.
       const unsigned Bits = St.Aux;
@@ -1532,11 +1571,27 @@ llvm::APInt SymEvalPlan::evalWith(
       continue;
     }
 
-    // A flat product can use a single pair of alternating buffers.
-    // Keep binary literal scales on the short-significand path below.
-    if (St.Op == SymOp::Mul && St.Width > 64 && St.NumArgs > 2) {
-      ScratchAP[I] = multiplyLowWords(ScratchAP, {A, St.NumArgs}, St.Width);
-      continue;
+    // Use the truncated convolution on flat products and wide pairs.
+    // Binary literals keep the short-scale path in evalNodeAPImpl.
+    if (St.Op == SymOp::Mul && St.Width > 64) {
+      const bool Literal = Ctx.isConst(Ctx.operand(St.Node, 0));
+      if (St.NumArgs > 2 && Literal && ScratchAP[A[0]].isNegative() &&
+          ScratchAP[A[0]].isSignedIntN(64)) {
+        // The leading ones are sign extension, not additional partial
+        // products. Multiply by the magnitude and negate at full width.
+        auto V = multiplyLowWords(ScratchAP, {A + 1, St.NumArgs - 1}, St.Width);
+        V *= -ScratchAP[A[0]].getRawData()[0];
+        V.negate();
+        ScratchAP[I] = std::move(V);
+        continue;
+      }
+      if (St.NumArgs > 2 ||
+          (!Literal && llvm::APInt::getNumWords(St.Width) >=
+                           2 * ::neverd::limits::symbolic::
+                                   kSymExprMinProductLimbReduction)) {
+        ScratchAP[I] = multiplyLowWords(ScratchAP, {A, St.NumArgs}, St.Width);
+        continue;
+      }
     }
 
     // Every operand precedes this output slot. Read it directly through
