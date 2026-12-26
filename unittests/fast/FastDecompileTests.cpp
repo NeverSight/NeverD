@@ -10022,6 +10022,8 @@ TEST(FastDecompile, PE64UsesTheSavedPCForBothTableAndDestination) {
   expectOpenJump(Render());
 }
 
+// One of two functions a condition picks is a function all the same: the
+// jump to it leaves as any jump to a function does.
 TEST(FastDecompile, PE64SelectsBetweenTwoKnownEntries) {
   // lea rax,[first]; lea rdx,[second]; test ecx,ecx; cmovne rax,rdx; jmp rax
   uint8_t Code[] = {0x48, 0x8d, 0x05, 15,   0,    0,    0,    0x48,
@@ -10034,12 +10036,69 @@ TEST(FastDecompile, PE64SelectsBetweenTwoKnownEntries) {
                                        {Image.Entry + 23, "path_b"}});
   };
   const std::string Text = Render();
-  EXPECT_NE(Text.find("selects between function entries"), std::string::npos)
+  EXPECT_NE(Text.find("return (*((uint32_t)rcx != 0 ? &path_b : &path_a))(rcx, "
+                      "&path_b); // jumps there"),
+            std::string::npos)
       << Text;
   EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
-  EXPECT_EQ(Text.find("jumps there"), std::string::npos) << Text;
   Code[10] = 10;
   expectOpenJump(Render());
+}
+
+// A pointer ten joins may each have replaced is one of eleven, each read
+// from memory or passed in: what the jump goes to is a function however
+// long the way back is.
+//   mov rax, r8; ten times: test edx, 1 << n; je 1f; mov rax, [rcx + 8 * n];
+//   1:; then jmp rax
+TEST(FastDecompile, PE64FollowsAPointerThroughAnyNumberOfJoins) {
+  std::vector<uint8_t> Code = {0x4c, 0x89, 0xc0};
+  for (unsigned N = 0; N != 10; ++N) {
+    const unsigned Bit = 1u << N;
+    Code.insert(Code.end(), {0xf7, 0xc2, uint8_t(Bit), uint8_t(Bit >> 8), 0, 0,
+                             0x74, 4, 0x48, 0x8b, 0x41, uint8_t(8 * N)});
+  }
+  Code.insert(Code.end(), {0xff, 0xe0});
+  const auto Render = [&] {
+    const auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    return fasttest::decompile(Image, {{Image.Entry, "picks_last"}});
+  };
+  const std::string Text = Render();
+  EXPECT_NE(Text.find("picks_last(void *rcx, uint32_t rdx, uint64_t r8)\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return (*rax)("), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  // An address one of the ways computes is none of a function.
+  Code[3 + 12 * 4 + 9] = 0x8d;
+  expectOpenJump(Render());
+}
+
+// A C runtime keeps the functions it calls back encoded: exclusive or'd
+// with a key it chose when it started, and turned.
+//   mov rcx, [key]; mov rax, [kept]; xor rax, rcx; and ecx, 63;
+//   ror rax, cl; jmp rax
+TEST(FastDecompile, PE64DecodesAPointerKeptUnderAKey) {
+  std::vector<uint8_t> Code = {0x48, 0x8b, 0x0d, 0xf9, 0x0f, 0x00, 0x00,
+                               0x48, 0x8b, 0x05, 0xfa, 0x0f, 0x00, 0x00,
+                               0x48, 0x31, 0xc8, 0x83, 0xe1, 0x3f, 0x48,
+                               0xd3, 0xc8, 0xff, 0xe0};
+  const auto Render = [&](SegmentFlags Flags) {
+    auto Image = win64Caller(Code, 1, "sample.dll", "no_import_used");
+    const uint8_t Words[16] = {0x21, 0x43, 0x65, 0x07, 0, 0, 0, 0,
+                               0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0};
+    fasttest::mapBytes(Image, ".data", Image.Entry + 0x1000, Flags,
+                       std::begin(Words), std::end(Words));
+    return fasttest::decompile(Image, {{Image.Entry, "runs_kept"}});
+  };
+  const auto Written = SegmentFlags::Readable | SegmentFlags::Writable;
+  const std::string Text = Render(Written);
+  EXPECT_NE(Text.find("jumps there"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("Partial listing"), std::string::npos) << Text;
+  // Numbers the image keeps for good are no pointer the program stored.
+  expectOpenJump(Render(SegmentFlags::Readable));
+  // Nor is a word only turned one kept under a key.
+  Code[14] = Code[15] = Code[16] = 0x90;
+  expectOpenJump(Render(Written));
 }
 
 TEST(FastDecompile, PE64TracksOneLoadedPointerAcrossRepeatedJoins) {

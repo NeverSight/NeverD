@@ -161,9 +161,6 @@ private:
   /// constants, as a compiler that knows a callee's results leaves a table
   /// of them unguarded.
   std::optional<uint64_t> boundBySources(Value Index);
-  /// The blocks and registers isCalleePointer has gone back through.
-  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> CalleePath;
-  unsigned CalleeSteps = 0;
   bool FromCallClobber = false;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index,
@@ -214,9 +211,14 @@ private:
   /// Whether \p V, a value of \p Block, can only be the address of code
   /// outside the function: something a call returned, a pointer read from
   /// memory at an address no index scales, a register as the function
-  /// received it, or one of these carried here from every predecessor.
-  /// Arithmetic that makes an address is what a jump table does.
-  bool isCalleePointer(Value V, uint32_t Block, unsigned Depth);
+  /// received it, one the program keeps encoded, or one of these carried
+  /// here from every predecessor. Arithmetic that makes an address is what
+  /// a jump table does.
+  bool isCalleePointer(Value V, uint32_t Block);
+  /// Whether \p V decodes a pointer a program keeps in memory it writes
+  /// under a key from there, as C runtimes keep the functions they call
+  /// back: nothing else is computed so.
+  bool encodedPointer(Value V) const;
   bool returnRelative(Value Destination, Value StackPointer) const;
   bool packedPointer(Value V);
   bool zeroUpper(Value V, unsigned Bytes);
@@ -1298,74 +1300,129 @@ bool Resolver::packedPointer(Value V) {
          !Values.isConstant(Load.A) && !scalesIndex(Load.A, 0);
 }
 
-bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
-  if (Depth > fast::limits::kMaxCalleePointerChain ||
-      ++CalleeSteps > fast::limits::kMaxCalleePointerSteps)
-    return false;
-  const ValueNode N = Values.node(V);
-  switch (N.Kind) {
-  case ValueKind::Result:
-    return true;
-  case ValueKind::Clobbered:
-    // The listing also uses fresh unknowns for skipped writes. These
-    // provide no evidence of a call or a callee address.
-    if (Body.Statements[N.A].Kind == StatementKind::Gap)
+bool Resolver::isCalleePointer(Value V, uint32_t Block) {
+  // Every way to here has to bring one. What a register held where a block
+  // starts is asked once: the way back around a loop, and a second way
+  // through one block, bring nothing else.
+  llvm::SmallVector<std::pair<Value, uint32_t>, 8> Work{{V, Block}};
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> Asked;
+  for (unsigned Steps = 0; !Work.empty();) {
+    if (++Steps > fast::limits::kMaxCalleePointerSteps)
       return false;
-    FromCallClobber = true;
-    return true;
-  case ValueKind::Constant:
-    // The address of another function.
-    return Values.constantBits(V) != FunctionEntry &&
-           Names.functionAt(Values.constantBits(V));
-  case ValueKind::Load: {
-    if (N.Aux != 0 || scalesIndex(N.A, 0))
-      return false;
-    const std::optional<uint64_t> Slot = Values.asConstant(N.A);
-    if (!Slot)
-      return true;
-    // A fixed slot: an import's, one the program can change, or one that
-    // holds another function's address for good.
-    if (Names.importAt(*Slot) ||
-        !Image.readOnlyAfterRelocations(*Slot, Registers.AddressBytes))
-      return true;
-    const std::optional<va_t> Fixed =
-        readImmutableImageCodePointer(Image, *Slot);
-    return Fixed && *Fixed != FunctionEntry && Names.Functions.count(*Fixed);
-  }
-  case ValueKind::Entry: {
-    if (N.B != Block)
-      return false;
-    if (Block == Graph.Entry)
-      return true;
-    const fast::Block &G = Graph.Blocks[Block];
-    if (G.PredCount == 0 || G.ExceptionEntry)
-      return false;
-    // A way that comes back around a loop to a register already passed,
-    // which the loop leaves alone, brings back what the loop's other ways
-    // bring: it adds nothing.
-    CalleePath.emplace_back(Block, N.A);
-    bool Holds = true;
-    for (uint32_t Pred : Graph.preds(G)) {
-      if (!Body.Blocks[Pred].Evaluated) {
-        Holds = false;
-        break;
-      }
-      const Value Before = atEnd(Pred, N.A);
-      const ValueNode &W = Values.node(Before);
-      if (W.Kind == ValueKind::Entry &&
-          llvm::is_contained(CalleePath, std::make_pair(W.B, W.A)))
+    const auto [Here, In] = Work.pop_back_val();
+    const ValueNode N = Values.node(Here);
+    switch (N.Kind) {
+    case ValueKind::Result:
+      continue;
+    case ValueKind::Clobbered:
+      // The listing also uses fresh unknowns for skipped writes. These
+      // provide no evidence of a call or a callee address.
+      if (Body.Statements[N.A].Kind == StatementKind::Gap)
+        return false;
+      FromCallClobber = true;
+      continue;
+    case ValueKind::Constant:
+      // The address of another function.
+      if (Values.constantBits(Here) == FunctionEntry ||
+          !Names.functionAt(Values.constantBits(Here)))
+        return false;
+      continue;
+    case ValueKind::Load: {
+      if (N.Aux != 0 || scalesIndex(N.A, 0))
+        return false;
+      const std::optional<uint64_t> Slot = Values.asConstant(N.A);
+      // A fixed slot: an import's, one the program can change, or one that
+      // holds another function's address for good.
+      if (!Slot || Names.importAt(*Slot) ||
+          !Image.readOnlyAfterRelocations(*Slot, Registers.AddressBytes))
         continue;
-      if (!isCalleePointer(Before, Pred, Depth + 1)) {
-        Holds = false;
-        break;
-      }
+      const std::optional<va_t> Fixed =
+          readImmutableImageCodePointer(Image, *Slot);
+      if (!Fixed || *Fixed == FunctionEntry || !Names.Functions.count(*Fixed))
+        return false;
+      continue;
     }
-    CalleePath.pop_back();
-    return Holds;
+    case ValueKind::Operation:
+      // One of two of them, or one the program keeps encoded.
+      if (N.Opcode == NdOp::SELECT && N.B != NoValue && N.C != NoValue) {
+        Work.emplace_back(N.B, In);
+        Work.emplace_back(N.C, In);
+        continue;
+      }
+      if (!encodedPointer(Here))
+        return false;
+      continue;
+    case ValueKind::Entry: {
+      if (N.B != In)
+        return false;
+      if (In == Graph.Entry || llvm::is_contained(Asked, std::pair(In, N.A)))
+        continue;
+      const fast::Block &G = Graph.Blocks[In];
+      if (G.PredCount == 0 || G.ExceptionEntry)
+        return false;
+      Asked.emplace_back(In, N.A);
+      for (uint32_t Pred : Graph.preds(G)) {
+        if (!Body.Blocks[Pred].Evaluated)
+          return false;
+        Work.emplace_back(atEnd(Pred, N.A), Pred);
+      }
+      continue;
+    }
+    default:
+      return false;
+    }
   }
-  default:
-    return false;
+  return true;
+}
+
+bool Resolver::encodedPointer(Value V) const {
+  // Exclusive or of a word the program can change with another one, however
+  // the bits are turned besides; no address of the image takes part.
+  bool Keyed = false;
+  llvm::SmallVector<Value, 8> Work{V};
+  for (unsigned Steps = 0; !Work.empty();) {
+    if (++Steps > fast::limits::kMaxEncodedPointerValues)
+      return false;
+    const Value Here = Work.pop_back_val();
+    const ValueNode &N = Values.node(Here);
+    switch (N.Kind) {
+    case ValueKind::Constant:
+      if (N.Aux == ValueGraph::IsAddress)
+        return false;
+      continue;
+    case ValueKind::Load: {
+      const std::optional<uint64_t> Slot = Values.asConstant(N.A);
+      if (!Slot ||
+          (N.Aux == 0 && Image.readOnlyAfterRelocations(*Slot, N.Size)))
+        return false;
+      continue;
+    }
+    case ValueKind::Operation:
+      switch (N.Opcode) {
+      case NdOp::INT_XOR:
+        Keyed |= !Values.isConstant(N.A) && !Values.isConstant(N.B);
+        break;
+      case NdOp::INT_AND:
+      case NdOp::INT_OR:
+      case NdOp::INT_ADD:
+      case NdOp::INT_SUB:
+      case NdOp::INT_LEFT:
+      case NdOp::INT_RIGHT:
+      case NdOp::INT_ZEXT:
+      case NdOp::SUBBYTES:
+        break;
+      default:
+        return false;
+      }
+      Work.push_back(N.A);
+      if (N.B != NoValue)
+        Work.push_back(N.B);
+      continue;
+    default:
+      return false;
+    }
   }
+  return Keyed;
 }
 
 bool Resolver::offsets(Value V, llvm::SmallVectorImpl<uint64_t> &Out,
@@ -1854,7 +1911,6 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     return;
   }
   Jump.Kind = JumpKind::Unresolved;
-  CalleeSteps = 0;
   FromCallClobber = false;
   ProofSteps = 0;
   // The evaluator already treats a known function entry as a tail call.
@@ -1993,7 +2049,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     Jump.OpenTarget = !Values.isConstant(Destination);
     return;
   }
-  if (!isCalleePointer(Destination, S.Block, 0)) {
+  if (!isCalleePointer(Destination, S.Block)) {
     if (Win64 && Target.Size == Registers.AddressBytes) {
       // A register can survive a series of joins. Resolve a single
       // reaching load without enumerating the paths through those joins.
@@ -2003,16 +2059,6 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
           Source.Size == Registers.AddressBytes && !Source.Aux &&
           !Values.isConstant(Source.A) && !scalesIndex(Source.A, 0)) {
         Jump.Kind = JumpKind::Tail;
-        return;
-      }
-      if (Source.Kind == ValueKind::Operation &&
-          Source.Opcode == NdOp::SELECT && Values.isConstant(Source.B) &&
-          Values.isConstant(Source.C) &&
-          isCalleePointer(Source.B, S.Block, 0) &&
-          isCalleePointer(Source.C, S.Block, 0)) {
-        Jump.Kind = JumpKind::Runtime;
-        Jump.Why = "a runtime condition selects between function entries";
-        Jump.Describe = true;
         return;
       }
       if (packedPointer(Origin)) {
