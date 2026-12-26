@@ -258,7 +258,7 @@ struct SliceSum {
   };
   struct Residues {
     llvm::APInt U, V;
-    bool Aligned;
+    bool Aligned, UnequalSquares;
   };
 
   // Read the diagonal and both corrections in lockstep. In
@@ -267,7 +267,7 @@ struct SliceSum {
   // The two subtractions carry independently, even past a zero limb.
   std::optional<Residues> squareRow(unsigned A, unsigned B,
                                     const SquareProducts &Row, SymRef MaskedLow,
-                                    size_t Work, size_t Space) {
+                                    size_t Work, size_t Space, bool IsSigned) {
     const auto MaskWords = MaskedLow ? Ctx.constWords(Ctx.operand(MaskedLow, 0))
                                      : llvm::ArrayRef<uint64_t>{};
     const auto K = coefficient(Row.LowSquare),
@@ -275,14 +275,9 @@ struct SliceSum {
     const auto C = coefficient(Row.LowMiddle), D = coefficient(Row.LowHigh);
     const auto Cross = coefficient(Row.MiddleHigh),
                Top = coefficient(Row.HighSquare);
-    // Reject an incomplete upper triangle before reserving a scan.
-    // The first set bit of K alone may prove a missing product live.
-    if (B < Width - A && K.limb(0)) {
-      const unsigned Z = std::countr_zero(K.limb(0));
-      if ((!Row.MiddleHigh && Z < Width - A - B - 1) ||
-          (!Row.HighSquare && B < Width - B && Z < Width - 2 * B))
-        return std::nullopt;
-    }
+    // The upper square can have its own scale. The middle diagonal
+    // fixes it modulo 2^(Width-2A), enough for both higher products.
+    bool UnequalSquares = false;
     const auto Last =
         llvm::maskTrailingOnes<uint64_t>(Width - 64 * (Words - 1));
     auto Matches = [&](size_t I, uint64_t Mask) {
@@ -292,11 +287,19 @@ struct SliceSum {
         if (MaskWords[I] != llvm::maskTrailingOnes<uint64_t>(Count))
           return false;
       }
-      if ((K.shifted(I, 2 * A) & Mask) != Diagonal.limb(I))
-        return false;
+      if ((K.shifted(I, 2 * A) & Mask) != Diagonal.limb(I)) {
+        if (IsSigned)
+          return false;
+        const size_t First = 64 * I;
+        if (First < 2 * A &&
+            (Diagonal.limb(I) & llvm::maskTrailingOnes<uint64_t>(
+                                    std::min<size_t>(64, 2 * A - First))))
+          return false;
+        UnequalSquares = true;
+      }
       return B >= Width - A ||
-             ((K.shifted(I, A + B + 1) & Mask) == Cross.limb(I) &&
-              (K.shifted(I, size_t(2) * B) & Mask) == Top.limb(I));
+             ((Diagonal.shifted(I, B - A + 1) & Mask) == Cross.limb(I) &&
+              (Diagonal.shifted(I, size_t(2) * (B - A)) & Mask) == Top.limb(I));
     };
     // The end of the diagonal and the low-field cut are inexpensive
     // rejection tests, never proof of the intervening limbs.
@@ -318,12 +321,17 @@ struct SliceSum {
       High.append(D.limb(I), K.shifted(I, B + 1));
       Aligned &= (C.shifted(I, B - A) & Mask) == D.limb(I);
     }
+    // When no upper products survive there is no high cross
+    // term to collect. Literal factoring can also exploit a short
+    // middle digit (for example, one whose square is itself).
+    if (UnequalSquares && !Aligned && !Row.MiddleHigh && !Row.HighSquare)
+      return std::nullopt;
     return Residues{llvm::APInt(Width, Mid.Digits),
-                    llvm::APInt(Width, High.Digits), Aligned};
+                    llvm::APInt(Width, High.Digits), Aligned, UnequalSquares};
   }
 
-  // With Y = L + 2^a M + 2^b H, the sum of L^2 and the square
-  // of the upper field is Y^2 - 2 L (2^a M + 2^b H). Only M^2
+  // With Y = L + S and S = 2^a M + 2^b H, start with K*Y^2.
+  // The M^2 diagonal fixes the remaining weight of S^2. Only M^2
   // contributes to that upper square when a+b reaches the width.
   // Read the two mixed coefficients directly, including any imbalance,
   // instead of expanding the entire sum into products of suffixes.
@@ -468,8 +476,8 @@ struct SliceSum {
       }
       Rest.push_back(T);
     }
-    auto Residual = Row.LowSquare && Row.LowMiddle
-                        ? squareRow(A, B, Row, MaskedLow, Work, Space)
+    auto Residual = Row.LowSquare && (Row.LowMiddle || !IsSigned)
+                        ? squareRow(A, B, Row, MaskedLow, Work, Space, IsSigned)
                         : std::nullopt;
     if (!Residual) {
       // An incomplete row can still share its literal factors. Prefer
@@ -485,7 +493,7 @@ struct SliceSum {
       }
       return {};
     }
-    const auto &[U, V, Aligned] = *Residual;
+    const auto &[U, V, Aligned, UnequalSquares] = *Residual;
     if (!High)
       High = Ctx.mkAShr(Word, Ctx.mkConst(Width, B));
     auto Scale = Ctx.operand(Row.LowSquare, 0);
@@ -510,6 +518,46 @@ struct SliceSum {
     }
     auto Full = Ctx.mkMul({Scale, Word, Adjusted});
     SymRef R;
+    if (UnequalSquares) {
+      const auto Diagonal = Ctx.constValue(Ctx.operand(Row.MiddleSquare, 0));
+      auto K = Ctx.constValue(Scale);
+      auto Delta = Diagonal - K.shl(2 * A);
+      auto Mask = Ctx.mkConst(llvm::APInt::getHighBitsSet(Width, Width - A));
+      auto Upper = Ctx.mkAnd(Word, Mask);
+      auto Square = [&](const llvm::APInt &N, SymRef F) {
+        return Ctx.mkMul({Ctx.mkConst(N), F, F});
+      };
+      // When there is no L*M term, keep the two squares apart and
+      // retain L*H verbatim, even when its sign fill is observable.
+      if (!Row.LowMiddle) {
+        auto L = Ctx.mkMul(Scale, Low);
+        if (Row.LowHigh) {
+          auto D = Ctx.operand(Row.LowHigh, 0);
+          L = Ctx.mkAdd(L, Ctx.isConst(D) ? Ctx.mkMul(D, High) : High);
+        }
+        Full =
+            Ctx.mkAdd(Ctx.mkMul(L, Low), Square(Diagonal.ashr(2 * A), Upper));
+        return joinSquareTail(Common, Rest, Full, Low, Ctx.mkZero(Width));
+      }
+      // The remaining correction is d*S^2 + r*L*S for S = Y-L.
+      // If r=d it shares Y; if r=2d it is d*(Y^2-L^2). Compare
+      // at diagonal precision, not at an arbitrary lift of d.
+      if (Aligned && U.countr_zero() >= A && U.shl(A) == Delta) {
+        Full = Ctx.mkMul(Word,
+                         Ctx.mkAdd(Ctx.mkMul(Scale, Word),
+                                   Ctx.mkMul(Ctx.mkConst(U.ashr(A)), Upper)));
+        return joinSquareTail(Common, Rest, Full, Low, Ctx.mkZero(Width));
+      }
+      if (Aligned && U.countr_zero() > A && U.shl(A - 1) == Delta) {
+        // The mixed coefficient fixes J only up to this precision.
+        // Use the same lift in both squares so the low bits cancel.
+        auto J = (K + U.ashr(A + 1)).trunc(Width - A - 1);
+        auto Weight = J.isOne() ? J.zext(Width) : J.sext(Width);
+        Full = Ctx.mkAdd(Square(Weight, Word), Square(K - Weight, Low));
+        return joinSquareTail(Common, Rest, Full, Low, Ctx.mkZero(Width));
+      }
+      Full = Ctx.mkAdd(Full, Square(Delta.ashr(2 * A), Upper));
+    }
     if (U.isZero() && V.isZero())
       R = Ctx.mkZero(Width);
     else if (!IsSigned && Aligned && U.countr_zero() >= A) {
@@ -517,7 +565,7 @@ struct SliceSum {
       R = Ctx.mkMul(Ctx.mkConst(U.ashr(A)), Ctx.mkAnd(Word, Mask));
       // In this case (U >> A) times the upper field squared is zero.
       // Replace L by the complete word in the remaining cross term.
-      if (U.countr_zero() >= Width - A) {
+      if (!UnequalSquares && U.countr_zero() >= Width - A) {
         Full = Ctx.mkMul(Word, Ctx.mkAdd(Ctx.mkMul(Scale, Word), R));
         R = Ctx.mkZero(Width);
       }
