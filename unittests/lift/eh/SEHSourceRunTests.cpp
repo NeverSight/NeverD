@@ -282,6 +282,17 @@ TEST(SEHSourceRuns, FiltersReadTheFrameOfTheirFunction) {
   }
 }
 
+/// Arguments on the stack of functions whose handlers go on in a loop: there
+/// the frame's address joins the one the handler starts with. Unoptimized code
+/// reaches the frame through its frame register.
+TEST(SEHSourceRuns, ALoopWithAHandlerKeepsTheArgumentsOnTheStack) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_stack_arguments.c"}, "by address 1028", Level});
+  }
+}
+
 /// Allocations of a computed size in functions with scopes. Clang makes room
 /// around each call of such a function, in its handlers too, so a handler
 /// resumes with one of several stack pointers and only the frame register
