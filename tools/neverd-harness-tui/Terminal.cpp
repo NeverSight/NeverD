@@ -9,6 +9,7 @@
 #include "TerminalActivity.h"
 #include "TerminalEditor.h"
 #include "TerminalLine.h"
+#include "TerminalPalette.h"
 #include "TerminalScreen.h"
 #include "models/ModelProfile.h"
 #include "platform/Translation.h"
@@ -44,6 +45,7 @@
 namespace neverd::harness {
 namespace terminal {
 using namespace ftxui;
+using namespace palette;
 
 QString field(const QVariantMap &row, const char *key) {
   return row.value(QLatin1String(key)).toString();
@@ -126,21 +128,6 @@ Element label(const QString &value) {
 }
 
 int columns(const QString &value) { return string_width(value.toStdString()); }
-
-// Follow the graphite reading palette in Harness GUI's Theme.qml. Keep
-// separate gray steps when FTXUI rounds them to the xterm 256-color ramp.
-const Color Background = Color::RGB(24, 24, 24);
-const Color Question = Color::RGB(41, 41, 41);
-const Color Panel = Color::RGB(48, 48, 48);
-const Color Selection = Color::RGB(58, 58, 58);
-const Color Rule = Color::RGB(68, 68, 68);
-const Color Muted = Color::RGB(171, 171, 171);
-const Color Ink = Color::RGB(233, 233, 233);
-const Color Accent = Color::RGB(222, 186, 137);
-const Color Gold = Terminal::ColorSupport() == Terminal::Color::Palette16
-                       ? Color(Color::YellowLight)
-                       : Color::RGB(236, 182, 85);
-const Color Ready = Color::RGB(154, 197, 156);
 
 constexpr int WordmarkWidth = 60;
 constexpr int WordmarkHeight = 7;
@@ -1528,7 +1515,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
     }
     auto row = readingRow(line, begin, end);
     if (line.Kind == LineKind::ReplyHeading)
-      row |= bold | color(Accent);
+      row |= bold | color(warm(Accent));
     else if (line.Kind == LineKind::UserHeading)
       row |= bold | color(Muted);
     const bool code =

@@ -9,6 +9,8 @@
 
 #include "TerminalSyntax.h"
 
+#include "TerminalPalette.h"
+
 #include <QRegularExpression>
 #include <algorithm>
 #include <iterator>
@@ -29,14 +31,14 @@ Color codeColor(const QString &role) {
   if (role == "number" || role == "constant")
     return Color::RGB(236, 173, 139);
   if (role == "keyword" || role == "control")
-    return Color::RGB(236, 182, 106);
+    return palette::warm(Color::RGB(236, 182, 106));
   if (role == "removed")
     return Color::RGB(237, 149, 142);
   if (role == "type")
     return Color::RGB(218, 194, 160);
   if (role == "function")
     return Color::RGB(244, 217, 156);
-  return Color::RGB(233, 233, 233);
+  return palette::Ink;
 }
 
 // Minified files can be a single line as large as the editor limit. Keep

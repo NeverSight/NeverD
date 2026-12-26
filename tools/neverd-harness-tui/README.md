@@ -11,6 +11,10 @@ The welcome mark collapses in small windows. At 100 columns or more, opening
 an evidence record shows it beside the conversation. Narrower terminals give
 the record the full width. Press Esc to return to the same conversation.
 
+On 16-color terminals the NeverD label and code keywords use the terminal's
+bright yellow. Set `NO_COLOR=1` to use your terminal's default colors.
+Text selections use reverse video in both modes.
+
 For mouse navigation, start with `ndh-tui --mouse`. Use the wheel to read
 older messages and evidence or move through a list. Click a row to select
 its action, a category to switch groups, or a shortcut such as **F4 Evidence**

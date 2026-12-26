@@ -44,6 +44,23 @@ def colored(output, token):
         return match.group(1)
 
 
+def limited_colors(tui, root):
+    # A plain PTY answers no terminal probes. Exercise the ANSI fallback
+    # without inheriting a desktop terminal's color capability hints.
+    for no_color in ("", "1"):
+        with patch.dict(os.environ, TERM="linux", TERM_PROGRAM="", COLORTERM="",
+                        WT_SESSION="", NO_COLOR=no_color):
+            with terminal(tui, root, columns=94, rows=22) as view:
+                data = capture(view, b"", "Draft survives", "中文", "return 42;")
+                if no_color:
+                    assert not re.search(rb"\x1b\[(?:\d+;)*(?:[34][0-8]|9[0-7]|10[0-7])[;m]", data)
+                else:
+                    warm = rb"\x1b\[(?:\d+;)*93(?:;\d+)*m(?:\x1b\[[0-9;]*m)*"
+                    for token in (b"return", b"NeverD"):
+                        assert re.search(warm + token, data), token
+                view.quit()
+
+
 def exercise(tui, cli, root, server):
     code = 'int main() {\n\tconst char *word = "中文";\n\treturn 42;\n}'
     reply = ("## A small example\n**中文** uses `answer()` and *more*. x*y*z\n"
@@ -116,6 +133,8 @@ def exercise(tui, cli, root, server):
             view.write(ESC)
             view.expect("Draft survives")
             view.quit()
+    if os.name != "nt":
+        limited_colors(tui, root)
     assert name.read_bytes() == source.encode()
     assert len(server.requests) == 1
     try:
