@@ -6,6 +6,7 @@
 
 #include "neverd/ir/low/CallRegisterEffects.h"
 
+#include "ArgumentRegisterOrigins.h"
 #include "StackAddressFlow.h"
 
 #include "neverd/Limits.h"
@@ -798,17 +799,17 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   // Ordinary spills of an incoming argument register's low bytes to its own
   // home slot in the entry block, by register position: the spilling step.
   std::vector<std::optional<size_t>> HomeSpill(NumArgRegs);
-  // Home slots a load reads back, and those another value is stored to.
+  // Home slots a load reads back, and those another value may be stored to.
   std::vector<bool> HomeLoaded(NumArgRegs), HomeStored(NumArgRegs);
   // The lowest incoming-area offset a pointer that escapes addresses.
   std::optional<int64_t> LowestEscape;
   // While the entry block first runs, the bytes of each spill that no store
   // has overwritten yet, until something could observe its slot: a load of
   // it, a call, or a pointer to the incoming area escaping.  A spill that
-  // loses every byte first is dead (MedPrologueSaves drops it from the
-  // definition), so its slot cannot carry a variadic argument.
+  // loses every byte first, with the store at the address kept here, is dead
+  // (MedPrologueSaves drops it from the definition), so it reads no argument.
   std::vector<uint64_t> SpillBytes(NumArgRegs);
-  std::vector<bool> SpillDead(NumArgRegs);
+  std::vector<std::optional<va_t>> SpillDead(NumArgRegs);
   bool EntryRun = false, EntryDone = false;
   auto ObserveSpills = [&] {
     if (EntryRun)
@@ -1030,7 +1031,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
                 const int64_t At = HomeSlot(K) + Byte;
                 if (At >= A.Lo && At - A.Lo < Op.Inputs[1].Size &&
                     !(SpillBytes[K] &= ~(uint64_t{1} << Byte)))
-                  SpillDead[K] = true;
+                  SpillDead[K] = Op.Addr;
               }
         if (HomeSlots && &Block == &F.Blocks.front() &&
             Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
@@ -1045,7 +1046,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
               HomeSpill[K] = I;
               if (EntryRun) {
                 SpillBytes[K] = (uint64_t{2} << (Op.Inputs[1].Size - 1)) - 1;
-                SpillDead[K] = false;
+                SpillDead[K].reset();
               }
             }
         if (HomeSlots && A.K == StackValue::Range)
@@ -1266,9 +1267,11 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   // A variadic prologue spills the whole first variadic argument register and
   // every later one to their home slots and hands a pointer to the first of
   // those slots on as the va_list.  A caller passes only the variadic
-  // arguments it sets, so those spills read none.  Any other spill that no
-  // load reads back, with no pointer to the incoming area escaping, reads
-  // nothing either: only this function could observe its home slots.
+  // arguments it sets, so those spills read none.  The pointer may be a
+  // local's instead, for which the body took over the slot
+  // (x64HoldsOwnValues).  Any other spill that no load reads back, with no
+  // pointer to the incoming area escaping, reads nothing either: only this
+  // function could observe its home slots.
   int VariadicFrom = -1;
   if (HomeSlots && !ReturnsIncomingAddress && LowestEscape &&
       *LowestEscape >= HomeSlot(1) &&
@@ -1280,13 +1283,9 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       Spilled =
           HomeSpill[K] && F.Blocks.front().Ops[*HomeSpill[K]].Inputs[1].Size ==
                               Layout.SlotBytes;
-    if (Spilled)
+    if (Spilled && !x64HoldsOwnValues(Img, F, First))
       VariadicFrom = static_cast<int>(First);
   }
-  bool SaveArea = VariadicFrom >= 0;
-  for (size_t K = std::max(VariadicFrom, 0); SaveArea && K < NumArgRegs; ++K)
-    SaveArea = !SpillDead[K];
-  Effect.VariadicSaveArea = SaveArea;
   // The runtime enters this function's SEH filters and termination handlers
   // with its EstablisherFrame, and the home slots lie at fixed offsets from
   // that frame.  So such a callback can read a spill that this body never
@@ -1299,6 +1298,15 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
           : nullptr;
   const bool CallbacksSeeHomes =
       Exception && Exception->SEH && sehCallbacksReceiveFrame(*Exception->SEH);
+  // One that is dead counts where a fault can enter them before its slot is
+  // overwritten.
+  const auto CallbackBefore = [&](va_t Overwrite) {
+    return CallbacksSeeHomes &&
+           llvm::any_of(Exception->SEH->Scopes, [&](const SEHScopeRecord &S) {
+             return S.GuardedRange.Begin < Overwrite &&
+                    F.Blocks.front().StartAddr < S.GuardedRange.End;
+           });
+  };
   // What lies above a function a processor exception enters is the machine
   // frame, no caller's arguments.
   if (Exception && x64EntryMachineFrameBytes(*Exception, Entry, F.Blocks))
@@ -1314,9 +1322,11 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   for (size_t K = 0; K < NumArgRegs; ++K) {
     if (!HomeSpill[K])
       continue;
-    const bool Reads = VariadicFrom >= 0
-                           ? static_cast<int>(K) < VariadicFrom
-                           : Unknown || HomeLoaded[K] || CallbacksSeeHomes;
+    const bool Dead = SpillDead[K] && !CallbackBefore(*SpillDead[K]);
+    const bool Reads =
+        !Dead &&
+        (VariadicFrom >= 0 ? static_cast<int>(K) < VariadicFrom
+                           : Unknown || HomeLoaded[K] || CallbacksSeeHomes);
     if (Reads)
       Shared |= OwnSlots && (HomeStored[K] || (Unknown && !HomeLoaded[K]));
     else if (OwnSlots)
@@ -1342,6 +1352,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         Read.Width = Step.Reads[*Family];
         Read.Readers = std::move(Spill.Readers);
         Read.Spill = Store;
+        Read.Local = Spill.Local;
         Step.SlotRead = static_cast<int32_t>(Effect.SlotReads.size());
         Effect.SlotReads.push_back(std::move(Read));
       }
@@ -2902,7 +2913,7 @@ static GPRReadWidths returnedVectorCopies(const RegisterBlock &Block) {
 bool slotReadObserved(const StackSlotArgumentRead &Read,
                       const std::map<va_t, int> &StackArgs,
                       const std::set<va_t> &VariadicImports) {
-  return !Read.Readers.empty() ||
+  return (!Read.Unset && !Read.Readers.empty()) ||
          llvm::any_of(Read.Observers, [&](const std::pair<va_t, int> &Call) {
            if (Call.first == InvalidVA || VariadicImports.count(Call.first))
              return true;
@@ -3089,34 +3100,6 @@ std::map<va_t, GPRReadWidths> forwarderEntryReads(
     Order.push_back(*Family);
   }
   const size_t Slots = Order.size();
-  // What each argument register may hold on the ways to a point: the value
-  // the function was entered with, one it set, or what a call left there.
-  enum : uint8_t { EntryValue = 1, SetValue = 2, CallLeftover = 4 };
-  using State = llvm::SmallVector<uint8_t, 8>;
-  const auto IsCall = [](const RegisterStep &Step) {
-    return Step.Callee != InvalidVA || Step.UnknownCall ||
-           Step.UnknownTailCall || Step.FixedArguments ||
-           Step.ImportCallee != InvalidVA;
-  };
-  // Runs block \p Steps from state \p S, telling \p Visit each step and the
-  // state before it; the state after, or none where the way ends.
-  const auto Run = [&](const std::vector<RegisterStep> &Steps, State S,
-                       auto &&Visit) -> std::optional<State> {
-    for (const RegisterStep &Step : Steps) {
-      Visit(Step, S);
-      if (Step.Exits || Step.TailCallee || Step.UnknownTailCall ||
-          Step.FixedTailCall)
-        return std::nullopt;
-      for (size_t Slot = 0; Slot < Slots; ++Slot) {
-        const unsigned Family = Order[Slot];
-        if (IsCall(Step) && ((VolatileFamilies >> Family) & 1))
-          S[Slot] = CallLeftover;
-        if (((Step.Kills >> Family) & 1) || Step.LowWrites[Family])
-          S[Slot] = SetValue;
-      }
-    }
-    return S;
-  };
   // What the calls of each forwarder show: the most leading registers any
   // sets on every way into it, the first some way into any leaves holding
   // only what an earlier call left there, and whether any shows the routine
@@ -3127,7 +3110,6 @@ std::map<va_t, GPRReadWidths> forwarderEntryReads(
     bool Fixed;
   };
   std::map<va_t, Shown> Calls;
-  const auto Nothing = [](const RegisterStep &, const State &) {};
   for (const auto &[Entry, Effect] : Funcs) {
     const std::vector<RegisterBlock> &Blocks = Effect->Blocks;
     if (Effect->Incomplete || Blocks.empty() ||
@@ -3137,78 +3119,42 @@ std::map<va_t, GPRReadWidths> forwarderEntryReads(
           });
         }))
       continue;
-    // The states into each block, to their fixed point.
-    std::vector<std::optional<State>> In(Blocks.size());
-    In.front() = State(Slots, EntryValue);
-    std::deque<size_t> Work{0};
-    std::vector<bool> Queued(Blocks.size(), false);
-    Queued.front() = true;
-    while (!Work.empty()) {
-      const size_t B = Work.front();
-      Work.pop_front();
-      Queued[B] = false;
-      const std::optional<State> Out = Run(Blocks[B].Steps, *In[B], Nothing);
-      if (!Out)
-        continue;
-      for (const size_t Succ : Blocks[B].Succs) {
-        if (Succ >= Blocks.size())
-          continue;
-        bool Changed = !In[Succ];
-        if (!In[Succ])
-          In[Succ] = *Out;
-        else
-          for (size_t Slot = 0; Slot < Slots; ++Slot)
-            if (((*In[Succ])[Slot] | (*Out)[Slot]) != (*In[Succ])[Slot]) {
-              (*In[Succ])[Slot] |= (*Out)[Slot];
-              Changed = true;
-            }
-        if (Changed && !Queued[Succ]) {
-          Queued[Succ] = true;
-          Work.push_back(Succ);
-        }
-      }
-    }
     // The argument registers the function reads where they may hold the
     // value it was entered with: its parameters, which it holds to pass on.
     llvm::SmallVector<bool, 8> Parameter(Slots, false);
-    for (size_t B = 0; B < Blocks.size(); ++B)
-      if (In[B])
-        Run(Blocks[B].Steps, *In[B],
-            [&](const RegisterStep &Step, const State &S) {
-              for (size_t Slot = 0; Slot < Slots; ++Slot)
-                if (Step.Reads[Order[Slot]] && (S[Slot] & EntryValue))
-                  Parameter[Slot] = true;
-            });
+    std::vector<std::pair<const RegisterStep *, ArgumentOrigins>> Forwarding;
+    visitArgumentOrigins(
+        Blocks, Order, [&](const RegisterStep &) { return VolatileFamilies; },
+        [&](const RegisterStep &Step, const ArgumentOrigins &S) {
+          for (size_t Slot = 0; Slot < Slots; ++Slot)
+            if (Step.Reads[Order[Slot]] && (S[Slot] & EntryValue))
+              Parameter[Slot] = true;
+          if (Forwarders.count(Step.Callee))
+            Forwarding.emplace_back(&Step, S);
+        });
     // Where each argument has a position, a stack argument the function
     // reads lies behind its registers: those are its parameters too.
     if (PositionalSlots && Effect->ExactStackArgs > 0)
       Parameter.assign(Slots, true);
-    for (size_t B = 0; B < Blocks.size(); ++B)
-      if (In[B])
-        Run(Blocks[B].Steps, *In[B],
-            [&](const RegisterStep &Step, const State &S) {
-              if (!Forwarders.count(Step.Callee))
-                return;
-              int Set = 0, Leftover = static_cast<int>(Slots);
-              for (size_t Slot = 0; Slot < Slots; ++Slot) {
-                if (S[Slot] & CallLeftover) {
-                  Leftover = std::min(Leftover, static_cast<int>(Slot));
-                  continue;
-                }
-                const bool Held =
-                    S[Slot] == SetValue || (Parameter[Slot] && S[Slot]);
-                if (Held && Set == static_cast<int>(Slot))
-                  Set = static_cast<int>(Slot) + 1;
-              }
-              Shown &Seen =
-                  Calls
-                      .try_emplace(Step.Callee,
-                                   Shown{0, static_cast<int>(Slots), false})
-                      .first->second;
-              Seen.Widest = std::max(Seen.Widest, Set);
-              Seen.FirstLeftover = std::min(Seen.FirstLeftover, Leftover);
-              Seen.Fixed |= Step.RunTimeVectorCount;
-            });
+    for (const auto &[Step, S] : Forwarding) {
+      int Set = 0, Leftover = static_cast<int>(Slots);
+      for (size_t Slot = 0; Slot < Slots; ++Slot) {
+        if (S[Slot] & CallLeftover) {
+          Leftover = std::min(Leftover, static_cast<int>(Slot));
+          continue;
+        }
+        const bool Held = S[Slot] == SetValue || (Parameter[Slot] && S[Slot]);
+        if (Held && Set == static_cast<int>(Slot))
+          Set = static_cast<int>(Slot) + 1;
+      }
+      Shown &Seen = Calls
+                        .try_emplace(Step->Callee,
+                                     Shown{0, static_cast<int>(Slots), false})
+                        .first->second;
+      Seen.Widest = std::max(Seen.Widest, Set);
+      Seen.FirstLeftover = std::min(Seen.FirstLeftover, Leftover);
+      Seen.Fixed |= Step->RunTimeVectorCount;
+    }
   }
   for (const auto &[Callee, Seen] : Calls) {
     const LocalRegisterEffect &Effect = *Funcs.at(Callee);
@@ -3378,7 +3324,7 @@ CallRegisterSummaries solveCallRegisterEffects(
     }
   }
   for (const auto &[Entry, Effect] : Funcs)
-    if (Effect->VariadicFrom >= 0 && Effect->VariadicSaveArea)
+    if (Effect->VariadicFrom >= 0)
       Result.VariadicFrom[Entry] = Effect->VariadicFrom;
   std::map<va_t, int> &StackArgs = Result.EntryStackArgs;
   for (const auto &[Entry, Effect] : Funcs)

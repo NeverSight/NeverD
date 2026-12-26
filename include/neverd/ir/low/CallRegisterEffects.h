@@ -118,11 +118,15 @@ bool callPreservesRegisterBytes(Arch A, uint32_t Preserved, uint64_t RegOff,
 /// Bytes of a frame slot that still hold an argument register where a call
 /// hands their neighbourhood's address to a routine.
 struct AddressedSlotRead {
+  /// The routine, or InvalidVA for code out of sight.
   va_t Callee = InvalidVA;
   /// The integer argument that holds the address.
   uint8_t Position = 0;
   /// The bytes, relative to that address.
   int64_t Begin = 0, End = 0;
+  /// The address is another object's, no va_list: the bytes are read only
+  /// where the routine surely steps over to them.
+  bool Beside = false;
   bool operator==(const AddressedSlotRead &) const = default;
 };
 
@@ -148,6 +152,13 @@ struct StackSlotArgumentRead {
   std::vector<AddressedSlotRead> Readers;
   /// The address of that spill's instruction.
   va_t Spill = InvalidVA;
+  /// A local of the function had part of the slot wherever the slot's address
+  /// went out.
+  bool Local = false;
+  /// Such a register holds no argument: some call enters the function with
+  /// nothing there but what an earlier call left (settleX64HomeSpills).  What
+  /// Readers may see of it is no caller's, but this proves no bytes unread.
+  bool Unset = false;
 };
 
 /// One straight-line step of a function, for register liveness.
@@ -327,13 +338,6 @@ struct LocalRegisterEffect {
   /// the first of those slots on as the va_list.  Those spills are not
   /// argument reads: a caller passes exactly the variadic arguments it sets.
   int VariadicFrom = -1;
-  /// Whether those slots still hold the spilled registers where this
-  /// function could first observe them: a load of a slot, a call, or a
-  /// pointer to the incoming area escaping.  A spill the entry block
-  /// overwrites whole before that is dead (MedPrologueSaves drops it), so its
-  /// slot carries no variadic argument and the summary does not publish
-  /// VariadicFrom (CallRegisterSummary::VariadicFrom).
-  bool VariadicSaveArea = false;
   /// A System V variadic function whose prologue tests AL and, where it is
   /// not zero, saves the vector argument registers to its register save
   /// area (findRegisterSaveAreaSpills).  Those spills are not argument reads
@@ -405,10 +409,9 @@ struct CallRegisterSummaries {
   /// stack reads are bounded, and for the imports whose counts are fixed.
   std::map<va_t, int> EntryStackArgs;
   /// Register position of the first variadic argument of each variadic
-  /// function whose save area reaches its va_list intact
-  /// (LocalRegisterEffect::VariadicFrom and VariadicSaveArea).  Its callers
-  /// pass the variadic arguments they set, and its definition takes the
-  /// registers it spills.
+  /// function (LocalRegisterEffect::VariadicFrom).  Its callers pass the
+  /// variadic arguments they set, and its definition takes the registers it
+  /// spills.
   std::map<va_t, int> VariadicFrom;
 };
 

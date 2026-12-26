@@ -9389,6 +9389,82 @@ int main(void) {
   }
 }
 
+TEST(Win64CallContract, ALocalInAHomeSlotMakesNoVariadicRoutine) {
+  // reuse() is done with R9 and keeps a local in its home slot, whose address
+  // it passes on; its fifth and sixth arguments lie right behind.  A caller
+  // that leaves R9 unset still passes both.
+  //   caller(n):  sub rsp, 38h; mov qword [rsp+28h], 70
+  //               mov qword [rsp+20h], 5; mov r8d, 3; mov edx, 2; call reuse
+  //               add rsp, 38h; ret
+  //   reuse:      mov [rsp+20h], r9; sub rsp, 28h; (the local is zero)
+  //               lea r9, [rsp+48h]; mov r8, [rsp+50h]; call sum
+  //               mov eax, [rsp+48h]; add rax, [rsp+58h]; add rsp, 28h; ret
+  //   sum:        lea rax, [rcx+rdx*2]; add rax, r8; add [r9], eax; ret
+  constexpr va_t Reuse = Text + 0x40, Sum = Text + 0x80;
+  const std::vector<uint8_t> Zeroes[] = {
+      {0x48, 0x83, 0x64, 0x24, 0x48, 0x00},  // and qword ptr [rsp+48h], 0
+      {0x31, 0xC0, 0x89, 0x44, 0x24, 0x48}}; // xor eax, eax; mov [rsp+48h], eax
+  for (const std::vector<uint8_t> &Zero : Zeroes) {
+    SCOPED_TRACE(Zero.front() == 0x31 ? "the low half" : "the whole slot");
+    std::vector<uint8_t> Code(0xA0, 0xCC);
+    const auto Calls = [&](va_t At, std::vector<uint8_t> F, va_t To,
+                           std::vector<uint8_t> Rest) {
+      F.push_back(0xE8);
+      for (uint8_t B : rel32(At + F.size() + 4, To))
+        F.push_back(B);
+      F.insert(F.end(), Rest.begin(), Rest.end());
+      put(Code, At, F);
+    };
+    Calls(Text, {0x48, 0x83, 0xEC, 0x38,                    // sub rsp, 38h
+                 0x48, 0xC7, 0x44, 0x24, 0x28, 70, 0, 0, 0, // mov [rsp+28h], 70
+                 0x48, 0xC7, 0x44, 0x24, 0x20, 5,  0, 0, 0, // mov [rsp+20h], 5
+                 0x41, 0xB8, 3,    0,    0,    0,           // mov r8d, 3
+                 0xBA, 2,    0,    0,    0},                // mov edx, 2
+          Reuse, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+    std::vector<uint8_t> Body = {0x4C, 0x89, 0x4C, 0x24,
+                                 0x20,                    // mov [rsp+20h], r9
+                                 0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+    Body.insert(Body.end(), Zero.begin(), Zero.end());
+    Body.insert(Body.end(),
+                {0x4C, 0x8D, 0x4C, 0x24, 0x48,   // lea r9, [rsp+48h]
+                 0x4C, 0x8B, 0x44, 0x24, 0x50}); // mov r8, [rsp+50h]
+    Calls(Reuse, Body, Sum,
+          {0x8B, 0x44, 0x24, 0x48,         // mov eax, [rsp+48h]
+           0x48, 0x03, 0x44, 0x24, 0x58,   // add rax, [rsp+58h]
+           0x48, 0x83, 0xC4, 0x28, 0xC3}); // add rsp, 28h; ret
+    put(Code, Sum,
+        {0x48, 0x8D, 0x04, 0x51, 0x4C, 0x01, 0xC0, 0x41, 0x01, 0x01, 0xC3});
+    const BinaryImage Img =
+        makeImage(std::move(Code),
+                  {{Text, "caller"}, {Reuse, "reuse"}, {Sum, "sum"}}, {});
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.SourceProjection = true;
+      Options.LiftMode = LLVM;
+      const PipelineResult Result = Pipeline().run(Img, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      CEmitterOptions COptions;
+      COptions.TheArch = Img.Arch;
+      COptions.Format = Img.Format;
+      COptions.Image = &Img;
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, COptions,
+                                             nullptr, &Img)
+                       : HighCEmitter().emit(Result.HighFuncs, OS, COptions));
+      OS.flush();
+      EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return (uint32_t)caller(1) != 80 || "
+                   "(uint32_t)caller(100) != 179; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
 TEST(Win64CallContract, ALocalBehindAnUnsetRegisterIsNoVariadicArgument) {
   // kept() has its counter in the first stack slot, and calls add() on either
   // way out with RCX and EDX alone, long after an import changed R8 and R9:

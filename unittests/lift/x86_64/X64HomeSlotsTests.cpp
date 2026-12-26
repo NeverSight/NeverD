@@ -31,7 +31,7 @@ using namespace neverd;
 
 using Bytes = std::vector<uint8_t>;
 
-constexpr va_t Owner = 0x1000, First = 0x1100, Second = 0x1200;
+constexpr va_t Owner = 0x1000, First = 0x1100, Second = 0x1200, Third = 0x1280;
 constexpr size_t CodeBytes = 0x300;
 
 Bytes operator+(Bytes A, const Bytes &B) {
@@ -102,9 +102,9 @@ struct Program {
         });
   }
 
-  /// The bytes of \p Register the owner takes from its caller, once the
-  /// pipeline has settled what its slot's readers read.
-  unsigned takes(uint64_t Register = x86reg::R8) const {
+  /// What the routines take from each other, once the pipeline has settled
+  /// what the readers of their slots read.
+  CallRegisterSummaries summaries() const {
     std::map<va_t, LocalRegisterEffect> Effects;
     LocalRegisterEffectRefs Views;
     for (const auto &[Entry, Body] : Bodies)
@@ -116,8 +116,12 @@ struct Program {
     X64ArgumentReads Reads = reads();
     for (auto &[Entry, Effect] : settleX64HomeSpills(Views, Reads))
       Effects[Entry] = std::move(Effect);
-    return solveCallRegisterEffects(Effects, 0xF07, 0x306)
-        .EntryReads.at(Owner)[Register / 8];
+    return solveCallRegisterEffects(Effects, 0xF07, 0x306);
+  }
+
+  /// The bytes of \p Register the owner takes from its caller.
+  unsigned takes(uint64_t Register = x86reg::R8) const {
+    return summaries().EntryReads.at(Owner)[Register / 8];
   }
 };
 
@@ -261,30 +265,140 @@ TEST(X64HomeSlots, CodeNoOneNamesMayReadTheSlot) {
   const auto Spills =
       x64HomeSpills(P.Image, CallRegisterBodyView(P.Bodies.at(Owner)));
   ASSERT_EQ(Spills.size(), 1u);
-  EXPECT_TRUE(Spills[0].Read);
+  EXPECT_FALSE(Spills[0].Read);
+  const std::vector<AddressedSlotRead> Expected = {{InvalidVA, 0, 4, 8}};
+  EXPECT_EQ(Spills[0].Readers, Expected);
   EXPECT_EQ(P.takes(), 8u);
 }
 
-TEST(X64HomeSlots, AnAddressOfOneSlotLeadsToTheOthers) {
-  // The first local's address goes to a routine of the image, or to code no
-  // one names, which may step on to the next slot as va_arg does.
-  const Bytes HomesBoth =
-      Bytes{0x48, 0x89, 0x54, 0x24, 0x10} /* mov [rsp+10h], rdx */ + ShareSlot;
-  const Program Seen({{Owner, to(Owner, HomesBoth, First) + ReturnLocal},
-                      {First, ReadsLowHalf}});
+TEST(X64HomeSlots, ACallThatLeavesTheRegisterUnsetPassesNoArgument) {
+  // What the owner hands its local's address to is out of sight.  Whether R8
+  // is a structure it clears a part of, its callers tell.
+  const Bytes Unseen = Bytes{0xFF, 0x12}; // call [rdx]
+  const Bytes Shares = ShareSlot + Unseen + ReturnLocal;
+  const Bytes SetR8 = {0x41, 0xB8, 0x01, 0x00, 0x00, 0x00}; // mov r8d, 1
+  const Bytes ClearsR8 = {0x45, 0x31, 0xC0, 0xC3};          // xor r8d, r8d; ret
+  const Bytes KeepsR8 = {0x31, 0xC0, 0xC3};                 // xor eax, eax; ret
+  // sub rsp, 28h; call First; ...; call Owner; add rsp, 28h; ret
+  const auto Calls = [](va_t Entry, const Bytes &Between, va_t To) {
+    return to(Entry, to(Entry, Frame, First) + Between, To) + Leave;
+  };
+  const Bytes Forwards = to(Second, Frame, Owner) + Leave;
+  struct Shape {
+    const char *Name;
+    std::map<va_t, Bytes> Routines;
+    unsigned Takes;
+  };
+  const Shape Shapes[] = {
+      {"what an earlier call left",
+       {{First, ClearsR8}, {Second, Calls(Second, {}, Owner)}},
+       0},
+      {"what code out of sight left",
+       {{Second, to(Second, Frame + Unseen, Owner) + Leave}},
+       0},
+      {"a value set behind that call",
+       {{First, ClearsR8}, {Second, Calls(Second, SetR8, Owner)}},
+       8},
+      {"one set on some way only",
+       {{First, ClearsR8},
+        {Second,
+         Calls(Second, Bytes{0x85, 0xC9, 0x74, 0x06} /* je over it */ + SetR8,
+               Owner)}},
+       8},
+      {"what an earlier call left on some way, and nothing set on the others",
+       {{First, ClearsR8},
+        {Second,
+         to(Second,
+            to(Second, Frame + Bytes{0x85, 0xC9, 0x74, 0x05} /* je over it */,
+               First),
+            Owner) +
+             Leave}},
+       0},
+      {"one kept across a call that leaves the register alone",
+       {{First, KeepsR8},
+        {Second, to(Second, to(Second, Frame + SetR8, First), Owner) + Leave}},
+       8},
+      {"handed on by a caller no one calls", {{Second, Forwards}}, 8},
+      {"handed on by a caller entered with a leftover",
+       {{First, ClearsR8},
+        {Second, Forwards},
+        {Third, Calls(Third, {}, Second)}},
+       0},
+      {"handed on by a caller entered with an argument",
+       {{First, ClearsR8},
+        {Second, Forwards},
+        {Third, Calls(Third, SetR8, Second)}},
+       8}};
+  for (const Shape &S : Shapes) {
+    SCOPED_TRACE(S.Name);
+    std::map<va_t, Bytes> Routines = S.Routines;
+    Routines.emplace(Owner, Shares);
+    const Program P(Routines);
+    EXPECT_EQ(P.takes(), S.Takes);
+    // No proof that the code out of sight reads nothing there.
+    const auto Unread = P.summaries().Unread;
+    if (const auto Proven = Unread.find(Owner); Proven != Unread.end()) {
+      EXPECT_EQ(Proven->second >> (x86reg::R8 / 8) & 1, 0u);
+    }
+  }
+
+  // The register itself, its address handed on: an argument whatever its
+  // callers left there.  So is one a routine surely reads whole.
+  const Bytes Takes =
+      HomeR8 + Bytes{0x48, 0x83, 0xEC, 0x28,        // sub rsp, 28h
+                     0x48, 0x8D, 0x4C, 0x24, 0x40}; // lea rcx, [rsp+40h]
+  const std::map<va_t, Bytes> Leftover = {{First, ClearsR8},
+                                          {Second, Calls(Second, {}, Owner)}};
+  std::map<va_t, Bytes> Address = Leftover, Structure = Leftover;
+  Address.emplace(Owner, Takes + Unseen + ReturnLocal);
+  EXPECT_EQ(Program(Address).takes(), 8u);
+  Structure.emplace(Owner, to(Owner, ShareSlot, Third) + ReturnLocal);
+  Structure.emplace(Third, ReadsBothHalves);
+  EXPECT_EQ(Program(Structure).takes(), 8u);
+}
+
+TEST(X64HomeSlots, AnAddressOfOneSlotLeadsToTheOthersOnlyAsAVaList) {
+  // The address of the local in R8's slot goes to a routine that reads it.
+  const Bytes HomeRDX = {0x48, 0x89, 0x54, 0x24, 0x10}; // mov [rsp+10h], rdx
+  const Program Seen(
+      {{Owner, to(Owner, HomeRDX + ShareSlot, First) + ReturnLocal},
+       {First, ReadsLowHalf}});
   EXPECT_EQ(Seen.takes(x86reg::RDX), 0u);
   EXPECT_EQ(Seen.takes(x86reg::R8), 0u);
-  const Program Unseen(
-      {{Owner, HomesBoth + Bytes{0xFF, 0x13} /* call [rbx] */ + ReturnLocal}});
-  EXPECT_EQ(Unseen.takes(x86reg::RDX), 8u);
-  EXPECT_EQ(Unseen.takes(x86reg::R8), 8u);
   // One that reads the eight bytes ahead of the address reads the other
   // argument.
   const Program Back(
-      {{Owner, to(Owner, HomesBoth, First) + ReturnLocal},
+      {{Owner, to(Owner, HomeRDX + ShareSlot, First) + ReturnLocal},
        {First, {0x48, 0x8B, 0x41, 0xF8, 0xC3}}}); // mov rax, [rcx-8]
   EXPECT_EQ(Back.takes(x86reg::RDX), 8u);
   EXPECT_EQ(Back.takes(x86reg::R8), 0u);
+
+  // Code out of sight reads the object the address is of.  It gets from the
+  // slot of one local to that of another no way, but from an argument, whose
+  // slot holds nothing else, on to those behind it.
+  const Bytes ClearRDX = {0x83, 0x64, 0x24, 0x38, 0x00}; // and dword [], 0
+  const Bytes ClearR8 = {0x83, 0x64, 0x24, 0x40, 0x00};
+  const Bytes OfRDX = {0x48, 0x8D, 0x4C, 0x24, 0x38}; // lea rcx, [rsp+38h]
+  const Bytes OfR8 = {0x48, 0x8D, 0x4C, 0x24, 0x40};
+  struct Shape {
+    const char *Name;
+    Bytes Body;
+    unsigned RDX, R8;
+  };
+  const Shape Shapes[] = {
+      {"two locals, the upper one's address", ClearRDX + ClearR8 + OfR8, 0, 8},
+      {"two locals, the lower one's address", ClearRDX + ClearR8 + OfRDX, 8, 0},
+      {"an argument below a local", ClearR8 + OfR8, 8, 8},
+      {"an argument above a local", ClearRDX + OfRDX, 8, 8},
+      {"two arguments", OfRDX, 8, 8},
+  };
+  for (const Shape &S : Shapes) {
+    SCOPED_TRACE(S.Name);
+    const Program P({{Owner, HomeRDX + HomeR8 + Frame + S.Body +
+                                 Bytes{0xFF, 0x13} /* call [rbx] */ + Leave}});
+    EXPECT_EQ(P.takes(x86reg::RDX), S.RDX);
+    EXPECT_EQ(P.takes(x86reg::R8), S.R8);
+  }
 }
 
 TEST(X64HomeSlots, ARoutineThatPassesAMovingAddressToItselfEnds) {

@@ -14,7 +14,6 @@ add_neverd_component_library(NeverDIRLowValidation
   Windows/SEHScalarFormat.cpp
   Windows/SEHImageFormat.cpp
   X86/X64EntryFrame.cpp
-  X86/X64HomeSlots.cpp
   X86/X87PartialRemainder.cpp
   X86/X87Arithmetic.cpp
   X86/X87PortableContext.cpp
@@ -109,6 +108,7 @@ add_neverd_component_library(NeverDIRLow
   CFGBuilder.cpp
   CFGBuilderCallRegisters.cpp
   PrologueStackAllocation.cpp
+  X86/X64HomeSlots.cpp
   X86/X64ProbedAllocations.cpp
   X86/RegistrationCxxState.cpp
   CFGBuilderBlocks.cpp
@@ -139,6 +139,7 @@ add_neverd_component_library(NeverDIRLow
   X86/CFGBuilderX86GuardDispatch.cpp
   X86/CFGBuilderX86PLT.cpp
   X86/CFGBuilderX86PushedReturn.cpp
+  ArgumentRegisterOrigins.cpp
   CallRegisterEffects.cpp
   GoCallContract.cpp
   GoInlinedRoutine.cpp

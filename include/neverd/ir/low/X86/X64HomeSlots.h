@@ -16,7 +16,9 @@
 /// argument only where some code reads a byte that still holds the register:
 /// this body, or a routine it hands an address of the caller's argument area.
 /// A structure passed by value starts the same way, and the routine then reads
-/// all of it.
+/// all of it.  Where that code is out of sight, or too large to follow, the
+/// calls of the function tell the two apart: no compiler passes a structure
+/// in a register in which the caller's last call left what it pleased.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -45,18 +47,30 @@ struct X64HomeSpill {
   size_t Position = 0;
   /// The store, among the first block's operations.
   size_t Op = 0;
-  /// This body may read a byte that still holds the register, or lets an
-  /// address out by which code this does not follow might.
+  /// This body may read a byte that still holds the register, or lets out an
+  /// address it does not know by which other code might.
   bool Read = false;
-  /// Otherwise, the routines it hands an address of the caller's argument area,
+  /// Otherwise, the code it hands an address of the caller's argument area,
   /// each with the bytes that still hold the register then.
   std::vector<AddressedSlotRead> Readers;
+  /// StackSlotArgumentRead::Local.
+  bool Local = true;
 };
 
 /// The home spills of \p F.  None is reported for a body another entry or an
 /// exception can enter, whose frame this does not follow.
 std::vector<X64HomeSpill> x64HomeSpills(const BinaryImage &Img,
                                         CallRegisterBodyView F);
+
+/// Whether \p F, whose first block stores the argument registers from
+/// \p First on in their home slots, uses those slots and the words behind them
+/// as no variadic body does.  va_arg writes none of them: a body that stores
+/// anything else there has a local in the slot, and the address it hands on is
+/// that local's, no va_list.  And va_arg steps its pointer over them, where a
+/// body with a fixed number of arguments loads one the caller passed on the
+/// stack from its own place.
+bool x64HoldsOwnValues(const BinaryImage &Img, CallRegisterBodyView F,
+                       size_t First);
 
 /// What routines read through the address one of their register arguments
 /// holds at entry, and what those they pass it on to read.
@@ -70,9 +84,29 @@ public:
   X64ArgumentReads(const BinaryImage &Img, BodyVisitor VisitBody)
       : Img(Img), VisitBody(std::move(VisitBody)) {}
 
-  /// Whether none of them reads a byte \p Slot names.  The answer depends on
-  /// the image alone, not on what was asked before.
-  bool leavesUnread(const AddressedSlotRead &Slot);
+  enum class Use {
+    /// None of them reads a byte of the slot.
+    Unread,
+    /// One of them reads such a byte, or may.
+    Read,
+    /// The address goes where this does not follow it, and what it did follow
+    /// reads no such byte for certain.
+    Unknown,
+  };
+  /// What they do with the bytes \p Slot names.  The answer depends on the
+  /// image alone, not on what was asked before.
+  Use use(const AddressedSlotRead &Slot);
+  bool leavesUnread(const AddressedSlotRead &Slot) {
+    return use(Slot) == Use::Unread;
+  }
+
+  /// Bytes some code reads, relative to the address.
+  struct Range {
+    int64_t Begin = 0, End = 0;
+    /// The address is one known offset, not a range a loop steps over.
+    bool Exact = false;
+    bool operator==(const Range &) const = default;
+  };
 
 private:
   /// What one body reads itself.
@@ -82,8 +116,7 @@ private:
     /// The operations the answer took, which every question that uses it is
     /// charged.
     size_t Work = 0;
-    /// Byte ranges relative to the address.
-    std::vector<std::pair<int64_t, int64_t>> Bytes;
+    std::vector<Range> Bytes;
     struct Forward {
       va_t Callee = InvalidVA;
       unsigned Position = 0;
@@ -102,7 +135,8 @@ private:
 
 /// The summaries of \p Effects in which a home spill has fewer readers left
 /// (StackSlotArgumentRead::Readers) once \p Reads has told which of them read
-/// what the slot holds of the register.
+/// what the slot holds of the register, or holds no argument by the calls of
+/// \p Effects (StackSlotArgumentRead::Unset).
 std::map<va_t, LocalRegisterEffect>
 settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
                     X64ArgumentReads &Reads);

@@ -6,6 +6,7 @@
 
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 
+#include "../ArgumentRegisterOrigins.h"
 #include "../StackAddressFlow.h"
 
 #include "neverd/Limits.h"
@@ -317,19 +318,41 @@ bool AddressWalk::step(const LowBlock &Block, size_t I, WalkState &S) {
   return Followed;
 }
 
+/// Whether the argument register \p Position still holds what the function was
+/// entered with where \p Store of its first block runs.
+bool holdsIncoming(const LowBlock &First, const LowOp &Store, size_t Position,
+                   const IntegerArgumentLayout &Layout) {
+  for (const LowOp &Op : First.Ops) {
+    if (&Op == &Store)
+      return true;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        (Op.Output.isReg() && Op.Output.Offset / kPointerBytes ==
+                                  Layout.Registers[Position] / kPointerBytes))
+      return false;
+  }
+  return false;
+}
+
+int64_t homeSlot(size_t Position) {
+  return kPointerBytes * (int64_t(Position) + 1);
+}
+
 /// The body whose first block stores its argument registers.
 class HomeSpillWalk final : public AddressWalk {
 public:
-  HomeSpillWalk(CallRegisterBodyView F, const IntegerArgumentLayout &Layout)
+  /// \p OwnValuesFrom tells whether the body holds values of its own from the
+  /// home slot of an argument on (x64HoldsOwnValues).
+  HomeSpillWalk(CallRegisterBodyView F, const IntegerArgumentLayout &Layout,
+                llvm::function_ref<bool(size_t)> OwnValuesFrom)
       : AddressWalk(F, Layout,
                     StackKey{false, getTargetRegInfo(Arch::X64).StackPointer}),
-        First(F.Blocks.data()) {}
+        OwnValuesFrom(OwnValuesFrom), First(F.Blocks.data()) {}
 
   std::array<std::optional<X64HomeSpill>, kHomeSlots> Spills;
+  /// Whether the body stores a value of its own in the slot.
+  std::array<bool, kHomeSlots> Own{};
 
 private:
-  static int64_t slot(size_t K) { return kPointerBytes * (int64_t(K) + 1); }
-
   void observe(size_t K, WalkState &S) {
     if (S.Held[K] && Spills[K])
       Spills[K]->Read = true;
@@ -338,6 +361,28 @@ private:
     for (size_t K = 0; K < kHomeSlots; ++K)
       observe(K, S);
     S.Escaped = true;
+  }
+
+  /// \p Callee, or code out of sight, has the address \p At of the caller's
+  /// argument area from here on.  Such an address leads to the object there
+  /// alone, but for a va_list, which steps up from the slot it starts at.
+  void handOn(va_t Callee, unsigned Position, int64_t At, const WalkState &S) {
+    for (size_t K = 0; K < kHomeSlots; ++K) {
+      if (!S.Held[K] || !Spills[K])
+        continue;
+      const bool Below = At < homeSlot(K);
+      const bool Beside =
+          Below ? OwnValuesFrom(size_t((At - homeSlot(0)) / kPointerBytes))
+                : At >= homeSlot(K) + kPointerBytes;
+      if (!Beside && S.Held[K] == Whole[K])
+        Spills[K]->Local = false;
+      const AddressedSlotRead Reader{
+          Callee, uint8_t(Position),
+          homeSlot(K) + llvm::countr_zero(S.Held[K]) - At,
+          homeSlot(K) + int64_t(llvm::bit_width(S.Held[K])) - At, Beside};
+      if (!llvm::is_contained(Spills[K]->Readers, Reader))
+        Spills[K]->Readers.push_back(Reader);
+    }
   }
 
   bool read(const LowBlock &Block, size_t I, const StackValue &Address,
@@ -353,20 +398,23 @@ private:
     }
     for (size_t K = 0; K < kHomeSlots; ++K)
       for (unsigned Byte = 0; Byte < kPointerBytes; ++Byte)
-        if (((S.Held[K] >> Byte) & 1) && Address.Lo <= slot(K) + Byte &&
-            slot(K) + Byte < End && !loadAbsorbed(Block, I)) {
+        if (((S.Held[K] >> Byte) & 1) && Address.Lo <= homeSlot(K) + Byte &&
+            homeSlot(K) + Byte < End && !loadAbsorbed(Block, I)) {
           observe(K, S);
           break;
         }
     return true;
   }
 
-  /// The address of a local of the frame leads to that local alone.  From one
-  /// of the caller's argument area, code out of sight may reach all of it, as
-  /// va_arg does.
   bool escape(const StackValue &Address, WalkState &S) override {
-    if (Address.K != StackValue::Range || Address.Hi >= kPointerBytes)
+    if (Address.K == StackValue::Range && Address.Hi < kPointerBytes)
+      return true;
+    if (const auto At = Address.exact()) {
+      handOn(InvalidVA, 0, *At, S);
+      S.Escaped = true;
+    } else {
       observeAll(S);
+    }
     return true;
   }
 
@@ -375,16 +423,7 @@ private:
     const auto At = Address.exact();
     if (Callee == InvalidVA || !At || *At < kPointerBytes)
       return escape(Address, S);
-    for (size_t K = 0; K < kHomeSlots; ++K) {
-      if (!S.Held[K] || !Spills[K])
-        continue;
-      const AddressedSlotRead Reader{
-          Callee, uint8_t(Position),
-          slot(K) + llvm::countr_zero(S.Held[K]) - *At,
-          slot(K) + int64_t(llvm::bit_width(S.Held[K])) - *At};
-      if (!llvm::is_contained(Spills[K]->Readers, Reader))
-        Spills[K]->Readers.push_back(Reader);
-    }
+    handOn(Callee, Position, *At, S);
     return true;
   }
 
@@ -398,63 +437,154 @@ private:
     const NdVar &Value = Op.Inputs[1];
     for (size_t K = 0; K < kHomeSlots; ++K) {
       for (unsigned Byte = 0; Byte < kPointerBytes; ++Byte)
-        if (*At <= slot(K) + Byte && slot(K) + Byte - *At < Value.Size)
+        if (*At <= homeSlot(K) + Byte && homeSlot(K) + Byte - *At < Value.Size)
           S.Held[K] &= uint8_t(~(1u << Byte));
-      if (!Entry || *At != slot(K) || !Value.isReg() || !Value.Size ||
+      if (!Entry || *At != homeSlot(K) || !Value.isReg() || !Value.Size ||
           Value.Size > kPointerBytes || Value.Offset != Layout.Registers[K] ||
-          !incoming(Block, Op, K))
+          !holdsIncoming(Block, Op, K, Layout)) {
+        Own[K] |= *At < homeSlot(K) + kPointerBytes &&
+                  homeSlot(K) < *At + int64_t(Value.Size);
         continue;
+      }
       // A second store of the register tells nothing of which one is read.
       const bool Again = Spills[K].has_value();
       Spills[K] = X64HomeSpill{
-          K, size_t(&Op - Block.Ops.data()), Again || S.Escaped, {}};
-      S.Held[K] = uint8_t(0xFFu >> (kPointerBytes - Value.Size));
+          K, size_t(&Op - Block.Ops.data()), Again || S.Escaped, {}, true};
+      S.Held[K] = Whole[K] = uint8_t(0xFFu >> (kPointerBytes - Value.Size));
     }
     return true;
   }
 
-  /// Whether the argument register \p K still holds what the function was
-  /// entered with where \p Store of the first block runs.
-  bool incoming(const LowBlock &Block, const LowOp &Store, size_t K) const {
-    for (const LowOp &Op : Block.Ops) {
-      if (&Op == &Store)
-        return true;
-      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-          (Op.Output.isReg() && Op.Output.Offset / kPointerBytes ==
-                                    Layout.Registers[K] / kPointerBytes))
-        return false;
-    }
-    return false;
+  llvm::function_ref<bool(size_t)> OwnValuesFrom;
+  const LowBlock *First;
+  /// The bytes of each slot its spill stores.
+  std::array<uint8_t, kHomeSlots> Whole{};
+};
+
+/// The operations of a body that use the home slots from one argument on, and
+/// the words behind them, as no variadic body does (x64HoldsOwnValues).
+class OwnValueWalk final : public AddressWalk {
+public:
+  OwnValueWalk(CallRegisterBodyView F, const IntegerArgumentLayout &Layout,
+               size_t First)
+      : AddressWalk(F, Layout,
+                    StackKey{false, getTargetRegInfo(Arch::X64).StackPointer}),
+        Entry(F.Blocks.data()), Lowest(homeSlot(First)) {}
+
+  std::set<const LowOp *> Found;
+
+private:
+  /// A loop steps a va_list over these slots, so an operation counts only
+  /// where every way there gives it the same address: its last visit decides.
+  void note(const LowOp &Op, bool Own) {
+    if (Own)
+      Found.insert(&Op);
+    else
+      Found.erase(&Op);
   }
 
-  const LowBlock *First;
+  bool read(const LowBlock &Block, size_t I, const StackValue &, unsigned,
+            WalkState &S) override {
+    const LowOp &Op = Block.Ops[I];
+    const auto At = Op.Opcode == NdOp::LOAD
+                        ? stackValueOf(S.Sure, Op.Inputs[0]).exact()
+                        : std::nullopt;
+    note(Op, At && *At >= Layout.EntryStackBase);
+    return true;
+  }
+  bool escape(const StackValue &, WalkState &) override { return true; }
+  bool pass(va_t, unsigned, const StackValue &, WalkState &) override {
+    return true;
+  }
+  bool store(const LowBlock &Block, const LowOp &Op, WalkState &S) override {
+    const auto At = stackValueOf(S.Sure, Op.Inputs[0]).exact();
+    const NdVar &Value = Op.Inputs[1];
+    const auto IsSpill = [&] {
+      if (&Block != Entry || !Value.isReg())
+        return false;
+      const auto Register = llvm::find(Layout.Registers, Value.Offset);
+      const size_t K = size_t(Register - Layout.Registers.begin());
+      return Register != Layout.Registers.end() && *At == homeSlot(K) &&
+             holdsIncoming(Block, Op, K, Layout);
+    };
+    note(Op, At && *At >= Lowest && !IsSpill());
+    return true;
+  }
+
+  const LowBlock *Entry;
+  const int64_t Lowest;
 };
+
+/// The integer arguments of the Windows x64 convention, where \p Img has it.
+std::optional<IntegerArgumentLayout> homeSlotLayout(const BinaryImage &Img) {
+  const IntegerArgumentLayout Layout =
+      getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
+  if (Img.Arch != Arch::X64 || Layout.CallStackBase <= 0 ||
+      Layout.Registers.size() != kHomeSlots)
+    return std::nullopt;
+  return Layout;
+}
+
+/// What a body is entered with: nothing but its stack pointer is an address of
+/// its frame.
+WalkState bodyEntry() {
+  WalkState Entry;
+  Entry.Values =
+      Entry.Sure = {{StackKey{false, getTargetRegInfo(Arch::X64).StackPointer},
+                     StackValue::at(0)}};
+  return Entry;
+}
 
 } // namespace
 
+bool x64HoldsOwnValues(const BinaryImage &Img, CallRegisterBodyView F,
+                       size_t First) {
+  const auto Layout = homeSlotLayout(Img);
+  if (!Layout || F.Blocks.empty())
+    return false;
+  OwnValueWalk Walk(F, *Layout, First);
+  size_t Work = 0;
+  // What the walk finds holds without the blocks only a handler enters, which
+  // it does not reach.
+  (void)walk(F, bodyEntry(), Work,
+             [&](const LowBlock &Block, size_t I, WalkState &S) {
+               return Walk.step(Block, I, S);
+             });
+  return Work <= limits::ir::kCallRegisterUnreadWork && !Walk.Found.empty();
+}
+
 std::vector<X64HomeSpill> x64HomeSpills(const BinaryImage &Img,
                                         CallRegisterBodyView F) {
-  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  const IntegerArgumentLayout Layout =
-      TRI.integerArgumentLayout(Img.abiFormat());
-  if (Img.Arch != Arch::X64 || Layout.CallStackBase <= 0 ||
-      Layout.Registers.size() != kHomeSlots || !walkable(F) ||
-      !F.Blocks.front().Preds.empty())
+  const auto Layout = homeSlotLayout(Img);
+  if (!Layout || !walkable(F) || !F.Blocks.front().Preds.empty())
     return {};
-  HomeSpillWalk Walk(F, Layout);
-  WalkState Entry;
-  Entry.Values =
-      Entry.Sure = {{StackKey{false, TRI.StackPointer}, StackValue::at(0)}};
+  std::array<std::optional<bool>, kHomeSlots> OwnValues;
+  const auto OwnValuesFrom = [&](size_t First) {
+    std::optional<bool> &Known = OwnValues[First];
+    if (!Known)
+      Known = x64HoldsOwnValues(Img, F, First);
+    return *Known;
+  };
+  HomeSpillWalk Walk(F, *Layout, OwnValuesFrom);
   size_t Work = 0;
-  if (!walk(F, std::move(Entry), Work,
+  if (!walk(F, bodyEntry(), Work,
             [&](const LowBlock &Block, size_t I, WalkState &S) {
               return Walk.step(Block, I, S);
             }))
     return {};
   std::vector<X64HomeSpill> Spills;
-  for (std::optional<X64HomeSpill> &Spill : Walk.Spills)
-    if (Spill)
-      Spills.push_back(std::move(*Spill));
+  for (const auto &[K, Spill] : llvm::enumerate(Walk.Spills)) {
+    if (!Spill)
+      continue;
+    // MSVC homes a register for a local in its slot.  Without one, the body
+    // takes the argument and its address, if only to find the variadic ones.
+    if (!Walk.Own[K]) {
+      Spill->Local = false;
+      for (AddressedSlotRead &Reader : Spill->Readers)
+        Reader.Beside = false;
+    }
+    Spills.push_back(std::move(*Spill));
+  }
   return Spills;
 }
 
@@ -471,7 +601,8 @@ public:
     int64_t Distance;
     bool operator==(const Passed &) const = default;
   };
-  std::vector<std::pair<int64_t, int64_t>> Bytes;
+  using Range = X64ArgumentReads::Range;
+  std::vector<Range> Bytes;
   std::vector<Passed> Forwards;
 
 private:
@@ -481,9 +612,9 @@ private:
     if (Address.K != StackValue::Range ||
         llvm::AddOverflow(Address.Hi, int64_t(std::max(Size, 1u)), End))
       return false;
-    if (const std::pair Range{Address.Lo, End};
-        !loadAbsorbed(Block, I) && !llvm::is_contained(Bytes, Range))
-      Bytes.push_back(Range);
+    if (const Range Read{Address.Lo, End, Address.exact().has_value()};
+        !loadAbsorbed(Block, I) && !llvm::is_contained(Bytes, Read))
+      Bytes.push_back(Read);
     return true;
   }
   bool escape(const StackValue &, WalkState &) override { return false; }
@@ -535,52 +666,175 @@ const X64ArgumentReads::Reads &X64ArgumentReads::readsOf(va_t Entry,
   return At->second;
 }
 
-bool X64ArgumentReads::leavesUnread(const AddressedSlotRead &Slot) {
+X64ArgumentReads::Use X64ArgumentReads::use(const AddressedSlotRead &Slot) {
+  if (Slot.Callee == InvalidVA)
+    return Use::Unknown;
   std::vector<Reads::Forward> Holders{{Slot.Callee, Slot.Position, 0}};
   std::set<std::tuple<va_t, unsigned, int64_t>> Seen;
   size_t Work = 0;
+  bool Bounded = true;
   for (size_t I = 0; I < Holders.size(); ++I) {
     const Reads::Forward Holder = Holders[I];
     const Reads &Body = readsOf(Holder.Callee, Holder.Position);
     Work += Body.Work + 1;
-    if (!Body.Bounded || Work > limits::ir::kCallRegisterUnreadWork)
-      return false;
-    for (const auto &[From, To] : Body.Bytes) {
+    if (Work > limits::ir::kCallRegisterUnreadWork)
+      return Use::Unknown;
+    Bounded &= Body.Bounded;
+    for (const Range &Read : Body.Bytes) {
       int64_t Begin, End;
-      if (llvm::AddOverflow(Holder.Distance, From, Begin) ||
-          llvm::AddOverflow(Holder.Distance, To, End) ||
-          (Begin < Slot.End && Slot.Begin < End))
-        return false;
+      if (llvm::AddOverflow(Holder.Distance, Read.Begin, Begin) ||
+          llvm::AddOverflow(Holder.Distance, Read.End, End))
+        return Use::Read;
+      if (Begin >= Slot.End || Slot.Begin >= End)
+        continue;
+      if (Read.Exact || !Slot.Beside)
+        return Use::Read;
+      Bounded = false;
     }
     for (Reads::Forward Next : Body.Forwards) {
       if (llvm::AddOverflow(Holder.Distance, Next.Distance, Next.Distance))
-        return false;
+        return Use::Read;
       if (Seen.emplace(Next.Callee, Next.Position, Next.Distance).second)
         Holders.push_back(Next);
     }
   }
-  return true;
+  return Bounded ? Use::Unread : Use::Unknown;
 }
+
+namespace {
+
+/// What the routines of a program leave in the argument registers where they
+/// call each other.
+class ArgumentRegisterCalls {
+public:
+  explicit ArgumentRegisterCalls(const LocalRegisterEffectRefs &Effects)
+      : Effects(Effects) {
+    for (const uint64_t Register :
+         getTargetRegInfo(Arch::X64)
+             .integerArgumentLayout(BinaryFormat::COFF)
+             .Registers)
+      Families.push_back(*gprFamilyOf(Arch::X64, Register));
+  }
+
+  /// Whether some call enters \p Entry with nothing in the argument register
+  /// of \p Family but what an earlier call left there, on one way to it at
+  /// least: a caller that means to pass what it was entered with keeps it
+  /// across that call and sets the register again.  One that hands the
+  /// register on as it was entered with it answers by its own callers.
+  bool leaveUnset(va_t Entry, unsigned Family) {
+    const size_t K = size_t(llvm::find(Families, Family) - Families.begin());
+    if (K == Families.size())
+      return false;
+    std::set<va_t> Seen{Entry};
+    std::vector<va_t> Work{Entry};
+    while (!Work.empty()) {
+      const va_t Callee = Work.back();
+      Work.pop_back();
+      for (const va_t Caller : callersOf(Callee))
+        for (const auto &[Called, Origins] : callsOf(Caller)) {
+          if (Called != Callee)
+            continue;
+          if ((Origins[K] & CallLeftover) && !(Origins[K] & SetValue))
+            return true;
+          if (Origins[K] == EntryValue && Seen.insert(Caller).second)
+            Work.push_back(Caller);
+        }
+    }
+    return false;
+  }
+
+private:
+  llvm::ArrayRef<va_t> callersOf(va_t Entry) {
+    if (Callers.empty())
+      for (const auto &[Caller, Effect] : Effects)
+        if (!Effect->Incomplete)
+          for (const RegisterBlock &Block : Effect->Blocks)
+            for (const RegisterStep &Step : Block.Steps)
+              if (Step.Callee != InvalidVA)
+                if (std::vector<va_t> &Known = Callers[Step.Callee];
+                    Known.empty() || Known.back() != Caller)
+                  Known.push_back(Caller);
+    const auto Known = Callers.find(Entry);
+    return Known == Callers.end() ? llvm::ArrayRef<va_t>()
+                                  : llvm::ArrayRef<va_t>(Known->second);
+  }
+
+  using Call = std::pair<va_t, ArgumentOrigins>;
+  const std::vector<Call> &callsOf(va_t Caller) {
+    const auto [At, New] = Calls.try_emplace(Caller);
+    if (New)
+      visitArgumentOrigins(
+          Effects.at(Caller)->Blocks, Families,
+          [&](const RegisterStep &Step) { return changedBy(Step); },
+          [&](const RegisterStep &Step, const ArgumentOrigins &Origins) {
+            if (Step.Callee != InvalidVA)
+              At->second.emplace_back(Step.Callee, Origins);
+          });
+    return At->second;
+  }
+
+  /// The registers a call may change.  A compiler that sees a routine's body
+  /// keeps a value across its call in a register the routine leaves alone.
+  GPRFamilyMask changedBy(const RegisterStep &Step) {
+    constexpr GPRFamilyMask All = ~GPRFamilyMask{0};
+    if (Step.Callee == InvalidVA)
+      return All;
+    const auto [At, New] = Changed.try_emplace(Step.Callee, 0);
+    if (!New)
+      return At->second;
+    std::set<va_t> Seen{Step.Callee};
+    std::vector<va_t> Work{Step.Callee};
+    while (!Work.empty()) {
+      const auto Routine = Effects.find(Work.back());
+      Work.pop_back();
+      if (Routine == Effects.end() || Routine->second->Unknown ||
+          Routine->second->Incomplete || Routine->second->CallsFixedContract)
+        return At->second = All;
+      At->second |= Routine->second->Writes;
+      for (const va_t Callee : Routine->second->Callees)
+        if (Seen.insert(Callee).second)
+          Work.push_back(Callee);
+    }
+    return At->second;
+  }
+
+  const LocalRegisterEffectRefs &Effects;
+  llvm::SmallVector<unsigned, kHomeSlots> Families;
+  std::map<va_t, std::vector<va_t>> Callers;
+  std::map<va_t, std::vector<Call>> Calls;
+  std::map<va_t, GPRFamilyMask> Changed;
+};
+
+} // namespace
 
 std::map<va_t, LocalRegisterEffect>
 settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
                     X64ArgumentReads &Reads) {
+  using Use = X64ArgumentReads::Use;
   std::map<va_t, LocalRegisterEffect> Settled;
+  ArgumentRegisterCalls Calls(Effects);
   for (const auto &[Entry, Effect] : Effects) {
     LocalRegisterEffect *Changed = nullptr;
     for (size_t I = 0; I < Effect->SlotReads.size(); ++I) {
+      const StackSlotArgumentRead &Slot = Effect->SlotReads[I];
       std::vector<AddressedSlotRead> Left;
-      llvm::copy_if(Effect->SlotReads[I].Readers, std::back_inserter(Left),
-                    [&](const AddressedSlotRead &Slot) {
-                      return !Reads.leavesUnread(Slot);
-                    });
-      if (Left.size() == Effect->SlotReads[I].Readers.size())
+      bool Read = false;
+      for (const AddressedSlotRead &Reader : Slot.Readers) {
+        const Use Does = Reads.use(Reader);
+        Read |= Does == Use::Read;
+        if (Does == Use::Read || (Does == Use::Unknown && !Reader.Beside))
+          Left.push_back(Reader);
+      }
+      const bool Unset = !Left.empty() && !Read && Slot.Local &&
+                         Calls.leaveUnset(Entry, Slot.Family);
+      if (Left.size() == Slot.Readers.size() && !Unset)
         continue;
       if (!Changed)
         Changed = &Settled.emplace(Entry, *Effect).first->second;
-      if (Left.empty())
-        Changed->UnreadHomeSpills.push_back(Changed->SlotReads[I].Spill);
+      if (Left.empty() || Unset)
+        Changed->UnreadHomeSpills.push_back(Slot.Spill);
       Changed->SlotReads[I].Readers = std::move(Left);
+      Changed->SlotReads[I].Unset = Unset;
     }
   }
   return Settled;
