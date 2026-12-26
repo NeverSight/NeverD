@@ -9331,6 +9331,11 @@ Move unrelated argument setup after the select. A mismatched destination
 invalidates the store proof only; a mismatched callee extent invalidates
 both. A scalar argument with the same bits must remain numeric throughout.
 
+Also merge two conditional moves and one unmodified argument before
+the call. Both selected defaults must relocate, but a same-valued
+scalar formal must not. Change the callee extent to invalidate both
+defaults.
+
 For a retained absolute relocation, initialize a stack cursor and pass its
 address alongside a second immediate with identical bits. Move the record
 between the two fields. Check the STORE and the register field independently in

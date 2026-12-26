@@ -20454,6 +20454,12 @@ Only bind a second occurrence in a cache store if the other edge supplies
 the value loaded from the same slot. Do not type the condition, a different
 slot, or a duplicate numeric argument by association.
 
+When the formal consumes a multiway join, a predecessor can itself
+select the fallback. Follow the incoming SSA values to word-sized
+conditional moves in predecessor tails, stopping at calls. A direct
+constant can also enter the join. Do not extend the cache-store proof
+beyond a two-edge join with a matching load.
+
 A pointer written to a local cursor can escape through a pointer-to-pointer
 argument. Match retained Linux ELF relocations at the decoded immediate of
 a pointer-width MOV to memory or PUSH, before the store loses its field

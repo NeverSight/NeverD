@@ -9177,6 +9177,7 @@ enum class DefaultSource {
   OtherSlot,
   Select,
   ScheduledSelect,
+  JoinedSelects,
   Join
 };
 
@@ -9194,7 +9195,8 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
     const bool Cached =
         Source == DefaultSource::SameSlot || Source == DefaultSource::OtherSlot;
     if (Source == DefaultSource::Select ||
-        Source == DefaultSource::ScheduledSelect) {
+        Source == DefaultSource::ScheduledSelect ||
+        Source == DefaultSource::JoinedSelects) {
       // Set the scalar to the same bits, then use a conditional move to
       // select the first argument's default without a control-flow join.
       Code =
@@ -9202,7 +9204,20 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
                                       0x48, 0x85, 0xff, 0x48, 0x0f, 0x44, 0xfe}
                : std::vector<uint8_t>{0xba, 0,    0x20, 0,    0,
                                       0x85, 0xc0, 0x0f, 0x44, 0xc2};
-      if (Source == DefaultSource::ScheduledSelect) {
+      if (Source == DefaultSource::JoinedSelects) {
+        // Two edges select a fallback with opposite conditions. The
+        // third supplies the incoming argument without a conditional move.
+        auto Edge = Code;
+        const uint8_t Size = Edge.size();
+        Code = {0x85, 0xd2, 0x74, uint8_t(Size + 6),
+                0x85, 0xc9, 0x74, uint8_t(Size * 2 + 2)};
+        Code.insert(Code.end(), Edge.begin(), Edge.end());
+        Code.insert(Code.end(), {0xeb, Size});
+        Edge[Size - 2] = 0x45; // cmovne
+        Code.insert(Code.end(), Edge.begin(), Edge.end());
+      }
+      if (Source == DefaultSource::ScheduledSelect ||
+          Source == DefaultSource::JoinedSelects) {
         // Another argument is materialized between the CMOV and the call.
         if (Wide)
           Code.insert(Code.end(), {0x48, 0xc7, 0xc6, 0, 0x20, 0, 0});
@@ -9364,6 +9379,26 @@ static void checkPointerOccurrence(ParameterOrigin Origin, bool PerCpu = false,
           Args = F.CallInfos.front().Args;
         }
         ASSERT_EQ(Args.size(), 2u) << C.str();
+        if (Source == DefaultSource::JoinedSelects) {
+          using Role = ConstantAddressProvenance;
+          unsigned Defaults = 0;
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops) {
+              if (Op.Dead || Op.Opcode != NdOp::SELECT)
+                continue;
+              for (const auto &V : llvm::ArrayRef(Op.Inputs).slice(1, 2))
+                if (V.isConst() && V.ConstVal == SiteTable) {
+                  EXPECT_EQ(V.Provenance == Role::DataAddress, Match)
+                      << C.str();
+                  if (Match)
+                    EXPECT_EQ(V.AddressOwnerVA, SiteTable);
+                  ++Defaults;
+                }
+            }
+          EXPECT_EQ(Defaults, 2u) << C.str();
+          EXPECT_NE(Args[1].Provenance, Role::DataAddress);
+          return;
+        }
         if (Source != DefaultSource::None) {
           using Role = ConstantAddressProvenance;
           const MedVar *Stored = nullptr;
@@ -9432,6 +9467,11 @@ TEST(X86LinuxKernelSource, PointerDefaultSurvivesScheduledArgumentSetup) {
   checkPointerOccurrence(ParameterOrigin::Direct, false,
                          DefaultSource::ScheduledSelect);
   checkPointerOccurrence(ParameterOrigin::Direct, false, DefaultSource::Join);
+}
+
+TEST(X86LinuxKernelSource, PointerDefaultFollowsEachSelectedIncomingValue) {
+  checkPointerOccurrence(ParameterOrigin::Direct, false,
+                         DefaultSource::JoinedSelects);
 }
 
 TEST(X86LinuxKernelSource, EmbeddedDwarfRelocatesOnlyThePointerOccurrence) {

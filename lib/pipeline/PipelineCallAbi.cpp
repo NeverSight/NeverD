@@ -2954,59 +2954,80 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
           return !V.isConst() && V.Size == Word;
         }))
       collectPointerDefaults(B, Index, Word, Selects);
-    for (size_t I = 0; I < Args.size(); ++I) {
-      if (Args[I].Size != Word || (!Inputs.empty() && Inputs[I] != Args[I]))
-        continue;
-      const bool IndirectValue = !Args[I].isConst();
-      MedVar *Candidate = &Args[I];
-      MedVar *Operand = CI && !Inputs.empty() ? &Inputs[I] : nullptr;
-      if (IndirectValue) {
-        if (F.SkippedSSA)
-          continue;
-        Operand = nullptr;
-        auto Sel = llvm::find_if(
-            Selects, [&](const MedOp *S) { return S->Output == Args[I]; });
-        if (Sel != Selects.end()) {
-          auto &Arms = (*Sel)->Inputs;
-          Candidate = Arms[1].isConst() ? &Arms[1] : &Arms[2];
-        } else {
-          if (B.Preds.size() != 2)
-            continue;
-          auto Phi = llvm::find_if(B.Phis, [&](const PhiNode &P) {
-            return P.Output == Args[I] && P.Output.Size == Word;
-          });
-          if (Phi == B.Phis.end() || Phi->ExceptionalEntry ||
-              Phi->Args.size() != 2)
-            continue;
-          const unsigned K = Phi->Args[0].second.isConst() ? 0 : 1;
-          Candidate = &Phi->Args[K].second;
-          const auto &Other = Phi->Args[1 - K].second;
-          if (!Candidate->isConst() || Candidate->Size != Word ||
-              Other.isConst() || Other.Size != Word)
-            continue;
-          Operand = cachedPointerStore(Img, F, B, *Phi, K);
-        }
-      }
-      auto &Arg = *Candidate;
+    auto Record = [&](size_t I, MedVar &Arg, MedVar *Operand = nullptr) {
       if (!Arg.ConstVal ||
           Arg.Provenance != ConstantAddressProvenance::Unknown ||
           Arg.AddressOwnerVA != InvalidVA || !Img.isDataAddress(Arg.ConstVal) ||
           Result.CallUserPrototypes.count(Target))
-        continue;
+        return;
       // A pointer formal can be __percpu. Its zero-based template symbol
       // denotes an offset for this_cpu_ptr, not a flat image address.
       // Lock-class keys in ordinary writable storage, on the other hand,
       // are addresses. Require an exact object rather than a field guess.
       if (!isX86LinuxLogData(Img, Arg.ConstVal, 1)) {
         if (isLinkedPerCpuOffset(Img, Arg.ConstVal))
-          continue;
+          return;
         const auto *S = Img.findSymbolAt(Arg.ConstVal);
         if (!S || S->IsFunc || S->IsSection || S->IsBoundaryGuess ||
             S->Origin != NameOrigin::Stated)
-          continue;
+          return;
       }
-      Sites.push_back({Target, Args.size(), I, &Arg, Operand, IndirectValue});
+      Sites.push_back(
+          {Target, Args.size(), I, &Arg, Operand, !Args[I].isConst()});
       Entries.push_back(Target);
+    };
+    auto Selected = [&](size_t I, const MedVar &Value,
+                        llvm::ArrayRef<MedOp *> Choices) {
+      for (auto *Choice : Choices)
+        if (Choice->Output == Value) {
+          auto &Arms = Choice->Inputs;
+          Record(I, Arms[1].isConst() ? Arms[1] : Arms[2]);
+          return true;
+        }
+      return false;
+    };
+    llvm::SmallVector<MedOp *, 2> Incoming;
+    bool VisitedEdges = false;
+    for (size_t I = 0; I < Args.size(); ++I) {
+      auto &Arg = Args[I];
+      if (Arg.Size != Word || (!Inputs.empty() && Inputs[I] != Arg))
+        continue;
+      if (Arg.isConst()) {
+        Record(I, Arg, CI && !Inputs.empty() ? &Inputs[I] : nullptr);
+        continue;
+      }
+      if (F.SkippedSSA || Selected(I, Arg, Selects) || B.Preds.size() < 2)
+        continue;
+      auto Phi = llvm::find_if(B.Phis, [&](const PhiNode &P) {
+        return P.Output == Arg && P.Output.Size == Word;
+      });
+      if (Phi == B.Phis.end() || Phi->ExceptionalEntry ||
+          Phi->Args.size() != B.Preds.size() ||
+          !llvm::all_of(Phi->Args,
+                        [&](const auto &A) { return A.second.Size == Word; }) ||
+          llvm::all_of(Phi->Args,
+                       [](const auto &A) { return A.second.isConst(); }))
+        continue;
+      // A null fallback can be selected independently on several edges.
+      // Only follow the SSA inputs of the consumed PHI. Scan predecessor
+      // tails once per call; don't walk the whole graph for each argument.
+      if (!VisitedEdges) {
+        for (int Id : B.Preds)
+          if (auto *Pred = callBlock(F, Id))
+            collectPointerDefaults(*Pred, Pred->Ops.size(), Word, Incoming);
+        VisitedEdges = true;
+      }
+      for (auto [K, Edge] : llvm::enumerate(Phi->Args)) {
+        auto &Value = Edge.second;
+        if (!Value.isConst()) {
+          Selected(I, Value, Incoming);
+          continue;
+        }
+        auto *Slot = Phi->Args.size() == 2
+                         ? cachedPointerStore(Img, F, B, *Phi, K)
+                         : nullptr;
+        Record(I, Value, Slot);
+      }
     }
   };
   const auto *Convention = callArgumentConvention(Img.Arch, Img.abiFormat());
