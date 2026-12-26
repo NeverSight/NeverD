@@ -296,7 +296,7 @@ TEST(FastMIPS, AnN64FunctionTakesTheStackWordsItReads) {
       << Out;
   const std::string Calls = functionText(Out, "calls");
   EXPECT_NE(Calls.find("takes(1, 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
 // O32 passes the arguments past a0 to a3 in words from 16 bytes above the
@@ -340,7 +340,7 @@ TEST(FastMIPS, AFunctionTakesTheStackWordsItReadsPastTheHomeArea) {
       << Out;
   const std::string Calls = functionText(Out, "calls");
   EXPECT_NE(Calls.find("takes(5, /* stack_18 */ 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
 TEST(FastMIPS, RunsTheInstructionAfterATransferBeforeIt) {
@@ -361,7 +361,7 @@ TEST(FastMIPS, NamesItsOwnVariablesApartFromTheResultRegisters) {
   // A call the return reads is written in it, and needs no name.
   EXPECT_NE(Function.find("return add_one(a0) + a1;"), std::string::npos)
       << Function;
-  for (const char *Absent : {"ra", "local_", "v1 ="})
+  for (const char *Absent : {"ra", "local_", "var_", "v1 ="})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 

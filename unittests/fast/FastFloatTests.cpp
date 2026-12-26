@@ -1199,7 +1199,7 @@ TEST(FastFloat, LeavesOutTheSaveOfAFloatingRegisterWiderThanAnAddress) {
   const std::string Wide = functionText(Text, "wide");
   expectHas(Wide, {"wide(double s0_0)", "double v1 = __float_result();",
                    "return s0_0 == v1;"});
-  EXPECT_EQ(Wide.find("local_"), std::string::npos) << Wide;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Wide)) << Wide;
   expectHas(functionText(Text, "other"), {"return 1.0;"});
 }
 

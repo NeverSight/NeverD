@@ -19501,13 +19501,21 @@ statements do, the transfers one of whose operands does, and the values
 made of one. A register nothing reads the low bytes of needs no marks on
 values: whatever reads it reads it whole.
 
+The name of a slot says where it lies. A function that starts by saving the
+caller's frame pointer and pointing its own at that word has its slots
+counted from there, as its operands are and as the listing and IDA name
+them: `[rbp-0xc]` is `var_C`, and `var_s0` is the saved word itself. Every
+other function has no such place, and `local_14` lies 0x14 bytes below the
+stack pointer the function starts with. `stack_8`, a word passed on the
+stack, lies that far above it in both.
+
 Code compiled without optimization starts a function by storing each
 parameter in a slot of its frame, and reads and writes the slot from then
 on. Such a slot is the parameter. The heading names the parameter as the
 slot, which says where the function keeps it, and gives the register it
-arrives in after the name: `uint32_t local_c /* rdi */`. The text writes
+arrives in after the name: `uint32_t var_4 /* rdi */`. The text writes
 no store for it and declares no local, an assignment to the slot is one to
-the parameter, and what read the register reads `local_c`. The store is
+the parameter, and what read the register reads `var_4`. The store is
 one of the entry block's, of the whole register or of the low bytes the
 heading declares, into a slot the function reads and writes at that one
 width, which no other slot overlaps and nothing reads before the store.

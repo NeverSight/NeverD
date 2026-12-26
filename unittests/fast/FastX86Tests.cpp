@@ -429,7 +429,7 @@ TEST(FastX86, ListsArgumentsPassedOnTheStack) {
   const std::string Caller = functionText(Text, "calls");
   EXPECT_NE(Caller.find("calls()"), std::string::npos) << Caller;
   EXPECT_NE(Caller.find("return add_one(5) + 2;"), std::string::npos) << Caller;
-  EXPECT_EQ(Caller.find("local_"), std::string::npos) << Caller;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Caller)) << Caller;
 }
 
 // A word the function reads back after the call is a variable of its
@@ -593,7 +593,8 @@ TEST(FastX86, LeavesOutTheStackProtector) {
       << Function;
   EXPECT_NE(Function.find("uint32_t v1 = add_one(stack_4);"), std::string::npos)
       << Function;
-  for (const char *Absent : {"__gs_base", "__stack_chk_fail_local", "local_"})
+  for (const char *Absent :
+       {"__gs_base", "__stack_chk_fail_local", "local_", "var_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
@@ -605,7 +606,7 @@ TEST(FastX86, TakesItsOwnAddressWithACallOfTheNextInstruction) {
   const std::string Function = functionText(decompile(), "own_address");
   EXPECT_NE(Function.find("return dword_20000;"), std::string::npos)
       << Function;
-  for (const char *Absent : {"10095", "local_"})
+  for (const char *Absent : {"10095", "local_", "var_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
@@ -618,7 +619,7 @@ TEST(FastX86, TakesItsOwnAddressFromARoutineThatGivesItBack) {
   EXPECT_NE(Function.find("uses_gives()"), std::string::npos) << Text;
   EXPECT_NE(Function.find("return dword_20000;"), std::string::npos)
       << Function;
-  for (const char *Absent : {"gives_ebx", "ebx", "local_"})
+  for (const char *Absent : {"gives_ebx", "ebx", "local_", "var_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
   EXPECT_NE(Text.find("// gives_ebx at 0x100A0 is left out: it only gives "
                       "its caller the address it was called from, in a "
@@ -653,7 +654,7 @@ TEST(FastX86, PassesARoutineWithFloatingArgumentsWhatTheCallShows) {
   EXPECT_NE(Function.find("pow(0, 0x40000000, 0, 0x40080000)"),
             std::string::npos)
       << Function;
-  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Function)) << Function;
 }
 
 // The catalog counts a routine's arguments, and an integer of 64 bits is
@@ -759,6 +760,31 @@ std::string decompileEither() {
   fasttest::mapBytes(Image, ".rodata", TableAt, SegmentFlags::Readable,
                      std::begin(EitherTable), std::end(EitherTable));
   return fasttest::decompile(Image, {{Text, "switch_either"}});
+}
+
+// push ebp; mov ebp, esp; sub esp, 24; lea eax, [ebp-12]; push eax; call h;
+// mov eax, [ebp-12]; leave; ret, and h: mov eax, [esp+4]; mov byte [eax], 1;
+// ret
+TEST(FastX86, SlotsAreCountedFromWhereTheFramePointerPoints) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x89, 0xe5, 0x83, 0xec, 0x18, 0x8d, 0x45, 0xf4, 0x50,
+      0xe8, 0x11, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xf4, 0xc9, 0xc3,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x8b, 0x44, 0x24, 0x04, 0xc6, 0x00, 0x01, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Text;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Out =
+      fasttest::decompile(Image, {{Text, "frame"}, {Text + 0x20, "h"}});
+  const std::string Frame = functionText(Out, "frame");
+  EXPECT_NE(Frame.find("&var_C"), std::string::npos) << Out;
+  EXPECT_NE(Frame.find("return var_C;"), std::string::npos) << Out;
 }
 
 // No one store of the constant comes before the load on every path, but
@@ -888,7 +914,7 @@ TEST(FastX86, PassesARegisterTheCallMustGiveBackWhereALoopPushesIt) {
             std::string::npos)
       << Function;
   EXPECT_NE(Function.find("(*esi)(ebx)"), std::string::npos) << Function;
-  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Function)) << Function;
 }
 
 // Code of 32-bit x86 at 0x40000 that returns values of two registers, and

@@ -106,6 +106,13 @@ inline std::string functionText(const std::string &Text,
   return {};
 }
 
+/// Whether \p Text names a slot of a function's own frame: `local_14`, or
+/// `var_C` and `var_s0` where the function keeps a frame pointer.
+inline bool namesFrameSlot(const std::string &Text) {
+  return Text.find("local_") != std::string::npos ||
+         Text.find("var_") != std::string::npos;
+}
+
 } // namespace fasttest
 } // namespace neverd
 

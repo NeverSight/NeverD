@@ -202,7 +202,7 @@ TEST(FastRISCV, A32BitFunctionTakesOnlyTheStackWordsItReads) {
     const std::string Calls = functionText(Out, "calls");
     EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos)
         << Out;
-    EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+    EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
   }
 }
 
@@ -249,7 +249,7 @@ TEST(FastRISCV, AFunctionNamesTheStackWordsItReads) {
       << Out;
   const std::string Calls = functionText(Out, "calls");
   EXPECT_NE(Calls.find("adds(1, 2, 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
 // A stack pointer moved through a work register leaves the address it
@@ -302,7 +302,7 @@ TEST(FastRISCV, LeavesTheSavedLinkRegisterOut) {
       << Function;
   EXPECT_NE(Function.find("add_one(a0)"), std::string::npos) << Function;
   EXPECT_NE(Function.find("+ a1;"), std::string::npos) << Function;
-  for (const char *Absent : {"ra", "local_", "s0"})
+  for (const char *Absent : {"ra", "local_", "var_", "s0"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
@@ -454,7 +454,7 @@ TEST(FastRISCV, WritesRegistersOfFourBytesAsTheirOwnWidth) {
   EXPECT_NE(Caller.find("keeps(uint32_t a0, uint32_t a1)"), std::string::npos)
       << Caller;
   EXPECT_NE(Caller.find("add_one(a0)"), std::string::npos) << Caller;
-  for (const char *Absent : {"ra", "local_", "uint64_t"})
+  for (const char *Absent : {"ra", "local_", "var_", "uint64_t"})
     EXPECT_EQ(Caller.find(Absent), std::string::npos) << Caller;
 }
 

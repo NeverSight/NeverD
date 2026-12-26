@@ -1354,7 +1354,7 @@ TEST(FastDecompile, AWin64CallOfADeclaredRoutineListsItsStackWords) {
   EXPECT_NE(Opens.find("CreateFileW(rcx, 0x80000000, 1, 0, 3, 0x80, 0)"),
             std::string::npos)
       << Out;
-  EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Opens)) << Out;
 }
 
 // Repeated calls can use the same argument slots. A read crossing into
@@ -2113,7 +2113,7 @@ TEST(FastDecompile, ABlockPastAPadSavesTheRestoredRegister) {
       Image, {{0x401000, "f"}, {0x401040, "g"}, {0x401050, "h"}});
   const std::string F = fasttest::functionText(Out, "f");
   EXPECT_NE(F.find("h(eh_exception)"), std::string::npos) << Out;
-  EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(F)) << Out;
 }
 
 // What the calls a pad covers held is what it starts with only where the
@@ -2309,7 +2309,7 @@ TEST(FastDecompile, ARegisterSavedOnTwoPathsIsSavedNotStored) {
   const std::string F = fasttest::functionText(Out, "f");
   EXPECT_NE(F.find("abort(); // does not return"), std::string::npos) << Out;
   EXPECT_EQ(F.find("= rbx;"), std::string::npos) << Out;
-  EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(F)) << Out;
 }
 
 // GCC restores a register before a join and saves it again on a way past
@@ -2436,7 +2436,7 @@ TEST(FastDecompile, ARegisterSavedAgainPastItsRestoreIsSavedNotStored) {
   const std::string F = fasttest::functionText(Out, "f");
   EXPECT_NE(F.find("abort(); // does not return"), std::string::npos) << Out;
   EXPECT_EQ(F.find("rbx"), std::string::npos) << Out;
-  EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(F)) << Out;
   const std::string F2 = fasttest::functionText(Out, "f2");
   EXPECT_NE(F2.find("= rbx;"), std::string::npos) << Out;
   // Where something the text shows reads what a restore loaded, the slot
@@ -2644,7 +2644,7 @@ TEST(FastDecompile, AWin64FunctionNamesTheStackWordsItReads) {
       << Out;
   const std::string Calls = fasttest::functionText(Out, "calls");
   EXPECT_NE(Calls.find("adds(1, 2, 3, 4, 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
 // A word the function stores to on every path before it reads it is room
@@ -2727,7 +2727,7 @@ TEST(FastDecompile, AWin64CallPassesAWholeWordStoredForANarrowerArgument) {
   EXPECT_NE(Opens.find("CreateFileW(rcx, 0x80000000, 1, 0, 3, 0x80, 0)"),
             std::string::npos)
       << Out;
-  EXPECT_EQ(Opens.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Opens)) << Out;
 }
 
 // System V passes the integer arguments past its six registers in words
@@ -2758,7 +2758,7 @@ TEST(FastDecompile, ASystemVFunctionNamesTheStackWordsItReads) {
       << Out;
   const std::string Calls = fasttest::functionText(Out, "calls");
   EXPECT_NE(Calls.find("adds(1, 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
 // A function that stores a word for the function it then jumps to passes
@@ -2829,7 +2829,7 @@ TEST(FastDecompile, ASystemVCallOfACatalogRoutineListsItsStackWords) {
   EXPECT_NE(Starts.find("__libc_start_main(0x401100, rsi, rdx, 0, 0, r9, 0)"),
             std::string::npos)
       << Out;
-  EXPECT_EQ(Starts.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Starts)) << Out;
 }
 
 TEST(FastDecompile, AWin64DriverCallOfAKernelRoutineListsItsStackWords) {
@@ -3355,10 +3355,10 @@ TEST(FastDecompile, WhatAFrameSlotWasJustGivenIsReadAsTheSlot) {
   // A call's result stored in a slot by the next statement, and read from
   // then on, is the assignment the source wrote: the test and the call
   // after it read the slot, as the code does.
-  EXPECT_TRUE(Has("stored", "    local_c = g(local_1c);\n"
-                            "    if (local_c != 0) {\n"
-                            "        h(local_c);\n    }\n"
-                            "    return local_c;\n"))
+  EXPECT_TRUE(Has("stored", "    var_4 = g(var_14);\n"
+                            "    if (var_4 != 0) {\n"
+                            "        h(var_4);\n    }\n"
+                            "    return var_4;\n"))
       << Text;
   EXPECT_FALSE(Has("stored", "v1")) << Text;
   // So may a store through a pointer, where the function stored such an
@@ -4668,7 +4668,7 @@ TEST(FastDecompile, KeepsARegisterTheCalleeDoesNotWrite) {
       << Function;
   EXPECT_NE(Function.find("+ rsi"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("__left_by_call"), std::string::npos) << Function;
-  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Function)) << Function;
 }
 
 // The callee itself reads neither write. Its caller can still observe a
@@ -4929,7 +4929,7 @@ TEST(FastDecompile, LeavesTheStackProtectorOutAndSaysSo) {
       << Function;
   EXPECT_EQ(Function.find("__fs_base"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("__stack_chk_fail"), std::string::npos) << Function;
-  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Function)) << Function;
   EXPECT_NE(Function.find("return 9;"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return 7;"), std::string::npos) << Function;
   EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
@@ -5768,6 +5768,96 @@ TEST(FastDecompile, AParameterReadAtItsLowBytesIsThatWide) {
   EXPECT_NE(Keeps.find("(uint32_t)rdi"), std::string::npos) << Text;
 }
 
+// The name of a slot says where it lies. Where the function points the
+// frame pointer at the word it saved the caller's in, slots are counted
+// from there, as the listing names them; elsewhere from the stack pointer
+// the function starts with.
+//
+//   frame:  push %rbp; mov %rsp, %rbp; sub $16, %rsp; lea -12(%rbp), %rdi;
+//           call h; mov -12(%rbp), %eax; leave; ret
+//   enters: the same with enter $16, $0
+//   own:    push %rbp; mov %rsp, %rbp; mov %rbp, %rdi; call h; pop %rbp; ret
+//   deeper: as frame, behind a push %rbx, so that %rbp points lower
+//   holds:  push %rbp; mov %rdi, %rbp; sub $16, %rsp; lea 4(%rsp), %rdi;
+//           call h; mov 4(%rsp), %eax; add %ebp, %eax; add $16, %rsp;
+//           pop %rbp; ret
+//   none:   sub $24, %rsp; lea 12(%rsp), %rdi; call h; mov 12(%rsp), %eax;
+//           add $24, %rsp; ret
+//   h:      movb $1, (%rdi); ret
+TEST(FastDecompile, SlotsAreCountedFromWhereTheFramePointerPoints) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10, 0x48, 0x8d, 0x7d, 0xf4,
+      0xe8, 0xaf, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xf4, 0xc9, 0xc3, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc8, 0x10, 0x00, 0x00,
+      0x48, 0x8d, 0x7d, 0xf4, 0xe8, 0x93, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xf4,
+      0xc9, 0xc3, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xef, 0xe8,
+      0x74, 0x00, 0x00, 0x00, 0x5d, 0xc3, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+      0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x1f, 0x00,
+      0x53, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x18, 0x48, 0x8d, 0x7d,
+      0xf4, 0xe8, 0x4e, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xf4, 0xc9, 0x5b, 0xc3,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xfd,
+      0x48, 0x83, 0xec, 0x10, 0x48, 0x8d, 0x7c, 0x24, 0x04, 0xe8, 0x2e, 0x00,
+      0x00, 0x00, 0x8b, 0x44, 0x24, 0x04, 0x01, 0xe8, 0x48, 0x83, 0xc4, 0x10,
+      0x5d, 0xc3, 0x66, 0x90, 0x48, 0x83, 0xec, 0x18, 0x48, 0x8d, 0x7c, 0x24,
+      0x0c, 0xe8, 0x12, 0x00, 0x00, 0x00, 0x8b, 0x44, 0x24, 0x0c, 0x48, 0x83,
+      0xc4, 0x18, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xc6, 0x07, 0x01, 0xc3};
+  const std::string Text = decompileCode(Code, {{0x401000, "frame"},
+                                                {0x401020, "enters"},
+                                                {0x401040, "own"},
+                                                {0x401060, "deeper"},
+                                                {0x401080, "holds"},
+                                                {0x4010a0, "none"},
+                                                {0x4010c0, "h"}});
+  for (const auto &[Name, Slot] :
+       std::initializer_list<std::pair<const char *, const char *>>{
+           {"frame", "var_C"},
+           {"enters", "var_C"},
+           {"deeper", "local_1c"},
+           {"holds", "local_14"},
+           {"none", "local_c"}}) {
+    SCOPED_TRACE(Name);
+    const std::string Function = functionText(Text, Name);
+    const std::string Slots = Slot;
+    EXPECT_NE(Function.find("    uint32_t " + Slots + ";\n"), std::string::npos)
+        << Text;
+    EXPECT_NE(Function.find("h(&" + Slots + ");"), std::string::npos) << Text;
+    EXPECT_NE(Function.find("return " + Slots), std::string::npos) << Text;
+  }
+  // The word the frame pointer points to is the caller's.
+  EXPECT_NE(functionText(Text, "own").find("h(&var_s0);"), std::string::npos)
+      << Text;
+}
+
+// The operations of a long function are given back before its text is
+// written: where they leave the frame pointer is read before that, however
+// far into the block the function starts with.
+//
+//   late: push %rbp; paddd %xmm1, %xmm0 (400 times); mov %rsp, %rbp;
+//         sub $16, %rsp; lea -12(%rbp), %rdi; call h; mov -12(%rbp), %eax;
+//         leave; ret
+//   h:    movb $1, (%rdi); ret
+TEST(FastDecompile, AFramePointerSetLateInALongFunctionStillNamesItsSlots) {
+  std::vector<uint8_t> Code = {0x55};
+  for (unsigned I = 0; I < 400; ++I)
+    Code.insert(Code.end(), {0x66, 0x0f, 0xfe, 0xc1});
+  // Every one of them takes an operation for each lane at the least.
+  static_assert(400 * 4 > fast::limits::kRetainedWalkChunks *
+                              fast::limits::kWalkChunkOperations);
+  Code.insert(Code.end(),
+              {0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10, 0x48, 0x8d, 0x7d, 0xf4,
+               0xe8, 0x05, 0x00, 0x00, 0x00, 0x8b, 0x45, 0xf4, 0xc9, 0xc3});
+  const uint64_t Next = 0x401000 + Code.size();
+  Code.insert(Code.end(), {0xc6, 0x07, 0x01, 0xc3});
+  const std::string Text =
+      decompileCode(Code, {{0x401000, "late"}, {Next, "h"}});
+  const std::string Late = functionText(Text, "late");
+  EXPECT_NE(Late.find("    uint32_t var_C;\n"), std::string::npos) << Text;
+  EXPECT_NE(Late.find("h(&var_C);"), std::string::npos) << Text;
+  EXPECT_NE(Late.find("return var_C;"), std::string::npos) << Text;
+}
+
 // Code compiled without optimization starts a function by storing each
 // parameter in a slot of its frame, and reads and writes the slot from
 // then on. Such a slot is the parameter: the heading names the parameter
@@ -5853,44 +5943,43 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
                                                 {0x401140, "carry"},
                                                 {0x401160, "later"}});
   EXPECT_NE(functionText(Text, "bump")
-                .find("bump(uint32_t local_c /* rdi */)\n{\n"
-                      "    return local_c + 1;\n}"),
+                .find("bump(uint32_t var_4 /* rdi */)\n{\n"
+                      "    return var_4 + 1;\n}"),
             std::string::npos)
       << Text;
   // The function changes the parameter where it writes the slot.
   const std::string Count = functionText(Text, "count");
-  EXPECT_NE(Count.find("count(uint32_t local_c /* rdi */)\n"),
-            std::string::npos)
+  EXPECT_NE(Count.find("count(uint32_t var_4 /* rdi */)\n"), std::string::npos)
       << Text;
-  EXPECT_NE(Count.find("local_c = local_c - 1;"), std::string::npos) << Text;
-  EXPECT_NE(Count.find("    return local_c;\n"), std::string::npos) << Text;
-  EXPECT_EQ(Count.find("uint32_t local_c;"), std::string::npos) << Text;
+  EXPECT_NE(Count.find("var_4 = var_4 - 1;"), std::string::npos) << Text;
+  EXPECT_NE(Count.find("    return var_4;\n"), std::string::npos) << Text;
+  EXPECT_EQ(Count.find("uint32_t var_4;"), std::string::npos) << Text;
   EXPECT_EQ(Count.find("rdi;"), std::string::npos) << Text;
   // The address of the slot is the address of the parameter.
   const std::string Addr = functionText(Text, "addr");
-  EXPECT_NE(Addr.find("{\n    h(&local_c);\n    return local_c;\n}"),
+  EXPECT_NE(Addr.find("{\n    h(&var_4);\n    return var_4;\n}"),
             std::string::npos)
       << Text;
   // The register is read after the slot was given another value: the two
   // are not one variable.
   const std::string Stale = functionText(Text, "stale");
-  EXPECT_NE(Stale.find("stale(uint32_t rdi)\n{\n    uint32_t local_c;\n"
-                       "    local_c = rdi;\n    local_c = rdi + 5;\n"
-                       "    return rdi + local_c;\n}"),
+  EXPECT_NE(Stale.find("stale(uint32_t rdi)\n{\n    uint32_t var_4;\n"
+                       "    var_4 = rdi;\n    var_4 = rdi + 5;\n"
+                       "    return rdi + var_4;\n}"),
             std::string::npos)
       << Text;
   // And after a call, which may have changed the slot.
   const std::string Kept = functionText(Text, "kept");
-  EXPECT_NE(Kept.find("    local_1c = rdi;\n"), std::string::npos) << Text;
-  EXPECT_NE(Kept.find("return local_1c + rdi;"), std::string::npos) << Text;
+  EXPECT_NE(Kept.find("    var_14 = rdi;\n"), std::string::npos) << Text;
+  EXPECT_NE(Kept.find("return var_14 + rdi;"), std::string::npos) << Text;
   // A slot read at another width than the parameter's is no such variable.
   const std::string Widths = functionText(Text, "widths");
-  EXPECT_NE(Widths.find("*(uint32_t *)&local_c = rdi;"), std::string::npos)
+  EXPECT_NE(Widths.find("*(uint32_t *)&var_4 = rdi;"), std::string::npos)
       << Text;
   // A later block reads the register under its name.
   const std::string Live = functionText(Text, "live");
-  EXPECT_NE(Live.find("    local_c = rdi;\n"), std::string::npos) << Text;
-  EXPECT_NE(Live.find("return local_c;"), std::string::npos) << Text;
+  EXPECT_NE(Live.find("    var_4 = rdi;\n"), std::string::npos) << Text;
+  EXPECT_NE(Live.find("return var_4;"), std::string::npos) << Text;
   // The slot is read before the parameter is stored in it.
   const std::string Early = functionText(Text, "early");
   EXPECT_NE(Early.find("uint32_t v1 = local_c;\n    local_c = rdi;\n"),
@@ -5900,34 +5989,34 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
   // Stored in two slots: the first is the parameter, the second a local
   // that takes its value.
   const std::string Twice = functionText(Text, "twice");
-  EXPECT_NE(Twice.find("twice(uint32_t local_c /* rdi */)\n{\n"
-                       "    uint32_t local_10;\n    local_10 = local_c;\n"
+  EXPECT_NE(Twice.find("twice(uint32_t var_4 /* rdi */)\n{\n"
+                       "    uint32_t var_8;\n    var_8 = var_4;\n"
                        "    g();\n"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Twice.find("    local_10 = local_10 - 1;\n"
-                       "    return local_10 + local_c;"),
+  EXPECT_NE(Twice.find("    var_8 = var_8 - 1;\n"
+                       "    return var_8 + var_4;"),
             std::string::npos)
       << Text;
   // A copy of the register a later block reads is assigned where the entry
   // block ends, with the slot still as it was.
   const std::string Carry = functionText(Text, "carry");
-  EXPECT_NE(Carry.find("carry(uint32_t local_c /* rdi */, uint32_t rsi)\n"),
+  EXPECT_NE(Carry.find("carry(uint32_t var_4 /* rdi */, uint32_t rsi)\n"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Carry.find("    rax = local_c;\n    if (rsi != 0) {"),
+  EXPECT_NE(Carry.find("    rax = var_4;\n    if (rsi != 0) {"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Carry.find("return (uint32_t)rax + local_c;"), std::string::npos)
+  EXPECT_NE(Carry.find("return (uint32_t)rax + var_4;"), std::string::npos)
       << Text;
-  EXPECT_EQ(Carry.find("uint32_t local_c;"), std::string::npos) << Text;
+  EXPECT_EQ(Carry.find("uint32_t var_4;"), std::string::npos) << Text;
   // Such a copy is assigned after a call of the block, which may have
   // changed the slot.
   const std::string Later = functionText(Text, "later");
-  EXPECT_NE(Later.find("    local_1c = rdi;\n    g();\n    rbx = rdi;\n"),
+  EXPECT_NE(Later.find("    var_14 = rdi;\n    g();\n    rbx = rdi;\n"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Later.find("return local_1c + (uint32_t)rbx;"), std::string::npos)
+  EXPECT_NE(Later.find("return var_14 + (uint32_t)rbx;"), std::string::npos)
       << Text;
 }
 
@@ -6169,10 +6258,9 @@ TEST(FastDecompile, AFrameVariableIsReadWhereItIsUsedInTheOrderTheCodeReadIt) {
   // The low bytes of a variable that a choice both tests and gives keep a
   // name: the choice holds two names, not a computation.
   // A variable only read as a signed number is declared signed.
-  EXPECT_TRUE(Has("pick", "    int32_t local_c;\n"));
-  EXPECT_TRUE(Has("pick",
-                  "    uint32_t v1 = (uint32_t)local_20;\n"
-                  "    return (int32_t)v1 <= local_c ? v1 : local_c;\n"))
+  EXPECT_TRUE(Has("pick", "    int32_t var_4;\n"));
+  EXPECT_TRUE(Has("pick", "    uint32_t v1 = (uint32_t)var_18;\n"
+                          "    return (int32_t)v1 <= var_4 ? v1 : var_4;\n"))
       << Text;
   // A floating value read from a slot keeps a name: the slot is declared
   // a whole number, and each read of it goes through a pointer.
@@ -6185,7 +6273,7 @@ TEST(FastDecompile, AFrameVariableIsReadWhereItIsUsedInTheOrderTheCodeReadIt) {
   EXPECT_TRUE(Has("plain", "    return local_8 + local_c;\n")) << Text;
   // Parameters the function keeps in slots are variables read where it
   // starts, in their order, whichever register the sum is made in.
-  EXPECT_TRUE(Has("first", "    return local_c + local_10;\n")) << Text;
+  EXPECT_TRUE(Has("first", "    return var_4 + var_8;\n")) << Text;
   // What an assignment gives back to the variable it read has the
   // variable first, though the code read the other operand before.
   EXPECT_TRUE(Has("update", "        local_8 = local_8 + local_c;\n")) << Text;
@@ -6319,8 +6407,8 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
   // Arithmetic reads the pointer as the number the machine adds.
   Has("sum", "sum(uint8_t *rdi)\n{\n    return *rdi + (uint64_t)rdi;\n}");
   // Kept in a frame slot, the slot is the pointer.
-  Has("keeps", "keeps(uint8_t *local_10 /* rdi */)\n{\n"
-               "    return *local_10;\n}");
+  Has("keeps", "keeps(uint8_t *var_8 /* rdi */)\n{\n"
+               "    return *var_8;\n}");
   // Passed where strlen takes its string.
   Has("len", "len(uint8_t *rdi)\n{\n    return strlen(rdi); // jumps there");
   // The sum of two parameters says of neither that it is the pointer.
@@ -6333,19 +6421,19 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
   // the two stay apart: the register is the pointer, the slot, which only
   // bytes are read through, a pointer to bytes too, is given the register
   // moved, and the byte is read through what the slot then holds.
-  Has("moved", "moved(uint8_t *rdi)\n{\n    uint8_t *local_10;\n"
-               "    local_10 = rdi;\n    local_10 = rdi + 1;\n"
-               "    return *local_10;\n}");
+  Has("moved", "moved(uint8_t *rdi)\n{\n    uint8_t *var_8;\n"
+               "    var_8 = rdi;\n    var_8 = rdi + 1;\n"
+               "    return *var_8;\n}");
   // A register the text only moves, by a number, is the pointer still,
   // and is moved as one.
   Has("walks", "walks(uint8_t *rdi)\n{\n    while (*rdi != 0) {\n"
                "        rdi = rdi + 1;\n    }\n");
   // A pointer kept in a slot is moved as one, and given back as a number.
-  Has("walk", "walk(uint8_t *local_10 /* rdi */)\n{\n"
-              "    while (*local_10 != 0) {\n"
-              "        local_10 = local_10 + 1;\n    }\n"
-              "    return (uint64_t)local_10;\n}");
-  Has("back", "        local_10 = local_10 - 1;\n");
+  Has("walk", "walk(uint8_t *var_8 /* rdi */)\n{\n"
+              "    while (*var_8 != 0) {\n"
+              "        var_8 = var_8 + 1;\n    }\n"
+              "    return (uint64_t)var_8;\n}");
+  Has("back", "        var_8 = var_8 - 1;\n");
   // A function of the image is not the library's routine of that name.
   Has("own", "own(uint64_t rdi)\n{\n    return puts(rdi); // jumps there");
 }
@@ -6942,35 +7030,35 @@ TEST(FastDecompile, ASlotOnlyBytesAreReadThroughHoldsAPointerToBytes) {
         << Text;
   };
   // Read a byte at a time and moved a byte at a time.
-  Has("walk", "    uint8_t *local_18;\n    local_18 = 0;\n");
-  Has("walk", "        uint8_t v1 = *local_18;\n");
-  Has("walk", "        local_18 = local_18 + 1;\n");
+  Has("walk", "    uint8_t *var_10;\n    var_10 = 0;\n");
+  Has("walk", "        uint8_t v1 = *var_10;\n");
+  Has("walk", "        var_10 = var_10 + 1;\n");
   // A value stored in the slot and read back at once is the slot's.
-  Has("stored", "    uint8_t *local_10;\n    local_10 = get();\n"
-                "    return local_10[1];\n");
+  Has("stored", "    uint8_t *var_8;\n    var_8 = get();\n"
+                "    return var_8[1];\n");
   // Passed where strlen takes its string.
-  Has("passed", "    uint8_t *local_10;\n    local_10 = get();\n"
-                "    return strlen(local_10);\n");
+  Has("passed", "    uint8_t *var_8;\n    var_8 = get();\n"
+                "    return strlen(var_8);\n");
   // Added to an address of the image, it is an index; read wider than a
   // byte, it is no pointer to bytes but to a record of which nothing is
   // known.
-  Has("indexed", "    uint64_t local_10;\n");
-  Has("wide", "    void *local_10;\n");
+  Has("indexed", "    uint64_t var_8;\n");
+  Has("wide", "    void *var_8;\n");
   // A number given to the slot is no value of its own: the same number
   // passed as a string, or added to another register in an address, is
   // not the slot read.
-  Has("zeroed", "    uint64_t local_10;\n");
-  Has("eighth", "    uint64_t local_10;\n");
+  Has("zeroed", "    uint64_t var_8;\n");
+  Has("eighth", "    uint64_t var_8;\n");
   // An address of the image is the same address wherever it is read.
-  Has("literal", "    uint8_t *local_10;\n");
+  Has("literal", "    uint8_t *var_8;\n");
   // Added to an address read from memory, the slot may as well be the
   // number that indexes it; added to an int widened, it is the address.
-  Has("sized", "    uint64_t local_10;\n");
-  Has("counted", "    uint8_t *local_10;\n");
-  Has("ucounted", "    uint8_t *local_10;\n");
+  Has("sized", "    uint64_t var_8;\n");
+  Has("counted", "    uint8_t *var_8;\n");
+  Has("ucounted", "    uint8_t *var_8;\n");
   // An element four bytes wide at a scaled index is no byte: the slot
   // points to something else.
-  Has("scaled", "    void *local_10;\n");
+  Has("scaled", "    void *var_8;\n");
   // So where the image lies low, and the table's address is a number a
   // field of a record could lie at: it is the image's.
   BinaryImage Lying;
@@ -6984,7 +7072,7 @@ TEST(FastDecompile, ASlotOnlyBytesAreReadThroughHoldsAPointerToBytes) {
                      std::begin(Code), std::end(Code));
   const std::string Low =
       fasttest::decompile(Lying, {{0x2070, "indexed"}, {0x21e0, "get"}});
-  EXPECT_NE(functionText(Low, "indexed").find("    uint64_t local_10;\n"),
+  EXPECT_NE(functionText(Low, "indexed").find("    uint64_t var_8;\n"),
             std::string::npos)
       << Low;
 }
@@ -7389,13 +7477,13 @@ TEST(FastDecompile, AVariableOnlyReadAsASignedNumberIsDeclaredSigned) {
         << Name << " lacks " << Part << "\n"
         << Text;
   };
-  Has("sloop", "    int32_t local_10;\n    uint32_t local_c;\n");
-  Has("sloop", "uint32_t sloop(int32_t local_1c /* rdi */)\n");
-  Has("sloop", "    while (local_10 < local_1c) {\n");
-  Has("uloop", "    uint32_t local_10;\n");
-  Has("uloop", "    while (local_10 < local_1c) {\n");
-  Has("mixed", "    uint32_t local_c;\n");
-  Has("mixed", "    if ((int32_t)local_c > 0x7f || local_c >= 0x40) {\n");
+  Has("sloop", "    int32_t var_8;\n    uint32_t var_4;\n");
+  Has("sloop", "uint32_t sloop(int32_t var_14 /* rdi */)\n");
+  Has("sloop", "    while (var_8 < var_14) {\n");
+  Has("uloop", "    uint32_t var_8;\n");
+  Has("uloop", "    while (var_8 < var_14) {\n");
+  Has("mixed", "    uint32_t var_4;\n");
+  Has("mixed", "    if ((int32_t)var_4 > 0x7f || var_4 >= 0x40) {\n");
 }
 
 // An unsigned operation on a value made of a variable declared signed casts
@@ -7437,12 +7525,12 @@ TEST(FastDecompile, ASignedVariableIsCastWhereAnUnsignedOperationReadsIt) {
         << Name << " lacks " << Part << "\n"
         << Text;
   };
-  Has("digit", "    int32_t local_c;\n");
-  Has("digit", "    return (uint32_t)(local_c - 0x30) <= 9;\n");
-  Has("small", "uint32_t small(int8_t local_1c /* rdi */)\n");
-  Has("small", "    int8_t local_9;\n");
-  Has("small", "        return (uint8_t)local_9 == 0x80;\n");
-  Has("small", "    return (uint32_t)(local_9 + 1);\n");
+  Has("digit", "    int32_t var_4;\n");
+  Has("digit", "    return (uint32_t)(var_4 - 0x30) <= 9;\n");
+  Has("small", "uint32_t small(int8_t var_14 /* rdi */)\n");
+  Has("small", "    int8_t var_1;\n");
+  Has("small", "        return (uint8_t)var_1 == 0x80;\n");
+  Has("small", "    return (uint32_t)(var_1 + 1);\n");
 }
 
 // A function that widens its result by the sign of a narrower value gives
@@ -7476,10 +7564,10 @@ TEST(FastDecompile, AResultWidenedByItsSignIsDeclaredWhole) {
         << Name << " lacks " << Part << "\n"
         << Text;
   };
-  Has("widened", "uint64_t widened(int32_t local_c /* rdi */)\n");
-  Has("widened", "    return (int32_t)local_c;\n");
-  Has("low", "uint32_t low(uint32_t local_c /* rdi */)\n");
-  Has("low", "    return local_c;\n");
+  Has("widened", "uint64_t widened(int32_t var_4 /* rdi */)\n");
+  Has("widened", "    return (int32_t)var_4;\n");
+  Has("low", "uint32_t low(uint32_t var_4 /* rdi */)\n");
+  Has("low", "    return var_4;\n");
 }
 
 // A call whose result the next call is passed once, and nothing else reads,
@@ -7567,7 +7655,7 @@ TEST(FastDecompile, ACallIsWrittenInTheArgumentsOfTheCallItIsPassedTo) {
 
 // A routine of the library declares some of its parameters pointers: a
 // pointer read from memory is passed to one as a pointer read, as C passes
-// a pointer field, `strcmp(local_10, *(void **)local_18)`. A number the
+// a pointer field, `strcmp(var_8, *(void **)var_10)`. A number the
 // library takes is passed as it is.
 //   cmpname: push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %rdi, -8(%rbp);
 //            mov %rsi, -16(%rbp); mov -16(%rbp), %rax; mov (%rax), %rdx;
@@ -7602,11 +7690,11 @@ TEST(FastDecompile, ALibraryPointerParameterIsPassedAPointerRead) {
   const std::string Text = fasttest::decompile(
       Image, {{0x401000, "cmpname"}, {0x401030, "counted"}});
   EXPECT_NE(fasttest::functionText(Text, "cmpname")
-                .find("    return strcmp(local_10, *(void **)local_18);\n"),
+                .find("    return strcmp(var_8, *(void **)var_10);\n"),
             std::string::npos)
       << Text;
   EXPECT_NE(fasttest::functionText(Text, "counted")
-                .find("    return labs(*(uint64_t *)(local_10 + 8));\n"),
+                .find("    return labs(*(uint64_t *)(var_8 + 8));\n"),
             std::string::npos)
       << Text;
 }
@@ -7900,30 +7988,28 @@ TEST(FastDecompile, ASlotARecordIsReachedThroughHoldsAPointer) {
                                                        {0x4010d0, "linked"},
                                                        {0x401100, "get"}});
   const std::string Rec = fasttest::functionText(Text, "rec");
-  EXPECT_NE(Rec.find("rec(void *local_10 /* rdi */)"), std::string::npos)
-      << Text;
-  EXPECT_NE(Rec.find("*(uint64_t *)(local_10 + 0x30)"), std::string::npos)
-      << Text;
+  EXPECT_NE(Rec.find("rec(void *var_8 /* rdi */)"), std::string::npos) << Text;
+  EXPECT_NE(Rec.find("*(uint64_t *)(var_8 + 0x30)"), std::string::npos) << Text;
   const std::string Local = fasttest::functionText(Text, "local");
-  EXPECT_NE(Local.find("    void *local_10;\n"), std::string::npos) << Text;
-  EXPECT_NE(Local.find("*(uint32_t *)(local_10 + 0x18)"), std::string::npos)
+  EXPECT_NE(Local.find("    void *var_8;\n"), std::string::npos) << Text;
+  EXPECT_NE(Local.find("*(uint32_t *)(var_8 + 0x18)"), std::string::npos)
       << Text;
   // Arithmetic C does not do on a pointer reads it as a number.
   const std::string Counted = fasttest::functionText(Text, "counted");
-  EXPECT_NE(Counted.find("    void *local_10;\n"), std::string::npos) << Text;
-  EXPECT_NE(Counted.find("(uint64_t)local_10 * 3"), std::string::npos) << Text;
+  EXPECT_NE(Counted.find("    void *var_8;\n"), std::string::npos) << Text;
+  EXPECT_NE(Counted.find("(uint64_t)var_8 * 3"), std::string::npos) << Text;
   // So where the slot is read again after a call, as itself.
   const std::string Looped = fasttest::functionText(Text, "looped");
-  EXPECT_NE(Looped.find("(uint64_t)local_10 * 3"), std::string::npos) << Text;
+  EXPECT_NE(Looped.find("(uint64_t)var_8 * 3"), std::string::npos) << Text;
   // A pointer the slot is given from memory is read as one, which a
   // compiler reads at a displacement from the pointer, as a field.
   EXPECT_NE(fasttest::functionText(Text, "linked")
-                .find("        local_10 = *(void **)(local_10 + 0x18);\n"),
+                .find("        var_8 = *(void **)(var_8 + 0x18);\n"),
             std::string::npos)
       << Text;
   // An index is a number whatever else is read through it.
   EXPECT_NE(
-      fasttest::functionText(Text, "indexed").find("    uint64_t local_10;\n"),
+      fasttest::functionText(Text, "indexed").find("    uint64_t var_8;\n"),
       std::string::npos)
       << Text;
 }
@@ -9122,7 +9208,7 @@ TEST(FastDecompile, KeepsASaveWhoseSlotsOwnAddressIsAValue) {
   const std::string Framed = functionText(Text, "framed");
   EXPECT_EQ(Framed.find("local_8 = rbp;"), std::string::npos) << Text;
   EXPECT_NE(
-      Framed.find("g((uint64_t)&local_8 + (uint64_t)(int32_t)rdi * 8 - 0x10)"),
+      Framed.find("g((uint64_t)&var_s0 + (uint64_t)(int32_t)rdi * 8 - 0x10)"),
       std::string::npos)
       << Text;
 }

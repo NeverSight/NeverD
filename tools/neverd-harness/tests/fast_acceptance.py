@@ -587,6 +587,14 @@ class FastAcceptance(unittest.TestCase):
                 self.assertEqual(check(unsupported)[0], 1)
         self.assertEqual(check(product, fast.X86_32)[0], 1)
 
+    def test_a_slot_address_is_copied_under_either_name(self):
+        for slot in ("local_40", "var_C", "var_s0"):
+            with self.subTest(slot):
+                args = f"    r9 = &{slot};", {"&" + slot}, {"r9"}
+                want = f"    r9 = (word_t)&{slot};"
+                self.assertEqual(prepare.fast.word_copies(*args), want)
+                probes.same_copies(args, want, prepare.fast)
+
     def test_pointer_bits_are_not_loads(self):
         before = "r9 = (uint32_t)p - (uint8_t)other + (int8_t)p[1];"
         want = "r9 = (uint32_t)(uintptr_t)p - (uint8_t)(uintptr_t)other + (int8_t)p[1];"

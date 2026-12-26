@@ -171,6 +171,8 @@ public:
     return true;
   }
   llvm::ArrayRef<WalkOp> operator[](const ExploredInstruction &Insn) const {
+    assert(Insn.First + Insn.Count <= (Insn.Template ? SharedSize : size()) &&
+           "operations read after they were released");
     if (Insn.Template)
       return Templates->Entries[Insn.Template - 1].ops();
     return llvm::ArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
@@ -265,8 +267,14 @@ struct ExploredFunction {
   /// The permutation used to order a dense walk also maps branch targets
   /// to instruction indices. Empty on ordered and sparse walks.
   std::vector<uint32_t> Starts;
-  /// Their operations, in the order the walk lifted them.
+  /// Their operations, in the order the walk lifted them. They are released
+  /// before the text is written.
   WalkOperations Ops;
+  /// What the block the function starts with leaves in the frame pointer,
+  /// as an offset from the entry stack pointer, where that is the word right
+  /// below it, the one the caller's frame pointer is saved in; zero for any
+  /// other function. Read from the operations as they are released.
+  int64_t FrameBase = 0;
   /// The runs of instructions a model fused into their first one
   /// (RegisterModel::FuseRuns): its address and how many instructions.
   struct FusedRun {

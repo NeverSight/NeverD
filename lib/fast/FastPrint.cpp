@@ -26,12 +26,14 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -786,7 +788,16 @@ const char *FunctionPrinter::widthPrefix(unsigned Size, unsigned Float) {
 void FunctionPrinter::slot(int64_t Offset) {
   if (const auto Known = SlotBytes.find(Offset); Known != SlotBytes.end())
     Known->second.Named = true;
-  if (Offset < 0) {
+  if (const int64_t FrameBase = Function->FrameBase;
+      Offset < 0 && FrameBase != 0) {
+    // As the listing and IDA name it, `[rbp+var_C]`: by its distance from
+    // where the frame pointer points.
+    const bool Local = Offset < FrameBase;
+    Out->append(Local ? "var_" : "var_s");
+    Out->append(llvm::utohexstr(
+        static_cast<uint64_t>(Local ? FrameBase - Offset : Offset - FrameBase),
+        /*LowerCase=*/false));
+  } else if (Offset < 0) {
     Out->append("local_");
     hex(static_cast<uint64_t>(-Offset));
   } else if (Offset == 0 && Registers.LinkRegister == UINT32_MAX) {

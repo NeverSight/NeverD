@@ -40,6 +40,7 @@
 #include "neverd/fast/FastBytecode.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
@@ -63,6 +64,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <array>
@@ -608,8 +610,10 @@ public:
     Body.Operands.swap(SpareWalkBuffers.Operands);
   }
   /// Flow and the printer read values by number. Release the operations
-  /// and any large walk's lookup table before building the text.
+  /// and any large walk's lookup table before building the text, which only
+  /// needs to know of the operations where they leave the frame pointer.
   void finishWalk() {
+    Function.FrameBase = frameBase();
     Function.Ops.clear();
     if (Function.Instructions.size() >= fast::limits::kLargeListingInstructions)
       Values.releaseValueIndex();
@@ -624,6 +628,8 @@ public:
   uint64_t seenOperations() const { return Evaluator.seenOperations(); }
 
 private:
+  /// ExploredFunction::FrameBase, from the operations.
+  int64_t frameBase() const;
   bool readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
                 const JumpFindings *Known,
                 const std::string *FloatingFailure = nullptr);
@@ -2857,6 +2863,75 @@ void printAssemblyLeaf(const ExploredFunction &Function,
   Text += "        \"";
   Text += Leaf.Mnemonic;
   Text += "\\n\"\n        \"ret\");\n}\n\n";
+}
+
+int64_t Worker::frameBase() const {
+  const uint64_t Stack = Registers.Target->StackPointer;
+  const uint64_t Frame = Registers.Target->FramePointer;
+  if (Graph.Entry == NoBlock || !Frame)
+    return 0;
+  const int64_t Saved = -int64_t(Registers.AddressBytes);
+  // Where the first block does not save the caller's frame pointer, as in
+  // most optimized functions, its operations need not be read.
+  if (llvm::none_of(Body.statements(Body.Blocks[Graph.Entry]),
+                    [&](const Statement &S) {
+                      if (S.Kind != StatementKind::Store || S.Space != 0 ||
+                          !Values.isStack(S.A))
+                        return false;
+                      const ValueNode &Kept = Values.node(S.B);
+                      return Kept.Kind == ValueKind::Entry &&
+                             Kept.A == Registers.FramePointer;
+                    }))
+    return 0;
+  const Block &First = Graph.Blocks[Graph.Entry];
+  int64_t Depth = 0;
+  // The temporary last given an address of the stack, and that address:
+  // `enter`, and a store that moves the stack pointer, go through one.
+  uint64_t Temp = 0;
+  std::optional<int64_t> TempDepth;
+  for (const ExploredInstruction &Insn :
+       llvm::ArrayRef(Function.Instructions).slice(First.First, First.Count))
+    for (const WalkOp &Walked : Function.Ops[Insn]) {
+      const bool ToTemp = Walked.Output.isTemp();
+      if (!ToTemp &&
+          (!Walked.Output.isReg() ||
+           (Walked.Output.Offset != Stack && Walked.Output.Offset != Frame)))
+        continue;
+      std::optional<int64_t> Address;
+      if (Walked.Opcode == NdOp::COPY || Walked.Opcode == NdOp::INT_ADD ||
+          Walked.Opcode == NdOp::INT_SUB) {
+        const LowOp Op = Function.Ops.expand(Insn, Walked);
+        const NdVar &From = Op.Inputs[0];
+        if (From.Size == Registers.AddressBytes) {
+          if (From.isReg() && From.Offset == Stack)
+            Address = Depth;
+          else if (From.isTemp() && From.Offset == Temp)
+            Address = TempDepth;
+        }
+        if (Address && Op.Opcode != NdOp::COPY) {
+          if (Op.Inputs[1].isConst()) {
+            const int64_t Bytes =
+                llvm::SignExtend64(Op.Inputs[1].Offset, From.Size * 8);
+            *Address += Op.Opcode == NdOp::INT_ADD ? Bytes : -Bytes;
+          } else {
+            Address.reset();
+          }
+        }
+      }
+      if (ToTemp) {
+        if (Address || Walked.Output.Offset == Temp) {
+          Temp = Walked.Output.Offset;
+          TempDepth = Address;
+        }
+        continue;
+      }
+      if (Walked.Output.Offset == Frame)
+        return Address == Saved ? Saved : 0;
+      if (!Address)
+        return 0;
+      Depth = *Address;
+    }
+  return 0;
 }
 
 void Worker::print(llvm::StringRef Name, std::string &Text,

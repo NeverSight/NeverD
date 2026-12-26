@@ -486,7 +486,12 @@ MACHINES = {(62, 64): X86_64, (183, 64): AARCH64, (243, 64): RISCV64,
             (3, 32): X86_32}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
-SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
+# A slot of the function's own frame, and any slot. `local_18` lies 0x18
+# bytes below the stack pointer the function starts with. Where the function
+# keeps a frame pointer, which points one word below that, `var_10` lies 0x10
+# bytes below what it points to and `var_s0` right at it.
+LOCAL = r"(?:local_[0-9a-f]+|var_s?[0-9A-F]+)"
+SLOT = r"(?:%s|stack_[0-9a-f]+|return_address)" % LOCAL
 
 # Why a function is not run, in the order the reasons are tried.
 REASONS = (
@@ -494,6 +499,20 @@ REASONS = (
     "calls_left_out", "vector", "wide", "string", "incoming",
     "odd_parameter", "variadic", "deep_frame",
 )
+
+
+def below_entry(name, word):
+    """How far below the stack pointer the function starts with the slot the
+    text calls `name` lies, with words of `word` bytes, or None for a slot
+    that is none of its own frame."""
+    if not re.fullmatch(LOCAL, name):
+        return None
+    kind, number = name.split("_")
+    if kind == "local":
+        return int(number, 16)
+    if number.startswith("s"):
+        return word - int(number[1:], 16)
+    return word + int(number, 16)
 
 
 class Function:
@@ -518,8 +537,8 @@ class Function:
             return "%s%s %s" % (m.group(1), m.group(2).strip(), m.group(4))
 
         params = re.sub(
-            r"([^,()*]*[^,()* ])(\s*\**\s*)((?:local|stack)_[0-9a-f]+)"
-            r" /\* (\w+) \*/", kept, params)
+            r"([^,()*]*[^,()* ])(\s*\**\s*)(%s) /\* (\w+) \*/" % SLOT,
+            kept, params)
         self.params = re.sub(r"\s*\*\s*(?=\w+\s*(?:,|$))", "* ", params)
         self.body = body
         self.called = set()
@@ -844,8 +863,8 @@ def transform(f, names, imports, machine, import_slots, takes,
         return ""
 
     body = re.sub(
-        r"^    (u?int\d+_t|long double|double|float|void) (\*)?(local_[0-9a-f]+)"
-        r"(\[\d+\])?;$", declared, body, flags=re.M)
+        r"^    (u?int\d+_t|long double|double|float|void) (\*)?(%s)"
+        r"(\[\d+\])?;$" % LOCAL, declared, body, flags=re.M)
     # The registers the text assigns, which it declares at the top of the
     # body, those of one width on a line: the rewrite declares every
     # register the body names.
@@ -944,7 +963,7 @@ def transform(f, names, imports, machine, import_slots, takes,
             pieces.append(storage_type(tok, access))
             continue
         if tok in slots:
-            if not tok.startswith("local_") and tok not in passed:
+            if below_entry(tok, 0) is None and tok not in passed:
                 facts["incoming"] += 1
             pieces.append(tok)
             continue
@@ -1095,8 +1114,9 @@ def transform(f, names, imports, machine, import_slots, takes,
     # slot's own type. Its destination may be another, word-sized slot.
     pointers = {name for name, kind in narrow.items() if kind.endswith("*")}
     pointers.update(name for name, kind in slots.items() if kind.endswith("*"))
-    if "&local_" in body:
-        pointers.update("&" + name for name in slots if name.startswith("local_"))
+    if re.search("&" + LOCAL, body):
+        pointers.update("&" + name for name in slots
+                        if below_entry(name, 0) is not None)
     if pointers:
         words = {reg for reg in regs if reg not in narrow and
                  reg not in floating and reg not in machine.flags and
@@ -1153,15 +1173,14 @@ def transform(f, names, imports, machine, import_slots, takes,
         head.append("    %s %s = %s;" % (kind, reg, value))
     deepest = 0
     for name, kind in sorted(slots.items()):
+        depth = below_entry(name, machine.bits // 8)
         if name == "return_address":
             where = "ESP_"
+        elif depth is not None:
+            deepest = max(deepest, depth)
+            where = "ESP_ - 0x%x" % depth
         else:
-            offset = int(name.split("_")[1], 16)
-            if name.startswith("local_"):
-                deepest = max(deepest, offset)
-                where = "ESP_ - 0x%x" % offset
-            else:
-                where = "ESP_ + 0x%x" % offset
+            where = "ESP_ + 0x%x" % int(name.split("_")[1], 16)
         if kind == "uint8_t[]":
             head.append("#define %s ((uint8_t *)(%s))" % (name, where))
         else:

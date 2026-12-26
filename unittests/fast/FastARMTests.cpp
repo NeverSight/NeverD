@@ -146,6 +146,44 @@ BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words,
   return Image;
 }
 
+// Both ways an ARM function sets up r11 leave it at the word right below
+// the stack pointer the function starts with, whether or not that word is
+// the link register's, and its operands count from there.
+TEST(FastARM, SlotsAreCountedFromWhereTheFramePointerPoints) {
+  const std::string Out = fasttest::decompile(
+      armWordsImage({
+          0xe92d4800, // 0x401000 calls: push {r11, lr}
+          0xe28db004, //   add r11, sp, #4
+          0xe24dd008, //   sub sp, sp, #8
+          0xe24b0008, //   sub r0, r11, #8
+          0xeb00000e, //   bl h
+          0xe51b0008, //   ldr r0, [r11, #-8]
+          0xe24bd004, //   sub sp, r11, #4
+          0xe8bd8800, //   pop {r11, pc}
+          0xe52db004, // 0x401020 leaf: str r11, [sp, #-4]!
+          0xe28db000, //   add r11, sp, #0
+          0xe24dd00c, //   sub sp, sp, #12
+          0xe3a03000, //   mov r3, #0
+          0xe50b3008, //   str r3, [r11, #-8]
+          0xe24b0008, //   sub r0, r11, #8
+          0xe3a03001, //   mov r3, #1
+          0xe5803000, //   str r3, [r0]
+          0xe51b0008, //   ldr r0, [r11, #-8]
+          0xe28bd000, //   add sp, r11, #0
+          0xe49db004, //   ldr r11, [sp], #4
+          0xe12fff1e, //   bx lr
+          0xe3a03001, // 0x401050 h: mov r3, #1
+          0xe5803000, //   str r3, [r0]
+          0xe12fff1e, //   bx lr
+      }),
+      {{0x401000, "calls"}, {0x401020, "leaf"}, {0x401050, "h"}});
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("h(&var_8);"), std::string::npos) << Out;
+  EXPECT_NE(Calls.find("return var_8;"), std::string::npos) << Out;
+  const std::string Leaf = functionText(Out, "leaf");
+  EXPECT_NE(Leaf.find("    var_8 = 1;\n"), std::string::npos) << Out;
+}
+
 // A landing pad that stores the exception object it starts with into a
 // slot nothing reads stores no value of the program's, as a store of an
 // argument as it was passed is not: in every pad, though each starts with
@@ -183,7 +221,7 @@ TEST(FastARM, ALandingPadStoringTheExceptionUnreadStoresNothing) {
       fasttest::decompile(Image, {{0x401000, "f"}, {0x401028, "g"}});
   const std::string F = functionText(Out, "f");
   EXPECT_NE(F.find("unwinding enters here"), std::string::npos) << Out;
-  EXPECT_EQ(F.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(F)) << Out;
 }
 
 // AAPCS, and Windows on ARM, pass the arguments past r3 in words from the
@@ -219,7 +257,7 @@ TEST(FastARM, AFunctionTakesOnlyTheStackWordsItReads) {
     const std::string Calls = functionText(Out, "calls");
     EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos)
         << Out;
-    EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+    EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
   }
 }
 
@@ -314,7 +352,7 @@ TEST(FastARM, ReadsACallAndWhatItKeeps) {
   EXPECT_NE(Caller.find("keeps(uint32_t r0, uint32_t r1)"), std::string::npos)
       << Caller;
   EXPECT_NE(Caller.find("add_one(r0)"), std::string::npos) << Caller;
-  for (const char *Absent : {"lr", "local_", "pc"})
+  for (const char *Absent : {"lr", "local_", "var_", "pc"})
     EXPECT_EQ(Caller.find(Absent), std::string::npos) << Caller;
 }
 
@@ -403,7 +441,7 @@ TEST(FastARM, TestsAShiftCountThatMayReachTheWidth) {
 TEST(FastARM, TakesNoArgumentItOnlyPushesForTheRoom) {
   const std::string Function = functionText(decompile(), "spare");
   EXPECT_NE(Function.find("spare(uint32_t r0)"), std::string::npos) << Function;
-  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Function)) << Function;
 }
 
 // The instructions an IT instruction makes conditional are read in its

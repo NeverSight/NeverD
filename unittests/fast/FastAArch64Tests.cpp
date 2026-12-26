@@ -510,7 +510,7 @@ TEST(FastAArch64, AFunctionNamesTheStackWordsItReads) {
         << Out;
     const std::string Calls = functionText(Out, "calls");
     EXPECT_NE(Calls.find("adds(1, 2, 7)"), std::string::npos) << Out;
-    EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+    EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
   }
 }
 
@@ -658,7 +658,7 @@ TEST(FastAArch64, LeavesTheSignedAndSavedLinkRegisterOut) {
       << Function;
   EXPECT_NE(Function.find("add_one(x0)"), std::string::npos) << Function;
   EXPECT_NE(Function.find("+ x1;"), std::string::npos) << Function;
-  for (const char *Absent : {"pacia", "autia", "lr", "x30", "local_"})
+  for (const char *Absent : {"pacia", "autia", "lr", "x30", "local_", "var_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 

@@ -212,7 +212,7 @@ TEST(FastPowerPC, AnELFv2FunctionTakesTheStackWordsItReads) {
   EXPECT_NE(Out.find(", uint64_t stack_60)"), std::string::npos) << Out;
   const std::string Calls = functionText(Out, "calls");
   EXPECT_NE(Calls.find("takes(1, 2, 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
 // The 32-bit convention passes the arguments past r10 in words from 8
@@ -257,7 +257,7 @@ TEST(FastPowerPC, A32BitFunctionTakesOnlyTheStackWordsItReads) {
       << Out;
   const std::string Calls = functionText(Out, "calls");
   EXPECT_NE(Calls.find("takes(5, /* stack_10 */ 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Calls)) << Out;
 }
 
 TEST(FastPowerPC, ReadsDataByTheModuleRegister) {
@@ -278,7 +278,7 @@ TEST(FastPowerPC, KeepsTheModuleRegisterAcrossACallThroughLinkageCode) {
   EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return qword_20010;"), std::string::npos)
       << Function;
-  for (const char *Absent : {"r2", "local_", "stack_", "__plt_puts"})
+  for (const char *Absent : {"r2", "local_", "var_", "stack_", "__plt_puts"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
   // The linkage code is that import, with the store left to its callers.
   const std::string Stub = functionText(Text, "__plt_puts");
@@ -335,7 +335,7 @@ TEST(FastPowerPC, LeavesOutTheStackProtector) {
   EXPECT_NE(Function.find("Its stack protector is left out"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("add_one(r3)"), std::string::npos) << Function;
-  for (const char *Absent : {"r13", "__stack_chk_fail", "local_"})
+  for (const char *Absent : {"r13", "__stack_chk_fail", "local_", "var_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
@@ -503,7 +503,7 @@ TEST(FastPowerPC, CallsAnImportThroughTheCallersTableRegister) {
   EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
   EXPECT_NE(Function.find("return dword_20004;"), std::string::npos)
       << Function;
-  for (const char *Absent : {"stub_puts", "r30", "local_"})
+  for (const char *Absent : {"stub_puts", "r30", "local_", "var_"})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
@@ -702,7 +702,7 @@ TEST(FastPowerPC, LeavesOutASaveOfTheConditionRegister) {
   // a save as a register's incoming value stored so is.
   const std::string Saved = functionText(Text, "savecr");
   EXPECT_EQ(Saved.find("cr0_lt"), std::string::npos) << Text;
-  EXPECT_EQ(Saved.find("local_"), std::string::npos) << Text;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Saved)) << Text;
   EXPECT_NE(Saved.find("uint8_t u1 = (int32_t)r3 > 0;"), std::string::npos)
       << Text;
   // A slot whose own address is a value may be read where the text does

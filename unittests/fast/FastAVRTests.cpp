@@ -159,7 +159,7 @@ TEST(FastAVR, ARegisterSavedAByteAtATimeIsNoArgument) {
   const std::string Text = functionText(Out, "bump");
   EXPECT_NE(Text.find("uint8_t bump(uint8_t r24_25)"), std::string::npos)
       << Out;
-  EXPECT_EQ(Text.find("local_"), std::string::npos) << Out;
+  EXPECT_FALSE(fasttest::namesFrameSlot(Text)) << Out;
   EXPECT_EQ(Text.find("r28_29"), std::string::npos) << Out;
 }
 
