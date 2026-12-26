@@ -62,22 +62,31 @@ inline bool writeFile(const std::string &Path, llvm::StringRef Text) {
 }
 
 /// Runs \p Program with \p Args; its exit status, with what it printed in
-/// \p Output.
+/// \p Output.  Its standard error goes to \p Errors, or to \p Output as well.
 inline int run(llvm::StringRef Program, const std::vector<std::string> &Args,
-               const Scratch &Dir, std::string &Output) {
+               const Scratch &Dir, std::string &Output,
+               std::string *Errors = nullptr) {
   const std::string Captured = Dir.file("output.txt");
+  const std::string Reported = Errors ? Dir.file("errors.txt") : Captured;
   (void)llvm::sys::fs::remove(Captured);
+  (void)llvm::sys::fs::remove(Reported);
   std::vector<llvm::StringRef> Argv{Program};
   for (const std::string &Arg : Args)
     Argv.push_back(Arg);
   std::optional<llvm::StringRef> Redirects[] = {
-      std::nullopt, llvm::StringRef(Captured), llvm::StringRef(Captured)};
+      std::nullopt, llvm::StringRef(Captured), llvm::StringRef(Reported)};
   std::string Error;
   const int Status = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt,
                                                Redirects, 240, 0, &Error);
-  Output = Error;
-  if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
-    Output += (*Buffer)->getBuffer().str();
+  const auto Take = [](const std::string &Path) {
+    const auto Buffer = llvm::MemoryBuffer::getFile(Path);
+    return Buffer ? (*Buffer)->getBuffer().str() : std::string();
+  };
+  Output = Take(Captured);
+  if (Errors)
+    *Errors = Error + Take(Reported);
+  else
+    Output = Error + Output;
   return Status;
 }
 
@@ -126,15 +135,19 @@ inline std::optional<Lane> findLane(std::string Clang, std::string &Missing) {
 }
 
 /// Runs \p Image under Wine with Wine's own C++ runtime. A program that
-/// crashes ends at once rather than wait in winedbg.
+/// crashes ends at once rather than wait in winedbg.  \p Printed is what the
+/// program wrote to its standard output, and only that: the first program of a
+/// session starts Wine's services, which inherit its standard error and report
+/// their own faults there.  \p Errors is what stands there.
 inline int runUnderWine(const Lane &Tools, const std::string &Image,
-                        const Scratch &Dir, std::string &Printed) {
+                        const Scratch &Dir, std::string &Printed,
+                        std::string &Errors) {
   const int Status =
       run(Tools.Env,
           {"WINEDEBUG=-all",
            "WINEDLLOVERRIDES=winedbg.exe=d;vcruntime140,msvcp140=b", Tools.Wine,
            Image},
-          Dir, Printed);
+          Dir, Printed, &Errors);
   Printed = withoutCarriageReturns(Printed);
   return Status;
 }

@@ -159,8 +159,9 @@ void expectExportsRunAsOriginal(const Program &P) {
   }
   const std::string Original = Dir.file("original.exe");
   ASSERT_EQ(Link(Objects, "mainCRTStartup", Original), 0) << Output;
-  std::string Want;
-  ASSERT_EQ(runUnderWine(*Tools, Original, Dir, Want), 0) << Want;
+  std::string Want, Errors;
+  ASSERT_EQ(runUnderWine(*Tools, Original, Dir, Want, Errors), 0)
+      << Want << Errors;
   ASSERT_TRUE(llvm::StringRef(Want).ends_with(P.LastLine + "\n")) << Want;
   const std::optional<std::string> Entry = entryFunction(Original);
   ASSERT_TRUE(Entry.has_value());
@@ -188,7 +189,8 @@ void expectExportsRunAsOriginal(const Program &P) {
       ASSERT_EQ(Compile(C, Object, Level), 0) << Output << Source.str();
       ASSERT_EQ(Link({Object, Shim}, *Entry, Image), 0) << Output;
       std::string Printed;
-      EXPECT_EQ(runUnderWine(*Tools, Image, Dir, Printed), 0) << Printed;
+      EXPECT_EQ(runUnderWine(*Tools, Image, Dir, Printed, Errors), 0)
+          << Printed << Errors;
       EXPECT_EQ(Printed, Want) << Source.str();
     }
   }

@@ -506,7 +506,11 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     return Status;
   };
   Steps.Run = [&](const std::string &Image, std::string &Printed) {
-    return runUnderWine(*Tools, Image, Dir, Printed);
+    std::string Errors;
+    const int Status = runUnderWine(*Tools, Image, Dir, Printed, Errors);
+    if (Status != F.Status)
+      Printed += Errors;
+    return Status;
   };
   Steps.COptions = {"-isystem", Include, "-DNEVERD_EH_MSVC_WINE_BUILTIN_CRT"};
   const std::string Shim = Dir.file("shims.obj");
