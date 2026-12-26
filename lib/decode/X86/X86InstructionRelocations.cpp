@@ -14,6 +14,7 @@
 #include "neverd/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include <cstring>
 
@@ -71,6 +72,14 @@ void addFixedImageDisplacement(const BinaryImage &Img, const DecodedInsn &DI,
   for (const RelocatedAddressOperand &Existing : Result.Addresses)
     if (Existing.FieldVA == FieldVA)
       return;
+  // Unlike a memory access, LEA can sum two integers and a constant
+  // without touching the image. A retained i386 relocation table can
+  // distinguish the literal from a real absolute array displacement.
+  if (DI.Id == X86_INS_LEA && Img.Arch == Arch::X86 && Img.X86LinuxSites &&
+      Memory->mem.base != X86_REG_INVALID &&
+      Memory->mem.index != X86_REG_INVALID && Memory->mem.scale == 1 &&
+      Img.X86LinuxSites->hasUnrelocatedLea(Img, DI.Addr, DI.Size))
+    return;
   uint64_t Encoded = 0;
   std::memcpy(&Encoded, DI.Raw->bytes + Offset, Width);
   // A memory operand narrower than a pointer cannot read a code pointer, so

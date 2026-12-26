@@ -5187,6 +5187,23 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     if (WalkAddresses.count(Constant))
       continue;
     const HighFunc *Exposer = ImageConstantFunctions.lookup(Constant);
+    // A linker table can have a distinct symbol for every pointer.
+    // The retained one-past operand names the whole section, not the
+    // next object or just the first word reached by an indexed load.
+    if (Opts.Image && Opts.Image->X86LinuxSites &&
+        E.ConstProvenance == ConstantAddressProvenance::DataAddress &&
+        E.AddressOwnerVA < E.ConstVal &&
+        Opts.Image->DataPtrRelocSlots.count(E.AddressOwnerVA)) {
+      const auto *Sec = Opts.Image->getSectionFor(E.AddressOwnerVA);
+      if (Sec && Sec->VA == E.AddressOwnerVA &&
+          Sec->Size == E.ConstVal - Sec->VA && !Sec->isWritable() &&
+          !Sec->isExecutable()) {
+        noteImageAddress(Sec->VA);
+        auto &Table = ImageObjects[Sec->VA];
+        Table.IndexedBytes = std::max(Table.IndexedBytes, Sec->Size);
+        continue;
+      }
+    }
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {

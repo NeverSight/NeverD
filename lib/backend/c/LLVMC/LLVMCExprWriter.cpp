@@ -83,6 +83,11 @@ std::optional<va_t> functionAddress(const llvm::Value *Base) {
 std::string integerConstantText(const llvm::APInt &Bits) {
   if (Bits.getBitWidth() == 1)
     return Bits.isZero() ? "0" : "1";
+  // Unary minus is applied after C chooses the magnitude's type. A
+  // decimal 2147483648 widens even an unsigned i32 addition, losing
+  // the wrap that a following carry comparison observes.
+  if (Bits.getBitWidth() == 32 && Bits.isMinSignedValue())
+    return "(-2147483647 - 1)";
   // The positive magnitude of INT64_MIN is not a signed decimal C literal.
   if (Bits.getBitWidth() == 64 && Bits.isMinSignedValue())
     return "(-9223372036854775807LL - 1)";

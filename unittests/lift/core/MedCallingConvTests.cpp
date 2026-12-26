@@ -5264,6 +5264,14 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           Hint->TargetAddress = Target;
           Call.SourceCallHint = std::move(Hint);
         }
+        // Implicit definitions need not appear in an operand. Their ids
+        // still share the namespace of the synthetic stack-argument PHIs.
+        constexpr int ClobberId = 1000;
+        if (Mode == 18) {
+          Call.CallSiteId = 1;
+          F.CallClobbers.push_back(
+              {reg(ClobberId, 0, 4, TRI.IntReturnReg, A), Call.CallSiteId});
+        }
         Call.IsTailCall = Mode == 17;
         Call.addInput(MedVar::makeConst(Target, Word));
         F.Blocks[3].Ops.push_back(Call);
@@ -5302,6 +5310,8 @@ TEST(MedABIPass, SplitStackArgumentSetupRequiresEveryIncomingPath) {
           ASSERT_EQ(F.Blocks[3].Phis.size(), 1u);
           const auto &Inner = F.Blocks[1].Phis.front();
           const auto &Outer = F.Blocks[3].Phis.front();
+          EXPECT_GT(Inner.Output.Id, ClobberId);
+          EXPECT_GT(Outer.Output.Id, ClobberId);
           ASSERT_EQ(Inner.Args.size(), 2u);
           ASSERT_EQ(Outer.Args.size(), 2u);
           EXPECT_EQ(Inner.Args.front().second, Value);
