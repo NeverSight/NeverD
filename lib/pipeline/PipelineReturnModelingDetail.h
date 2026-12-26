@@ -222,12 +222,13 @@ bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
                                          PipelineResult &Probe,
                                          const DebugContext *Dbg);
 
-/// Mark each function returning an integer pair whose returns that leave the
-/// high half as the function was entered give the low half one constant,
-/// whose address reaches only direct calls the run converted, and whose calls
-/// read the high half only past a test finding the low half other than that
-/// constant (MedFunc::UnsetRecordFieldsUnread).  Only on x86-64, and only
-/// where \p CallersComplete.
+/// Mark each function returning an integer and a second integer or float
+/// whose returns that leave the second as the function was entered, or as a
+/// call left it, give the first one constant, whose address reaches only
+/// direct calls the run converted, and whose calls read the second only past
+/// a test finding the first other than that constant
+/// (MedFunc::UnsetRecordFieldsUnread).  Only on x86-64, and only where
+/// \p CallersComplete.
 void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
                                   PipelineResult &Result, bool CallersComplete);
 

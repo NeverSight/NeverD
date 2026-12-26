@@ -210,6 +210,34 @@ std::vector<MedVar> unknownValuesOf(const MedFunc &Func, uint64_t RegOff,
   return Values;
 }
 
+namespace {
+/// The bytes \p Func's record has in its second field's register, where no
+/// caller reads the values nothing computed for them.
+std::optional<std::pair<uint64_t, uint16_t>>
+unreadUnsetRegister(const MedFunc &Func, const TargetRegInfo &TRI) {
+  if (!Func.UnsetRecordFieldsUnread || Func.MultiReturn.size() != 2)
+    return std::nullopt;
+  const MedReturnReg &Second = Func.MultiReturn[1];
+  return std::pair{Second.RegOff,
+                   Second.IsFP ? Second.Size : uint16_t(TRI.PointerSize)};
+}
+} // namespace
+
+std::vector<MedVar> unreadUnsetValuesOf(const MedFunc &Func,
+                                        const TargetRegInfo &TRI) {
+  const auto Register = unreadUnsetRegister(Func, TRI);
+  return Register ? unknownValuesOf(Func, Register->first, Register->second)
+                  : std::vector<MedVar>();
+}
+
+bool isUnreadUnsetClobber(const MedFunc &Func, const MedCallClobber &Clobber,
+                          const TargetRegInfo &TRI) {
+  const auto Register = unreadUnsetRegister(Func, TRI);
+  return Register && Clobber.Value.Kind == MedVar::Reg &&
+         Clobber.Value.RegOff < Register->first + Register->second &&
+         Register->first < Clobber.Value.RegOff + Clobber.Value.Size;
+}
+
 std::optional<MedVar> valueLeftByCall(const MedFunc &Func, const MedOp &Call,
                                       uint64_t RegOff, uint16_t Size,
                                       const TargetRegInfo &TRI,

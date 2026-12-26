@@ -502,10 +502,9 @@ private:
   ExprPtr i386GotRelativeAddress(const MedOp &Op, unsigned Displacement);
   VarKeySet I386GotBase;
   VarKeySet I386GotRooted;
-  /// The values the high register of an integer pair holds that nothing
-  /// computed for it (unknownValuesOf), where no caller reads that half on
-  /// the paths they reach (MedFunc::UnsetRecordFieldsUnread): they read as
-  /// zero.
+  /// The values the register of a record's second field holds that nothing
+  /// computed for it, where no caller reads the field on the paths they reach
+  /// (unreadUnsetValuesOf): they read as zero.
   VarKeySet UnsetHighValues;
   /// i386 PIC (I386PicAddresses.cpp): the values the CFG proved to be the
   /// return address a get-PC call pushed, outside unlinked ELF objects, and

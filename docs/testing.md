@@ -14295,6 +14295,13 @@ itself, which no caller may take for a field.
 `ADeclaredIntegerResultIsNoFloat` passes on the XMM0 that `atoi` left, and
 `FloatingCallLeftovers.ADeclarationSaysWhetherAnImportReturnsAFloat` lists what
 declarations say on each platform, `strtold`'s among them.
+`AWayThatSetsNoFloatReadsNoneOfItsCall` returns `{tag, value}` with no value on
+one way, and its callers test the tag first. Beside a caller that reads the
+float untested, that way stays unknown: HighC refuses the function, and the LLVM
+route traps there.
+`ARegisterThatCopiesOrClearsMemoryHoldsNoResult` returns no value on two ways,
+past functions that move and clear memory through XMM0, which is no float of
+theirs.
 `X86_64_StructReturn.*` in `NeverDLiftTests` compiles such callers at `-O0`,
 `-O1`, `-O2` and `-Os` and runs the C of both routes against the source.
 

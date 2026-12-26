@@ -41,6 +41,7 @@
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/low/X86/X87ImportCall.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedSetjmpFrame.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
@@ -590,8 +591,11 @@ void MedLLVMEmitter::defineCallClobbers(const MedOp &Op,
     auto *ClobberTy =
         llvm::cast<llvm::IntegerType>(sizeToType(Clobber.Value.Size));
     auto *Unknown = llvm::UndefValue::get(ClobberTy);
+    // What no caller of this function reads of its record is zero.
     llvm::Value *Frozen =
-        PreserveUnknownSourceValues && Clobber.PreservedPrefixSize == 0
+        isUnreadUnsetClobber(*CurMedFunc, Clobber, getTargetRegInfo(TargetArch))
+            ? llvm::ConstantInt::get(ClobberTy, 0)
+        : PreserveUnknownSourceValues && Clobber.PreservedPrefixSize == 0
             ? llvm_source_unknown::create(Builder, ClobberTy)
             : Builder.CreateFreeze(Unknown, Clobber.Value.display() +
                                                 "_call_clobber_unknown");

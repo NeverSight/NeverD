@@ -294,24 +294,48 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           RetBlk = &Blk;
           break;
         }
-    auto findRegVar = [&](uint64_t RegOff) -> const MedVar * {
-      if (RetBlk) {
-        const MedVar *RV = nullptr;
-        for (auto RIt = RetBlk->Ops.rbegin(); RIt != RetBlk->Ops.rend();
-             ++RIt) {
-          if (&*RIt == &Op)
-            continue;
-          if (RIt->Output.Kind == MedVar::Reg && RIt->Output.Size > 0 &&
-              RIt->Output.RegOff == RegOff &&
-              (!RV || RIt->Output.Size > RV->Size))
-            RV = &RIt->Output;
-        }
-        if (!RV)
-          if (const PhiNode *Phi = aggregateReturnPhi(*RetBlk, RegOff))
-            RV = &Phi->Output;
-        if (RV)
-          return RV;
+    // What the last write in \p Block leaves in the \p Size bytes at
+    // \p RegOff, in its widest view, or what a call after that write does.
+    MedVar Unspecified;
+    auto lastValueIn = [&](const MedBlock &Block, uint64_t RegOff,
+                           uint16_t Size) -> const MedVar * {
+      const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
+      const BinaryFormat Format = Img ? Img->abiFormat() : TargetFormat;
+      const MedVar *Last = nullptr;
+      for (auto RIt = Block.Ops.rbegin(); RIt != Block.Ops.rend(); ++RIt) {
+        if (&*RIt == &Op)
+          continue;
+        const bool Writes = RIt->Output.Kind == MedVar::Reg &&
+                            RIt->Output.Size > 0 &&
+                            RIt->Output.RegOff == RegOff;
+        if (Writes && (!Last || RIt->Output.Size > Last->Size))
+          Last = &RIt->Output;
+        if (RIt->Opcode != NdOp::CALL && RIt->Opcode != NdOp::INDIR_CALL)
+          continue;
+        if (Writes)
+          return Last;
+        if (!callClobbersRegister(*RIt, RegOff, Size, Registers, Format))
+          continue;
+        if (Last)
+          return Last;
+        for (const MedCallClobber *Left : clobbersAtCall(RIt->CallSiteId))
+          if (Left->Value.Kind == MedVar::Reg && Left->Value.RegOff == RegOff &&
+              (!Last || Left->Value.Size > Last->Size))
+            Last = &Left->Value;
+        if (Last)
+          return Last;
+        Unspecified = MedVar::makeUnspecified(Size, TargetArch);
+        return &Unspecified;
       }
+      if (!Last)
+        if (const PhiNode *Phi = aggregateReturnPhi(Block, RegOff))
+          return &Phi->Output;
+      return Last;
+    };
+    auto findRegVar = [&](uint64_t RegOff, uint16_t Size) -> const MedVar * {
+      if (RetBlk)
+        if (const MedVar *RV = lastValueIn(*RetBlk, RegOff, Size))
+          return RV;
       // Predecessor walk (shared epilogue / value computed upstream).
       if (RetBlk) {
         std::set<int> Visited{RetBlk->Id};
@@ -323,16 +347,7 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
               BId >= static_cast<int>(CurMedFunc->Blocks.size()))
             continue;
           auto &B = CurMedFunc->Blocks[BId];
-          const MedVar *RV = nullptr;
-          for (auto BIt = B.Ops.rbegin(); BIt != B.Ops.rend(); ++BIt)
-            if (BIt->Output.Kind == MedVar::Reg && BIt->Output.Size > 0 &&
-                BIt->Output.RegOff == RegOff &&
-                (!RV || BIt->Output.Size > RV->Size))
-              RV = &BIt->Output;
-          if (!RV)
-            if (const PhiNode *Phi = aggregateReturnPhi(B, RegOff))
-              RV = &Phi->Output;
-          if (RV)
+          if (const MedVar *RV = lastValueIn(B, RegOff, Size))
             return RV;
           for (int P : B.Preds)
             Work.push_back(P);
@@ -364,14 +379,14 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // function was entered (MedFunc::UnsetRecordFieldsUnread), as the native
     // route's return lowering decides.
     const auto UnsetFieldUnread = [&](const MedReturnReg &Field) {
-      const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
       return CurMedFunc->UnsetRecordFieldsUnread && RetBlk &&
-             Registers.IntReturnRegs.size() >= 2 &&
-             Field.RegOff == Registers.IntReturnRegs[1] &&
+             CurMedFunc->MultiReturn.size() == 2 &&
+             Field.RegOff == CurMedFunc->MultiReturn[1].RegOff &&
              returnLeavesEntryValue(
                  *CurMedFunc, *RetBlk,
                  static_cast<size_t>(&Op - RetBlk->Ops.data()), Field.RegOff,
-                 Field.Size, Registers, Img ? Img->abiFormat() : TargetFormat);
+                 Field.Size, getTargetRegInfo(TargetArch),
+                 Img ? Img->abiFormat() : TargetFormat);
     };
     llvm::Value *Agg = llvm::UndefValue::get(ST);
     for (unsigned I = 0;
@@ -380,7 +395,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       const bool Forwarded =
           I == 0 &&
           hasPropagatedFirstPairWord(Op, TargetArch, CurMedFunc->MultiReturn);
-      const MedVar *RV = Forwarded ? &Op.Inputs[0] : findRegVar(RR.RegOff);
+      const MedVar *RV =
+          Forwarded ? &Op.Inputs[0] : findRegVar(RR.RegOff, RR.Size);
       auto *FT = ST->getElementType(I);
       llvm::Value *V = nullptr;
       if (RV) {

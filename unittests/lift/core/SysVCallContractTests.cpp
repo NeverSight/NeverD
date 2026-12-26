@@ -4431,6 +4431,232 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, AWayThatSetsNoFloatReadsNoneOfItsCall) {
+  // pick(p) returns `{1, p[1]}`, or `{0}` where check(p) says there is none:
+  // that way out leaves in XMM0 what the call of check did.  first(p) is pick
+  // with a call that clears a vector, and ends that way as AVX code does.
+  // use and use_first read the float only where EAX is not zero, so nobody
+  // reads what the other way leaves, and it is zero.  late(p, q) joins q's
+  // double with what the call of wipe left, and tests the same way before it
+  // reads.  None of check, wipe and clear returns a float.
+  //
+  // loose(p) reads the float untested, and hand(p) returns it alone, for
+  // use_hand to read: beside either, what pick leaves may be read.
+  constexpr va_t Check = Text, Pick = Text + 0x10, Use = Text + 0x30,
+                 Wipe = Text + 0x60, Late = Text + 0x70, Clear = Text + 0xA0,
+                 First = Text + 0xB0, UseFirst = Text + 0xD0,
+                 Free = Text + 0x100, Loose = Text + 0x110, Hand = Text + 0x130,
+                 UseHand = Text + 0x140;
+  using Functions = std::vector<std::pair<va_t, const char *>>;
+  const auto Image = [&](const Functions &Readers) {
+    std::vector<uint8_t> Code(0x160, 0xCC);
+    put(Code, Check,
+        {0x31, 0xC0,                               // xor eax, eax
+         0x83, 0x3F, 0x00,                         // cmp dword [rdi], 0
+         0x0F, 0x95, 0xC0,                         // setne al
+         0xC3});                                   // ret
+    put(Code, Pick, {0x53,                         // push rbx
+                     0x48, 0x89, 0xFB,             // mov rbx, rdi
+                     0xE8, 0xE7, 0xFF, 0xFF, 0xFF, // call check
+                     0x84, 0xC0,                   // test al, al
+                     0x74, 0x0C,                   // je +12
+                     0xF2, 0x0F, 0x10, 0x43, 0x08, // movsd xmm0, [rbx+8]
+                     0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+                     0x5B, 0xC3,                   // pop rbx; ret
+                     0x31, 0xC0,                   // xor eax, eax
+                     0x5B, 0xC3});                 // pop rbx; ret
+    put(Code, Wipe,
+        {0x48, 0x83, 0xEC, 0x08,                   // sub rsp, 8
+         0xE8, 0x97, 0x00, 0x00, 0x00,             // call free
+         0x48, 0x83, 0xC4, 0x08,                   // add rsp, 8
+         0xC3});                                   // ret
+    put(Code, Late, {0x53,                         // push rbx
+                     0x83, 0x3E, 0x00,             // cmp dword [rsi], 0
+                     0x74, 0x0C,                   // je +12
+                     0xF2, 0x0F, 0x10, 0x46, 0x08, // movsd xmm0, [rsi+8]
+                     0xBB, 0x01, 0x00, 0x00, 0x00, // mov ebx, 1
+                     0xEB, 0x07,                   // jmp +7
+                     0xE8, 0xD9, 0xFF, 0xFF, 0xFF, // call wipe
+                     0x31, 0xDB,                   // xor ebx, ebx
+                     0x85, 0xDB,                   // test ebx, ebx
+                     0x74, 0x07,                   // je +7
+                     0xF2, 0x48, 0x0F, 0x2C, 0xC0, // cvttsd2si rax, xmm0
+                     0x5B, 0xC3,                   // pop rbx; ret
+                     0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, // mov rax, -1
+                     0x5B, 0xC3});                             // pop rbx; ret
+    put(Code, Clear,
+        {0xC5, 0xF9, 0xEF, 0xC0,                    // vpxor xmm0, xmm0, xmm0
+         0xC5, 0xFE, 0x7F, 0x07,                    // vmovdqu [rdi], ymm0
+         0xC5, 0xF8, 0x77,                          // vzeroupper
+         0xC3});                                    // ret
+    put(Code, First, {0x53,                         // push rbx
+                      0x83, 0x3F, 0x00,             // cmp dword [rdi], 0
+                      0x74, 0x0C,                   // je +12
+                      0xF2, 0x0F, 0x10, 0x47, 0x08, // movsd xmm0, [rdi+8]
+                      0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+                      0x5B, 0xC3,                   // pop rbx; ret
+                      0xE8, 0xD9, 0xFF, 0xFF, 0xFF, // call clear
+                      0xC5, 0xF8, 0x77,             // vzeroupper
+                      0x31, 0xC0,                   // xor eax, eax
+                      0x5B, 0xC3});                 // pop rbx; ret
+    for (const va_t At : {Use, UseFirst})
+      put(Code, At, {0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+                     0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call pick or first
+                     0x85, 0xC0,                   // test eax, eax
+                     0x74, 0x0A,                   // je +10
+                     0xF2, 0x48, 0x0F, 0x2C, 0xC0, // cvttsd2si rax, xmm0
+                     0x48, 0x83, 0xC4, 0x08, 0xC3, // add rsp, 8; ret
+                     0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, // mov rax, -1
+                     0x48, 0x83, 0xC4, 0x08, 0xC3}); // add rsp, 8; ret
+    Functions Named = {{Check, "check"}, {Pick, "pick"},
+                       {Use, "use"},     {Wipe, "wipe"},
+                       {Late, "late"},   {Clear, "clear"},
+                       {First, "first"}, {UseFirst, "use_first"}};
+    for (const auto &[At, Name] : Readers) {
+      const va_t Callee = At == UseHand ? Hand : Pick;
+      put(Code, At, {0x48, 0x83, 0xEC, 0x08, 0xE8}); // sub rsp, 8; call
+      put(Code, At + 5, rel32(At + 9, Callee));
+      if (At == Hand)
+        put(Code, At + 9, {0x48, 0x83, 0xC4, 0x08, 0xC3}); // add rsp, 8; ret
+      else
+        put(Code, At + 9,
+            {0xF2, 0x48, 0x0F, 0x2C, 0xC0,   // cvttsd2si rax, xmm0
+             0x48, 0x83, 0xC4, 0x08, 0xC3}); // add rsp, 8; ret
+      Named.emplace_back(At, Name);
+    }
+    return makeImportImage(std::move(Code), Named, {{Free, "free"}});
+  };
+  for (const bool LLVM : {false, true}) {
+    const std::string Source = liftWhole(Image({}), LLVM);
+    SCOPED_TRACE(Source);
+    for (const char *Name : {"pick", "first"}) {
+      EXPECT_FALSE(body(Source, Name).empty()) << Name;
+      EXPECT_EQ(body(Source, Name).find("__builtin_trap"), std::string::npos)
+          << Name;
+    }
+    for (const char *Name : {"check", "wipe", "clear"})
+      for (const char *Type : {"double ", "float ", "_e "})
+        EXPECT_EQ(Source.find(std::string(Type) + Name + "("),
+                  std::string::npos)
+            << Type << Name;
+    compileAndRun(Source +
+                  (LLVM ? "#define AT(p) ((uint64_t)(p))\n"
+                        : "#define AT(p) ((void *)(p))\n") +
+                  R"(
+struct item { int set; double value; double more[3]; };
+int main(void) {
+  struct item some = {1, 42.5, {7, 7, 7}}, none = {0, 13.5, {7, 7, 7}};
+  if (use(AT(&some)) != 42 || use(AT(&none)) != -1)
+    return 1;
+  if (late(0, (void *)&some) != 42 || late(0, (void *)&none) != -1)
+    return 2;
+  if (use_first(AT(&some)) != 42 || some.more[0] != 7)
+    return 3;
+  return use_first(AT(&none)) == -1 && none.value == 0 ? 0 : 4;
+}
+)");
+  }
+  for (const Functions &Readers :
+       {Functions{{Loose, "loose"}},
+        Functions{{Hand, "hand"}, {UseHand, "use_hand"}}}) {
+    SCOPED_TRACE(Readers.front().second);
+    const std::string High = liftWhole(Image(Readers));
+    EXPECT_NE(High.find("cannot recover a field"), std::string::npos) << High;
+    const std::string Lifted = liftWhole(Image(Readers), /*LLVM=*/true);
+    EXPECT_NE(body(Lifted, "pick").find("__builtin_trap"), std::string::npos)
+        << Lifted;
+    EXPECT_EQ(body(Lifted, "first").find("__builtin_trap"), std::string::npos)
+        << Lifted;
+  }
+}
+
+TEST(SysVCallContract, ARegisterThatCopiesOrClearsMemoryHoldsNoResult) {
+  // moved(p, q) copies 16 bytes through XMM0 and clean(p, q, r) clears them,
+  // and each returns whether it found something.  choose(p, q, r) returns
+  // {2, p[1] * 2} or, where one of them found nothing, {1} with whatever that
+  // one left in XMM0.  Neither returns a float, so neither may fail over it.
+  constexpr va_t Moved = Text, Clean = Text + 0x20, Choose = Text + 0x40,
+                 Twice = Text + 0xA0;
+  std::vector<uint8_t> Code(0xD0, 0xCC);
+  put(Code, Moved,
+      {0x0F, 0x10, 0x07, // movups xmm0, [rdi]
+       0x0F, 0x11, 0x06, // movups [rsi], xmm0
+       0x83, 0x3F, 0x00, // cmp dword [rdi], 0
+       0x0F, 0x95, 0xC0, // setne al
+       0x0F, 0xB6, 0xC0, // movzx eax, al
+       0xC3});           // ret
+  put(Code, Clean,
+      {0x31, 0xC0,                                 // xor eax, eax
+       0x48, 0x85, 0xD2,                           // test rdx, rdx
+       0x74, 0x0B,                                 // je +11
+       0x0F, 0x57, 0xC0,                           // xorps xmm0, xmm0
+       0x0F, 0x11, 0x06,                           // movups [rsi], xmm0
+       0xB8, 0x01, 0x00, 0x00, 0x00,               // mov eax, 1
+       0xC3});                                     // ret
+  put(Code, Choose, {0x53,                         // push rbx
+                     0x41, 0x54,                   // push r12
+                     0x41, 0x55,                   // push r13
+                     0x48, 0x89, 0xFB,             // mov rbx, rdi
+                     0x49, 0x89, 0xF4,             // mov r12, rsi
+                     0x49, 0x89, 0xD5,             // mov r13, rdx
+                     0xE8, 0xAD, 0xFF, 0xFF, 0xFF, // call moved
+                     0x85, 0xC0,                   // test eax, eax
+                     0x74, 0x22,                   // je +34
+                     0x48, 0x89, 0xDF,             // mov rdi, rbx
+                     0x4C, 0x89, 0xE6,             // mov rsi, r12
+                     0x4C, 0x89, 0xEA,             // mov rdx, r13
+                     0xE8, 0xBB, 0xFF, 0xFF, 0xFF, // call clean
+                     0x85, 0xC0,                   // test eax, eax
+                     0x74, 0x10,                   // je +16
+                     0xF3, 0x0F, 0x10, 0x43, 0x04, // movss xmm0, [rbx+4]
+                     0xF3, 0x0F, 0x58, 0xC0,       // addss xmm0, xmm0
+                     0xB8, 0x02, 0x00, 0x00, 0x00, // mov eax, 2
+                     0xEB, 0x05,                   // jmp +5
+                     0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+                     0x41, 0x5D,                   // pop r13
+                     0x41, 0x5C,                   // pop r12
+                     0x5B,                         // pop rbx
+                     0xC3});                       // ret
+  put(Code, Twice, {0x48, 0x83, 0xEC, 0x08,        // sub rsp, 8
+                    0xE8, 0x97, 0xFF, 0xFF, 0xFF,  // call choose
+                    0x48, 0x83, 0xF8, 0x02,        // cmp rax, 2
+                    0x75, 0x06,                    // jne +6
+                    0xF3, 0x0F, 0x2C, 0xC0,        // cvttss2si eax, xmm0
+                    0xEB, 0x05,                    // jmp +5
+                    0xB8, 0xFF, 0xFF, 0xFF, 0xFF,  // mov eax, -1
+                    0x48, 0x83, 0xC4, 0x08,        // add rsp, 8
+                    0xC3});                        // ret
+  const BinaryImage Img = makeImportImage(std::move(Code),
+                                          {{Moved, "moved"},
+                                           {Clean, "clean"},
+                                           {Choose, "choose"},
+                                           {Twice, "twice"}},
+                                          {});
+  for (const bool LLVM : {false, true}) {
+    const std::string Source = liftWhole(Img, LLVM);
+    SCOPED_TRACE(Source);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos);
+    for (const char *Name : {"moved", "clean"})
+      for (const char *Type : {"double ", "float ", "_e "})
+        EXPECT_EQ(Source.find(std::string(Type) + Name + "("),
+                  std::string::npos)
+            << Type << Name;
+    compileAndRun(Source + R"(
+struct item { int set; float value; long rest; };
+int main(void) {
+  struct item some = {1, 21.25f, 5}, none = {0, 3.5f, 6}, to = {9, 9, 9};
+  const intptr_t from = (intptr_t)&some, nil = (intptr_t)&none,
+                 out = (intptr_t)&to;
+  if ((int)twice(from, out, 0) != -1 || to.set != 1 || to.rest != 5)
+    return 1;
+  if ((int)twice(from, out, 1) != 42 || to.set != 0 || to.rest != 0)
+    return 2;
+  return (int)twice(nil, out, 1) == -1 && to.rest == 6 ? 0 : 3;
+}
+)");
+  }
+}
+
 TEST(SysVCallContract, ASignFlipOfAConversionTakesNoFloat) {
   // scale(out, m, e, neg) scales (double)m by out[1] one way or the other and
   // flips its sign with the 16-byte mask at out[2].  The conversions keep

@@ -481,8 +481,8 @@ ExprPtr MedToHighConverter::medvarToExpr(const MedVar &V) {
   // The proven GOT base of an unlinked i386 object is address zero.
   if (I386GotBase.count(varKey(V)))
     return HighExpr::makeConst(0, V.Size, ConstantAddressProvenance::Scalar);
-  // So is what nothing computed for a pair's high register where no caller
-  // reads it.
+  // So is what nothing computed for a record's second register where no
+  // caller reads it.
   if (!V.isConst() && UnsetHighValues.count(varKey(V)))
     return HighExpr::makeConst(0, V.Size, ConstantAddressProvenance::Scalar);
   // A proven get-PC value is the return address its call pushed, and a
@@ -1288,11 +1288,9 @@ void MedToHighConverter::buildExpressions(const MedFunc &Med) {
   collectI386GotBase(Med);
   collectI386PcRootedValues(Med);
   UnsetHighValues.clear();
-  if (const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
-      Med.UnsetRecordFieldsUnread && Registers.IntReturnRegs.size() >= 2)
-    for (const MedVar &Value : unknownValuesOf(Med, Registers.IntReturnRegs[1],
-                                               Registers.PointerSize))
-      UnsetHighValues.insert(varKey(Value));
+  for (const MedVar &Value :
+       unreadUnsetValuesOf(Med, getTargetRegInfo(TargetArch)))
+    UnsetHighValues.insert(varKey(Value));
   for (const auto &Block : Med.Blocks)
     for (const auto &Op : Block.Ops)
       if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&

@@ -1398,6 +1398,9 @@ the return lowering gives a return no path writes it on zero
 the LLVM route's unwritten field. Without
 the proof, gimli's `build_id` and rustc-demangle's `basic_type` were
 refused, and the joined returns printed their unknown halves.
+The second field may also be a float in XMM0, as Rust returns `Option<f64>`:
+`None` leaves there what an earlier call did, and both routes read zero for it
+under the same proof (`unreadUnsetValuesOf`).
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or
