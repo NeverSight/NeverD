@@ -26181,7 +26181,9 @@ validation uses byte-sized differences from ASCII zero and A. The lexer
 rescans a rejected block one byte at a time to preserve the token boundary.
 When decoding a wide literal from the low end, equal adjacent blocks of
 16 hex digits share the previous limb value. The high fragment is read
-separately before the declared width truncates it.
+separately before the declared width truncates it. When printing, a full
+limb of zeros or ones becomes a run of 16 identical hex digits. The top
+partial limb still determines the leading digit.
 Region candidates are independently proved over the completed abstraction,
 then instantiated with that abstraction's hidden-input mapping. The identity
 holds for arbitrary independent inputs, so restoring related sources cannot
@@ -26439,7 +26441,18 @@ each coefficient must account for the bits actually shifted out of its
 factors, including the last partial limb. An in-place mask contributes
 its original bit position to the box but no shift to the coefficient.
 For example, `(x >> 3) & 0x30` covers bits 7 and 8 while only three
-bits need restoring. Whole factors cover the full word, so some rows
+bits need restoring.
+
+A field can pass through several masks, shifts, extracts and extensions.
+Read it from the product back to the input. Intersect masks in the current
+coordinates, and translate both endpoints for every discarded low bit.
+Zero extension contributes no bits above the narrow input. Arithmetic
+shift at full width loses its sign padding when the shift is restored.
+At a narrower width that padding must be outside the selected interval.
+A full-width extension can itself remain an opaque input when the inner
+expression has no full-width source.
+
+Whole factors cover the full word, so some rows
 can partition a word and others leave it intact. The simplifier keeps
 common factors with their multiplicities and expands just the box corners:
 taking an upper endpoint reverses the sign. Corners vanish once their coordinates
@@ -26461,15 +26474,22 @@ The work budget covers the operand index, streamed blocks of coefficients
 and masks, and each live corner. The table limit bounds the corner map and
 the optional shared scratch row. A bounded, per-sum table of checked
 mask intervals is also included in this limit. Its key is the complete
-constant identity; shifts and input words are read separately.
+constant identity. A second bounded table stores complete decoded fields
+by operand identity, so a hit there can also reuse the input and shift.
+A collision in either table requires decoding the new entry.
 An uncovered live upper corner or a mismatching low limb on all-ones
 inputs rejects an incomplete grid early. Neither check accepts a result.
 
 For this direct reading only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.
-After undoing the shifts, the check groups consecutive identical unsigned
-intervals with multi-limb weights. It scales each distinct endpoint choice
-once at full precision, without using the proposed cell multiplicities.
+It reconstructs the selection by projecting a bit mask back through the
+operations, independently of the interval reader. After undoing the shifts,
+it groups consecutive identical unsigned intervals with multi-limb weights.
+It scales each distinct endpoint choice once without using the proposed
+cell multiplicities. For a suffix product with at least `s` low zero bits,
+the coefficient matters only modulo `2^(width-s)`. The endpoints determine
+`s`, so all contributions to the same key use the same precision. Native
+weights keep at least one limb. This still checks every bit of the result.
 The general suffix solver cannot certify its own answers this way.
 An incomplete check keeps the entire requested assignment stream.
 

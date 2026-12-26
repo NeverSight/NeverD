@@ -1399,6 +1399,114 @@ TEST(SymMBAObservedWindow, DistributesSharedFactorsAcrossAlignedCells) {
   EXPECT_EQ(Eval(Partial.Expr), Eval(Bad));
 }
 
+TEST(SymMBAObservedWindow, NestedFieldsRetainTheLastObservableWeightBit) {
+  for (unsigned W : {257u, 1025u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    const unsigned A = W / 3, B = W / 4, S = 3;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Low = [&](SymRef V, unsigned N) {
+      return C.mkAnd(V, C.mkConst(llvm::APInt::getLowBitsSet(W, N)));
+    };
+    auto High = [&](SymRef V, unsigned N) {
+      return C.mkAnd(V, C.mkConst(llvm::APInt::getHighBitsSet(W, W - N)));
+    };
+    // X keeps A-S low zeros after both masks. Y is shifted twice:
+    // first by extraction, then at the narrower width before widening.
+    auto XL = Low(X, A), YL = Low(Y, B);
+    auto XH = High(C.mkLShr(High(X, A - 5), C.mkConst(W, S)), A - S);
+    auto Part = C.mkExtract(Y, B / 2, W - B / 2);
+    auto YH = C.mkZExt(C.mkLShr(Part, C.mkConst(C.width(Part), B - B / 2)), W);
+    auto K = llvm::APInt::getBitsSet(W, 5, W - 7);
+    K.setBit(0);
+    auto Expected = C.mkMul({C.mkConst(K), X, Y});
+    auto Row = [&](const llvm::APInt &Corner) {
+      return C.mkAdd({C.mkMul({C.mkConst(K), XL, YL}),
+                      C.mkMul({C.mkConst(K.shl(S)), XH, YL}),
+                      C.mkMul({C.mkConst(K.shl(B)), XL, YH}),
+                      C.mkMul({C.mkConst(Corner), XH, YH})});
+    };
+    const unsigned Bits = W - (A - S);
+    auto Corner = K.shl(S + B);
+    auto Source = Row(Corner);
+    auto Dead = Row(Corner ^ llvm::APInt::getOneBitSet(W, Bits));
+    auto Live = Row(Corner ^ llvm::APInt::getOneBitSet(W, Bits - 1));
+    MBAOptions Opts;
+    Opts.MaxWork = 512;
+    EXPECT_TRUE(detail::proveBandProduct(C, Source, Expected, Opts));
+    EXPECT_TRUE(detail::proveBandProduct(C, Dead, Expected, Opts));
+    EXPECT_FALSE(detail::proveBandProduct(C, Live, Expected, Opts));
+    for (auto Root : {Source, Dead}) {
+      auto R = simplifyMBADeep(C, Root, Opts);
+      EXPECT_EQ(R.Expr, Expected);
+      EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+      EXPECT_LT(R.Work, Opts.MaxWork);
+    }
+    Opts.VerifySamples = 0;
+    auto Eval = [&](SymRef E) {
+      return SymEvalPlan(C, E).eval(
+          {llvm::APInt::getOneBitSet(W, A), llvm::APInt::getOneBitSet(W, B)});
+    };
+    EXPECT_NE(Eval(Live), Eval(Expected));
+    EXPECT_EQ(Eval(simplifyWindow(C, Live, Opts)), Eval(Live));
+  }
+}
+
+TEST(SymMBAObservedWindow, NestedArithmeticShiftKeepsNarrowSignFill) {
+  constexpr unsigned W = 97;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Digit = C.mkAShr(C.mkExtract(X, 2, 4), C.mkConst(4, 1));
+  auto XL = C.mkAnd(X, C.mkConst(W, 7));
+  auto XH = C.mkAnd(X, C.mkConst(llvm::APInt::getHighBitsSet(W, W - 6)));
+  auto YL = C.mkAnd(Y, C.mkConst(W, 31));
+  auto YH = C.mkAnd(Y, C.mkConst(llvm::APInt::getHighBitsSet(W, W - 5)));
+  auto Row = [&](SymRef Middle) {
+    auto Scaled = C.mkMul(C.mkConst(W, 8), C.mkZExt(Middle, W));
+    return C.mkAdd({C.mkMul(XL, Y), C.mkMul(XH, Y), C.mkMul(Scaled, YL),
+                    C.mkMul(Scaled, YH)});
+  };
+  auto Clipped = Row(C.mkAnd(Digit, C.mkConst(4, 7)));
+  auto Filled = Row(Digit), Expected = C.mkMul(X, Y);
+  MBAOptions Opts;
+  Opts.MaxWork = 512;
+  EXPECT_TRUE(detail::proveBandProduct(C, Clipped, Expected, Opts));
+  EXPECT_FALSE(detail::proveBandProduct(C, Filled, Expected, Opts));
+  Opts.VerifySamples = 0;
+  EXPECT_EQ(simplifyWindow(C, Clipped, Opts), Expected);
+  // The narrow shift copies bit 5 to bit 6 before zero extension.
+  auto Eval = [&](SymRef E) {
+    return SymEvalPlan(C, E).eval({llvm::APInt(W, 0x20), llvm::APInt(W, 1)});
+  };
+  EXPECT_EQ(Eval(Expected), llvm::APInt(W, 0x20));
+  EXPECT_EQ(Eval(Filled), llvm::APInt(W, 0x60));
+  EXPECT_EQ(Eval(simplifyWindow(C, Filled, Opts)), Eval(Filled));
+}
+
+TEST(SymMBAObservedWindow, NestedProductsRetainAnUnsplitExtendedFactor) {
+  constexpr unsigned W = 129;
+  SymContext C;
+  auto Narrow = C.mkVar("u", 17);
+  auto Wide = C.mkVar("v", 257);
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto Low = C.mkConst(llvm::APInt::getLowBitsSet(W, 65));
+  auto High = C.mkConst(llvm::APInt::getHighBitsSet(W, W - 65));
+  auto XL = C.mkAnd(X, Low), YL = C.mkAnd(Y, Low);
+  for (auto U :
+       {C.mkZExt(Narrow, W), C.mkZExt(C.mkAShr(Narrow, C.mkConst(17, 1)), W),
+        C.mkZExt(C.mkAnd(Narrow, C.mkConst(17, 5)), W),
+        C.mkExtract(Wide, 7, W)}) {
+    auto Source =
+        C.mkAdd({C.mkMul({U, XL, YL}), C.mkMul({U, C.mkAnd(X, High), YL}),
+                 C.mkMul({U, XL, C.mkAnd(Y, High)})});
+    MBAOptions Opts;
+    Opts.MaxWork = 128;
+    auto R = simplifyMBADeep(C, Source, Opts);
+    EXPECT_EQ(R.Expr, C.mkMul({U, X, Y}));
+    EXPECT_LT(R.Work, Opts.MaxWork);
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

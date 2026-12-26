@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -100,6 +101,11 @@ void appendDigits(std::string &Out, const llvm::APInt &V) {
   for (; End >= 16; ++I) {
     const uint64_t Word = V.getRawData()[I];
     End -= 16;
+    // Zero padding and solid mask runs need no nibble conversion.
+    if (Word == 0 || Word == UINT64_MAX) {
+      std::memset(Out.data() + Start + End, Word ? 'F' : '0', 16);
+      continue;
+    }
     writeEightHexDigits(Out.data() + Start + End,
                         static_cast<uint32_t>(Word >> 32));
     writeEightHexDigits(Out.data() + Start + End + 8,
