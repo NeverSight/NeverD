@@ -86,6 +86,7 @@ struct Choice {
   QString Command, Aliases;
   std::function<void()> Details = {};
   QString Summary = {};
+  QString FullTitle = {}, Trailing = {};
 };
 enum class PathKind { None, File, Directory, Save };
 struct Option {
@@ -216,7 +217,8 @@ private:
   int ReaderWidth = 0;
   bool ReaderFinding = false;
   int ReaderStart = 0;
-  QList<qsizetype> ReaderHits;
+  // Half-open UTF-8 byte ranges in the displayed reader body.
+  QList<std::pair<qsizetype, qsizetype>> ReaderHits;
   QString ReaderQuery;
   qint64 ReaderMatch = -1;
   // Keys belong to one details page, and never fire while typing a filter.

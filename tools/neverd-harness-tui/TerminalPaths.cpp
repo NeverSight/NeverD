@@ -124,10 +124,7 @@ void WorkspaceScreen::showDirectory() {
   for (int row = 0; row < Directory.rowCount(); ++row) {
     const auto name = Directory.nameAt(row);
     const bool folder = Directory.folderAt(row);
-    const auto caption =
-        folder ? name + "/"
-               : name + "   ·   " +
-                     Directory.data(Directory.index(row), sizeRole).toString();
+    const auto caption = folder ? name + "/" : name;
     choose(caption, [this, row] {
       const auto path =
           QDir(Directory.location()).absoluteFilePath(Directory.nameAt(row));
@@ -136,6 +133,10 @@ void WorkspaceScreen::showDirectory() {
       else
         finishPath(path);
     });
+    Choices.back().FullTitle = caption;
+    if (!folder)
+      Choices.back().Trailing =
+          Directory.data(Directory.index(row), sizeRole).toString();
   }
 }
 

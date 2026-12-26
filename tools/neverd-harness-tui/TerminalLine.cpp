@@ -92,6 +92,11 @@ ftxui::Element terminalLine(std::string_view value, std::size_t begin,
     if (auto line = visualLine(value, begin, end))
       return line;
 #endif
+  return sourceLine(value, begin, end);
+}
+
+ftxui::Element sourceLine(std::string_view value, std::size_t begin,
+                          std::size_t end) {
   if (begin >= end)
     return text(value);
   return hbox({text(value.substr(0, begin)),

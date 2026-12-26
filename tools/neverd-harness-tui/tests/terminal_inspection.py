@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import F4, SAMPLE_INSTRUCTION, Workspace, native_elf, run_fixture, terminal
+from terminal_syntax import capture, highlighted
 from terminal_workspace import command, ESC
 
 
@@ -65,8 +66,16 @@ def check_references(tui, root, ws, address, original):
         assert '"columns"' not in screen
         view.resize(38, 22)
         view.expect("Outgoing references", "0x401020", "notes.md:21")
-        view.write(b"\x06notes.md")
-        view.expect("1/1", "notes.md:21")
+        hit = capture(view, b"\x06" + "示例".encode(), "1/1", "Find  示例")
+        highlighted(hit, "示例".encode())
+        # The object header contains the inspected address (0x400078).
+        # Search only the two addresses that belong to the reference rows.
+        view.write(b"\x150x401\r")
+        view.expect("2/2", "Find  0x401")
+        view.resize(76, 23)
+        view.expect("2/2", "notes.md:21")
+        view.write(b"\x15notes.md")
+        view.expect("1/1", "Find  notes.md")
         view.write(ESC)
         view.expect("R Show raw data")
         view.write(b"R")

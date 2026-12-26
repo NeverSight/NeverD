@@ -5,7 +5,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import Workspace, run_fixture, stream, terminal
-from terminal_workspace import CTRL_K, ESC, command
+from terminal_syntax import capture, highlighted
+from terminal_workspace import CTRL_K, CTRL_P, ESC, command
 
 F6, RIGHT, CTRL_U = b"\x1b[17~", b"\x1b[C", b"\x15"
 
@@ -30,6 +31,10 @@ def exercise(tui, cli, root, server):
         ws.close()
     with terminal(tui, root, columns=64, rows=22) as view:
         view.expect("Current chat", "Current draft")
+        keys = capture(view, CTRL_P + b"/pre", "/preview", "/pre▎")
+        highlighted(keys, b"pre")
+        view.write(ESC)
+        view.expect("Current draft")
         view.write(CTRL_K + b"zebra plan")
         view.expect("zebra plan", "…", "F6", "zebra", "book")
         view.write(b" unrelated")
@@ -41,7 +46,7 @@ def exercise(tui, cli, root, server):
         view.write(b"pin conversation\r")
         view.expect("zebra plan", "F6")
         view.write(RIGHT + CTRL_U)
-        pinned = view.expect("Meeting long", "Pinned")
+        pinned = view.expect("Meeting long", "Pinned", "zebra", "#" + secondary[:8])
         assert "Current chat  ·" not in pinned
         view.write(F6 + b"rename\r")
         view.expect("Rename conversation")

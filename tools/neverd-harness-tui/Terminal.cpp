@@ -252,8 +252,8 @@ Element menuRow(const QString &value, bool selected, const QString &query = {},
     const auto shortcut = key && columns(first) <= 7 ? first : QString{};
     const auto caption =
         shortcut.isEmpty() ? value : value.mid(first.size()).trimmed();
-    name = hbox({label(shortcut) | color(selected ? Accent : Muted) |
-                     size(WIDTH, EQUAL, 9),
+    name = hbox({pickerLabel(shortcut, query, 9) |
+                     color(selected ? Accent : Muted) | size(WIDTH, EQUAL, 9),
                  pickerLabel(caption, query, width - 12)});
   } else {
     name = pickerLabel(value, query, width - 3);
@@ -1437,7 +1437,7 @@ static Element readingRow(const Line &line, qsizetype begin = 0,
 }
 
 Element WorkspaceScreen::transcript(int width, int rows) {
-  const int margin = width >= 60 ? 2 : 0;
+  const int margin = width >= 60 || Current == Page::Reader ? 2 : 0;
   width -= 2 * margin;
   if (TranscriptDirty || TranscriptWidth != width) {
     // Preserve the first visible passage when resizing or opening split
@@ -1923,6 +1923,8 @@ Element WorkspaceScreen::pickerView(int width, int height) {
   // excerpts can use the entire terminal.
   if (Current == Page::Commands && Slash)
     prompt = "/" + Filter + "▎";
+  else if (!Filter.isEmpty())
+    prompt += "▎";
   const bool compact =
       !finding && Current != Page::Options && EvidenceId.isEmpty();
   const int available = width >= 60 ? width - 4 : width;
@@ -1930,8 +1932,8 @@ Element WorkspaceScreen::pickerView(int width, int height) {
       compact ? std::min(available, Current == Page::Commands ? 88 : 96)
               : available;
   Elements rows;
-  const auto title =
-      terminalLine(clipped(plain(Title), column)) | bold | color(Accent);
+  const auto title = terminalLine(clipped(plain(Title), column, Browsing)) |
+                     bold | color(Accent);
   auto filter =
       terminalLine(clipped(plain(prompt), column, true)) | color(Muted);
   if (string_width((Title + "  " + prompt).toStdString()) <= column) {
@@ -1949,10 +1951,19 @@ Element WorkspaceScreen::pickerView(int width, int height) {
   const int count =
       static_cast<int>(finding ? SearchHits.size() : matching.size());
   Selected = std::clamp(Selected, 0, std::max(0, count - 1));
-  const auto summary = !finding && count && height >= 10
-                           ? Choices[matching[Selected]].Summary
-                           : QString{};
-  const auto notes = summary.split('\n', Qt::SkipEmptyParts);
+  QStringList notes;
+  if (!finding && count && height >= 10) {
+    const auto &choice = Choices[matching[Selected]];
+    notes = choice.Summary.split('\n', Qt::SkipEmptyParts);
+    // Keep the distinguishing suffix of a long chat title visible even
+    // when two conversations have the same prefix.
+    if (!choice.FullTitle.isEmpty() &&
+        columns(choice.FullTitle) + columns(choice.Trailing) + 5 > column)
+      notes.prepend(choice.FullTitle);
+    if (Current == Page::Commands && count == 1 &&
+        columns(choice.Label) + columns(choice.Command) + 6 > column)
+      notes.prepend(choice.Label);
+  }
   const int reserve = notes.isEmpty() ? 0 : static_cast<int>(notes.size()) + 1;
   PageRows = std::max(1, height - static_cast<int>(rows.size()) - reserve);
   if (count == 0 && (!finding || !Filter.isEmpty()))
@@ -1968,17 +1979,23 @@ Element WorkspaceScreen::pickerView(int width, int height) {
     const auto *choice = finding ? nullptr : &Choices[matching[i]];
     const auto command =
         Current == Page::Commands ? choice->Command : QString{};
-    const auto token = command.isEmpty() ? QString{} : " /" + command + " ";
+    const auto token = choice && !choice->Trailing.isEmpty()
+                           ? "  " + choice->Trailing + " "
+                       : command.isEmpty() ? QString{}
+                                           : " /" + command + " ";
     const auto space = std::max(5, column - columns(token));
     const auto query = Current == Page::Commands && Filter.startsWith('/')
                            ? Filter.mid(1)
                            : Filter;
+    const bool argument = !command.isEmpty() &&
+                          (Slash || Filter.startsWith('/')) &&
+                          query.startsWith(command + " ", Qt::CaseInsensitive);
     const auto caption = finding ? searchLabel(i, column) : choice->Label;
-    auto row = menuRow(caption, Selected == i, query, space,
-                       Current == Page::Commands);
+    auto row = menuRow(caption, Selected == i, argument ? QString{} : query,
+                       space, Current == Page::Commands);
     if (!token.isEmpty()) {
-      row = hbox(
-          {row | xflex, label(token) | color(Selected == i ? Accent : Muted)});
+      const auto key = pickerLabel(token, argument ? command : query, 0);
+      row = hbox({row | xflex, key | color(Selected == i ? Accent : Muted)});
       if (Selected == i)
         row |= bgcolor(Selection);
     }
@@ -2012,6 +2029,7 @@ Element WorkspaceScreen::readerView(int width, int height) {
   const int margin = width >= 60 ? 2 : 0;
   const int bodyWidth = (split ? width - width / 2 - 1 : width) - 2 * margin;
   PageRows = std::max(1, height - 2);
+  const bool resized = ReaderWidth != bodyWidth;
   const bool reflow = ReaderLayout && LayoutWidth != bodyWidth;
   if (reflow) {
     LayoutWidth = bodyWidth;
@@ -2024,8 +2042,15 @@ Element WorkspaceScreen::readerView(int width, int height) {
   } else {
     wrapReader(bodyWidth);
   }
-  if (reflow && ReaderFinding)
-    readerSearch();
+  if (ReaderFinding && resized) {
+    const auto previous = ReaderMatch;
+    if (reflow)
+      readerSearch();
+    if (previous >= 0 && !ReaderHits.isEmpty()) {
+      ReaderMatch = std::min<qsizetype>(previous, ReaderHits.size() - 1);
+      findAgain(0);
+    }
+  }
   ReaderTop =
       std::clamp(ReaderTop, 0,
                  std::max(0, static_cast<int>(ReaderLines.size()) - PageRows));
@@ -2047,17 +2072,18 @@ Element WorkspaceScreen::readerView(int width, int height) {
        i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
        ++i) {
     const auto &line = ReaderLines[i];
-    auto row =
-        evidence && line.Colors.empty() ? text(line.Text) : readingRow(line);
+    qsizetype begin = 0, end = 0;
+    if (ReaderFinding && ReaderMatch >= 0 && ReaderMatch < ReaderHits.size()) {
+      const auto [start, finish] = ReaderHits[ReaderMatch];
+      const auto length = static_cast<qsizetype>(line.Text.size());
+      begin = std::clamp(start - line.SourceOffset, qsizetype{0}, length);
+      end = std::clamp(finish - line.SourceOffset, qsizetype{0}, length);
+    }
+    auto row = evidence && line.Colors.empty()
+                   ? sourceLine(line.Text, begin, end)
+                   : readingRow(line, begin, end);
     if (evidence && i == 0)
       row |= bold;
-    if (ReaderFinding && ReaderMatch >= 0 && ReaderMatch < ReaderHits.size()) {
-      const auto pos = ReaderHits[ReaderMatch];
-      if (ReaderLines[i].SourceOffset <= pos &&
-          (static_cast<size_t>(i + 1) == ReaderLines.size() ||
-           ReaderLines[i + 1].SourceOffset > pos))
-        row |= bgcolor(Selection) | bold;
-    }
     rows.push_back(std::move(row));
   }
   const std::string gutter(margin, ' ');
@@ -2138,7 +2164,7 @@ Element WorkspaceScreen::fileView(int width, int height) {
                                       : Gold);
         prefix =
             clickable(std::move(prefix), QString::number(mark.x()),
-                      [this, row = mark.x()] {
+                      [this, row = Git.workingHunk(source.Number, false)] {
                         if (reviewingFile())
                           gitBlock(row, [this] { openBuffer(BufferPath); });
                       });
@@ -2277,7 +2303,8 @@ Element WorkspaceScreen::render() {
            guiText("CodeEditor", "Find") + "   Ctrl-G " +
            guiText("EditorWorkspace", "Line %1").arg("…") + "   Ctrl-T " +
            guiText("Main", "Project files") + "   " +
-           TerminalText::tr("Esc Chat");
+           (Back ? "Esc " + guiText("PathDialog", "Back")
+                 : TerminalText::tr("Esc Chat"));
     if (reviewingFile())
       hint = "F7 " + guiText("CodeEditor", "Next change") + "   F8 " +
              guiText("CodeEditor", "Previous change") + "   " + hint;

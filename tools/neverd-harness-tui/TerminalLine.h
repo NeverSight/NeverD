@@ -13,6 +13,10 @@
 
 namespace neverd::harness {
 
+/// Keep stored evidence in source order, even in visual bidi mode.
+ftxui::Element sourceLine(std::string_view value, std::size_t begin,
+                          std::size_t end);
+
 /// Display a line, optionally highlighting a range of its logical UTF-8 bytes.
 ftxui::Element terminalLine(std::string_view value, std::size_t begin = 0,
                             std::size_t end = 0);

@@ -69,9 +69,10 @@ void WorkspaceScreen::readerSearch() {
     if (hit < 0)
       break;
     bytes += QStringView(body).sliced(pos, hit - pos).toUtf8().size();
-    ReaderHits.push_back(bytes);
+    const auto start = bytes;
     pos = hit + ReaderQuery.size();
     bytes += QStringView(body).sliced(hit, ReaderQuery.size()).toUtf8().size();
+    ReaderHits.emplaceBack(start, bytes);
   }
   if (!ReaderHits.isEmpty())
     findAgain(1);
@@ -81,7 +82,7 @@ void WorkspaceScreen::findAgain(int step) {
   if (ReaderHits.isEmpty() || ReaderLines.empty())
     return;
   ReaderMatch = (ReaderMatch + step + ReaderHits.size()) % ReaderHits.size();
-  const auto hit = ReaderHits[ReaderMatch];
+  const auto hit = ReaderHits[ReaderMatch].first;
   const auto line =
       std::upper_bound(ReaderLines.begin(), ReaderLines.end(), hit,
                        [](qsizetype value, const Line &line) {

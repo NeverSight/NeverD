@@ -235,8 +235,10 @@ void WorkspaceScreen::sessions(QString filter) {
                [this, projectId, id] { openSession(projectId, id); });
         Choices.back().Aliases =
             projectId + " " + id + " " + field(project, "directory");
+        Choices.back().FullTitle = parts.first();
         QStringList detail{field(project, "name"),
-                           localStamp(field(row, "lastMessageAt"))};
+                           localStamp(field(row, "lastMessageAt")),
+                           "#" + id.left(8)};
         detail.removeAll({});
         Choices.back().Summary =
             detail.join("  ·  ") + "\n" +

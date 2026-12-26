@@ -28,6 +28,13 @@ def capture(view, keys, *expected):
     return bytes(output)
 
 
+def highlighted(output, token):
+    if os.name == "nt":
+        return  # ConPTY can rewrite SGR. Its checks use the rendered text.
+    highlight = rb"\x1b\[(?:[0-9]+;)*7(?:;[0-9]+)*m(?:\x1b\[[0-9;]*m)*"
+    assert re.search(highlight + re.escape(token), output), (token, output[-1800:])
+
+
 def colored(output, token):
     # ConPTY can quantize or coalesce SGR. Check text and navigation there.
     if os.name != "nt":
