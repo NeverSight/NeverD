@@ -26149,7 +26149,9 @@ never cached. Partial known bits still cannot stand in for constant prefixes.
 Decimal literals are read in groups of up to 19 digits. Longer literals
 accumulate modulo the declared width, using a native limb for widths up to
 64 bits. Binary and hexadecimal literals use a native parse when they fit
-in one limb and an arbitrary-width parse for larger values.
+in one limb and an arbitrary-width parse for larger values. Hexadecimal
+validation uses byte-sized differences from ASCII zero and A. The lexer
+rescans a rejected block one byte at a time to preserve the token boundary.
 Region candidates are independently proved over the completed abstraction,
 then instantiated with that abstraction's hidden-input mapping. The identity
 holds for arbitrary independent inputs, so restoring related sources cannot

@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 
 namespace neverd::symbolic::detail {
 
@@ -24,10 +25,13 @@ namespace {
 
 bool isDigit(char C) { return C >= '0' && C <= '9'; }
 
-bool isHexDigit(unsigned C) {
-  // Fold ASCII case. Both range tests are unsigned and independent, so a
-  // run of digits and letters can be checked together.
-  return (C - '0' < 10) | ((C | 0x20U) - 'a' < 6);
+bool isHexDigit(uint8_t C) {
+  // Keep both differences in byte lanes. Relative to 'A', the two
+  // letter ranges start at 0 and 32. Clear only the case bit so a
+  // non-ASCII byte cannot alias either range.
+  const uint8_t Digit = C - '0';
+  const uint8_t Letter = (C - 'A') & 0xdf;
+  return (Digit < 10) | (Letter < 6);
 }
 
 bool isRadixDigit(char C, unsigned Radix) {

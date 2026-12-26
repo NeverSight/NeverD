@@ -120,6 +120,22 @@ TEST(SymParseLexer, RepeatedAffineSumsKeepTheirClosingDelimiterAndDepth) {
   }
 }
 
+TEST(SymParseLexer, HexadecimalBlocksAcceptOnlyAsciiDigits) {
+  const std::string_view Hex = "0123456789abcdefABCDEF";
+  for (unsigned Lane = 0; Lane < 16; ++Lane) {
+    for (unsigned Byte = 0; Byte < 256; ++Byte) {
+      std::string Text = "0X" + std::string(39, 'a');
+      const char C = static_cast<char>(Byte);
+      Text[18 + Lane] = C;
+      detail::Lexer Lex(Text);
+      const auto N = Lex.take();
+      ASSERT_EQ(N.K, detail::Token::Number);
+      EXPECT_EQ(N.Digits.size(), Hex.find(C) == Hex.npos ? 16 + Lane : 39u)
+          << Byte << " at lane " << Lane;
+    }
+  }
+}
+
 TEST(SymParseLexer, UnknownBytesAdvanceAndKeepParserDiagnostics) {
   for (unsigned Byte : {0u, 0x80u, 0xffu}) {
     std::string Text(1, static_cast<char>(Byte));
