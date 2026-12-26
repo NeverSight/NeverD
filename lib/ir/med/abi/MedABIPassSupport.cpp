@@ -26,6 +26,7 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedGoResults.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -2397,8 +2398,23 @@ bool goIndirectCallTakesStackArguments(const BinaryImage &Img,
   return Context && callsThroughFuncValue(Block, CallIdx, *Context, &Func);
 }
 
+bool isEntryValueOf(const MedFunc &Func, const MedVar &V, uint64_t Reg,
+                    MedDefSiteIndex &Definitions) {
+  if (V.RegOff != Reg)
+    return false;
+  if (V.Kind == MedVar::Param)
+    return true;
+  if (V.Kind != MedVar::Reg)
+    return false;
+  if (V.SSAVer < 0 || isEntryLiveInValue(Func, V, Reg))
+    return true;
+  const MedDefSite Site = Definitions.find(V);
+  return V.SSAVer == 0 && !Site.Op && !Site.Phi && !Site.Ambiguous;
+}
+
 bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
-                   const ValuesLeftByCalls &LeftByCalls) {
+                   const ValuesLeftByCalls &LeftByCalls,
+                   MedDefSiteIndex &Definitions) {
   using Key = std::tuple<int, int, int, uint64_t, uint16_t>;
   auto keyOf = [](const MedVar &Value) {
     return Key{static_cast<int>(Value.Kind), Value.Id, Value.SSAVer,
@@ -2407,10 +2423,12 @@ bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
   auto unset = [&](const MedVar &Value) {
     if (Value.Kind == MedVar::Unspecified || LeftByCalls.contains(Value))
       return true;
-    return Value.Kind == MedVar::Reg && Value.SSAVer == 0 &&
-           llvm::none_of(Func.Params, [&](const MedVar &Param) {
-             return Param.RegOff == Value.RegOff;
-           });
+    return Value.Kind == MedVar::Reg &&
+           llvm::none_of(Func.Params,
+                         [&](const MedVar &Param) {
+                           return Param.RegOff == Value.RegOff;
+                         }) &&
+           isEntryValueOf(Func, Value, Value.RegOff, Definitions);
   };
   // The PHIs, by the value each defines, once a value may be one.
   std::map<Key, const PhiNode *> Joins;

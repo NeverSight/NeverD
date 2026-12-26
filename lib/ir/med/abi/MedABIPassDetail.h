@@ -51,6 +51,7 @@ namespace neverd {
 
 struct BinaryImage;
 struct RelocationEntry;
+class MedDefSiteIndex;
 class MedEntryStackOffsets;
 class ValuesLeftByCalls;
 
@@ -327,6 +328,13 @@ bool goIndirectCallTakesStackArguments(const BinaryImage &Img,
                                        const MedFunc &Func,
                                        const MedBlock &Block, size_t CallIdx);
 
+/// Whether \p V is what register \p Reg held when \p Func was entered: a
+/// parameter, the seed that names the incoming value, or a version of it no
+/// operation defines.  The first write of a register that no way reads before
+/// it has version zero like the incoming value, and is none.
+bool isEntryValueOf(const MedFunc &Func, const MedVar &V, uint64_t Reg,
+                    MedDefSiteIndex &Definitions);
+
 /// Whether \p Func set \p V, a value reaching a call, on every way to it.
 /// \p V and each value a PHI joins into it, directly or through other joins,
 /// is neither the register as \p Func was entered, where no parameter of it
@@ -334,7 +342,8 @@ bool goIndirectCallTakesStackArguments(const BinaryImage &Img,
 /// sets an argument on every way to its call: a callee that read the register
 /// would read nothing on the way that leaves it.
 bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
-                   const ValuesLeftByCalls &LeftByCalls);
+                   const ValuesLeftByCalls &LeftByCalls,
+                   MedDefSiteIndex &Definitions);
 
 /// Physical first argument of a vfptr slot `(*(*obj + imm))`, including slot
 /// zero without an ADD. Both loads must sit in \p Blk before \p CallIdx, and

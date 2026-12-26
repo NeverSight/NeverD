@@ -4402,7 +4402,7 @@ void recoverCallAbi(
         // function was entered with and what a call before it left on the
         // other way.
         if (GoRegisterCall &&
-            !setOnEveryWay(Func, Best->Output, callLeftovers()))
+            !setOnEveryWay(Func, Best->Output, callLeftovers(), DefSites))
           break;
         Found[K] = Best->Output;
         FoundMask[K] = true;
@@ -5827,7 +5827,7 @@ void recoverCallAbi(
             // A call into Go code takes no join of an entry value where no
             // parameter arrives either (setOnEveryWay).
             if (V && GoRegisterCall &&
-                !setOnEveryWay(Func, *V, callLeftovers()))
+                !setOnEveryWay(Func, *V, callLeftovers(), DefSites))
               V.reset();
           }
           if (!V && !Clobber)
