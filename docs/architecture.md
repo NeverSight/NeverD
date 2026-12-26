@@ -26411,8 +26411,17 @@ with their multiplicities and expands just the box corners: taking an
 upper endpoint reverses the sign. Corners vanish once their coordinates
 and the trailing zeros of `K` reach the word width. Only a unit balance
 at the origin and zero everywhere else reconstruct the whole product.
+
+If a word occurs on several axes, only its own endpoints commute. A cell
+can carry several copies when the corresponding products were combined.
+The low bits of the odd part of the origin scale propose a multiplicity,
+bounded by the number of permutations. Every coefficient limb must still
+match the shifted, scaled count. Equal intervals expand by the binomial
+rule. A residual count at a corner is harmless only if its trailing zeros,
+the endpoint positions and the scale already reach the result width.
 The work budget covers the operand index, streamed blocks of coefficients
-and masks, and each live corner. The table limit bounds the corner map.
+and masks, and each live corner. The table limit bounds the corner map and
+the optional shared scratch row.
 
 For this direct reading only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.

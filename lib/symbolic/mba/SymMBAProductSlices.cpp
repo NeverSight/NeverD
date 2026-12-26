@@ -239,6 +239,16 @@ struct SliceSum {
       S %= 64;
       return (limb(I) << S) | (S && I ? limb(I - 1) >> (64 - S) : 0);
     }
+
+    // Low bits of the unaligned coefficient. A short prefix proposes
+    // a multiplicity; it never decides equality.
+    uint32_t lowPart(unsigned Start) const {
+      const unsigned I = Start / 64, S = Start % 64;
+      uint64_t V = limb(I) >> S;
+      if (S && I + 1 < Data.size())
+        V |= limb(I + 1) << (64 - S);
+      return uint32_t(V);
+    }
   };
 
   Literal coefficient(SymRef Term) const {
@@ -259,19 +269,92 @@ struct SliceSum {
     return (End - Mask.begin()) * 64 + std::countr_one(*End);
   }
 
+  struct Band {
+    static constexpr size_t Degree = limits::kMaxSliceProductFactors;
+    using Point = std::array<unsigned, Degree>;
+    using Run = std::pair<unsigned, unsigned>;
+    using Counts = std::map<Point, int64_t>;
+
+    Point Begin{}, End{};
+    std::array<SymRef, Degree> Masks{};
+    unsigned Shift = 0, Copies = 1;
+
+    // Verify K * Copies << Shift in the original width. Use a single
+    // reusable row only when the multiplier cannot be folded into Shift.
+    bool matches(Literal K, Literal C, size_t Words, uint64_t Last,
+                 llvm::SmallVectorImpl<uint64_t> &Scaled) const {
+      constexpr auto Block = limits::kWideMaskBlockLimbs;
+      Literal Scale = K;
+      unsigned Power = Shift;
+      if (std::has_single_bit(Copies)) {
+        Power += std::countr_zero(Copies);
+      } else if (K.Data.empty()) {
+        Scale.Unit = Copies;
+      } else {
+        Scaled.resize_for_overwrite(Words);
+        llvm::APInt::tcMultiplyPart(Scaled.data(), K.Data.data(), Copies, 0,
+                                    Words, Words, false);
+        Scale.Data = Scaled;
+      }
+      for (size_t Base = 0; Base < Words; Base += Block) {
+        uint64_t Different = 0;
+        for (size_t J = Base; J < std::min(Base + Block, Words); ++J) {
+          const auto Expected = Scale.shifted(J, Power);
+          Different |=
+              (Expected ^ C.limb(J)) & (J + 1 == Words ? Last : UINT64_MAX);
+        }
+        if (Different)
+          return false;
+      }
+      return true;
+    }
+
+    bool addCorners(llvm::ArrayRef<SymRef> Axes, llvm::ArrayRef<Run> Runs,
+                    unsigned Live, Counts &Balance, WorkBudget &Budget) const {
+      // Replacing a lower endpoint by its upper endpoint negates the
+      // contribution. Stop a whole subtree when its lowest bit is dead.
+      Point P = Begin;
+      auto Add = [&](auto &Self, size_t First, unsigned Start,
+                     int64_t Sign) -> bool {
+        if (!Budget.consume())
+          return false;
+        Point Key = P;
+        for (auto [A, E] : Runs)
+          std::sort(Key.begin() + A, Key.begin() + E);
+        Balance[Key] += Sign;
+        for (size_t D = First; D < Axes.size();) {
+          size_t Next = D + 1;
+          while (Next < Axes.size() && Axes[D] == Axes[Next] &&
+                 Begin[D] == Begin[Next] && End[D] == End[Next])
+            ++Next;
+          // Equal intervals contribute the binomial coefficients of
+          // (H(begin) - H(end))^n, not 2^n independent corners.
+          const unsigned Span = End[D] - Begin[D];
+          unsigned Offset = Start;
+          int64_t Count = Sign;
+          for (size_t I = D; I < Next && Span < Live - Offset; ++I) {
+            Offset += Span;
+            P[I] = End[I];
+            Count = -Count * int64_t(Next - I) / int64_t(I + 1 - D);
+            if (!Self(Self, Next, Offset, Count))
+              return false;
+          }
+          std::fill(P.begin() + D, P.begin() + Next, Begin[D]);
+          D = Next;
+        }
+        return true;
+      };
+      return Add(Add, 0, Shift, Copies);
+    }
+  };
+
   // When different words are split at unrelated boundaries, every
   // aligned product covers a box of bit positions. With a common scale
-  // K, expand its endpoints with unit signs instead of a full-width
+  // K, expand its endpoints with signed counts instead of a full-width
   // coefficient at every corner. Neighbouring boxes need not use the
   // same cuts in the other coordinates.
   SymRef joinBands(llvm::ArrayRef<SymRef> Terms) {
-    constexpr size_t Degree = limits::kMaxSliceProductFactors;
-    using Point = std::array<unsigned, Degree>;
-    struct Band {
-      Point Begin{}, End{};
-      std::array<SymRef, Degree> Masks{};
-      unsigned Shift = 0;
-    };
+    constexpr size_t Degree = Band::Degree;
     struct Axis {
       SymRef Word;
       unsigned Begin, End;
@@ -281,7 +364,7 @@ struct SliceSum {
     llvm::SmallVector<SymRef, Degree + 1> Common, Axes;
     SymRef Origin;
     // Coefficients and masks are read directly in contiguous blocks.
-    // There is no expanded coefficient matrix or width-sized temporary.
+    // A repeated word may need one scratch row for merged coefficients.
     constexpr auto Block = limits::kWideMaskBlockLimbs;
     const size_t Blocks = llvm::divideCeil(Words, Block);
     size_t Work = Terms.size() * (1 + Blocks);
@@ -294,7 +377,22 @@ struct SliceSum {
         return {};
       llvm::SmallVector<Axis, Degree> Fields;
       llvm::SmallVector<SymRef, Degree> Fixed;
-      for (auto V : unscaled(T)) {
+      // Compare a canonical common prefix as one block. Interleaved
+      // cofactors still have to match the same ordered multiset.
+      auto Factors = unscaled(T);
+      if (!Common.empty() && Factors.take_front(Common.size()).equals(Common)) {
+        ++Work;
+        Fixed.append(Common);
+        Factors = Factors.drop_front(Common.size());
+      }
+      SymRef Previous;
+      for (auto V : Factors) {
+        if (V == Previous) {
+          Fields.push_back(Fields.back());
+          continue;
+        }
+        Previous = V;
+        ++Work;
         auto Op = Ctx.op(V);
         if (Op == SymOp::ZExt && Ctx.op(Ctx.operand(V, 0)) == SymOp::Extract) {
           auto E = Ctx.operand(V, 0);
@@ -311,6 +409,7 @@ struct SliceSum {
           Fields.push_back({Ctx.operand(V, 1), 0, 0, Ctx.operand(V, 0)});
         } else {
           Fixed.push_back(V);
+          Previous = {};
         }
       }
       if (Fields.size() < 2)
@@ -326,7 +425,7 @@ struct SliceSum {
       auto &B = Bands.emplace_back();
       for (auto [I, F] : llvm::enumerate(Fields)) {
         if (Ctx.width(F.Word) != Width || F.Word != Axes[I] ||
-            (I && F.Word == Axes[I - 1]) || F.Begin >= Width - B.Shift)
+            F.Begin >= Width - B.Shift)
           return {};
         B.Begin[I] = F.Begin;
         B.End[I] = F.End;
@@ -338,82 +437,100 @@ struct SliceSum {
           return {};
         Origin = T;
       }
-      Work += unscaled(T).size();
     }
     if (!Origin)
       return {};
-    std::map<Point, int> Balance;
+    // A product of repeated words has no distinguished order within
+    // each run. A compiler can therefore collect several permutations
+    // of one cell, even if other cells use unrelated cuts.
+    llvm::SmallVector<Band::Run, Degree / 2> Runs;
+    unsigned Permutations = 1;
+    for (unsigned I = 0, J; I < Axes.size(); I = J) {
+      for (J = I + 1; J < Axes.size() && Axes[J] == Axes[I]; ++J)
+        Permutations *= J - I + 1;
+      if (J > I + 1)
+        Runs.emplace_back(I, J);
+    }
+    Band::Counts Balance;
     constexpr size_t Entry =
         sizeof(decltype(Balance)::value_type) + 4 * sizeof(void *);
-    if ((Terms.size() << Axes.size()) > (Bytes - Storage) / Entry ||
+    const size_t Corners = Terms.size() << Axes.size();
+    if (Corners > (Bytes - Storage) / Entry ||
         !Budget.canConsume(Work + Terms.size()))
       return {};
     const auto K = coefficient(Origin);
     const auto Last =
         llvm::maskTrailingOnes<uint64_t>(Width - 64 * (Words - 1));
-    // Reject mixed scales from the alignment limb before paying for
-    // full rows. This is not evidence: every limb is checked below.
-    for (auto [I, T] : llvm::enumerate(Terms)) {
-      const auto S = Bands[I].Shift;
-      const auto J = S / 64;
-      if (coefficient(T).limb(J) !=
-          (K.shifted(J, S) & (J + 1 == Words ? Last : UINT64_MAX)))
-        return {};
-    }
-    Budget.consume(Work);
-    unsigned Live = Width;
+    unsigned Zeros = 0;
     if (!K.Data.empty()) {
       const auto First =
           llvm::find_if(K.Data, [](uint64_t X) { return X != 0; });
-      Live -= (First - K.Data.begin()) * 64 + std::countr_zero(*First);
+      Zeros = (First - K.Data.begin()) * 64 + std::countr_zero(*First);
     }
-    Balance[Point{}] = -1;
+    const unsigned Live = Width - Zeros;
+    // The low word of the odd part of K suffices to propose a count:
+    // at most 8! permutations, possibly fewer observable bits. The
+    // product of a count and all corner choices fits in a signed word.
+    const uint32_t Inverse = Runs.empty() ? 1
+                                          : llvm::APInt(32, K.lowPart(Zeros))
+                                                .multiplicativeInverse()
+                                                .getZExtValue();
+    bool Scratch = false;
+    for (auto [I, T] : llvm::enumerate(Terms)) {
+      auto &B = Bands[I];
+      const auto S = B.Shift;
+      if (S >= Live)
+        return {};
+      const auto C = coefficient(T);
+      if (!Runs.empty()) {
+        B.Copies = (C.lowPart(S + Zeros) * Inverse) &
+                   llvm::maskTrailingOnes<uint32_t>(std::min(32u, Live - S));
+        if (!B.Copies || B.Copies > Permutations)
+          return {};
+        if (!std::has_single_bit(B.Copies) && !K.Data.empty()) {
+          Scratch = true;
+          Work += Blocks;
+        }
+      }
+      const auto J = S / 64;
+      if (C.limb(J) !=
+          ((K.shifted(J, S) * B.Copies) & (J + 1 == Words ? Last : UINT64_MAX)))
+        return {};
+    }
+    if ((Scratch &&
+         Words * sizeof(uint64_t) > Bytes - Storage - Corners * Entry) ||
+        !Budget.canConsume(Work + Terms.size()))
+      return {};
+    Budget.consume(Work);
+    llvm::SmallVector<uint64_t, 4> Scaled;
+    Balance[Band::Point{}] = -1;
     for (auto [I, T] : llvm::enumerate(Terms)) {
       auto &B = Bands[I];
       for (size_t D = 0; D < Axes.size(); ++D) {
         if (!B.Masks[D])
           continue;
-        B.End[D] = lowMaskLength(Ctx.constWords(B.Masks[D]));
+        B.End[D] = D && B.Masks[D] == B.Masks[D - 1]
+                       ? B.End[D - 1]
+                       : lowMaskLength(Ctx.constWords(B.Masks[D]));
         if (!B.End[D])
           return {};
       }
-      if (T != Origin) {
-        const auto C = coefficient(T);
-        for (size_t Base = 0; Base < Words; Base += Block) {
-          uint64_t Different = 0;
-          for (size_t J = Base; J < std::min(Base + Block, Words); ++J) {
-            const auto Expected = K.shifted(J, B.Shift);
-            Different |=
-                (Expected ^ C.limb(J)) & (J + 1 == Words ? Last : UINT64_MAX);
-          }
-          if (Different)
-            return {};
-        }
-      }
-      // Replacing a lower endpoint by its upper endpoint negates the
-      // contribution. Stop a whole subtree when its lowest bit is dead.
-      Point P = B.Begin;
-      auto Add = [&](auto &Self, size_t First, unsigned Start,
-                     int Sign) -> bool {
-        if (!Budget.consume())
-          return false;
-        Balance[P] += Sign;
-        for (size_t D = First; D < Axes.size(); ++D) {
-          const unsigned Span = B.End[D] - B.Begin[D];
-          if (Span >= Live - Start)
-            continue;
-          P[D] = B.End[D];
-          if (!Self(Self, D + 1, Start + Span, -Sign))
-            return false;
-          P[D] = B.Begin[D];
-        }
-        return true;
-      };
-      if (B.Shift >= Live || !Add(Add, 0, B.Shift, 1))
+      if (T != Origin && !B.matches(K, coefficient(T), Words, Last, Scaled))
+        return {};
+      if (!B.addCorners(Axes, Runs, Live, Balance, Budget))
         return {};
     }
-    if (llvm::any_of(Balance, [](const auto &E) { return E.second != 0; }))
-      return {};
+    // Merged columns can fall out of the word before any individual
+    // permutation would. Test divisibility at each surviving point.
+    for (const auto &[P, Count] : Balance) {
+      if (!Count)
+        continue;
+      unsigned Bits = Live;
+      for (auto Start : P)
+        Bits -= Start;
+      if (unsigned(std::countr_zero(uint64_t(Count))) < Bits)
+        return {};
+    }
     Common.append(Axes);
     if (Ctx.isConst(Ctx.operand(Origin, 0)))
       Common.push_back(Ctx.operand(Origin, 0));
@@ -1734,6 +1851,14 @@ bool hasHighDigit(const SymContext &Ctx, SymRef Body, unsigned Width,
   return High;
 }
 
+bool isSliceFactor(const SymContext &Ctx, SymRef V) {
+  const auto Op = Ctx.op(V);
+  if (Op == SymOp::LShr || Op == SymOp::AShr)
+    return Ctx.isConst(Ctx.operand(V, 1));
+  return (Op == SymOp::And && Ctx.isConst(Ctx.operand(V, 0))) ||
+         Op == SymOp::ZExt || Op == SymOp::SExt || Op == SymOp::Extract;
+}
+
 bool mayHaveSlices(const SymContext &Ctx, SymRef Term) {
   if (Ctx.op(Term) == SymOp::And && Ctx.numOperands(Term) == 2 &&
       Ctx.isConst(Ctx.operand(Term, 0))) {
@@ -1772,14 +1897,7 @@ bool mayHaveSlices(const SymContext &Ctx, SymRef Term) {
            (Ctx.numOperands(Body) > 2 || !Ctx.isConst(Ctx.operand(Body, 0)));
   }
   return Ops.size() <= limits::kMaxSliceProductFactors &&
-         llvm::any_of(Ops, [&](SymRef V) {
-           const auto Op = Ctx.op(V);
-           if (Op == SymOp::LShr || Op == SymOp::AShr)
-             return Ctx.isConst(Ctx.operand(V, 1));
-           return (Op == SymOp::And && Ctx.isConst(Ctx.operand(V, 0))) ||
-                  Op == SymOp::ZExt || Op == SymOp::SExt ||
-                  Op == SymOp::Extract;
-         });
+         llvm::any_of(Ops, [&](SymRef V) { return isSliceFactor(Ctx, V); });
 }
 
 // An equal weight can group several cells before multiplication by a
@@ -2216,10 +2334,26 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
   };
   if (!Wrapped && !HasIsolated && !Budget.unlimited() &&
       Terms.size() <= limits::kStructuralFactorMaxTerms) {
-    // These sparse layouts have direct solutions. The general
-    // suffix expansion below still owns other cuts and live carries.
+    // A diagonal inside a higher power is not necessarily a separate
+    // square. Try a complete reconstruction before factoring a subrow.
     bool SignedMiddle = false;
-    auto Joined = Sum.joinSquares(Originals, SignedMiddle);
+    const bool AllPartial = Partial.count() == Originals.size();
+    const bool SeveralFields =
+        AllPartial && Terms.size() <= limits::kMaxQuadraticRowTerms &&
+        Ctx.op(Originals.front()) == SymOp::Mul &&
+        llvm::count_if(Sum.unscaled(Originals.front()),
+                       [&](SymRef V) { return isSliceFactor(Ctx, V); }) > 2;
+    auto Joined =
+        SeveralFields ? SymRef{} : Sum.joinSquares(Originals, SignedMiddle);
+    if (!Joined && AllPartial) {
+      auto Product = Sum.joinBands(Originals);
+      if (Product && Better(Product, Root)) {
+        Status = ProductFold::Bands;
+        return Product;
+      }
+    }
+    if (SeveralFields)
+      Joined = Sum.joinSquares(Originals, SignedMiddle);
     // Exposing a signed borrow may cost more than sharing a common
     // low digit. Compare the two while there is room for another scan.
     if (Joined && SignedMiddle &&
@@ -2230,13 +2364,6 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
       auto Folded = Sum.factorOriginal(Original, false, !Local);
       if (Better(Folded, Joined))
         Joined = Folded;
-    }
-    if (!Joined && Partial.count() == Originals.size()) {
-      auto Product = Sum.joinBands(Originals);
-      if (Product && Better(Product, Root)) {
-        Status = ProductFold::Bands;
-        return Product;
-      }
     }
     if (!Joined && Local && Width <= 64)
       Joined = Sum.joinColumns(Originals, false);
