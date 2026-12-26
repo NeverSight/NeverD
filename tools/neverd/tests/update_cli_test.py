@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,9 +27,9 @@ class UpdateCli(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_address[1]}"
 
-    def run_cli(self, args, env):
-        return subprocess.run([CLI, *args], env=env, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True)
+    def run_cli(self, args, env, executable=CLI):
+        return subprocess.run([executable, *args], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, timeout=30)
 
     def fixture_env(self, root, origin):
         env = os.environ.copy()
@@ -157,12 +158,19 @@ class UpdateCli(unittest.TestCase):
         self.assertIsNotNone(CLI)
         with tempfile.TemporaryDirectory(prefix="neverd update dl ") as directory:
             root = Path(directory)
+            executable = CLI
+            if sys.platform == "linux":
+                # A CMake build tree refuses to launch the portable helper.
+                # Exercise its pipe handoff in a disposable CLI installation.
+                executable = root / "portable" / "bin" / "neverd"
+                executable.parent.mkdir(parents=True)
+                shutil.copy2(CLI, executable)
             payload = b"portable-or-package-bytes"
             digest = hashlib.sha256(payload).hexdigest()
             machine = platform.machine().lower()
             arm = machine in ("arm64", "aarch64")
             gui_name = "neverd-gui.exe" if sys.platform == "win32" else "neverd-gui"
-            cli_only = not (CLI.parent / gui_name).exists()
+            cli_only = not (executable.parent / gui_name).exists()
             if cli_only:
                 names = {
                     "darwin": "neverd-3389.9.7-cli-macos-arm64.tar.xz",
@@ -235,15 +243,22 @@ class UpdateCli(unittest.TestCase):
             origin = self.serve(Handler)
             manifest["assets"][0]["url"] = f"{origin}/{archive}"
             env = self.fixture_env(root, origin)
-            result = self.run_cli(["update", "--yes"], env)
+            if executable != CLI:
+                paths = [str(CLI.parent), str(CLI.parent.parent / "lib")]
+                if env.get("LD_LIBRARY_PATH"):
+                    paths.append(env["LD_LIBRARY_PATH"])
+                env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
+            result = self.run_cli(["update", "--yes"], env, executable)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            if executable != CLI:
+                self.assertIn("Applying the portable update after this process exits.", result.stdout)
             cached = Path(env["NEVERD_UPDATE_CACHE_DIR"]) / archive
             self.assertTrue(cached.is_file(), result.stdout + result.stderr)
             self.assertEqual(cached.read_bytes(), payload)
             self.assertIn("Verified download:", result.stdout)
 
             manifest["assets"][0]["sha256"] = "00" * 32
-            mismatch = self.run_cli(["update", "--apply"], env)
+            mismatch = self.run_cli(["update", "--apply"], env, executable)
             self.assertNotEqual(mismatch.returncode, 0)
             self.assertIn("SHA256SUMS", mismatch.stderr)
 

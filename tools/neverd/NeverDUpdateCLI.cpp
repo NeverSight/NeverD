@@ -29,6 +29,7 @@
 #include <io.h>
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -320,12 +321,28 @@ int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
     }
     std::system(Launch.c_str());
 #else
-    if (fork() == 0) {
-      std::vector<char *> Argv;
-      std::vector<std::string> Storage = Plan->LaunchCommand;
-      for (auto &Part : Storage)
-        Argv.push_back(Part.data());
-      Argv.push_back(nullptr);
+    std::vector<char *> Argv;
+    auto Storage = Plan->LaunchCommand;
+    for (auto &Part : Storage)
+      Argv.push_back(Part.data());
+    Argv.push_back(nullptr);
+    const auto Child = fork();
+    if (Child < 0) {
+      llvm::WithColor::error() << "cannot start the portable update helper\n";
+      return 1;
+    }
+    if (Child == 0) {
+      // The helper waits for this CLI to be reaped. A caller collecting its
+      // output can wait for EOF before reaping it. Keep terminal diagnostics
+      // but release captured streams before starting that wait.
+      const int Null = open("/dev/null", O_RDWR);
+      if (Null < 0)
+        _exit(127);
+      for (int Fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO})
+        if (!isatty(Fd) && dup2(Null, Fd) < 0)
+          _exit(127);
+      if (Null > STDERR_FILENO)
+        close(Null);
       execv(Argv[0], Argv.data());
       _exit(127);
     }
