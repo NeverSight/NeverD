@@ -10,6 +10,7 @@
 #include "Config.h"
 #include "ConversationTitle.h"
 #include "HarnessController.h"
+#include "HarnessWorkbenchController.h"
 #include "models/Credentials.h"
 #include "models/ModelDefaults.h"
 #include "models/ModelMetadataLookup.h"
@@ -377,6 +378,14 @@ bool HarnessController::readModelKey(QString &key, QString &error) const {
   return true;
 }
 
+static auto readCredential(const QString &directory, const QString &id) {
+  return QtConcurrent::run([directory, id] {
+    QPair<QString, QString> result;
+    Credentials(directory).read(id, result.first, result.second);
+    return result;
+  });
+}
+
 void HarnessController::reloadCredential() {
   if (credentialBusy())
     return;
@@ -403,11 +412,7 @@ void HarnessController::reloadCredential() {
             refreshModelContext();
             emit credentialChanged();
           });
-  watcher->setFuture(QtConcurrent::run([directory = DataDirectory, id] {
-    QPair<QString, QString> result;
-    Credentials(directory).read(id, result.first, result.second);
-    return result;
-  }));
+  watcher->setFuture(readCredential(DataDirectory, id));
 }
 
 void HarnessController::removeCredential(const QString &id) {
@@ -459,27 +464,89 @@ void HarnessController::requestModelList(int requestId,
     emit modelListResolved(requestId, {}, error);
     return;
   }
+  // A connection typed in global settings is not a source of per-chat
+  // limits. Cache only the saved connection, also checked again on save.
+  auto source = profile->identity();
+  if (!key.isEmpty() || clearKey || source != Profile.identity())
+    source.clear();
+  createModelList(requestId, source)
+      ->start(*profile, secret, ModelMetadataLookup::Query::List);
+}
+
+// Workbench previews have no loaded profile. An explicit list request
+// can read the saved connection, but must not prepare analysis, start
+// context discovery, open the project for writing, or accept a URL/key
+// from the plugin.
+void HarnessController::requestWorkbenchModelList(
+    const WorkbenchConversation *preview, const QString &id, int requestId) {
+  if (running() ||
+      id != (ActiveId.isEmpty() ? preview->Index.Active : activeSession().Id)) {
+    emit modelListResolved(requestId, {},
+                           tr("This conversation is no longer available."));
+    return;
+  }
+  // A refresh replaces the staged list only on success. The current ID
+  // still needs its advertised limits after a failure or Escape.
+  cancelModelLookup();
+  QString error;
+  QJsonObject config;
+  const auto profile = readConfiguredModel(config, error);
+  if (!profile || !profile->validate(error)) {
+    emit modelListResolved(requestId, {}, error);
+    return;
+  }
+  const auto source = profile->identity();
+  auto *lookup = createModelList(requestId, source);
+  QString cached;
+  if (profile->CredentialId.isEmpty() ||
+      (source == Profile.identity() && readModelKey(cached, error))) {
+    lookup->start(*profile, cached, ModelMetadataLookup::Query::List);
+    return;
+  }
+  auto *watcher = new QFutureWatcher<QPair<QString, QString>>(lookup);
+  connect(watcher, &QFutureWatcher<QPair<QString, QString>>::finished, lookup,
+          [this, lookup, watcher, profile = *profile, requestId] {
+            // Escape may have cancelled this lookup during a keychain prompt.
+            if (ListLookup != lookup)
+              return;
+            const auto [key, error] = watcher->result();
+            if (!error.isEmpty()) {
+              cancelModelLookup();
+              emit modelListResolved(requestId, {}, error);
+              return;
+            }
+            lookup->start(profile, key, ModelMetadataLookup::Query::List);
+          });
+  watcher->setFuture(readCredential(DataDirectory, profile->CredentialId));
+}
+
+ModelMetadataLookup *HarnessController::createModelList(int requestId,
+                                                        const QString &source) {
   auto *lookup = new ModelMetadataLookup(this);
   ListLookup = lookup;
-  const auto source =
-      key.isEmpty() && !clearKey ? profile->identity() : QString{};
   connect(lookup, &ModelMetadataLookup::listed, this,
           [this, lookup, requestId, source](const QJsonArray &models,
                                             const QString &error) {
             lookup->deleteLater();
             ListLookup = nullptr;
-            if (!models.isEmpty() && source == Profile.identity()) {
+            // saveSessionModel checks the connection identity again at
+            // commit. The workbench preview need not load it into Profile.
+            if (!models.isEmpty() && !source.isEmpty()) {
               ListedFor = source;
               ListedModels = models;
             }
             emit modelListResolved(requestId, models, error);
           });
-  lookup->start(*profile, secret, ModelMetadataLookup::Query::List);
+  return lookup;
 }
 
 void HarnessController::cancelModelList() {
   ListedFor.clear();
   ListedModels = {};
+  cancelModelLookup();
+}
+
+void HarnessController::cancelModelLookup() {
   if (!ListLookup)
     return;
   ListLookup->cancel();

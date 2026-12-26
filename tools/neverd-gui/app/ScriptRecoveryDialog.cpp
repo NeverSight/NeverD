@@ -58,6 +58,7 @@ ScriptRecoveryDialog::ScriptRecoveryDialog(const QString &Worker,
   setAttribute(Qt::WA_DeleteOnClose);
   setWindowTitle(Python ? tr("Recover Python source")
                         : tr("Recover Lua source"));
+  setWindowIcon(icon(QStringLiteral("symbol_file")));
   const QString Prefix =
       Python ? QStringLiteral("python") : QStringLiteral("lua");
   auto *Inputs = new QFormLayout;

@@ -39,6 +39,11 @@ public:
                 length = line.mid(15).trimmed().toLongLong();
             if (bytes.size() < end + 4 + length)
               return;
+            if (bytes.startsWith("GET /models ")) {
+              Catalog.append(socket);
+              socket->disconnect(this);
+              return;
+            }
             Requests.append(
                 QJsonDocument::fromJson(bytes.mid(end + 4, length)).object());
             Sockets.append(socket);
@@ -48,11 +53,14 @@ public:
   }
 
   void respond(qsizetype index, const QJsonObject &output) {
-    auto *socket = Sockets.at(index);
     const QJsonObject body{
         {"status", "completed"},
         {"output", QJsonArray{output}},
         {"usage", QJsonObject{{"input_tokens", 12}, {"output_tokens", 7}}}};
+    sendJson(Sockets.at(index), body);
+  }
+
+  static void sendJson(QTcpSocket *socket, const QJsonObject &body) {
     const auto bytes = QJsonDocument(body).toJson(QJsonDocument::Compact);
     socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                   "Connection: close\r\nContent-Length: " +
@@ -62,7 +70,7 @@ public:
 
   QTcpServer Tcp;
   QList<QJsonObject> Requests;
-  QList<QTcpSocket *> Sockets;
+  QList<QTcpSocket *> Sockets, Catalog;
 };
 
 inline QJsonObject answer(const QString &text) {

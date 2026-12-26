@@ -45,6 +45,14 @@ LibCVariant libcVariantOf(const BinaryImage &Image) {
 }
 
 std::string_view routineOfSymbol(std::string_view Name, LibCVariant Variant) {
+  if (Variant == LibCVariant::GNU) {
+    constexpr std::string_view Finite = "_finite";
+    const std::string_view Stem = stripLeadingUnderscores(Name);
+    return Stem.size() < Name.size() && Stem.size() > Finite.size() &&
+                   Stem.ends_with(Finite)
+               ? Stem.substr(0, Stem.size() - Finite.size())
+               : Name;
+  }
   if (Variant != LibCVariant::Darwin)
     return Name;
   // Each suffix is a `$` and a word of capitals, digits and underscores.

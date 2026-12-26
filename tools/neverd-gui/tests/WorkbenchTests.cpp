@@ -771,6 +771,26 @@ private:
   std::function<quint64()> asked_;
 };
 
+// Change the palette while the user is reading an existing result, not
+// before constructing the view. Re-querying would mask stale brushes.
+void checkOpenTypeView(QWidget &view, const QString &name, auto check) {
+  auto &theme = Theme::instance();
+  const auto previous = theme.choice();
+  const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+  const auto captures = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+  for (const auto mode :
+       {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
+        Theme::Mode::HighContrastDark}) {
+    theme.setMode(mode);
+    check(theme);
+    if (!captures.isEmpty()) {
+      QCoreApplication::processEvents();
+      view.grab().save(captures + "/" + name + "-" +
+                       Theme::choiceName(theme.choice()) + ".png");
+    }
+  }
+}
+
 class WorkbenchTests : public QObject {
   Q_OBJECT
   QTemporaryDir settingsDirectory_;
@@ -1584,6 +1604,28 @@ private slots:
     QCOMPARE(code->window(), floating);
   }
 
+  void leavingFocusModeDiscardsItsPendingPreview() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "focus-mode.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.window->disassembly()->listing();
+    QTRY_VERIFY(ListingViewTestAccess::settled(*listing));
+    auto *mode = bench.action(ActionId::ViewFocusMode);
+    QSignalSpy opened(bench.window.get(), &MainWindow::codeDocumentOpened);
+    listing->jumpTo(Base + 0x140);
+    QVERIFY(listing->jumpPending());
+    mode->trigger();
+    QVERIFY(mode->isChecked());
+    mode->trigger();
+    QVERIFY(!mode->isChecked());
+    QTRY_VERIFY_WITH_TIMEOUT(!listing->jumpPending(), OpenTimeoutMs);
+    QCOMPARE(opened.size(), 0);
+    const auto *preview = bench.codeView("source");
+    QVERIFY(!preview || !preview->isVisible());
+  }
+
   void focusModeGroupsViewsAndRestoresLayout_data() {
     QTest::addColumn<bool>("floating");
     QTest::addColumn<bool>("dark");
@@ -2154,6 +2196,13 @@ private slots:
     QPointer<QDialog> dialog = visibleDialog(name);
     QVERIFY(dialog->windowFlags() & Qt::WindowMinimizeButtonHint);
     QVERIFY(dialog->windowFlags() & Qt::WindowMaximizeButtonHint);
+    // The command identifies the window once, in its caption. A second
+    // title in the setup form only pushes useful details farther down.
+    QVERIFY(dialog->testAttribute(Qt::WA_SetWindowIcon));
+    QCOMPARE(dialog->windowIcon().pixmap(16).toImage(),
+             bench.action(ActionId(command))->icon().pixmap(16).toImage());
+    for (const auto *label : dialog->findChildren<QLabel *>())
+      QVERIFY(!label->isVisible() || label->text() != dialog->windowTitle());
     const QString captures = qEnvironmentVariable("NEVERD_SHORTCUT_CAPTURES");
     if (!captures.isEmpty()) {
       auto &theme = Theme::instance();
@@ -15991,22 +16040,21 @@ private slots:
     const auto shown = QDir::toNativeSeparators(tree);
     const auto applying =
         QStringLiteral("Applying bundled signatures from %1").arg(shown);
-    QTimer dismiss;
-    connect(&dismiss, &QTimer::timeout, this, [] {
-      if (auto *box =
-              qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-          box && box->objectName() == QLatin1String("signatureDownloadPrompt"))
-        box->done(QMessageBox::No);
-    });
-    dismiss.start(5);
     apply->trigger();
-    dismiss.stop();
     if (QFileInfo(tree).isDir()) {
       QVERIFY(log->toPlainText().contains(applying));
       QTRY_VERIFY_WITH_TIMEOUT(log->toPlainText().contains(QStringLiteral(
                                    "Signature pack applied: 0 byte matches")),
                                OpenTimeoutMs);
     } else {
+      // The download prompt opens asynchronously. Declining it reports
+      // the missing tree without starting a download.
+      auto *prompt =
+          bench.window->findChild<QMessageBox *>("signatureDownloadPrompt");
+      QVERIFY(prompt && prompt->isVisible());
+      auto *decline = prompt->button(QMessageBox::No);
+      QVERIFY(decline);
+      decline->click();
       QTRY_VERIFY_WITH_TIMEOUT(
           log->toPlainText().contains(
               QStringLiteral("No bundled signature folder at %1").arg(shown)),
@@ -17261,6 +17309,7 @@ private slots:
   }
 
   void localTypesLayOutAndRenderTheProgramsTypes() {
+    Theme::instance().apply();
     QTemporaryDir directory;
     // A choice kept before exact widths became the default starts over.
     QSettings().setValue(QStringLiteral("localTypes/spelling"),
@@ -17316,6 +17365,38 @@ private slots:
     QCOMPARE(layout->topLevelItem(3)->child(1)->text(0),
              QStringLiteral("0x18.0"));
     QCOMPARE(layout->topLevelItem(3)->child(1)->text(1), QStringLiteral(":1"));
+    layout->setCurrentItem(layout->topLevelItem(2));
+    layout->topLevelItem(3)->setExpanded(false);
+    const QPersistentModelIndex current(layout->currentIndex());
+    const auto checkNumbers = [&] {
+      // Both the nested bit offset and the selected size must keep all
+      // their digits, even with the high contrast outline.
+      const auto bit =
+          layout->indexFromItem(layout->topLevelItem(3)->child(1), 0);
+      const auto size = layout->indexFromItem(layout->topLevelItem(2), 1);
+      QVERIFY(layout->columnWidth(0) >= layout->sizeHintForIndex(bit).width());
+      QVERIFY(layout->columnWidth(1) >= layout->sizeHintForIndex(size).width());
+    };
+    checkOpenTypeView(*types, "local-types", [&](const Theme &theme) {
+      QVERIFY(current.isValid() && current == layout->currentIndex());
+      QVERIFY(!layout->topLevelItem(3)->isExpanded());
+      QCOMPARE(layout->topLevelItem(1)->foreground(2).color(),
+               theme.color(ColorRole::ChooserMetadata));
+      QCOMPARE(layout->topLevelItem(2)->foreground(3).color(),
+               theme.color(ColorRole::ListingLibraryName));
+      QCOMPARE(layout->topLevelItem(3)->foreground(2).color(),
+               theme.color(ColorRole::ListingKeyword));
+      checkNumbers();
+    });
+    {
+      auto &theme = Theme::instance();
+      const auto font = theme.codeFont();
+      const auto restore = qScopeGuard([&] { theme.setCodeFont(font); });
+      layout->topLevelItem(3)->setExpanded(true);
+      theme.zoomCodeFont(6);
+      checkNumbers();
+      QCOMPARE(layout->currentIndex(), QModelIndex(current));
+    }
     // What only source takes is not on the layout's options.
     auto *dependencies = types->findChild<QCheckBox *>();
     QVERIFY(dependencies);
@@ -17577,6 +17658,7 @@ private slots:
   }
 
   void typePickerWaitsForTheCurrentSearchAndRestoresThePreview() {
+    Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
     bench.window->openFile(
@@ -17597,6 +17679,18 @@ private slots:
     list->setCurrentRow(1);
     const auto selected = preview->text();
     QVERIFY(selected.contains("_LIST_ENTRY"));
+    QVERIFY(evidence->topLevelItemCount() > 0);
+    const QPersistentModelIndex first(evidence->model()->index(0, 0));
+    checkOpenTypeView(picker, "type-picker", [&](const Theme &theme) {
+      QVERIFY(first.isValid());
+      QCOMPARE(preview->text(), selected);
+      QCOMPARE(preview->palette().color(QPalette::WindowText),
+               theme.color(ColorRole::ListingStructOffset));
+      const auto *last =
+          evidence->topLevelItem(evidence->topLevelItemCount() - 1);
+      QCOMPARE(last->foreground(0).color(), theme.color(ColorRole::FitOutside));
+      QCOMPARE(last->foreground(4).color(), theme.color(ColorRole::FitOutside));
+    });
     filter->setText("no-such-type");
     QVERIFY(!apply->isEnabled());
     // First Return submits the pending search. A second one cannot apply
@@ -17711,6 +17805,7 @@ private slots:
   }
 
   void setTypePreviewFollowsTheCurrentEdit() {
+    Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
     bench.window->openFile(
@@ -17730,6 +17825,15 @@ private slots:
     QVERIFY(!table->topLevelItem(1)->icon(1).isNull());
     QVERIFY(table->topLevelItem(0)->icon(1).isNull());
     QTRY_VERIFY(table->columnWidth(2) > table->columnWidth(3));
+    const auto declaration = field->text();
+    checkOpenTypeView(dialog, "set-type", [&](const Theme &theme) {
+      QCOMPARE(field->text(), declaration);
+      const auto *row = table->topLevelItem(1);
+      QVERIFY(row);
+      QCOMPARE(row->foreground(2).color(), theme.color(ColorRole::CodeType));
+      QCOMPARE(row->foreground(3).color(),
+               theme.color(ColorRole::ListingRegister));
+    });
 
     field->selectAll();
     field->insert(QStringLiteral("NOPE"));
@@ -20391,14 +20495,19 @@ private slots:
     LoadDialogAcceptor loadDialogs;
     bench.window->openFile(
         writeFixture(directory, QStringLiteral("fixture.bin")));
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
     auto *listing = bench.window->disassembly()->listing();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.loaded() && bench.session.indexReady() &&
+            !bench.session.busy() && ListingViewTestAccess::settled(*listing),
+        OpenTimeoutMs);
     const Address address = Base + 0x1400;
     bench.window->disassembly()->navigate(address);
     QTRY_COMPARE(listing->currentItem(), std::optional<Address>(address));
-    QTRY_VERIFY_WITH_TIMEOUT(bench.session.indexReady() &&
-                                 !bench.session.busy() &&
-                                 ListingViewTestAccess::settled(*listing),
+    // A jump into an open listing defers the previous page until the
+    // reader scrolls. Load it deliberately instead of relying on the
+    // jump racing the first page when the file opens.
+    ListingViewTestAccess::scroll(*listing, -1);
+    QTRY_VERIFY_WITH_TIMEOUT(ListingViewTestAccess::settled(*listing),
                              OpenTimeoutMs);
     const auto first = ListingViewTestAccess::first(*listing);
     const auto last = ListingViewTestAccess::last(*listing);

@@ -16,16 +16,20 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using neverd::update::applyPortableArchive;
 using neverd::update::assetForMode;
 using neverd::update::Channel;
 using neverd::update::checkForUpdate;
 using neverd::update::compareRelease;
+using neverd::update::compiledHostArch;
 using neverd::update::defaultChannel;
 using neverd::update::detectInstallMode;
 using neverd::update::expectedAssetDigest;
 using neverd::update::fetchAvailableRelease;
+using neverd::update::HostArch;
 using neverd::update::InstallMode;
 using neverd::update::installModeCanApply;
 using neverd::update::installModeCanDownload;
@@ -192,8 +196,7 @@ TEST(UpdateSums, MatchesOnlyEquivalentDebianNightlyNames) {
   EXPECT_EQ(sha256FromSums(Sums, "NeverD~nightly.deb"), Digest);
   EXPECT_EQ(sha256FromSums(Sums, "NeverD.nightly.deb"), Digest);
   EXPECT_FALSE(sha256FromSums(Sums, "NeverD.deb"));
-  EXPECT_FALSE(sha256FromSums(Digest + "  NeverD.deb\n",
-                            "NeverD.nightly.deb"));
+  EXPECT_FALSE(sha256FromSums(Digest + "  NeverD.deb\n", "NeverD.nightly.deb"));
   EXPECT_FALSE(sha256FromSums(Sums, "NeverD~nightly-other.deb"));
 }
 
@@ -271,41 +274,209 @@ TEST(UpdateSums, MatchesDebianNightlyTildeAndDotSpellings) {
             Digest);
 }
 
-TEST(UpdateAssets, SelectsTheArchiveForEachInstallMode) {
+namespace {
+
+UpdateAsset makeAsset(std::string Name, std::vector<std::string> Modes = {}) {
+  const auto Url = "https://example.test/" + Name;
+  return {std::move(Name), Url, 1, "", std::move(Modes)};
+}
+
+UpdateRelease makeRelease(std::vector<UpdateAsset> Assets) {
   UpdateRelease Release;
-  Release.Assets = {
-      {"NeverD.pkg", "https://example.test/NeverD.pkg", 1, "", {}},
-      {"neverd-macos-arm64.tar.xz",
-       "https://example.test/mac.tar.xz",
-       1,
-       "",
-       {}},
-      {"neverd-windows-x86_64.zip", "https://example.test/win.zip", 1, "", {}},
-      {"neverd-linux-x86_64.tar.xz",
-       "https://example.test/linux.tar.xz",
-       1,
-       "",
-       {}},
-      {"neverd_1-1_amd64.deb", "https://example.test/neverd.deb", 1, "", {}},
-      {"neverd-1-1-x86_64.pkg.tar.zst",
-       "https://example.test/arch.pkg.tar.zst",
-       1,
-       "",
-       {}},
+  Release.Assets = std::move(Assets);
+  return Release;
+}
+
+void expectAsset(const UpdateRelease &Release, InstallMode Mode, HostArch Arch,
+                 std::string_view Name) {
+  const auto *Asset = assetForMode(Release, Mode, Arch);
+  EXPECT_TRUE(Asset) << Name;
+  if (Asset)
+    EXPECT_EQ(Asset->Name, Name);
+}
+
+void expectNoAsset(const UpdateRelease &Release, InstallMode Mode,
+                   HostArch Arch) {
+  EXPECT_EQ(assetForMode(Release, Mode, Arch), nullptr);
+}
+
+} // namespace
+
+TEST(UpdateAssets, SelectsTheArchiveForEachInstallMode) {
+  const auto Release = makeRelease({
+      makeAsset("NeverD.pkg"),
+      makeAsset("neverd-macos-arm64.tar.xz"),
+      makeAsset("neverd-windows-x86_64.zip"),
+      makeAsset("neverd-linux-x86_64.tar.xz"),
+      makeAsset("neverd_1-1_amd64.deb"),
+      makeAsset("neverd-1-1-x86_64.pkg.tar.zst"),
+  });
+  expectAsset(Release, InstallMode::MacOSSignedPkg, HostArch::X86_64,
+              "NeverD.pkg");
+  expectAsset(Release, InstallMode::MacOSPortableTar, HostArch::Arm64,
+              "neverd-macos-arm64.tar.xz");
+  expectAsset(Release, InstallMode::WindowsPortableZip, HostArch::X86_64,
+              "neverd-windows-x86_64.zip");
+  expectAsset(Release, InstallMode::LinuxPortableTar, HostArch::X86_64,
+              "neverd-linux-x86_64.tar.xz");
+  expectAsset(Release, InstallMode::LinuxDeb, HostArch::X86_64,
+              "neverd_1-1_amd64.deb");
+  expectAsset(Release, InstallMode::LinuxArch, HostArch::X86_64,
+              "neverd-1-1-x86_64.pkg.tar.zst");
+}
+
+TEST(UpdateAssets, DefaultSelectionUsesTheCompiledHostArchitecture) {
+  const auto Release = makeRelease({
+      makeAsset("neverd-windows-arm64.zip"),
+      makeAsset("neverd-windows-x64.zip"),
+      makeAsset("neverd-linux-arm64.tar.xz"),
+      makeAsset("neverd-linux-x86_64.tar.xz"),
+  });
+  const auto Host = compiledHostArch();
+  if (Host == HostArch::X86_64) {
+    expectAsset(Release, InstallMode::WindowsPortableZip, Host,
+                "neverd-windows-x64.zip");
+    EXPECT_EQ(assetForMode(Release, InstallMode::WindowsPortableZip)->Name,
+              "neverd-windows-x64.zip");
+    EXPECT_EQ(assetForMode(Release, InstallMode::LinuxPortableTar)->Name,
+              "neverd-linux-x86_64.tar.xz");
+  } else if (Host == HostArch::Arm64) {
+    expectAsset(Release, InstallMode::WindowsPortableZip, Host,
+                "neverd-windows-arm64.zip");
+    EXPECT_EQ(assetForMode(Release, InstallMode::WindowsPortableZip)->Name,
+              "neverd-windows-arm64.zip");
+    EXPECT_EQ(assetForMode(Release, InstallMode::LinuxPortableTar)->Name,
+              "neverd-linux-arm64.tar.xz");
+  }
+}
+
+TEST(UpdateAssets, MultiArchListsPreferTheHostPackageWhenArmSortsFirst) {
+  struct Case {
+    InstallMode Mode;
+    const char *ArmName;
+    const char *X86Name;
+    const char *ModeName;
   };
-  ASSERT_TRUE(assetForMode(Release, InstallMode::MacOSSignedPkg));
-  EXPECT_EQ(assetForMode(Release, InstallMode::MacOSSignedPkg)->Name,
-            "NeverD.pkg");
-  EXPECT_EQ(assetForMode(Release, InstallMode::MacOSPortableTar)->Name,
-            "neverd-macos-arm64.tar.xz");
-  EXPECT_EQ(assetForMode(Release, InstallMode::WindowsPortableZip)->Name,
-            "neverd-windows-x86_64.zip");
-  EXPECT_EQ(assetForMode(Release, InstallMode::LinuxPortableTar)->Name,
-            "neverd-linux-x86_64.tar.xz");
-  EXPECT_EQ(assetForMode(Release, InstallMode::LinuxDeb)->Name,
-            "neverd_1-1_amd64.deb");
-  EXPECT_EQ(assetForMode(Release, InstallMode::LinuxArch)->Name,
-            "neverd-1-1-x86_64.pkg.tar.zst");
+  const Case Cases[] = {
+      {InstallMode::WindowsPortableZip, "neverd-windows-arm64.zip",
+       "neverd-windows-x64.zip", "WindowsPortableZip"},
+      {InstallMode::WindowsPortableZip, "neverd-windows-aarch64.zip",
+       "neverd-windows-amd64.zip", "WindowsPortableZip"},
+      {InstallMode::LinuxPortableTar, "neverd-linux-arm64.tar.xz",
+       "neverd-linux-x86_64.tar.xz", "LinuxPortableTar"},
+      {InstallMode::LinuxPortableTar, "neverd-linux-aarch64.tar.xz",
+       "neverd-linux-amd64.tar.xz", "LinuxPortableTar"},
+      {InstallMode::LinuxDeb, "neverd_1-1_arm64.deb", "neverd_1-1_amd64.deb",
+       "LinuxDeb"},
+      {InstallMode::LinuxArch, "neverd-1-1-aarch64.pkg.tar.zst",
+       "neverd-1-1-x86_64.pkg.tar.zst", "LinuxArch"},
+      {InstallMode::MacOSPortableTar, "neverd-macos-arm64.tar.xz",
+       "neverd-macos-x86_64.tar.xz", "MacOSPortableTar"},
+      {InstallMode::MacOSSignedPkg, "NeverD-arm64.pkg", "NeverD-x64.pkg",
+       "MacOSSignedPkg"},
+      {InstallMode::MacOSSignedPkg, "NeverD-aarch64.pkg", "NeverD-win64.pkg",
+       "MacOSSignedPkg"},
+  };
+
+  for (const auto &Item : Cases) {
+    const auto Fallback = makeRelease({
+        makeAsset(Item.ArmName),
+        makeAsset(Item.X86Name),
+    });
+    expectAsset(Fallback, Item.Mode, HostArch::X86_64, Item.X86Name);
+    expectAsset(Fallback, Item.Mode, HostArch::Arm64, Item.ArmName);
+
+    const auto Manifest = makeRelease({
+        makeAsset(Item.ArmName, {Item.ModeName}),
+        makeAsset(Item.X86Name, {Item.ModeName}),
+    });
+    expectAsset(Manifest, Item.Mode, HostArch::X86_64, Item.X86Name);
+    expectAsset(Manifest, Item.Mode, HostArch::Arm64, Item.ArmName);
+  }
+}
+
+TEST(UpdateAssets, SignatureArchivesAreNeverSelectedAsPortableTarballs) {
+  const auto Fallback = makeRelease({
+      makeAsset("neverd-3389.0.1-signatures.tar.xz"),
+      makeAsset("NeverD-SIGNATURES.TAR.XZ"),
+      makeAsset("neverd-linux-x86_64.tar.xz"),
+      makeAsset("neverd-macos-arm64.tar.xz"),
+  });
+  expectAsset(Fallback, InstallMode::LinuxPortableTar, HostArch::X86_64,
+              "neverd-linux-x86_64.tar.xz");
+  expectAsset(Fallback, InstallMode::MacOSPortableTar, HostArch::Arm64,
+              "neverd-macos-arm64.tar.xz");
+
+  const auto OnlySignatures = makeRelease({
+      makeAsset("neverd-3389.0.1-signatures.tar.xz"),
+      makeAsset("neverd-nightly-Signatures.tar.xz", {"LinuxPortableTar"}),
+      makeAsset("macos-signatures.tar.xz", {"MacOSPortableTar"}),
+  });
+  expectNoAsset(OnlySignatures, InstallMode::LinuxPortableTar,
+                HostArch::X86_64);
+  expectNoAsset(OnlySignatures, InstallMode::LinuxPortableTar, HostArch::Arm64);
+  expectNoAsset(OnlySignatures, InstallMode::MacOSPortableTar,
+                HostArch::X86_64);
+  expectNoAsset(OnlySignatures, InstallMode::MacOSPortableTar, HostArch::Arm64);
+}
+
+TEST(UpdateAssets, MismatchedArchitectureIsNeverSelected) {
+  const auto Fallback = makeRelease({
+      makeAsset("neverd-windows-arm64.zip"),
+      makeAsset("neverd-linux-aarch64.tar.xz"),
+      makeAsset("neverd_1-1_arm64.deb"),
+      makeAsset("neverd-1-1-aarch64.pkg.tar.zst"),
+      makeAsset("neverd-macos-arm64.tar.xz"),
+      makeAsset("NeverD-arm64.pkg"),
+  });
+  expectNoAsset(Fallback, InstallMode::WindowsPortableZip, HostArch::X86_64);
+  expectNoAsset(Fallback, InstallMode::LinuxPortableTar, HostArch::X86_64);
+  expectNoAsset(Fallback, InstallMode::LinuxDeb, HostArch::X86_64);
+  expectNoAsset(Fallback, InstallMode::LinuxArch, HostArch::X86_64);
+  expectNoAsset(Fallback, InstallMode::MacOSPortableTar, HostArch::X86_64);
+  expectNoAsset(Fallback, InstallMode::MacOSSignedPkg, HostArch::X86_64);
+
+  const auto Manifest = makeRelease({
+      makeAsset("neverd-windows-x64.zip", {"WindowsPortableZip"}),
+      makeAsset("neverd-linux-x86_64.tar.xz", {"LinuxPortableTar"}),
+      makeAsset("neverd_1-1_amd64.deb", {"LinuxDeb"}),
+      makeAsset("neverd-1-1-x86_64.pkg.tar.zst", {"LinuxArch"}),
+      makeAsset("neverd-macos-x86_64.tar.xz", {"MacOSPortableTar"}),
+      makeAsset("NeverD-x64.pkg", {"MacOSSignedPkg"}),
+  });
+  expectNoAsset(Manifest, InstallMode::WindowsPortableZip, HostArch::Arm64);
+  expectNoAsset(Manifest, InstallMode::LinuxPortableTar, HostArch::Arm64);
+  expectNoAsset(Manifest, InstallMode::LinuxDeb, HostArch::Arm64);
+  expectNoAsset(Manifest, InstallMode::LinuxArch, HostArch::Arm64);
+  expectNoAsset(Manifest, InstallMode::MacOSPortableTar, HostArch::Arm64);
+  expectNoAsset(Manifest, InstallMode::MacOSSignedPkg, HostArch::Arm64);
+}
+
+TEST(UpdateAssets, NeutralPackagesAreFallbackOnlyWhenHostArchIsAbsent) {
+  const auto NeutralOnly = makeRelease({makeAsset("NeverD.pkg")});
+  expectAsset(NeutralOnly, InstallMode::MacOSSignedPkg, HostArch::X86_64,
+              "NeverD.pkg");
+  expectAsset(NeutralOnly, InstallMode::MacOSSignedPkg, HostArch::Arm64,
+              "NeverD.pkg");
+
+  const auto NeutralThenHost = makeRelease({
+      makeAsset("NeverD.pkg"),
+      makeAsset("NeverD-arm64.pkg"),
+      makeAsset("NeverD-x64.pkg"),
+  });
+  expectAsset(NeutralThenHost, InstallMode::MacOSSignedPkg, HostArch::X86_64,
+              "NeverD-x64.pkg");
+  expectAsset(NeutralThenHost, InstallMode::MacOSSignedPkg, HostArch::Arm64,
+              "NeverD-arm64.pkg");
+
+  const auto NeutralAndMismatch = makeRelease({
+      makeAsset("NeverD-arm64.pkg"),
+      makeAsset("NeverD.pkg"),
+  });
+  expectAsset(NeutralAndMismatch, InstallMode::MacOSSignedPkg, HostArch::X86_64,
+              "NeverD.pkg");
+  expectNoAsset(makeRelease({makeAsset("NeverD-arm64.pkg")}),
+                InstallMode::MacOSSignedPkg, HostArch::X86_64);
 }
 
 TEST(UpdateInstallMode, PortableModesCanApplyAndPackagesDownload) {
@@ -551,8 +722,8 @@ TEST(UpdateCheck, RejectsInvalidMetadataFieldTypes) {
       R"({"release_id":"3389.0.9","assets":[{"name":0}]})", &Error));
   EXPECT_FALSE(Error.empty());
   Error.clear();
-  EXPECT_FALSE(parseGitHubReleases(R"([{"tag_name":0}])", Channel::Stable,
-                                  &Error));
+  EXPECT_FALSE(
+      parseGitHubReleases(R"([{"tag_name":0}])", Channel::Stable, &Error));
   EXPECT_FALSE(Error.empty());
   Error.clear();
   EXPECT_FALSE(parseGitHubReleases(

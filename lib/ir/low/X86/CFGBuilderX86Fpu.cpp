@@ -2878,11 +2878,18 @@ void CFGBuilder::fixupFpuStack(
   std::vector<bool> HasReset(N, false), HasFpu(N, false);
   std::vector<std::map<va_t, uint8_t>> PoppedSlots(N);
   bool HasTagOperations = false;
+  // Whether some block returns with a value it wrote at the top of the stack,
+  // and whether each block that returns wrote it after its last call to a
+  // routine whose effect on the stack is unknown.
+  bool LeavesValue = false, AlwaysLeavesValue = true;
 
   for (size_t I = 0; I < N; ++I) {
     auto &Blk = Func.Blocks[I];
     bool First = true;
     int CallShift = 0;
+    // The slots that hold a value the block wrote and has not popped, and
+    // those of them no call with an unknown effect followed.
+    uint8_t Written = 0, WrittenSinceCall = 0;
     for (const LowInstructionBoundary &Boundary : Blk.InstructionBoundaries) {
       const auto It = Insns.find(Boundary.Address);
       if (It == Insns.end())
@@ -2895,6 +2902,7 @@ void CFGBuilder::fixupFpuStack(
       if (Rec.FpuReset) {
         HasReset[I] = true;
         CallShift = 0;
+        Written = WrittenSinceCall = 0;
       }
       const int Delta = demaskDelta(Rec.FpuTopOut - Rec.FpuTopIn);
       BlockDelta[I] += Delta;
@@ -2928,8 +2936,10 @@ void CFGBuilder::fixupFpuStack(
         const auto Target = Op.Inputs[0].isConst()
                                 ? std::optional<va_t>(Op.Inputs[0].Offset)
                                 : loadedCallSlot(Func, Blk, O, Op.Inputs[0]);
-        if (!Target)
+        if (!Target) {
+          WrittenSinceCall = 0;
           continue;
+        }
         if (!X87CallEffects)
           X87CallEffects = std::make_shared<X87CallEffectIndex>(*this);
         // A session's builds share what proofs of the same callees found.
@@ -2937,6 +2947,8 @@ void CFGBuilder::fixupFpuStack(
             X87CallGraphCache::sharesContracts(*this)
                 ? SharedX87CallGraphs->contract(*this, *Target, *X87CallEffects)
                 : X87CallEffects->contract(*Target);
+        if (!Contract)
+          WrittenSinceCall = 0;
         const bool CRTStackCall =
             isX87CRTImportName(importCalleeName(*CurrentImg, *Target));
         if (CRTStackCall) {
@@ -2990,6 +3002,27 @@ void CFGBuilder::fixupFpuStack(
           PoppedSlots[I][Boundary.Address] |=
               uint8_t(1u << ((InstructionTop + K) & 7));
       LiftedOut[I] = (Rec.FpuTopOut + CallShift) & 7;
+      bool Returns = false;
+      for (size_t O = Boundary.FirstOp;
+           O < Boundary.FirstOp + Boundary.OpCount && O < Blk.Ops.size(); ++O) {
+        const LowOp &Op = Blk.Ops[O];
+        Returns |= Op.Opcode == NdOp::RETURN;
+        if (isStReg(Op.Output) && Op.Output.Size == x86reg::FPURegSize) {
+          const uint8_t Slot = 1u << x86reg::stRegIndex(Op.Output.Offset);
+          Written |= Slot;
+          WrittenSinceCall |= Slot;
+        }
+      }
+      if (const auto Popped = PoppedSlots[I].find(Boundary.Address);
+          Popped != PoppedSlots[I].end()) {
+        Written &= uint8_t(~Popped->second);
+        WrittenSinceCall &= uint8_t(~Popped->second);
+      }
+      if (Returns) {
+        const uint8_t Top = 1u << LiftedOut[I];
+        LeavesValue |= (Written & Top) != 0;
+        AlwaysLeavesValue &= (WrittenSinceCall & Top) != 0;
+      }
     }
     for (auto &Op : Blk.Ops) {
       if (isStReg(Op.Output)) {
@@ -3017,8 +3050,15 @@ void CFGBuilder::fixupFpuStack(
           ? SharedX87CallGraphs->contract(*this, Func.Entry, *X87CallEffects)
           : X87CallEffects->contract(Func.Entry);
   Func.ConsumesX87Argument = EntryContract && EntryContract->ConsumesInput;
-  const bool ReturnsX87 = EntryContract && !EntryContract->ConsumesInput &&
-                          EntryContract->Delta == -1;
+  Func.ReturnsNoX87Value =
+      EntryContract ? !EntryContract->ConsumesInput && EntryContract->Delta == 0
+                    : !LeavesValue;
+  // A callee nothing describes leaves its caller without a contract. A value
+  // the caller pushes itself after its last such call, on each way out, is
+  // its result all the same: the x87 stack holds nothing else at a return.
+  const bool ReturnsX87 = EntryContract ? !EntryContract->ConsumesInput &&
+                                              EntryContract->Delta == -1
+                                        : LeavesValue && AlwaysLeavesValue;
   auto bindReturn = [&](LowBlock &Block, int Top) {
     if (!ReturnsX87)
       return;

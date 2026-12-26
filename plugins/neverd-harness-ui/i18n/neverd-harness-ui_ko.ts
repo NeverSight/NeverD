@@ -1000,6 +1000,18 @@
         <source>Off</source>
         <translation>끄기</translation>
     </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>모델 선택</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>가져오는 중…</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>기본값</translation>
+    </message>
 </context>
 <context>
     <name>ReasoningChoice</name>
@@ -1137,6 +1149,31 @@
     <message>
         <source>Tool failure</source>
         <translation>도구 호출 실패</translation>
+    </message>
+</context>
+<context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>모델 검색</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatModelField</name>
+    <message>
+        <source>Refresh models</source>
+        <translation>모델 목록 새로 고침</translation>
+    </message>
+    <message>
+        <source>Could not load models. Retry or enter an ID manually.</source>
+        <translation>모델 목록을 불러올 수 없습니다. 다시 시도하거나 모델 ID를 직접 입력하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Follow global</source>
+        <translation>전역 설정 사용</translation>
     </message>
 </context>
 </TS>

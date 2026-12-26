@@ -1000,6 +1000,18 @@
         <source>Off</source>
         <translation>Disattivato</translation>
     </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Scegli un modello</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>Caricamento…</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Predefinito</translation>
+    </message>
 </context>
 <context>
     <name>ReasoningChoice</name>
@@ -1137,6 +1149,31 @@
     <message>
         <source>Tool failure</source>
         <translation>Errore dello strumento</translation>
+    </message>
+</context>
+<context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>Cerca modelli</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatModelField</name>
+    <message>
+        <source>Refresh models</source>
+        <translation>Aggiorna elenco modelli</translation>
+    </message>
+    <message>
+        <source>Could not load models. Retry or enter an ID manually.</source>
+        <translation>Impossibile caricare i modelli. Riprova o inserisci l’ID manualmente.</translation>
+    </message>
+</context>
+<context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Follow global</source>
+        <translation>Impostazione globale</translation>
     </message>
 </context>
 </TS>

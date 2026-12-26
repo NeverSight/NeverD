@@ -65,6 +65,7 @@ QTreeWidgetItem *evidenceRow(QTreeWidgetItem *Group, const QJsonObject &Obj) {
 ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
     : ReportDialog(Parent) {
   setWindowTitle(tr("Model Security Scan"));
+  setWindowIcon(icon(QStringLiteral("package")));
   resize(fontMetrics().averageCharWidth() * 100, fontMetrics().height() * 35);
   auto *Form = new QFormLayout;
   Form->setRowWrapPolicy(QFormLayout::WrapLongRows);

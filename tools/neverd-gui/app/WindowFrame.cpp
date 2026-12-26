@@ -13,6 +13,7 @@
 #include "DevicePixels.h"
 #include "Theme.h"
 #include "TitleBar.h"
+#include "WindowFrameEdges.h"
 #include "WindowFramePlatform.h"
 
 #include <QApplication>
@@ -33,10 +34,6 @@
 
 namespace neverd::gui {
 namespace {
-/// How far along an edge from a corner a press resizes both edges.
-constexpr int CornerReach =
-    ::neverd::limits::gui_config::kWindowFrameCornerReach;
-
 Qt::CursorShape shapeFor(Qt::Edges edges) {
   const bool horizontal = edges & (Qt::LeftEdge | Qt::RightEdge);
   const bool vertical = edges & (Qt::TopEdge | Qt::BottomEdge);
@@ -310,34 +307,7 @@ void WindowFrame::restoreAfterFullScreen() {
 }
 
 Qt::Edges WindowFrame::edgesAt(QPoint at, QSize size, QMargins shadow) {
-  const QRect window(QPoint(), size);
-  const QRect visible = window.marginsRemoved(shadow);
-  constexpr int inset = ::neverd::limits::gui_config::kWindowFrameResizeInset;
-  const QRect inner = visible.adjusted(inset, inset, -inset, -inset);
-  if (!window.contains(at) || inner.contains(at))
-    return {};
-  Qt::Edges edges;
-  if (at.x() < inner.left())
-    edges |= Qt::LeftEdge;
-  else if (at.x() > inner.right())
-    edges |= Qt::RightEdge;
-  if (at.y() < inner.top())
-    edges |= Qt::TopEdge;
-  else if (at.y() > inner.bottom())
-    edges |= Qt::BottomEdge;
-  if (edges & (Qt::LeftEdge | Qt::RightEdge)) {
-    if (at.y() < visible.top() + CornerReach)
-      edges |= Qt::TopEdge;
-    else if (at.y() > visible.bottom() - CornerReach)
-      edges |= Qt::BottomEdge;
-  }
-  if (edges & (Qt::TopEdge | Qt::BottomEdge)) {
-    if (at.x() < visible.left() + CornerReach)
-      edges |= Qt::LeftEdge;
-    else if (at.x() > visible.right() - CornerReach)
-      edges |= Qt::RightEdge;
-  }
-  return edges;
+  return windowFrameEdgesAt(at, size, shadow);
 }
 
 bool WindowFrame::resizable() const {

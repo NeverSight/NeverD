@@ -1000,6 +1000,18 @@
         <source>Off</source>
         <translation>Off</translation>
     </message>
+    <message>
+        <source>Choose a model</source>
+        <translation>Choose a model</translation>
+    </message>
+    <message>
+        <source>Fetching…</source>
+        <translation>Fetching…</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Default</translation>
+    </message>
 </context>
 <context>
     <name>ReasoningChoice</name>
@@ -1137,6 +1149,31 @@
     <message>
         <source>Tool failure</source>
         <translation>Tool failure</translation>
+    </message>
+</context>
+<context>
+    <name>ModelPicker</name>
+    <message>
+        <source>Search models</source>
+        <translation>Search models</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatModelField</name>
+    <message>
+        <source>Refresh models</source>
+        <translation>Refresh models</translation>
+    </message>
+    <message>
+        <source>Could not load models. Retry or enter an ID manually.</source>
+        <translation>Could not load models. Retry or enter an ID manually.</translation>
+    </message>
+</context>
+<context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Follow global</source>
+        <translation>Follow global</translation>
     </message>
 </context>
 </TS>

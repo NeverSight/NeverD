@@ -1498,12 +1498,12 @@
         <translation>Your next research project starts here</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>Add related programs, libraries or drivers to this project.</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>Each project has a working directory and its own chats.</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>New</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Settings</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>Projects</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analysis revision %3 · %4</translation>
         <translation>No analysis objects yet</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>Create a project for one line of research, then add the files to analyze together.</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>Projects you create or open appear here.</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

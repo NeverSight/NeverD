@@ -803,6 +803,8 @@ struct MedFunc {
   /// The final parameter is the checked incoming logical ST0 consumed by
   /// every returning path. Its complete binary80 payload is transported.
   bool ConsumesX87Argument = false;
+  /// LowFunc::ReturnsNoX87Value: an x87 value its body holds is no result.
+  bool ReturnsNoX87Value = false;
   /// Bytes of the result every return path defines when that is fewer than
   /// the return register holds (a `bool` left in AL over an undefined RAX);
   /// 0 otherwise.  The bytes above belong to no result.

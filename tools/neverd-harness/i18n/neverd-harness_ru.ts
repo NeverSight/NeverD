@@ -1498,12 +1498,12 @@
         <translation>Ваше следующее исследование начинается здесь</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>Добавляйте связанные программы, библиотеки или драйверы и храните вопросы, заметки и память объектов в одном проекте.</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>Добавьте в проект связанные программы, библиотеки или драйверы.</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>Один проект — один рабочий каталог. Держите связанные объекты анализа вместе и ведите журнал исследования, на который можно опираться дальше.</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>У каждого проекта свой рабочий каталог и чаты.</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>Новый</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Открыть</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Настройки</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>Проекты</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analysis revision %3 · %4</source>
         <translation>Объектов анализа пока нет</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>Создайте проект для одного направления исследования, затем добавьте файлы для совместного анализа.</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>Здесь появятся созданные и открытые проекты.</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

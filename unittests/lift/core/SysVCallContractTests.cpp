@@ -1132,6 +1132,87 @@ int main(void) {
 )");
 }
 
+TEST(SysVCallContract, MathImportsTakeAndReturnWhatTheirHeadersDeclare) {
+  // float twice_sinf(float x) { return 2 * sinf(x); }
+  // long next(double x) { return lrint(x) + 1; }
+  // double both(double x) { double s, c; sincos(x, &s, &c); return s - c; }
+  // double scaled(double x, int n) { return ldexp(x, n); }
+  // Each routine is one no header describes here: its arity row says which
+  // bank each argument and the result are in, and how wide a float is.
+  constexpr va_t Sinf = Text + 0xC0, Lrint = Text + 0xD0, Sincos = Text + 0xE0,
+                 Ldexp = Text + 0xF0;
+  constexpr va_t Twice = Text, Next = Text + 0x20, Both = Text + 0x40,
+                 Scaled = Text + 0x80;
+  std::vector<uint8_t> Code(0x100, 0xCC);
+  const auto Function = [&](va_t At, std::vector<uint8_t> Before, va_t Callee,
+                            std::initializer_list<uint8_t> After) {
+    Before.push_back(0xE8);
+    for (uint8_t B : rel32(At + Before.size() + 4, Callee))
+      Before.push_back(B);
+    Before.insert(Before.end(), After);
+    put(Code, At, Before);
+  };
+  // sub rsp, 8; call sinf; addss xmm0, xmm0; add rsp, 8; ret
+  Function(Twice, {0x48, 0x83, 0xEC, 0x08}, Sinf,
+           {0xF3, 0x0F, 0x58, 0xC0, 0x48, 0x83, 0xC4, 0x08, 0xC3});
+  // sub rsp, 8; call lrint; add rax, 1; add rsp, 8; ret
+  Function(Next, {0x48, 0x83, 0xEC, 0x08}, Lrint,
+           {0x48, 0x83, 0xC0, 0x01, 0x48, 0x83, 0xC4, 0x08, 0xC3});
+  // sub rsp, 0x18; mov rdi, rsp; lea rsi, [rsp+8]; call sincos
+  // movsd xmm0, [rsp]; subsd xmm0, [rsp+8]; add rsp, 0x18; ret
+  Function(
+      Both,
+      {0x48, 0x83, 0xEC, 0x18, 0x48, 0x89, 0xE7, 0x48, 0x8D, 0x74, 0x24, 0x08},
+      Sincos,
+      {0xF2, 0x0F, 0x10, 0x04, 0x24, 0xF2, 0x0F, 0x5C, 0x44, 0x24, 0x08, 0x48,
+       0x83, 0xC4, 0x18, 0xC3});
+  // sub rsp, 8; call ldexp; add rsp, 8; ret
+  Function(Scaled, {0x48, 0x83, 0xEC, 0x08}, Ldexp,
+           {0x48, 0x83, 0xC4, 0x08, 0xC3});
+  const BinaryImage Img = makeImportImage(
+      Code,
+      {{Twice, "twice_sinf"},
+       {Next, "next_lrint"},
+       {Both, "both"},
+       {Scaled, "scaled"}},
+      {{Sinf, "sinf"}, {Lrint, "lrint"}, {Sincos, "sincos"}, {Ldexp, "ldexp"}});
+  const std::set<va_t> Entries = {Twice, Next, Both, Scaled};
+  for (const bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    const std::string Source =
+        LLVMC ? liftLLVMCEntries(Img, Entries) : liftEntries(Img, Entries);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    compileAndRun(R"(#define _GNU_SOURCE 1
+#include <math.h>
+#define sinf neverd_test_sinf
+#define lrint neverd_test_lrint
+#define sincos neverd_test_sincos
+#define ldexp neverd_test_ldexp
+float sinf(float);
+long lrint(double);
+void sincos(double, double *, double *);
+double ldexp(double, int);
+)" + Source + R"(
+float sinf(float value) { return value == 1.5f ? 4.5f : -100.0f; }
+long lrint(double value) { return value == 2.5 ? 0x700000001 : -100; }
+void sincos(double value, double *sine, double *cosine) {
+  *sine = value * 3;
+  *cosine = value;
+}
+double ldexp(double value, int exponent) {
+  return exponent == 3 ? value * 8 : -100.0;
+}
+/* Each is called as its source declares it. The registers are the same. */
+__attribute__((no_sanitize("function"))) int main(void) {
+  return ((float (*)(float))twice_sinf)(1.5f) != 9.0f ||
+         ((long (*)(double))next_lrint)(2.5) != 0x700000002 ||
+         ((double (*)(double))both)(2.0) != 4.0 ||
+         ((double (*)(double, int))scaled)(1.5, 3) != 12.0;
+}
+)");
+  }
+}
+
 TEST(SysVCallContract, VoidFloatingImportsKeepTheirCallEffects) {
   constexpr va_t Stub = Text + 0x40;
   class Header : public NullDebugContext {

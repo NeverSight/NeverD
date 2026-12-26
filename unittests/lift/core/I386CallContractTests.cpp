@@ -29,6 +29,7 @@
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
@@ -1259,6 +1260,346 @@ std::string registerAcrossCall(std::vector<uint8_t> Setup, uint8_t Push,
   return wrapSource(Img, {Text, G});
 }
 } // namespace
+
+namespace {
+/// An ELF image of \p Code, the function `wrap`, which calls \p Imports
+/// through their slots.
+BinaryImage makeELFImage(std::vector<uint8_t> Code,
+                         const std::vector<const char *> &Imports) {
+  BinaryImage Img = makeImage(std::move(Code), Imports);
+  Img.Format = BinaryFormat::ELF;
+  Img.Symbols.front().Name = "wrap";
+  for (Import &Imp : Img.Imports)
+    Imp.Module = "libm.so.6";
+  return Img;
+}
+
+/// Runs the C both routes give `wrap` in \p Img between \p Prelude and
+/// \p Driver on i386, after \p Check has read it. \p Entries selects the
+/// functions to decompile, all of the image where it is empty.
+void runOnI386(const BinaryImage &Img, const std::string &Prelude,
+               const std::string &Driver,
+               llvm::function_ref<void(const std::string &)> Check,
+               const std::set<va_t> &Entries = {Text}) {
+  for (const bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    const std::string Source = emitSource(Img, LLVMC, Entries);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    Check(Source);
+#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun("#define _GNU_SOURCE 1\n" +
+                                                    Prelude + Source + Driver,
+                                                {"-m32", Level});
+#else
+    testing::Test::RecordProperty("native_i386_execution",
+                                  "requires Linux x86");
+#endif
+  }
+}
+
+/// Runs \p Code, which calls its math \p Imports, as runOnI386 does: from an
+/// ELF image, whose headers declare them, and from a PE one, where only their
+/// names say what they take; alone, and with the whole image.
+void runMathOnI386(const std::vector<uint8_t> &Code,
+                   const std::vector<const char *> &Imports,
+                   const std::string &Prelude, const std::string &Driver,
+                   llvm::function_ref<void(const std::string &)> Check) {
+  BinaryImage Windows = makeImage(Code, Imports);
+  for (Import &Imp : Windows.Imports) {
+    Imp.Module = "ucrtbase.dll";
+    // As the PE loader does for each slot of the import address table.
+    ASSERT_TRUE(Windows.recordImportStorageSlot(
+        Imp.IATAddr, Imp.Name, 0, ImportStorageEvidence::ImportDirectory));
+  }
+  const BinaryImage Linux = makeELFImage(Code, Imports);
+  for (const BinaryImage *Img : {&Linux, &std::as_const(Windows)})
+    for (const bool Alone : {true, false}) {
+      SCOPED_TRACE(Img == &Linux ? "ELF" : "PE");
+      SCOPED_TRACE(Alone ? "one function" : "whole image");
+      runOnI386(*Img, Prelude, Driver, Check,
+                Alone ? std::set<va_t>{Text} : std::set<va_t>{});
+    }
+}
+} // namespace
+
+TEST(I386CallContract, MathImportsReturnWhatTheirHeadersDeclare) {
+  // void wrap(double x, long long *sum) {
+  //   unsigned e = ilogb(x); e += lrint(x); *sum = llrint(x) + e; }
+  // An int and a long come back in EAX and a long long in EDX:EAX, none of
+  // them on the x87 stack.
+  std::vector<uint8_t> Code = {0x83, 0xEC, 0x2C}; // sub esp, 0x2c
+  const auto Call = [&](size_t Index) {
+    // fld qword ptr [esp+0x30]; fstp qword ptr [esp]; call [slot]
+    Code.insert(Code.end(), {0xDD, 0x44, 0x24, 0x30, 0xDD, 0x1C, 0x24});
+    const std::vector<uint8_t> Through = callThroughSlot(slot(Index));
+    Code.insert(Code.end(), Through.begin(), Through.end());
+  };
+  Call(0);
+  Code.insert(Code.end(), {0x89, 0x44, 0x24, 0x20}); // mov [esp+0x20], eax
+  Call(1);
+  Code.insert(Code.end(), {0x01, 0x44, 0x24, 0x20}); // add [esp+0x20], eax
+  Call(2);
+  Code.insert(Code.end(), {0x03, 0x44, 0x24, 0x20,   // add eax, [esp+0x20]
+                           0x83, 0xD2, 0x00,         // adc edx, 0
+                           0x8B, 0x4C, 0x24, 0x38,   // mov ecx, [esp+0x38]
+                           0x89, 0x01,               // mov [ecx], eax
+                           0x89, 0x51, 0x04,         // mov [ecx+4], edx
+                           0x83, 0xC4, 0x2C, 0xC3}); // add esp, 0x2c; ret
+  runMathOnI386(Code, {"ilogb", "lrint", "llrint"},
+                R"(#include <math.h>
+#define ilogb neverd_test_ilogb
+#define lrint neverd_test_lrint
+#define llrint neverd_test_llrint
+int ilogb(double);
+long lrint(double);
+long long llrint(double);
+)",
+                R"(
+int ilogb(double value) { return value == 2.5 ? 3 : -1000; }
+long lrint(double value) { return value == 2.5 ? 40 : -1000; }
+long long llrint(double value) {
+  return value == 2.5 ? 0x5fffffff0LL : -1000;
+}
+int main(void) {
+  long long sum = 0;
+  ((void (*)(double, long long *))wrap)(2.5, &sum);
+  return sum != 0x5fffffff0LL + 43;
+}
+)",
+                [](const std::string &) {});
+}
+
+TEST(I386CallContract, AFloatResultLeavesNoResultInEAX) {
+  // void wrap(float *v, float a) {
+  //   float s = sinf(a), x = v[0]; v[0] = x * s; v[1] = x + s; }
+  // sinf returns in ST0, and wrap pops each value it computes there. What
+  // sinf happened to leave in EAX is no result either.
+  std::vector<uint8_t> Code = {0x53,                    // push ebx
+                               0x83, 0xEC, 0x14,        // sub esp, 0x14
+                               0x8B, 0x5C, 0x24, 0x1C,  // mov ebx, [esp+0x1c]
+                               0xFF, 0x74, 0x24, 0x20}; // push [esp+0x20]
+  const std::vector<uint8_t> Call = callThroughSlot(slot(0));
+  Code.insert(Code.end(), Call.begin(), Call.end());
+  Code.insert(Code.end(), {0xD9, 0x03,       // fld dword ptr [ebx]
+                           0xD9, 0xC1,       // fld st(1)
+                           0xD8, 0xC9,       // fmul st, st(1)
+                           0xD9, 0x1B,       // fstp dword ptr [ebx]
+                           0xDE, 0xC1,       // faddp st(1), st
+                           0xD9, 0x5B, 0x04, // fstp dword ptr [ebx+4]
+                           0x83, 0xC4, 0x18, // add esp, 0x18
+                           0x5B, 0xC3});     // pop ebx; ret
+  runMathOnI386(Code, {"sinf"},
+                "#include <math.h>\n#define sinf neverd_test_sinf\n"
+                "float sinf(float);\n",
+                R"(
+float sinf(float value) { return value == 0.5f ? 4.0f : -100.0f; }
+int main(void) {
+  float v[2] = {3.0f, 0.0f};
+  ((void (*)(float *, float))wrap)(v, 0.5f);
+  return v[0] != 12.0f || v[1] != 7.0f;
+}
+)",
+                [](const std::string &Source) {
+                  EXPECT_NE(Source.find("void wrap("), std::string::npos)
+                      << Source;
+                });
+}
+
+TEST(I386CallContract, AFunctionThatPopsItsX87ValueReturnsNoFloat) {
+  // void wrap(double *p, void (*call)(void)) { call(); *p += *p; }
+  // It returns the sum only where it leaves it in ST0. A callee behind a
+  // pointer hides how deep the x87 stack is after it, and with it the depth
+  // at the return.
+  for (const bool CallsUnknown : {false, true})
+    for (const bool Returns : {false, true}) {
+      SCOPED_TRACE(CallsUnknown);
+      SCOPED_TRACE(Returns);
+      std::vector<uint8_t> Code;
+      if (CallsUnknown)
+        Code = {0xFF, 0x54, 0x24, 0x08}; // call dword ptr [esp+8]
+      // mov ecx, [esp+4]; fld qword ptr [ecx]; fadd st, st(0)
+      Code.insert(Code.end(), {0x8B, 0x4C, 0x24, 0x04, 0xDD, 0x01, 0xD8, 0xC0});
+      // fst or fstp qword ptr [ecx]; ret
+      Code.insert(Code.end(), {0xDD, uint8_t(Returns ? 0x11 : 0x19), 0xC3});
+      runOnI386(
+          makeELFImage(Code, {}), "",
+          std::string(R"(
+static int called;
+static void call(void) { ++called; }
+int main(void) {
+  double value = 1.5;
+)") +
+              (Returns ? "  if (((double (*)(double *, void "
+                         "(*)(void)))wrap)(&value, call)"
+                         " != 3.0)\n    return 1;\n"
+                       : "  ((void (*)(double *, void (*)(void)))wrap)(&value, "
+                         "call);\n") +
+              "  return value != 3.0 || called != " +
+              (CallsUnknown ? "1" : "0") + ";\n}\n",
+          [&](const std::string &Source) {
+            EXPECT_EQ(Source.find("double wrap(") != std::string::npos, Returns)
+                << Source;
+            if (!Returns && !CallsUnknown)
+              EXPECT_NE(Source.find("void wrap("), std::string::npos) << Source;
+          });
+    }
+}
+
+TEST(I386CallContract, AFloatPushedOnEachWayOutIsTheResult) {
+  // double wrap(double *p, void (*call)(void)) {
+  //   call(); return signbit(*p) ? -*p : *p; }
+  // The callee behind the pointer hides how deep the x87 stack is, but each
+  // return leaves a value its own block pushed after the call.
+  const std::vector<uint8_t> Code = {
+      0xFF, 0x54, 0x24, 0x08, // call dword ptr [esp+8]
+      0x8B, 0x4C, 0x24, 0x04, // mov ecx, [esp+4]
+      0x83, 0x79, 0x04, 0x00, // cmp dword ptr [ecx+4], 0
+      0x78, 0x03,             // js to the negation
+      0xDD, 0x01, 0xC3,       // fld qword ptr [ecx]; ret
+      0xDD, 0x01, 0xD9, 0xE0, // fld qword ptr [ecx]; fchs
+      0xC3};                  // ret
+  runOnI386(makeELFImage(Code, {}), "", R"(
+static int called;
+static void call(void) { ++called; }
+int main(void) {
+  double (*magnitude)(double *, void (*)(void)) =
+      (double (*)(double *, void (*)(void)))wrap;
+  double values[] = {-1.5, 2.5};
+  return magnitude(&values[0], call) != 1.5 ||
+         magnitude(&values[1], call) != 2.5 || called != 2;
+}
+)",
+            [](const std::string &Source) {
+              EXPECT_NE(Source.find("double wrap("), std::string::npos)
+                  << Source;
+            });
+}
+
+TEST(I386CallContract, AStoredDoubleFillsBothOfItsArgumentWords) {
+  // void wrap(FILE *f, double d) {
+  //   fwrite("%d %g", 1, 2, f); printf("%d %g", 1, d); }
+  // The double's store covers the words that held fwrite's count and stream.
+  // The older store of the stream is no high word of the double.
+  constexpr va_t Format = 0x404000;
+  std::vector<uint8_t> Code = {0x83, 0xEC, 0x1C,       // sub esp, 0x1c
+                               0x8B, 0x44, 0x24, 0x20, // mov eax, [esp+0x20]
+                               0x89, 0x44, 0x24, 0x0C, // mov [esp+0xc], eax
+                               0xC7, 0x44, 0x24, 0x08, // mov [esp+8], 2
+                               0x02, 0x00, 0x00, 0x00};
+  const auto Begin = [&](size_t Import) {
+    // mov [esp+4], 1; mov [esp], Format; call [slot]
+    Code.insert(Code.end(),
+                {0xC7, 0x44, 0x24, 0x04, 0x01, 0x00, 0x00, 0x00, 0xC7, 0x04,
+                 0x24, uint8_t(Format), uint8_t(Format >> 8),
+                 uint8_t(Format >> 16), uint8_t(Format >> 24)});
+    const std::vector<uint8_t> Call = callThroughSlot(slot(Import));
+    Code.insert(Code.end(), Call.begin(), Call.end());
+  };
+  Begin(0);
+  // fld qword ptr [esp+0x24]; fstp qword ptr [esp+8]
+  Code.insert(Code.end(), {0xDD, 0x44, 0x24, 0x24, 0xDD, 0x5C, 0x24, 0x08});
+  Begin(1);
+  Code.insert(Code.end(), {0x83, 0xC4, 0x1C, 0xC3}); // add esp, 0x1c; ret
+  BinaryImage Img = makeELFImage(Code, {"fwrite", "printf"});
+  const llvm::StringRef Text = "%d %g";
+  Segment Data;
+  Data.Name = ".rodata";
+  Data.VA = Format;
+  Data.Data.assign(Text.begin(), Text.end());
+  Data.Data.push_back(0);
+  Data.Size = Data.FileSz = Data.Data.size();
+  Data.Flags = SegmentFlags::Readable;
+  Img.Segments.push_back(std::move(Data));
+  runOnI386(Img,
+            R"(#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#define fwrite neverd_test_fwrite
+#define printf neverd_test_printf
+size_t fwrite(const void *, size_t, size_t, FILE *);
+int printf(const char *, ...);
+)",
+            R"(
+static int written, printed;
+size_t fwrite(const void *data, size_t size, size_t count, FILE *stream) {
+  written = !memcmp(data, "%d %g", 6) && size == 1 && count == 2 &&
+            stream == (FILE *)&written;
+  return count;
+}
+int printf(const char *format, ...) {
+  va_list arguments;
+  va_start(arguments, format);
+  const int number = va_arg(arguments, int);
+  const double value = va_arg(arguments, double);
+  va_end(arguments);
+  printed = !strcmp(format, "%d %g") && number == 1 && value == 2.71828;
+  return 0;
+}
+int main(void) {
+  ((void (*)(void *, double))wrap)(&written, 2.71828);
+  return !written || !printed;
+}
+)",
+            [](const std::string &) {});
+}
+
+TEST(I386CallContract, ARealignedFrameReadsItsArgumentPastCalls) {
+  // int wrap(int count) {
+  //   int total = count;
+  //   for (int i = 0; i < count; ++i) total += lrint(i);
+  //   ... total += lrint(count), as often as Calls says ...
+  //   return total + count; }
+  // GCC code that realigns the stack keeps where its arguments are in EBX,
+  // and every use of count reads it there again. No call writes its return
+  // address over it: each is made below the frame, where
+  // `lea esp, [esp-8]` made room for its double.
+  for (const unsigned Calls : {0u, 40u}) {
+    SCOPED_TRACE(Calls);
+    std::vector<uint8_t> Code = {
+        0x8D, 0x4C, 0x24, 0x04,                   // lea ecx, [esp+4]
+        0x83, 0xE4, 0xF0,                         // and esp, -16
+        0xFF, 0x71, 0xFC,                         // push [ecx-4]
+        0x55, 0x89, 0xE5,                         // push ebp; mov ebp, esp
+        0x53, 0x51,                               // push ebx; push ecx
+        0x83, 0xEC, 0x10,                         // sub esp, 0x10
+        0x89, 0xCB,                               // mov ebx, ecx
+        0x8B, 0x03, 0x89, 0x45, 0xF4,             // mov eax, [ebx]
+                                                  // mov [ebp-0xc], eax
+        0xC7, 0x45, 0xF0, 0x00, 0x00, 0x00, 0x00, // mov [ebp-0x10], 0
+        0xEB, 0x1D};                              // jmp test
+    const std::vector<uint8_t> Through = callThroughSlot(slot(0));
+    // sub esp, 8; fild dword ptr [ebp-0x10]; lea esp, [esp-8]
+    // fstp qword ptr [esp]; call [slot]; add esp, 0x10; add [ebp-0xc], eax
+    std::vector<uint8_t> Call = {0x83, 0xEC, 0x08, 0xDB, 0x45, 0xF0, 0x8D,
+                                 0x64, 0x24, 0xF8, 0xDD, 0x1C, 0x24};
+    Call.insert(Call.end(), Through.begin(), Through.end());
+    Call.insert(Call.end(), {0x83, 0xC4, 0x10, 0x01, 0x45, 0xF4});
+    Code.insert(Code.end(), Call.begin(), Call.end());
+    Code.insert(Code.end(), {0x83, 0x45, 0xF0, 0x01, // add [ebp-0x10], 1
+                             0x8B, 0x03,             // test: mov eax, [ebx]
+                             0x39, 0x45, 0xF0,       // cmp [ebp-0x10], eax
+                             0x7C, 0xDC});           // jl to the call
+    for (unsigned I = 0; I < Calls; ++I)
+      Code.insert(Code.end(), Call.begin(), Call.end());
+    Code.insert(Code.end(), {0x8B, 0x03,       // mov eax, [ebx]
+                             0x03, 0x45, 0xF4, // add eax, [ebp-0xc]
+                             0x8D, 0x65, 0xF8, // lea esp, [ebp-8]
+                             0x59, 0x5B, 0x5D, // pop ecx; pop ebx; pop ebp
+                             0x8D, 0x61, 0xFC, // lea esp, [ecx-4]
+                             0xC3});           // ret
+    runOnI386(makeELFImage(Code, {"lrint"}),
+              R"(#include <math.h>
+#define lrint neverd_test_lrint
+long lrint(double);
+)",
+              R"(
+long lrint(double value) { return value * value; }
+int main(void) { return wrap(5) != 40 + 25 * )" +
+                  std::to_string(Calls) + ";\n}\n",
+              [](const std::string &) {});
+  }
+}
 
 TEST(I386CallContract, ACallKeepsTheVolatileRegistersItsCalleeNeverWrites) {
   // MSVC /O2 passes a value in ECX across a local callee that never writes

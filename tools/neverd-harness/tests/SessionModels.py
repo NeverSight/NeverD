@@ -18,12 +18,20 @@ class Catalog(Handler):
     def do_GET(self):
         assert self.path == "/models", self.path
         self.server.listed += 1
+        if self.server.before_list:
+            self.server.before_list()
+        if self.server.fail_list:
+            self.send_response_only(503)
+            self.end_headers()
+            return
         entry = dict(id="notes-short", context_length=16000, max_output_tokens=1600,
                      effort=dict(supported_levels=["low", "high"], default_level="low"))
         self.send_response_only(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps(dict(data=[entry])).encode())
+        self.wfile.write(json.dumps(dict(data=[
+            entry, dict(id="morph-dsv41flash-1214"), entry, dict(id="bad\nid"),
+        ])).encode())
 
 
 class Replies(list):
@@ -173,7 +181,7 @@ def standalone(cli, root, server):
         c.close()
 
 
-def workbench(cli, root):
+def workbench(cli, root, server):
     home = root / "home"
     config = (home / "config.json").read_bytes()
     note = root / "demo.txt"
@@ -185,6 +193,58 @@ def workbench(cli, root):
         assert ready["sessionModelControls"] and ready["session"] == ""
         assert ready["sessionModel"]["overrides"] == {}
         assert ready["options"]["model"] == "notes-current"
+        assert ready.get("chatModelList")
+        assert ready["sessionModel"]["globalLevels"] == ready["options"]["levels"]
+        assert "max" in ready["sessionModel"]["manualLevels"]
+        before = server.listed
+        invoke("modelOptions")
+        until("model_options")
+        # Reading the saved IDs and a stale chat cannot contact the provider.
+        invoke("listChatModels", "stale", 1)
+        stale = until("chat_models")
+        assert stale == dict(type="chat_models", requestId=1, models=[], failed=True), stale
+        assert server.listed == before
+        # Simulate changing the saved connection while the first list is in
+        # flight. A reply for the old profile must never populate this chat.
+        changed = json.loads(config)
+        changed["model"]["model"] = "other-model"
+        path = home / "config.json"
+        server.before_list = lambda: path.write_text(json.dumps(changed), encoding="utf-8")
+        try:
+            invoke("listChatModels", "", 2)
+            assert until("chat_models") == dict(
+                type="chat_models", requestId=2, failed=True, models=[])
+        finally:
+            server.before_list = None
+            path.write_bytes(config)
+        invoke("listChatModels", "", 3)
+        result = until("chat_models")
+        # Only ID, local family label and supported effort choices cross
+        # the bridge. The connection, raw metadata and errors remain private.
+        assert result == dict(type="chat_models", requestId=3, failed=False, models=[
+            dict(id="notes-short", levels=["", "low", "high"]),
+            dict(id="morph-dsv41flash-1214", displayName="DeepSeek V4.1 Flash")]), result
+        assert server.listed == before + 2
+        # A failed explicit refresh doesn't turn a selected restricted model
+        # into a typed ID with no known limits.
+        server.fail_list = True
+        try:
+            invoke("listChatModels", "", 4)
+            assert until("chat_models") == dict(
+                type="chat_models", requestId=4, failed=True, models=[])
+        finally:
+            server.fail_list = False
+        assert not (home / "workbench").exists()
+        limited = dict(model="notes-short", effort="high")
+        invoke("setSessionModel", "", limited)
+        assert until("model_options")["options"]["levels"] == ["", "low", "high"]
+        invoke("setSessionModel", "", dict(limited, effort="max"))
+        assert not until("error")["fatal"]
+        invoke("cancelChatModels")
+        invoke("setSessionModel", "", dict(limited, effort=""))
+        # Editing just the effort in a preview must not erase catalog limits.
+        saved = until("model_options")
+        assert saved["options"] == dict(model="notes-short", effort="", levels=["", "low", "high"])
         invoke("setSessionModel", "", local)
         result = until("model_options")
         assert result["sessionModel"]["overrides"] == local
@@ -566,13 +626,15 @@ if __name__ == "__main__":
     cli = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as server:
         server.listed = 0
+        server.before_list = None
+        server.fail_list = False
         server.plan = Replies()
         server.requests, server.times = [], []
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             standalone(cli, Path(tmp), server)
-            workbench(cli, Path(tmp))
+            workbench(cli, Path(tmp), server)
             local_preferences(cli, Path(tmp))
             workbench_drafts(cli, Path(tmp))
             workbench_copies(cli, Path(tmp))

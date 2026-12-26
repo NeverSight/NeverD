@@ -3120,6 +3120,195 @@ TEST(MedStackAlignment, BalancedPushGroupsKeepEveryLoopStackCoordinate) {
 #include "MedScalarSelectRangeTests.inc"
 
 namespace {
+/// `Output = Input & -Alignment`.
+MedOp alignedDown(MedVar Output, MedVar Input, uint64_t Alignment) {
+  const uint64_t Mask = Output.Size == 4 ? uint32_t(0) - uint32_t(Alignment)
+                                         : uint64_t(0) - Alignment;
+  return op(
+      NdOp::INT_AND, Output, Input,
+      MedVar::makeConst(Mask, Output.Size, ConstantAddressProvenance::Scalar));
+}
+
+/// The bounds of \p Value from the entry stack pointer: at \p Offset from a
+/// stack pointer aligned to 64, which takes up to 63 bytes off the entry's.
+void expectRealigned(const MedFunc &Func, MedVar Value, Arch Architecture,
+                     int64_t Offset) {
+  const auto Range =
+      entryStackOffsetRanges(Func, {Value}, Architecture, BinaryFormat::ELF)
+          .front();
+  ASSERT_TRUE(Range);
+  EXPECT_EQ(Range->Min, Offset - 63);
+  EXPECT_EQ(Range->Max, Offset);
+  EXPECT_EQ(entryStackOffsetUpperBounds(Func, {Value}, Architecture,
+                                        BinaryFormat::ELF)
+                .front(),
+            Offset);
+  EXPECT_FALSE(entryStackOffset(Func, Value, Architecture, BinaryFormat::ELF));
+}
+
+TEST(MedStackAlignment, ARealignedFrameKeepsItsBoundsPastAnyNumberOfCalls) {
+  // `and sp, -64`, then more pushes and pops than a nested proof follows, one
+  // of them through the wide copy an i386 address takes.
+  constexpr unsigned Calls =
+      2 * limits::ir::kMedStackAlignmentResolveDepthLimit;
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    const uint16_t Width = getTargetRegInfo(A).PointerSize;
+    auto Func = frameWithEntrySP(A);
+    auto &Ops = Func.Blocks[0].Ops;
+    Ops.push_back(alignedDown(reg(1, A), reg(0, A), 64));
+    MedVar Top = reg(1, A);
+    if (Width == 4) {
+      MedVar Wide = temp(1, A);
+      Wide.Size = 8;
+      Ops.push_back(op(NdOp::INT_ZEXT, Wide, Top));
+      Top = temp(2, A);
+      Ops.push_back(op(NdOp::SUBBYTES, Top, Wide, MedVar::makeConst(0, 4)));
+    }
+    for (unsigned I = 0; I < Calls; ++I) {
+      const MedVar Pushed = reg(2 + 2 * I, A), Popped = reg(3 + 2 * I, A);
+      Ops.push_back(
+          op(NdOp::INT_SUB, Pushed, Top, MedVar::makeConst(Width, Width)));
+      Ops.push_back(
+          op(NdOp::INT_ADD, Popped, Pushed, MedVar::makeConst(Width, Width)));
+      Top = Popped;
+    }
+    const MedVar Local = temp(3, A);
+    Ops.push_back(op(NdOp::INT_SUB, Local, Top, MedVar::makeConst(16, Width)));
+    expectRealigned(Func, Top, A, 0);
+    expectRealigned(Func, Local, A, -16);
+  }
+}
+
+TEST(MedStackAlignment, ALoopOfBalancedCallsKeepsARealignedFrame) {
+  // for (;;) { if (c) { push; call; pop; } } below a realigned frame. A pop
+  // too many on one arm raises the stack on each turn, and nothing is bounded.
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (const bool Unbalanced : {false, true}) {
+      SCOPED_TRACE(static_cast<unsigned>(A));
+      SCOPED_TRACE(Unbalanced);
+      const uint16_t Width = getTargetRegInfo(A).PointerSize;
+      auto Func = frameWithEntrySP(A);
+      const MedVar Head = reg(3, A), Tail = reg(6, A);
+      Func.Blocks[0].Ops.push_back(alignedDown(reg(1, A), reg(0, A), 64));
+      Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, reg(2, A), reg(1, A),
+                                      MedVar::makeConst(32, Width)));
+      Func.Blocks[0].Succs = {1};
+      const auto Block = [&](int Id, std::vector<int> Preds,
+                             std::vector<int> Succs) {
+        MedBlock B;
+        B.Id = Id;
+        B.StartAddr = 0x1000 + 0x10 * Id;
+        B.Preds.assign(Preds.begin(), Preds.end());
+        B.Succs.assign(Succs.begin(), Succs.end());
+        return B;
+      };
+      MedBlock Loop = Block(1, {0, 3}, {2, 3}), Arm = Block(2, {1}, {3}),
+               Latch = Block(3, {1, 2}, {1});
+      PhiNode Join;
+      Join.Output = Head;
+      Join.Args = {{0, reg(2, A)}, {3, Tail}};
+      Loop.Phis.push_back(Join);
+      Arm.Ops.push_back(
+          op(NdOp::INT_SUB, reg(4, A), Head, MedVar::makeConst(Width, Width)));
+      Arm.Ops.push_back(
+          op(NdOp::INT_ADD, reg(5, A), reg(4, A),
+             MedVar::makeConst(Unbalanced ? 2 * Width : Width, Width)));
+      Join.Output = Tail;
+      Join.Args = {{1, Head}, {2, reg(5, A)}};
+      Latch.Phis.push_back(Join);
+      for (MedBlock *B : {&Loop, &Arm, &Latch})
+        Func.Blocks.push_back(std::move(*B));
+      if (!Unbalanced) {
+        expectRealigned(Func, Head, A, -32);
+        expectRealigned(Func, reg(4, A), A, -32 - Width);
+        expectRealigned(Func, Tail, A, -32);
+        continue;
+      }
+      EXPECT_FALSE(
+          entryStackOffsetRanges(Func, {Head}, A, BinaryFormat::ELF).front());
+      EXPECT_FALSE(
+          entryStackOffsetUpperBounds(Func, {Head}, A, BinaryFormat::ELF)
+              .front());
+    }
+}
+
+TEST(MedStackAlignment, ArmsThatEndAtDifferentDepthsKeepTheHigherBound) {
+  // One arm leaves a pushed argument on a realigned stack. The join has no
+  // one offset from it, and each side still is no higher than the frame.
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    const uint16_t Width = getTargetRegInfo(A).PointerSize;
+    auto Func = frameWithEntrySP(A);
+    Func.Blocks[0].Ops.push_back(alignedDown(reg(1, A), reg(0, A), 64));
+    Func.Blocks[0].Ops.push_back(
+        op(NdOp::INT_SUB, reg(2, A), reg(1, A), MedVar::makeConst(32, Width)));
+    MedBlock Arm, Join;
+    Arm.Id = 1;
+    Arm.Preds = {0};
+    Arm.Succs = {2};
+    Arm.Ops.push_back(op(NdOp::INT_SUB, reg(3, A), reg(2, A),
+                         MedVar::makeConst(Width, Width)));
+    Join.Id = 2;
+    Join.Preds = {0, 1};
+    PhiNode Phi;
+    Phi.Output = reg(4, A);
+    Phi.Args = {{0, reg(2, A)}, {1, reg(3, A)}};
+    Join.Phis.push_back(Phi);
+    Func.Blocks[0].Succs = {1, 2};
+    Func.Blocks.push_back(std::move(Arm));
+    Func.Blocks.push_back(std::move(Join));
+    const auto Range =
+        entryStackOffsetRanges(Func, {reg(4, A)}, A, BinaryFormat::ELF).front();
+    ASSERT_TRUE(Range);
+    EXPECT_EQ(Range->Min, -32 - Width - 63);
+    EXPECT_EQ(Range->Max, -32);
+    EXPECT_EQ(
+        entryStackOffsetUpperBounds(Func, {reg(4, A)}, A, BinaryFormat::ELF)
+            .front(),
+        -32);
+  }
+}
+
+TEST(MedStackAlignment, AMaskTheEntrySettlesIsExactInALoop) {
+  // An x86-64 function enters at 8 modulo 16, so `sub rsp, 24` leaves the
+  // stack aligned and an `and rsp, -16` in a loop changes nothing. The same
+  // mask after `sub rsp, 32` takes 8 bytes off on the first turn alone, and
+  // the loop holds no one offset.
+  for (const int64_t Frame : {24, 32}) {
+    SCOPED_TRACE(Frame);
+    const Arch A = Arch::X64;
+    auto Func = frameWithEntrySP(A);
+    const MedVar Head = reg(2, A), Aligned = reg(3, A), Back = reg(5, A);
+    Func.Blocks[0].Ops.push_back(
+        op(NdOp::INT_SUB, reg(1, A), reg(0, A), MedVar::makeConst(Frame, 8)));
+    Func.Blocks[0].Succs = {1};
+    MedBlock Loop;
+    Loop.Id = 1;
+    Loop.StartAddr = 0x1010;
+    Loop.Preds = {0, 1};
+    Loop.Succs = {1};
+    PhiNode Join;
+    Join.Output = Head;
+    Join.Args = {{0, reg(1, A)}, {1, Back}};
+    Loop.Phis.push_back(Join);
+    Loop.Ops.push_back(alignedDown(Aligned, Head, 16));
+    Loop.Ops.push_back(
+        op(NdOp::INT_SUB, reg(4, A), Aligned, MedVar::makeConst(16, 8)));
+    Loop.Ops.push_back(
+        op(NdOp::INT_ADD, Back, reg(4, A), MedVar::makeConst(16, 8)));
+    Func.Blocks.push_back(std::move(Loop));
+    const std::optional<int64_t> Expected =
+        Frame == 24 ? std::optional<int64_t>(-24) : std::nullopt;
+    EXPECT_EQ(entryStackOffset(Func, Head, A, BinaryFormat::ELF), Expected);
+    EXPECT_EQ(entryStackOffset(Func, Aligned, A, BinaryFormat::ELF), Expected);
+    // Neither way in raises it.
+    EXPECT_EQ(
+        entryStackOffsetUpperBounds(Func, {Head}, A, BinaryFormat::ELF).front(),
+        -Frame);
+  }
+}
+
 TEST(MedStackAlignment, RepeatedEntryQueriesKeepTheirActualValues) {
   for (Arch A : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64}) {
     auto F = frameWithEntrySP(A);
@@ -3242,31 +3431,31 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyAStartWithNoMoreSteps) {
   }
 }
 
-/// The stack pointer 64 bytes below the entry's, in \p Output. With \p Masked
-/// it comes through an alignment that changes nothing, which only the nested
-/// proof of a query follows, and not the one that solves joins together.
-void lowerFrame(MedFunc &Func, const MedVar &Output, bool Masked) {
+/// Puts an address below the entry's stack pointer in \p Output and returns
+/// its offset from it. With \p SetsBit the address sets a bit that the ABI's
+/// alignment leaves clear, which only the nested proof of a query follows, and
+/// not the one that solves joins together.
+int64_t lowerFrame(MedFunc &Func, const MedVar &Output, bool SetsBit) {
   const Arch Architecture = Output.TheArch;
   const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
-  const MedVar Lowered = Masked ? temp(1, Architecture) : Output;
+  const MedVar Lowered = SetsBit ? temp(1, Architecture) : Output;
   auto &Ops = Func.Blocks[0].Ops;
   Ops.push_back(op(NdOp::INT_SUB, Lowered, reg(0, Architecture),
                    MedVar::makeConst(64, Width)));
-  if (Masked)
+  if (SetsBit)
     Ops.push_back(
-        op(NdOp::INT_AND, Output, Lowered,
-           MedVar::makeConst(Width == 8 ? ~uint64_t{3} : uint64_t{0xfffffffc},
-                             Width)));
+        op(NdOp::INT_OR, Output, Lowered, MedVar::makeConst(1, Width)));
+  return SetsBit ? -63 : -64;
 }
 
 TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheDefinitionsItMet) {
   for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM})
     for (BinaryFormat Format :
          {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
-      for (bool Masked : {false, true}) {
+      for (bool SetsBit : {false, true}) {
         SCOPED_TRACE(testing::Message()
                      << static_cast<int>(Architecture) << ":"
-                     << static_cast<int>(Format) << ":" << Masked);
+                     << static_cast<int>(Format) << ":" << SetsBit);
         const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
         MedFunc Func = frameWithEntrySP(Architecture);
         const MedVar Initial = temp(2, Architecture);
@@ -3275,7 +3464,7 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheDefinitionsItMet) {
         const MedVar Around = temp(5, Architecture);
         const MedVar Aside = temp(6, Architecture);
         const MedVar Above = temp(7, Architecture);
-        lowerFrame(Func, Initial, Masked);
+        const int64_t Base = lowerFrame(Func, Initial, SetsBit);
         // The inner join takes both its ways from a copy of the outer one, so
         // only the two joins together prove the outer join's offset, through
         // that copy.
@@ -3294,15 +3483,15 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheDefinitionsItMet) {
         // that starts beside it does not. Where the joins can be solved
         // together, the answer does not depend on where the query starts.
         const auto FromTheCopy = [&](int64_t Offset) {
-          return Masked ? std::nullopt : std::optional(Offset);
+          return SetsBit ? std::nullopt : std::optional(Offset);
         };
-        EXPECT_EQ(entryStackOffset(Func, Outer, Architecture, Format), -64);
-        EXPECT_EQ(entryStackOffset(Func, Inner, Architecture, Format), -64);
-        EXPECT_EQ(entryStackOffset(Func, Aside, Architecture, Format), -64);
+        EXPECT_EQ(entryStackOffset(Func, Outer, Architecture, Format), Base);
+        EXPECT_EQ(entryStackOffset(Func, Inner, Architecture, Format), Base);
+        EXPECT_EQ(entryStackOffset(Func, Aside, Architecture, Format), Base);
         EXPECT_EQ(entryStackOffset(Func, Around, Architecture, Format),
-                  FromTheCopy(-64));
+                  FromTheCopy(Base));
         EXPECT_EQ(entryStackOffset(Func, Above, Architecture, Format),
-                  FromTheCopy(-48));
+                  FromTheCopy(Base + 16));
         for (const std::vector<MedVar> &Values :
              {std::vector<MedVar>{Around, Outer, Aside, Above, Around, Inner},
               std::vector<MedVar>{Above, Aside, Around, Outer},
@@ -3311,9 +3500,9 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheDefinitionsItMet) {
                                              Format);
         EXPECT_EQ(entryStackOffsets(Func, {Around, Outer, Aside, Above, Around},
                                     Architecture, Format),
-                  (std::vector<std::optional<int64_t>>{FromTheCopy(-64), -64,
-                                                       -64, FromTheCopy(-48),
-                                                       FromTheCopy(-64)}));
+                  (std::vector<std::optional<int64_t>>{
+                      FromTheCopy(Base), Base, Base, FromTheCopy(Base + 16),
+                      FromTheCopy(Base)}));
       }
 }
 
@@ -3321,39 +3510,41 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyAtItsOwnDepth) {
   const Arch Architecture = Arch::X64;
   const BinaryFormat Format = BinaryFormat::ELF;
   MedFunc Func = frameWithEntrySP(Architecture);
-  // Each join nests its ways one level: as many joins as the depth limit
-  // prove from a query of their own and from no deeper start.
+  const MedVar Initial = temp(2, Architecture);
+  const int64_t Base = lowerFrame(Func, Initial, /*SetsBit=*/true);
+  // Each join nests its ways one level, and the address they start from takes
+  // one more: this many joins prove from a query of their own and from no
+  // deeper start.
   MedBlock Nest;
   Nest.Id = 1;
   Nest.StartAddr = 0x1010;
-  MedVar Deep = reg(0, Architecture);
-  for (int I = 0; I != limits::ir::kMedStackAlignmentResolveDepthLimit; ++I) {
+  MedVar Deep = Initial;
+  for (int I = 1; I != limits::ir::kMedStackAlignmentResolveDepthLimit; ++I) {
     PhiNode Next;
     Next.Output = temp(100 + I, Architecture);
-    Next.Args = {{0, Deep}, {1, reg(0, Architecture)}};
+    Next.Args = {{0, Deep}, {1, Initial}};
     Nest.Phis.push_back(Next);
     Deep = Next.Output;
   }
-  // An alignment mask proves its operand two levels down; a displacement
-  // stays at its own level.
-  const MedVar Masked = temp(300, Architecture);
+  // An operation that sets a bit proves its operand a level down; a
+  // displacement stays at its own level.
+  const MedVar Set = temp(300, Architecture);
   const MedVar Moved = temp(301, Architecture);
-  Nest.Ops.push_back(
-      op(NdOp::INT_AND, Masked, Deep, MedVar::makeConst(~uint64_t{7}, 8)));
+  Nest.Ops.push_back(op(NdOp::INT_OR, Set, Deep, MedVar::makeConst(1, 8)));
   Nest.Ops.push_back(op(NdOp::INT_ADD, Moved, Deep, MedVar::makeConst(16, 8)));
   Func.Blocks.push_back(std::move(Nest));
-  EXPECT_EQ(entryStackOffset(Func, Deep, Architecture, Format), 0);
-  EXPECT_EQ(entryStackOffset(Func, Moved, Architecture, Format), 16);
-  EXPECT_EQ(entryStackOffset(Func, Masked, Architecture, Format), std::nullopt);
+  EXPECT_EQ(entryStackOffset(Func, Deep, Architecture, Format), Base);
+  EXPECT_EQ(entryStackOffset(Func, Moved, Architecture, Format), Base + 16);
+  EXPECT_EQ(entryStackOffset(Func, Set, Architecture, Format), std::nullopt);
   for (const std::vector<MedVar> &Values :
-       {std::vector<MedVar>{Masked, Deep, Moved, Masked},
-        std::vector<MedVar>{Masked, Masked, Moved, Deep},
-        std::vector<MedVar>{Moved, Masked, Deep}})
+       {std::vector<MedVar>{Set, Deep, Moved, Set},
+        std::vector<MedVar>{Set, Set, Moved, Deep},
+        std::vector<MedVar>{Moved, Set, Deep}})
     expectBatchAnswersAsSeparateProofs(Func, Values, Architecture, Format);
   EXPECT_EQ(
-      entryStackOffsets(Func, {Masked, Deep, Moved, Masked}, Architecture,
-                        Format),
-      (std::vector<std::optional<int64_t>>{std::nullopt, 0, 16, std::nullopt}));
+      entryStackOffsets(Func, {Set, Deep, Moved, Set}, Architecture, Format),
+      (std::vector<std::optional<int64_t>>{std::nullopt, Base, Base + 16,
+                                           std::nullopt}));
 }
 
 TEST(MedStackAlignment, BatchedQueriesAnswerAsSeparateProofsOfGeneratedGraphs) {
@@ -3470,9 +3661,9 @@ namespace {
 TEST(MedStackAlignment,
      AFailedJoinAnswersOnlyUnderTheDefinitionsItsJoinWalkMet) {
   for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM})
-    for (bool Masked : {false, true}) {
+    for (bool SetsBit : {false, true}) {
       SCOPED_TRACE(testing::Message()
-                   << static_cast<int>(Architecture) << ":" << Masked);
+                   << static_cast<int>(Architecture) << ":" << SetsBit);
       const BinaryFormat Format = BinaryFormat::ELF;
       MedFunc Func = frameWithEntrySP(Architecture);
       const MedVar Initial = temp(2, Architecture);
@@ -3481,7 +3672,7 @@ TEST(MedStackAlignment,
       const MedVar Late = temp(5, Architecture);
       const MedVar Around = temp(6, Architecture);
       const MedVar Aside = temp(7, Architecture);
-      lowerFrame(Func, Initial, Masked);
+      const int64_t Base = lowerFrame(Func, Initial, SetsBit);
       // The early join fails the outer join's own proof before it reaches the
       // late one, so only the walk over the joins together reaches the copy
       // the late join takes.
@@ -3494,10 +3685,10 @@ TEST(MedStackAlignment,
       Loop.Ops.push_back(op(NdOp::COPY, Around, Outer));
       Loop.Ops.push_back(op(NdOp::COPY, Aside, Outer));
       Func.Blocks.push_back(std::move(Loop));
-      EXPECT_EQ(entryStackOffset(Func, Outer, Architecture, Format), -64);
-      EXPECT_EQ(entryStackOffset(Func, Aside, Architecture, Format), -64);
+      EXPECT_EQ(entryStackOffset(Func, Outer, Architecture, Format), Base);
+      EXPECT_EQ(entryStackOffset(Func, Aside, Architecture, Format), Base);
       const std::optional<int64_t> FromTheCopy =
-          Masked ? std::nullopt : std::optional<int64_t>(-64);
+          SetsBit ? std::nullopt : std::optional(Base);
       EXPECT_EQ(entryStackOffset(Func, Around, Architecture, Format),
                 FromTheCopy);
       for (const std::vector<MedVar> &Values :
@@ -3506,7 +3697,7 @@ TEST(MedStackAlignment,
         expectBatchAnswersAsSeparateProofs(Func, Values, Architecture, Format);
       EXPECT_EQ(entryStackOffsets(Func, {Around, Outer, Aside, Around},
                                   Architecture, Format),
-                (std::vector<std::optional<int64_t>>{FromTheCopy, -64, -64,
+                (std::vector<std::optional<int64_t>>{FromTheCopy, Base, Base,
                                                      FromTheCopy}));
     }
 }

@@ -1753,8 +1753,7 @@ void LowToMedConverter::bindScalarCall(MedBlock &Block, MedOp &MOp,
   } else if (Signature.ReturnKind == NdTypeKind::Void) {
     MOp.Output = {};
     MOp.Output.Id = -1;
-  } else if (isMIPS(TargetArch) &&
-             Signature.ReturnBytes != TRI.integerReturnWordBytes()) {
+  } else if (integerResultInTemporary(TargetArch, Signature)) {
     MOp.Output = Temporary(Signature.ReturnBytes);
   } else {
     MOp.Output =
@@ -2783,6 +2782,7 @@ MedFunc LowToMedConverter::convertFunction(
     Func.RegistrationSEH4PhysicalFrame = std::move(SEHPhysical->Frame);
   Func.CalleePopBytes = Low.CalleePopBytes;
   Func.ConsumesX87Argument = Low.ConsumesX87Argument;
+  Func.ReturnsNoX87Value = Low.ReturnsNoX87Value;
   Func.ForwardsArguments =
       CallArgumentForwarders && CallArgumentForwarders->count(Low.Entry);
   bool HasReturn = false, AllX87Returns = true;
@@ -4178,9 +4178,9 @@ MedFunc LowToMedConverter::convertFunction(
           MB.Ops.push_back(std::move(Word));
         }
       }
-      if (isMIPS(TheArch) && MOp.ScalarCallSignature && MOp.Output.Size &&
-          MOp.ScalarCallSignature->ReturnKind != NdTypeKind::Float &&
-          MOp.Output.Kind == MedVar::Temp) {
+      if (MOp.ScalarCallSignature && MOp.Output.Size &&
+          MOp.Output.Kind == MedVar::Temp &&
+          integerResultInTemporary(TheArch, *MOp.ScalarCallSignature)) {
         const auto &Signature = *MOp.ScalarCallSignature;
         const uint16_t Word = ConventionRegs.integerReturnWordBytes();
         if (Signature.ReturnBytes < Word) {

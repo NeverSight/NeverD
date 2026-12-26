@@ -95,6 +95,7 @@ PackageReviewDialog::PackageReviewDialog(const QString &WorkerPath,
     : QDialog(Parent), Session(WorkerPath, this), Model(this) {
   setObjectName(QStringLiteral("offlinePackageReview"));
   setWindowTitle(tr("Offline package review"));
+  setWindowIcon(icon(QStringLiteral("package")));
   setWindowFlags((windowFlags() | Qt::WindowMinMaxButtonsHint) &
                  ~Qt::WindowContextHelpButtonHint);
   setAttribute(Qt::WA_DeleteOnClose);

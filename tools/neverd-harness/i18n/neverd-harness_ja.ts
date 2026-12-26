@@ -1498,12 +1498,12 @@
         <translation>次の調査プロジェクトはここから始まります</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>関連するプログラム、ライブラリ、ドライバーを追加し、質問、メモ、解析対象の記憶を 1 つのプロジェクトにまとめます。</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>関連するプログラム、ライブラリ、ドライバーをこのプロジェクトに追加します。</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>1 つのプロジェクトに 1 つの作業ディレクトリ。関連する解析対象をまとめ、後から積み上げられる調査ログを残します。</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>プロジェクトごとに作業ディレクトリとチャットが分かれています。</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>新規作成</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>開く</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>設定</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>プロジェクト</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analysis revision %3 · %4</source>
         <translation>解析対象はまだありません</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>調査テーマごとにプロジェクトを作成し、一緒に解析するファイルを追加します。</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>作成または開いたプロジェクトがここに表示されます。</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

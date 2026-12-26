@@ -6,10 +6,9 @@
 ///
 /// \file
 /// Color roles of the custom-painted analysis views and their values in the
-/// Light, Dark and the two high contrast themes.  The palettes follow the
-/// Visual Studio Code Light+, Dark+, Light High Contrast and Dark High
-/// Contrast color themes (token colors and editor surfaces); widget chrome is
-/// in ChromeColors.def.
+/// Light, Dark and two high contrast themes, based on Visual Studio Code's
+/// palettes. Inks must also read on the cursor row and linked code, not just
+/// the plain editor. Widget chrome is in ChromeColors.def.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -19,46 +18,48 @@
 #endif
 
 // Listing spans: one role per entry of ListingRoles.def, named Listing<Role>.
+// Use the same inks in Code below: blue operations, plum control flow,
+// warm names and quieter green comments. Rules are not comments.
 NEVERD_THEME_COLOR(ListingPlain, "#3B3B3B", "#D4D4D4", "#292929", "#FFFFFF")
-NEVERD_THEME_COLOR(ListingMnemonic, "#0000FF", "#569CD6", "#0F4A85", "#569CD6")
-NEVERD_THEME_COLOR(ListingRegister, "#001080", "#9CDCFE", "#001080", "#9CDCFE")
-NEVERD_THEME_COLOR(ListingNumber, "#098658", "#B5CEA8", "#096D48", "#B5CEA8")
-NEVERD_THEME_COLOR(ListingKeyword, "#0000FF", "#569CD6", "#0F4A85", "#569CD6")
+NEVERD_THEME_COLOR(ListingMnemonic, "#205F9C", "#75BAF2", "#0F4A85", "#569CD6")
+NEVERD_THEME_COLOR(ListingRegister, "#304770", "#B3D7EE", "#001080", "#9CDCFE")
+NEVERD_THEME_COLOR(ListingNumber, "#196849", "#ACCEA2", "#096D48", "#B5CEA8")
+NEVERD_THEME_COLOR(ListingKeyword, "#205F9C", "#75BAF2", "#0F4A85", "#569CD6")
 NEVERD_THEME_COLOR(ListingPunctuation, "#3B3B3B", "#D4D4D4", "#292929",
                    "#FFFFFF")
-NEVERD_THEME_COLOR(ListingCodeName, "#795E26", "#DCDCAA", "#5E2CBC", "#DCDCAA")
-NEVERD_THEME_COLOR(ListingDummyCodeName, "#795E26", "#DCDCAA", "#5E2CBC",
+NEVERD_THEME_COLOR(ListingCodeName, "#775422", "#E4CA94", "#5E2CBC", "#DCDCAA")
+NEVERD_THEME_COLOR(ListingDummyCodeName, "#775422", "#E4CA94", "#5E2CBC",
                    "#DCDCAA")
-NEVERD_THEME_COLOR(ListingDataName, "#0070C1", "#4FC1FF", "#02715D", "#4FC1FF")
-NEVERD_THEME_COLOR(ListingDummyDataName, "#0070C1", "#4FC1FF", "#02715D",
+NEVERD_THEME_COLOR(ListingDataName, "#19648F", "#7ACBE6", "#02715D", "#4FC1FF")
+NEVERD_THEME_COLOR(ListingDummyDataName, "#19648F", "#7ACBE6", "#02715D",
                    "#4FC1FF")
-NEVERD_THEME_COLOR(ListingImportName, "#AF00DB", "#C586C0", "#811F3F",
+NEVERD_THEME_COLOR(ListingImportName, "#8C3F7A", "#DB9DCC", "#811F3F",
                    "#C586C0")
-NEVERD_THEME_COLOR(ListingLibraryName, "#267F99", "#4EC9B0", "#185E73",
+NEVERD_THEME_COLOR(ListingLibraryName, "#0E6F71", "#6CCBB8", "#185E73",
                    "#4EC9B0")
-NEVERD_THEME_COLOR(ListingString, "#A31515", "#CE9178", "#0F4A85", "#CE9178")
-NEVERD_THEME_COLOR(ListingComment, "#008000", "#6A9955", "#515151", "#7CA668")
-NEVERD_THEME_COLOR(ListingAutoComment, "#808080", "#858585", "#5A5A5A",
+NEVERD_THEME_COLOR(ListingString, "#97472F", "#E6A78B", "#0F4A85", "#CE9178")
+NEVERD_THEME_COLOR(ListingComment, "#4A6D51", "#8FB894", "#515151", "#7CA668")
+NEVERD_THEME_COLOR(ListingAutoComment, "#606972", "#99A2AC", "#5A5A5A",
                    "#A5A5A5")
-NEVERD_THEME_COLOR(ListingXref, "#008000", "#6A9955", "#515151", "#7CA668")
-NEVERD_THEME_COLOR(ListingDirective, "#0000FF", "#569CD6", "#0F4A85", "#569CD6")
-NEVERD_THEME_COLOR(ListingSeparator, "#7FAA7F", "#4E6E3E", "#0F4A85", "#6FC3DF")
-NEVERD_THEME_COLOR(ListingSegmentName, "#267F99", "#4EC9B0", "#185E73",
+NEVERD_THEME_COLOR(ListingXref, "#4A6D51", "#8FB894", "#515151", "#7CA668")
+NEVERD_THEME_COLOR(ListingDirective, "#205F9C", "#75BAF2", "#0F4A85", "#569CD6")
+NEVERD_THEME_COLOR(ListingSeparator, "#92A39B", "#60746E", "#0F4A85", "#6FC3DF")
+NEVERD_THEME_COLOR(ListingSegmentName, "#0E6F71", "#6CCBB8", "#185E73",
                    "#4EC9B0")
-NEVERD_THEME_COLOR(ListingOpcodeBytes, "#808080", "#858585", "#5A5A5A",
+NEVERD_THEME_COLOR(ListingOpcodeBytes, "#606972", "#99A2AC", "#5A5A5A",
                    "#A5A5A5")
-NEVERD_THEME_COLOR(ListingLabel, "#795E26", "#DCDCAA", "#5E2CBC", "#DCDCAA")
-NEVERD_THEME_COLOR(ListingError, "#CD3131", "#F44747", "#B5200D", "#F48771")
-NEVERD_THEME_COLOR(ListingFlowMnemonic, "#AF00DB", "#C586C0", "#811F3F",
+NEVERD_THEME_COLOR(ListingLabel, "#775422", "#E4CA94", "#5E2CBC", "#DCDCAA")
+NEVERD_THEME_COLOR(ListingError, "#B33244", "#F2848B", "#B5200D", "#F48771")
+NEVERD_THEME_COLOR(ListingFlowMnemonic, "#8C3F7A", "#DB9DCC", "#811F3F",
                    "#C586C0")
-NEVERD_THEME_COLOR(ListingStructOffset, "#267F99", "#4EC9B0", "#185E73",
+NEVERD_THEME_COLOR(ListingStructOffset, "#0E6F71", "#6CCBB8", "#185E73",
                    "#4EC9B0")
 
 // How well a type fits the code's accesses, and the characters a search
 // matched, as Visual Studio Code's testing and list highlight colors.
-NEVERD_THEME_COLOR(FitExact, "#388A34", "#89D185", "#007100", "#73C991")
-NEVERD_THEME_COLOR(FitPartial, "#BF8803", "#CCA700", "#895503", "#FFD370")
-NEVERD_THEME_COLOR(FitOutside, "#CD3131", "#F48771", "#B5200D", "#F48771")
+NEVERD_THEME_COLOR(FitExact, "#27714E", "#92C893", "#007100", "#73C991")
+NEVERD_THEME_COLOR(FitPartial, "#866020", "#E3C586", "#895503", "#FFD370")
+NEVERD_THEME_COLOR(FitOutside, "#B33244", "#F2848B", "#B5200D", "#F48771")
 NEVERD_THEME_COLOR(MatchHighlight, "#0066BF", "#2AAAFF", "#0F4A85", "#21A6FF")
 
 // Listing surfaces.
@@ -102,27 +103,27 @@ NEVERD_THEME_COLOR(ArrowMarker, "#007ACC", "#007ACC", "#006BBD", "#F38518")
 
 // Listing prefix colors: one per entry of AddressClasses.def.
 NEVERD_THEME_COLOR(PrefixUnmapped, "#A0A0A0", "#5A5A5A", "#7F7F7F", "#A5A5A5")
-NEVERD_THEME_COLOR(PrefixRegularFunction, "#237893", "#858585", "#292929",
+NEVERD_THEME_COLOR(PrefixRegularFunction, "#5E6B79", "#939EA9", "#292929",
                    "#FFFFFF")
-NEVERD_THEME_COLOR(PrefixLibraryFunction, "#267F99", "#4EC9B0", "#185E73",
+NEVERD_THEME_COLOR(PrefixLibraryFunction, "#0E6F71", "#6CCBB8", "#185E73",
                    "#4EC9B0")
-NEVERD_THEME_COLOR(PrefixInstruction, "#A31515", "#CE9178", "#0F4A85",
+NEVERD_THEME_COLOR(PrefixInstruction, "#97472F", "#E6A78B", "#0F4A85",
                    "#CE9178")
-NEVERD_THEME_COLOR(PrefixData, "#808080", "#6E7681", "#5A5A5A", "#A5A5A5")
-NEVERD_THEME_COLOR(PrefixUnexplored, "#8A8A3C", "#9A9A5A", "#6E6A00", "#D7D700")
-NEVERD_THEME_COLOR(PrefixExternal, "#AF00DB", "#C586C0", "#811F3F", "#C586C0")
+NEVERD_THEME_COLOR(PrefixData, "#68696B", "#969698", "#5A5A5A", "#A5A5A5")
+NEVERD_THEME_COLOR(PrefixUnexplored, "#726536", "#B7AD84", "#6E6A00", "#D7D700")
+NEVERD_THEME_COLOR(PrefixExternal, "#8C3F7A", "#DB9DCC", "#811F3F", "#C586C0")
 
 // Navigation band: one per entry of AddressClasses.def, plus markers.
 NEVERD_THEME_COLOR(NavUnmapped, "#E5E5E5", "#252526", "#E5E5E5", "#252526")
-NEVERD_THEME_COLOR(NavRegularFunction, "#3C79A9", "#5185B0", "#075B9E",
+NEVERD_THEME_COLOR(NavRegularFunction, "#467BA5", "#558AB6", "#075B9E",
                    "#72B8F5")
-NEVERD_THEME_COLOR(NavLibraryFunction, "#228470", "#53AB97", "#006C5E",
+NEVERD_THEME_COLOR(NavLibraryFunction, "#2C8579", "#59AC99", "#006C5E",
                    "#59D0B5")
-NEVERD_THEME_COLOR(NavInstruction, "#B56D47", "#BA836D", "#984420", "#F3A074")
+NEVERD_THEME_COLOR(NavInstruction, "#AC6849", "#C18C77", "#984420", "#F3A074")
 NEVERD_THEME_COLOR(NavData, "#848484", "#7D7D7D", "#626262", "#B5B5B5")
-NEVERD_THEME_COLOR(NavUnexplored, "#82803C", "#929058", "#696712", "#C1BD69")
-NEVERD_THEME_COLOR(NavExternal, "#A864A3", "#B17EAD", "#813B7B", "#DF9DD8")
-NEVERD_THEME_COLOR(NavCursor, "#FFCC00", "#FFD700", "#FFCC00", "#FFD700")
+NEVERD_THEME_COLOR(NavUnexplored, "#85764E", "#998E6E", "#696712", "#C1BD69")
+NEVERD_THEME_COLOR(NavExternal, "#A36795", "#B68BAD", "#813B7B", "#DF9DD8")
+NEVERD_THEME_COLOR(NavCursor, "#F2B84C", "#FFD788", "#FFCC00", "#FFD700")
 NEVERD_THEME_COLOR(NavCursorOutline, "#3B3B3B", "#000000", "#292929", "#000000")
 
 // Addresses and numeric columns support the row's name, not compete with it.
@@ -158,10 +159,10 @@ NEVERD_THEME_COLOR(GraphOverviewNode, "#A6A6A6", "#6E7681", "#7F7F7F",
 
 // Hex view.
 NEVERD_THEME_COLOR(HexBackground, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
-NEVERD_THEME_COLOR(HexAddress, "#237893", "#858585", "#292929", "#FFFFFF")
+NEVERD_THEME_COLOR(HexAddress, "#5E6B79", "#939EA9", "#292929", "#FFFFFF")
 NEVERD_THEME_COLOR(HexByte, "#3B3B3B", "#D4D4D4", "#292929", "#FFFFFF")
 NEVERD_THEME_COLOR(HexZero, "#707070", "#909090", "#595959", "#B8B8B8")
-NEVERD_THEME_COLOR(HexAscii, "#A31515", "#CE9178", "#0F4A85", "#CE9178")
+NEVERD_THEME_COLOR(HexAscii, "#97472F", "#E6A78B", "#0F4A85", "#CE9178")
 NEVERD_THEME_COLOR(HexUnmapped, "#767676", "#858585", "#595959", "#B8B8B8")
 NEVERD_THEME_COLOR(HexCurrent, "#1D5481", "#89B7DD", "#0F4A85", "#FFFFFF")
 NEVERD_THEME_COLOR(HexCurrentText, "#FFFFFF", "#000000", "#FFFFFF", "#000000")
@@ -169,18 +170,18 @@ NEVERD_THEME_COLOR(HexCurrentText, "#FFFFFF", "#000000", "#FFFFFF", "#000000")
 // Pseudocode and IR text.
 NEVERD_THEME_COLOR(CodeBackground, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 NEVERD_THEME_COLOR(CodeDefault, "#3B3B3B", "#D4D4D4", "#292929", "#FFFFFF")
-NEVERD_THEME_COLOR(CodeKeyword, "#0000FF", "#569CD6", "#0F4A85", "#569CD6")
-NEVERD_THEME_COLOR(CodeControl, "#AF00DB", "#C586C0", "#0F4A85", "#569CD6")
-NEVERD_THEME_COLOR(CodeType, "#267F99", "#4EC9B0", "#185E73", "#4EC9B0")
-NEVERD_THEME_COLOR(CodeNumber, "#098658", "#B5CEA8", "#096D48", "#B5CEA8")
-NEVERD_THEME_COLOR(CodeString, "#A31515", "#CE9178", "#0F4A85", "#CE9178")
-NEVERD_THEME_COLOR(CodeComment, "#008000", "#6A9955", "#515151", "#7CA668")
-NEVERD_THEME_COLOR(CodeFunction, "#795E26", "#DCDCAA", "#5E2CBC", "#DCDCAA")
-NEVERD_THEME_COLOR(CodeVariable, "#001080", "#9CDCFE", "#001080", "#9CDCFE")
-NEVERD_THEME_COLOR(CodeConstant, "#0070C1", "#4FC1FF", "#02715D", "#4FC1FF")
+NEVERD_THEME_COLOR(CodeKeyword, "#205F9C", "#75BAF2", "#0F4A85", "#569CD6")
+NEVERD_THEME_COLOR(CodeControl, "#8C3F7A", "#DB9DCC", "#0F4A85", "#569CD6")
+NEVERD_THEME_COLOR(CodeType, "#0E6F71", "#6CCBB8", "#185E73", "#4EC9B0")
+NEVERD_THEME_COLOR(CodeNumber, "#196849", "#ACCEA2", "#096D48", "#B5CEA8")
+NEVERD_THEME_COLOR(CodeString, "#97472F", "#E6A78B", "#0F4A85", "#CE9178")
+NEVERD_THEME_COLOR(CodeComment, "#4A6D51", "#8FB894", "#515151", "#7CA668")
+NEVERD_THEME_COLOR(CodeFunction, "#775422", "#E4CA94", "#5E2CBC", "#DCDCAA")
+NEVERD_THEME_COLOR(CodeVariable, "#304770", "#B3D7EE", "#001080", "#9CDCFE")
+NEVERD_THEME_COLOR(CodeConstant, "#19648F", "#7ACBE6", "#02715D", "#4FC1FF")
 NEVERD_THEME_COLOR(CodePunctuation, "#3B3B3B", "#D4D4D4", "#292929", "#FFFFFF")
-NEVERD_THEME_COLOR(CodePreprocessor, "#AF00DB", "#C586C0", "#0F4A85", "#569CD6")
-NEVERD_THEME_COLOR(CodeLineNumber, "#237893", "#858585", "#292929", "#FFFFFF")
+NEVERD_THEME_COLOR(CodePreprocessor, "#8C3F7A", "#DB9DCC", "#0F4A85", "#569CD6")
+NEVERD_THEME_COLOR(CodeLineNumber, "#5E6B79", "#99A5B2", "#292929", "#FFFFFF")
 // A fold is a quiet summary, not a second row linked to the instruction.
 NEVERD_THEME_COLOR(CodeFold, "#F6F8FA", "#21252A", "#1A0F4A85", "#1AFFFFFF")
 NEVERD_THEME_COLOR(CodeFoldMarker, "#456882", "#8DAEC7", "#0F4A85", "#BCDBFF")

@@ -27,6 +27,7 @@ ChatFind::ChatFind(const AppearanceContext *appearance, QWidget *parent)
   layout->setSpacing(5);
   Field = new QLineEdit(this);
   Field->setObjectName("NeverDHarnessFind");
+  Field->setProperty("neverdSearchField", true);
   Field->setMinimumWidth(0);
   layout->addWidget(Field, 1);
   Count = new QLabel(this);

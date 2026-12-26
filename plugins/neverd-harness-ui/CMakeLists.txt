@@ -10,6 +10,7 @@ add_library(neverd-harness-ui MODULE
   HarnessUiPlugin.cpp
   ChatExecution.cpp
   ChatFind.cpp
+  ChatModelField.cpp
   ChatPicker.cpp
   ChatPrompts.cpp
   ChatQueue.cpp
@@ -35,8 +36,11 @@ qt_add_resources(neverd-harness-ui harness_launcher
     "${harness_icons}/chevron_left-dark.svg"
     "${harness_icons}/chevron_right-dark.svg"
     "${harness_icons}/chevron_down-dark.svg"
+    "${harness_icons}/chevron_up-dark.svg"
     "${harness_icons}/filter.svg"
     "${harness_icons}/comment.svg"
+    "${harness_icons}/string_references.svg"
+    "${harness_icons}/refresh.svg"
     "${harness_icons}/pseudocode.svg"
     "${harness_icons}/keyboard.svg"
     "${harness_icons}/patch_nop.svg"
@@ -72,6 +76,7 @@ qt_add_resources(neverd-harness-ui harness_launcher
     "${harness_icons}/text_view.svg"
     "${harness_icons}/jump.svg"
     "${harness_icons}/close_small.svg"
+    "${harness_icons}/chrome_close.svg"
     "${harness_icons}/package.svg"
     "${harness_icons}/source_optimize.svg"
     "${harness_icons}/source_control_flow.svg")

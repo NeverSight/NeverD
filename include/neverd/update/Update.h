@@ -34,6 +34,9 @@ enum class InstallMode {
   Unknown
 };
 
+/// CPU family used when selecting a release asset.
+enum class HostArch { X86_64, Arm64, Unknown };
+
 /// A parsed NeverD release identity. Stable releases have NightlyDate 0.
 struct ReleaseVersion {
   unsigned Major = 0;
@@ -142,7 +145,14 @@ bool installModeCanDownload(InstallMode Mode);
 bool installModeIsSystemPackage(InstallMode Mode);
 bool installModeIsPortable(InstallMode Mode);
 
+/// Host CPU family of this binary (`x86_64`, `arm64`, or unknown).
+HostArch compiledHostArch();
+/// Select the asset for \p Mode. Prefers a filename that matches \p Arch,
+/// then an architecture-neutral name such as a universal `.pkg`. Never
+/// returns a mismatched architecture or a standalone `*-signatures.tar.xz`.
 const UpdateAsset *assetForMode(const UpdateRelease &Release, InstallMode Mode);
+const UpdateAsset *assetForMode(const UpdateRelease &Release, InstallMode Mode,
+                                HostArch Arch);
 const UpdateAsset *sumsAsset(const UpdateRelease &Release);
 
 /// Digest from the asset record, or from a SHA256SUMS listing.

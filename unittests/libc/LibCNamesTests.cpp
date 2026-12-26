@@ -4,9 +4,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/libc/LibCComplex.h"
 #include "neverd/libc/LibCExceptionRuntime.h"
 #include "neverd/libc/LibCFortify.h"
+#include "neverd/libc/LibCMath.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCStartup.h"
@@ -17,6 +19,9 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include <gtest/gtest.h>
+#include <map>
+#include <math.h>
+#include <type_traits>
 #include <utility>
 
 using namespace neverd;
@@ -544,10 +549,10 @@ TEST(LibCArity, PosixRoutinesTakeTheirPrototypesArguments) {
 }
 
 TEST(LibCArity, NoArityWhereACountCannotSayIt) {
-  // A variadic routine, a floating-point result, an aggregate result (a
-  // hidden pointer argument on i386) or an argument two 32-bit slots wide
-  // keeps the call-argument scan's count.
-  for (const char *Name : {"printf", "open", "fcntl", "strtod_l", "div", "ldiv",
+  // A variadic routine, an integer before a floating argument, an aggregate
+  // result (a hidden pointer argument on i386) or an argument two 32-bit slots
+  // wide keeps the call-argument scan's count.
+  for (const char *Name : {"printf", "open", "fcntl", "jn", "div", "ldiv",
                            "lldiv", "imaxdiv", "ffsll", "imaxabs"})
     EXPECT_FALSE(libcArityForSymbol(Name, LibCVariant::GNU).has_value())
         << Name;
@@ -583,6 +588,181 @@ TEST(LibCArity, TranslationRoutines) {
     EXPECT_EQ(Arity->FpArgs, 0) << Name;
   }
   EXPECT_STREQ(headerFor("dcgettext"), "libintl.h");
+}
+
+namespace {
+/// The row that says what the platform's declaration of a routine says.
+template <class Result, class... Params>
+LibCArity declaredArity(Result (*)(Params...)) {
+  LibCArity Arity;
+  Arity.IntArgs = (0 + ... + !std::is_floating_point_v<Params>);
+  Arity.FpArgs = (0 + ... + std::is_floating_point_v<Params>);
+  Arity.FpIsFloat = std::is_same_v<Result, float> ||
+                    (false || ... || std::is_same_v<Params, float>);
+  Arity.FpFirst = Arity.IntArgs && Arity.FpArgs;
+  Arity.FpRet = !Arity.FpArgs;
+  if constexpr (std::is_void_v<Result>)
+    Arity.Result = LibCMathResult::Void;
+  else if constexpr (std::is_same_v<Result, int>)
+    Arity.Result = LibCMathResult::Int;
+  else if constexpr (std::is_same_v<Result, long>)
+    Arity.Result = LibCMathResult::Long;
+  else if constexpr (std::is_same_v<Result, long long>)
+    Arity.Result = LibCMathResult::LongLong;
+  return Arity;
+}
+
+void expectSameArity(const LibCArity &Actual, const LibCArity &Expected) {
+  EXPECT_EQ(Actual.IntArgs, Expected.IntArgs);
+  EXPECT_EQ(Actual.FpArgs, Expected.FpArgs);
+  EXPECT_EQ(Actual.FpIsFloat, Expected.FpIsFloat);
+  EXPECT_EQ(Actual.FpFirst, Expected.FpFirst);
+  EXPECT_EQ(Actual.FpRet, Expected.FpRet);
+  EXPECT_EQ(Actual.FpRetLongDouble, Expected.FpRetLongDouble);
+  EXPECT_EQ(Actual.FpRetComplex, Expected.FpRetComplex);
+  EXPECT_EQ(Actual.Result, Expected.Result);
+}
+} // namespace
+
+TEST(LibCArity, FloatMathIsWhatItsHeaderDeclares) {
+  // C++ overloads the double forms; the float ones have one declaration.
+#define ROUTINE(NAME)                                                          \
+  {                                                                            \
+    #NAME, declaredArity(&::NAME)                                              \
+  }
+  const std::pair<const char *, LibCArity> Declared[] = {
+      ROUTINE(acosf),      ROUTINE(acoshf),       ROUTINE(asinf),
+      ROUTINE(asinhf),     ROUTINE(atanf),        ROUTINE(atan2f),
+      ROUTINE(atanhf),     ROUTINE(cbrtf),        ROUTINE(ceilf),
+      ROUTINE(copysignf),  ROUTINE(cosf),         ROUTINE(coshf),
+      ROUTINE(erff),       ROUTINE(erfcf),        ROUTINE(expf),
+      ROUTINE(exp2f),      ROUTINE(expm1f),       ROUTINE(fabsf),
+      ROUTINE(fdimf),      ROUTINE(floorf),       ROUTINE(fmaf),
+      ROUTINE(fmaxf),      ROUTINE(fminf),        ROUTINE(fmodf),
+      ROUTINE(frexpf),     ROUTINE(hypotf),       ROUTINE(ilogbf),
+      ROUTINE(ldexpf),     ROUTINE(lgammaf),      ROUTINE(llrintf),
+      ROUTINE(llroundf),   ROUTINE(log10f),       ROUTINE(log1pf),
+      ROUTINE(log2f),      ROUTINE(logbf),        ROUTINE(logf),
+      ROUTINE(lrintf),     ROUTINE(lroundf),      ROUTINE(modff),
+      ROUTINE(nanf),       ROUTINE(nearbyintf),   ROUTINE(nextafterf),
+      ROUTINE(powf),       ROUTINE(remainderf),   ROUTINE(remquof),
+      ROUTINE(rintf),      ROUTINE(roundf),       ROUTINE(scalblnf),
+      ROUTINE(scalbnf),    ROUTINE(sinf),         ROUTINE(sinhf),
+      ROUTINE(sqrtf),      ROUTINE(tanf),         ROUTINE(tanhf),
+      ROUTINE(tgammaf),    ROUTINE(truncf),
+#ifdef __GLIBC__
+      ROUTINE(exp10f),     ROUTINE(gammaf),       ROUTINE(j0f),
+      ROUTINE(j1f),        ROUTINE(lgammaf_r),    ROUTINE(llogbf),
+      ROUTINE(roundevenf), ROUTINE(significandf), ROUTINE(sincosf),
+      ROUTINE(y0f),        ROUTINE(y1f),
+#endif
+  };
+#undef ROUTINE
+  for (const auto &[Name, Expected] : Declared) {
+    SCOPED_TRACE(Name);
+    for (const LibCVariant Variant :
+         {LibCVariant::GNU, LibCVariant::Darwin, LibCVariant::Windows}) {
+      const auto Arity = libcArityForSymbol(Name, Variant);
+      ASSERT_TRUE(Arity.has_value());
+      expectSameArity(*Arity, Expected);
+    }
+  }
+}
+
+TEST(LibCArity, FloatAndDoubleMathAreOneShape) {
+  std::map<std::string_view, LibCArity> Rows;
+  for (const LibCArityEntry &Row : kMathArity)
+    EXPECT_TRUE(Rows.emplace(Row.Name, Row.Arity).second) << Row.Name;
+  for (const auto &[Name, Arity] : Rows) {
+    if (Arity.FpIsFloat)
+      continue;
+    // The reentrant forms put the `f` before `_r`; fpclassifyd is a double
+    // form of its own name.
+    std::string Float(Name);
+    if (Name == "fpclassifyd")
+      Float = "fpclassifyf";
+    else if (Name.ends_with("_r"))
+      Float.insert(Float.size() - 2, "f");
+    else
+      Float += 'f';
+    SCOPED_TRACE(Float);
+    const auto Partner = Rows.find(Float);
+    ASSERT_NE(Partner, Rows.end());
+    LibCArity Expected = Arity;
+    Expected.FpIsFloat = true;
+    expectSameArity(Partner->second, Expected);
+  }
+}
+
+TEST(LibCArity, MathResultsFollowThePlatformsIntegerWidths) {
+  const auto Prototype = [](const char *Name, LibCVariant Variant,
+                            uint16_t PointerBytes) {
+    return arityFloatPrototype(Name, Variant, PointerBytes);
+  };
+  struct Platform {
+    LibCVariant Variant;
+    uint16_t PointerBytes;
+    uint16_t LongBytes;
+  };
+  for (const auto &[Variant, PointerBytes, LongBytes] :
+       {Platform{LibCVariant::GNU, 8, 8}, Platform{LibCVariant::GNU, 4, 4},
+        Platform{LibCVariant::Darwin, 8, 8},
+        Platform{LibCVariant::Windows, 8, 4},
+        Platform{LibCVariant::Windows, 4, 4}}) {
+    SCOPED_TRACE(static_cast<int>(Variant));
+    SCOPED_TRACE(PointerBytes);
+    const std::pair<const char *, uint16_t> Integers[] = {
+        {"isnan", 4},           {"ilogbf", 4}, {"lrint", LongBytes},
+        {"lroundf", LongBytes}, {"llrint", 8}, {"llroundf", 8}};
+    for (const auto &[Name, Bytes] : Integers) {
+      SCOPED_TRACE(Name);
+      const auto Function = Prototype(Name, Variant, PointerBytes);
+      ASSERT_TRUE(Function.has_value());
+      ASSERT_TRUE(Function->ReturnType);
+      EXPECT_EQ(Function->ReturnType->Kind, NdTypeKind::Int);
+      EXPECT_EQ(Function->ReturnType->Size, Bytes);
+      ASSERT_EQ(Function->Params.size(), 1u);
+      EXPECT_EQ(Function->Params[0].second->Kind, NdTypeKind::Float);
+      EXPECT_EQ(Function->Params[0].second->Size,
+                std::string_view(Name).ends_with("f") ? 4 : 8);
+    }
+    // Where an int, a long and a pointer are words alike, the arguments after
+    // the floating one are such words; elsewhere the count cannot say which.
+    const auto Ldexp = Prototype("ldexp", Variant, PointerBytes);
+    const auto Sincos = Prototype("sincosf", Variant, PointerBytes);
+    EXPECT_EQ(Ldexp.has_value(), PointerBytes == 4);
+    EXPECT_EQ(Sincos.has_value(), PointerBytes == 4);
+    if (!Ldexp || !Sincos)
+      continue;
+    EXPECT_EQ(Ldexp->ReturnType->Kind, NdTypeKind::Float);
+    EXPECT_EQ(Ldexp->ReturnType->Size, 8);
+    ASSERT_EQ(Ldexp->Params.size(), 2u);
+    EXPECT_EQ(Ldexp->Params[0].second->Size, 8);
+    EXPECT_EQ(Ldexp->Params[1].second->Kind, NdTypeKind::Int);
+    EXPECT_EQ(Sincos->ReturnType->Kind, NdTypeKind::Void);
+    ASSERT_EQ(Sincos->Params.size(), 3u);
+    EXPECT_EQ(Sincos->Params[0].second->Size, 4);
+  }
+  // No floating argument, or none in an order the tables give.
+  for (const char *Name : {"nan", "strtod", "jn", "strlen"})
+    EXPECT_FALSE(Prototype(Name, LibCVariant::GNU, 4).has_value()) << Name;
+}
+
+TEST(LibCArity, FiniteMathNamesAreTheRoutinesTheyReplace) {
+  // glibc 2.15 to 2.30 gave -ffast-math programs entry points that leave
+  // errno alone.
+  EXPECT_EQ(routineOfSymbol("__exp_finite", LibCVariant::GNU), "exp");
+  EXPECT_EQ(routineOfSymbol("__powf_finite", LibCVariant::GNU), "powf");
+  EXPECT_EQ(routineOfSymbol("__lgamma_r_finite", LibCVariant::GNU), "lgamma_r");
+  // `finite` itself is a routine, and MSVC's `_finite` too.
+  EXPECT_EQ(routineOfSymbol("__finite", LibCVariant::GNU), "__finite");
+  EXPECT_EQ(routineOfSymbol("exp_finite", LibCVariant::GNU), "exp_finite");
+  EXPECT_EQ(routineOfSymbol("_finite", LibCVariant::Windows), "_finite");
+  EXPECT_EQ(routineOfSymbol("__exp_finite", LibCVariant::Windows),
+            "__exp_finite");
+  const auto Exp = libcArityForSymbol("__exp_finite", LibCVariant::GNU);
+  ASSERT_TRUE(Exp.has_value());
+  EXPECT_EQ(floatReturnBytes(*Exp), 8);
 }
 
 // =====================================================================

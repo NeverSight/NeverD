@@ -1495,15 +1495,15 @@
     </message>
     <message>
         <source>Your next research project starts here</source>
-        <translation>你的下一個研究專案從這裡開始</translation>
+        <translation>開始新的研究專案</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>新增相關的程式、程式庫或驅動程式，並將問題、筆記和物件記憶保存在同一個專案中。</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>將相關的程式、函式庫或驅動程式加入此專案。</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>一個專案對應一個工作目錄。將相關的分析物件放在一起，留下可以持續累積的研究記錄。</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>每個專案都有自己的工作目錄和聊天。</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>新增</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>開啟</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>設定</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>專案</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analysis revision %3 · %4</source>
         <translation>尚無分析物件</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>為一個研究方向建立專案，再新增要一起分析的檔案。</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>已開啟的專案將列於此處。</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

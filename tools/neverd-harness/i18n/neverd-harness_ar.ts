@@ -1498,12 +1498,12 @@
         <translation>مشروع بحثك التالي يبدأ هنا</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>أضف البرامج أو المكتبات أو برامج التشغيل ذات الصلة، واحتفظ بالأسئلة والملاحظات وذاكرة الكائنات في مشروع واحد.</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>أضف البرامج أو المكتبات أو برامج التشغيل ذات الصلة إلى هذا المشروع.</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>مشروع واحد، مجلد عمل واحد. اجمع كائنات التحليل ذات الصلة معًا، واترك سجل بحث يمكنك البناء عليه.</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>لكل مشروع مجلد عمل ودردشات خاصة به.</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>جديد</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>فتح</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>الإعدادات</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>المشاريع</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analysis revision %3 · %4</source>
         <translation>لا توجد كائنات تحليل بعد</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>أنشئ مشروعًا لمسار بحثي واحد، ثم أضف الملفات المراد تحليلها معًا.</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>تظهر هنا المشاريع التي تنشئها أو تفتحها.</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

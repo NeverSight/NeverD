@@ -266,6 +266,7 @@ struct ArityRegistry {
     registerArity(Map, kUcontextArity);
     registerArity(Map, kUtimeArity);
     registerArity(Map, kWcharArity);
+    registerArity(Map, kWcharFloatArity);
     registerArity(Map, kWctypeArity);
     registerArity(Map, kArpaInetArity);
     registerArity(Map, kSysAuxvArity);
@@ -529,6 +530,9 @@ std::optional<LibCArity> libcArityForSymbol(std::string_view Name,
   // variadic function, while Darwin __error(void) takes no arguments.
   if (Name == "___error")
     return LibCArity{};
+  // The underscores are part of a name another routine goes by
+  // (`__exp_finite`).
+  Name = routineOfSymbol(Name, Variant);
   while (!Name.empty() && Name.front() == '_')
     Name.remove_prefix(1);
   return libcArity(Name, Variant, WordBytes);

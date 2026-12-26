@@ -1498,12 +1498,12 @@
         <translation>다음 연구 프로젝트가 여기에서 시작됩니다</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers, and keep questions, notes and object memory in one project.</source>
-        <translation>관련 프로그램, 라이브러리, 드라이버를 추가하고 질문, 메모, 대상 메모리를 하나의 프로젝트에 보관하세요.</translation>
+        <source>Add related programs, libraries or drivers to this project.</source>
+        <translation>관련 프로그램, 라이브러리 또는 드라이버를 이 프로젝트에 추가하세요.</translation>
     </message>
     <message>
-        <source>One project, one working directory. Keep related analysis objects together and leave a research log you can build on.</source>
-        <translation>프로젝트 하나에 작업 디렉터리 하나. 관련 분석 대상을 한곳에 모으고 이어서 활용할 수 있는 연구 기록을 남기세요.</translation>
+        <source>Each project has a working directory and its own chats.</source>
+        <translation>프로젝트마다 작업 디렉터리와 채팅이 따로 있습니다.</translation>
     </message>
     <message>
         <source>New project</source>
@@ -2880,6 +2880,18 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ProjectSidebar</name>
     <message>
+        <source>New</source>
+        <translation>새로 생성</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>열기</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>설정</translation>
+    </message>
+    <message>
         <source>Projects</source>
         <translation>프로젝트</translation>
     </message>
@@ -2916,8 +2928,8 @@ Analysis revision %3 · %4</source>
         <translation>아직 분석 대상이 없습니다</translation>
     </message>
     <message>
-        <source>Create a project for one line of research, then add the files to analyze together.</source>
-        <translation>연구 주제마다 프로젝트를 만든 다음 함께 분석할 파일을 추가하세요.</translation>
+        <source>Projects you create or open appear here.</source>
+        <translation>만들거나 연 프로젝트가 여기에 표시됩니다.</translation>
     </message>
     <message>
         <source>Workspace settings…</source>

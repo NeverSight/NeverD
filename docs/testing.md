@@ -7718,6 +7718,42 @@ a background prompt doesn't switch chats, and a saved draft survives a
 restart without restoring a selection. Do not use a real model or the
 user's chat data.
 
+In `workbenchModelPicker`, open the model editor without issuing a
+request. Use the arrow and the keyboard with a held loopback catalog.
+Check filtering by family name, navigation during refresh, failed and
+canceled requests, manual IDs, staged effort limits, and the unchanged
+draft. `SessionModels` also changes the saved profile during a lookup
+and checks that the old IDs are not returned. In
+`chatDecisionsFollowTheFloatingWindow`, sample the caption and confirmation
+close controls at rest, hover, press and leave. Check the full title
+rather than just the glyph to catch a second toolbar background.
+Close under the pointer and reopen from the launcher. Right-click an
+inactive chat, dismiss one menu level, and check the draft and current
+chat. Try both press- and release-time context events.
+In `harnessComposerFitsTheWorkbench`, sample the corners of the hint,
+the checked prompt scope and the disabled Save button. They should
+show the parent surface, not a second, squarer button underneath.
+Run `menuColumnsStayTogether` with non-default logical DPI too. Its
+16-pixel icon matches the toolbar; only the device pixels should scale.
+
+In `compactWindowAndToolFaces` and `compactFacesKeepTheWindowAndProjectTargets`,
+compare the 24-pixel faces inside the 36-pixel caption targets. Check
+their edges with `windowFrameResizesFromEdgesAndCorners` too.
+`analysisTextKeepsContrastOnCurrentAndLinkedRows` checks the actual
+composited surfaces in both ordinary and both high contrast themes.
+Pair `typeEvidenceReadsOnRowsAndPreviews` with the Local types, Structure
+offset and Set type tests in `NeverDGuiController`. Switch themes after
+the results arrive. Check the expanded rows, selection, declaration and
+preview as well as the member, parameter and fit colors. Zoom the code
+font with a nested record open and check its bit offset and byte size.
+Use `welcomeActionsGiveUpKeysBeforeLabels` to check the two native key hints,
+a stacked narrow layout, a mirrored layout and opening the first project.
+Check the title and actions at maximum text size in German, French,
+Russian and Chinese. In a short pane only the introduction may scroll.
+Run `sidebarCommandsStayReadableAtLargeSizes` for the paired project
+verbs and settings across all UI languages. The accessible labels must
+not shorten with the captions.
+
 In `workbenchUpdatesFollowTheirTurn`, use a wider, shorter chat and
 the local streaming server. Check the title stays under the pointer
 through a host layout, the reserved footer and detachment. Check the
@@ -7820,8 +7856,9 @@ discovery through the workbench downloader. `NeverDSignatureTests` covers
 the shared releases JSON parser: drafts are skipped, prereleases are kept,
 and a release without a signatures asset is ignored. `NeverDUpdateTests`
 covers version order, SHA256SUMS lookup, including Debian `~nightly` and
-`.nightly` names, portable path checks, helper script generation, and a
-local tar swap with rollback. `NeverDGuiUpdate` covers the Software Update
+`.nightly` names, architecture-aware asset selection, exclusion of
+standalone `*-signatures.tar.xz` archives, portable path checks, helper
+script generation, and a local tar swap with rollback. `NeverDGuiUpdate` covers the Software Update
 dialog against local HTTP fixtures, including Debian Open Package / Copy
 Install Command and a portable archive download. `NeverDUpdateCLI` checks
 `neverd --check-update` and `neverd update` against the same kind of local
@@ -8287,6 +8324,14 @@ statements visible, and leave warnings expanded. The workbench frame-record
 test exercises default folding, search expansion, refresh state and member
 navigation in both themes. Run it on Cocoa and offscreen; optional captures
 use `NEVERD_SHORTCUT_CAPTURES` with the existing fractional-scale runs.
+`askHarnessFollowsFocusMode` opens chat while a jump is pending, waits for
+the automatic pseudocode preview, then checks the keyboard focus in the
+workspace and the detached chat. It compares the launcher and the chat with
+the current command row before and after the window resizes. Run this with
+`-mousedelay 5 -keydelay 5` as well as normal input timing.
+`leavingFocusModeDiscardsItsPendingPreview` exits before that same jump lands;
+the preview must not reopen a dock in the restored layout.
+
 `focusFunctionsSidebarTogglesAndNavigates` checks the initially folded function
 list, triangle clicks, unchanged analysis geometry, single-click navigation in
 both analysis panes, filtering, popup ownership, and cleanup. Hovering and moving
@@ -14166,6 +14211,25 @@ cycles, unknown roots, conflicting anchors, intermediate overflow, budget
 exhaustion, incremental graph growth and cache reset. A seeded independent
 backward path-constraint oracle checks cyclic equation results. Repeated
 diamond graphs check linear evidence growth rather than a wall-clock cutoff.
+`AMaskNoStrongerThanTheEntryIsAnExactOffset` takes a stack that is 12 modulo
+16 at entry: a mask up to 16 has an exact offset there, and one of 32 starts an
+anchor. `DroppingTheEquationsKeepsTheAnchors` reads an anchor again after the
+equations of the query that made it are gone.
+
+`MedStackAlignment.ARealignedFrameKeepsItsBoundsPastAnyNumberOfCalls` in
+`NeverDMedStackAlignmentTests` pushes and pops more often after `and sp, -64`
+than a nested proof follows, and each value keeps its range of 63 bytes and its
+upper bound. `ALoopOfBalancedCallsKeepsARealignedFrame` does so around a loop
+with one calling arm, and expects no bound where that arm pops a word too many.
+`ArmsThatEndAtDifferentDepthsKeepTheHigherBound` joins an arm that leaves an
+argument on the stack, and `AMaskTheEntrySettlesIsExactInALoop` masks the x64
+stack pointer on each turn, exact only where the frame already is aligned.
+`I386CallContract.ARealignedFrameReadsItsArgumentPastCalls` runs the C of an
+unoptimized i386 function that realigns its stack, makes room for each double
+with `lea esp, [esp-8]`, calls in a loop and up to forty times after it, and
+reads its parameter through EBX each time. Where the proof loses the pointer in
+the 64-bit address a LEA computes, the second call may write its return address
+over the parameter and the function is refused.
 
 `HighEntryStackOffsets.*` in `NeverDHighControlFlowTests` checks the shared
 affine solver's SSA adapter against independent path constraints and the prior
@@ -28358,6 +28422,30 @@ routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either
 word at O0/O2 with undefined-behavior traps. The fixed import ABI, rather than
 the store's vector transport, determines its scalar argument positions.
+`I386CallContract.AStoredDoubleFillsBothOfItsArgumentWords` calls `fwrite` and
+then `printf("%d %g", 1, d)` over the same outgoing words. It fails where the
+stream `fwrite` left in the double's high word is passed as an argument after
+it.
+
+`LibCArity.FloatMathIsWhatItsHeaderDeclares` compares each row of the math
+table with the type the platform's `<math.h>` gives the routine, and
+`FloatAndDoubleMathAreOneShape` the `float` form of each with the `double` one.
+`MathResultsFollowThePlatformsIntegerWidths` checks the declarations made of
+the rows that return an integer, a pointer or nothing.
+`SysVCallContract.MathImportsTakeAndReturnWhatTheirHeadersDeclare` and
+`I386CallContract.MathImportsReturnWhatTheirHeadersDeclare` run the C of
+callers of `sinf`, `lrint`, `sincos`, `ldexp`, `ilogb` and `llrint` on both
+routes. They fail where a routine the table lacks passes no argument or
+returns RAX.
+
+`I386CallContract.AFloatResultLeavesNoResultInEAX` runs the C of a function
+that ends by storing a call's floating result, and
+`AFunctionThatPopsItsX87ValueReturnsNoFloat` one that loads, stores and pops a
+double, with and without a callee that hides the depth of the x87 stack. Both
+return nothing. They fail where such a function is given an integer or a
+`double` result. Its variants that keep the double, and
+`AFloatPushedOnEachWayOutIsTheResult`, fail where a hidden depth turns the
+result into the EAX the callee left.
 `MedCachedCallTarget.CapturedScalarImportsKeepTheirDeclaredPointerType`
 checks x64 and ARM64 Windows pointer declarations and executes their scalar
 source projection on the host, including replacement of the import slot after

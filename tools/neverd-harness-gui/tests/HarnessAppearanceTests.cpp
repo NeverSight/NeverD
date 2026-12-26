@@ -8021,6 +8021,32 @@ private:
       QVERIFY(toggle && close && title && editor);
       const QPoint corner(window->width() - 18, 18);
       QTRY_COMPARE(center(close), corner);
+      const auto checkCaption = [&](const QString &page) {
+        const auto captures =
+            qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+        for (const auto *id :
+             {"windowControl-minimize", "windowControl-maximize",
+              "windowControl-close"}) {
+          auto *button = find(id);
+          QVERIFY(button);
+          auto *face = button->property("background").value<QQuickItem *>();
+          QVERIFY(face);
+          QCOMPARE(face->size(), QSizeF(24, 24));
+          QCOMPARE(center(button), center(face));
+          if (captures.isEmpty())
+            continue;
+          button->setProperty("hoverEnabled", true);
+          QTest::mouseMove(window, center(button));
+          QTRY_VERIFY(button->property("hovered").toBool());
+          QVERIFY(waitForFrame(*window));
+          QVERIFY(window->grabWindow().save(captures + "/" + page + "-" + id +
+                                            ".png"));
+        }
+        if (!captures.isEmpty())
+          QTest::mouseMove(window, {window->width() / 2, window->height() / 2});
+      };
+      checkCaption("main");
+      QVERIFY(!QTest::currentTestFailed());
       QCOMPARE(center(toggle), QPoint(18, 18));
       QCOMPARE(center(title).y(), corner.y());
       auto *brand = find("projectBrand");
@@ -8064,6 +8090,8 @@ private:
       auto *settingsClose = find("windowControl-close");
       QVERIFY(settingsClose);
       QTRY_COMPARE(center(settingsClose), corner);
+      checkCaption("settings");
+      QVERIFY(!QTest::currentTestFailed());
       QVERIFY(!toggle->isEnabled());
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!find("settingsSearch"));
@@ -8971,12 +8999,15 @@ Row {
       caption->setProperty("kind", kind);
       QCOMPARE(glyph->property("name").toString(), QString(kind));
       QCOMPARE(glyph->size(), QSizeF(14, 14));
+      auto *background = caption->property("background").value<QQuickItem *>();
+      QVERIFY(background);
+      QCOMPARE(background->size(), QSizeF(24, 24));
+      QCOMPARE(background->property("radius").toReal(), 5.);
     }
 
     // Painting a smaller face must not shrink the QML pointer target.
     for (auto *button : {caption, tool}) {
-      const QSizeF expected =
-          button == caption ? QSizeF(20, 20) : QSizeF(24, 24);
+      const QSizeF expected(24, 24);
       // The offscreen platform does not always advertise hover support.
       button->setProperty("hoverEnabled", true);
       auto *face = button->property("background").value<QQuickItem *>();
@@ -8997,6 +9028,13 @@ Row {
       QCOMPARE(face->size(), expected);
       QTest::mouseRelease(&window, Qt::LeftButton, {}, {120, 70});
     }
+    // A hidden page must not reappear with a red Close under an old pointer.
+    QTest::mouseMove(&window, caption->mapToScene({18, 18}).toPoint());
+    QTRY_VERIFY(caption->property("hovered").toBool());
+    caption->setVisible(false);
+    QTest::mouseMove(&window, {120, 70});
+    caption->setVisible(true);
+    QTRY_VERIFY(!caption->property("hovered").toBool());
     // Toggle state is a neutral face, not a second input focus ring.
     // Keep keyboard focus visible even on an already selected tool.
     QQmlExpression ring(qmlContext(tool), tool, "background.border.width");
@@ -9617,6 +9655,121 @@ Column {
     const auto caption = tall->property("implicitContentHeight").toReal();
     QVERIFY(caption > 0);
     QTRY_VERIFY(face->height() >= caption);
+  }
+
+  void welcomeActionsGiveUpKeysBeforeLabels() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    WorkspaceClient workspace(directory.path());
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/Conversation.qml")));
+    QQuickWindow window;
+    window.resize(1080, 736);
+    std::unique_ptr<QObject> root(component.createWithInitialProperties(
+        {{"backend", QVariant::fromValue(&workspace)}, {"previewLabel", ""}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *pane = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(pane);
+    pane->setParentItem(window.contentItem());
+    pane->setSize(window.size());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *create = visibleItem(pane, "welcomeCreate");
+    auto *open = visibleItem(pane, "welcomeOpen");
+    QVERIFY(create && open);
+    QSignalSpy newProject(pane, SIGNAL(createRequested()));
+    QSignalSpy openProject(pane, SIGNAL(openRequested()));
+    const auto press = [&](QQuickItem *item) {
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    for (auto *button : {create, open}) {
+      auto *hint = visibleItem(button, "welcomeKey");
+      QVERIFY(hint);
+      QVERIFY(button->width() <= qCeil(button->implicitWidth()));
+      const auto *caption =
+          button->property("contentItem").value<QQuickItem *>();
+      QVERIFY(caption && caption->x() + caption->width() < hint->x());
+      QCOMPARE(hint->property("text").toString(),
+               workspace.shortcutText(button == create ? "Ctrl+N" : "Ctrl+O"));
+      press(button);
+    }
+    QCOMPARE(newProject.size(), 1);
+    QCOMPARE(openProject.size(), 1);
+    QCOMPARE(create->y(), open->y());
+    const auto textWidth = create->property("bareWidth").toReal() +
+                           open->property("bareWidth").toReal();
+    // Leave a gap and page margins, but no room for both shortcuts.
+    pane->setWidth(textWidth + 64);
+    QTRY_VERIFY(!visibleItem(pane, "welcomeKey"));
+    QCOMPARE(create->y(), open->y());
+    pane->setWidth(200);
+    QTRY_VERIFY(!visibleItem(pane, "welcomeKey"));
+    QTRY_VERIFY(open->y() >= create->y() + create->height());
+    for (auto *button : {create, open})
+      QVERIFY(button->width() >= button->implicitWidth());
+    pane->setSize(window.size());
+    QTRY_VERIFY(visibleItem(pane, "welcomeKey"));
+    QTRY_COMPARE(create->y(), open->y());
+    captureSheet(window, engine, appearance, "welcome");
+    auto prefs = appearance.preferences();
+    // A minimum-size desktop, first with the project strip and then
+    // with the details pane open. The caption is above the conversation.
+    auto *intro = visibleItem(pane, "welcomeIntroduction");
+    auto *title = visibleItem(pane, "welcomeTitle");
+    auto *note = visibleItem(pane, "welcomeNote");
+    QVERIFY(intro && title && note);
+    const auto bounds = [](QQuickItem *item) {
+      return item->mapRectToScene(item->boundingRect());
+    };
+    for (auto language : {"de", "fr", "ru", "zh-CN"}) {
+      auto large = prefs;
+      large["language"] = language;
+      large["interfacePx"] = 28;
+      large["conversationPx"] = 28;
+      QCOMPARE(appearance.save(large), QString{});
+      engine.retranslate();
+      for (const auto size : {QSize(548, 444), QSize(340, 280)}) {
+        pane->setSize(size);
+        QVERIFY(waitForFrame(window));
+        QVERIFY(bounds(intro).top() >= 0);
+        QVERIFY(bounds(intro).height() > 0);
+        QVERIFY(bounds(title).top() >= 0);
+        QVERIFY(bounds(intro).bottom() <= bounds(create).top());
+        QVERIFY(bounds(open).bottom() <= pane->height());
+        if (size.width() == 548)
+          QVERIFY(bounds(note).bottom() <= bounds(intro).bottom() + 1);
+      }
+    }
+    pane->setSize(window.size());
+    prefs["language"] = "ar";
+    prefs["theme"] = "hc-dark";
+    QCOMPARE(appearance.save(prefs), QString{});
+    engine.retranslate();
+    QVERIFY(QQmlProperty(pane, "LayoutMirroring.enabled", qmlContext(pane))
+                .write(true));
+    QVERIFY(
+        QQmlProperty(pane, "LayoutMirroring.childrenInherit", qmlContext(pane))
+            .write(true));
+    QTRY_VERIFY(create->x() > open->x());
+    for (auto *button : {create, open}) {
+      auto *hint = visibleItem(button, "welcomeKey");
+      const auto *caption =
+          button->property("contentItem").value<QQuickItem *>();
+      QVERIFY(hint && caption);
+      QTRY_VERIFY(hint->x() + hint->width() < caption->x());
+    }
+    QVERIFY(workspace.createProject("Notes", directory.filePath("project")));
+    QTRY_VERIFY(!visibleItem(pane, "welcomeKey"));
+    QVERIFY(create->isVisible() && open->isVisible());
   }
 
   void conversationActionHierarchy() {
@@ -12073,6 +12226,82 @@ ApplicationWindow {
     QTRY_VERIFY(visibleItem(window->contentItem(), "connectCodex"));
     QVERIFY(dialog->property("problem").toString().isEmpty());
     QCOMPARE(dialog->property("gateway").toString(), copied);
+  }
+
+  void sidebarCommandsStayReadableAtLargeSizes() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    WorkspaceClient workspace(directory.path());
+    QString error;
+    QVERIFY2(workspace.initialize({}, error), qPrintable(error));
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("workspaceBackend", &workspace);
+    const auto path = QFINDTESTDATA("../ui/ProjectSidebar.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow {
+    width: 520
+    height: 640
+    font: appearance.interfaceFont
+    ProjectSidebar {
+        objectName: "rail"
+        width: 232
+        height: parent.height
+        backend: workspaceBackend
+    }
+}
+)",
+        QUrl::fromLocalFile(QFileInfo(path).absolutePath() + "/RailTest.qml"));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    window->show();
+    QVERIFY(waitForFrame(*window));
+    auto *sidebar = visibleItem(window->contentItem(), "rail");
+    QVERIFY(sidebar);
+    auto prefs = appearance.preferences();
+    for (const auto *language : {"de", "fr", "ru", "en", "es", "it", "zh-CN",
+                                 "zh-TW", "ja", "ko", "ar"}) {
+      prefs["language"] = language;
+      for (const auto &[width, pixels] :
+           {std::pair{200, 28}, std::pair{232, 28}, std::pair{520, 28},
+            std::pair{520, 16}}) {
+        prefs["interfacePx"] = pixels;
+        QCOMPARE(appearance.save(prefs), QString{});
+        engine.retranslate();
+        sidebar->setWidth(width);
+        QVERIFY(waitForFrame(*window));
+        for (const auto *name :
+             {"sidebarNewProject", "sidebarOpenProject", "sidebarSettings"}) {
+          auto *button = visibleItem(sidebar, name);
+          QVERIFY2(button, name);
+          auto *body = button->property("contentItem").value<QQuickItem *>();
+          QVERIFY(body && !body->childItems().isEmpty());
+          const auto *label = body->childItems().last();
+          const auto text = button->property("text").toString();
+          const auto hint = button->property("hint").toString();
+          QVERIFY(!hint.isEmpty());
+          QVERIFY2(
+              text.isEmpty() || !label->property("truncated").toBool(),
+              qPrintable(
+                  QString("%1 / %2 / %3").arg(language).arg(width).arg(text)));
+          if (button->objectName() != "sidebarSettings")
+            QVERIFY(!text.isEmpty());
+          if (pixels == 16)
+            QCOMPARE(text, hint);
+          QCOMPARE(QQmlExpression(qmlContext(button), button, "Accessible.name")
+                       .evaluate()
+                       .toString(),
+                   hint);
+        }
+      }
+    }
   }
 
   void projectTreeFoldsObjectsAndConversationsSeparately() {

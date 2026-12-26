@@ -27,7 +27,6 @@
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
-#include "LoadHeading.h"
 #include "ModelessDialog.h"
 #include "ReportTable.h"
 #include "ScreenRoom.h"
@@ -227,17 +226,13 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
       config::kWindowFrameShadowExtent + config::kWorkbenchStyleDialogMargin;
   Frame->setColumnMinimumWidth(1, limits::kComparisonMinimumWidth - 2 * Inset);
 
-  Setup = new QWidget(this);
-  auto *Intro = new QVBoxLayout(Setup);
-  Intro->setContentsMargins(0, 0, 0, config::kWorkbenchStyleDialogSpacing);
-  auto *Title = new QLabel(windowTitle(), Setup);
-  auto *Lines = addLoadHeading(*Intro, *Title, QStringLiteral("compare"));
-  auto *Hint = label(
-      Setup,
+  // The caption already names the command. Align the input requirements
+  // with the form rather than repeating its title and symbol in the body.
+  Setup = label(
+      this,
       tr("Compare two x86, x64 or AArch64 inputs with the same architecture "
          "and ABI. Matching scores are heuristic."));
-  Hint->setProperty("statusLine", true);
-  Lines->addWidget(Hint);
+  Setup->setContentsMargins(0, 0, 0, config::kWorkbenchStyleDialogSpacing);
   Root->addWidget(Setup);
 
   auto *Inputs = new QGridLayout;

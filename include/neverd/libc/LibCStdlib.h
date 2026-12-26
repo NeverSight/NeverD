@@ -130,11 +130,19 @@ inline constexpr auto kStdlibArity = std::to_array<LibCArityEntry>({
     // long double == double (Apple AArch64; FpRetLongDouble gates it).
     // {IntArgs, FpArgs, FpIsFloat, FpFirst, FpRet, FpRetLongDouble}.
     {"atof", {1, 0, false, false, true}},
+    {"atof_l", {2, 0, false, false, true}},
     {"strtod", {2, 0, false, false, true}},
+    {"strtod_l", {3, 0, false, false, true}},
     {"strtof", {2, 0, true, false, true}},
+    {"strtof_l", {3, 0, true, false, true}},
     {"strtold", {2, 0, false, false, false, true}},
+    {"strtold_l", {3, 0, false, false, false, true}},
     {"drand48", {0, 0, false, false, true}},
     {"erand48", {1, 0, false, false, true}},
+    // A double first, and the string it is written as.
+    {"ecvt", {3, 1, false, true, false, false, false, LibCMathResult::Pointer}},
+    {"fcvt", {3, 1, false, true, false, false, false, LibCMathResult::Pointer}},
+    {"gcvt", {2, 1, false, true, false, false, false, LibCMathResult::Pointer}},
     {"llabs", {1, 0}},
     {"exit", {1, 0}},
     {"_Exit", {1, 0}},

@@ -38,6 +38,8 @@ def sha256_file(path: Path) -> str:
 
 def infer_modes(name: str) -> list[str]:
     lower = name.lower()
+    if lower.endswith("-signatures.tar.xz"):
+        return []
     if lower.endswith(".pkg"):
         return ["MacOSSignedPkg"]
     if "macos" in lower or lower.endswith(".tar.xz") and "darwin" in lower:

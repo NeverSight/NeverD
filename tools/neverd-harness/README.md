@@ -1234,7 +1234,8 @@ Loading keeps the copy; deleting the copy leaves the editor alone. Nothing
 is saved to disk just by typing, swapping drafts or opening the menu.
 
 Right-click a history item to rename, pin, edit its system prompt, archive
-or delete it without switching to it.
+or delete it without switching to it. The row menu opens beside history.
+Press **Esc** once to return to the list or twice to return to the chat.
 **Archived chats** lets you restore a chat. **Clear chat history…** removes
 the visible chats for this file, including pinned chats and drafts, not
 the archive. Delete and clear ask for confirmation. Removing the last
@@ -1243,7 +1244,9 @@ before managing history.
 
 Choose **⋯ → Keyboard shortcuts** or press **Ctrl+/** to search actions
 and keys. Use **Ctrl+Shift+P** for commands without replacing the draft,
-or start the input with a slash. Use Command for these Ctrl shortcuts
+or start the input with a slash. The compact chat also accepts `/shortcuts`
+for `/help`, `/prompts` for `/history`, `/undo` for `/rewind` and `/config`
+for `/settings`. Use Command for these Ctrl shortcuts
 on macOS unless noted otherwise.
 
 | In the workbench conversation | Action |
@@ -1260,6 +1263,9 @@ on macOS unless noted otherwise.
 **Search options** filters by speaker or case. **Esc** closes search first.
 Copy an individual code block with its header button. **⋯ → Export chat…**
 offers Markdown for the clipboard or a file; it excludes the execution log.
+Use `/export Review notes.md` to prefill the filename. Unlike the standalone
+project, the workbench takes only the filename, not its directory, and
+always asks where to save it. Cancel leaves the file untouched.
 Use **⋯ → Navigate chat** to revisit questions, the reply outline,
 execution entries and evidence. **Back to reading** (`/back`) returns
 to the original passage, even after another jump or a change of text size.
@@ -1277,11 +1283,21 @@ inserts a new line. **Attach current selection** adds
 the captured function, address and selection to the input. The plugin uses the
 model settings and system credentials configured in the standalone Harness.
 In the composer's last row, click the model name or sliders. Choose a recent
-model for this file or **Set model for this chat…** to enter an ID. Use
-**Effort** to set reasoning independently. Both choices persist across
-restarts. **Follow global** clears just that choice; **Auto** asks Harness to
-decide the effort. **Global model settings…** opens the standalone connection
-form. The plugin does not store a second key.
+model for this file or **Set model for this chat…**. Type an exact ID, or
+open the arrow (**Down** or **Alt+Down**) to request the provider's list.
+Search by ID or family name. **Enter** fills the field; **Esc** closes the
+list without changing it. You can still type an ID if the list fails.
+
+Pick the effort beside the ID. Review both values, then press **Enter** in
+the ID field or click **✓**. If the new model does not offer your pinned
+effort, the editor previews **Auto**. Cancel to keep the previous pair.
+Neither browsing nor applying a choice sends the draft.
+
+Use **Effort** or type `/effort` followed by a space and a level (for example,
+`/effort high`) to change reasoning independently. Both choices persist
+across restarts. **Follow global** clears just that choice; **Auto** asks
+Harness to decide the effort. **Global model settings…** opens the
+standalone connection form. The plugin does not store a second key.
 
 **⋯ → System prompt** edits this file or just this chat. The history
 context menu can also open the prompt for another chat in this file. Instructions
@@ -1759,6 +1775,16 @@ argument for the reasoning level. With `sessionModelControls`, use
 Only `model` and `effort` are accepted. An omitted field inherits, an empty
 effort means Auto, and `{}` restores both defaults. These methods never edit
 the global profile or change the attachment.
+
+With `chatModelList`, an **explicit** `listChatModels(activeId, requestId)`
+uses the saved connection. No URL or key is accepted from the plugin.
+The `chat_models` event echoes the positive request ID and contains
+`failed` and `models`. Entries contain `id` and optional `displayName` and
+`levels`. The CLI keeps provider metadata for validation on save.
+`cancelChatModelRefresh()` stops a refresh without losing the last
+successful list. `cancelChatModels()` also discards that list. Clients
+without this capability can still enter IDs manually.
+
 With `historyControls`, `deleteChat(activeId, targetId)` removes one chat
 and `clearChats(activeId, confirmedIds)` requires the exact visible set.
 An empty string can identify the original chat. A stale active ID or a
@@ -2186,6 +2212,11 @@ grant; revocation does not undo work that has already started. See the
 
 1. Create a named project in a chosen directory, or open a directory containing
    `.nd-harness/project.json`. A project directory holds notes, scripts and reports.
+   The welcome page shows **Ctrl+N** and **Ctrl+O** (**⌘N** and **⌘O** on
+   macOS) beside the two actions when they fit. With large interface text
+   the introduction can scroll without moving the buttons. If the sidebar
+   is narrow, hover over a shortened action or the settings gear for the
+   full command. In the file editor, these shortcuts work on files instead.
 2. Click **+** next to **Analysis objects** or right-click the project name to
    add files. Files stay in place. SHA-256 calculation runs outside the UI thread.
 3. Open **Workspace settings → General → Configure model**

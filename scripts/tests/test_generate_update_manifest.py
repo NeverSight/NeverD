@@ -79,6 +79,15 @@ class GenerateUpdateManifestTests(unittest.TestCase):
         self.assertEqual(gen.infer_modes("NeverD.pkg"), ["MacOSSignedPkg"])
         self.assertEqual(gen.infer_modes("NeverD.deb"), ["LinuxDeb"])
 
+    def test_infer_modes_skips_signature_archives(self):
+        self.assertEqual(
+            gen.infer_modes("neverd-3389.0.1-signatures.tar.xz"), [])
+        self.assertEqual(
+            gen.infer_modes("NeverD-SIGNATURES.TAR.XZ"), [])
+        self.assertEqual(
+            gen.infer_modes("neverd-linux-x86_64.tar.xz"),
+            ["LinuxPortableTar"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -226,7 +226,12 @@ bool HarnessController::saveSessionModel(
     if (selected.contains("model")) {
       const auto id = selected["model"].toString().trimmed();
       selected["model"] = id;
-      const auto previous = SessionModels.value(session);
+      auto previous = SessionModels.value(session);
+      // Before the first workbench turn the preview is not in SessionModels.
+      // Changing only its effort must retain the chosen model's limits.
+      if (session.ProjectId.isEmpty() &&
+          !ProjectStore::readJson(path, previous, error, true))
+        return false;
       if (choices(base, previous)["model"] == id)
         stored = previous;
       if (id == base.Model) {
@@ -316,6 +321,10 @@ void HarnessController::addWorkbenchModels(QJsonObject &result,
     stored = SessionModels.value(activeSession());
   }
   auto state = view(base, stored);
+  state["globalLevels"] = effortLevels(base);
+  auto manual = base;
+  manual.Capabilities = {};
+  state["manualLevels"] = effortLevels(manual);
   QJsonObject fields;
   for (const auto *key : {"model", "effort", "levels"})
     fields.insert(key, state.take(key));
@@ -339,6 +348,26 @@ void HarnessController::addWorkbenchModels(QJsonObject &result,
   state["models"] = QJsonArray::fromStringList(models);
   result["options"] = fields;
   result["sessionModel"] = state;
+}
+
+QJsonArray HarnessController::workbenchModelChoices() const {
+  // Global settings can change in the other application during a lookup.
+  // Never offer IDs or effort limits from a superseded connection.
+  QString error;
+  QJsonObject config;
+  auto base = readConfiguredModel(config, error);
+  if (!base || ListedFor != base->identity())
+    return {};
+  QJsonArray choices;
+  for (const auto &value : ListedModels) {
+    const auto item = value.toObject();
+    QJsonObject row{{"id", item["id"]}, {"displayName", item["displayName"]}};
+    base->Capabilities = item["capabilities"].toObject();
+    if (base->Capabilities.contains("effort"))
+      row["levels"] = effortLevels(*base);
+    choices.append(row);
+  }
+  return choices;
 }
 
 bool HarnessController::updateWorkbenchModel(

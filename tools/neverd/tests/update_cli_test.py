@@ -6,6 +6,7 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -117,11 +118,18 @@ class UpdateCli(unittest.TestCase):
             root = Path(directory)
             payload = b"portable-or-package-bytes"
             digest = hashlib.sha256(payload).hexdigest()
+            machine = platform.machine().lower()
+            arm = machine in ("arm64", "aarch64")
             names = {
-                "darwin": "neverd-macos-arm64.tar.xz",
-                "win32": "neverd-windows-x86_64.zip",
+                "darwin": ("neverd-macos-arm64.tar.xz" if arm
+                           else "neverd-macos-x86_64.tar.xz"),
+                "win32": ("neverd-windows-arm64.zip" if arm
+                          else "neverd-windows-x64.zip"),
             }
-            archive = names.get(sys.platform, "neverd-linux-x86_64.tar.xz")
+            archive = names.get(
+                sys.platform,
+                "neverd-linux-arm64.tar.xz" if arm
+                else "neverd-linux-x86_64.tar.xz")
             modes = {
                 "darwin": "MacOSPortableTar",
                 "win32": "WindowsPortableZip",

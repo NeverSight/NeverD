@@ -4788,7 +4788,8 @@ ImportPrototypeArguments importPrototypeArguments(
       // calls passed `log` and `exp` no argument, the double in XMM0 being
       // no integer register a Win64 call takes positionally.
       if (!Function)
-        Function = libc::arityFloatPrototype(Name, libc::libcVariantOf(Img));
+        Function = libc::arityFloatPrototype(Name, libc::libcVariantOf(Img),
+                                             TRI.PointerSize);
       // A routine of the C library's prototype table no header declares
       // here, with a parameter wider than an argument word, which its count
       // alone cannot place: the table's types.  Counted a word each,
@@ -6286,8 +6287,12 @@ struct PipelineAnalysisCache::Impl {
     for (const auto &Import : Image.Imports)
       if (const auto Function = Debug->resolvePrototypeABI(
               cNameOfStatedName(Import.Name, Image.Format, Image.Arch)))
+        // A routine of floating arguments may return an integer, as `lrint`
+        // and `isnan` do: only a floating result is left in ST0.
         if (const auto Signature = libc::floatingCallArguments(
-                *Function, Image.Arch, Image.abiFormat()))
+                *Function, Image.Arch, Image.abiFormat());
+            Signature && Signature->ReturnKind == NdTypeKind::Float &&
+            !Signature->ReturnElements)
           Returns.emplace(Import.Name, Signature->ReturnBytes);
     return Returns;
   }

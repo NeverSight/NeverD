@@ -1546,6 +1546,11 @@ struct LowFunc {
   /// Every returning path consumes one incoming x87 value, with no access
   /// to the caller's lower stack entries. This value is a typed parameter.
   bool ConsumesX87Argument = false;
+  /// No return leaves a value of this function's on the x87 stack: every one
+  /// is made with the stack as deep as the entry had it, or, where a callee
+  /// hides the depth, after popping what the return's block put there. The
+  /// function returns no float in ST0, whatever it computed.
+  bool ReturnsNoX87Value = false;
   /// Explicit byte ranges of function-local temporaries, sorted by offset
   /// and nonoverlapping. These values start unbound and require a reaching
   /// definition on every executed path. They may cross instruction/block

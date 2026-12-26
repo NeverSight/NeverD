@@ -10,9 +10,10 @@
 
 #include "HarnessWindowFrame.h"
 
-#include "../../neverd-harness/Config.h"
 #include "../../neverd-gui/Config.h"
+#include "../../neverd-gui/app/WindowFrameEdges.h"
 #include "../../neverd-gui/app/WindowFramePlatform.h"
+#include "../../neverd-harness/Config.h"
 
 #include <QCursor>
 #include <QEvent>
@@ -162,35 +163,8 @@ Qt::Edges HarnessWindowFrame::edgesAt(QPoint point) const {
       Window->windowStates() & (Qt::WindowMinimized | Qt::WindowFullScreen))
     return {};
   const int margin = shadowMargin();
-  const QRect bounds(QPoint(), Window->size());
-  const QRect visible = bounds.adjusted(margin, margin, -margin, -margin);
-  constexpr int inset = metrics::kWindowFrameResizeInset;
-  constexpr int corner = metrics::kWindowFrameCornerReach;
-  const QRect inner = visible.adjusted(inset, inset, -inset, -inset);
-  if (!bounds.contains(point) || inner.contains(point))
-    return {};
-  Qt::Edges edges;
-  if (point.x() < inner.left())
-    edges |= Qt::LeftEdge;
-  else if (point.x() > inner.right())
-    edges |= Qt::RightEdge;
-  if (point.y() < inner.top())
-    edges |= Qt::TopEdge;
-  else if (point.y() > inner.bottom())
-    edges |= Qt::BottomEdge;
-  if (edges & (Qt::LeftEdge | Qt::RightEdge)) {
-    if (point.y() < visible.top() + corner)
-      edges |= Qt::TopEdge;
-    else if (point.y() > visible.bottom() - corner)
-      edges |= Qt::BottomEdge;
-  }
-  if (edges & (Qt::TopEdge | Qt::BottomEdge)) {
-    if (point.x() < visible.left() + corner)
-      edges |= Qt::LeftEdge;
-    else if (point.x() > visible.right() - corner)
-      edges |= Qt::RightEdge;
-  }
-  return edges;
+  return ::neverd::gui::windowFrameEdgesAt(
+      point, Window->size(), QMargins(margin, margin, margin, margin));
 }
 
 void HarnessWindowFrame::showEdges(Qt::Edges edges) {

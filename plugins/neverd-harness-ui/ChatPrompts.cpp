@@ -148,6 +148,7 @@ ChatPrompts::ChatPrompts(const AppearanceContext *appearance, Apply apply,
   Chat = new QPushButton(tabs);
   Chat->setObjectName("NeverDHarnessChatScope");
   for (auto *button : {File, Chat}) {
+    button->setProperty("customButtonFace", true);
     button->setFlat(true);
     button->setCheckable(true);
     button->setCursor(Qt::PointingHandCursor);
@@ -199,6 +200,7 @@ ChatPrompts::ChatPrompts(const AppearanceContext *appearance, Apply apply,
   actions->addWidget(Cancel);
   actions->addWidget(Save);
   for (auto *button : {Cancel, Save}) {
+    button->setProperty("customButtonFace", true);
     button->setFlat(true);
     button->setCursor(Qt::PointingHandCursor);
   }

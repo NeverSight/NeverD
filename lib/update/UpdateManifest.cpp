@@ -7,7 +7,9 @@
 #include "neverd/support/Checksum.h"
 #include "neverd/update/Update.h"
 
+#include <cstddef>
 #include <nlohmann/json.hpp>
+#include <string_view>
 
 namespace neverd::update {
 namespace {
@@ -159,63 +161,171 @@ std::optional<UpdateRelease> parseGitHubReleases(std::string_view JsonText,
 
 namespace {
 
-bool endsWith(std::string_view Text, std::string_view Suffix) {
-  return Text.size() >= Suffix.size() &&
-         Text.compare(Text.size() - Suffix.size(), Suffix.size(), Suffix) == 0;
+char asciiLower(char Char) {
+  return (Char >= 'A' && Char <= 'Z') ? static_cast<char>(Char - 'A' + 'a')
+                                      : Char;
 }
 
-std::string lowerCopy(std::string_view Text) {
-  std::string Out(Text);
-  for (char &Char : Out) {
-    if (Char >= 'A' && Char <= 'Z')
-      Char = static_cast<char>(Char - 'A' + 'a');
+bool isAsciiAlnum(char Char) {
+  return (Char >= '0' && Char <= '9') || (Char >= 'A' && Char <= 'Z') ||
+         (Char >= 'a' && Char <= 'z');
+}
+
+bool endsWithInsensitive(std::string_view Text, std::string_view Suffix) {
+  if (Text.size() < Suffix.size())
+    return false;
+  const auto Offset = Text.size() - Suffix.size();
+  for (std::size_t I = 0; I < Suffix.size(); ++I) {
+    if (asciiLower(Text[Offset + I]) != asciiLower(Suffix[I]))
+      return false;
   }
-  return Out;
+  return true;
+}
+
+bool containsInsensitive(std::string_view Text, std::string_view Needle) {
+  if (Needle.empty() || Text.size() < Needle.size())
+    return Needle.empty();
+  const auto Last = Text.size() - Needle.size();
+  for (std::size_t I = 0; I <= Last; ++I) {
+    std::size_t J = 0;
+    for (; J < Needle.size(); ++J) {
+      if (asciiLower(Text[I + J]) != asciiLower(Needle[J]))
+        break;
+    }
+    if (J == Needle.size())
+      return true;
+  }
+  return false;
+}
+
+bool containsTokenInsensitive(std::string_view Text, std::string_view Token) {
+  if (Token.empty() || Text.size() < Token.size())
+    return false;
+  const auto Last = Text.size() - Token.size();
+  for (std::size_t I = 0; I <= Last; ++I) {
+    if (I > 0 && isAsciiAlnum(Text[I - 1]))
+      continue;
+    if (I + Token.size() < Text.size() && isAsciiAlnum(Text[I + Token.size()]))
+      continue;
+    std::size_t J = 0;
+    for (; J < Token.size(); ++J) {
+      if (asciiLower(Text[I + J]) != Token[J])
+        break;
+    }
+    if (J == Token.size())
+      return true;
+  }
+  return false;
+}
+
+bool isSignatureArchive(std::string_view Name) {
+  return endsWithInsensitive(Name, "-signatures.tar.xz");
+}
+
+enum class ArchMatch { Host, Neutral, Mismatch };
+
+ArchMatch matchHostArch(std::string_view Name, HostArch Arch) {
+  const bool X86 = containsTokenInsensitive(Name, "x86_64") ||
+                   containsTokenInsensitive(Name, "amd64") ||
+                   containsTokenInsensitive(Name, "x64") ||
+                   containsTokenInsensitive(Name, "win64");
+  const bool Arm = containsTokenInsensitive(Name, "arm64") ||
+                   containsTokenInsensitive(Name, "aarch64") ||
+                   containsTokenInsensitive(Name, "armv8");
+  if (X86 && Arm)
+    return ArchMatch::Mismatch;
+  switch (Arch) {
+  case HostArch::X86_64:
+    if (Arm)
+      return ArchMatch::Mismatch;
+    return X86 ? ArchMatch::Host : ArchMatch::Neutral;
+  case HostArch::Arm64:
+    if (X86)
+      return ArchMatch::Mismatch;
+    return Arm ? ArchMatch::Host : ArchMatch::Neutral;
+  case HostArch::Unknown:
+    break;
+  }
+  return (X86 || Arm) ? ArchMatch::Mismatch : ArchMatch::Neutral;
 }
 
 bool assetNameMatchesMode(std::string_view Name, InstallMode Mode) {
-  const auto Lower = lowerCopy(Name);
+  if (isSignatureArchive(Name))
+    return false;
   switch (Mode) {
   case InstallMode::MacOSSignedPkg:
-    return endsWith(Lower, ".pkg");
+    return endsWithInsensitive(Name, ".pkg");
   case InstallMode::MacOSPortableTar:
-    return endsWith(Lower, ".tar.xz") &&
-           (Lower.find("macos") != std::string::npos ||
-            Lower.find("darwin") != std::string::npos);
+    return endsWithInsensitive(Name, ".tar.xz") &&
+           (containsInsensitive(Name, "macos") ||
+            containsInsensitive(Name, "darwin"));
   case InstallMode::WindowsPortableZip:
-    return endsWith(Lower, ".zip");
+    return endsWithInsensitive(Name, ".zip");
   case InstallMode::LinuxPortableTar:
-    return endsWith(Lower, ".tar.xz") &&
-           Lower.find("macos") == std::string::npos &&
-           Lower.find("darwin") == std::string::npos;
+    return endsWithInsensitive(Name, ".tar.xz") &&
+           !containsInsensitive(Name, "macos") &&
+           !containsInsensitive(Name, "darwin");
   case InstallMode::LinuxDeb:
-    return endsWith(Lower, ".deb");
+    return endsWithInsensitive(Name, ".deb");
   case InstallMode::LinuxArch:
-    return endsWith(Lower, ".pkg.tar.zst");
+    return endsWithInsensitive(Name, ".pkg.tar.zst");
   case InstallMode::Unknown:
     break;
   }
   return false;
 }
 
+bool assetMatchesMode(const UpdateAsset &Asset, InstallMode Mode,
+                      std::string_view Wanted) {
+  if (isSignatureArchive(Asset.Name))
+    return false;
+  if (!Asset.InstallModes.empty()) {
+    for (const auto &Name : Asset.InstallModes)
+      if (Name == Wanted)
+        return true;
+    return false;
+  }
+  return assetNameMatchesMode(Asset.Name, Mode);
+}
+
 } // namespace
+
+HostArch compiledHostArch() {
+#if defined(__x86_64__) || defined(_M_X64)
+  return HostArch::X86_64;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  return HostArch::Arm64;
+#else
+  return HostArch::Unknown;
+#endif
+}
 
 const UpdateAsset *assetForMode(const UpdateRelease &Release,
                                 InstallMode Mode) {
+  return assetForMode(Release, Mode, compiledHostArch());
+}
+
+const UpdateAsset *assetForMode(const UpdateRelease &Release, InstallMode Mode,
+                                HostArch Arch) {
   const auto Wanted = installModeName(Mode);
+  const UpdateAsset *Neutral = nullptr;
   for (const auto &Asset : Release.Assets) {
     if (Asset.Name == "SHA256SUMS" || Asset.Name == "update-manifest.json")
       continue;
-    if (!Asset.InstallModes.empty()) {
-      for (const auto &Name : Asset.InstallModes)
-        if (Name == Wanted)
-          return &Asset;
+    if (!assetMatchesMode(Asset, Mode, Wanted))
       continue;
-    }
-    if (assetNameMatchesMode(Asset.Name, Mode))
+    switch (matchHostArch(Asset.Name, Arch)) {
+    case ArchMatch::Host:
       return &Asset;
+    case ArchMatch::Neutral:
+      if (!Neutral)
+        Neutral = &Asset;
+      break;
+    case ArchMatch::Mismatch:
+      break;
+    }
   }
-  return nullptr;
+  return Neutral;
 }
 
 } // namespace neverd::update

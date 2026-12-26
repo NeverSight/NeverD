@@ -74,8 +74,7 @@ void MessageText::render(const QString &text, int zoom, bool growing) {
   const auto previous = textCursor();
   const auto first = previous.anchor();
   const auto last = previous.position();
-  // Use the same code ink and light-theme keyword adjustment as
-  // Theme.readingPalette in the standalone Harness.
+  // Match Theme.readingPalette in the standalone Harness.
   const bool hc = Color.highContrast();
   const bool dark = Color.dark() && !hc;
   const auto ink = Color("CodeDefault");
@@ -84,12 +83,10 @@ void MessageText::render(const QString &text, int zoom, bool growing) {
   const auto token = [&](const char *name) {
     return mix(Color(name), foreground, hc ? 0.34f : dark ? 0.13f : 0.17f);
   };
-  const auto keyword = token("CodeKeyword");
   const auto constant = token("CodeConstant");
   const QVariantMap syntax{
       {"inlineCode", hc ? constant : mix(constant, ink, dark ? 0.36f : 0.45f)},
-      {"keyword",
-       dark || hc ? keyword : mix(keyword, Color("IconView"), 0.58f)},
+      {"keyword", token("CodeKeyword")},
       {"control", token("CodeControl")},
       {"type", token("CodeType")},
       {"function", token("CodeFunction")},

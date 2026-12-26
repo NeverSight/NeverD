@@ -1887,6 +1887,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
         // The x87 TOP rotates, so the physical slot carrying the logical ST0
         // return may be any ST0..ST7 register after stack fixup.
         const bool IsX87Return = !Func.ConsumesX87Argument &&
+                                 !Func.ReturnsNoX87Value &&
                                  TRI.isX87ReturnReg(Rit2->Output.RegOff) &&
                                  !isX87StackSelfCopy(*Rit2, TRI);
         if (IsFPRegReturn || IsX87Return) {

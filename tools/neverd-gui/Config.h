@@ -300,9 +300,6 @@ inline constexpr int kTitleBarHeight = 36;
 inline constexpr int kTitleBarIconSlot = kTitleBarHeight;
 inline constexpr int kTitleBarIconSize = 16;
 inline constexpr int kTitleBarButtonWidth = kTitleBarHeight;
-/// Leave the outer eight pixels clear, as on the Harness caption.
-inline constexpr int kTitleBarButtonFaceSize = 20;
-inline constexpr qreal kTitleBarButtonFaceRadius = 4.0;
 /// The window controls draw their glyphs in a square of this side.
 inline constexpr int kTitleBarGlyphSize = 10;
 /// The chrome-close Codicon includes padding around its ten-pixel ink box.
@@ -324,7 +321,7 @@ inline constexpr int kTitleBarTitlePadding = 12;
 // tools/neverd-gui/app/WindowFrame.cpp
 /// The band outside the visible window that holds its shadow.
 inline constexpr int kWindowFrameShadowExtent = 10;
-/// Resize presses take precedence inside this band, except over scrollbars.
+/// The title strip reserves its painted controls; other edges use this inset.
 inline constexpr int kWindowFrameResizeInset = 8;
 /// Corner resize reach measured from the visible edge.
 inline constexpr int kWindowFrameCornerReach = 16;
@@ -386,7 +383,7 @@ inline constexpr int kWorkbenchStyleDialogSpacing = 8;
 /// circle, half of its box.
 inline constexpr qreal kWorkbenchStyleControlRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleToolButtonRadius = 3.0;
-/// Regular icon commands have a larger face than the window controls.
+/// Caption controls and icon commands share a face, not a hit target.
 inline constexpr int kIconButtonFaceSize = 24;
 /// Adjacent tools share a pointer target larger than the hover face.
 inline constexpr int kRowToolTarget = kIconButtonFaceSize + 4;

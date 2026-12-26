@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.134"
+  version: "1.135"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep chat under the pointer at its chosen size. Show input immediately and distinguish local receipts from real model output."
+  changelog: "Match caption faces to adjacent tools. Test reopened chat, its anchored history menu and model picker. Check syntax on active and linked lines."
 ---
 # Qt UI Design
 
@@ -30,7 +30,10 @@ Chinese on Traditional and Simplified Chinese desktops at the same scale.
 In the workbench chat, use **⋯** to detach, return, find, change text size
 and reopen the menu. Compare a long conversation and an empty card. Does
 the same draft survive? Try the chat's shortcut with focus inside, then
-outside. Check [the compact chat rules](references/neverd-desktop.md#plugin-views-and-the-agent).
+outside. Close under the pointer and reopen from the launcher. Check
+that the idle cross is neutral and right-clicking a chat keeps the list
+beside its actions. Try a model refresh with an unsaved draft and only
+the keyboard. Check [the compact chat rules](references/neverd-desktop.md#plugin-views-and-the-agent).
 In Harness, open side chat and resize until it floats. Fold the projects
 pane. Can you send from the main conversation when both columns now fit?
 Check **Reset desktop** with an open pane and with its closed placeholder.
@@ -298,8 +301,10 @@ Queue two follow-ups, move the second up and edit it as the reply ends.
 Check the saved order, unchanged references and separate composer draft.
 Only an explicit resume should dispatch a paused queue.
 Measure the caption from the visible frame, not its shadow. Compare the
-control centers on the conversation and settings pages. Hide and restore
-projects with a draft focused, the other pane open and a long title.
+control centers and hover faces on the conversation and settings pages.
+Read the same comment and line number on plain, current and linked rows.
+Hide and restore projects with a draft focused, the other pane open and a
+long title.
 Check the one-line brand and compare the bookmark with the folder at
 ordinary and large text sizes. Open the goal dialog by keyboard. Cycle
 project conversations with the sidebar hidden and verify each draft.

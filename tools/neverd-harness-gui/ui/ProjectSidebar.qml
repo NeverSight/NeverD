@@ -57,6 +57,27 @@ Surface {
         else if (!folded.includes(key)) folded = folded.concat([key])
     }
 
+    // Keep the commands on one baseline. A narrow rail uses short verbs
+    // together; the tooltip and screen reader still get the full commands.
+    component RailAction: ActionButton {
+        id: action
+        required property string fullLabel
+        required property string brief
+        property real budget: width
+        readonly property real labelSpace: budget - leftPadding - rightPadding - glyphSize - contentItem.spacing
+        TextMetrics { id: full; text: action.fullLabel; font: action.font }
+        TextMetrics { id: shortForm; text: action.brief; font: action.font }
+        readonly property bool fits: Math.ceil(full.advanceWidth) <= labelSpace
+        property bool shorten: !fits
+        hint: fullLabel
+        text: !shorten ? fullLabel : Math.ceil(shortForm.advanceWidth) <= labelSpace ? brief : ""
+        implicitHeight: Theme.navigationHeight
+        leftPadding: Theme.spaceSmall
+        rightPadding: leftPadding
+        Layout.minimumWidth: 0
+        Layout.fillWidth: true
+    }
+
     component GroupHeader: RowLayout {
         id: group
         required property string groupKey
@@ -137,22 +158,24 @@ Surface {
             Layout.rightMargin: Theme.spaceSmall
             Layout.topMargin: Theme.spaceTiny
             spacing: 1
-            ActionButton {
-                implicitHeight: Theme.navigationHeight
+            RailAction {
+                id: createProject
                 objectName: "sidebarNewProject"
                 glyph: "folder_new"
                 glyphColor: Theme.folderInk
-                text: qsTr("New project")
-                Layout.fillWidth: true
+                fullLabel: qsTr("New project")
+                brief: qsTr("New")
+                shorten: !fits || !openProject.fits
                 onClicked: sidebar.createRequested()
             }
-            ActionButton {
-                implicitHeight: Theme.navigationHeight
+            RailAction {
+                id: openProject
                 objectName: "sidebarOpenProject"
                 glyph: "open"
                 glyphColor: Theme.folderInk
-                text: qsTr("Open project…")
-                Layout.fillWidth: true
+                fullLabel: qsTr("Open project…")
+                brief: qsTr("Open")
+                shorten: createProject.shorten
                 onClicked: sidebar.openRequested()
             }
         }
@@ -348,7 +371,7 @@ Surface {
                 Label {
                     textFormat: Text.PlainText
                     visible: sidebar.backend.projects.length === 0 && sidebar.backend.unavailableProjects.length === 0
-                    text: qsTr("Create a project for one line of research, then add the files to analyze together.")
+                    text: qsTr("Projects you create or open appear here.")
                     color: Theme.quiet
                     font.pointSize: Theme.smallPointSize
                     wrapMode: Text.Wrap
@@ -365,23 +388,31 @@ Surface {
             Layout.rightMargin: Theme.spaceMedium
             color: Theme.sectionLine
         }
-        RowLayout {
+        Item {
+            id: footer
             Layout.fillWidth: true
             Layout.margins: Theme.spaceSmall
-            spacing: Theme.spaceTiny
-            ActionButton {
-                text: qsTr("Workspace settings…")
+            Layout.preferredHeight: Theme.navigationHeight
+            // The two slots never depend on their captions. Otherwise
+            // hiding the settings label can resize the entire sidebar.
+            RailAction {
+                objectName: "sidebarSettings"
+                anchors.left: parent.left
+                fullLabel: qsTr("Workspace settings…")
+                brief: qsTr("Settings")
                 glyph: "settings"
                 glyphColor: Theme.chrome("IconSettings")
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                implicitHeight: Theme.navigationHeight
+                budget: footer.width - shortcuts.width - Theme.spaceTiny
+                width: labelled ? budget : shortcuts.width
                 onClicked: sidebar.settingsRequested()
             }
             ActionButton {
+                id: shortcuts
                 objectName: "showShortcuts"
+                anchors.right: parent.right
                 glyph: "keyboard"
                 hint: qsTranslate("ShortcutGuide", "Keyboard shortcuts") + " · " + sidebar.shortcutHint
+                width: Theme.iconFaceSize + 2 * Theme.spaceTiny
                 implicitHeight: Theme.navigationHeight
                 onClicked: sidebar.shortcutsRequested()
             }

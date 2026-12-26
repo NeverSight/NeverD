@@ -46,10 +46,9 @@ QtObject {
     // The hover and focus face is smaller than a desktop pointer target.
     readonly property int iconFaceSize: iconSize + 2 * spaceTiny
     readonly property int iconFaceRadius: 5
-    // Keep the painted caption clear of the frame's 8 px resize band. Grow
-    // the whole strip for larger fonts without moving just the glyphs.
-    readonly property int captionFaceSize: iconSize + spaceTiny
-    readonly property int captionButtonSize: captionFaceSize + 2 * spaceSmall
+    // The inset face matches adjacent tools. Keep the 36 px target and
+    // title center stable as the frame and its resize margin share the edge.
+    readonly property int captionButtonSize: 36
     readonly property int topBarHeight: Math.max(captionButtonSize, 2 * Math.ceil(rowHeight / 2))
     readonly property int sidebarWidth: 268
     readonly property int sidebarNarrowWidth: 232
@@ -218,8 +217,7 @@ QtObject {
             code: contrast ? role("Window") : role("AlternateBase"),
             syntax: {
                 inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, bright ? 0.45 : 0.36)),
-                keyword: bright && !contrast ? Qt.tint(token("CodeKeyword"), tint(role("IconView"), 0.58))
-                                             : token("CodeKeyword"),
+                keyword: token("CodeKeyword"),
                 control: token("CodeControl"), type: token("CodeType"), "function": token("CodeFunction"),
                 variable: token("CodeVariable"), constant: token("CodeConstant"),
                 number: token("CodeNumber"), string: token("CodeString"), comment: token("CodeComment"),

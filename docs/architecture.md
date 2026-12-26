@@ -1237,6 +1237,19 @@ displacements and joins the value depends on together: every edge into a join
 must agree, and every loop of joins needs a way in from the entry. One solution
 answers for each value of its system, so the queries of a function visit a
 definition once (`kMedStackAlignmentMaxJointSteps`).
+A realignment the entry's own alignment does not settle, as the `and esp, -16`
+of an i386 function entered on any multiple of four, has no exact offset. It
+starts an origin of its own in the same equations (`jointStackOffset`), a
+bounded number of bytes below the value it rounds, and everything at a constant
+distance from it keeps that distance and has bounds from the entry, however
+many calls push and pop in between. A call's return address is thereby known
+to lie below a frame slot read after the call. A 32-bit LEA computes its
+address in a 64-bit container, and both this proof and the nested one take the
+low half of a zero-extended pointer for that pointer: unoptimized GCC code
+makes room for each double with `lea esp, [esp-8]`. Where the ways into a join
+differ, as after an arm that leaves its arguments on the stack, the highest of
+them still bounds the join from above, and one bound holds for every query
+that reaches the value (`entryStackOffsetUpperBounds`).
 GCC's stack clash protection allocates a frame larger than a page in a loop
 (`lea -SIZE(%rsp), %r11; L: sub $PAGE, %rsp; orq $0, (%rsp); cmp %r11, %rsp;
 jne L`), whose RSP no constant offset describes. The loop falls out only where
@@ -6396,13 +6409,21 @@ the typed callee, including immutable import identities absent from libc tables.
 Windows x64 and ARM64 publish these operands before SSA and record the scalar
 return width; later call setup recovery preserves them. Writable import slots
 retain their runtime target even when the declaration establishes its ABI.
-A C library routine of only floating arguments that no header declares for
-the image, as an MSVC image's UCRT math is, takes the declaration its arity
-table gives (`arityFloatPrototype`): its arguments and its floating return of
-the row's width. Its calls passed `log` and `exp` no argument, the double in
-XMM0 being no integer register a Win64 call takes by position. A row with an
-integer or a pointer among its arguments gives none: no count tells the two
-apart.
+A C library routine of floating arguments that no header declares for the
+image, as an MSVC image's UCRT math is, takes the declaration its arity table
+gives (`arityFloatPrototype`): its arguments, and its floating return of the
+row's width or the other result the row names (`LibCMathResult`), as `lrint`'s
+`long` or `sincos`'s none. Its calls passed `log` and `exp` no argument, the
+double in XMM0 being no integer register a Win64 call takes by position. An
+integer or a pointer after the floating arguments, as `ldexp`'s exponent is,
+is a word on a target where an int, a long and a pointer are one alike;
+elsewhere such a row gives none, since no count tells them apart. A routine
+the table lacks is an integer one to its callers: `x = sinf(y)` passed no
+argument and read RAX. `kMathArity` leaves out only the routines its fields
+cannot describe, which pass an integer before a float (`jn`), take a long
+double, or take one floating type and return another (`fadd`). The GNU C
+Library's `__exp_finite`, which programs built with `-ffast-math` against 2.30
+and older import, is `exp` (`routineOfSymbol`).
 A routine of the C library's prototype table that no header declares for the
 image, with a parameter wider than an argument word, takes the table's
 declaration (`tablePrototype`): each spelling's own type, a pointer for any
@@ -6802,7 +6823,9 @@ The return contracts settle that from each function's return paths, its
 callees and its callers together (`PipelineReturnContracts.cpp`). A path that
 never wrote the result register, where no parameter arrives in it, shows the
 function means no value, and so does a path that hands back what a callee
-left when that callee returned and returns nothing; a constant another path
+left when that callee returned and returns nothing there: a `void` one, or one
+whose float comes back in a register of its own, ST0 or the vector register
+its declaration names (`returnsFloatElsewhere`). A constant another path
 holds is then what the code happened to hold (`xor eax, eax` to store a
 zero). An x86 path that pops the register back from the word the entry block
 pushed it into (`push rax; call helper; pop rax; ret`) never wrote it either,
@@ -7167,6 +7190,15 @@ has typed, so what such a call leaves shows nothing, and neither does the
 register as the function was entered, which may be its argument. The check
 is made again when a callee is typed later, since that turns a leftover
 into a result.
+On i386 a float returns in ST0, and the depth of the x87 stack tells whether
+one did. A return made with the stack as deep as the entry had it leaves no
+value there, whatever the body loaded and popped (`LowFunc::ReturnsNoX87Value`):
+the function's proved call contract says so, or, where a callee it cannot
+follow hides the depth, the values the return's own block wrote and has not
+popped. A function that ended in `fstp` was typed `double` from the value it
+had stored, and returned it. Where the depth is hidden and each block that
+returns pushed a value after its last call to such a callee, those values are
+the result (`bindReturn`): the x87 stack holds nothing else at a return.
 A tail call that forwards a float is rewired to the vector register after
 its arguments are recovered. Where the call's result was already moved to
 the value the caller's SSA holds for that register after the call
@@ -17085,7 +17117,13 @@ unresolved operands. It cannot replace them with scratch register writes.
 Unknown and variadic imports keep their existing setup recovery.
 The i386 stack summary also counts fixed imports without a published register
 count. When that known ABI consumes every slot of a wide outgoing store,
-MedIR splits the store into those lanes for both source routes.
+MedIR splits the store into those lanes for both source routes. Past the named
+parameters of a variadic callee nothing gives such a count, and the store
+still fills each word it covers. A value of up to an x87 register's ten bytes
+that is alone in its words is one argument, as the double of a `printf` is,
+and an older store to one of those words is none: the high word of
+`fprintf(f, "%g", d)`'s double was the stream of an earlier `fwrite`. A wider
+value, or one a later store wrote a word of, passes its words one by one.
 HighC's outgoing-push projection retains every setup definition read by a
 visible statement. This includes image-loaded call arguments as well as stack
 addresses used after the call; hiding a PUSH cannot erase its live producer.

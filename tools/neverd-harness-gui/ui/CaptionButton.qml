@@ -19,9 +19,9 @@ ToolButton {
     implicitHeight: Theme.topBarHeight
     padding: 0
     // Hover, press and keyboard focus all follow the same inset face.
-    leftInset: Math.max(0, (width - Theme.captionFaceSize) / 2)
+    leftInset: Math.max(0, (width - Theme.iconFaceSize) / 2)
     rightInset: leftInset
-    topInset: Math.max(0, (height - Theme.captionFaceSize) / 2)
+    topInset: Math.max(0, (height - Theme.iconFaceSize) / 2)
     bottomInset: topInset
     text: kind === "close" ? qsTranslate("WindowControl", "Close") : kind === "minimize" ? qsTranslate("WindowControl", "Minimize")
           : maximized ? qsTranslate("WindowControl", "Restore") : qsTranslate("WindowControl", "Maximize")
@@ -33,7 +33,7 @@ ToolButton {
         margins: control.shadowMargin + Theme.spaceTiny
     }
     background: Rectangle {
-        radius: Theme.spaceTiny
+        radius: Theme.iconFaceRadius
         color: control.down ? (control.kind === "close" ? Theme.closePressed : Theme.controlPressed)
              : control.hovered ? (control.kind === "close" ? Theme.closeHover : Theme.controlHover)
              : "transparent"

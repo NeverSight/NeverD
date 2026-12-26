@@ -60,7 +60,10 @@ LibCVariant libcVariantOf(const BinaryImage &Image);
 /// \p Variant: Darwin's variants of a routine, which take its arguments,
 /// name it with suffixes (`syslog$DARWIN_EXTSN`, `stat$INODE64`,
 /// `fcntl$NOCANCEL`), which this drops; an Objective-C selector stub's
-/// (`objc_msgSend$length`) is no such suffix.  Otherwise \p Name itself.
+/// (`objc_msgSend$length`) is no such suffix.  The GNU C Library's libm names
+/// the routines its headers of 2.15 to 2.30 gave -ffast-math programs, which
+/// leave errno alone, `__exp_finite`: that is `exp`.  Otherwise \p Name
+/// itself.
 std::string_view routineOfSymbol(std::string_view Name, LibCVariant Variant);
 
 } // namespace neverd::libc
