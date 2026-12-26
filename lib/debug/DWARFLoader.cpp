@@ -11,6 +11,8 @@
 
 #include "neverd/debug/DWARFLoader.h"
 
+#include "DWARFReaderPool.h"
+
 #include "neverd/debug/CompressedSections.h"
 #include "neverd/debug/Limits.h"
 #include "neverd/ir/DeclaredType.h"
@@ -33,6 +35,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/DebugInfo/DWARF/DWARFAbbreviationDeclaration.h"
 #include "llvm/DebugInfo/DWARF/DWARFCompileUnit.h"
@@ -59,8 +62,10 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <span>
@@ -375,20 +380,17 @@ struct DWARFDebugContext::Impl {
     /// Keeping every function's locations resident is a second copy of the
     /// debug line and location lists.
     uint64_t LocalDieOffset = 0;
-    unsigned LocalUnitIndex = 0;
     bool HasLocalDie = false;
   };
 
   std::map<va_t, FunctionInfo> Functions;
-  /// Locals of the one function a decompile is reading. The unit that owns
-  /// the next function replaces both the cache and the parsed unit.
-  mutable std::unique_ptr<llvm::DWARFContext> LocalCtx;
-  mutable llvm::DWARFUnit *LocalUnit = nullptr;
-  mutable unsigned LocalUnitIndex = 0;
-  mutable bool LocalUnitReady = false;
-  mutable va_t CachedLocalEntry = 0;
-  mutable bool CachedLocalValid = false;
-  mutable std::vector<LocalObject> CachedLocals;
+  /// Reads the DIEs of Functions for the queries after loading.
+  std::unique_ptr<DWARFReaderPool> Readers;
+  using FunctionLocals = std::shared_ptr<const std::vector<LocalObject>>;
+  /// The locals of the functions queried last, the latest first, by entry:
+  /// each worker asks for those of the function it is at, many times over.
+  mutable std::mutex RecentLocalsMutex;
+  mutable std::deque<std::pair<va_t, FunctionLocals>> RecentLocals;
   /// Each range of each of Functions, by its start, and the greatest end of
   /// the ranges up to each, so that the functions whose ranges contain an
   /// address are found without reading every function (functionsContaining).
@@ -469,16 +471,12 @@ struct DWARFDebugContext::Impl {
                                         bool IsFrameBase) const;
   VariableExtentLookup lookupLocal(va_t FuncAddr, va_t UsePC, int64_t Offset,
                                    StackCoordinate Coordinate) const;
-  /// Read the subprogram with only its current unit resident. The caller
-  /// holds ContextMutex for the lifetime of the returned DIE.
-  llvm::DWARFDie functionDie(const FunctionInfo &Function) const;
-  /// The subprogram's locals. The caller holds ContextMutex.
-  const std::vector<LocalObject> &localsFor(va_t Entry,
-                                            const FunctionInfo &Function) const;
+  /// The locals of the subprogram \p Function, entered at \p Entry.
+  FunctionLocals localsFor(va_t Entry, const FunctionInfo &Function) const;
   void parseCompileUnits(const llvm::object::ObjectFile &Object);
   void parseUnits(size_t Begin, size_t End);
   void parseFunction(llvm::DWARFDie Die, llvm::DWARFUnit *Unit,
-                     bool UnitDescribesSignatures, unsigned UnitIndex,
+                     bool UnitDescribesSignatures,
                      RecordSignatureTypes &Records);
   void parseFunctionLocals(llvm::DWARFDie Die,
                            llvm::ArrayRef<AddressRange> ScopeRanges,
@@ -815,8 +813,13 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
   LLVM_DEBUG(llvm::dbgs() << "debug: "
                           << Ctx->PImpl->DwarfCtx->getNumCompileUnits()
                           << " compile units found" << "\n");
+  uint64_t LargestUnit = 0;
+  for (const auto &Unit : Ctx->PImpl->DwarfCtx->info_section_units())
+    LargestUnit = std::max(LargestUnit, Unit->getLength());
   Ctx->PImpl->parseCompileUnits(*Obj);
   Ctx->PImpl->Object = std::move(Obj);
+  Ctx->PImpl->Readers = std::make_unique<DWARFReaderPool>(
+      Ctx->PImpl->Object->getMemoryBufferRef(), LargestUnit);
   Ctx->PImpl->Loaded = true;
 
   LLVM_DEBUG(llvm::dbgs() << "debug: loaded " << Ctx->PImpl->FuncList.size()
@@ -2977,7 +2980,6 @@ void DWARFDebugContext::Impl::parseFunctionLocals(
 void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
                                             llvm::DWARFUnit *Unit,
                                             bool UnitDescribesSignatures,
-                                            unsigned UnitIndex,
                                             RecordSignatureTypes &Records) {
   llvm::Expected<llvm::DWARFAddressRangesVector> DwarfRanges =
       Die.getAddressRanges();
@@ -3093,7 +3095,6 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
   Info.FrameBases =
       decodeLocations(Die, llvm::dwarf::DW_AT_frame_base, Unit, true);
   Info.LocalDieOffset = Die.getOffset();
-  Info.LocalUnitIndex = UnitIndex;
   Info.HasLocalDie = true;
 
   SubprogramExtents.insert(Addr, Ranges);
@@ -3112,7 +3113,6 @@ void DWARFDebugContext::Impl::parseUnits(size_t Begin, size_t End) {
     auto Root = CU->getUnitDIE(false);
     if (!Root.isValid())
       continue;
-    const unsigned UnitIndex = static_cast<unsigned>(Index - 1);
     RecordSignatureTypes Records;
     const bool UnitDescribesSignatures = unitDescribesSignatures(Root);
 
@@ -3120,8 +3120,7 @@ void DWARFDebugContext::Impl::parseUnits(size_t Begin, size_t End) {
       if (!Die.isValid())
         return;
       if (Die.getTag() == llvm::dwarf::DW_TAG_subprogram) {
-        parseFunction(Die, CU.get(), UnitDescribesSignatures, UnitIndex,
-                      Records);
+        parseFunction(Die, CU.get(), UnitDescribesSignatures, Records);
         return;
       }
       if (Die.getTag() == llvm::dwarf::DW_TAG_variable)
@@ -3228,45 +3227,44 @@ void DWARFDebugContext::Impl::parseCompileUnits(
     DwarfCtx = std::move(Fresh);
 }
 
-llvm::DWARFDie
-DWARFDebugContext::Impl::functionDie(const FunctionInfo &Function) const {
-  if (!Function.HasLocalDie || !Object)
-    return {};
-  if (!LocalUnitReady || LocalUnitIndex != Function.LocalUnitIndex ||
-      !LocalCtx || !LocalUnit) {
-    LocalCtx = llvm::DWARFContext::create(*Object);
-    LocalUnit = nullptr;
-    LocalUnitReady = false;
-    if (!LocalCtx)
-      return {};
-    unsigned Seen = 0;
-    for (auto &CU : LocalCtx->compile_units()) {
-      if (Seen++ != Function.LocalUnitIndex)
-        continue;
-      LocalUnit = CU.get();
-      LocalUnitIndex = Function.LocalUnitIndex;
-      LocalUnitReady = true;
-      break;
-    }
-  }
-  if (!LocalUnit)
-    return {};
-  return LocalUnit->getDIEForOffset(Function.LocalDieOffset);
-}
-
-const std::vector<DWARFDebugContext::Impl::LocalObject> &
+DWARFDebugContext::Impl::FunctionLocals
 DWARFDebugContext::Impl::localsFor(va_t Entry,
                                    const FunctionInfo &Function) const {
-  if (CachedLocalValid && CachedLocalEntry == Entry)
-    return CachedLocals;
-  CachedLocals.clear();
-  CachedLocalEntry = Entry;
-  CachedLocalValid = true;
-  const llvm::DWARFDie Die = functionDie(Function);
-  if (!Die.isValid())
-    return CachedLocals;
-  parseFunctionLocals(Die, Function.Ranges, CachedLocals);
-  return CachedLocals;
+  // The caller holds RecentLocalsMutex.
+  const auto Recent = [&]() -> FunctionLocals {
+    const auto Found = llvm::find_if(RecentLocals, [&](const auto &Locals) {
+      return Locals.first == Entry;
+    });
+    if (Found == RecentLocals.end())
+      return nullptr;
+    std::rotate(RecentLocals.begin(), Found, std::next(Found));
+    return RecentLocals.front().second;
+  };
+  {
+    std::lock_guard<std::mutex> Guard(RecentLocalsMutex);
+    if (auto Locals = Recent())
+      return Locals;
+  }
+  // Read without the lock, which every other worker's queries take.
+  auto Read = std::make_shared<std::vector<LocalObject>>();
+  if (Function.HasLocalDie && Readers)
+    Readers->withDIE(Function.LocalDieOffset, [&](llvm::DWARFDie Die) {
+      if (Die.isValid())
+        parseFunctionLocals(Die, Function.Ranges, *Read);
+    });
+  FunctionLocals Oldest;
+  std::lock_guard<std::mutex> Guard(RecentLocalsMutex);
+  // Another worker may have read them meanwhile.
+  if (auto Locals = Recent())
+    return Locals;
+  RecentLocals.emplace_front(Entry, std::move(Read));
+  if (RecentLocals.size() >
+      size_t(workerThreadCount()) *
+          ::neverd::limits::debug::kDWARFRecentLocalsPerWorker) {
+    Oldest = std::move(RecentLocals.back().second);
+    RecentLocals.pop_back();
+  }
+  return RecentLocals.front().second;
 }
 
 void DWARFDebugContext::Impl::indexDataObjects() {
@@ -3338,7 +3336,6 @@ DWARFDebugContext::Impl::functionsContaining(va_t PC) const {
 VariableExtentLookup DWARFDebugContext::Impl::lookupLocal(
     va_t FuncAddr, va_t UsePC, int64_t Offset,
     StackCoordinate RequestedCoordinate) const {
-  std::lock_guard<std::mutex> Guard(ContextMutex);
   const FunctionInfo *Function = nullptr;
   va_t LocalEntry = FuncAddr;
   if (auto It = Functions.find(FuncAddr); It != Functions.end()) {
@@ -3398,7 +3395,8 @@ VariableExtentLookup DWARFDebugContext::Impl::lookupLocal(
   };
   std::vector<ResolvedObject> Objects;
   std::optional<VariableSym> RegisterVariable;
-  for (const LocalObject &Object : localsFor(LocalEntry, *Function)) {
+  const FunctionLocals Locals = localsFor(LocalEntry, *Function);
+  for (const LocalObject &Object : *Locals) {
     if (!containsPC(UsePC, Object.ScopeRanges))
       continue;
     // An entry-value expression, stack object or register fragment is not
@@ -3714,8 +3712,10 @@ DWARFDebugContext::resolveGoMixedResultLayout(va_t Entry) const {
   std::lock_guard<std::mutex> Guard(PImpl->ContextMutex);
   const auto [It, Inserted] = PImpl->GoMixedResults.try_emplace(Entry);
   if (Inserted)
-    It->second =
-        PImpl->goMixedResultLayout(PImpl->functionDie(Function->second));
+    PImpl->Readers->withDIE(Function->second.LocalDieOffset,
+                            [&](llvm::DWARFDie Die) {
+                              It->second = PImpl->goMixedResultLayout(Die);
+                            });
   return It->second;
 }
 
@@ -3731,7 +3731,10 @@ DWARFDebugContext::resolveGoRegisterResults(va_t Entry) const {
   std::lock_guard<std::mutex> Guard(PImpl->ContextMutex);
   const auto [It, Inserted] = PImpl->GoRegisterResultsAt.try_emplace(Entry);
   if (Inserted)
-    It->second = PImpl->goRegisterResults(PImpl->functionDie(Function->second));
+    PImpl->Readers->withDIE(Function->second.LocalDieOffset,
+                            [&](llvm::DWARFDie Die) {
+                              It->second = PImpl->goRegisterResults(Die);
+                            });
   return It->second;
 }
 

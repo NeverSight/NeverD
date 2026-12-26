@@ -26,6 +26,17 @@ inline constexpr int kDWARFLoaderMaxLayoutDepth = 16;
 inline constexpr size_t kDWARFLoaderMaxLayoutLeaves = 64;
 /// More elements than an array's layout is computed for.
 inline constexpr uint64_t kDWARFLoaderMaxLayoutElements = uint64_t(1) << 32;
+/// Functions, per worker, whose locals stay read: the one a worker writes and
+/// one it looks at meanwhile.
+inline constexpr unsigned kDWARFRecentLocalsPerWorker = 2;
+
+// lib/debug/DWARFReaderPool.cpp
+/// Bytes of .debug_info in the units one reader keeps parsed, whose DIEs take
+/// two to three times as many: it starts over with the unit that exceeds them.
+inline constexpr uint64_t kDWARFReaderUnitBytes = 512 * 1024;
+/// Bytes of .debug_info all the readers may keep parsed at once, were each to
+/// hold the longest unit.
+inline constexpr uint64_t kDWARFReadersUnitBytes = 64 * 1024 * 1024;
 
 // lib/debug/PDBLoader.cpp
 /// Progress/checkpoint granularity, never a limit on accepted debug records.
