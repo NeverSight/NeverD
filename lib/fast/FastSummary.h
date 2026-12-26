@@ -161,7 +161,9 @@ using ParameterFacts = std::array<ParameterFact, kParameterFacts>;
 /// path gave the register another value before, what is passed on may be
 /// that value and Certain is not set: the destination still reads no more
 /// bytes of the argument than it reads of what it is passed, but how it
-/// reaches memory through it says nothing of the argument.
+/// reaches memory through it says nothing of the argument. Nor is it set for
+/// an argument the function itself says points to bytes, which no destination
+/// outranks.
 struct ParameterPass {
   va_t Target;
   bool ThroughSlot;

@@ -6693,9 +6693,8 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
   Has("bcl", "bcl(uint64_t rdi, uint32_t rsi)\n");
   Has("bcl", "        return *(uint8_t *)(rbx + rdi);\n");
   // A register the function gives a value in two places may hold either
-  // where it is added to: it says nothing, and the parameter is taken for
-  // the address as with any other value.
-  Has("bcm", "bcm(uint8_t *rdi, uint32_t rsi, uint64_t rdx)\n");
+  // where it is added to: nothing says which of the two is the address.
+  Has("bcm", "bcm(uint64_t rdi, uint32_t rsi, uint64_t rdx)\n");
   // Nor do two other values, of which only one could be the address.
   Has("bs", "bs(uint8_t *rdi)\n");
   // What the register a parameter is kept in held before the block the

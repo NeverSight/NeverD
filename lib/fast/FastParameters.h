@@ -28,6 +28,7 @@
 #include "FastValue.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -66,6 +67,8 @@ public:
     this->Transfers = Transfers;
     findCopies();
     HomesKnown = false;
+    Numbers.clear();
+    FrameStoresKnown = false;
   }
 
   /// Whether the text assigns \p Cell: a block leaves in it, for a later
@@ -140,6 +143,14 @@ public:
     bool Kept;
     /// ParameterFact's bits for the ways memory is reached through it.
     uint8_t Seen;
+    /// The function reaches bytes a variable number of them on from it.
+    bool Indexed = false;
+    /// Whether what was seen so far of the function's own code says it points
+    /// to bytes, whatever a destination it is passed on to does with it.
+    bool isBytes() const {
+      return !(Seen & ParameterFact::ReadsOther) &&
+             (Indexed || (Seen & ParameterFact::IsString));
+    }
   };
   /// Adds to each of \p Candidates what the function's memory accesses say
   /// of it, \p Accesses being each address read or written outside the
@@ -167,8 +178,7 @@ public:
   /// the bytes accessed there.
   void slots(llvm::MutableArrayRef<Candidate> Slots,
              llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
-             llvm::ArrayRef<uint32_t> Stores,
-             llvm::ArrayRef<uint8_t> LeftOut) const;
+             llvm::ArrayRef<uint32_t> Stores, llvm::ArrayRef<uint8_t> LeftOut);
 
   /// Each address the function reads or writes memory at outside its
   /// frame, with the bytes accessed there: those made from a register one
@@ -178,10 +188,49 @@ public:
                 std::vector<std::pair<Value, uint8_t>> &Out);
 
 private:
+  /// Adds to what the function itself does with \p W what the destinations
+  /// it is passed on to do with it, \p Told. What the function does itself, and
+  /// a routine that takes a string, outrank what else a destination does: an
+  /// array of bytes handed to code that takes a pointer to anything, and
+  /// reaches a record through it, is an array of bytes still.
+  static void addTold(Candidate &W, uint8_t Told) {
+    if (W.isBytes() || (!(W.Seen & ParameterFact::ReadsOther) &&
+                        (Told & ParameterFact::IsString)))
+      Told &= static_cast<uint8_t>(~ParameterFact::ReadsOther);
+    W.Seen |= Told;
+  }
+  /// Whether \p V, a value as wide as an address, is a number, so that what it
+  /// is added to in an address is the address; of any other two values, either
+  /// may be what the other indexes. It is one by how it was made (isCount); as
+  /// a variable all that reaches it of whose definitions give it numbers; or as
+  /// the counter of a loop, which one of them starts at a number and another
+  /// moves by one, or which one moves down until it is zero (countsDown).
+  bool isNumber(Value V);
+  /// Whether \p Moved, what the block \p Id leaves in a variable, is the
+  /// variable moved down by a number, comes back to where it is moved, and is
+  /// asked for zero on some way there. \p Reads says whether a value is a read
+  /// of the variable in a block, and \p Keeps whether a block leaves the
+  /// variable as it was entered with it, or moved.
+  bool countsDown(uint32_t Id, Value Moved,
+                  llvm::function_ref<bool(Value, uint32_t)> Reads,
+                  llvm::function_ref<bool(uint32_t)> Keeps) const;
+  /// Whether \p V is made as no address is: a narrower number widened, one
+  /// scaled or divided and not brought back, or the low bits of a value.
+  bool isCount(Value V) const;
   /// Whether \p V is a value \p Is answers for with others added or taken.
   bool isMoved(Value V, llvm::function_ref<bool(Value)> Is) const;
   /// The slot of the frame \p V reads, whole and as wide as an address.
   std::optional<int64_t> slotRead(Value V) const;
+  /// What isNumber() answered.
+  llvm::SmallDenseMap<Value, bool, 8> Numbers;
+  /// The stores to the frame, by the offset each starts at, the width of the
+  /// widest, and the slots whose own address the function passes on or
+  /// stores: found the first time isNumber() asks of a slot.
+  std::vector<std::pair<int64_t, uint32_t>> FrameStores;
+  std::vector<int64_t> AddressedSlots;
+  unsigned WidestStore = 0;
+  bool FrameStoresKnown = false;
+  void findFrameStores();
   /// The registers \p W may be read in, as a mask of the cells the flow
   /// tracks: its own, and those the function keeps it in. \p Unplaced is
   /// set where the flow has no bit for one.

@@ -7297,6 +7297,12 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     return Records && (W.Seen & Other) && (W.Seen & Based) &&
            !(W.Seen & Indexed);
   };
+  // So is one a routine of the C library takes as a pointer, to anything, or
+  // to a string where the function also reaches other than bytes through it.
+  const auto Taken = [&](const Wide &W) {
+    return !(W.Seen & Indexed) &&
+           ((W.Seen & Anything) || ((W.Seen & Other) && (W.Seen & String)));
+  };
   for (const Wide &W : llvm::ArrayRef(Candidates).drop_front(Parameters)) {
     // A slot only bytes are read through, or that a routine takes as a
     // string, holds a pointer to bytes, as a parameter's slot does; one a
@@ -7304,7 +7310,7 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     if (!(W.Seen & (Indexed | Other)) && (W.Seen & (Byte | String))) {
       SlotBytes.find(W.Home)->second.Pointer = true;
       SlotPointers = true;
-    } else if (Record(W)) {
+    } else if (Record(W) || Taken(W)) {
       SlotBytes.find(W.Home)->second.Record = true;
       SlotRecords = true;
     }
@@ -7323,19 +7329,15 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
         PointerRegisters.push_back(W.Cell);
       continue;
     }
-    // A pointer to nothing told: a register memory is read or written at,
-    // itself or a number of bytes from it, and not only by the byte, which
-    // points to a record of which nothing else is known; or one a routine
-    // of the C library takes as a pointer, to anything, or to a string
-    // where the function also reaches other than bytes through it.
-    const bool Taken =
-        (W.Seen & Anything) || ((W.Seen & Other) && (W.Seen & String));
-    // A parameter kept in a slot is assigned as the pointer it is.
-    if (W.Kept && Record(W)) {
+    // A pointer to nothing told. A parameter kept in a slot is assigned as
+    // the pointer it is.
+    if (!Record(W) && !Taken(W))
+      continue;
+    if (W.Kept) {
       RecordPointers.push_back(W.Cell);
       SlotBytes.find(W.Home)->second.Record = true;
       SlotRecords = true;
-    } else if (!W.Kept && (Record(W) || Taken) && !Assigns(W.Cell)) {
+    } else if (!Assigns(W.Cell)) {
       RecordPointers.push_back(W.Cell);
       PointerRegisters.push_back(W.Cell);
     }

@@ -1992,8 +1992,15 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
     const uint32_t Cell = Registers.IntegerArguments[P];
     unsigned Uses = 0;
     for (const ParameterReads::Candidate &W : Candidates)
-      if (W.Cell == Cell)
+      if (W.Cell == Cell) {
         Uses = W.Seen;
+        // A pointer to bytes by what the function does itself is one to its
+        // callers, whatever a destination it is passed on to does with it.
+        if (Passes && W.isBytes())
+          for (ParameterPass &Pass : *Passes)
+            if (Pass.From == P)
+              Pass.Certain = false;
+      }
     Own[P] = ParameterFact(ParameterBytes[Cell], Uses);
   }
 }

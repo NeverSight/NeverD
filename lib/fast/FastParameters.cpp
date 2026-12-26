@@ -9,8 +9,11 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/bit.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <optional>
@@ -714,10 +717,272 @@ void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
       Out.emplace_back(N.A, N.Size);
 }
 
+bool ParameterReads::isCount(Value V) const {
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Operation)
+    return false;
+  // Divided or shifted down and brought back up by the same number a value is
+  // itself, rounded: an address aligned so is one still.
+  const auto RoundedBy = [&](NdOp Down, NdOp SignedDown) {
+    const ValueNode &Low = Values.node(N.A);
+    return Low.Kind == ValueKind::Operation && Low.B == N.B &&
+           Values.isConstant(N.B) &&
+           (Low.Opcode == Down || Low.Opcode == SignedDown);
+  };
+  switch (N.Opcode) {
+  case NdOp::INT_MULT:
+    return !RoundedBy(NdOp::INT_DIV, NdOp::INT_SDIV) ||
+           isCount(Values.node(N.A).A);
+  case NdOp::INT_LEFT:
+    return !RoundedBy(NdOp::INT_RIGHT, NdOp::INT_ASHR) ||
+           isCount(Values.node(N.A).A);
+  case NdOp::INT_SEXT:
+  case NdOp::INT_ZEXT:
+  case NdOp::INT_RIGHT:
+  case NdOp::INT_ASHR:
+  case NdOp::INT_DIV:
+  case NdOp::INT_SDIV:
+  case NdOp::INT_REM:
+  case NdOp::INT_SREM:
+    return true;
+  case NdOp::INT_AND: {
+    // The low bits of a value; an address keeps its high ones.
+    const std::optional<uint64_t> Mask = Values.asConstant(N.B);
+    return Mask && llvm::isUInt<32>(*Mask);
+  }
+  default:
+    return false;
+  }
+}
+
+void ParameterReads::findFrameStores() {
+  if (FrameStoresKnown)
+    return;
+  FrameStoresKnown = true;
+  FrameStores.clear();
+  AddressedSlots.clear();
+  WidestStore = 0;
+  for (const uint32_t I : Body->FrameStores) {
+    const Statement &S = Body->Statements[I];
+    FrameStores.emplace_back(Values.stackOffset(S.A), I);
+    WidestStore = std::max<unsigned>(WidestStore, S.Size);
+  }
+  for (const Statement &S : Body->Statements) {
+    if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.B))
+      AddressedSlots.push_back(Values.stackOffset(S.B));
+    for (const Value V : Body->operands(S))
+      if (Values.isStack(V))
+        AddressedSlots.push_back(Values.stackOffset(V));
+  }
+  llvm::sort(FrameStores);
+  llvm::sort(AddressedSlots);
+}
+
+bool ParameterReads::countsDown(
+    uint32_t Id, Value Moved, llvm::function_ref<bool(Value, uint32_t)> Reads,
+    llvm::function_ref<bool(uint32_t)> Keeps) const {
+  const ValueNode &N = Values.node(Moved);
+  if (N.Kind != ValueKind::Operation || N.Opcode != NdOp::INT_ADD ||
+      N.B == NoValue || !Values.isConstant(N.B) ||
+      Values.signedConstant(N.B) >= 0 || !Reads(N.A, Id))
+    return false;
+  // Whether the branch that ends a block asks for zero in the variable, or in
+  // what the block moved it to, which reads as the number it was moved by.
+  const auto Asks = [&](uint32_t At) {
+    const llvm::ArrayRef<Statement> Ending = Body->statements(Body->Blocks[At]);
+    if (Ending.empty() || Ending.back().Kind != StatementKind::Branch)
+      return false;
+    const ValueNode &Test = Values.node(Ending.back().A);
+    if (Test.Kind != ValueKind::Operation ||
+        (Test.Opcode != NdOp::INT_EQUAL && Test.Opcode != NdOp::INT_NOTEQUAL) ||
+        Values.node(Test.B).Size > 8 || !Values.isConstant(Test.B))
+      return false;
+    const int64_t Against = Values.signedConstant(Test.B);
+    return (Against == 0 && Reads(Test.A, At)) ||
+           (At == Id &&
+            ((Against == 0 && Test.A == Moved) ||
+             (Against == -Values.signedConstant(N.B) && Test.A == N.A)));
+  };
+  // Where what it was moved to goes on to, nearest first.
+  llvm::SmallVector<uint32_t, 16> Reached;
+  llvm::BitVector Seen(Graph->Blocks.size());
+  const auto Follow = [&](uint32_t From) {
+    Graph->forEachSuccessor(Graph->Blocks[From], [&](uint32_t To) {
+      if (!Seen[To]) {
+        Seen.set(To);
+        Reached.push_back(To);
+      }
+    });
+  };
+  bool Asked = Asks(Id);
+  Follow(Id);
+  for (size_t K = 0; K != Reached.size() &&
+                     K != limits::kMaxNumberDefinitions && !(Asked && Seen[Id]);
+       ++K) {
+    Asked |= Asks(Reached[K]);
+    if (Keeps(Reached[K]))
+      Follow(Reached[K]);
+  }
+  return Asked && Seen[Id];
+}
+
+bool ParameterReads::isNumber(Value Asked) {
+  if (isCount(Asked))
+    return true;
+  if (const auto [Known, New] = Numbers.try_emplace(Asked, false); !New)
+    return Known->second;
+  const auto Plain = [&](Value V) {
+    return Values.isConstant(V) &&
+           Values.node(V).Aux == ValueGraph::NotAddress &&
+           (!Image.containsVA(Values.constantBits(V)) || Image.containsVA(0));
+  };
+  // The values still to be looked at, and the variables met: a register where
+  // a block starts, and a slot of the frame. One met again adds nothing: it
+  // is a number where its other definitions are.
+  llvm::SmallVector<Value, 16> Work{Asked};
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 16> Cells;
+  llvm::SmallVector<int64_t, 4> Slots;
+  const auto Meet = [](auto &Met, const auto &Variable) {
+    if (!llvm::is_contained(Met, Variable))
+      Met.push_back(Variable);
+  };
+  // Whether one is given a number, whether one is moved by a number, and
+  // whether every definition met says what it gives.
+  bool Starts = false, Moves = false, Every = true;
+  // Whether a loop moves one down until it is zero, as no pointer is.
+  bool Down = false;
+  unsigned Looked = 0;
+  size_t NextCell = 0, NextSlot = 0;
+  while (!Work.empty() || NextCell != Cells.size() ||
+         NextSlot != Slots.size()) {
+    if (++Looked > limits::kMaxNumberDefinitions) {
+      Every = false;
+      break;
+    }
+    if (!Work.empty()) {
+      const Value V = Work.pop_back_val();
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Constant) {
+        if (Plain(V))
+          Starts = true;
+        else
+          Every = false;
+      } else if (N.Kind == ValueKind::Entry) {
+        Meet(Cells, std::pair(N.A, N.B));
+      } else if (const std::optional<int64_t> Offset = slotRead(V)) {
+        Meet(Slots, *Offset);
+      } else if (N.Kind == ValueKind::Operation && N.B != NoValue &&
+                 (N.Opcode == NdOp::INT_ADD || N.Opcode == NdOp::INT_SUB)) {
+        // Moved by a number it is what it was.
+        Work.push_back(N.A);
+        if (Plain(N.B))
+          Moves = true;
+        else
+          Work.push_back(N.B);
+      } else if (!isCount(V)) {
+        Every = false;
+      }
+    } else if (NextCell != Cells.size()) {
+      const auto [Cell, Id] = Cells[NextCell++];
+      const unsigned Index = Flow->indexOf(Cell);
+      // Where the function starts its caller gave it too.
+      if (Id == Graph->Entry)
+        Every = false;
+      if (Index >= 64) {
+        Every = false;
+        continue;
+      }
+      for (const uint32_t Pred : Graph->preds(Graph->Blocks[Id])) {
+        ++Looked;
+        const llvm::ArrayRef<CellValue> Outs = Body->outs(Body->Blocks[Pred]);
+        const auto *Left =
+            llvm::find_if(Outs, [Cell = Cell](const CellValue &Each) {
+              return Each.Cell == Cell;
+            });
+        if (!((Flow->rebinds(Pred) >> Index) & 1)) {
+          Meet(Cells, std::pair(Cell, Pred));
+          if (Left == Outs.end() ||
+              Values.node(Left->V).Kind != ValueKind::Operation)
+            continue;
+          Moves = true;
+          Down = Down || countsDown(
+                             Pred, Left->V,
+                             [&, Cell = Cell](Value V, uint32_t At) {
+                               const ValueNode &N = Values.node(V);
+                               return N.Kind == ValueKind::Entry &&
+                                      N.A == Cell && N.B == At;
+                             },
+                             [&](uint32_t At) {
+                               return !((Flow->rebinds(At) >> Index) & 1);
+                             });
+        } else if (Left != Outs.end()) {
+          Work.push_back(Left->V);
+        } else {
+          // What a call left there.
+          Every = false;
+        }
+      }
+    } else {
+      findFrameStores();
+      const int64_t Offset = Slots[NextSlot++], Word = Registers.AddressBytes;
+      if (llvm::binary_search(AddressedSlots, Offset)) {
+        Every = false;
+        continue;
+      }
+      bool Stored = false;
+      llvm::SmallVector<uint32_t, 4> MovedBy, Given;
+      for (auto At = llvm::lower_bound(
+               FrameStores, std::pair(Offset - int64_t(WidestStore), 0u));
+           At != FrameStores.end() && At->first < Offset + Word; ++At) {
+        ++Looked;
+        const Statement &S = Body->Statements[At->second];
+        if (At->first + int64_t(S.Size) <= Offset)
+          continue;
+        Stored = true;
+        if (At->first != Offset || S.Size != Word ||
+            Values.node(S.B).Size != Word) {
+          Every = false;
+          Given.push_back(S.Block);
+        } else if (isMoved(S.B,
+                           [&](Value V) { return slotRead(V) == Offset; })) {
+          Moves = true;
+          MovedBy.push_back(At->second);
+        } else {
+          Work.push_back(S.B);
+          Given.push_back(S.Block);
+        }
+      }
+      Every &= Stored;
+      // A read of the slot in a block is one of what it holds there: values
+      // are the same only under one memory order.
+      const auto Reads = [&](Value V, uint32_t At) {
+        const uint32_t Order = Values.node(V).B;
+        return slotRead(V) == Offset &&
+               (Order == Body->Blocks[At].OrderOut ||
+                llvm::any_of(
+                    Body->statements(Body->Blocks[At]),
+                    [&](const Statement &S) { return S.Order == Order; }));
+      };
+      for (const uint32_t I : MovedBy)
+        Down =
+            Down || countsDown(Body->Statements[I].Block, Body->Statements[I].B,
+                               Reads, [&](uint32_t At) {
+                                 return !llvm::is_contained(Given, At);
+                               });
+    }
+  }
+  // A loop's counter is one by where it starts or where it ends, whatever else
+  // some other way gives it: on that one the address is a number of bytes from
+  // the other.
+  const bool Is = Every || (Starts && Moves) || Down;
+  Numbers[Asked] = Is;
+  return Is;
+}
+
 void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
                            llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
                            llvm::ArrayRef<uint32_t> Stores,
-                           llvm::ArrayRef<uint8_t> LeftOut) const {
+                           llvm::ArrayRef<uint8_t> LeftOut) {
   if (Slots.empty())
     return;
   enum : uint8_t {
@@ -777,10 +1042,16 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
   // to an address of the image it is an index into what lies there.
   for (const auto &[Address, Size] : Accesses) {
     Candidate *W = SlotOf(Address);
+    // Whether the address is more than a number of bytes from it.
+    bool Counted = !W;
     if (const ValueNode &Sum = Values.node(Address);
         !W && Sum.Kind == ValueKind::Operation && Sum.Opcode == NdOp::INT_ADD &&
         Sum.B != NoValue) {
       Candidate *Left = SlotOf(Sum.A), *Right = SlotOf(Sum.B);
+      // Of the variables of two slots one that is a number counts from the
+      // other.
+      if (Left && Right && isNumber(Sum.A) != isNumber(Sum.B))
+        (isNumber(Sum.A) ? Left : Right) = nullptr;
       if ((Left != nullptr) == (Right != nullptr))
         continue;
       W = Left ? Left : Right;
@@ -797,26 +1068,25 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
           continue;
         }
         W->Seen |= Based;
-      } else if (const ValueNode &Index = Values.node(Beside);
-                 !Values.isConstant(Beside) &&
-                 !(Index.Kind == ValueKind::Operation &&
-                   (Index.Opcode == NdOp::INT_SEXT ||
-                    Index.Opcode == NdOp::INT_ZEXT ||
-                    Index.Opcode == NdOp::INT_MULT ||
-                    Index.Opcode == NdOp::INT_LEFT))) {
-        // Added to another value as wide as an address, either may be the
-        // address the other indexes; added to a narrower number widened,
-        // or to one scaled, the slot's variable is the address.
+        Counted = false;
+      } else if (!Values.isConstant(Beside) && !isNumber(Beside)) {
         continue;
       }
     } else if (W) {
       W->Seen |= Based;
     }
-    if (W)
+    if (W) {
       W->Seen |= Size == 1 ? Byte : Other;
+      W->Indexed |= Size == 1 && Counted;
+    }
   }
   // What each destination a slot's variable is passed to does with it, as
   // the facts know it.
+  llvm::SmallVector<uint8_t, 16> Told(Slots.size(), 0);
+  const auto Tell = llvm::scope_exit([&] {
+    for (size_t K = 0; K != Slots.size(); ++K)
+      addTold(Slots[K], Told[K]);
+  });
   if (!Flow->facts() || Registers.ArgumentsOnStack)
     return;
   const unsigned Integers = Registers.IntegerArguments.size();
@@ -841,7 +1111,7 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
       if (!Callee)
         break;
       if ((Listed >> K) & 1)
-        W->Seen |= Callee->Parameters[K].Uses;
+        Told[W - Slots.begin()] |= Callee->Parameters[K].Uses;
     }
   }
 }
@@ -981,25 +1251,29 @@ void ParameterReads::pointers(
     return Index < 64 && ((BaseCells >> Index) & 1) && WrittenOnce(Index);
   };
   // Every access through an address counted from one such variable says
-  // what it points to: a byte, or something else. An address that is the
-  // sum of two of them, or of more terms than are looked at, says of each
-  // only that it is no plain pointer to bytes.
+  // what it points to: a byte, or something else. More than a byte at the
+  // sum of two of them, or anything at one of more terms than are looked at,
+  // says of each only that it is no plain pointer to bytes.
   for (const auto &[Address, Size] : Accesses) {
     if (!MayName(Address))
       continue;
     llvm::SmallVector<Candidate *, 2> Found;
+    llvm::SmallVector<Value, 2> ReadAs;
     llvm::SmallVector<Value, 8> Terms{Address};
     unsigned Looked = 0;
     // Whether everything the address adds to them is a number of bytes,
     // and whether it adds them to an address of the image: what such an
     // address is counted from is an index into what lies there.
     bool Offsets = true, Indexes = false;
-    // The one other term that is no number, where there is just one.
+    // The one other term that is no number, where there is just one, and
+    // the sum of those that are.
     Value Beside = NoValue;
+    int64_t Distance = 0;
     for (; !Terms.empty() && Looked != limits::kMaxAddressTerms; ++Looked) {
       const Value V = Terms.pop_back_val();
       if (Candidate *W = Variable(V)) {
         Found.push_back(W);
+        ReadAs.push_back(V);
         continue;
       }
       const ValueNode &N = Values.node(V);
@@ -1021,13 +1295,33 @@ void ParameterReads::pointers(
         // one: where the image lies at no low address, no offset into a
         // record reaches it, and none reaches as far as a device's.
         Indexes = true;
+      } else {
+        Distance += Number;
       }
     }
+    // Of two of them one that is a number counts from the other.
+    if (Found.size() == 2 && Found[0] != Found[1] && Terms.empty() && Offsets &&
+        !Indexes)
+      if (const bool First = isNumber(ReadAs[0]);
+          First != isNumber(ReadAs[1])) {
+        Beside = ReadAs[First ? 0 : 1];
+        Found.erase(Found.begin() + (First ? 0 : 1));
+        Offsets = false;
+      }
+    const bool Counted = Beside != NoValue && Terms.empty() &&
+                         Found.size() == 1 && !Indexes && isNumber(Beside);
     // Added to a value that memory is reached at by itself, the variable
     // is the index and that value the address.
     if (Beside != NoValue && Terms.empty() && Found.size() == 1 && !Indexes &&
-        IsAddress(Beside))
+        !Counted && IsAddress(Beside))
       Indexes = true;
+    // A byte at the sum of two values as wide as an address lies at one, as
+    // many bytes on as the other says, and nothing here tells which is which:
+    // it speaks neither for a pointer to bytes nor against one.
+    if (Size == 1 && Terms.empty() && !Indexes &&
+        (Found.size() == 2 ? Found[0] != Found[1]
+                           : Beside != NoValue && !Counted))
+      continue;
     const bool Plain = Terms.empty() && Found.size() == 1 && !Indexes;
     for (Candidate *W : Found) {
       if (Indexes)
@@ -1037,8 +1331,15 @@ void ParameterReads::pointers(
       // from.
       if (Plain && Offsets)
         W->Seen |= Based;
+      // In front of what it points to lies nothing of that, as the header an
+      // allocator keeps there: it is a pointer, to nothing told.
+      if (Records && Plain && Offsets && Distance < 0) {
+        W->Seen |= ParameterFact::IsPointer;
+        continue;
+      }
       if (Plain && Size == 1) {
         W->Seen |= Byte;
+        W->Indexed |= !Offsets;
         continue;
       }
       W->Seen |= Other;
@@ -1049,6 +1350,11 @@ void ParameterReads::pointers(
   // facts know the destination: the routine's own declaration, for a
   // routine of the C library, and what was settled of its body for a
   // function of the image.
+  llvm::SmallVector<uint8_t, 16> Told(Candidates.size(), 0);
+  const auto Tell = llvm::scope_exit([&] {
+    for (size_t K = 0; K != Candidates.size(); ++K)
+      addTold(Candidates[K], Told[K]);
+  });
   if (!Flow->facts() || Registers.ArgumentsOnStack)
     return;
   const unsigned Integers = Registers.IntegerArguments.size();
@@ -1076,10 +1382,8 @@ void ParameterReads::pointers(
       }
       if (!Callee)
         break;
-      if (!((Listed >> K) & 1))
-        continue;
-      W->Seen |= Callee->Parameters[K].Uses;
-      Settle(*W);
+      if ((Listed >> K) & 1)
+        Told[W - Candidates.begin()] |= Callee->Parameters[K].Uses;
     }
   }
 }

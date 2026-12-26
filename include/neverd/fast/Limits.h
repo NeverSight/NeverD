@@ -270,6 +270,10 @@ inline constexpr unsigned kMaxCallTestNodes = 16;
 /// is counted from. An address of more says nothing of any.
 inline constexpr unsigned kMaxAddressTerms = 8;
 
+/// Definitions looked at for whether a variable an address is made with is a
+/// number, as the counter of a loop is. One of more is taken for no number.
+inline constexpr unsigned kMaxNumberDefinitions = 256;
+
 /// Slots of a function's frame followed as ones that hold an argument it was
 /// passed, one for each argument a slot may hold. A slot past these is a
 /// variable of which only its own reads tell anything.

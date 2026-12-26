@@ -19561,50 +19561,67 @@ to the slot it is kept in gives it a pointer: itself moved by a number of
 bytes, or a number under a cast to its type. The pointee is one byte wide,
 so `p + n` moves it as the machine moves the address; arithmetic that C
 does not do on a pointer, and a value the function returns, read it as a
-number, `(uint64_t)p`. An address that is the sum of two such parameters
-says of neither that it is the pointer, and a function of the image is not
-taken for a routine of the library at its name: it says of a parameter
-passed on to it what its own body does with it. A register the text
-assigns stays a number: only a parameter kept in a frame slot is assigned
-as the pointer it is. So is a slot of the function's own frame, as wide as
-an address and given a value the text writes, a pointer to bytes where
-only bytes are read through what the text names as the slot, a read of it
-or a value stored in it, at it, a number of bytes from it or a number of
-elements from it, or where a routine takes it as a string: the slot is
-declared `uint8_t *local_18;` and read and moved as the parameter's is.
-Added to an address of the image, or to a number too far for a record's
-field, it is an index and stays a number; added to another value as wide
-as an address, either may be the index, and the sum says nothing of the
-slot, while added to a narrower number widened, or to one scaled, the slot
-is the address. A value stored in the slot is read as it wherever it is
-read, unless it is a plain number: the same number counted or passed
-elsewhere is no address, while an address of the image is the same address
-there. A slot of the frame, a parameter kept there among them, that memory is
-read or written at, itself or a number of bytes from it, and not only by
-the byte, holds a pointer to a record of which nothing is known, as a
-parameter in a register does on a 64-bit image: the slot is declared
-`void *local_18;` (a kept parameter `void *local_18 /* rdi */`), given a
-number as `(void *)n`, and read as a number where C does not compute on a
-pointer, `(uint64_t)local_18 * 3`; an index is a number whatever else is
-read through it. A pointer such a slot is given from memory, and one passed
-where a routine of the library declares a pointer parameter (`strcmp`'s
-strings), is read as a pointer, `local_18 = *(void **)(local_18 + 0x18)`
-and `strcmp(local_10, *(void **)local_18)`, which C passes as it is and a
-compiler reads at a displacement from the pointer, as the field the source
-read; a number cast to a pointer would first be added to. A variable of the
-frame below the entry stack pointer that the text's operations read as a
-number only as a signed one (a signed comparison, a sign extension, a signed
-division or an arithmetic shift, of its value or of one stored in it) and
-never as an unsigned one is declared signed, `int32_t local_10;`, and read
-without a cast, `while (local_10 < local_1c)`, as the source's `int` is: a
-compiler compares such a variable where it lies, where a cast first loads
-it. A parameter the function keeps in such a slot is declared signed in the
-heading, as the slot; one passed on the stack keeps its type. An unsigned
-operation on a value made of such a variable casts it first, as C's
-conversions require, `(uint32_t)(local_c - 0x30) <= 9`, and the text's
-arithmetic wraps as the machine's does: the text checker
-(`tools/neverd-bench/fast_text_check.py`) compiles it with `-fwrapv` and
-reads such a declaration as the slot's type. A function that widens its
+number, `(uint64_t)p`. A byte at the sum of two values as wide as an
+address, two such parameters or one and a value read from memory, lies at
+one of them as many bytes on as the other says, and speaks neither for
+either nor against it, unless one is a number: `v->data[i]` is no reason to
+take `i` for a pointer. A value is a number (`ParameterReads::isNumber`) by
+how it was made, a narrower one widened, one scaled, shifted or divided, or
+the low bits of another. One shifted down and back up by as much is what it
+was, rounded: an address aligned so is an address still. A variable, in a
+register or in a slot of the frame, is a number where all that reaches it of
+its definitions gives it numbers or itself moved, where one of them starts
+it at a number and another moves it by one, as a loop does its counter, or
+where a loop moves it down and asks it for zero on its way round. Of the
+variables of two parameters or of two slots in one address, one that is a
+number counts from the other. At most `limits::kMaxNumberDefinitions` are
+looked at. A byte in front of the parameter, as of the header an allocator
+keeps there, says that it is a pointer and nothing of what it points to. A
+function of the image is not taken for a routine of the library at its name:
+it says of a parameter passed on to it what its own body does with it. What
+the function does itself outranks that: a parameter it reaches bytes at a
+variable place in, or passes to a routine that takes a string, is an array
+of bytes though a function it also passes it to reads a record through it,
+and its own callers are told the same. A register the text assigns stays a
+number: only a parameter kept in a frame slot is assigned as the pointer it
+is. So is a slot of the function's own frame, as wide as an address and
+given a value the text writes, a pointer to bytes where only bytes are read
+through what the text names as the slot, a read of it or a value stored in
+it, at it, a number of bytes from it or a number of elements from it, or
+where a routine takes it as a string: the slot is declared `uint8_t
+*local_18;` and read and moved as the parameter's is. Added to an address of
+the image, or to a number too far for a record's field, it is an index and
+stays a number; added to another value as wide as an address, the variable
+of another slot among them, it is judged as a parameter is. A value stored
+in the slot is read as it wherever it is read, unless it is a plain number:
+the same number counted or passed elsewhere is no address, while an address
+of the image is the same address there. A slot of the frame, a parameter
+kept there among them, that memory is read or written at, itself or a number
+of bytes from it, and not only by the byte, holds a pointer to a record of
+which nothing is known, as a parameter in a register does on a 64-bit image,
+and so does one that a routine of the library takes as a pointer to
+anything: the slot is declared `void *local_18;` (a kept parameter `void
+*local_18 /* rdi */`), given a number as `(void *)n`, and read as a number
+where C does not compute on a pointer, `(uint64_t)local_18 * 3`; an index is
+a number whatever else is read through it. A pointer such a slot is given
+from memory, and one passed where a routine of the library declares a
+pointer parameter (`strcmp`'s strings), is read as a pointer, `local_18 =
+*(void **)(local_18 + 0x18)` and `strcmp(local_10, *(void **)local_18)`,
+which C passes as it is and a compiler reads at a displacement from the
+pointer, as the field the source read; a number cast to a pointer would
+first be added to. A variable of the frame below the entry stack pointer
+that the text's operations read as a number only as a signed one (a signed
+comparison, a sign extension, a signed division or an arithmetic shift, of
+its value or of one stored in it) and never as an unsigned one is declared
+signed, `int32_t local_10;`, and read without a cast, `while (local_10 <
+local_1c)`, as the source's `int` is: a compiler compares such a variable
+where it lies, where a cast first loads it. A parameter the function keeps
+in such a slot is declared signed in the heading, as the slot; one passed on
+the stack keeps its type. An unsigned operation on a value made of such a
+variable casts it first, as C's conversions require, `(uint32_t)(local_c -
+0x30) <= 9`, and the text's arithmetic wraps as the machine's does: the text
+checker (`tools/neverd-bench/fast_text_check.py`) compiles it with `-fwrapv`
+and reads such a declaration as the slot's type. A function that widens its
 result by the sign of a narrower value, as `long f(int x) { return x; }`
 does, is headed as wide as the register, `uint64_t f(...)`, unsigned as
 every call of it is read: C widens each return as the machine did, a signed
