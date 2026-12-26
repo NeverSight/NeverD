@@ -4061,6 +4061,51 @@ private slots:
     dialog->reject();
   }
 
+  void shortPaletteShowsEveryMatch() {
+    Workbench bench;
+    int count = 0;
+    for (auto id : {ActionId::OptionsPalette, ActionId::OptionsShortcuts,
+                    ActionId::OptionsColors, ActionId::OptionsFont,
+                    ActionId::HelpAbout}) {
+      auto *action = bench.action(id);
+      QVERIFY(action->isEnabled());
+      action->setText(QStringLiteral("Studio %1").arg(++count));
+    }
+    bench.action(ActionId::OptionsPalette)->trigger();
+    QPointer<QDialog> dialog = visibleDialog("commandPalette");
+    QVERIFY(dialog);
+    auto *filter = dialog->findChild<QLineEdit *>();
+    auto *commands = dialog->findChild<QListWidget *>();
+    QVERIFY(filter && commands);
+    QTRY_VERIFY(filter->hasFocus());
+    const auto anchor = filter->mapToGlobal(QPoint());
+    const int height = dialog->height();
+    filter->setText("Studio");
+    QCOMPARE(commands->count(), count);
+    QTRY_VERIFY(dialog->height() < height);
+    auto *last = commands->item(count - 1);
+    QVERIFY(
+        commands->viewport()->rect().contains(commands->visualItemRect(last)));
+    QCOMPARE(commands->verticalScrollBar()->maximum(), 0);
+    // A translated or plugin title must not put a scrollbar over row 5.
+    last->setText(QStringLiteral("Studio<Item>") + QString(96, 'W'));
+    commands->doItemsLayout();
+    QCOMPARE(commands->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(commands->verticalScrollBar()->maximum(), 0);
+    const auto point = commands->visualItemRect(last).center();
+    QHelpEvent help(QEvent::ToolTip, point,
+                    commands->viewport()->mapToGlobal(point));
+    QApplication::sendEvent(commands->viewport(), &help);
+    QTRY_VERIFY(QToolTip::text().contains("Studio&lt;Item&gt;"));
+    QToolTip::hideText();
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(commands->currentItem(), last);
+    QCOMPARE(filter->mapToGlobal(QPoint()), anchor);
+    filter->clear();
+    QTRY_COMPARE(dialog->height(), height);
+    dialog->reject();
+  }
+
   void commandPaletteUsesListSelection_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;
@@ -22446,6 +22491,40 @@ private slots:
     QVERIFY(!count.isEmpty() && count != "1 / 1");
     matches->setCurrentRow(0);
     QCOMPARE(status->text(), count);
+
+    // Leave the name a full line when the splitter is too narrow for
+    // two columns. A change of density must not change where Enter goes.
+    QTRY_VERIFY(target->isVisible());
+    const auto destination = target->text();
+    const auto height = [&] {
+      return matches->visualItemRect(matches->currentItem()).height();
+    };
+    panes->setSizes({520, 360});
+    QTRY_VERIFY(matches->width() > 460);
+    const int wide = height();
+    // Uniform lists use the last item to measure every row.
+    matches->item(matches->count() - 1)->setText(QString(96, 'W'));
+    matches->doItemsLayout();
+    QCOMPARE(matches->horizontalScrollBar()->maximum(), 0);
+    const auto *first = matches->item(0);
+    QCOMPARE(first->data(Qt::AccessibleDescriptionRole),
+             first->data(SecondaryTextDelegate::SecondaryTextRole));
+    auto *browsing = matches->item(matches->count() / 2);
+    matches->scrollToItem(browsing, QAbstractItemView::PositionAtTop);
+    panes->setSizes({1, 879});
+    QTRY_VERIFY(height() > wide);
+    QCOMPARE(matches->horizontalScrollBar()->maximum(), 0);
+    QVERIFY(matches->viewport()->width() >=
+            target->fontMetrics().horizontalAdvance(destination) +
+                rowIconSize.width());
+    QVERIFY(matches->viewport()->rect().intersects(
+        matches->visualItemRect(browsing)));
+    QCOMPARE(matches->currentRow(), 0);
+    QCOMPARE(target->text(), destination);
+    panes->setSizes({520, 360});
+    QTRY_COMPARE(height(), wide);
+    QCOMPARE(matches->currentRow(), 0);
+    QCOMPARE(target->text(), destination);
     input->clear();
     QTRY_COMPARE_WITH_TIMEOUT(matches->count(), 1, OpenTimeoutMs);
     QCOMPARE(matches->item(0)->text(), recent);

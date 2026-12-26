@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/debug/DWARFReaderPool.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
@@ -18,8 +19,10 @@
 #include "neverd/debug/CompressedSections.h"
 #include "neverd/debug/DWARFLoader.h"
 #include "neverd/debug/DebugInfoDiscovery.h"
+#include "neverd/debug/Limits.h"
 #include "neverd/debug/MapDebugContextBase.h"
 #include "neverd/debug/MapFile.h"
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/MIPS/SourceRecordABI.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -50,14 +53,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
+#include <set>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -1223,14 +1230,26 @@ std::vector<uint8_t> makeMIPSDWARFRecordValue(unsigned PointerBytes,
                       Abbrev, Info, llvm::ELF::EM_MIPS);
 }
 
+std::string originLocalName(unsigned Unit) {
+  return std::string(1, static_cast<char>('a' + Unit % 26)) + "ount";
+}
+
+int64_t originLocalOffset(unsigned Unit) {
+  return -64 + 8 * static_cast<int64_t>(Unit % 8);
+}
+
 /// The DIEs of an inlined function kept out of line, as compilers emit them:
 /// its copy at 0x1000 names its parameter and local only by
 /// DW_AT_abstract_origin.  `table` is defined at 0x2000 through
 /// DW_AT_specification of its declaration.  Only the declarations hold types.
+/// Of several \p Units, unit I holds the copy entered at 0x1000 + 16 * I,
+/// whose local originLocalName(I) lies at originLocalOffset(I).  Each unit
+/// ends with \p Padding empty bytes.
 std::vector<uint8_t>
 makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
                           unsigned RegisterLocal = 0,
-                          unsigned ParameterType = 0) {
+                          unsigned ParameterType = 0, uint8_t PointerBytes = 8,
+                          unsigned Units = 1, size_t Padding = 0) {
   using namespace llvm::dwarf;
   std::vector<uint8_t> Abbrev;
   const auto declare =
@@ -1311,7 +1330,7 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
   Info.push_back(16);
   const uint32_t PairPointer = here();
   appendULEB(Info, 4);
-  Info.push_back(8);
+  Info.push_back(PointerBytes);
   appendU32LE(Info, Pair);
 
   const uint32_t Abstract = here();
@@ -1325,6 +1344,7 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
     appendU32LE(Info, ParameterType == 2 ? 0xffffffffu : PairPointer);
   const uint32_t AbstractLocal = here();
   appendULEB(Info, 7);
+  const size_t LocalNameAt = Info.size();
   name("count");
   appendU32LE(Info, Long);
   const uint32_t AbstractRegisterLocal = here();
@@ -1335,6 +1355,7 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
 
   appendULEB(Info, 8);
   appendU32LE(Info, Abstract);
+  const size_t EntryAt = Info.size();
   appendU64LE(Info, 0x1000);
   appendU32LE(Info, 0x10);
   expression({DW_OP_call_frame_cfa});
@@ -1344,8 +1365,11 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
   appendULEB(Info, 10);
   appendU32LE(Info, AbstractLocal);
   expression({DW_OP_fbreg, 0x68}); // SLEB128 -24
+  const size_t LocalOffsetAt = Info.size() - 1;
+  size_t ScopeAt = 0;
   if (RegisterLocal) {
     appendULEB(Info, 13);
+    ScopeAt = Info.size();
     appendU64LE(Info, 0x1004);
     appendU32LE(Info, 4);
     appendULEB(Info, 10);
@@ -1354,9 +1378,10 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
       expression({DW_OP_reg13, DW_OP_piece, 8});
     else
       expression({DW_OP_regx, 13});
-    if (RegisterLocal == 2) {
+    if (RegisterLocal == 2 || RegisterLocal == 4) {
       appendULEB(Info, 10);
-      appendU32LE(Info, AbstractLocal);
+      appendU32LE(Info,
+                  RegisterLocal == 2 ? AbstractLocal : AbstractRegisterLocal);
       expression({DW_OP_reg13});
     }
     Info.push_back(0);
@@ -1382,8 +1407,21 @@ makeELFDWARFOriginFixture(std::optional<bool> ConflictingGlobals = {},
     }
   }
   Info.push_back(0);
+  Info.insert(Info.end(), Padding, 0);
   patchU32LE(Info, 0, static_cast<uint32_t>(Info.size() - 4));
-  return makeELFWithDWARF(Abbrev, Info);
+  std::vector<uint8_t> All;
+  for (unsigned I = 0; I < Units; ++I) {
+    if (Units > 1) {
+      patchU32LE(Info, EntryAt, 0x1000 + 16 * I);
+      if (ScopeAt)
+        patchU32LE(Info, ScopeAt, 0x1004 + 16 * I);
+      Info[LocalNameAt] = static_cast<uint8_t>(originLocalName(I)[0]);
+      // One SLEB128 byte holds -64 to -8.
+      Info[LocalOffsetAt] = static_cast<uint8_t>(originLocalOffset(I)) & 0x7f;
+    }
+    All.insert(All.end(), Info.begin(), Info.end());
+  }
+  return makeELFWithDWARF(Abbrev, All);
 }
 
 AuthenticatedReturnValueState
@@ -3328,6 +3366,179 @@ TEST(DWARFSourceTypes, RegisterLocalsRequireWholeValuesAndExactScope) {
   }
 }
 
+// Two DIEs may give one register the same declaration, and each is converted
+// for itself: what decides is the type they declare, on every target.
+TEST(DWARFSourceTypes, ARegisterDeclaredTwiceAlikeHoldsOneVariable) {
+  for (uint8_t PointerBytes : {uint8_t(8), uint8_t(4)}) {
+    SCOPED_TRACE(int(PointerBytes));
+    ScratchDir Dir;
+    const auto Bytes = makeELFDWARFOriginFixture({}, 4, 0, PointerBytes);
+    const auto Path = Dir.writeBytes("declared-twice.elf", Bytes);
+    auto Context = DWARFDebugContext::load(Path, BinaryFormat::ELF,
+                                           DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context && Context->hasInfo());
+    const auto Local =
+        Context->resolveRegisterVariableAt(0x1000, 0x1004, x86reg::R13);
+    ASSERT_EQ(Local.Status, VariableExtentLookupStatus::Unique);
+    EXPECT_EQ(Local.Variable.Name, "child");
+    ASSERT_TRUE(Local.Variable.Type);
+    EXPECT_EQ(Local.Variable.Type->Size, PointerBytes);
+  }
+}
+
+// A run asks for the locals of many functions at once, each worker for those
+// of the function it is at. The answers may depend neither on what the others
+// ask nor on how many readers the queries share.
+TEST(DWARFSourceTypes, EveryThreadReadsEachFunctionsOwnLocals) {
+  constexpr unsigned Units = 48;
+  const unsigned Saved = workerThreadOverride().load();
+  llvm::scope_exit Restore([&] { setWorkerThreadCount(Saved); });
+  ScratchDir Dir;
+  const auto Bytes = makeELFDWARFOriginFixture({}, 1, 0, 4, Units);
+  const auto Path = Dir.writeBytes("many-units.elf", Bytes);
+  const auto entry = [](unsigned Unit) { return va_t(0x1000 + 16 * Unit); };
+  // With one worker the threads below take turns with a single reader.
+  for (unsigned Workers : {1u, 4u}) {
+    SCOPED_TRACE(Workers);
+    setWorkerThreadCount(Workers);
+    auto Context = DWARFDebugContext::load(Path, BinaryFormat::ELF,
+                                           DWARFLoadTrust::InImage, Bytes);
+    ASSERT_TRUE(Context && Context->hasInfo());
+    const auto child = [&](unsigned Unit) {
+      return Context->resolveRegisterVariableAt(entry(Unit), entry(Unit) + 4,
+                                                x86reg::R13);
+    };
+    std::vector<TypeRef> First;
+    for (unsigned Unit = 0; Unit < Units; ++Unit) {
+      const auto Child = child(Unit);
+      ASSERT_EQ(Child.Status, VariableExtentLookupStatus::Unique);
+      First.push_back(Child.Variable.Type);
+    }
+    std::atomic<unsigned> NextThread{0}, Wrong{0};
+    auto Ask = [&] {
+      const unsigned Thread = NextThread.fetch_add(1);
+      for (unsigned Step = 0; Step < 4 * Units; ++Step) {
+        const unsigned Unit = (Step * (2 * Thread + 1) + Thread) % Units;
+        const auto Local =
+            Context->resolveVariable(entry(Unit), originLocalOffset(Unit));
+        const auto Child = child(Unit);
+        if (!Local || Local->Name != originLocalName(Unit) ||
+            Child.Status != VariableExtentLookupStatus::Unique ||
+            !sameDeclaredType(Child.Variable.Type, First[Unit]))
+          ++Wrong;
+      }
+    };
+    runPipelineWorkers(8, Ask);
+    EXPECT_EQ(Wrong.load(), 0u);
+  }
+}
+
+llvm::MemoryBufferRef objectBuffer(const std::vector<uint8_t> &Bytes) {
+  return {llvm::StringRef(reinterpret_cast<const char *>(Bytes.data()),
+                          Bytes.size()),
+          "units"};
+}
+
+/// The DIE of each unit's out-of-line copy in an origin fixture.
+std::vector<uint64_t> originFunctionDIEs(llvm::MemoryBufferRef Object) {
+  std::vector<uint64_t> Offsets;
+  const auto Read =
+      llvm::cantFail(llvm::object::ObjectFile::createObjectFile(Object));
+  const auto Context = llvm::DWARFContext::create(*Read);
+  for (const auto &Unit : Context->info_section_units())
+    for (const auto &Entry : Unit->dies()) {
+      const llvm::DWARFDie Die(Unit.get(), &Entry);
+      if (Die.getTag() == llvm::dwarf::DW_TAG_subprogram &&
+          Die.find(llvm::dwarf::DW_AT_low_pc))
+        Offsets.push_back(Die.getOffset());
+    }
+  return Offsets;
+}
+
+bool isOriginFunction(llvm::DWARFDie Die, unsigned Unit) {
+  return Die.isValid() &&
+         llvm::dwarf::toAddress(Die.find(llvm::dwarf::DW_AT_low_pc)) ==
+             std::optional<uint64_t>(0x1000 + 16 * Unit);
+}
+
+TEST(DWARFReaderPool, NoTwoReadsShareAReader) {
+  constexpr unsigned Units = 12, Workers = 4;
+  const unsigned Saved = workerThreadOverride().load();
+  llvm::scope_exit Restore([&] { setWorkerThreadCount(Saved); });
+  setWorkerThreadCount(Workers);
+  const auto Bytes = makeELFDWARFOriginFixture({}, 0, 0, 8, Units);
+  const std::vector<uint64_t> Functions =
+      originFunctionDIEs(objectBuffer(Bytes));
+  ASSERT_EQ(Functions.size(), Units);
+  // A unit that may take all the memory the readers have leaves room for one.
+  for (uint64_t LargestUnit :
+       {uint64_t(0), limits::debug::kDWARFReadersUnitBytes, UINT64_MAX}) {
+    SCOPED_TRACE(LargestUnit);
+    DWARFReaderPool Pool(objectBuffer(Bytes), LargestUnit);
+    const unsigned Most = LargestUnit ? 1 : Workers;
+    std::atomic<unsigned> NextThread{0}, Reading{0}, Wrong{0};
+    std::mutex InUseMutex;
+    std::set<const llvm::DWARFContext *> InUse;
+    auto Read = [&] {
+      const unsigned Thread = NextThread.fetch_add(1);
+      for (unsigned Step = 0; Step < 8 * Units; ++Step) {
+        const unsigned Unit = (Step * (2 * Thread + 1) + Thread) % Units;
+        Pool.withDIE(Functions[Unit], [&](llvm::DWARFDie Die) {
+          if (Reading.fetch_add(1) >= Most || !isOriginFunction(Die, Unit)) {
+            ++Wrong;
+          } else {
+            const auto *Context = &Die.getDwarfUnit()->getContext();
+            {
+              std::lock_guard<std::mutex> Guard(InUseMutex);
+              if (!InUse.insert(Context).second)
+                ++Wrong;
+            }
+            std::this_thread::yield();
+            std::lock_guard<std::mutex> Guard(InUseMutex);
+            InUse.erase(Context);
+          }
+          Reading.fetch_sub(1);
+        });
+      }
+    };
+    runPipelineWorkers(8, Read);
+    EXPECT_EQ(Wrong.load(), 0u);
+    bool Asked = false;
+    Pool.withDIE(Bytes.size() * 2, [&](llvm::DWARFDie Die) {
+      Asked = true;
+      EXPECT_FALSE(Die.isValid());
+    });
+    EXPECT_TRUE(Asked);
+  }
+}
+
+TEST(DWARFReaderPool, AReaderKeepsNoMoreUnitsThanItsShare) {
+  const unsigned Saved = workerThreadOverride().load();
+  llvm::scope_exit Restore([&] { setWorkerThreadCount(Saved); });
+  setWorkerThreadCount(1);
+  for (bool Large : {false, true}) {
+    SCOPED_TRACE(Large);
+    const auto Bytes = makeELFDWARFOriginFixture(
+        {}, 0, 0, 8, 3, Large ? limits::debug::kDWARFReaderUnitBytes / 2 : 0);
+    const std::vector<uint64_t> Functions =
+        originFunctionDIEs(objectBuffer(Bytes));
+    ASSERT_EQ(Functions.size(), 3u);
+    DWARFReaderPool Pool(objectBuffer(Bytes), 1);
+    // A reader that starts over makes its new context before the old one goes.
+    const llvm::DWARFContext *Last = nullptr;
+    std::vector<bool> StartedOver;
+    for (unsigned Unit : {0, 1, 1, 2, 0})
+      Pool.withDIE(Functions[Unit], [&](llvm::DWARFDie Die) {
+        ASSERT_TRUE(isOriginFunction(Die, Unit));
+        const auto *Context = &Die.getDwarfUnit()->getContext();
+        StartedOver.push_back(Last && Context != Last);
+        Last = Context;
+      });
+    EXPECT_EQ(StartedOver,
+              (std::vector<bool>{false, Large, false, Large, Large}));
+  }
+}
+
 TEST(DWARFSourceTypes, MissingFunctionParameterTypesRemainUnknown) {
   ScratchDir Dir;
   for (unsigned Kind : {0u, 1u, 2u}) {
@@ -3429,22 +3640,25 @@ TEST(DWARFSourceTypes, OriginsAndSpecificationsDeclareTheTypes) {
 }
 
 TEST(DWARFSourceTypes, GlobalDeclarationsAtOneAddressMustAgree) {
-  for (bool Conflict : {false, true}) {
+  for (const auto &[Conflict, PointerBytes] :
+       {std::pair{false, uint8_t(8)}, std::pair{true, uint8_t(8)},
+        std::pair{false, uint8_t(4)}, std::pair{true, uint8_t(4)}}) {
     SCOPED_TRACE(Conflict);
+    SCOPED_TRACE(int(PointerBytes));
     ScratchDir Dir;
-    const auto Bytes = makeELFDWARFOriginFixture(Conflict);
+    const auto Bytes = makeELFDWARFOriginFixture(Conflict, 0, 0, PointerBytes);
     const auto Path = Dir.writeBytes("globals.elf", Bytes);
     auto Context = DWARFDebugContext::load(Path, BinaryFormat::ELF,
                                            DWARFLoadTrust::InImage, Bytes);
     ASSERT_TRUE(Context);
     const auto Global = Context->resolveDataObject(0x2010);
     ASSERT_TRUE(Global);
-    EXPECT_EQ(bool(Global->Type), !Conflict);
+    ASSERT_EQ(bool(Global->Type), !Conflict);
     if (!Conflict) {
       ASSERT_EQ(Global->Type->Kind, NdTypeKind::Ptr);
       ASSERT_TRUE(Global->Type->Pointee);
       EXPECT_EQ(Global->Type->Pointee->SourceName, "Pair");
-      EXPECT_EQ(Global->Type->Size, 8u);
+      EXPECT_EQ(Global->Type->Size, PointerBytes);
     }
     EXPECT_FALSE(Context->resolveDataObject(0x2011));
   }

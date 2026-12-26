@@ -1522,7 +1522,9 @@ The title-bar command center shows **Command palette** until you open a
 file, then shows the filename. The shortcut appears beside it when there
 is room. **Ctrl+Shift+P** opens the palette even when the hint is hidden.
 In the palette and shortcut list, use Up, Down, Page Up or Page Down
-without leaving the search field. **Options → Shortcuts**
+without leaving the search field. Matching words stand out in command
+names and, when there is space, their English aliases. The clear button
+removes the query without closing the list. **Options → Shortcuts**
 matches words across action, key and scope (for example, `Functions Ctrl+E`),
 includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
@@ -1544,8 +1546,11 @@ removes the previous preview and restores recent jumps. Select a recent
 item to enable **Jump** when the field is empty. The footer shows its
 position in the history (for example, **2 / 4**). When you type a name
 instead, the count is the number of matches. Hover over the input for
-the keyboard reminder. In a narrow window the preview moves below the
-list so both can use the full width.
+the keyboard reminder. Long names keep the matching text in view when
+it fits. Hover over a shortened name to read it in full. Drag the
+divider to narrow the list and addresses move below the names. In a
+narrow window the preview moves below the list so both can use the
+full width.
 
 To clear recent jumps, leave the field empty, right-click a jump or the
 blank area of the list, and choose **Clear jump history**. The preview

@@ -94,6 +94,7 @@ QtObject {
     readonly property color content: reading.content
     readonly property color emphasis: chrome("TabActiveText")
     // Give state to the workbench's icon inks, not to full-width fills.
+    readonly property color filterMatch: chrome("FilterMatch")
     readonly property color activityInk: chrome("IconNavigation")
     readonly property color draftInk: chrome("IconTransform")
     readonly property color resultInk: chrome("IconList")

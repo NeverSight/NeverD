@@ -15,6 +15,7 @@ add_subdirectory(high)
 
 add_neverd_component_library(NeverDIR
   NdTypes.cpp
+  DeclaredType.cpp
   IntegerCallArguments.cpp
   FloatingCallArguments.cpp
   RegisterFlow.cpp

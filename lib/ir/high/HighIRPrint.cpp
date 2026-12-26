@@ -14,6 +14,7 @@
 #include "neverd/ir/high/HighIRPrint.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
@@ -227,7 +228,7 @@ bool HighExpr::structuralEq(const HighExpr &Other) const {
   case ExprKind::Var:
     return Var == Other.Var &&
            (!(SourcePointerType || Other.SourcePointerType) ||
-            equalSourceTypes(SourcePointerType, Other.SourcePointerType));
+            sameDeclaredType(SourcePointerType, Other.SourcePointerType));
   case ExprKind::EntryRegister:
     return EntryFunctionVA == Other.EntryFunctionVA &&
            EntryVA == Other.EntryVA && Var.TheArch == Other.Var.TheArch &&

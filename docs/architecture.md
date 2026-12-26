@@ -5010,6 +5010,26 @@ inherited declaration. The reader does not substitute a four-byte integer.
 Consumers that require a complete source signature must reject that missing
 parameter; its independently declared return contract remains available.
 
+The locals of a function are read when a query first needs them, not at load:
+kept for every function they would be a second copy of the location lists. The
+queries come from every worker at once, and an LLVM `DWARFContext` fills its
+caches as it is read, so `DWARFReaderPool` lends each read a context of its
+own, one that already holds the unit where there is one.
+`kDWARFReaderUnitBytes` bounds the units one context keeps parsed, and
+`kDWARFReadersUnitBytes` how many contexts there are where units are long. The
+locals of the functions queried last stay read, two functions for each worker.
+
+A declaration read twice gives two type graphs, and which worker reads it when
+differs from run to run, so nothing may depend on which object holds a type.
+`sameDeclaredType` tells whether two graphs declare one C type; the pointer
+types that meet at a join, the casts the C writer leaves out and the duplicate
+declarations of one global or register are compared with it.
+`equalSourceTypes` does not answer that question: it describes values a call
+passes, and gives no answer for pointers of a 32-bit target. A local that
+points before a member of the record it is declared to point to, as the
+`container_of` idiom leaves it, reads members of that record; only without
+such a declaration does it read those of the member's record.
+
 A debug file loaded into an open session (`neverd_session_load_pdb_ex`,
 `neverd_session_load_dwarf`, `neverd_session_load_map`) reads the image again
 with the options it was loaded with and publishes the session's whole request

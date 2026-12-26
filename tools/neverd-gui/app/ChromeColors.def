@@ -196,6 +196,8 @@ NEVERD_CHROME_COLOR(ListSelectionText, "#292929", "#FFFFFF", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(ListSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
+// A literal filter hit, distinct from the selected row and from code search.
+NEVERD_CHROME_COLOR(FilterMatch, "#205A84", "#95C6EE", "#003E70", "#BCDBFF")
 // Status lines and legends, which describe rather than act.
 NEVERD_CHROME_COLOR(SecondaryText, "#656C73", "#A1A7AE", "#B2292929",
                     "#B2FFFFFF")

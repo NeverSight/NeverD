@@ -6076,6 +6076,7 @@ target_compile_definitions(NeverDWindowsEHSourceTests PRIVATE
   NEVERD_RUNTIME_FIXTURE_COMPILER="${NEVERD_HOST_RUNTIME_FIXTURE_COMPILER_EXECUTABLE}")
 
 add_neverd_unittest(NeverDHighPointerTypeInferenceTests
+  core/DeclaredTypeTests.cpp
   core/HighPointerTypeInferenceTests.cpp
   core/HighCVirtualCallTests.cpp LINK_COMPONENTS BackendC Types)
 target_compile_definitions(NeverDHighPointerTypeInferenceTests PRIVATE

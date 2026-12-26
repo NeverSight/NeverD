@@ -394,13 +394,17 @@ private:
 
 /// Open on whole rows once the count or the first status tip is in place.
 /// Filtering and manual resizing must not move the dialog.
-void fitCommandRows(QDialog &dialog, QAbstractItemView &view,
-                    int headerHeight = 0) {
+int fitCommandRows(QDialog &dialog, QAbstractItemView &view,
+                   int headerHeight = 0) {
   dialog.layout()->activate();
   const int row = view.sizeHintForRow(0);
   const int room = view.contentsRect().height() - headerHeight;
+  // A hidden dialog defers laying out its children after resize(). Take
+  // both measurements now or the last filtered row can be partly hidden.
+  const int chrome = dialog.height() - room;
   if (row > 0 && room >= row)
     dialog.resize(dialog.width(), dialog.height() - room % row);
+  return chrome;
 }
 
 /// A popup must consume shortcuts before its owning analysis pane sees them.
@@ -5836,8 +5840,8 @@ void MainWindow::showShortcuts() {
   tree->setRootIsDecorated(false);
   tree->setUniformRowHeights(true);
   tree->setItemDelegate(new ShortcutDelegate(tree));
-  tree->setItemDelegateForColumn(0,
-                                 new SecondaryTextDelegate(std::nullopt, tree));
+  auto *titles = new SecondaryTextDelegate(std::nullopt, tree);
+  tree->setItemDelegateForColumn(0, titles);
   new FilterNavigation(*filter, *tree);
   // The first item fixes the uniform height, including style sheet padding.
   tree->ensurePolished();
@@ -5925,9 +5929,12 @@ void MainWindow::showShortcuts() {
   footer->setAlignment(actions, Qt::AlignTrailing);
   layout->addLayout(footer);
 
-  const auto applyFilter = [filter, assigned, tree, empty, count] {
+  const auto applyFilter = [filter, assigned, tree, titles, empty, count] {
     const auto words =
         filter->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    titles->setSearchWords(words);
+    // The same visible rows can match different parts of their titles.
+    tree->viewport()->update();
     const int total = tree->topLevelItemCount();
     QTreeWidgetItem *first = nullptr;
     int visible = 0;
@@ -5998,9 +6005,10 @@ void MainWindow::showCommandPalette() {
   new FilterNavigation(*filter, *list);
   activateOnReturn(*list);
   // Shortcuts line up at the right of their commands.
-  list->setItemDelegate(new SecondaryTextDelegate(
+  auto *titles = new SecondaryTextDelegate(
       std::nullopt, list, SecondaryTextDelegate::Hint::Shortcut,
-      SecondaryTextDelegate::Priority::Title));
+      SecondaryTextDelegate::Priority::Title);
+  list->setItemDelegate(titles);
   layout->addWidget(filter);
   layout->addWidget(list, 1);
   auto *footer = new QHBoxLayout;
@@ -6024,10 +6032,11 @@ void MainWindow::showCommandPalette() {
           });
   auto *empty = emptyStateLabel(*list, ChooserView::tr("No results"),
                                 icon(QStringLiteral("search_text")));
-  const auto populate = [this, list, empty](const QString &text) {
+  const auto populate = [this, list, titles, empty](const QString &text) {
     list->clear();
     const auto query = text.simplified();
     const auto words = query.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    titles->setSearchWords(words);
     int exact = -1;
     for (auto *action : actions_.allActions()) {
       if (!action->isEnabled())
@@ -6065,12 +6074,11 @@ void MainWindow::showCommandPalette() {
   // the list can cache the unstyled row positions until the next query.
   dialog->ensurePolished();
   populate({});
-  fitCommandRows(*dialog, *list);
+  const int fixed = fitCommandRows(*dialog, *list);
   // Keep the field anchored. Short result sets should uncover the
   // document below the popup, without resizing the Shortcuts window.
   const int row = list->sizeHintForRow(0);
   const int full = dialog->height();
-  const int fixed = full - list->contentsRect().height();
   connect(filter, &QLineEdit::textChanged, dialog, [=](const QString &text) {
     populate(text);
     if (row > 0)

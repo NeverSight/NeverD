@@ -568,6 +568,186 @@ TEST(HighPointerTypeInference, DifferentRecordTypesDoNotMergeAtJoin) {
   EXPECT_FALSE(F.run());
 }
 
+// Debug information is read as a run asks for it, by whichever worker asks,
+// so one declaration reaches a function in several graphs. Which of them it
+// got may not show in its text.
+TEST(HighPointerTypeInference, TwoReadingsOfOneDeclarationMeetAtAJoin) {
+  for (Arch Architecture : PointerArchitectures) {
+    SCOPED_TRACE(getArchName(Architecture));
+    Fixture F(Architecture);
+    const Fixture Again(Architecture);
+    ASSERT_NE(F.Pointer, Again.Pointer);
+    F.Function.Params.push_back({"arg1", Again.Pointer});
+    const auto Second = F.variable(1, MedVar::Param, Again.Pointer);
+    HighStmt Branch;
+    Branch.Kind = StmtKind::IfElse;
+    Branch.Cond = F.parameter();
+    Branch.Body = {F.assign(1, F.parameter())};
+    Branch.ElseBody = {F.assign(1, Second)};
+    F.Function.Body = {Branch, F.returning(F.variable(1))};
+    ASSERT_TRUE(F.run());
+    EXPECT_EQ(F.inferred(F.variable(1)), F.Pointer);
+
+    auto Left = F.variable(1), Right = F.variable(1);
+    Left->SourcePointerType = F.Pointer;
+    Right->SourcePointerType = Again.Pointer;
+    EXPECT_TRUE(Left->structuralEq(*Right));
+  }
+}
+
+TEST(HighPointerTypeInference, ALocalHoldingTwoReadingsPrintsWithoutACast) {
+  for (Arch Architecture : PointerArchitectures) {
+    SCOPED_TRACE(getArchName(Architecture));
+    Fixture F(Architecture);
+    const Fixture Again(Architecture);
+    F.Function.Params.push_back({"arg1", Again.Pointer});
+    const auto value = [&] {
+      return HighExpr::makeLoad(
+          HighExpr::makeBinop(NdOp::INT_ADD, F.variable(1),
+                              HighExpr::makeConst(8, F.Bytes)),
+          NdType::makeInt(8, false));
+    };
+    auto Sum = HighExpr::makeBinop(
+        NdOp::INT_ADD, F.variable(2, MedVar::Temp, NdType::makeInt(8, false)),
+        value());
+    Sum->Type = NdType::makeInt(8, false);
+    F.Function.Body = {F.assign(1, F.parameter()),
+                       F.call(),
+                       F.assign(2, value(), NdType::makeInt(8, false)),
+                       F.assign(1, F.variable(1, MedVar::Param, Again.Pointer)),
+                       F.call(),
+                       F.returning(Sum)};
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    CEmitterOptions Options;
+    Options.TheArch = Architecture;
+    Options.EmitComments = false;
+    Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+      CRecordDefinitions Definitions;
+      Definitions.Text = "struct Device { uint64_t flags; uint64_t value; };\n";
+      Definitions.Records["Device"] = false;
+      return Definitions;
+    };
+    ASSERT_TRUE(HighCEmitter().emit({F.Function}, OS, Options));
+    EXPECT_EQ(llvm::StringRef(Text).count("->value"), 2u) << Text;
+    EXPECT_EQ(Text.find("(uintptr_t)"), std::string::npos) << Text;
+  }
+}
+
+// Stepping back from a member to the record around it leaves a pointer the
+// member's type says little about. A routine that takes it says more.
+TEST(HighPointerTypeInference, TheRecordAroundAMemberNamesEveryMember) {
+  class Callee : public NullDebugContext {
+  public:
+    TypeRef Taken;
+    bool hasInfo() const override { return true; }
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != 0x3000)
+        return std::nullopt;
+      FunctionSym F;
+      F.Name = "consume";
+      F.Addr = Address;
+      F.ReturnType = NdType::makeVoid();
+      F.Params = {{"taken", Taken}};
+      return F;
+    }
+  };
+  const auto pointer = [](TypeRef Pointee, uint16_t Bytes) {
+    auto Pointer = NdType::makePtr(std::move(Pointee));
+    Pointer->Size = Bytes;
+    return Pointer;
+  };
+  const auto word = [] { return NdType::makeInt(8, false); };
+  for (Arch Architecture : PointerArchitectures)
+    for (bool Around : {false, true}) {
+      SCOPED_TRACE(getArchName(Architecture));
+      SCOPED_TRACE(Around);
+      Fixture F(Architecture);
+      auto Link = NdType::makeNamedRecord("Link", 8);
+      Link->FieldDisplayNames = {"next"};
+      Link->FieldDisplayOffsets = {0};
+      Link->FieldDisplayTypes = {word()};
+      auto Taken = NdType::makeNamedRecord(Around ? "Holder" : "Other", 24);
+      Taken->FieldDisplayNames = {"tag", "link", "value"};
+      Taken->FieldDisplayOffsets = {0, 8, 16};
+      Taken->FieldDisplayTypes = {word(), Around ? Link : word(), word()};
+      Callee Debug;
+      Debug.Taken = pointer(Taken, F.Bytes);
+
+      const TypeRef LinkPointer = pointer(Link, F.Bytes);
+      F.Function.Params = {{"first", LinkPointer},
+                           {"choose", F.Integer},
+                           {"second", LinkPointer}};
+      const auto stepBack = [&](int Parameter) {
+        return F.assign(1,
+                        HighExpr::makeBinop(
+                            NdOp::INT_SUB,
+                            F.variable(Parameter, MedVar::Param, LinkPointer),
+                            HighExpr::makeConst(8, F.Bytes)));
+      };
+      const auto member = [&](uint64_t Offset) {
+        return HighExpr::makeLoad(
+            HighExpr::makeBinop(NdOp::INT_ADD, F.variable(1),
+                                HighExpr::makeConst(Offset, F.Bytes)),
+            word());
+      };
+      HighStmt Branch;
+      Branch.Kind = StmtKind::IfElse;
+      Branch.Cond = F.variable(1, MedVar::Param);
+      Branch.Body = {stepBack(0)};
+      Branch.ElseBody = {stepBack(2)};
+      auto Consume = F.call();
+      Consume.CallExpr = HighExpr::makeCall("consume", 0x3000, {F.variable(1)});
+      Consume.CallExpr->Type = NdType::makeVoid();
+      auto Sum = HighExpr::makeBinop(NdOp::INT_ADD, member(8), member(16));
+      Sum->Type = word();
+      F.Function.Body = {Branch, Consume, F.returning(Sum)};
+      const auto Locations =
+          inferHighPointerLocations(F.Function, Architecture);
+      const auto Found =
+          Locations.find(highSourceLocalIdentity(F.variable(1)->Var));
+      ASSERT_NE(Found, Locations.end());
+      EXPECT_EQ(Found->second.ByteOffset, -8);
+
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      CEmitterOptions Options;
+      Options.TheArch = Architecture;
+      Options.EmitComments = false;
+      Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+        CRecordDefinitions Definitions;
+        Definitions.Text =
+            "struct Link { uint64_t next; };\n"
+            "struct Holder { uint64_t tag; struct Link link; uint64_t value; "
+            "};\n"
+            "struct Other { uint64_t tag, link, value; };\n";
+        for (const char *Name : {"Link", "Holder", "Other"})
+          Definitions.Records[Name] = false;
+        return Definitions;
+      };
+      ASSERT_TRUE(HighCEmitter().emit({F.Function}, OS, Options, &Debug));
+      if (Around) {
+        EXPECT_NE(Text.find("->link.next"), std::string::npos) << Text;
+        EXPECT_NE(Text.find("->value"), std::string::npos) << Text;
+        EXPECT_EQ(Text.find("(Link*)"), std::string::npos) << Text;
+      } else {
+        // The callee's word names no member of the record at that place.
+        EXPECT_NE(Text.find("(Link*)"), std::string::npos) << Text;
+        EXPECT_NE(Text.find("->next"), std::string::npos) << Text;
+      }
+      if (Architecture != Arch::X64)
+        continue;
+      source_call_execution_test::compileAndRun(
+          Text + "\nvoid consume(struct " + Taken->SourceName +
+              " *taken) { (void)taken; }\n"
+              "int main(void) { struct Holder a = {1, {2}, 3}, b = {5, {7}, "
+              "11};\n"
+              "return transport(&a.link, 1, &b.link) != 5 || "
+              "transport(&a.link, 0, &b.link) != 18; }\n",
+          {"-Werror=int-conversion", "-Werror=incompatible-pointer-types"});
+    }
+}
+
 TEST(HighPointerTypeInference, DisplayPathsShareValidatedConstantIndices) {
   EXPECT_EQ(canonicalizeDisplayPath("slots[1]"), "slots[1]");
   EXPECT_EQ(canonicalizeDisplayPath("rows[2][0].member"), "rows[2][0].member");

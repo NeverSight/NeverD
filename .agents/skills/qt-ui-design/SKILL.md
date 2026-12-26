@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.137"
+  version: "1.138"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Use the writing surface for multiline focus. Compare real comment, declaration and Harness note editors, including selection and high contrast."
+  changelog: "Keep search hits legible in narrow choosers. Check the last row, full identifiers, mirrored shortcuts and changing live queries."
 ---
 # Qt UI Design
 
@@ -128,6 +128,9 @@ the hover faces stay separate, and long titles get the space back. In About
 align product and description to the leading edge; keep version and runtime
 selectable at the trailing edge without a copy button. Check Copy with
 and without a selection. Separate Jump's history from its preview.
+Search two long names with the same prefix. Can you tell them apart
+without a mouse? Narrow the list, refine the query, then clear it.
+Check the last visible result and what Enter would actually choose.
 In a diagram, select a report and a snapshot separately. Read the line
 between two nodes before zooming. Check three similarly named releases
 at minimum width and resize again after dragging a column. In both chats,

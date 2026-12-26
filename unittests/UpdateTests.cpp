@@ -209,6 +209,26 @@ TEST(UpdateSums, ReadsSha256Sums) {
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 }
 
+TEST(UpdateSums, SkipsMalformedRecordsAndUsesFirstValidMatchingDigest) {
+  const std::string Upper(64, 'A');
+  const std::string Lower(64, 'a');
+  const std::string Other(64, 'b');
+  const std::string Target = "packages/NeverD.nightly.deb";
+  const std::string Wanted = "release/NeverD~nightly.deb";
+  const auto Sums = "# Comment\n" + std::string(63, 'a') + "  " + Target +
+                    "\n" + std::string(65, 'a') + "  " + Target + "\n" +
+                    std::string(64, 'g') + "  " + Target + "\n" +
+                    Upper + "  unrelated.deb\n" +
+                    Upper + "x\t" + Target + "\n" +
+                    " \t" + Upper + "\t*" + Target + "\r\n" +
+                    Other + "  " + Target;
+  EXPECT_EQ(sha256FromSums(Sums, Wanted), Lower);
+  EXPECT_FALSE(sha256FromSums(Sums, "NeverD.deb"));
+  EXPECT_FALSE(sha256FromSums(std::string(64, 'g') + "  " + Target, Wanted));
+  EXPECT_FALSE(sha256FromSums(Upper + "x  " + Target, Wanted));
+  EXPECT_EQ(sha256FromSums(Other + "\t*" + Target, Wanted), Other);
+}
+
 TEST(UpdateSums, MatchesOnlyEquivalentDebianNightlyNames) {
   const std::string Digest(64, 'a');
   const auto Sums = Digest + "  packages/NeverD.nightly.deb\n";

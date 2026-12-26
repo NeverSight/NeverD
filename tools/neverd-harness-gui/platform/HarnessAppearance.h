@@ -17,6 +17,7 @@
 #include <QFont>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 namespace neverd::harness {
@@ -71,6 +72,11 @@ public:
   Q_INVOKABLE QColor chromeColor(const QString &name, int mode) const;
   /// A workbench code-view role (ThemeColors.def) in the shown theme.
   Q_INVOKABLE QColor themeColor(const QString &name, int mode) const;
+
+  /// Keep the typed part of a long picker label visible without rich text.
+  Q_INVOKABLE QString filterExcerpt(const QString &text,
+                                    const QStringList &words, const QFont &font,
+                                    qreal width) const;
 
 signals:
   void languageChanged();

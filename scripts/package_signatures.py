@@ -4,9 +4,14 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import tarfile
 from pathlib import Path
+
+if __package__:
+    from .release_digest import sha256_file
+else:
+    from release_digest import sha256_file
+
 
 RUNTIME_ENTRIES = ("elf", "macho", "pe", "features", "linux-kernel", "README.md")
 
@@ -35,7 +40,7 @@ def main() -> None:
     with tarfile.open(archive_path, "w:xz") as archive:
         for name in RUNTIME_ENTRIES:
             add_tree(archive, args.source / name, f"signature/{name}")
-    digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    digest = sha256_file(archive_path)
     sums = archive_path.parent / "SHA256SUMS"
     line = f"{digest}  {archive_path.name}\n"
     previous = sums.read_text() if sums.exists() else ""
