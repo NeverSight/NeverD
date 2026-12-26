@@ -45,9 +45,9 @@ TEST(CProjectionIdentifiers, AnObjectLocalToAFunctionKeepsItsOwnName) {
   // The function and the static object inside it take different names; the
   // object once took the function's. Below its first scope a name drops the
   // anonymous namespace, as a class member's does.
-  EXPECT_EQ(canonicalizeCProjectionIdentifier(
-                "_ZN12_GLOBAL__N_113anchor_probesEv"),
-            "anonymous_namespace_anchor_probes");
+  EXPECT_EQ(
+      canonicalizeCProjectionIdentifier("_ZN12_GLOBAL__N_113anchor_probesEv"),
+      "anonymous_namespace_anchor_probes");
   EXPECT_EQ(canonicalizeCProjectionIdentifier(
                 "_ZZN12_GLOBAL__N_113anchor_probesEvE7anchors"),
             "anchor_probes_anchors");
@@ -56,8 +56,7 @@ TEST(CProjectionIdentifiers, AnObjectLocalToAFunctionKeepsItsOwnName) {
   // Two objects of one name in one function: the second has discriminator 0.
   EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x"), "main_x");
   EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x_0"), "main_x_0");
-  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x__12_"),
-            "main_x_12");
+  EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZZ4mainE1x__12_"), "main_x_12");
   EXPECT_EQ(canonicalizeCProjectionIdentifier("_ZGVZ4mainE1x_0"),
             "main_x_0_guard");
   // An object's own name may end like a discriminator.
@@ -95,4 +94,40 @@ TEST(CProjectionIdentifiers, DenseCollisionsPreserveEveryReservedName) {
     EXPECT_EQ(Names.allocateVerbatim("nd_store"),
               "nd_store_" + std::to_string(Suffix));
   }
+}
+
+TEST(CProjectionIdentifiers, LookupAndSuffixCursorSurviveGrowth) {
+  CProjectionIdentifierAllocator Names;
+  // The input is a non-null-terminated substring, larger than a small string.
+  const std::string Storage = "Xlong_identifier_for_a_globalY";
+  const llvm::StringRef Identifier =
+      llvm::StringRef(Storage).drop_front().drop_back();
+  EXPECT_EQ(Names.allocateVerbatim(Identifier), Identifier.str());
+  for (unsigned Suffix = 2; Suffix <= 4096; ++Suffix) {
+    const std::string Expected =
+        Identifier.str() + "_" + std::to_string(Suffix);
+    ASSERT_EQ(Names.allocateVerbatim(Identifier), Expected);
+    EXPECT_TRUE(Names.holds(Expected));
+    EXPECT_TRUE(Names.holds(Identifier));
+  }
+  auto Copy = Names;
+  const std::string Next = Identifier.str() + "_4097";
+  EXPECT_FALSE(Names.holds(Next));
+  EXPECT_EQ(Copy.allocateVerbatim(Identifier), Next);
+  EXPECT_TRUE(Copy.holds(Next));
+  EXPECT_FALSE(Names.holds(Next));
+  EXPECT_EQ(Names.allocateVerbatim(Identifier), Next);
+}
+
+TEST(CProjectionIdentifiers, NullEmptyInputUsesFallbackAndSafeLookup) {
+  CProjectionIdentifierAllocator Names;
+  const llvm::StringRef Empty;
+  EXPECT_FALSE(Names.holds(Empty));
+  EXPECT_EQ(Names.allocate(Empty, "fallback"), "fallback");
+  EXPECT_EQ(Names.allocate("", "fallback"), "fallback_2");
+  EXPECT_FALSE(Names.holds(Empty));
+  auto Copy = Names;
+  auto Moved = std::move(Copy);
+  EXPECT_EQ(Moved.allocate(Empty, "fallback"), "fallback_3");
+  EXPECT_EQ(Names.allocate(Empty, "fallback"), "fallback_3");
 }

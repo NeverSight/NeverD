@@ -22,6 +22,7 @@
 namespace neverd {
 struct BinaryImage;
 class Decoder;
+class ExecutableCodeOwnerIndex;
 struct LowFunc;
 struct MedFunc;
 struct PipelineResult;
@@ -40,7 +41,8 @@ inferIncomingStackLeaf(const BinaryImage &Image, const LowFunc &Low,
 /// Cheap bounded rejection before the ordinary omitted-callee CFG reader.
 /// This does not authorize a signature or supply a substitute LowFunc.
 bool mayReadIncomingStackLeaf(const BinaryImage &Image, va_t Entry,
-                              Decoder &Decoder);
+                              Decoder &Decoder,
+                              const ExecutableCodeOwnerIndex *Owners = nullptr);
 
 /// Reconstruct the fixed integer projection of authenticated stack locations.
 std::optional<SourceFunctionTypeHint>

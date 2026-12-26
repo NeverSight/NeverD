@@ -110,7 +110,8 @@ void CFGBuilder::splitBlocks() {
           SEHBounds.push_back(Range->End);
         }
   llvm::sort(SEHBounds);
-  for (auto &[Addr, Rec] : Insns) {
+  for (auto Next = Insns.begin(); Next != Insns.end();) {
+    auto &[Addr, Rec] = *Next++;
     if (const auto Bound =
             std::upper_bound(SEHBounds.begin(), SEHBounds.end(), Addr);
         Bound != SEHBounds.end() && *Bound < Addr + Rec.Size)
@@ -118,7 +119,7 @@ void CFGBuilder::splitBlocks() {
     // x86 can enter after a prefix or in an immediate. Each decoded stream
     // falls through at its own instruction end, not the next address in the
     // instruction map. Split the convergence points before forming blocks.
-    const auto Next = Insns.upper_bound(Addr);
+    // Insns is an ordered map, so the advanced iterator is its upper bound.
     if (Next != Insns.end() && Next->first < Addr + Rec.Size) {
       BlockStarts.insert(Next->first);
       if (Insns.count(Addr + Rec.Size))

@@ -30,7 +30,6 @@ stronglyConnectedComponents(const std::vector<std::vector<size_t>> &Succs) {
   const size_t N = Succs.size();
   constexpr size_t Unvisited = static_cast<size_t>(-1);
   std::vector<size_t> Index(N, Unvisited), Low(N, 0), Component(N, Unvisited);
-  std::vector<bool> OnStack(N, false);
   std::vector<size_t> Stack;
   // Each frame is a node and the position of its next successor.
   std::vector<std::pair<size_t, size_t>> Frames;
@@ -40,7 +39,6 @@ stronglyConnectedComponents(const std::vector<std::vector<size_t>> &Succs) {
       continue;
     Index[Root] = Low[Root] = Next++;
     Stack.push_back(Root);
-    OnStack[Root] = true;
     Frames.push_back({Root, 0});
     while (!Frames.empty()) {
       const size_t Node = Frames.back().first;
@@ -50,9 +48,9 @@ stronglyConnectedComponents(const std::vector<std::vector<size_t>> &Succs) {
         if (Index[Succ] == Unvisited) {
           Index[Succ] = Low[Succ] = Next++;
           Stack.push_back(Succ);
-          OnStack[Succ] = true;
           Frames.push_back({Succ, 0});
-        } else if (OnStack[Succ]) {
+        } else if (Component[Succ] == Unvisited) {
+          // Visited nodes without an assigned component are still on Stack.
           Low[Node] = std::min(Low[Node], Index[Succ]);
         }
         continue;
@@ -67,7 +65,6 @@ stronglyConnectedComponents(const std::vector<std::vector<size_t>> &Succs) {
       do {
         Member = Stack.back();
         Stack.pop_back();
-        OnStack[Member] = false;
         Component[Member] = Components;
       } while (Member != Node);
       ++Components;

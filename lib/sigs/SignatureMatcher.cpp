@@ -55,7 +55,20 @@ constexpr std::array<uint16_t, ByteValues> makeCRC16Table() {
   return Table;
 }
 
-constexpr auto CRC16Table = makeCRC16Table();
+/// The CRC of a byte followed by zero to three zero bytes. Linearity lets
+/// four input bytes contribute independently to one reflected remainder.
+constexpr auto makeCRC16Slices() {
+  std::array<std::array<uint16_t, ByteValues>, 4> Slices{};
+  Slices[0] = makeCRC16Table();
+  for (size_t Slice = 1; Slice < Slices.size(); ++Slice)
+    for (size_t I = 0; I < ByteValues; ++I) {
+      const uint16_t CRC = Slices[Slice - 1][I];
+      Slices[Slice][I] = (CRC >> CHAR_BIT) ^ Slices[0][uint8_t(CRC)];
+    }
+  return Slices;
+}
+constexpr auto CRC16Slices = makeCRC16Slices();
+constexpr const auto &CRC16Table = CRC16Slices[0];
 
 /// For a byte of stated bits, the mask of the bytes they state in a word
 /// read little-endian: byte K is all ones when bit K is set.
@@ -682,8 +695,23 @@ void scanEntry(const uint8_t *ImageBase, size_t ImageSize, uint64_t BaseVA,
 
 uint16_t SignatureMatcher::computeCRC16(const uint8_t *Data, size_t Len) {
   uint16_t CRC = CRC16Initial;
-  for (size_t I = 0; I < Len; ++I) {
-    uint8_t Idx = static_cast<uint8_t>(CRC ^ Data[I]);
+  // Avoid setting up the word loop for the short checksums.
+  if (Len < 4) {
+    for (size_t I = 0; I < Len; ++I) {
+      const uint8_t Idx = static_cast<uint8_t>(CRC ^ Data[I]);
+      CRC = (CRC >> CHAR_BIT) ^ CRC16Table[Idx];
+    }
+    return llvm::byteswap(static_cast<uint16_t>(~CRC));
+  }
+  // The 16-bit remainder is XORed into the first two bytes of each
+  // little-endian word. The four table lookups have no serial dependency.
+  for (; Len >= 4; Data += 4, Len -= 4) {
+    const uint32_t Word = llvm::support::endian::read32le(Data) ^ CRC;
+    CRC = CRC16Slices[3][uint8_t(Word)] ^ CRC16Slices[2][uint8_t(Word >> 8)] ^
+          CRC16Slices[1][uint8_t(Word >> 16)] ^ CRC16Table[Word >> 24];
+  }
+  for (; Len != 0; ++Data, --Len) {
+    uint8_t Idx = static_cast<uint8_t>(CRC ^ *Data);
     CRC = (CRC >> CHAR_BIT) ^ CRC16Table[Idx];
   }
   // Pattern files print the complemented remainder in byte-stream order.

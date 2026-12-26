@@ -376,6 +376,9 @@ struct OmittedCalleeMemo {
   /// cache's, the index serves until the memo adopts another image or the
   /// cache is reset.
   const ExecutableCodeOwnerIndex &codeOwners();
+  const ExecutableCodeOwnerIndex *existingCodeOwners() const {
+    return CodeOwners ? &*CodeOwners : nullptr;
+  }
   /// The name of the function at each address an export or a symbol of the
   /// image the memo adopted names (imageFunctionNames), which the callee
   /// lifts take: getFunctionNameAt scans every export and symbol for each.
