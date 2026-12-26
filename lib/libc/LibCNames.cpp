@@ -431,25 +431,45 @@ const LibCPrototype *libcPrototype(std::string_view Name, BinaryFormat Format) {
              : nullptr;
 }
 
-std::optional<LibCResult> libcResult(std::string_view Name,
-                                     LibCVariant Variant) {
+namespace {
+/// What a declaration says of a result: the kinds of LibCReturnKinds.inc,
+/// where a pointer to characters and one to anything have their own.
+enum class ReturnKind : uint8_t { Void, Value, Pointer, Characters, Anything };
+
+/// The kind of the result type a prototype spells.
+ReturnKind returnKind(std::string_view Type) {
+  if (Type == "void")
+    return ReturnKind::Void;
+  if (!isPointerType(Type))
+    return ReturnKind::Value;
+  if (Type.starts_with("const "))
+    Type.remove_prefix(std::string_view("const ").size());
+  if (Type == "void *")
+    return ReturnKind::Anything;
+  if (Type == "char *" || Type == "unsigned char *" || Type == "signed char *")
+    return ReturnKind::Characters;
+  return ReturnKind::Pointer;
+}
+
+std::optional<ReturnKind> declaredReturn(std::string_view Name,
+                                         LibCVariant Variant) {
   // A large-file routine returns what its routine does.
   if (const std::string_view Routine = largeFileRoutine(Name); !Routine.empty())
-    return libcResult(Routine, Variant);
+    return declaredReturn(Routine, Variant);
   Name = routineOfSymbol(Name, Variant);
   // A Windows C runtime's own prototypes are COFF's (LibCPrototype::Format).
   const BinaryFormat Format = Variant == LibCVariant::Windows
                                   ? BinaryFormat::COFF
                                   : BinaryFormat::Unknown;
   if (const LibCPrototype *Prototype = libcPrototype(Name, Format))
-    return Prototype->Return == "void"        ? LibCResult::Void
-           : isPointerType(Prototype->Return) ? LibCResult::Pointer
-                                              : LibCResult::Value;
+    return returnKind(Prototype->Return);
   if (const std::optional<LibCResult> Result =
           variant_rows::result(Name, Variant))
-    return Result;
-  static const std::unordered_map<std::string_view, LibCResult> Kinds = {
-#define NEVERD_LIBC_RETURN_KIND(NAME, KIND) {NAME, LibCResult::KIND},
+    return *Result == LibCResult::Void    ? ReturnKind::Void
+           : *Result == LibCResult::Value ? ReturnKind::Value
+                                          : ReturnKind::Pointer;
+  static const std::unordered_map<std::string_view, ReturnKind> Kinds = {
+#define NEVERD_LIBC_RETURN_KIND(NAME, KIND) {NAME, ReturnKind::KIND},
 #include "neverd/libc/LibCReturnKinds.inc"
 #undef NEVERD_LIBC_RETURN_KIND
   };
@@ -457,6 +477,26 @@ std::optional<LibCResult> libcResult(std::string_view Name,
   if (It == Kinds.end())
     return std::nullopt;
   return It->second;
+}
+} // namespace
+
+std::optional<LibCResult> libcResult(std::string_view Name,
+                                     LibCVariant Variant) {
+  const std::optional<ReturnKind> Kind = declaredReturn(Name, Variant);
+  if (!Kind)
+    return std::nullopt;
+  return *Kind == ReturnKind::Void    ? LibCResult::Void
+         : *Kind == ReturnKind::Value ? LibCResult::Value
+                                      : LibCResult::Pointer;
+}
+
+LibCPointee libcResultPointee(std::string_view Name, LibCVariant Variant) {
+  const std::optional<ReturnKind> Kind = declaredReturn(Name, Variant);
+  if (!Kind || *Kind == ReturnKind::Void || *Kind == ReturnKind::Value)
+    return LibCPointee::NoPointer;
+  return *Kind == ReturnKind::Characters ? LibCPointee::Characters
+         : *Kind == ReturnKind::Anything ? LibCPointee::Anything
+                                         : LibCPointee::Other;
 }
 
 std::optional<bool> libcReturnsValue(std::string_view Name,

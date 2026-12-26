@@ -44,6 +44,8 @@ enum class Kind {
 struct Shape {
   Kind K = Kind::Other;
   uint64_t Bytes = 0;
+  /// What a pointer to an object points to.
+  libc::LibCPointee To = libc::LibCPointee::NoPointer;
 };
 
 const TypeExpr *throughTypedefs(const TypeLibrary &Library,
@@ -87,7 +89,7 @@ Shape shapeOf(const TypeLibrary &Library, const TypeExpr &Expr) {
         llvm::all_of(Named->Record->Members, [&](const Member &M) {
           return M.Type && shapeOf(Library, *M.Type).K == Kind::Pointer;
         }))
-      return {Kind::Pointer, Size};
+      return {Kind::Pointer, Size, libc::LibCPointee::Other};
     if (Named->Kind == TypeKind::Struct || Named->Kind == TypeKind::Union)
       return {Kind::Record, Size};
     return {};
@@ -99,11 +101,22 @@ Shape shapeOf(const TypeLibrary &Library, const TypeExpr &Expr) {
                                  : nullptr;
     if ((Pointee && Pointee->Kind == TypeExprKind::Function) ||
         (Named && Named->Kind == TypeKind::Function))
-      return {Kind::FunctionPointer, Type->PointerBytes};
-    return {Kind::Pointer, Type->PointerBytes};
+      return {Kind::FunctionPointer, Type->PointerBytes,
+              libc::LibCPointee::Other};
+    if (!Pointee || Pointee->Kind != TypeExprKind::Builtin)
+      return {Kind::Pointer, Type->PointerBytes, libc::LibCPointee::Other};
+    // A character of any sign, and no wide one.
+    const BuiltinClass Class = builtinInfo(Pointee->TheBuiltin).Class;
+    const bool Characters =
+        (Class == BuiltinClass::Character || Class == BuiltinClass::Integer) &&
+        Library.sizeOf(*Pointee) == 1;
+    return {Kind::Pointer, Type->PointerBytes,
+            Class == BuiltinClass::Void ? libc::LibCPointee::Anything
+            : Characters                ? libc::LibCPointee::Characters
+                                        : libc::LibCPointee::Other};
   }
   case TypeExprKind::Array:
-    return {Kind::Pointer, 0};
+    return {Kind::Pointer, 0, libc::LibCPointee::Other};
   case TypeExprKind::Function:
     return {Kind::FunctionPointer, 0};
   case TypeExprKind::Record:
@@ -248,6 +261,15 @@ std::vector<Disagreement> disagreements() {
         if (*Result != Header)
           Note("result", std::to_string(static_cast<int>(*Result)) + " vs " +
                              std::to_string(static_cast<int>(Header)));
+        // The runtime tables spell a pointer to a type of the system's own,
+        // a handle's or a routine's, `void *`.
+        if (const libc::LibCPointee To = libc::libcResultPointee(Name, Variant);
+            To != Return.To && !(To == libc::LibCPointee::Anything &&
+                                 Return.To == libc::LibCPointee::Other &&
+                                 libc::libcPrototype(Name, Format)))
+          Note("result-pointee",
+               std::to_string(static_cast<int>(To)) + " vs " +
+                   std::to_string(static_cast<int>(Return.To)));
       }
 
       for (unsigned I = 0; I < Params.size(); ++I) {
@@ -281,8 +303,10 @@ std::vector<Disagreement> disagreements() {
             const bool Agrees =
                 Letter == '?' ||
                 (Bytes != 0 && Is.K == Kind::Integer && Is.Bytes == Bytes) ||
-                ((Letter == 's' || Letter == 'v' || Letter == 'p') &&
-                 Is.K == Kind::Pointer) ||
+                (Is.K == Kind::Pointer &&
+                 ((Letter == 's' && Is.To == libc::LibCPointee::Characters) ||
+                  (Letter == 'v' && Is.To == libc::LibCPointee::Anything) ||
+                  (Letter == 'p' && Is.To == libc::LibCPointee::Other))) ||
                 (Letter == 'c' && Is.K == Kind::FunctionPointer) ||
                 (Letter == 'F' && Is.K == Kind::Float &&
                  (Is.Bytes == 4 || Is.Bytes == 8));
@@ -290,7 +314,8 @@ std::vector<Disagreement> disagreements() {
               Note("shapes", std::string(Shapes) + " at " + std::to_string(I) +
                                  ": kind " +
                                  std::to_string(static_cast<int>(Is.K)) +
-                                 " of " + std::to_string(Is.Bytes));
+                                 " of " + std::to_string(Is.Bytes) + " to " +
+                                 std::to_string(static_cast<int>(Is.To)));
           }
         }
       if (Function.Variadic)

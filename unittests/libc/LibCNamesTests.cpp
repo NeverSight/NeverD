@@ -1309,6 +1309,34 @@ TEST(LibCResult, ReadsWhetherTheDeclaredResultIsAPointer) {
       libcResult("neverd_unknown_routine", LibCVariant::GNU).has_value());
 }
 
+TEST(LibCResult, ReadsWhatADeclaredPointerPointsTo) {
+  // By a header's declaration, whatever it calls constant.
+  EXPECT_EQ(libcResultPointee("strdup", LibCVariant::GNU),
+            LibCPointee::Characters);
+  EXPECT_EQ(libcResultPointee("inet_ntop", LibCVariant::GNU),
+            LibCPointee::Characters);
+  EXPECT_EQ(libcResultPointee("malloc", LibCVariant::Darwin),
+            LibCPointee::Anything);
+  EXPECT_EQ(libcResultPointee("fopen", LibCVariant::GNU), LibCPointee::Other);
+  EXPECT_EQ(libcResultPointee("wcsdup", LibCVariant::GNU), LibCPointee::Other);
+  EXPECT_EQ(libcResultPointee("signal", LibCVariant::GNU), LibCPointee::Other);
+  // By a prototype of the runtime tables, and through a large-file name.
+  EXPECT_EQ(libcResultPointee("__strcpy_chk", LibCVariant::GNU),
+            LibCPointee::Characters);
+  EXPECT_EQ(libcResultPointee("__memcpy_chk", LibCVariant::GNU),
+            LibCPointee::Anything);
+  EXPECT_EQ(libcResultPointee("__acrt_iob_func", LibCVariant::Windows),
+            LibCPointee::Other);
+  EXPECT_EQ(libcResultPointee("fopen64", LibCVariant::GNU), LibCPointee::Other);
+  // Another result is no pointer, and neither is one nothing declares.
+  EXPECT_EQ(libcResultPointee("strlen", LibCVariant::GNU),
+            LibCPointee::NoPointer);
+  EXPECT_EQ(libcResultPointee("free", LibCVariant::GNU),
+            LibCPointee::NoPointer);
+  EXPECT_EQ(libcResultPointee("neverd_unknown_routine", LibCVariant::GNU),
+            LibCPointee::NoPointer);
+}
+
 TEST(LibCReturnsValue, TheGeneratedTableNamesOnlyKnownRoutines) {
 #define NEVERD_LIBC_RETURN_KIND(NAME, KIND) EXPECT_TRUE(isKnownFunction(NAME));
 #include "neverd/libc/LibCReturnKinds.inc"

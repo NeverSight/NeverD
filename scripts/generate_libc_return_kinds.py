@@ -5,9 +5,10 @@ The C library tables (include/neverd/libc) name each routine and the header
 that declares it, but not its result type. This compiles one translation unit
 that includes every such header the host provides and records, for each
 routine those headers declare, whether its declared result is void, a pointer
-(to an object or to a function) or another value. A routine no header
-declares, such as a macro or another system's extension, is left out, so a
-lookup of it stays unknown. The generated table carries no header text.
+to characters, a pointer to anything (`void *`), another pointer (to an object
+or to a function) or another value. A routine no header declares, such as a
+macro or another system's extension, is left out, so a lookup of it stays
+unknown. The generated table carries no header text.
 """
 import argparse
 import re
@@ -42,6 +43,8 @@ VOID_RESULT = re.compile(r"^void \((?!\*)")
 # One returning a pointer spells a `*` before its parameters, `char *(...)`,
 # or begins a declarator there, `void (*(int, ...))(int)`.
 POINTER_RESULT = re.compile(r"^[^(]*(?:\*\s*\(|\(\*)")
+# Words that say nothing of what a pointer is to.
+QUALIFIERS = ("const", "volatile", "restrict", "__restrict", "_Nullable")
 # A top-level typedef, `|-TypedefDecl 0x... name 'type'` or, sugared,
 # `'type':'canonical type'`: signal's `__sighandler_t` names a pointer.
 TYPEDEF = re.compile(
@@ -90,12 +93,28 @@ def declared_results(compiler, headers):
     return types, typedefs
 
 
+def pointer_kind(result):
+    """Characters, Anything or Pointer: what a pointer of this type is to."""
+    words = result.replace("*", " * ").split()
+    while words and words[-1] in QUALIFIERS:
+        words.pop()
+    pointee = [w for w in words[:-1] if w not in QUALIFIERS]
+    if not words or words[-1] != "*" or "(" in result:
+        return "Pointer"
+    if pointee in (["char"], ["signed", "char"], ["unsigned", "char"]):
+        return "Characters"
+    return "Anything" if pointee == ["void"] else "Pointer"
+
+
 def result_kind(function_type, typedefs):
-    """Void, Pointer or Value: what a function of this type returns."""
+    """What a function of this type returns, by the names of the table."""
     if VOID_RESULT.match(function_type):
         return "Void"
     if POINTER_RESULT.match(function_type):
-        return "Pointer"
+        # The parameters follow the result; a declarator has them inside.
+        result = function_type.split("(", 1)
+        return ("Pointer" if result[1].startswith("*")
+                else pointer_kind(result[0]))
     # A result a typedef names is what the typedef names.
     result = function_type.split("(", 1)[0].strip()
     seen = set()
@@ -103,7 +122,7 @@ def result_kind(function_type, typedefs):
         seen.add(result)
         result = typedefs[result]
     if result.endswith("*") or "*)" in result:
-        return "Pointer"
+        return pointer_kind(result)
     return "Value"
 
 

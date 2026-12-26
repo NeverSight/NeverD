@@ -28,6 +28,13 @@ enum class LibCResult : uint8_t { Void, Value, Pointer };
 std::optional<LibCResult> libcResult(std::string_view Name,
                                      LibCVariant Variant);
 
+/// What the result of a routine points to, by the same declaration:
+/// characters, as strdup's does; anything, as the `void *` of malloc; or
+/// something else.  NoPointer for another result, and for a routine nothing
+/// declares.
+enum class LibCPointee : uint8_t { NoPointer, Characters, Anything, Other };
+LibCPointee libcResultPointee(std::string_view Name, LibCVariant Variant);
+
 } // namespace neverd::libc
 
 #endif // NEVERD_LIBC_LIBCRESULT_H
