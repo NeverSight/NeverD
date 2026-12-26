@@ -2297,6 +2297,29 @@ bool BlockEvaluator::keepMachineReturn(const ExploredInstruction &Insn,
   return true;
 }
 
+bool BlockEvaluator::divisionFits(llvm::ArrayRef<Value> Operands) const {
+  // A dividend that is a number of half its width at most, widened as the
+  // division reads it, by a constant.
+  if (Operands.size() != 3)
+    return false;
+  const ValueNode &Dividend = Values.node(Operands[0]);
+  const std::optional<uint64_t> By = Values.asConstant(Operands[1]);
+  const std::optional<uint64_t> Signed = Values.asConstant(Operands[2]);
+  const bool Zeros = Values.isOperation(Operands[0], NdOp::INT_ZEXT);
+  if (!By || *By == 0 || !Signed ||
+      !(Zeros || Values.isOperation(Operands[0], NdOp::INT_SEXT)))
+    return false;
+  const unsigned Bytes = Values.node(Operands[1]).Size;
+  const unsigned Half = Values.node(Dividend.A).Size;
+  if (*Signed == 0)
+    return Zeros && Half <= Bytes;
+  // By minus one the least number has no quotient, and what was widened with
+  // zeros is a number of the half only where it is narrower than that, or
+  // divided by more than one.
+  return Half <= Bytes && *By != llvm::maskTrailingOnes<uint64_t>(Bytes * 8) &&
+         (!Zeros || Half < Bytes || *By != 1);
+}
+
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
   InstructionAt = Insn.Address;
@@ -2329,6 +2352,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   const llvm::ArrayRef<WalkOp> Ops = Function->Ops[Insn];
   CurrentOps = Ops;
   const size_t First = Function->Ops.offset(Insn);
+  uint32_t DivisionCheck = NoStatement;
   for (size_t Index = 0; Index < Ops.size(); ++Index) {
     if (const uint8_t Skip = Unseen[First + Index]) {
       Index += Skip - 1;
@@ -2547,6 +2571,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           continue;
         }
       }
+      const bool Divides = Registers.ChecksDivision &&
+                           Registers.ChecksDivision(Op.Inputs[0].Offset);
+      if (Divides && divisionFits(Read))
+        break;
       const uint32_t Id = addStatement(StatementKind::Intrinsic, Insn.Address);
       Body->Operands.insert(Body->Operands.end(), Read.begin(), Read.end());
       Statement &S = Body->Statements[Id];
@@ -2554,7 +2582,15 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       S.Space = static_cast<uint8_t>(Op.MemoryAddressSpace);
       S.OperandCount = Op.NumInputs - 1;
       S.Size = static_cast<uint8_t>(Op.Output.Size);
-      // A check of alignment that passes changes nothing.
+      if (Divides) {
+        // What the division gives comes after the operands, once there is
+        // any. A check that passes changes nothing.
+        Body->Operands.insert(Body->Operands.end(), 2, NoValue);
+        Body->ChecksDivisions = true;
+        DivisionCheck = Id;
+        break;
+      }
+      // Nor does one of an address's alignment.
       if (isSideeffectIntrinsic(Which) && Which != Intrinsic::RequireAligned) {
         S.ChangesMemory = true;
         memoryChanged(false);
@@ -2959,6 +2995,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   }
   if (!Refusal.empty())
     return false;
+  if (DivisionCheck != NoStatement) {
+    const Statement &Check = Body->Statements[DivisionCheck];
+    Value *Given = &Body->Operands[Check.FirstOperand + Check.OperandCount];
+    for (unsigned K : {0, 2})
+      if (ResultWriter[K] == Instruction)
+        *Given++ = cell(resultCell(K));
+  }
   if (Insn.FallsIntoEntry) {
     // Code may run into another function's entry with its frame still in
     // place, as into an entry within a function: no place of the stack

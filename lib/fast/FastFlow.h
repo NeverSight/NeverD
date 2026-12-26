@@ -205,7 +205,7 @@ public:
   /// lists is a value of the program, so more is asked of it: no frame
   /// address at or below it is a value of its own where the function
   /// called is known to take the word, and none at all where the call
-  /// only shows it.
+  /// only shows it. Or it is the check of a division the text has.
   bool storesUnread(size_t Index) const {
     return Index < UnreadStore.size() && (UnreadStore[Index] & StoreUnread);
   }
@@ -345,6 +345,9 @@ public:
         Visit(S.B);
       break;
     case StatementKind::Intrinsic:
+      if (storesForNothing(static_cast<size_t>(&S - Body.Statements.data())))
+        break;
+      [[fallthrough]];
     case StatementKind::Atomic:
       for (Value V : Operands)
         Visit(V);
@@ -504,6 +507,10 @@ private:
   /// too, and the address a call of the next instruction pushes is no
   /// value the function was passed.
   bool findUnreadStores(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Adds the checks of divisions something reads the result of to what
+  /// storesUnread() answers for.
+  void leaveOutDivisionChecks(const FunctionGraph &Graph,
+                              const FunctionBody &Body);
   /// Which bytes of each value something reads: a statement all of what it
   /// names but a store nothing reads, what a callee takes and what the
   /// function returns; a later block what it reads of a register; and a

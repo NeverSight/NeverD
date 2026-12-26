@@ -280,6 +280,13 @@ private:
   /// The value whose low bytes, widened, \p Low is and whose others, moved
   /// into their place, \p High is, or NoValue.
   Value rejoined(Value Low, Value High) const;
+  /// The value \p Low is widened with zeros, where \p High is its sign
+  /// spread over the other half and moved into place: the two are that
+  /// value widened by its sign. NoValue otherwise.
+  Value signJoined(Value Low, Value High) const;
+  /// Whether \p V, wider than what constants are folded at, is zero: zero
+  /// widened, and moved up.
+  bool isWideZero(Value V) const;
   /// \p V as a difference Left - Right, when it is one.
   bool asDifference(Value V, Value &Left, Value &Right);
   /// Bit \p Bit of \p V as a truth value or a constant of one byte, where

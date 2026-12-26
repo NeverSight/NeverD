@@ -1174,7 +1174,8 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
                         Statements[Next].Kind == StatementKind::Intrinsic &&
                         Statements[Next].Address == Insn.Address &&
                         Statements[Next].Target == Op.Inputs[0].Offset;
-  if (!Explicit && !FP && !Pure && Which != Intrinsic::RequireAligned)
+  if (!Explicit && !FP && !Pure && !Division &&
+      Which != Intrinsic::RequireAligned)
     return "an intrinsic without a matching statement";
   if (Explicit && !compareOperands(Op, Statements[Next], 1, Compared))
     return "an unavailable intrinsic argument";
@@ -1211,10 +1212,19 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
                   (Which == Intrinsic::Ldmxcsr &&
                    !prepareBytes(Op.Inputs[1], Op.MemoryAddressSpace, 4))))
     return "an unavailable floating-point control word";
-  if (!Emulator.step(Op) || Emulator.skips().any())
+  if (!Emulator.step(Op) || Emulator.skips().any()) {
+    // FAST leaves the check of a division out where it passes whatever the
+    // registers hold.
+    if (Division && !Explicit && operand(Op.Inputs[2]) &&
+        (operand(Op.Inputs[1]) ||
+         Emulator.getRegisterBytes(Op.Inputs[1].Offset))) {
+      Trouble = "a division whose check was left out does not pass it";
+      return Trouble;
+    }
     return Division
                ? "an unproved division precondition"
                : std::string("the emulator rejects ") + intrinsicName(Which);
+  }
   if (StoreWidth &&
       !checkMaskedStore(Op, Statements[Next], StoreWidth, Compared))
     return "an unavailable masked store";

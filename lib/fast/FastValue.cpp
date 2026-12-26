@@ -735,6 +735,32 @@ Value ValueGraph::joined(Value High, Value Low) {
   return make(ValueKind::Operation, NdOp::CONCAT, Size, 0, High, Low, 0);
 }
 
+Value ValueGraph::signJoined(Value Low, Value High) const {
+  if (!isOperation(Low, NdOp::INT_ZEXT) || !isOperation(High, NdOp::INT_LEFT))
+    return NoValue;
+  const Value Part = Nodes[Low].A;
+  const unsigned Bytes = Nodes[Part].Size;
+  const auto Shifts = [&](Value V, unsigned Bits) {
+    return isConstant(Nodes[V].B) && constantBits(Nodes[V].B) == Bits;
+  };
+  if (Nodes[Low].Size != 2 * Bytes || !Shifts(High, Bytes * 8))
+    return NoValue;
+  Value Sign = Nodes[High].A;
+  if (isOperation(Sign, NdOp::INT_ZEXT) || isOperation(Sign, NdOp::INT_SEXT))
+    Sign = Nodes[Sign].A;
+  return isOperation(Sign, NdOp::INT_ASHR) && Nodes[Sign].A == Part &&
+                 Shifts(Sign, Bytes * 8 - 1)
+             ? Part
+             : NoValue;
+}
+
+bool ValueGraph::isWideZero(Value V) const {
+  while (isOperation(V, NdOp::INT_ZEXT) || isOperation(V, NdOp::INT_SEXT) ||
+         isOperation(V, NdOp::INT_LEFT))
+    V = Nodes[V].A;
+  return isConstant(V) && Nodes[V].Aux == NotAddress && constantBits(V) == 0;
+}
+
 Value ValueGraph::rejoined(Value Low, Value High) const {
   if (!isOperation(Low, NdOp::INT_ZEXT) || !isOperation(High, NdOp::INT_LEFT))
     return NoValue;
@@ -1224,12 +1250,23 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
     // A value combined with itself, at any width.
     if (A == B)
       return Opcode == NdOp::INT_XOR ? constant(0, Size) : A;
+    // The dividend of a division: the high half is the sign of the low one,
+    // as cdq and cqo make it, or zero.
+    if (Opcode == NdOp::INT_OR && !KA && !KB) {
+      Value Part = signJoined(B, A);
+      if (Part == NoValue)
+        Part = signJoined(A, B);
+      if (Part != NoValue)
+        return operation(NdOp::INT_SEXT, Size, Part);
+      if (Size > 8 && isWideZero(A))
+        return B;
+      if (Size > 8 && isWideZero(B))
+        return A;
+    }
     if (Size > 8)
       break;
     if (KA && !KB)
       return operation(Opcode, Size, B, A);
-    if (A == B)
-      return Opcode == NdOp::INT_XOR ? constant(0, Size) : A;
     if (Opcode == NdOp::INT_OR && !KA && !KB) {
       if (const Value Whole = rejoined(A, B); Whole != NoValue)
         return Whole;

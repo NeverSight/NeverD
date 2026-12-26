@@ -3417,6 +3417,22 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
       }
     }
     const llvm::ArrayRef<Value> Operands = Body->operands(S);
+    // A division nothing reads what it gives of still stops the program
+    // where its operands do not allow it.
+    if (Registers.ChecksDivision && Registers.ChecksDivision(S.Target) &&
+        Operands.size() == 3) {
+      const Need Each =
+          Values.asConstant(Operands[2]) == uint64_t(X86DivKind::Signed)
+              ? Need::Signed
+              : Need::Zero;
+      Out->append("(void)(");
+      operand(Operands[0], PrecMultiplicative, Each);
+      Out->append(" / ");
+      operand(Operands[1], PrecMultiplicative + 1, Each);
+      Out->append(");\n");
+      Others();
+      break;
+    }
     const llvm::StringRef Name = intrinsicName(Which);
     // One that is a line of assembly is written as that line.
     if (Name.starts_with(".") && Operands.empty()) {

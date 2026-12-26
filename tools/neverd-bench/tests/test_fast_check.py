@@ -118,6 +118,8 @@ class FastCheckTests(unittest.TestCase):
             "488907 c5f9efc0 c4e2798e0f 488b07",  # No active lanes, read the prior word.
             "31 FF c5f9efc0 c4e2798e0f",  # No active lane touches the null address.
             "31d2 89c8 bb07000000 f7f3",  # Unsigned division by seven.
+            "89c8 99 b907000000 f7f9",  # Signed division by seven.
+            "31d2 89c8 b902000000 f7f9",  # Signed, of a number without one, by two.
             "660fdcc1 0f1107",  # Saturating addition of unsigned byte lanes.
         ]:
             with self.subTest(code=code):

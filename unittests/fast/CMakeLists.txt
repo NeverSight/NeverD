@@ -5,6 +5,7 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastBytecodeTests.cpp
   FastCallArgumentTests.cpp
   FastDecompileTests.cpp
+  FastDivisionTests.cpp
   FastFloatTests.cpp
   FastFrameRoomTests.cpp
   FastHybridTests.cpp

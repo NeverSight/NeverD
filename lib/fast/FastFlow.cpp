@@ -1840,6 +1840,43 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
   return Changes;
 }
 
+void FunctionFlow::leaveOutDivisionChecks(const FunctionGraph &Graph,
+                                          const FunctionBody &Body) {
+  markUses(Graph, Body);
+  UnreadStore.resize(Body.Statements.size(), 0);
+  // Whether something reads bytes the division put into \p V: a read of a
+  // register names what was written there rather than all it holds.
+  const auto Reads = [&](Value V) {
+    for (;;) {
+      if (Used[V])
+        return true;
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Piece) {
+        if (Used[N.B])
+          return true;
+      } else if (N.Kind != ValueKind::Operation ||
+                 (N.Opcode != NdOp::INT_ZEXT && N.Opcode != NdOp::SUBBYTES)) {
+        return false;
+      }
+      V = N.A;
+    }
+  };
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I) {
+      const Statement &S = Body.Statements[I];
+      if (S.Kind != StatementKind::Intrinsic ||
+          !Registers.ChecksDivision(S.Target))
+        continue;
+      for (Value Given : llvm::ArrayRef(Body.Operands)
+                             .slice(S.FirstOperand + S.OperandCount, 2))
+        if (Given != NoValue && Reads(Given))
+          UnreadStore[I] = StoreUnread;
+    }
+  }
+}
+
 void FunctionFlow::blockReads(const FunctionBody &Body, uint32_t Id) {
   const bool Later = Facts && Facts->Later;
   uint64_t Mask = 0, Now = 0;
@@ -2669,6 +2706,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     UndemandedArguments = undemandedArguments(Graph, Body, ArgumentsForLater);
     LiveIn[EntryBlock] &= ~UndemandedArguments;
   }
+  if (Body.ChecksDivisions)
+    leaveOutDivisionChecks(Graph, Body);
   Analyzed = true;
   // Where the facts of the functions of the image are still to come, what
   // the function passes one of them is read only where it takes it.

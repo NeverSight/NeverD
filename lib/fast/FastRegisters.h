@@ -214,6 +214,13 @@ struct RegisterModel {
   /// where the text writes every check.
   bool (*LeavesOutCheck)(uint64_t Intrinsic) = nullptr;
   const char *LeftOutNote = nullptr;
+  /// Says of a lifter intrinsic, by its number, that it only checks what the
+  /// division of the same instruction needs of its operands: a divisor that
+  /// is not zero, and a quotient that fits. Its operands are the dividend,
+  /// twice as wide as the divisor, the divisor, and whether they are numbers
+  /// with a sign. It changes nothing, and the text leaves it out where it has
+  /// the division. Null where the machine divides whatever the operands are.
+  bool (*ChecksDivision)(uint64_t Intrinsic) = nullptr;
   /// Says of a lifter intrinsic, by its number, that it only gives a
   /// value and has no effect of its own, as a value the architecture
   /// leaves unpredictable: the text leaves out a statement of one whose

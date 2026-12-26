@@ -114,6 +114,11 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
       return false;
     }
   };
+  static_assert(static_cast<unsigned>(X86DivKind::Unsigned) == 0);
+  Model.ChecksDivision = [](uint64_t Which) {
+    return static_cast<Intrinsic>(Which) ==
+           Intrinsic::X86RequireDivPrecondition;
+  };
   Model.LeavesProgress = [](uint64_t Which) {
     return isX86RepStateIntrinsic(static_cast<Intrinsic>(Which));
   };

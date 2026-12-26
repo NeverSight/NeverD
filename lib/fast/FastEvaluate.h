@@ -403,6 +403,10 @@ struct FunctionBody {
   } BeforeCall;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
+  /// Some statement only checks what a division needs
+  /// (RegisterModel::ChecksDivision). After its operands come two values the
+  /// division left in the result cells, NoValue where it left fewer.
+  bool ChecksDivisions = false;
   /// An intrinsic was read as plain operations, which may be floating.
   bool ReadIntrinsics = false;
   /// A call passes a floating argument its format names
@@ -433,7 +437,7 @@ struct FunctionBody {
     StoppedAtGap = false;
     OpaqueFloating = false;
     BeforeCall = {};
-    LeavesOutChecks = false;
+    LeavesOutChecks = ChecksDivisions = false;
     ReadIntrinsics = false;
     FormatsFloats = false;
     ReadSecondResults = false;
@@ -897,6 +901,8 @@ private:
   bool leavesOver(uint32_t Cell) const;
   /// Whether the current instruction moves the stack pointer.
   bool movesStack() const;
+  /// Whether \p Operands, those of a check of a division, always pass it.
+  bool divisionFits(llvm::ArrayRef<Value> Operands) const;
   ArgumentHistory SinceCall;
   uint32_t Instruction = 0;
   /// The operations of the current instruction, and the last instruction
