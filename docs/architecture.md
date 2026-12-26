@@ -9623,9 +9623,10 @@ Long operand sequences use the existing LLVM block hash for lookup instead of
 a serial combine per handle, retaining complete ordered-operand comparison.
 That external hash call stays outside the short lookup's stack frame.
 Native literal construction normalizes its inline value before interning.
-Wide literals use owned APInt keys that compare the width and every stored
-word. A repeated lookup borrows its input instead of allocating and formatting
-a decimal string; pool indices and context copy/move ownership remain stable.
+Wide literals share the node table. The lookup hashes the input limbs once
+and compares width and every bit against the literal pool on a hit. Only the
+pool owns the limbs: the node stores a slot, not a borrowed pointer or a
+second arbitrary-precision key. Copies and moves preserve those slots.
 Low-word decision proofs capture the smaller of their local and remaining
 request allowances. Each operation admits and counts the same work locally;
 every exit commits that count, including refusals. The completed-reading memo
@@ -26368,6 +26369,12 @@ including sign contributions, processing lower columns first. A shift
 and truncation become a direct extract only when the requested bits
 contain neither padding nor sign fill.
 
+A compiler may sum several cells at the same shift before multiplying
+by the common factors. For one such sum of unscaled products, the
+suffix expansion attaches the outer scale and every shared factor to
+each cell without constructing a distributed graph. A cell missing a
+shift bit cannot borrow a correction from the whole group.
+
 A wrapped product of three or more factors can participate even with
 no outer shift or with an odd coefficient. For instance, a clipped
 term T that needs alignment by d bits contributes both `2^d * T`
@@ -26376,6 +26383,23 @@ suffix expansion. The correction keeps the original signed or unsigned
 wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
+
+Different words may be split at unrelated cuts, even when later cuts
+depend on the earlier fields in a product. Each aligned product then
+covers a box of bit positions. If the box at the origin has scale `K`,
+each other scale must match `K` shifted by the sum of its lower endpoints,
+including the last partial limb. The simplifier keeps common factors
+with their multiplicities and expands just the box corners: taking an
+upper endpoint reverses the sign. Corners vanish once their coordinates
+and the trailing zeros of `K` reach the word width. Only a unit balance
+at the origin and zero everywhere else reconstruct the whole product.
+The work budget covers the operand index, streamed blocks of coefficients
+and masks, and each live corner. The table limit bounds the corner map.
+
+For this direct reading only, a separate check expands the actual
+coefficients into suffix products and subtracts the proposed result.
+The general suffix solver cannot certify its own answers this way.
+An incomplete check keeps the entire requested assignment stream.
 
 For a split word `Y = L + S`, let `S = 2^a M + 2^b H` with an unsigned
 middle digit. After removing the same multiset of factors from each

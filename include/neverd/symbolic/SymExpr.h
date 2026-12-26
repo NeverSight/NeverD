@@ -492,6 +492,8 @@ private:
   SymRef internLongOperands(SymOp Op, uint32_t Width,
                             llvm::ArrayRef<SymRef> Ops, uint64_t Aux,
                             uint64_t Hash);
+  /// Return the collision chain without allocating on a miss.
+  SymRef *findInternHead(uint64_t Hash);
   /// Both hashing paths share the same complete identity lookup.
   SymRef internHashed(SymOp Op, uint32_t Width, llvm::ArrayRef<SymRef> Ops,
                       uint64_t Aux, uint64_t Hash);
@@ -603,7 +605,6 @@ private:
   /// The sole variable node for a name. An invalid ref records ambiguity
   /// across widths or structured input origins.
   std::unordered_map<std::string, SymRef> VarByName;
-  llvm::DenseMap<llvm::APInt, SymRef> WideConstByValue;
 
   struct InputSpaceKey {
     SymInputKind Kind = SymInputKind::Register;

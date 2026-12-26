@@ -116,19 +116,24 @@ SymContext::SymContext() {
 //===----------------------------------------------------------------------===//
 
 LLVM_ATTRIBUTE_ALWAYS_INLINE
-SymRef SymContext::internHashed(SymOp Op, uint32_t Width,
-                                llvm::ArrayRef<SymRef> Ops, uint64_t Aux,
-                                uint64_t H) {
+SymRef *SymContext::findInternHead(uint64_t H) {
   // Keep both halves of the hash without padding the upper half to 64 bits.
   // Reserved keys still use the same complete identity checks and owned links.
   const InternKey Key{uint32_t(H >> 32), uint32_t(H)};
-  SymRef *Head = nullptr;
   if (Key == llvm::DenseMapInfo<InternKey>::getEmptyKey())
-    Head = &ReservedInternHeads[0];
-  else if (Key == llvm::DenseMapInfo<InternKey>::getTombstoneKey())
-    Head = &ReservedInternHeads[1];
-  else if (auto It = InternTable.find(Key); It != InternTable.end())
-    Head = &It->second;
+    return &ReservedInternHeads[0];
+  if (Key == llvm::DenseMapInfo<InternKey>::getTombstoneKey())
+    return &ReservedInternHeads[1];
+  if (auto It = InternTable.find(Key); It != InternTable.end())
+    return &It->second;
+  return nullptr;
+}
+
+LLVM_ATTRIBUTE_ALWAYS_INLINE
+SymRef SymContext::internHashed(SymOp Op, uint32_t Width,
+                                llvm::ArrayRef<SymRef> Ops, uint64_t Aux,
+                                uint64_t H) {
+  auto *Head = findInternHead(H);
   for (auto Cand = Head ? *Head : SymRef(); Cand;
        Cand = InternNext[Cand.index()]) {
     const SymNode &N = Nodes[Cand.index()];
@@ -218,17 +223,23 @@ SymRef SymContext::mkConst(const llvm::APInt &Val) {
 // Keep the arbitrary-width lookup and insertion frame off native literals.
 LLVM_ATTRIBUTE_NOINLINE
 SymRef SymContext::internWideConst(const llvm::APInt &Val) {
-  // APInt's key compares the width and every word. Lookups borrow the value;
-  // only a new literal needs owned storage, with no decimal serialization.
-  auto It = WideConstByValue.find(Val);
-  if (It != WideConstByValue.end())
-    return It->second;
+  // Hash the limbs once and use the ordinary node collision chain. The
+  // literal pool owns the only copy; the slot is not part of its identity.
+  const auto Width = Val.getBitWidth();
+  const auto H = mixHash(
+      Width,
+      llvm::xxh3_64bits(reinterpret_cast<const uint8_t *>(Val.getRawData()),
+                        Val.getNumWords() * sizeof(uint64_t)));
+  auto *Head = findInternHead(H);
+  for (auto Cand = Head ? *Head : SymRef(); Cand;
+       Cand = InternNext[Cand.index()]) {
+    const auto &N = Nodes[Cand.index()];
+    if (N.Op == SymOp::Const && N.Width == Width && WideConsts[N.Aux] == Val)
+      return Cand;
+  }
   const auto Slot = static_cast<uint32_t>(WideConsts.size());
   WideConsts.push_back(Val);
-  const auto Ref =
-      intern(SymOp::Const, WideConsts[Slot].getBitWidth(), {}, Slot);
-  WideConstByValue.try_emplace(WideConsts[Slot], Ref);
-  return Ref;
+  return appendInterned(SymOp::Const, Width, {}, Slot, H, Head);
 }
 
 SymRef SymContext::mkConst(uint32_t Width, uint64_t Val) {

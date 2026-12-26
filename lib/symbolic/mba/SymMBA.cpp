@@ -2125,15 +2125,16 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   // spend the allowance. Reassemble partial products at this stage too.
   size_t ControlStorage = Opts.MaxTableBytes;
   SymRef Folded = Balanced;
-  bool CompleteProduct = false;
+  auto Product = ProductFold::Partial;
   if (Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor)
     Folded = foldConditionalControls(Ctx, E, Budget, ControlStorage);
   else if (Balanced == E &&
            (Ctx.op(E) == SymOp::Add ||
             (Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) >= 3 &&
              Ctx.isConst(Ctx.operand(E, 0)))))
-    Folded = foldProductSlices(Ctx, E, Opts, Budget, CompleteProduct);
+    Folded = foldProductSlices(Ctx, E, Opts, Budget, Product);
   if (Folded != E) {
+    const bool CompleteProduct = Product != ProductFold::Partial;
     auto Inner = Opts;
     Inner.MaxWork = Budget.unlimited()
                         ? Opts.MaxWork
@@ -2178,6 +2179,9 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     const bool Verified = [&] {
       if (!CompleteProduct || Ctx.width(E) <= 64 || !Opts.VerifySamples)
         return agreesWithRoot(Result.Expr);
+      if (Product == ProductFold::Bands)
+        return proveBandProduct(Ctx, E, Result.Expr, Opts) ||
+               agreesWithRoot(Result.Expr);
       if (proveSplitProductIdentity(Ctx, E, Result.Expr, Opts))
         return true;
       // A wrapped column can survive on both sides at different

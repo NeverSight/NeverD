@@ -76,10 +76,10 @@ TEST(SymExpr, InterningRetainsFullIdentityAcrossGrowthCopyAndMove) {
   const auto Wide = Ctx.mkConst(WideValue);
   // These literals exercise hashes zero, UINT64_MAX, UINT64_MAX-1 and
   // 0xfffffffefffffffe, plus exact collisions with the variable and the first
-  // wide literal. A hash match must never substitute for full identity.
+  // wide literal (little-endian). A hash match is not a complete identity.
   const std::array<uint64_t, 6> Values{
       0x96c84cbe741a547eULL, 0xfb9ece775e7489a1ULL, 0xfb9ece775e7489a0ULL,
-      0xfb9ece785e7489a0ULL, 0xffffffffffffcfd1ULL, 0xffffffffffffefb0ULL};
+      0xfb9ece785e7489a0ULL, 0xffffffffffffcfd1ULL, 0x503254e83f618a7cULL};
   std::vector<SymRef> Literals;
   for (auto Value : Values) {
     const auto R = Ctx.mkConst(64, Value);
@@ -89,6 +89,13 @@ TEST(SymExpr, InterningRetainsFullIdentityAcrossGrowthCopyAndMove) {
       EXPECT_NE(R, Previous);
     Literals.push_back(R);
   }
+  // Probe the same mixed-width chain with its nodes in reverse order.
+  SymContext Reverse;
+  const auto Native = Reverse.mkConst(64, Values.back());
+  const auto OtherWide = Reverse.mkConst(WideValue);
+  EXPECT_NE(Native, OtherWide);
+  EXPECT_EQ(Reverse.mkConst(64, Values.back()), Native);
+  EXPECT_EQ(Reverse.mkConst(WideValue), OtherWide);
   const auto Sum = Ctx.mkAdd(X, Literals.front());
   for (uint64_t I = 0; I < 8192; ++I)
     Ctx.mkAdd(X, Ctx.mkConst(64, I));
@@ -1776,27 +1783,26 @@ TEST(SymExpr, EvaluationPlansReadEveryReachableInputOnce) {
     Ctx.mkVar("unused", Width);
     const auto Y = Ctx.mkVar("y", Width), Z = Ctx.mkVar("z", Width);
     const llvm::APInt One(Width, 1), Seven(Width, 7);
-    const auto Root = Ctx.mkMul(
-        Ctx.mkAdd(Ctx.mkMul(X, Ctx.mkConst(Seven)), Y),
-        Ctx.mkAdd(Z, Ctx.mkConst(One)));
+    const auto Root = Ctx.mkMul(Ctx.mkAdd(Ctx.mkMul(X, Ctx.mkConst(Seven)), Y),
+                                Ctx.mkAdd(Z, Ctx.mkConst(One)));
     SymEvalPlan Plan(Ctx, Root);
-    for (const auto &A : {llvm::APInt(Width, 0), One,
-                          llvm::APInt::getAllOnes(Width)}) {
+    for (const auto &A :
+         {llvm::APInt(Width, 0), One, llvm::APInt::getAllOnes(Width)}) {
       const std::array Values{A, Seven, A + Seven, ~A};
       const auto Expected = (A * Seven + Values[2]) * (Values[3] + One);
       std::array<unsigned, 4> Calls{};
       EXPECT_EQ(Plan.evalWith([&](uint32_t Id) {
-                  ++Calls.at(Id);
-                  return &Values.at(Id);
-                }),
+        ++Calls.at(Id);
+        return &Values.at(Id);
+      }),
                 Expected);
       EXPECT_EQ(Calls, (std::array<unsigned, 4>{1, 0, 1, 1}));
       if (Width <= 64) {
         Calls.fill(0);
         EXPECT_EQ(Plan.evalU64With([&](uint32_t Id) {
-                    ++Calls.at(Id);
-                    return Values.at(Id).getZExtValue();
-                  }),
+          ++Calls.at(Id);
+          return Values.at(Id).getZExtValue();
+        }),
                   Expected.getZExtValue());
         EXPECT_EQ(Calls, (std::array<unsigned, 4>{1, 0, 1, 1}));
       }
