@@ -18067,7 +18067,7 @@ it answers as the ordinary scan of every relocation does:
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
 | Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
-| Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
+| Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. The masks have a bit for each of 64 register cells; where a function names more, those that carry arguments and results have theirs first. |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
 | Driver | `FastDecompile`, `FastSummary`, `FastTextStore` | Two passes over the functions, with the facts of each kept between them, and the finished texts until all are written. |
@@ -19879,8 +19879,31 @@ one is. The code outranks a statement where the text would otherwise leave
 out what a body names: a function that reads an argument register its
 statement does not have is shown as it reads, and the first line of a whole
 listing counts such functions; and one stated to return nothing returns what
-it left in the result register where a caller reads that. A function nothing
-is stated of is read as before.
+it left in the result register where an instruction of a caller reads that.
+A return that merely finds it there does not. A function nothing is stated of
+is read as before.
+
+A session states what the user declares of a function, for any target whose
+convention places it, and where they declare nothing what a PDB says of it, for
+x64 PE images so far (`lib/sdk/capi/FastPrototypes`). The table is made when a
+Fast text is first asked for and made again when a declaration changes. A
+record a register holds is stated as the whole register where its class may
+have a copy constructor, which has the caller pass the address of a copy
+instead. Of an entry that several folded procedures share, `statedOfBoth`
+states the arguments all of them are given, since the code they share reads no
+other, and a result where one of them returns one.
+
+Three reads of a result register are none. An instruction that writes the low
+bytes of a register and keeps the others, as x86's `sete %al` does in LowIR,
+reads it only to write it back. An operation whose value is the same whatever
+the register holds, as an OR with every bit set is, reads nothing of it. And
+the second integer result register of a function stated to return no more
+than one register holds, or one that does not write that register, has what
+the caller or the function called last left there.
+
+A function's statement also says what it can pass on. A register that is not
+among its arguments and that it never wrote holds what its caller happened to
+leave, so a call that finds it untouched is not shown passing it.
 
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
@@ -19916,7 +19939,13 @@ a callee, the call lists the leading argument registers its block wrote and
 any register the block wrote that nothing read before the call. A call or a
 jump through a pointer also lists the leading registers that every path to
 its block set since the last call and nothing read since, as compilers set
-them before a branch to the call. On 32-bit
+them before a branch to the call. The Windows x64 convention gives each
+position one register of either kind, so there the two are counted together
+(`FunctionFlow::countPositions`): a position is passed where it and each
+before it was set for the call, or where nothing read what was set at it and
+each before it holds something, and the register set for the call that nothing
+else read has the argument. A call through a table that an object points to,
+as a virtual call goes, passes that object first. On 32-bit
 RISC-V a variable argument of two registers starts at an even one, so such a
 call may leave the odd register before it unset: where a call set the two
 registers after an odd one it did not set, the odd one is left out of its

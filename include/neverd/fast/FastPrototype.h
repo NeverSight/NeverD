@@ -18,7 +18,9 @@
 #define NEVERD_FAST_FASTPROTOTYPE_H
 
 #include "neverd/Common.h"
+#include "neverd/ir/NdTypes.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -26,6 +28,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace neverd::fast {
@@ -70,6 +73,20 @@ struct StatedFunction {
   bool operator==(const StatedFunction &) const = default;
 };
 
+/// Where the calling convention of \p F on \p A has what a function is given
+/// and returns that is declared to take \p Parameters, and what may follow
+/// them if \p Variadic, and to return \p Result. None unless its rules place
+/// every one of the parameters.
+std::optional<StatedFunction> statedFunction(Arch A, BinaryFormat F,
+                                             const TypeRef &Result,
+                                             llvm::ArrayRef<TypeRef> Parameters,
+                                             bool Variadic = false);
+
+/// What code that is both \p A and \p B, as a linker that found them identical
+/// leaves it, takes and returns: it reads no argument that only one of them
+/// is given, and returns what either says.
+StatedFunction statedOfBoth(StatedFunction A, StatedFunction B);
+
 /// What is stated of a program's functions, by entry. Filled once, then read
 /// by every worker.
 class StatedFunctions {
@@ -83,6 +100,11 @@ public:
   template <typename Fn> void forEach(Fn Visit) const {
     for (const auto &[Entry, At] : Index)
       Visit(Entry, Functions[At]);
+  }
+  /// Makes room for \p Count functions.
+  void reserve(size_t Count) {
+    Index.reserve(static_cast<unsigned>(Count));
+    Functions.reserve(Count);
   }
   size_t size() const { return Functions.size(); }
   bool empty() const { return Functions.empty(); }

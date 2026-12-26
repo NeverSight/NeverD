@@ -9,13 +9,165 @@
 #include "FastKeys.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/SourceParameterPlacement.h"
+#include "neverd/ir/TargetRegInfo.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/bit.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <limits>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
+
+namespace {
+using Place = StatedArgument::Place;
+using Returned = StatedFunction::Result;
+
+/// Whether \p Type is a record a register of \p Word bytes can hold.
+bool isSmallRecord(const NdType &Type, unsigned Word) {
+  return Type.Kind == NdTypeKind::Struct && !Type.IsEnum && Type.Size <= Word &&
+         llvm::isPowerOf2_32(Type.Size);
+}
+
+/// What a function that returns \p Type leaves, where its caller keeps no
+/// room for it.
+std::pair<Returned, unsigned> returned(Arch A, BinaryFormat F,
+                                       const TypeRef &Type, unsigned Word) {
+  if (!Type)
+    return {Returned::Unknown, 0};
+  const unsigned Bytes = Type->Size;
+  switch (Type->Kind) {
+  case NdTypeKind::Void:
+    return {Returned::Nothing, 0};
+  case NdTypeKind::Float:
+    if (Bytes == sizeof(float) || Bytes == sizeof(double))
+      return {Returned::Floating, Bytes};
+    break;
+  case NdTypeKind::Int:
+  case NdTypeKind::Ptr:
+    if (Bytes && Bytes <= Word)
+      return {Returned::Integer, Bytes};
+    break;
+  case NdTypeKind::Struct:
+    if (Type->IsEnum && Bytes && Bytes <= Word)
+      return {Returned::Integer, Bytes};
+    // Other conventions pick the register by what the record holds.
+    if (A == Arch::X64 && F == BinaryFormat::COFF && isSmallRecord(*Type, Word))
+      return {Returned::Integer, Bytes};
+    break;
+  default:
+    break;
+  }
+  return {Returned::Unknown, 0};
+}
+
+/// What \p At of a call holds, \p Bytes of an argument. None for a part of a
+/// register or a stack word that does not start it.
+std::optional<StatedArgument> argumentAt(const SourceABIValueLocation &At,
+                                         unsigned Bytes) {
+  if (Bytes == 0 || Bytes > std::numeric_limits<uint8_t>::max() ||
+      At.RegisterByteOffset != 0)
+    return std::nullopt;
+  StatedArgument Argument;
+  Argument.Bytes = static_cast<uint8_t>(Bytes);
+  switch (At.Kind) {
+  case SourceABICarrierKind::IntegerRegister:
+    Argument.In = Place::IntegerRegister;
+    Argument.At = static_cast<uint32_t>(At.RegisterOffset);
+    return Argument;
+  case SourceABICarrierKind::FloatingRegister:
+    Argument.In = Place::FloatingRegister;
+    Argument.At = static_cast<uint32_t>(At.RegisterOffset);
+    return Argument;
+  case SourceABICarrierKind::Stack:
+    if (At.EntryStackOffset < 0)
+      return std::nullopt;
+    Argument.In = Place::Stack;
+    Argument.At = static_cast<uint32_t>(At.EntryStackOffset);
+    return Argument;
+  default:
+    return std::nullopt;
+  }
+}
+} // namespace
+
+std::optional<StatedFunction>
+fast::statedFunction(Arch A, BinaryFormat F, const TypeRef &Result,
+                     llvm::ArrayRef<TypeRef> Parameters, bool Variadic) {
+  const auto Placement = placeSourceParameters(A, F, Result, Parameters);
+  if (!Placement || Placement->Parameters.size() != Parameters.size())
+    return std::nullopt;
+  const unsigned Word = getTargetRegInfo(A).PointerSize;
+  // The register for the address of a result is apart from the parameters on
+  // AArch64: they are placed whether or not it is known to be passed.
+  if (A == Arch::AArch64 && !Placement->ResultPointer && Result &&
+      Result->Kind == NdTypeKind::Struct && Result->Size > 2 * Word &&
+      !aapcs64FloatingAggregate(Result))
+    return std::nullopt;
+  StatedFunction Function;
+  Function.Variadic = Variadic;
+  if (Placement->ResultPointer) {
+    const auto Room = argumentAt(*Placement->ResultPointer, Word);
+    if (!Room)
+      return std::nullopt;
+    Function.Arguments.push_back(*Room);
+  }
+  for (size_t I = 0; I < Parameters.size(); ++I)
+    for (const SourceParameterPiece &Piece : Placement->Parameters[I]) {
+      // What passes in place of a class that may have a copy constructor is
+      // its bytes or the address of a copy: the argument is the whole word.
+      const bool Whole = !Piece.Indirect &&
+                         Parameters[I]->Passing == NdRecordPassing::Microsoft &&
+                         isSmallRecord(*Parameters[I], Word);
+      const auto Argument =
+          argumentAt(Piece.Location, Whole ? Word : Piece.Location.ValueBytes);
+      if (!Argument)
+        return std::nullopt;
+      Function.Arguments.push_back(*Argument);
+    }
+  std::pair Leaves{Returned::Unknown, 0u};
+  if (!Placement->ResultPointer)
+    Leaves = returned(A, F, Result, Word);
+  else if (A == Arch::X64)
+    // Both conventions return the address the caller passed.
+    Leaves = {Returned::Integer, Word};
+  else if (A == Arch::AArch64)
+    Leaves = {Returned::Nothing, 0};
+  Function.Returns = Leaves.first;
+  Function.ResultBytes = static_cast<uint8_t>(Leaves.second);
+  return Function;
+}
+
+StatedFunction fast::statedOfBoth(StatedFunction A, StatedFunction B) {
+  // One with a variable argument list can take what the other is given.
+  if (A.Variadic && !B.Variadic)
+    std::swap(A, B);
+  llvm::erase_if(A.Arguments, [&](StatedArgument &Argument) {
+    const auto *Same = llvm::find_if(B.Arguments, [&](const auto &Other) {
+      return Other.In == Argument.In && Other.At == Argument.At;
+    });
+    if (Same == B.Arguments.end())
+      return !B.Variadic || A.Variadic;
+    Argument.Bytes = std::max(Argument.Bytes, Same->Bytes);
+    if (Argument.Name != Same->Name)
+      Argument.Name = {};
+    return false;
+  });
+  if (A.Returns == Returned::Nothing) {
+    A.Returns = B.Returns;
+    A.ResultBytes = B.ResultBytes;
+  } else if (B.Returns == A.Returns) {
+    A.ResultBytes = std::max(A.ResultBytes, B.ResultBytes);
+  } else if (B.Returns != Returned::Nothing) {
+    A.Returns = Returned::Unknown;
+    A.ResultBytes = 0;
+  }
+  return A;
+}
 
 void StatedFunctions::add(va_t Entry, StatedFunction Function) {
   if (!isAddressKey(Entry))

@@ -31,6 +31,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIEmulation.cpp
     capi/NeverDCAPIModules.cpp
     capi/NeverDCAPIExecution.cpp
+    capi/FastPrototypes.cpp
     capi/NeverDCAPIFast.cpp
     capi/ResourceHandles.cpp
     capi/NeverDCAPICxxClasses.cpp

@@ -255,6 +255,9 @@ public:
   /// None where the user declared none, or one that no longer reads against
   /// the library, or has a type the decompiler cannot describe.
   std::optional<FunctionSym> declared(va_t Entry) const;
+  /// The same for who keeps what it says as long as the declarations stay:
+  /// not a read that noteDeclarationReads() tells of.
+  std::optional<FunctionSym> userDeclaration(va_t Entry) const;
 
   /// The C that defines \p Records for a decompiled unit
   /// (CEmitterOptions::RecordDefinitions): each one the library defines, of

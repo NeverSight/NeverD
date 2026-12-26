@@ -250,8 +250,10 @@ public:
   bool returnsOnStack() const { return StackResult == 1; }
   /// Whether the function returns nothing: no caller reads what it leaves
   /// in the result cells. \p Known, where given, says what is stated of it:
-  /// which of the two result cells it returns its value in, and whether that
-  /// cell carries its first argument too, which it may return as it is.
+  /// which of the two result cells it returns its value in, whether that
+  /// cell carries its first argument too, which it may return as it is, and
+  /// which cells it is passed its arguments in: it passes nothing on in
+  /// another one it leaves alone.
   void setReturns(bool Nothing, const CalleeFacts *Known = nullptr) {
     ReturnsNothing = Nothing;
     StatedResult =
@@ -259,6 +261,14 @@ public:
     StatedBytes =
         StatedResult == Result::Integer ? Known->Stated->ResultBytes : 0;
     ReturnsArgument = false;
+    MayBePassed = ~uint16_t(0);
+    if (Known && Known->Stated && !Known->Variadic) {
+      const ArgumentShape &Told = Known->Arguments;
+      MayBePassed = static_cast<uint16_t>(
+          (lowWords(std::min(Told.Integers, 8u)) & ~uint32_t(Told.Skipped)) |
+          ((lowWords(std::min(Told.Floats, 8u)) & ~uint32_t(Told.FloatSkipped))
+           << 8));
+    }
     if (StatedResult == Result::Integer)
       ReturnsArgument =
           Known->Arguments.Integers != 0 && !(Known->Arguments.Skipped & 1) &&
@@ -453,6 +463,15 @@ private:
   static constexpr uint8_t StoreSave = 2;
 
   unsigned track(uint32_t Cell);
+  /// Takes back every place track() gave.
+  void forgetCells();
+  /// Whether the convention passes an argument, a result or a result's
+  /// address in \p Cell.
+  bool carriesValue(uint32_t Cell) const;
+  /// Gives the cells the values and the blocks name their places, and with
+  /// them Leaves, Writes, Rebinds and Reassigns, less what calls leave. The
+  /// places of the result cells.
+  uint64_t collectCells(const FunctionGraph &Graph, const FunctionBody &Body);
   /// Reads, LiveIn and LiveOut, from what the statements read: what a store
   /// UnreadStore names stores is read by nothing.
   void computeLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
@@ -495,6 +514,21 @@ private:
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// The argument cells \p S finds as the function was passed them or as
+  /// its caller happened to leave them, numbered as forwarded() does.
+  uint16_t leftAlone(const Statement &S) const;
+  /// Whether the transfer \p S goes to a function read from a table that the
+  /// object at its first integer argument points to, as a virtual call does.
+  bool passesItsObject(const Statement &S) const;
+  /// arguments() where nothing says what \p S passes and each argument
+  /// position has one register of either kind. The masks number the cells as
+  /// a statement's ArgumentsWritten does: \p Set are set for it, \p Passed
+  /// besides hold what the function itself was passed, \p Left what its
+  /// caller left there, and \p Carried were set before its block and read
+  /// by nothing since. \p Shape has what the callee is known to take.
+  void countPositions(const Statement &S, uint16_t Set, uint16_t Passed,
+                      uint16_t Left, uint16_t Carried,
+                      ArgumentShape &Shape) const;
   /// Fills what laterFrom() and the first pass's parameters() read.
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
 
@@ -507,6 +541,9 @@ private:
   unsigned StatedBytes = 0;
   unsigned ResultBytes = 0;
   bool ReturnsArgument = false;
+  /// The argument positions, as forwarded() numbers them, the function may
+  /// have been passed something at.
+  uint16_t MayBePassed = ~uint16_t(0);
   bool ForwardInteger = false;
   bool ForwardFloat = false;
   bool PreferFloat = false;
@@ -518,6 +555,8 @@ private:
   /// being counted, and again once it is.
   uint32_t EntryBlock = NoBlock;
   bool Analyzed = false;
+  /// The body analyze() was last given.
+  const FunctionBody *Analyzing = nullptr;
   /// By cell: its bit in the masks, or Unread when no block reads its
   /// incoming value, or Untracked when the masks have no bit left for it.
   std::vector<uint8_t> CellIndex;

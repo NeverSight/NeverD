@@ -9,6 +9,7 @@
 
 #include "neverd/sdk/NeverDCAPIFast.h"
 
+#include "FastPrototypes.h"
 #include "FastSessionLoad.h"
 #include "FastView.h"
 #include "SessionImpl.h"
@@ -115,9 +116,10 @@ bool readyForRoute(Session &S, neverd_session_t Sess) {
 }
 
 /// The session's fast view of \p Only (every listed function when empty),
-/// a view read for other functions, names or scope dropped first.
+/// a view read for other functions, names, prototypes or scope dropped first.
 FastFunctionsView &currentFastView(Session &S, std::optional<va_t> Only) {
-  if (S.FastView && S.FastView->Only != Only)
+  const auto Stated = statedFunctions(S);
+  if (S.FastView && (S.FastView->Only != Only || S.FastView->Stated != Stated))
     S.FastView.reset();
   if (S.FastView && S.FastView->Revision != S.FunctionListRevision) {
     std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S);
@@ -132,6 +134,7 @@ FastFunctionsView &currentFastView(Session &S, std::optional<va_t> Only) {
     View->Only = Only;
     View->Revision = S.FunctionListRevision;
     View->Listed = listedFunctions(S);
+    View->Stated = Stated;
     S.FastView = std::move(View);
   }
   return *S.FastView;
@@ -144,11 +147,12 @@ bool readWholeFastView(Session &S, FastFunctionsView &View) {
   const auto Settings = bytecodeOptions(S);
   fast::FastViewPages Pages;
   if (llvm::Error Failure =
-          View.Only ? fast::fastDecompileFunction(
-                          S.Img, View.Listed, *View.Only, Pages.Output, nullptr,
-                          Settings ? &*Settings : nullptr)
-                    : Pages.read(S.Img, View.Listed,
-                                 Settings ? &*Settings : nullptr)) {
+          View.Only
+              ? fast::fastDecompileFunction(
+                    S.Img, View.Listed, *View.Only, Pages.Output, nullptr,
+                    Settings ? &*Settings : nullptr, View.Stated.get())
+              : Pages.read(S.Img, View.Listed, Settings ? &*Settings : nullptr,
+                           View.Stated.get())) {
     S.setError(llvm::toString(std::move(Failure)));
     return false;
   }
@@ -189,11 +193,12 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
       return nullptr;
     const auto Functions = listedFunctions(*S);
     const auto Settings = bytecodeOptions(*S);
+    const auto Stated = statedFunctions(*S);
     if (Only) {
       fast::FastDecompileOutput View;
       if (auto Failure = fast::fastDecompileFunction(
               S->Img, Functions, *Only, View, nullptr,
-              Settings ? &*Settings : nullptr)) {
+              Settings ? &*Settings : nullptr, Stated.get())) {
         S->setError(llvm::toString(std::move(Failure)));
         return nullptr;
       }
@@ -207,7 +212,8 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
     std::string Text;
     llvm::raw_string_ostream OS(Text);
     if (llvm::Error Failure = fast::fastDecompile(
-            S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr)) {
+            S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr,
+            Stated.get())) {
       S->setError(llvm::toString(std::move(Failure)));
       return nullptr;
     }
@@ -264,12 +270,14 @@ int neverd::sdk::writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
       return -1;
     const auto Functions = listedFunctions(*S);
     const auto Settings = bytecodeOptions(*S);
+    const auto Stated = statedFunctions(*S);
     if (ReleaseFileBytes && S->Img.Arch != Arch::EVM)
       std::vector<uint8_t>().swap(S->Img.Raw);
     // The route writes once it has read every function.
     TextWriterStream OS(Write, Context);
     if (llvm::Error Failure = fast::fastDecompile(
-            S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr)) {
+            S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr,
+            Stated.get())) {
       S->setError(llvm::toString(std::move(Failure)));
       return -1;
     }
@@ -331,7 +339,7 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
       if (!View.Reader)
-        View.Reader.emplace(S.Img, View.Listed);
+        View.Reader.emplace(S.Img, View.Listed, View.Stated.get());
       auto Single = View.Reader->read(Entry);
       if (!Single) {
         S.setError(llvm::toString(Single.takeError()));

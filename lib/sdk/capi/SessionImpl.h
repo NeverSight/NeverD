@@ -97,6 +97,7 @@ struct LLVMFunctionView;
 struct IRFunctionView;
 struct SourceFunctionView;
 struct FastFunctionsView;
+struct FastPrototypes;
 struct CallReferenceGraph;
 
 struct FuncInfo {
@@ -273,6 +274,8 @@ struct Session {
   /// goes with it.
   std::unique_ptr<LocalTypesDebugContext> LocalTypesDbg;
   bool LocalTypesChecked = false;
+  /// How many were built, which tells one from the next.
+  uint64_t LocalTypesContexts = 0;
   DebugContext *decompileDebug();
   /// The debug context of an image without debug information, which the
   /// user's declarations complete.
@@ -430,6 +433,9 @@ struct Session {
   /// again when those change (FastFunctionsView::Listed, imageChanged()),
   /// and outlives the pipeline and its selections.
   std::shared_ptr<FastFunctionsView> FastView;
+  /// What the fast route is told of the functions (statedFunctions()): the
+  /// debug information's statements, kept until a load, and the user's.
+  std::shared_ptr<FastPrototypes> FastStated;
   /// The widths of the reads and writes the code of every function states
   /// at each address (dataAccessWidths), and the exact function extents they
   /// were read from. Navigation can keep these image facts, but no output IR.
@@ -1197,7 +1203,10 @@ struct Session {
   /// The image's bytes, segments or symbols were replaced or edited: what
   /// was read from the image alone, outside the pipeline, goes with it.
   /// Code that changes Img calls this.
-  void imageChanged() { FastView.reset(); }
+  void imageChanged() {
+    FastView.reset();
+    FastStated.reset();
+  }
 
   void clearPipeline() {
     clearPipelineResult();

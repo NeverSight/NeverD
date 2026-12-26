@@ -16,6 +16,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/fast/FastPrototype.h"
 #include "neverd/fast/FastViewPages.h"
 #include "neverd/sdk/NeverDCAPISession.h"
 
@@ -46,6 +47,8 @@ struct FastFunctionsView {
   uint64_t Revision = 0;
   /// The entries and names it was read for.
   std::vector<std::pair<va_t, std::string>> Listed;
+  /// What was stated of them, which the reader refers to.
+  std::shared_ptr<const fast::StatedFunctions> Stated;
   std::optional<fast::FastViewReader> Reader;
   fast::FastViewPages Pages;
   /// Oldest independently prepared page when the foreground cache is full.

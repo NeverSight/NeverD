@@ -547,6 +547,7 @@ if(TARGET neverd_shared)
     "${CMAKE_SOURCE_DIR}/include" ${LLVM_INCLUDE_DIRS})
   add_neverd_unittest(NeverDSessionCAPITests
     SessionCAPITests.cpp
+    SessionFastPrototypeTests.cpp
     SessionHybridTests.cpp
     TypeConversionCAPITests.cpp
     LINK_LIBS neverd_shared

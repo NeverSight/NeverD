@@ -94,6 +94,9 @@ struct Summary {
   /// Of the integer positions Arguments counts, those whose cells it
   /// reads: the others are counted because ones after them are read.
   uint8_t IntegerReads = 0;
+  /// It reads an argument that is not among what is stated of it. Whatever
+  /// else is kept here was then read without that statement.
+  bool Contradicts = false;
   /// Whether it saves the argument registers for a variable argument
   /// list, and then how many leading integer argument cells it takes by
   /// name.
@@ -158,6 +161,9 @@ struct Summary {
     bool ToSlot;
     bool Stack;
     uint8_t Position;
+    /// What is passed on is what the call left in the second integer
+    /// result cell.
+    bool Second = false;
   };
   /// Whether it returns anything: the calls whose results it reads, by the
   /// function or stub called and by the slot called through; the calls and
@@ -167,6 +173,10 @@ struct Summary {
   /// floating result.
   AddressList ResultReads;
   AddressList SlotResultReads;
+  /// The functions and stubs of whose calls it reads what they leave in the
+  /// second integer result cell alone: a result where the one called writes
+  /// that cell.
+  AddressList SecondReads;
   AddressList ResultFrom;
   AddressList SlotResultFrom;
   bool ResultUnset = false;
@@ -490,6 +500,14 @@ public:
   /// for newly live results once the actual write sets are available.
   void usedResults(const CallFacts &Facts,
                    llvm::SmallVectorImpl<va_t> &Needed) const;
+  /// Whether an instruction of a later block reads what the result cell
+  /// \p K, as BlockBody::ResultOf numbers them, holds where block \p From
+  /// ends, through the blocks that leave it alone. A return that takes it
+  /// hands it back instead. \p From itself may be one, around a loop.
+  bool readsResultLater(uint32_t From, unsigned K) const;
+  /// The place in BlockBody::ResultUses of each cell BlockBody::ResultOf
+  /// numbers.
+  static constexpr unsigned UseOf[3] = {0, 2, 1};
   /// Fills what \p Out says of what the function returns in its integer
   /// result cell, for a function summarize() read.
   void resultSources(Summary &Out);
@@ -585,6 +603,10 @@ private:
   /// What pairEvidence() walks back over, kept from one function to the
   /// next.
   mutable std::vector<uint32_t> PairSeen;
+  /// By block, the search of readsResultLater() that last came by it, and
+  /// the number of the last one.
+  mutable std::vector<uint32_t> LaterSeen;
+  mutable uint32_t LaterSearch = 0;
   /// What readParameters() reads the body with, and its scratch: the
   /// body's calls and jumps to named destinations, by statement, and
   /// whether it has an instruction that was skipped or a jump whose
@@ -1629,11 +1651,25 @@ bool Worker::returnsOnlyThroughItself() {
 }
 
 void Worker::summarize(const CallFacts &Facts, Summary &Out) {
-  Flow.analyze(Graph, Body, &Facts);
   Out = Summary();
   Out.Read = true;
-  Out.Arguments = Flow.parameters(Graph);
-  Out.IntegerReads = Flow.integerReads(Graph);
+  const auto ReadArguments = [&](const CalleeFacts *Known) {
+    // Where what it returns is stated, a return reads that and no more: a
+    // register it leaves as it came is not an argument for it.
+    Flow.setReturns(Known && Known->Stated->Returns ==
+                                 StatedFunction::Result::Nothing,
+                    Known);
+    Flow.analyze(Graph, Body, &Facts);
+    Out.Arguments = Flow.parameters(Graph);
+    Out.IntegerReads = Flow.integerReads(Graph);
+  };
+  const CalleeFacts *Known = Facts.stated(Function.Entry);
+  ReadArguments(Known);
+  if (Known &&
+      readsUnstated(Registers, *Known, Out.IntegerReads, Out.Arguments)) {
+    Out.Contradicts = true;
+    ReadArguments(nullptr);
+  }
   // The convention with a register save area in the callee's frame.
   if (unsigned Named = 0;
       !Registers.CallerHomesArguments && savesArguments(Named)) {
@@ -2252,11 +2288,42 @@ void collectResultBounds(llvm::ArrayRef<Summary> Summaries,
   }
 }
 
+bool Worker::readsResultLater(uint32_t From, unsigned K) const {
+  if (LaterSeen.size() < Graph.Blocks.size())
+    LaterSeen.resize(Graph.Blocks.size(), 0);
+  if (++LaterSearch == 0) {
+    std::fill(LaterSeen.begin(), LaterSeen.end(), 0);
+    LaterSearch = 1;
+  }
+  llvm::SmallVector<uint32_t, 16> Later{From};
+  bool Read = false;
+  while (!Later.empty() && !Read)
+    Graph.forEachSuccessor(
+        Graph.Blocks[Later.pop_back_val()], [&](uint32_t To) {
+          if (Read || LaterSeen[To] == LaterSearch)
+            return;
+          LaterSeen[To] = LaterSearch;
+          const uint8_t Uses = Body.Blocks[To].ResultUses[UseOf[K]];
+          if (Uses & ResultReadFirst)
+            Read = true;
+          else if (!(Uses & (ResultWritten | ResultLeftByCall)))
+            Later.push_back(To);
+        });
+  return Read;
+}
+
 void Worker::usedResults(const CallFacts &Facts,
                          llvm::SmallVectorImpl<va_t> &Needed) const {
   const uint32_t Cell = Registers.IntegerResult;
   if (Cell == UINT32_MAX)
     return;
+  // One stated to return nothing leaves in the cell nothing it returns:
+  // what is handed back of that is not read by it. Only an instruction that
+  // reads it says otherwise.
+  const auto StatedNothing = [&](const Statement &S) {
+    const CalleeFacts *Known = Facts.stated(S.Target);
+    return Known && Known->Stated->Returns == StatedFunction::Result::Nothing;
+  };
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     const auto Statements = Body.statements(B);
@@ -2272,10 +2339,13 @@ void Worker::usedResults(const CallFacts &Facts,
           if (!Flow.liveOut(Id, Cell) && !(Last.Kind == StatementKind::Return &&
                                            Flow.returnsInteger(Last)))
             continue;
+          if (StatedNothing(S) &&
+              !(Flow.liveOut(Id, Cell) && readsResultLater(Id, 0)))
+            continue;
         }
       } else if ((S.Kind != StatementKind::TailCall &&
                   S.Kind != StatementKind::RunsInto) ||
-                 Flow.returnsNothing()) {
+                 Flow.returnsNothing() || StatedNothing(S)) {
         continue;
       }
       if (!S.ThroughSlot && S.A == NoValue &&
@@ -2288,6 +2358,7 @@ void Worker::usedResults(const CallFacts &Facts,
 void Worker::resultEvidence(Summary &Out) const {
   Out.ResultReads.clear();
   Out.SlotResultReads.clear();
+  Out.SecondReads.clear();
   Out.ResultFrom.clear();
   Out.SlotResultFrom.clear();
   Out.ResultUnset = Out.ResultUnknown = Out.ResultSet = false;
@@ -2312,36 +2383,6 @@ void Worker::resultEvidence(Summary &Out) const {
   const uint32_t Cells[3] = {Registers.IntegerResult,
                              Registers.IntegerResultHigh,
                              Registers.FloatResult};
-  // Whether an instruction of a later block reads what the result cell K
-  // holds where block From ends, through the blocks that leave it alone; a
-  // return taking it hands it back instead. From itself may be one, around
-  // a loop.
-  const unsigned UseOf[3] = {0, 2, 1};
-  std::vector<uint32_t> &Visited = PairSeen;
-  Visited.assign(Graph.Blocks.size(), NoBlock);
-  llvm::SmallVector<uint32_t, 16> Later;
-  const auto ReadLater = [&](uint32_t From, unsigned K) {
-    Later.clear();
-    Later.push_back(From);
-    while (!Later.empty()) {
-      bool Read = false;
-      Graph.forEachSuccessor(Graph.Blocks[Later.pop_back_val()],
-                             [&](uint32_t To) {
-                               if (Read || Visited[To] == From)
-                                 return;
-                               Visited[To] = From;
-                               const BlockBody &B = Body.Blocks[To];
-                               if (B.ResultUses[UseOf[K]] & ResultReadFirst)
-                                 Read = true;
-                               else if (!(B.ResultUses[UseOf[K]] &
-                                          (ResultWritten | ResultLeftByCall)))
-                                 Later.push_back(To);
-                             });
-      if (Read)
-        return true;
-    }
-    return false;
-  };
   // The calls whose results it reads: in the block, or as a later block
   // finds them in the result cells.
   for (uint32_t Id : Graph.Order) {
@@ -2353,17 +2394,21 @@ void Worker::resultEvidence(Summary &Out) const {
       // A floating result read says only that the callee returns one,
       // which its own returns say: compilers keep a floating register
       // across a call of a function they know leaves it alone.
-      bool Read = S.ResultRead;
-      for (unsigned K = 0; K < 2 && !Read; ++K)
-        Read = Cells[K] != UINT32_MAX && B.ResultOf[K] == Index &&
-               Flow.liveOut(Id, Cells[K]) && ReadLater(Id, K);
-      if (Read)
+      const auto ReadLater = [&](unsigned K) {
+        return Cells[K] != UINT32_MAX && B.ResultOf[K] == Index &&
+               Flow.liveOut(Id, Cells[K]) && readsResultLater(Id, K);
+      };
+      if (S.ResultRead || ReadLater(0))
         (S.ThroughSlot ? Out.SlotResultReads : Out.ResultReads)
+            .push_back(S.Target);
+      else if (S.SecondRead || ReadLater(1))
+        (S.ThroughSlot ? Out.SlotResultReads : Out.SecondReads)
             .push_back(S.Target);
     }
   }
   Unique(Out.ResultReads);
   Unique(Out.SlotResultReads);
+  Unique(Out.SecondReads);
   // A result left where it is, in a result cell that is also an argument
   // register, that a later transfer may pass on: a read only where its
   // callee takes that argument, which is known once the first pass is
@@ -2371,6 +2416,8 @@ void Worker::resultEvidence(Summary &Out) const {
   // cell holds where a later block begins is the result of each call that
   // left it there on a path into that block.
   uint32_t Stamp = static_cast<uint32_t>(Graph.Blocks.size());
+  std::vector<uint32_t> &Visited = PairSeen;
+  llvm::SmallVector<uint32_t, 16> Later;
   unsigned Positions[2];
   unsigned PositionCount = 0;
   for (unsigned P = 0; P < Registers.IntegerArguments.size(); ++P)
@@ -2378,6 +2425,8 @@ void Worker::resultEvidence(Summary &Out) const {
         Registers.IntegerArguments[P] == Cells[1])
       if (PositionCount < 2)
         Positions[PositionCount++] = P;
+  if (PositionCount)
+    Visited.assign(Graph.Blocks.size(), NoBlock);
   for (const Statement &S : Body.Statements) {
     if (PositionCount == 0)
       break;
@@ -2390,11 +2439,11 @@ void Worker::resultEvidence(Summary &Out) const {
       const unsigned P = Positions[Q];
       if (P >= Operands.size())
         continue;
-      const auto Passed = [&](const Statement &From) {
+      const auto Passed = [&](const Statement &From, bool Second) {
         if (From.Kind == StatementKind::Call && From.A == NoValue)
           Out.ResultPassed.push_back({From.Target, S.Target, From.ThroughSlot,
                                       S.ThroughSlot, false,
-                                      static_cast<uint8_t>(P)});
+                                      static_cast<uint8_t>(P), Second});
       };
       const ValueNode &N = Values.node(Operands[P]);
       fast::Value Whole = Operands[P];
@@ -2403,7 +2452,7 @@ void Worker::resultEvidence(Summary &Out) const {
       const ValueNode &R = Values.node(Whole);
       if (R.Kind == ValueKind::Result) {
         if (R.B <= 1)
-          Passed(Body.Statements[R.A]);
+          Passed(Body.Statements[R.A], R.B == 1);
         continue;
       }
       const uint32_t Cell = Registers.IntegerArguments[P];
@@ -2422,7 +2471,7 @@ void Worker::resultEvidence(Summary &Out) const {
           Visited[Pred] = Stamp;
           const BlockBody &B = Body.Blocks[Pred];
           if (B.ResultOf[K] != NoStatement)
-            Passed(Body.Statements[B.ResultOf[K]]);
+            Passed(Body.Statements[B.ResultOf[K]], K == 1);
           else if (!(B.ResultUses[UseOf[K]] &
                      (ResultWritten | ResultLeftByCall)))
             Later.push_back(Pred);
@@ -3872,11 +3921,7 @@ llvm::Error run(const BinaryImage &Image,
   // What is stated of the function at \p Entry, unless its body, which \p S
   // is of, reads an argument that is not among what is stated.
   const auto StatedOf = [&](va_t Entry, const Summary &S) {
-    const CalleeFacts *Known = Facts.stated(Entry);
-    return Known && S.Read &&
-                   readsUnstated(Registers, *Known, S.IntegerReads, S.Arguments)
-               ? nullptr
-               : Known;
+    return S.Contradicts ? nullptr : Facts.stated(Entry);
   };
   // The result it is stated to have. That a caller reads the result of a
   // function stated to have none only the whole image can tell.
@@ -5088,10 +5133,23 @@ llvm::Error run(const BinaryImage &Image,
     // through to its owner, but only a direct call counts for Called.
     // Held are those other callers may reach: by an address, or by name
     // from another module.
+    // An instruction of a caller reads the result (SeenRead), or a caller
+    // nothing is known of, or that passes it on to a function nothing is
+    // known of, may read it.
+    constexpr uint8_t MayRead = 1, SeenRead = 2;
     std::vector<uint8_t> Called(Count), ReadBy(Count), Held(Count);
-    const auto Keep = [&](size_t I) {
+    const auto Keep = [&](size_t I, uint8_t How = MayRead) {
       if (I != NoFunction)
-        ReadBy[I] = 1;
+        ReadBy[I] |= How;
+    };
+    // What a function leaves in a result cell is a result only where it
+    // writes the cell: a compiler that sees both functions leaves a value
+    // of its caller's there across the call.
+    const auto KeepCell = [&](size_t I, bool Second, uint8_t How = MayRead) {
+      const uint32_t Cell =
+          Second ? Registers.IntegerResultHigh : Registers.IntegerResult;
+      if (I != NoFunction && (Cell >= 64 || (Writes[I] >> Cell) & 1))
+        Keep(I, How);
     };
     const auto KeepEntry = [&](va_t Address) {
       if (auto It = IndexOf.find(Address); It != IndexOf.end())
@@ -5101,7 +5159,9 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
       for (va_t Address : S.ResultReads)
-        Keep(Defined(Address));
+        KeepCell(Defined(Address), /*Second=*/false, SeenRead);
+      for (va_t Address : S.SecondReads)
+        KeepCell(Defined(Address), /*Second=*/true, SeenRead);
       SlotRead.insert(S.SlotResultReads.begin(), S.SlotResultReads.end());
       for (va_t Address : S.Callees) {
         if (auto It = IndexOf.find(Address); It != IndexOf.end())
@@ -5208,7 +5268,7 @@ llvm::Error run(const BinaryImage &Image,
           if (P.FromSlot)
             SlotRead.insert(P.From);
           else
-            Keep(Defined(P.From));
+            KeepCell(Defined(P.From), P.Second);
         }
       }
     for (va_t Slot : SlotRead)
@@ -5238,10 +5298,20 @@ llvm::Error run(const BinaryImage &Image,
         if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
           HandedOn[Found->second] = 1;
     }
+    // One stated to return nothing does, unless an instruction of a caller
+    // reads what it leaves. What only hands that back returns nothing
+    // either: the way out has nothing there the function would return.
+    const auto StatedNothing = [&](size_t I) {
+      return I != NoFunction && !(ReadBy[I] & SeenRead) &&
+             ResultOf(I) == StatedFunction::Result::Nothing;
+    };
+    const auto Unset = [&](const Summary &S) {
+      return S.ResultUnset || llvm::any_of(S.ResultFrom, [&](va_t Target) {
+               return StatedNothing(Defined(Target));
+             });
+    };
     // The image's entry where the processor reads nothing it hands back:
     // a result of it is one a call of it in the image reads.
-    // So does one stated to return nothing. The text pass takes that back
-    // where a caller reads what such a function leaves.
     const auto Unread = [&](size_t I) {
       return ResultOf(I) == StatedFunction::Result::Nothing ||
              (Registers.EntryResultUnread && Entries[I] == Image.Entry &&
@@ -5251,7 +5321,7 @@ llvm::Error run(const BinaryImage &Image,
       const Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
       if (StatesResult(I)) {
-        Void[I] = ResultOf(I) == StatedFunction::Result::Nothing;
+        Void[I] = StatedNothing(I);
         continue;
       }
       Void[I] =
@@ -5297,11 +5367,11 @@ llvm::Error run(const BinaryImage &Image,
           // way out leaves the cell with nothing put there to return, as
           // no function that returns a value does: what a callee left on
           // another way out is then no result of it either.
-          if (Closed(I) ? S.ResultUnset ||
-                              (!S.ResultSet &&
-                               (!HandedOn[I] ||
-                                (!S.ResultFrom.empty() && FromNothing())))
-                        : !S.ResultSet && (S.ResultUnset || FromNothing())) {
+          if (Closed(I)
+                  ? Unset(S) || (!S.ResultSet &&
+                                 (!HandedOn[I] ||
+                                  (!S.ResultFrom.empty() && FromNothing())))
+                  : !S.ResultSet && (Unset(S) || FromNothing())) {
             if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
               if (Initial)
                 PendingResultSources.push_back(I);

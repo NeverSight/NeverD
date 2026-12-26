@@ -118,6 +118,13 @@ struct Statement {
   bool BoundModuleImport : 1 = false;
   /// This listing has no value to pass for the floating stack argument.
   bool MissingStackInput : 1 = false;
+  /// A call: an instruction of the function reads what it leaves in the
+  /// second integer result cell.
+  bool SecondRead : 1 = false;
+  /// A call of a function stated to return no more than the integer result
+  /// cell holds, or a floating result, or nothing: the second one then has
+  /// what the function left there, as any register a call may change.
+  bool OneResult : 1 = false;
   /// A call where the convention passes arguments on the stack: how many
   /// words of them the call lists. Their values follow the stack pointer
   /// among the statement's operands, the one at the stack pointer first.
@@ -783,6 +790,25 @@ private:
   /// that read it first since it was written.
   uint32_t FirstReader[16] = {};
   uint32_t ResultReader = 0;
+  /// What the first read of an integer result cell by the current
+  /// instruction found recorded of that cell, for one that turns out to
+  /// read only the bytes it writes back as they were.
+  struct ResultReadBefore {
+    uint32_t Instruction = 0;
+    uint32_t Reads = 0;
+    uint32_t Reader = 0;
+    /// The call whose result was first read by it, or NoStatement.
+    uint32_t Call = NoStatement;
+    uint8_t Uses = 0;
+    /// The cell's place in ResultUses.
+    uint8_t Place = 0;
+  } BeforeRead;
+  /// Forgets the current instruction's read of the integer result cell at
+  /// \p Place of ResultUses where that is the one read it made of the two.
+  void forgetResultRead(uint8_t Place);
+  /// Forgets it where \p Op of the instruction read the cell only for \p
+  /// Made, which is the same whatever the cell holds.
+  void forgetIdleRead(const WalkOp &Op, Value A, Value B, Value Made);
   /// Argument positions the block wrote and then read from another
   /// instruction, and those it read or wrote at all.
   uint16_t ReadSinceWritten = 0;

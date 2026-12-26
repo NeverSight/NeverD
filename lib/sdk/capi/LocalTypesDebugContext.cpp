@@ -1695,6 +1695,11 @@ std::string LocalTypesDebugContext::importName(va_t Addr) const {
 std::optional<FunctionSym> LocalTypesDebugContext::declared(va_t Entry) const {
   if (DeclarationReads)
     DeclarationReads->note(Entry);
+  return userDeclaration(Entry);
+}
+
+std::optional<FunctionSym>
+LocalTypesDebugContext::userDeclaration(va_t Entry) const {
   const auto Declaration = Declarations.find(Entry);
   if (Declaration == Declarations.end())
     return std::nullopt;

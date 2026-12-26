@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -108,11 +109,13 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   const unsigned Floats = Registers.positionalFloats();
   const uint16_t Set =
       S.ArgumentsWritten | (S.ArgumentsInherited & SetIn[S.Block]);
-  const uint16_t Holds = Set | [&] {
-    // The positions forwarded() numbers, as the snapshot numbers them.
-    const uint16_t Passed = forwarded(S);
-    return uint16_t((Passed & 0xff) | ((Passed >> 8) << Integers));
-  }();
+  // The positions forwarded() numbers, as the snapshot numbers them.
+  const auto Numbered = [&](uint16_t Mask) {
+    return static_cast<uint16_t>((Mask & 0xff) | ((Mask >> 8) << Integers));
+  };
+  const uint16_t Left = Numbered(leftAlone(S));
+  const uint16_t Passed = Left & Numbered(MayBePassed);
+  const uint16_t Holds = Set | Left;
   // The padding before an argument of two registers: an odd integer cell
   // that was not set, below two that were. Where it still holds what the
   // function was passed it may be an argument passed on instead, which it
@@ -134,6 +137,10 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
       S.A != NoValue && S.Block < UnreadIn.size()
           ? S.ArgumentsInherited & S.ArgumentsUntouched & UnreadIn[S.Block]
           : 0;
+  if (Registers.SharesArgumentPositions && !Later) {
+    countPositions(S, Set, Passed, Left, Carried, Shape);
+    return Shape;
+  }
   auto Count = [&](unsigned First, unsigned Cells) {
     unsigned Leading = 0, Proven = 0;
     while (Leading < Cells && (S.ArgumentsWritten >> (First + Leading)) & 1)
@@ -151,14 +158,105 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
         Proven = I + 1;
     return std::max({Leading, Proven, Ahead});
   };
+  // What only holds what a caller happened to leave is no argument.
+  const auto LeftOut = [&](unsigned First, unsigned From, unsigned To) {
+    uint8_t Mask = 0;
+    for (unsigned I = From; I < To && I < 8; ++I)
+      if ((((Left & ~Passed & ~Set) >> (First + I)) & 1))
+        Mask |= uint8_t(1) << I;
+    return Mask;
+  };
+  const unsigned IntegersNamed = Shape.Integers, FloatsNamed = Shape.Floats;
   Shape.Integers = std::max(Shape.Integers, Count(0, Integers));
   Shape.Floats = std::max(Shape.Floats, Count(Integers, Floats));
-  if (!Later)
+  if (!Later) {
+    if (passesItsObject(S))
+      Shape.Integers = std::max(Shape.Integers, 1u);
+    Shape.Skipped |= LeftOut(0, IntegersNamed, Shape.Integers);
+    Shape.FloatSkipped |= LeftOut(Integers, FloatsNamed, Shape.Floats);
     for (unsigned I = 1; I < Shape.Integers; I += 2)
       if (Padding(I))
         Shape.Skipped |= uint8_t(1) << I;
+  }
   sharedArgumentPositions(Registers, Shape);
   return Shape;
+}
+
+bool FunctionFlow::passesItsObject(const Statement &S) const {
+  if (S.A == NoValue || Registers.IntegerArguments.empty() ||
+      S.OperandCount == 0 || !Analyzing || &S < Analyzing->Statements.data() ||
+      &S >= Analyzing->Statements.data() + Analyzing->Statements.size())
+    return false;
+  // What an address wide value was read from.
+  const auto ReadFrom = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Load && N.Size == Registers.AddressBytes
+               ? N.A
+               : NoValue;
+  };
+  Value Table = ReadFrom(S.A);
+  if (Table == NoValue)
+    return false;
+  if (const ValueNode &N = Values.node(Table);
+      N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+      N.B != NoValue && Values.isConstant(N.B))
+    Table = N.A;
+  const Value Object = ReadFrom(Table);
+  return Object != NoValue && Object == Analyzing->operands(S)[0];
+}
+
+void FunctionFlow::countPositions(const Statement &S, uint16_t Set,
+                                  uint16_t Passed, uint16_t Left,
+                                  uint16_t Carried,
+                                  ArgumentShape &Shape) const {
+  const unsigned Integers = Registers.IntegerArguments.size();
+  const unsigned Positions =
+      std::min({Integers, Registers.positionalFloats(), 8u});
+  // The cells of a mask by position, of each kind.
+  struct ByPosition {
+    uint32_t Integer, Floating;
+    uint32_t either() const { return Integer | Floating; }
+  };
+  const auto Split = [&](uint16_t Mask) {
+    return ByPosition{Mask & lowWords(Positions),
+                      (uint32_t(Mask) >> Integers) & lowWords(Positions)};
+  };
+  const ByPosition Written = Split(S.ArgumentsWritten),
+                   Unread = Split(S.ArgumentsUnread),
+                   Ready = Split(S.ArgumentsUnread | Carried),
+                   Given = Split(Set), Own = Split(Passed),
+                   Holds = Split(Set | Left);
+  const bool Object = passesItsObject(S);
+  // A position is passed where it and each before it was set for the call;
+  // where nothing read what was set at it, and each before it holds
+  // something; or where the callee is known to take it.
+  const auto Leading = [](uint32_t Mask) { return llvm::countr_one(Mask); };
+  const unsigned Named = std::max(Shape.Integers, Shape.Floats);
+  const unsigned Count = std::max<unsigned>(
+      {Named, unsigned(Object), unsigned(Leading(Written.Integer)),
+       unsigned(Leading(Written.Floating)), unsigned(Leading(Ready.either())),
+       unsigned(llvm::bit_width(Unread.either() &
+                                lowWords(Leading(Holds.either()))))});
+  uint32_t Integer = lowWords(Shape.Integers) & ~uint32_t(Shape.Skipped);
+  uint32_t Floating =
+      lowWords(Shape.Floats) & ~uint32_t(floatingSkips(Registers, Shape));
+  // Which of its two registers has the argument: the one set for the call
+  // that nothing else read; the object of a virtual call; and before one
+  // that merely holds what the function was passed one that was set.
+  for (unsigned P = Named; P < Count; ++P) {
+    const uint32_t Bit = uint32_t(1) << P;
+    if ((Unread.Integer & Bit) ||
+        (!(Unread.Floating & Bit) &&
+         ((P == 0 && Object) || (Given.Integer & Bit) ||
+          (!(Given.Floating & Bit) && (Own.Integer & Bit)))))
+      Integer |= Bit;
+    else if ((Unread.Floating | Given.Floating | Own.Floating) & Bit)
+      Floating |= Bit;
+  }
+  Shape.Integers = llvm::bit_width(Integer);
+  Shape.Skipped = static_cast<uint8_t>(~Integer & lowWords(Shape.Integers));
+  Shape.Floats = llvm::bit_width(Floating);
+  Shape.FloatSkipped = static_cast<uint8_t>(~Floating & lowWords(Shape.Floats));
 }
 
 bool FunctionFlow::moved(Value V, uint32_t Cell, uint32_t Id,
@@ -412,6 +510,10 @@ void FunctionFlow::deferLaterReads(const FunctionGraph &Graph,
 }
 
 uint16_t FunctionFlow::forwarded(const Statement &S) const {
+  return leftAlone(S) & MayBePassed;
+}
+
+uint16_t FunctionFlow::leftAlone(const Statement &S) const {
   // A cell the block neither wrote nor lost to a call before the transfer,
   // and that nothing on any path to the block wrote, still holds what the
   // function was passed.
@@ -2005,30 +2107,25 @@ void FunctionFlow::reviseLiveness(const FunctionGraph &Graph,
     deferLaterReads(Graph, Body);
 }
 
-void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
-                           const CallFacts *Known) {
-  Facts = Known;
-  Analyzed = false;
-  EntryBlock = Graph.Entry;
-  // Which transfers go to functions whose facts are still to come, asked
-  // once for each.
-  LaterBody = nullptr;
-  if (Facts && Facts->Later) {
-    LaterStatement.assign(Body.Statements.size(), 0);
-    for (size_t I = 0; I < Body.Statements.size(); ++I)
-      LaterStatement[I] = later(Body.Statements[I]);
-    LaterBody = &Body;
-  }
-  // Every cell the function before this one gave a place, or found no
-  // place for, starts again as unread.
+void FunctionFlow::forgetCells() {
   for (uint32_t Cell : Tracked)
     CellIndex[Cell] = Unread;
   for (uint32_t Cell : Overflowed)
     CellIndex[Cell] = Unread;
   Tracked.clear();
   Overflowed.clear();
-  CellIndex.resize(Registers.CellCount, Unread);
+}
 
+bool FunctionFlow::carriesValue(uint32_t Cell) const {
+  return Cell == Registers.IntegerResult ||
+         Cell == Registers.IntegerResultHigh || Cell == Registers.FloatResult ||
+         Cell == Registers.ResultAddress ||
+         llvm::is_contained(Registers.IntegerArguments, Cell) ||
+         llvm::is_contained(Registers.FloatArguments, Cell);
+}
+
+uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
+                                    const FunctionBody &Body) {
   // Nodes are made after their operands, so one pass in order gives each
   // the cells it reads.
   const size_t Nodes = Values.size();
@@ -2092,7 +2189,46 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     Writes[Id] = Written;
     Rebinds[Id] = Reassigns[Id] = Written & ~Moved;
   }
+  return Results;
+}
 
+void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
+                           const CallFacts *Known) {
+  Facts = Known;
+  Analyzing = &Body;
+  Analyzed = false;
+  EntryBlock = Graph.Entry;
+  // Which transfers go to functions whose facts are still to come, asked
+  // once for each.
+  LaterBody = nullptr;
+  if (Facts && Facts->Later) {
+    LaterStatement.assign(Body.Statements.size(), 0);
+    for (size_t I = 0; I < Body.Statements.size(); ++I)
+      LaterStatement[I] = later(Body.Statements[I]);
+    LaterBody = &Body;
+  }
+  // Every cell the function before this one gave a place, or found no
+  // place for, starts again as unread.
+  forgetCells();
+  CellIndex.resize(Registers.CellCount, Unread);
+  uint64_t Results = collectCells(Graph, Body);
+  // One without a place counts as read where the function starts. Where the
+  // function names more than the masks have bits for, as one that works in
+  // wide vector registers does, those that carry arguments, a result or its
+  // address have the first: none of them is an argument for want of a bit.
+  if (llvm::any_of(Overflowed,
+                   [&](uint32_t Cell) { return carriesValue(Cell); })) {
+    llvm::SmallVector<uint32_t, 24> First;
+    for (const std::vector<uint32_t> *Named : {&Tracked, &Overflowed})
+      llvm::copy_if(*Named, std::back_inserter(First),
+                    [&](uint32_t Cell) { return carriesValue(Cell); });
+    forgetCells();
+    for (uint32_t Cell : First)
+      track(Cell);
+    Results = collectCells(Graph, Body);
+  }
+
+  const size_t Blocks = Graph.Blocks.size();
   // By block: the tracked cells that hold, where it ends, what a call left.
   auto LeftByCalls = [&](const BlockBody &B) {
     uint64_t Mask = 0;

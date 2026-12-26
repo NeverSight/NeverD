@@ -306,7 +306,8 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::settle(uint32_t Cell) {
           Values.bytes(Values.result(By, 0, 2 * Width), Low ? 0 : Width, Width);
     } else if (Cell == Registers.IntegerResult) {
       S.V = Values.result(By, 0, Width);
-    } else if (Cell == Registers.IntegerResultHigh) {
+    } else if (Cell == Registers.IntegerResultHigh &&
+               !Body->Statements[By].OneResult) {
       S.V = Values.result(By, 1, Width);
       Body->ReadSecondResults = true;
     } else if (Cell == Registers.FloatResult)
@@ -411,6 +412,11 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
     AddressRead = true;
   if (const uint8_t K = ResultPlace[Cell]; K != NoResult) {
     uint8_t &Use = ResultUses[K];
+    if (K != 1) {
+      if (BeforeRead.Instruction != Instruction)
+        BeforeRead = {Instruction, 0, ResultReader, NoStatement, Use, K};
+      ++BeforeRead.Reads;
+    }
     if (!(Use & (ResultWritten | ResultLeftByCall))) {
       Use |= ResultReadFirst;
     } else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction) {
@@ -423,8 +429,14 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
       if (const uint32_t Lost = lostTick(Cell);
           Lost != 0 && !(Cells[Cell].Touched && Cells[Cell].Stamp > Lost))
         if (Statement &Call = Body->Statements[lostBy(Cell)];
-            Call.Kind == StatementKind::Call)
-          Call.ResultRead = true;
+            Call.Kind == StatementKind::Call) {
+          if (!(K == 0 ? Call.ResultRead : Call.SecondRead))
+            BeforeRead.Call = lostBy(Cell);
+          if (K == 0)
+            Call.ResultRead = true;
+          else
+            Call.SecondRead = !Call.OneResult;
+        }
   }
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
@@ -438,6 +450,35 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
     if (!(ReadSinceWritten & Bit))
       FirstReader[Position - 1] = Instruction;
     ReadSinceWritten |= Bit;
+  }
+}
+
+void BlockEvaluator::forgetResultRead(uint8_t Place) {
+  if (BeforeRead.Instruction != Instruction || BeforeRead.Reads != 1 ||
+      BeforeRead.Place != Place)
+    return;
+  ResultUses[Place] = BeforeRead.Uses;
+  ResultReader = BeforeRead.Reader;
+  if (BeforeRead.Call != NoStatement) {
+    if (Place == 0)
+      Body->Statements[BeforeRead.Call].ResultRead = false;
+    else
+      Body->Statements[BeforeRead.Call].SecondRead = false;
+  }
+}
+
+void BlockEvaluator::forgetIdleRead(const WalkOp &Op, Value A, Value B,
+                                    Value Made) {
+  if (!Values.isConstant(Made))
+    return;
+  for (const auto &[Input, V] :
+       {std::pair(&Op.Inputs[0], A), std::pair(&Op.Inputs[1], B)}) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (Input->isReg() && !Values.isConstant(V) &&
+        Registers.locate(Input->Offset, Cell, Within) &&
+        ResultPlace[Cell] == BeforeRead.Place)
+      forgetResultRead(BeforeRead.Place);
   }
 }
 
@@ -573,8 +614,11 @@ bool BlockEvaluator::writeRegister(const NdVar &Var, Value V) {
     const CellState &S = Cells[Cell];
     Value Old = NoValue;
     if (S.V != NoValue && S.Part == 0 && S.Low == NoValue &&
-        Values.lowBytesWritten(V, Old, Low) && Old == S.V)
+        Values.lowBytesWritten(V, Old, Low) && Old == S.V) {
       Rest = restOf(Cell);
+      if (const uint8_t K = ResultPlace[Cell]; K == 0 || K == 2)
+        forgetResultRead(K);
+    }
     if (Rest == ValueGraph::LowOnly)
       V = Values.piece(Old, Low, 0, Rest);
   }
@@ -2154,8 +2198,12 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Op.NumInputs == 2 && (Values.node(A).Size != Op.Output.Size ||
                                 Values.node(B).Size != Op.Output.Size))
         level(Op, A, B);
-      if (!write(Op.Output,
-                 Values.operation(Op.Opcode, Op.Output.Size, A, B, C)))
+      const Value Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
+      // `or %edi, %eax` with every bit of edi set reads no result in eax.
+      if (Op.NumInputs == 2 && BeforeRead.Instruction == Instruction &&
+          BeforeRead.Reads == 1)
+        forgetIdleRead(Op, A, B, Made);
+      if (!write(Op.Output, Made))
         return fail("the operation " + std::string(ndOpName(Op.Opcode)) +
                     " at " + hex(Insn.Address) + " has no output");
       continue;
@@ -2529,9 +2577,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         // lets it.
         uint64_t Written = Unpreserved;
         if (Facts && Named)
-          if (const CalleeFacts *Callee = Facts->find(*Named, false);
-              Callee && Callee->WritesKnown)
-            Written &= Callee->Writes;
+          if (const CalleeFacts *Callee = Facts->find(*Named, false)) {
+            if (Callee->WritesKnown)
+              Written &= Callee->Writes;
+            if (const StatedFunction *Known = Callee->Stated)
+              Body->Statements[Id].OneResult =
+                  Known->Returns == StatedFunction::Result::Integer
+                      ? Known->ResultBytes <=
+                            Registers.cellBytes(Registers.IntegerResult)
+                      : Known->Returns != StatedFunction::Result::Unknown;
+          }
         // What is called returns with the module register as it found it.
         if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
             Registers.ModuleRegister < 64)
@@ -2713,6 +2768,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Tick = 0;
   ReadSinceWritten = 0;
   ArgumentsTouched = 0;
+  BeforeRead = {};
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
   AfterChecker = false;
@@ -2979,6 +3035,9 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
                   !(Cells[Cell].Touched && Cells[Cell].Stamp > lostTick(Cell))
               ? lostBy(Cell)
               : NoStatement;
+      if (K == 1 && Out.ResultOf[K] != NoStatement &&
+          Body->Statements[Out.ResultOf[K]].OneResult)
+        Out.ResultOf[K] = NoStatement;
     }
     // The halves of a value of two registers a call left are values of the
     // block's like any other: a later block reads each as its half.

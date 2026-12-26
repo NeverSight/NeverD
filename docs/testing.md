@@ -17577,7 +17577,21 @@ with an argument the code never reads, a call that passes what is stated and
 no more, a result stated as nothing, as a number and as four bytes, a
 statement the convention has no place for, code that reads more than is
 stated, an image with nothing stated, and the same text whole, by pages and
-through a reader. When a heading's width changes, run
+through a reader. Its x64 PE fixture `OpenCode` covers what is read where
+nothing is stated: a result register only a `sete`, an OR with every bit set
+or the bytes beside a narrow write name, the second result register after a
+function that does not write it, what a function hands back on one of its
+ways from one stated to return nothing, the register a position's argument is
+in, the object of a virtual call, a register the caller left that a stated
+function does not pass on, and a function that names more than 64 register
+cells. An AArch64 one covers a register that is both a result and an argument. `PDBProcedureSignatureTests.cpp` (`NeverDDebugInfoTests`) builds PDBs
+record by record: scalars, records by size and options, instance methods,
+constructors, virtual bases, folded entries, forward and conflicting
+declarations, variadic and empty argument lists, assembler modules and
+malformed records. `SessionFastPrototypeTests.cpp`
+(`NeverDSessionCAPITests`) reads a Fast page through the C API with a PDB,
+with the user's declaration in its place, and after the declaration is
+dropped. When a heading's width changes, run
 `fast_text_check.py --run` on optimized and unoptimized ELF code of both GCC
 and Clang: a heading narrower than its callers read passes every test of
 that function's own text.
