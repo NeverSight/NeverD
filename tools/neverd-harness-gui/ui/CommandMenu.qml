@@ -49,6 +49,7 @@ Popup {
     function dismiss() { dismissedText = inlineText }
     function restart() {
         choice = null
+        rows.singleStep = false
         rows.stopWheel()
         rows.currentIndex = rows.count ? 0 : -1
         rows.positionViewAtBeginning()
@@ -91,16 +92,17 @@ Popup {
     readonly property bool byLabel: searching && !!parts?.[2]
         && !editor.commands.some(c => c.key === query && c.acceptsText)
     readonly property string argument: !byLabel && parts && parts[2] ? parts[2] : ""
+    // Never treat a command argument as a word to mark in its description.
+    readonly property string labelQuery: byLabel ? commandText.slice(1).trim().toLowerCase()
+                                       : parts?.[2] === undefined ? query : ""
     // Leave paths, pasted multi-line text, and ordinary prose to the editor.
     // A complete local command stays local even after Escape or focus loss.
     readonly property bool local: searching || (!!parts && (!argument ||
         editor.commands.some(c => c.key === query)))
     readonly property var results: {
         if (!local || !parts) return []
-        if (byLabel) {
-            const label = commandText.slice(1).trim().toLowerCase()
-            return editor.commands.filter(c => c.label.toLowerCase().includes(label))
-        }
+        if (byLabel)
+            return editor.commands.filter(c => c.label.toLowerCase().includes(labelQuery))
         if (parts[2] !== undefined) {
             const command = editor.commands.find(c => c.key === query && c.acceptsText)
             if (command?.options) {
@@ -151,7 +153,7 @@ Popup {
             return true
         }
         if (!visible) return false
-        if (rows.navigate(event.key)) {
+        if (rows.navigate(event.key, event.isAutoRepeat)) {
             if (rows.currentIndex >= 0)
                 choice = {text: commandText, key: results[rows.currentIndex].key}
             return true
@@ -255,10 +257,12 @@ Popup {
         LayoutMirroring.enabled: appearance.rightToLeft
         LayoutMirroring.childrenInherit: true
         rowHeight: Theme.navigationHeight
+        selectionFill: Theme.pickerRow
         model: menu.results
         onHeightChanged: if (currentIndex >= 0)
             positionViewAtIndex(currentIndex, ListView.Contain)
         onModelChanged: {
+            singleStep = false
             // A different filter starts at the top. If /stop vanished while
             // selected, wait for another navigation key rather than run /new.
             if (!menu.local || menu.choice?.text !== menu.commandText) menu.choice = null
@@ -289,9 +293,13 @@ Popup {
             Accessible.selected: highlighted
             highlighted: ListView.isCurrentItem
             onClicked: menu.choose(modelData)
+            ThemedToolTip {
+                visible: row.hovered && !rows.scrolling && (token.truncated || detail.clipped)
+                text: token.truncated ? row.text : detail.fullText
+            }
             background: Rectangle {
                 radius: Theme.toolRadius
-                color: row.highlighted ? Theme.pickerRow : row.down ? Theme.pressed
+                color: row.highlighted ? "transparent" : row.down ? Theme.pressed
                      : row.hovered ? Theme.chip : "transparent"
                 border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
                 border.color: row.highlighted ? Theme.focusBorder : Theme.toolHoverBorder
@@ -305,30 +313,37 @@ Popup {
                     name: row.modelData.icon
                     opacity: row.modelData.token && name !== "check" ? 0 : 1
                     color: Theme.highContrast ? (row.highlighted ? Theme.pickerTitle : Theme.menuText)
-                         : Theme.workspaceInk(name)
+                         : name === "clock" ? Theme.draftInk : Theme.workspaceInk(name)
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
                 Label {
+                    id: token
                     textFormat: Text.PlainText
                     text: row.modelData.token || "/" + row.modelData.key
                     horizontalAlignment: Text.AlignLeft
                     elide: Text.ElideRight
                     color: row.highlighted ? Theme.pickerTitle : Theme.menuText
                     font.weight: Font.Medium
-                    Layout.preferredWidth: Math.min(Math.ceil(Theme.baseMetrics.advanceWidth("/progress")) + Theme.spaceMedium, row.width * 0.34)
+                    // One result has no column to line up with. Give its
+                    // translated description the space after the token.
+                    Layout.preferredWidth: Math.min(row.width * 0.34, rows.count === 1
+                        ? Math.ceil(implicitWidth) + Theme.spaceTiny
+                        : Math.ceil(Theme.baseMetrics.advanceWidth("/progress")) + Theme.spaceMedium)
                 }
-                Label {
-                    textFormat: Text.PlainText
-                    text: row.modelData.label
-                    font.pointSize: Theme.smallPointSize
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                    color: row.highlighted ? Theme.rowSelectedText : Theme.secondary
+                PickerLabel {
+                    id: detail
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: 0
-                    ThemedToolTip { visible: row.hovered && parent.truncated; text: parent.text }
+                    Layout.preferredWidth: 0
+                    secondary: true
+                    highlighted: row.highlighted
+                    fullText: row.modelData.label
+                    detailMatch: !!menu.labelQuery && !row.modelData.token
+                                 && !row.modelData.key.includes(menu.labelQuery)
+                                 && fullText.toLowerCase().includes(menu.labelQuery)
+                    words: detailMatch ? [menu.labelQuery] : []
+                    elide: Text.ElideRight
+                    color: !highlighted ? Theme.secondary
+                         : detailMatch && !Theme.highContrast ? Theme.filterMatch : Theme.rowSelectedText
                 }
                 Icon {
                     // Reserve the marker column so moving never re-elides a label.

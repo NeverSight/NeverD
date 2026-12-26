@@ -350,16 +350,18 @@ The workbench opens with the default desktop:
   Click or drag anywhere in the strip's row, including the space just above
   and below it;
 - **Functions** on the left, paged from the worker so a million functions cost
-  only their visible rows; import thunks and recognized library functions are
-  tinted. Ordinary functions use a quieter version of the tab's cube icon.
+  only their visible rows. Ordinary functions use a quieter version of the
+  tab's cube. A blue import arrow marks a thunk, and a recognized library
+  function has a teal name and a library icon. **Names** uses the same
+  markings. Only hover and selection shade a row; addresses, lengths and
+  symbol types keep the same contrast across kinds.
   The name takes the room the other columns leave, and the list shows
   as many of them as fit without a scroll bar: the start beside the name in
   the dock at its default width, then the length and the segment as it grows.
   The column the list is sorted by stays, and copying a row takes all of its
-  columns. A name that does not fit ends in an ellipsis and shows whole, with
-  its linkage name, in a tooltip; a cell too long for its column does the same
-  in the other list windows. A list with nothing to show says so over its
-  rows, "No results" when its filter matches nothing and "No items" otherwise.
+  columns. Hover over a shortened name for its full spelling and linkage
+  name. Other list windows also show the full cell on hover. An empty list
+  says "No results" when its filter matches nothing and "No items" otherwise.
   Each row shows the icon of what it is in the first column, as the
   rows of every list do: Names by kind (a function, a library function, an
   import or thunk, data or a string), Strings and Computed strings the string
@@ -1091,9 +1093,10 @@ filtering, click the funnel at the end of the status line, press Ctrl+F or
 start typing. The magnifier marks the filter field. Its clear button
 removes the query without closing the field. Click the funnel again or
 press Escape in the field to clear the filter and return to the list.
-The same control appears in the function, name and entry-point jump dialogs.
-**Jump
-anywhere** (G) takes an address, a name or an expression such as `main+0x10`
+When a matching name or string is too long, the list keeps the matching
+part in view if it fits. Copy still takes the whole value.
+
+**Jump anywhere** (G) takes an address, a name or an expression such as `main+0x10`
 and suggests names as you type. Beside the suggestions a disassembly preview
 shows where Enter goes, the chosen suggestion or else the typed expression, as
 in IDA; text that names nothing yet leaves the preview empty, and the typing
@@ -1107,8 +1110,9 @@ you type. Mark the same address again to edit the existing description.
 Cancel keeps it; confirming updates the same bookmark without replacing
 its note.
 
-Quick filters show waiting, loading/searching, sorting, elapsed time, result
-count, no-results and error states beside the filter. The progress strip shows
+The status line shows the quick filter's progress, elapsed time, result
+count or error. A search with no matches says so in the empty list.
+The progress strip shows
 scanned rows when the worker knows a total; otherwise it animates. **Cancel**
 stops the pending filter or page read and keeps loaded rows. **Retry**, scrolling
 or keyboard navigation resumes loading; further typing replaces the old search.
@@ -1559,12 +1563,15 @@ navigation are unaffected.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
-dock. Enter or **Jump** goes to the selected entry; Escape or Cancel leaves
-the current position unchanged. Ctrl+P, Ctrl+L and Ctrl+S likewise choose a
-function, name or segment in a separate dialog. The footer shows the target
-address even when the address column is out of view. In lists that support
-filtering, **Jump** waits for the current filter to take effect. Accepted
-jumps participate in the usual Escape / Ctrl+Enter navigation history.
+dock. Ctrl+P, Ctrl+L and Ctrl+S likewise choose a function, name or segment.
+The entry, function and name dialogs keep a filter above the list. Start
+typing to narrow the results. **↑/↓** and **Page Up/Down** move through
+the matches without leaving the field. While typing, **Esc** clears a nonempty field;
+press it again or choose **Cancel** to leave without jumping.
+
+The footer shows the target even if the address column is out of view.
+**Enter** or **Jump** goes to the selected row once the filter has taken
+effect. Accepted jumps use the usual Escape / Ctrl+Enter navigation history.
 
 **Edit → Export data** (Shift+E) exports the selected items in the text listing
 or selected Hex View bytes; without a selection it uses the current item.

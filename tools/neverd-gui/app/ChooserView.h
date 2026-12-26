@@ -159,8 +159,9 @@ private:
 class ChooserView final : public QWidget {
   Q_OBJECT
 public:
+  enum class Filter { OnDemand, Pinned };
   ChooserView(Session &session, const AddressSpace &space, ChooserKind kind,
-              QWidget *parent = nullptr);
+              QWidget *parent = nullptr, Filter filter = Filter::OnDemand);
   ChooserModel &model() { return *model_; }
   QTreeView *table() const { return table_; }
   QLineEdit *filterEditor() const { return filter_; }
@@ -223,6 +224,7 @@ private:
   unsigned commands_ = 0;
   ChooserModel *model_;
   QTreeView *table_;
+  const bool pinnedFilter_;
   /// Holds the filter with its margins, and hides with it.
   QWidget *filterRow_;
   QLineEdit *filter_;

@@ -110,7 +110,7 @@ In logical pixels, which Qt scales for the screen.
 | Title bar | 36 high; window controls 36 wide; the command center 24 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
 | Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
 | Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
-| List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
+| List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; dock filters below the list, jump filters above it | `theme.qss`; `kChooserViewFilterMargins` |
 | Scroll bar, status bar, progress | 12 wide without arrows, thumb paints 8 at rest and 12 on hover, drag or in high contrast; at least 22 high; a bar 4 high in `Accent` | `theme.qss` |
 | Icons | 16, drawn on a 16-pixel grid; Quick Start's line glyphs 24; About's brand mark matches the height of the two build lines | `kWorkbenchStyleSmallIconSize`, `kQuickStartDialogGlyphSize` |
 | Qt's file and font dialogs | At least 860 by 540 and 600 by 460 | `kWorkbenchStyleFileDialogSize`, `kWorkbenchStyleFontDialogSize` |
@@ -262,7 +262,7 @@ judge each change in the real window.
 - Every list shows each row's icon in the first column (`itemIcon` in
   `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
   Functions and Names by kind (`functions`,
-  `function_library`, `imports` for an import or thunk, `data_item`,
+  `function_library`, `imports` for an import, `function_thunk` for a thunk, `data_item`,
   `string_item`), Segments `segment`,
   Strings and Computed strings `string_item`, Imports `imports`, Exports
   `exports` or `entry` for an entry the loader names; String references,
@@ -491,9 +491,7 @@ judge each change in the real window.
   harmonized in OKLCH: each category keeps its hue while lightness and chroma
   stay within one band. Use a quieter blue for regular functions, which can
   fill almost the entire strip. Center 12 pixels of color in a 24-pixel
-  click and drag target. Row
-  tints for thunks and library functions carry about 40% less chroma than
-  their earlier values, so they mark rows without competing with the text.
+  click and drag target.
   Legend swatches are 8-pixel squares with a 2-pixel radius. Test each
   mapped class against the toolbar at 3:1 or better. Fit the six keys as
   complete rows, not five labels and a fragment. Measure with the actual
@@ -715,16 +713,28 @@ painting hover separately leaves two rows lit. Escape keeps the original value.
 A review on 2026-10-25 measured these in captures of the real window; each
 looked unfinished to the user once pointed out.
 
+- Reserve row fill for interaction. Use consistent marks in Functions and
+  Names. A library gets a distinct icon and name ink; a thunk gets the blue
+  import arrow even when both flags are set. Keep addresses, lengths, segments
+  and symbol types in `ChooserMetadata` regardless of kind. Check the
+  library between two ordinary rows with selection elsewhere, then hover
+  and select it. In high contrast, keep the icons distinct by shape.
 - Keep item text still. Horizontal padding in a `::item` rule applies only to
   the items the style sheet paints, the hovered and selected ones, so their
   text moved 2 pixels under the pointer. Item rules pad vertically only, and
   Qt's own text margin insets the text. A rule that makes every state drawable
   (a border or background on `::item`) also stops the base style painting
-  `Qt::BackgroundRole`, which the thunk and library rows use.
+  `Qt::BackgroundRole` for views which need it.
 - Where row and column headings meet, continue the header fill and its
   trailing and bottom rules through the select-all button. In narrow lists
   keep the low digits of plain addresses and hex lengths. For a segmented
   address keep the segment as well. Copy still gets the whole value.
+- In a filtered chooser, keep a literal hit visible before adding bidi
+  isolates. Use the same text area for elision and the hover test, excluding
+  the icon and style margins. Mark matches only on the corresponding page,
+  not while the previous rows wait for a new query. Never fetch more pages
+  to paint a hit. Check narrow names with identical prefixes, a string
+  containing markup, a mixed-direction label and high contrast.
 - Draw nothing where two scroll bars meet. Fusion's corner panel left an
   L-shaped outline beside every list with both bars;
   `QAbstractScrollArea::corner` is transparent, so the view shows through as
@@ -1427,10 +1437,14 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   and narrow widths, then open a file by dropping it onto the listing.
 - A list with no **matches** is different: keep the query editable and show
   the empty message outside the model. Return must not activate it.
-- A quick filter belongs in a **filterable** chooser's existing status line.
-  Its funnel and keyboard path operate on the same field. Leave the trailing
-  slot to Cancel or Retry during a read. Check both a dock and a nested
-  jump dialog, including clearing a zero-match filter. Size Jump to segment
+- Put the quick filter toggle in a filterable dock's status line. Share
+  one field with the keyboard path. Leave the trailing slot to Cancel or
+  Retry during a read. In **jump dialogs**, keep the field above the table
+  instead, without a second toggle. Check the first Down, Page Down and
+  continued typing without moving the caret. Esc clears a nonempty field,
+  then cancels. Return must wait for the current query. If the list does
+  not support filtering, Find must not open a dead field. Keep the no-match
+  message in the viewport and a count in the footer. Size Jump to segment
   from its eight sections, not the width of the function list.
 - In the command palette and Shortcuts, page through visible results
   without moving the text caret. Up and Down wrap in the palette. Leave
@@ -3389,8 +3403,10 @@ the workbench.
   Enter must not run an action. Escape returns to the original selection.
   Use one mark per group, not per binding. Keep a literal slash in
   Ctrl+/; separate native alternatives into adjacent keycaps of the same
-  height, stacking before a chord breaks. A quiet hover fill should guide
-  the eye from action to keys without grabbing focus. Check reduced motion,
+  height, stacking before a chord breaks. Search by the second shortcut in
+  both native and portable form. Mark just the matching cap and strengthen
+  its outline in high contrast. A quiet hover fill should guide the eye
+  from action to keys without grabbing focus. Check reduced motion,
   high contrast and a large font with a group icon on the viewport edge.
 - Align native key hints on the trailing edge of menus. Give action names
   the remaining space and expose clipped text on hover. On macOS distinguish
@@ -3433,11 +3449,22 @@ the workbench.
   too. Test arrows, completion, click, Escape, input-method composition, paths,
   the queue and side chat. Never dispatch a local action as a model request.
   Share the neutral popup selection with prompt history. Keep project
-  navigation one surface lower. Keep the slash token brighter than its description; use
-  color on the glyph rather than tinting the whole row. In high contrast
-  preserve the paired foreground and outline. In both chats select the
-  fourth result using the keyboard, hover the third and check that the
-  active command, return cue and hover fill remain distinct. Scroll past
+  navigation one surface lower. Keep the slash token brighter than its
+  description; use color on the glyph rather than tinting the whole row.
+  Use the two chat bubbles for switching chats (/resume and side chat
+  history), a single bubble for chat and the history clock for /rewind.
+  Keep a matching phrase visible in a clipped description, never a command
+  argument. Expose the full label on hover. Anchor each single-line picker
+  caption to its font baseline, not the tallest fallback glyph. In Arabic,
+  compare a plain word with one containing @ or square brackets; neither
+  the description nor the last row should drop below the token.
+  Align the tokens across rows. With only one result, leave the spare
+  column width for its translated description. Glide the selection only
+  for a visible single step. Test immediate Enter, key repeat, wraps and
+  reduced motion. In high contrast preserve the paired foreground and outline.
+  In both chats select the fourth result using the keyboard, hover the
+  third and check that the active command, return cue and hover fill
+  remain distinct. Scroll past
   the first page, then dismiss and reopen. Verify the glyphs against the
   same actions in the workspace menu, not only against each other.
 - Check both sidebar headings at zero, one and several items. The add

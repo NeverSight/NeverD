@@ -2006,7 +2006,7 @@ private slots:
                  {"bytes", "IconView"},
                  {"search_text", "IconSearch"},
                  {"functions", "IconList"},
-                 {"function_thunk", "IconList"},
+                 {"function_thunk", "IconNavigation"},
                  {"segments", "IconLibrary"},
                  {"patch_nop", "IconLibrary"},
                  {"patch_assemble", "IconNavigation"},

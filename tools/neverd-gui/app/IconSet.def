@@ -318,9 +318,10 @@ NEVERD_ICON_TONE("message_warning", Warning)
 NEVERD_ICON_TONE("message_critical", Error)
 
 // Follow a destination from the menu and toolbar to its tab and rows.
-// Ordinary functions keep the quiet teal; thunks keep the full teal.
+// Import thunks share the import arrow, not the ordinary function cube.
 NEVERD_ICON_TONE("hex", Library)
 NEVERD_ICON_TONE("imports", Navigation)
+NEVERD_ICON_TONE("function_thunk", Navigation)
 NEVERD_ICON_TONE("exports", Transform)
 NEVERD_ICON_TONE("segments", Library)
 NEVERD_ICON_TONE("data_item", Library)

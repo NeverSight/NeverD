@@ -2075,7 +2075,9 @@ ChatComposer {
   void slashCommandsKeepFocusAndStayOutOfTheSendQueue() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
-    appearance.refresh();
+    auto prefs = appearance.preferences();
+    prefs["interfacePx"] = 14;
+    QCOMPARE(appearance.save(prefs), QString{});
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("appearance", &appearance);
     engine.rootContext()->setContextProperty("windowFrame",
@@ -2090,11 +2092,13 @@ import NeverD.Harness
 ChatComposer {
     readonly property color currentFill: Theme.pickerRow
     readonly property color listFill: Theme.pickerPaper
+    readonly property color matchInk: Theme.filterMatch
     width: 340; height: 80; y: 340
     property string action: ""
     commands: [
         {key: "model", label: "Configure model", icon: "options", run: () => action = "model"},
-        {key: "memory", label: "Notes", icon: "file", run: () => action = "memory"},
+        {key: "memory", label: "Review the current project · Notes and decisions from earlier conversations",
+         icon: "file", run: () => action = "memory"},
         {key: "goal", label: "Objective", icon: "bookmark", acceptsText: true,
          run: value => action = "goal:" + value}
     ].concat(chatRunning ? [{key:"stop", label:"Stop", icon:"stop",
@@ -2157,19 +2161,39 @@ ChatComposer {
     key(Qt::Key_Up);
     auto *list = menu->property("contentItem").value<QQuickItem *>();
     QVERIFY(list);
-    auto *current = list->property("currentItem").value<QQuickItem *>();
-    QVERIFY(current);
-    auto *face = current->property("background").value<QQuickItem *>();
+    // Replacing the input can rebuild the delegates at the next polish.
+    // Measure a laid-out row, and never hold one through a model change.
+    QVERIFY(waitForFrame(window));
+    const auto current = [&] {
+      return list->property("currentItem").value<QQuickItem *>();
+    };
+    const auto selection = [&] {
+      return list->property("highlightItem").value<QQuickItem *>();
+    };
+    QVERIFY(current() && selection());
+    auto *face = current()->property("background").value<QQuickItem *>();
     QVERIFY(face);
-    // The popup sits on its own surface. Its neutral highlight must be
-    // distinct from this paper, not tied to the sidebar's resting fill.
+    // Move only the selection paper. The new command is active even
+    // while the highlight is catching up, with no second fill over it.
     auto *paper = menu->property("background").value<QQuickItem *>();
     QVERIFY(paper);
     QCOMPARE(paper->property("color").value<QColor>(),
              editor->property("listFill").value<QColor>());
-    QCOMPARE(face->property("color").value<QColor>(),
+    QCOMPARE(selection()->property("color").value<QColor>(),
              editor->property("currentFill").value<QColor>());
-    QVERIFY(paper->property("color") != face->property("color"));
+    QVERIFY(paper->property("color") != selection()->property("color"));
+    QCOMPARE(face->property("color").value<QColor>().alpha(), 0);
+    QVERIFY(!list->property("singleStep").toBool()); // Wrapped to the end.
+    auto *column = visibleItem(current(), "pickerDetail");
+    QVERIFY(column);
+    QVERIFY(column->width() > 0);
+    const auto columnWidth = column->width();
+    key(Qt::Key_Up);
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    QVERIFY(list->property("singleStep").toBool());
+    key(Qt::Key_Down);
+    QCOMPARE(list->property("currentIndex").toInt(), 2);
+    QTRY_VERIFY(current() && selection() && selection()->y() == current()->y());
     const auto tall = list->height();
     editor->setY(130);
     QTRY_VERIFY(list->height() < tall);
@@ -2178,6 +2202,21 @@ ChatComposer {
     QTRY_VERIFY(list->property("atYEnd").toBool());
     editor->setY(340);
     set("/NOTES");
+    // A narrow popup must say why this command matched a label. Neither
+    // the accessible command nor Tab should use the shortened spelling.
+    QVERIFY(waitForFrame(window));
+    QCOMPARE(list->property("count").toInt(), 1);
+    QVERIFY(current());
+    auto *detail = visibleItem(current(), "pickerDetail");
+    QVERIFY(detail);
+    QVERIFY(!list->property("singleStep").toBool());
+    QVERIFY(detail->property("text").toString().contains("Notes"));
+    // A single result gives the spare token width to the description.
+    QVERIFY(detail->width() > columnWidth);
+    QVERIFY(detail->property("text").toString().contains(QChar(0x2026)));
+    QCOMPARE(detail->property("color"), editor->property("matchInk"));
+    QVERIFY(current()->property("text").toString().endsWith(
+        "earlier conversations"));
     key(Qt::Key_Tab);
     QCOMPARE(text(), "/memory");
     key(Qt::Key_Escape);
@@ -4016,6 +4055,14 @@ private:
                side ? "/prompts " : "/progress");
       key(Qt::Key_Escape);
       QVERIFY(!menu->property("visible").toBool());
+      // Switching conversations is not rewinding the current one. The
+      // actions must also be distinct when all icons use the same ink.
+      editor->setProperty("text", side ? "/history" : "/resume");
+      QTRY_VERIFY(menu->property("opened").toBool() && currentGlyph());
+      QCOMPARE(currentGlyph()->property("name").toString(), "chats");
+      editor->setProperty("text", "/rewind");
+      QTRY_VERIFY(currentGlyph());
+      QCOMPARE(currentGlyph()->property("name").toString(), "clock");
       editor->setProperty("text", "/");
       QTRY_VERIFY(menu->property("opened").toBool());
       QCOMPARE(index(), 0);
@@ -5593,6 +5640,9 @@ private:
         const auto alternate = workspace.shortcutText("Ctrl+G");
 #endif
         QCOMPARE(other->property("text").toString(), alternate);
+        const auto hitInk = primary->property("color");
+        const auto quietInk = other->property("color");
+        QVERIFY(hitInk != quietInk);
         // A Label's boundingRect describes the glyphs, not the padded keycap.
         const auto frame = [](QQuickItem *item) {
           return item->mapRectToScene(QRectF(QPointF(), item->size()));
@@ -5614,6 +5664,12 @@ private:
         QTRY_COMPARE(track->opacity(), 0.0);
         search->setProperty("text", alternate);
         QTRY_VERIFY(find("shortcut:Ctrl+L"));
+        row = find("shortcut:Ctrl+L");
+        primary = visibleItem(row, "shortcutPrimary");
+        other = visibleItem(row, "shortcutAlternate");
+        QVERIFY(primary && other);
+        QCOMPARE(primary->property("color"), quietInk);
+        QCOMPARE(other->property("color"), hitInk);
         search->setProperty("text", workspace.shortcutText("Ctrl+Shift+P"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         search->setProperty("text", "ctrl + shift + p");
@@ -13711,6 +13767,48 @@ FormScrollView {
       QVERIFY(shown.contains("export"));
       QVERIFY2(!title->property("truncated").toBool(), qPrintable(shown));
     }
+  }
+
+  void pickerBaselineSurvivesMixedScripts() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    auto prefs = appearance.preferences();
+    prefs["language"] = "ar";
+    prefs["interfacePx"] = 18;
+    QCOMPARE(appearance.save(prefs), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/PickerLabel.qml")));
+    std::unique_ptr<QObject> label(component.createWithInitialProperties(
+        {{"fullText", QStringLiteral("جهد الاستدلال")},
+         {"words", QStringList{}},
+         {"highlighted", true},
+         {"secondary", true},
+         {"width", 168}}));
+    QVERIFY2(label, qPrintable(component.errorString()));
+    auto *slot = qobject_cast<QQuickItem *>(label.get());
+    QVERIFY(slot);
+    auto *detail = visibleItem(slot, "pickerDetail");
+    QVERIFY(detail);
+    // Punctuation can pull in a second font with much taller line metrics.
+    // Neither a new command nor its filtered excerpt should move the line.
+    const auto height = slot->implicitHeight();
+    const auto baseline = [&] {
+      return detail->y() + detail->baselineOffset();
+    };
+    const auto start = baseline();
+    QVERIFY(start > 0 && start < height);
+    slot->setProperty("fullText", QStringLiteral("إضافة سياق… · @"));
+    QCOMPARE(slot->implicitHeight(), height);
+    QCOMPARE(baseline(), start);
+    slot->setProperty("fullText",
+                      QStringLiteral("تصدير المحادثة · الحافظة أو [ملف]"));
+    slot->setProperty("words", QStringList{QStringLiteral("الحافظة")});
+    QVERIFY(detail->property("text").toString().contains(
+        QStringLiteral("الحافظة")));
+    QCOMPARE(slot->implicitHeight(), height);
+    QCOMPARE(baseline(), start);
   }
 
   void filteredPickerKeepsOriginalChoice() {

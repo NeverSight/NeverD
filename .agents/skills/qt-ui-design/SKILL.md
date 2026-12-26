@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.138"
+  version: "1.139"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep search hits legible in narrow choosers. Check the last row, full identifiers, mirrored shortcuts and changing live queries."
+  changelog: "Keep row color for selection, show what matched in a narrow cell and navigate without losing the filter. Distinguish alternative shortcuts and check immediate command activation."
 ---
 # Qt UI Design
 
@@ -25,7 +25,10 @@ the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Can you tell a jump from a list without color? Narrow the list until the
-addresses shorten. Check two rows with the same prefix. Compare Simplified
+addresses shorten. Filter two names with the same long prefix. Can you see
+the hit, tell the endings apart and still copy the full value? Press Down
+once in a jump filter and keep typing. Check the row and the caret. Search
+a shortcut with two alternatives by its second key. Compare Simplified
 Chinese on Traditional and Simplified Chinese desktops at the same scale.
 In the workbench chat, use **⋯** to detach, return, find, change text size
 and reopen the menu. Compare a long conversation and an empty card. Does

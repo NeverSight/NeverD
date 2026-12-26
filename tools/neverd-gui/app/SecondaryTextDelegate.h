@@ -7,6 +7,12 @@
 
 namespace neverd::gui {
 
+/// Change the ink, not the font. Lay out a single line so ligatures,
+/// right-to-left scripts and the baseline survive a change of query.
+void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,
+                   const QString &label, const QStringList &words,
+                   const QColor &ink, Qt::LayoutDirection direction);
+
 /// Draws an item's text with a dimmed secondary text, such as an address or
 /// a shortcut, at the item's trailing edge, as quick-pick lists describe their
 /// entries.  The secondary text is the item's SecondaryTextRole data.

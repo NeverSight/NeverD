@@ -511,7 +511,7 @@ Surface {
                              run: () => conversation.panelRequested("chat")},
                             {key: "files", icon: "folder", label: qsTr("Project files"), run: () => conversation.filesRequested()},
                             composer.renameCommand, composer.rewindCommand, composer.advisorCommand,
-                            {key: "resume", icon: "clock", label: qsTranslate("Main", "Search projects and conversations"),
+                            {key: "resume", icon: "chats", label: qsTranslate("Main", "Search projects and conversations"),
                              acceptsText: true, run: query => conversation.resumeRequested(query)},
                             composer.exportCommand, experts.command, experts.batchCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
                             {key: "progress", icon: "sync", label: qsTranslate("Main", "Analysis progress"),

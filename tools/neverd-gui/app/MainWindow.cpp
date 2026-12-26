@@ -5733,7 +5733,10 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   dialog->resize(::neverd::limits::gui_config::kLocationChooserDialogSize);
   dialog->setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(dialog);
-  auto *view = new ChooserView(session_, space_, kind, dialog);
+  auto *view = new ChooserView(session_, space_, kind, dialog,
+                               ChooserView::Filter::Pinned);
+  if (view->model().filterable())
+    new FilterNavigation(*view->filterEditor(), *view->table());
   view->setObjectName(QStringLiteral("locationChooserView"));
   view->table()->setSelectionMode(QAbstractItemView::SingleSelection);
   layout->addWidget(view);

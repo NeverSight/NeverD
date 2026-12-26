@@ -204,7 +204,7 @@ ColumnLayout {
                         effortMenu.command(() => view.effortRequested()),
                         {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                          acceptsText: true, run: query => composer.searchPrompts(query)},
-                        {key: "history", icon: "clock", label: qsTr("Side chat history"),
+                        {key: "history", icon: "chats", label: qsTr("Side chat history"),
                          run: () => chooser.popup.open()}
                     ].concat(composer.chatRunning ? [
                         {key: "stop", icon: "stop", label: qsTr("Stop and pause the queue"), run: () => view.chat.cancel()}

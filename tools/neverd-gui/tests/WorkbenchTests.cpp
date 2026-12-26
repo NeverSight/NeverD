@@ -3791,7 +3791,55 @@ private slots:
     QTRY_VERIFY(visibleDialog("locationChooser"));
     auto *dialog = visibleDialog("locationChooser");
     QVERIFY(!dialog->findChild<QToolButton *>("chooserFilterToggle"));
+    auto *segmentFilter = dialog->findChild<QLineEdit *>("chooserFilter");
+    QVERIFY(segmentFilter && !segmentFilter->isVisible());
+    auto *segments = dialog->findChild<ChooserView *>("locationChooserView");
+    QVERIFY(segments);
+    QTest::keyClick(segments->table(), Qt::Key_F, Qt::ControlModifier);
+    QVERIFY(!segmentFilter->isVisible());
     dialog->reject();
+  }
+
+  void jumpChooserFiltersInPlace() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "classic-jumps.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        bench.session.indexReady() && !bench.session.busy(), OpenTimeoutMs);
+    bench.action(ActionId::JumpFunction)->trigger();
+    QTRY_VERIFY(visibleDialog("locationChooser"));
+    QPointer<QDialog> dialog = visibleDialog("locationChooser");
+    auto *view = dialog->findChild<ChooserView *>("locationChooserView");
+    QVERIFY(view);
+    auto *field = view->filterEditor();
+    auto *table = view->table();
+    QTRY_VERIFY(table->hasFocus() && view->model().total() > 1);
+    QVERIFY(field->isVisible());
+    QVERIFY(field->mapTo(view, field->rect().bottomLeft()).y() < table->y());
+    QVERIFY(!view->findChild<QToolButton *>("chooserFilterToggle"));
+    const int top = table->y();
+    QTest::keyClick(table, Qt::Key_F);
+    QTRY_VERIFY(field->hasFocus());
+    QTest::keyClicks(field, "unction_");
+    QTRY_COMPARE(view->model().filter(), QStringLiteral("function_"));
+    QTRY_VERIFY(view->model().total() > 1 && !view->model().loading());
+    QCOMPARE(table->y(), top);
+    QCOMPARE(table->currentIndex().row(), 0);
+    field->setCursorPosition(3);
+    QTest::keyClick(field, Qt::Key_Down);
+    QCOMPARE(table->currentIndex().row(), 1);
+    QVERIFY(field->hasFocus());
+    QCOMPARE(field->cursorPosition(), 3);
+    QTest::keyClick(field, Qt::Key_Up);
+    QCOMPARE(table->currentIndex().row(), 0);
+    QTest::keyClick(field, Qt::Key_Escape);
+    QVERIFY(dialog && dialog->isVisible());
+    QVERIFY(field->hasFocus() && field->text().isEmpty());
+    QTRY_VERIFY(view->model().filter().isEmpty() && view->currentAddress());
+    QCOMPARE(table->y(), top);
+    QTest::keyClick(field, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog || !dialog->isVisible());
   }
 
   void jumpChooserWaitsForTheVisibleFilter() {
@@ -3814,6 +3862,9 @@ private slots:
     QVERIFY(!jump->isEnabled());
     QTest::keyClick(view->table(), Qt::Key_Return);
     QVERIFY(dialog && dialog->isVisible());
+    view->filterEditor()->setFocus();
+    QTest::keyClick(view->filterEditor(), Qt::Key_Return);
+    QVERIFY(dialog && dialog->isVisible() && view->filterEditor()->hasFocus());
     auto *target = dialog->findChild<QLabel *>("jumpTarget");
     QVERIFY(target);
     QTRY_VERIFY(jump->isEnabled() && target->isVisible());
@@ -4447,6 +4498,8 @@ private slots:
         QCOMPARE(dialog->parentWidget()->window(), owner);
         QCOMPARE(int(view->model().kind()), kind);
         QVERIFY(dialog->windowTitle().contains("Jump"));
+        QCOMPARE(view->filterEditor()->isVisible(), !filter.isEmpty());
+        QVERIFY(!view->findChild<QToolButton *>("chooserFilterToggle"));
         QCOMPARE(assembly->currentAddress(), std::optional<Address>(original));
         if (accept) {
           view->table()->setCurrentIndex(view->model().index(0, 0));
@@ -4459,7 +4512,12 @@ private slots:
                 dialog->grab().save(captures + (dark ? "/entries-dark.png"
                                                      : "/entries-light.png")));
           }
-          QTest::keyClick(view->table(), Qt::Key_Return);
+          if (typedFilter && dark) {
+            QVERIFY(view->filterEditor()->hasFocus());
+            QTest::keyClick(view->filterEditor(), Qt::Key_Return);
+          } else {
+            QTest::keyClick(view->table(), Qt::Key_Return);
+          }
         } else {
           QTest::keyClick(view->table(), Qt::Key_Escape);
         }
@@ -20285,7 +20343,10 @@ private slots:
     QTRY_VERIFY(!view.model().loading());
     QCOMPARE(status->text(), QString("1 item"));
     view.setFilterText("no-such-name");
-    QTRY_COMPARE(status->text(), QString("No results"));
+    auto *empty = view.findChild<QLabel *>("chooserEmpty");
+    QTRY_VERIFY(empty && empty->isVisible());
+    QCOMPARE(empty->text(), QString("No results"));
+    QCOMPARE(status->text(), QString("0 items"));
     view.setFilterText("function_");
     cancel->click();
     QCOMPARE(status->text(), QString("Search cancelled"));

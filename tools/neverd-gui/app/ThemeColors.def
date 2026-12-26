@@ -128,11 +128,6 @@ NEVERD_THEME_COLOR(NavCursorOutline, "#3B3B3B", "#000000", "#292929", "#000000")
 
 // Addresses and numeric columns support the row's name, not compete with it.
 NEVERD_THEME_COLOR(ChooserMetadata, "#626970", "#9BA3AC", "#292929", "#FFFFFF")
-// Choosers: row tints for import thunks and recognized library functions.
-NEVERD_THEME_COLOR(ChooserThunkRow, "#F8ECF7", "#312630", "#F8ECF7", "#312630")
-NEVERD_THEME_COLOR(ChooserLibraryRow, "#E7F6F3", "#1F2D2B", "#E7F6F3",
-                   "#1F2D2B")
-
 // Graph view.
 NEVERD_THEME_COLOR(GraphBackground, "#F3F3F3", "#181818", "#FFFFFF", "#000000")
 NEVERD_THEME_COLOR(GraphNodeBody, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")

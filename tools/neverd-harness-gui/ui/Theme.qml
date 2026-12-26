@@ -110,6 +110,7 @@ QtObject {
         switch (glyph) {
         case "plus":
         case "pin":
+        case "chats":
         case "comment": return activityInk
         case "options":
         case "settings":

@@ -144,33 +144,42 @@ SheetDialog {
         binding(workspace, qsTranslate("WorkspaceSettings", "Workspace settings"), "Ctrl+,"),
         binding(workspace, qsTr("Keyboard shortcuts"), "Ctrl+/")
     ]
-    readonly property var matches: {
-        const needle = query.text.trim().toLowerCase()
-        if (!needle) return bindings
+    readonly property string needle: query.text.trim().toLowerCase()
+    readonly property string chord: {
         // Match both the physical keycap and Qt's portable Return spelling.
-        let chord = needle.replace(/\s/g, "").replace("enter", "return").replace("↩", "↵")
+        let key = needle.replace(/\s/g, "").replace("enter", "return").replace("↩", "↵")
         if (Qt.platform.os === "osx")
-            chord = chord.replace(/^(?:cmd|command)\+/, "ctrl+")
-        // Keep both meanings of the same chord, but not longer chords:
-        // ⌘↵ also occurs inside ⇧⌘↵ and Ctrl+S is a prefix of Ctrl+Shift.
-        const exact = bindings.filter(row => row.sequence.toLowerCase() === chord
-            || row.alternate.toLowerCase() === chord
-            || row.keys.some(key => key.toLowerCase() === chord))
-        if (exact.length) return exact
+            key = key.replace(/^(?:cmd|command)\+/, "ctrl+")
+        return key
+    }
+    function keyMatches(row, index, exact) {
+        if (!chord || !row.keys[index]) return false
+        const portable = (index ? row.alternate : row.sequence).toLowerCase()
+        const nativeKey = row.keys[index].toLowerCase()
+        return exact ? portable === chord || nativeKey === chord
+                     : portable.includes(chord) || nativeKey.includes(chord)
+    }
+    // Keep both meanings of the same chord, but not longer chords:
+    // ⌘↵ also occurs inside ⇧⌘↵ and Ctrl+S is a prefix of Ctrl+Shift.
+    readonly property var exactKeys: chord
+        ? bindings.filter(row => keyMatches(row, 0, true) || keyMatches(row, 1, true)) : []
+    readonly property var matches: {
+        if (!needle) return bindings
+        if (exactKeys.length) return exactKeys
         return bindings.filter(row => row.label.toLowerCase().includes(needle)
             || row.group.toLowerCase().includes(needle)
-            || row.sequence.toLowerCase().includes(chord)
-            || row.alternate.toLowerCase().includes(chord)
-            || row.keys.some(key => key.toLowerCase().includes(chord)))
+            || keyMatches(row, 0, false) || keyMatches(row, 1, false))
     }
     component Keycap: Label {
+        id: cap
+        required property bool matched
         Layout.minimumWidth: Theme.navigationHeight
         Layout.fillHeight: true
         Layout.alignment: Qt.AlignRight
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
         font.pointSize: Theme.smallPointSize
-        color: Theme.text
+        color: matched ? Theme.filterMatch : Theme.text
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
         leftPadding: Theme.spaceSmall
@@ -178,9 +187,10 @@ SheetDialog {
         padding: 2
         background: Rectangle {
             radius: Theme.checkRadius
-            color: Theme.highContrast ? Theme.content : Theme.hover
-            border.width: Theme.highContrast ? 1 : 0
-            border.color: Theme.softLine
+            color: Theme.highContrast ? Theme.content
+                 : cap.matched ? Theme.tint(Theme.activityInk, 0.14) : Theme.hover
+            border.width: !Theme.highContrast ? 0 : cap.matched ? 2 : 1
+            border.color: cap.matched ? Theme.filterMatch : Theme.softLine
         }
     }
     header: SheetBar {
@@ -306,6 +316,7 @@ SheetDialog {
                                 id: first
                                 objectName: "shortcutPrimary"
                                 text: row.modelData.keys[0]
+                                matched: guide.keyMatches(row.modelData, 0, guide.exactKeys.length > 0)
                             }
                             Label {
                                 id: slash
@@ -318,6 +329,7 @@ SheetDialog {
                                 id: other
                                 objectName: "shortcutAlternate"
                                 text: row.modelData.keys[1] ?? ""
+                                matched: guide.keyMatches(row.modelData, 1, guide.exactKeys.length > 0)
                                 visible: text.length > 0
                             }
                         }

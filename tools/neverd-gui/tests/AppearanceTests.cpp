@@ -2578,6 +2578,63 @@ private slots:
     QCOMPARE(places->width(), chosen);
   }
 
+  void narrowChoosersShowTheMatchWithoutChangingTheValue_data() {
+    addControlThemes();
+  }
+
+  void narrowChoosersShowTheMatchWithoutChangingTheValue() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    const QString full =
+        QStringLiteral("Controller").repeated(12) + "Preview<Item>";
+    for (const auto kind : {ChooserKind::Functions, ChooserKind::Strings}) {
+      ChooserView view(session, space, kind);
+      auto *table = view.table();
+      view.resize(nameOnlyWidth(view) + 42, 220);
+      view.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&view));
+      view.setFilterText(QStringLiteral("pREview"));
+      auto &model = view.model();
+      QTRY_COMPARE(model.filter(), QStringLiteral("pREview"));
+      model.setLocalRows({QJsonObject{
+          {"display_name", full}, {"text", full}, {"address", "0x1800"}}});
+      const auto cell = model.index(0, kind == ChooserKind::Strings ? 3 : 0);
+      table->setCurrentIndex(cell);
+      QVERIFY(view.selectedText().contains(full));
+      QVERIFY(!table->fontMetrics()
+                   .elidedText(full, Qt::ElideRight,
+                               table->columnWidth(cell.column()))
+                   .contains("Preview"));
+      const auto showsHit = [&] {
+        const auto image =
+            table->viewport()->grab(table->visualRect(cell)).toImage();
+        // Skip the symbol on the leading edge. Probe the actual painted
+        // hit, not the full value which is available at every width.
+        const auto ink = theme.chrome("FilterMatch");
+        const int skip =
+            qCeil((table->iconSize().width() + 8) * image.devicePixelRatio());
+        for (int y = 0; y < image.height(); ++y)
+          for (int x = skip; x < image.width() - skip; ++x)
+            if (withinTolerance(image.pixelColor(x, y), ink, 12))
+              return true;
+        return false;
+      };
+      QVERIFY(showsHit());
+      table->clearSelection();
+      QVERIFY(showsHit());
+      // Rows from the preceding search remain during debounce, not its
+      // accents. A new query must not light up those old rows either.
+      view.setFilterText(QStringLiteral("Controller"));
+      QVERIFY(!showsHit());
+      QCOMPARE(cell.data().toString(), full);
+    }
+  }
+
   void longResultsKeepTheMatchedText() {
     const QFontMetricsF metrics(qApp->font());
     const QString prefix = QStringLiteral("DocumentHistory").repeated(5);
@@ -2869,8 +2926,15 @@ private slots:
       row.insert(QLatin1String(flag), true);
       rows[at] = row;
     }
+    // The worker calls a thunk into a library a thunk in Names, even
+    // when both flags are set in Functions.
+    rows.append(QJsonObject{{"thunk", true}, {"library", true}});
     auto &model = list.model();
     model.setLocalRows(rows);
+    ChooserModel names(session, space, ChooserKind::Names);
+    names.setLocalRows({QJsonObject{{"kind", "function"}},
+                        QJsonObject{{"kind", "library"}},
+                        QJsonObject{{"kind", "thunk"}}});
     const auto glyph = [&](int i) {
       return model.index(i, 0).data(Qt::DecorationRole).value<QIcon>();
     };
@@ -2887,6 +2951,21 @@ private slots:
       QCOMPARE(cube == header, theme.highContrast());
       QCOMPARE(glyph(1).cacheKey(), icon("function_library").cacheKey());
       QCOMPARE(glyph(2).cacheKey(), icon("function_thunk").cacheKey());
+      QCOMPARE(glyph(3).cacheKey(), glyph(2).cacheKey());
+      for (int i = 0; i < names.rowCount(); ++i) {
+        auto name = names.index(i, 0);
+        QCOMPARE(name.data(Qt::DecorationRole).value<QIcon>().cacheKey(),
+                 glyph(i).cacheKey());
+        QCOMPARE(name.data(Qt::ForegroundRole),
+                 model.index(i, 0).data(Qt::ForegroundRole));
+        QCOMPARE(names.index(i, 2).data(Qt::ForegroundRole).value<QColor>(),
+                 theme.color(ColorRole::ChooserMetadata));
+      }
+      // The glyph distinguishes the kind. Leave the row fill to hover
+      // and selection, even with adjacent library and import functions.
+      for (int row : {1, 2})
+        for (int col = 0; col < model.columnCount(); ++col)
+          QVERIFY(!model.index(row, col).data(Qt::BackgroundRole).isValid());
     }
   }
 
@@ -2987,8 +3066,11 @@ private slots:
       QCOMPARE(address, theme.color(ColorRole::ChooserMetadata));
       QVERIFY(contrast(address, page) >= 4.5);
       QVERIFY(!model.index(0, 0).data(Qt::ForegroundRole).isValid());
-      QCOMPARE(model.index(1, 2).data(Qt::ForegroundRole).value<QColor>(),
+      QCOMPARE(model.index(1, 0).data(Qt::ForegroundRole).value<QColor>(),
                theme.color(ColorRole::ListingLibraryName));
+      for (int i = 1; i < model.columnCount(); ++i)
+        QCOMPARE(model.index(1, i).data(Qt::ForegroundRole).value<QColor>(),
+                 address);
       if (theme.highContrast())
         QCOMPARE(address, theme.chrome("Text"));
       else
@@ -4373,7 +4455,9 @@ private slots:
         QJsonObject{{"display_name", "foo"},
                     {"linkage_name", "_Z3foov"},
                     {"address", "0x3000"}},
-        QJsonObject{{"display_name", "bar"}, {"address", "0x4000"}}});
+        QJsonObject{{"display_name", "bar"}, {"address", "0x4000"}},
+        QJsonObject{{"display_name", "<b>Preview</b>" + longName},
+                    {"address", "0x5000"}}});
     list.resize(302, 300);
     list.show();
     QVERIFY(QTest::qWaitForWindowExposed(&list));
@@ -4394,6 +4478,7 @@ private slots:
                                QStringLiteral("_ZNSt7__cxx1112basic_string"));
     QCOMPARE(tooltipOf(2), QStringLiteral("_Z3foov"));
     QCOMPARE(tooltipOf(3), QString());
+    QVERIFY(tooltipOf(4).contains("&lt;b&gt;Preview&lt;/b&gt;"));
     QToolTip::hideText();
   }
 

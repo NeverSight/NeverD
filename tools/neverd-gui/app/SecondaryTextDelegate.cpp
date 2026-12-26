@@ -18,10 +18,7 @@
 #include <utility>
 
 namespace neverd::gui {
-namespace {
 
-/// Change the ink, not the font. Lay out a single line so ligatures,
-/// right-to-left scripts and the baseline survive a change of query.
 void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,
                    const QString &label, const QStringList &words,
                    const QColor &ink, Qt::LayoutDirection direction) {
@@ -54,8 +51,6 @@ void paintFiltered(QPainter &painter, const QRect &rect, const QFont &font,
   layout.draw(&painter, origin.topLeft(), marks);
   painter.restore();
 }
-
-} // namespace
 
 SecondaryTextDelegate::SecondaryTextDelegate(std::optional<QFont> font,
                                              QObject *parent, Hint hint,

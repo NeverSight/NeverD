@@ -989,6 +989,7 @@ Search for an action, group or key combination. Both the displayed keys and
 text such as **Ctrl+Shift+P** work. Use **↑/↓** or **Page Up/Down** to scroll.
 Hover over a row to see which keys go with the action. Two keycaps on
 one row are alternatives: use either shortcut, not both in sequence.
+Searching by key marks the matching shortcut, not its alternative.
 The guide is read-only: **Enter** never runs the matching command. **Esc**
 takes you back to the draft with its selection intact.
 
@@ -999,7 +1000,9 @@ You can also type several words from a translated command label there.
 **Esc** returns to the draft and its selection. If you're already typing a
 slash command, the shortcut reopens its suggestions instead.
 
-Filter by command name or translated label. Use **↑/↓** to wrap through the list,
+Filter by command name or translated label. A narrow menu shows the matching
+part of a long description. Hover to read the full text.
+Use **↑/↓** to wrap through the list,
 **Page Up/Down** to move a page without wrapping, **Tab** to complete,
 **Enter** or a click to choose, and **Esc** to dismiss without losing the draft.
 Progress updates keep your selection and scroll position. When the edit menu

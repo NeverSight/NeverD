@@ -12,14 +12,21 @@ Item {
     property bool detailMatch: false
     property alias font: label.font
     property alias horizontalAlignment: label.horizontalAlignment
-    readonly property alias color: label.color
+    property alias color: label.color
+    property alias elide: label.elide
     readonly property bool clipped: label.truncated || label.text !== fullText
-    implicitHeight: label.implicitHeight
+
+    // One line, even if punctuation brings in a taller fallback font.
+    // Anchor the ink, not the fallback's line box, to the row.
+    FontMetrics { id: metrics; font: label.font }
+    implicitHeight: Math.ceil(metrics.height)
+    baselineOffset: Math.round((height - metrics.height) / 2 + metrics.ascent)
 
     Text {
         id: label
         objectName: slot.secondary ? "pickerDetail" : "pickerTitle"
-        anchors.fill: parent
+        width: slot.width
+        anchors.baseline: slot.baseline
         // Share Quick Text's half-point grid with the excerpt measurement.
         font.pointSize: Math.round((slot.secondary ? Theme.smallPointSize : Theme.basePointSize) * 2) / 2
         text: slot.words.length && slot.width > 0

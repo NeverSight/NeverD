@@ -7,11 +7,14 @@
 #include "BidiText.h"
 #include "DiagnosticText.h"
 #include "DialogReturnKey.h"
+#include "EmptyState.h"
+#include "FilterExcerpt.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "KeepTranslated.h"
 #include "Language.h"
 #include "ModelessDialog.h"
+#include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "ShortcutHint.h"
 #include "ShrinkableRow.h"
@@ -25,6 +28,7 @@
 #include <QDialogButtonBox>
 #include <QFontInfo>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -152,10 +156,19 @@ QVector<ChooserModel::Column> columnsOf(ChooserKind kind) {
   return columns;
 }
 
-bool isLibrary(const QJsonObject &function) {
-  return function.value("library").toBool() ||
-         function.value("display_origin").toString() ==
-             QLatin1String("recognition");
+// Names receives the kind directly. Apply the same priority in Functions
+// for a thunk which also has a library match.
+QString symbolKind(ChooserKind list, const QJsonObject &row) {
+  if (list == ChooserKind::Names)
+    return row.value("kind").toString();
+  if (list != ChooserKind::Functions)
+    return {};
+  if (row.value("thunk").toBool())
+    return QStringLiteral("thunk");
+  if (row.value("library").toBool() ||
+      row.value("display_origin").toString() == QLatin1String("recognition"))
+    return QStringLiteral("library");
+  return QStringLiteral("function");
 }
 
 QString flagLetter(const QString &flags, int index, QChar letter) {
@@ -790,13 +803,8 @@ namespace {
 QIcon itemIcon(const ChooserModel &list, const QJsonObject &row) {
   switch (list.kind()) {
   case ChooserKind::Functions:
-    if (isLibrary(row))
-      return icon(QStringLiteral("function_library"));
-    if (row.value("thunk").toBool())
-      return icon(QStringLiteral("function_thunk"));
-    return rowIcon(QStringLiteral("functions"));
   case ChooserKind::Names: {
-    const QString what = row.value("kind").toString();
+    const QString what = symbolKind(list.kind(), row);
     if (what == QLatin1String("library"))
       return icon(QStringLiteral("function_library"));
     if (what == QLatin1String("thunk"))
@@ -867,20 +875,15 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
       return itemIcon(*this, object);
     return {};
   case Qt::ForegroundRole:
-    if (kind_ == ChooserKind::Functions && isLibrary(object))
+    // Keep the kind on the symbol, not across every address and size.
+    if (column.format == Format::Name &&
+        symbolKind(kind_, object) == QLatin1String("library"))
       return Theme::instance().color(ColorRole::ListingLibraryName);
     if (codeFormat(column.format) || column.format == Format::Decimal ||
-        column.format == Format::SegmentOf || column.format == Format::Encoding)
+        column.format == Format::SegmentOf ||
+        column.format == Format::Encoding ||
+        (kind_ == ChooserKind::Names && column.field == QLatin1String("kind")))
       return Theme::instance().color(ColorRole::ChooserMetadata);
-    return {};
-  case Qt::BackgroundRole:
-    // Import thunks and library code stand out, as in classic function lists.
-    if (kind_ == ChooserKind::Functions) {
-      if (object.value("thunk").toBool())
-        return Theme::instance().color(ColorRole::ChooserThunkRow);
-      if (isLibrary(object))
-        return Theme::instance().color(ColorRole::ChooserLibraryRow);
-    }
     return {};
   case Qt::FontRole:
     if (codeFormat(column.format))
@@ -933,8 +936,54 @@ QModelIndex rowAnchor(const QTreeView &table, int row) {
 /// row says of itself (a function's linkage name).
 class ChooserDelegate final : public QStyledItemDelegate {
 public:
-  ChooserDelegate(const ChooserModel &model, QTreeView *table)
-      : QStyledItemDelegate(table), model_(model), table_(table) {}
+  ChooserDelegate(const ChooserModel &model, QTreeView *table,
+                  QLineEdit *filter)
+      : QStyledItemDelegate(table), model_(model), table_(table) {
+    // The worker searches a single substring, including any interior spaces.
+    // Retire old marks while its next page is still waiting for debounce.
+    connect(filter, &QLineEdit::textChanged, this, [this](const QString &text) {
+      const bool marked = matchesPage();
+      const auto word = text.trimmed();
+      words_.clear();
+      if (!word.isEmpty())
+        words_.append(word);
+      if (marked || matchesPage())
+        table_->viewport()->update();
+    });
+  }
+
+  void paint(QPainter *painter, const QStyleOptionViewItem &option,
+             const QModelIndex &index) const override {
+    using Format = ChooserModel::Format;
+    QStyleOptionViewItem item(option);
+    initStyleOption(&item, index);
+    const auto format = model_.column(index.column()).format;
+    const auto *style = table_->style();
+    // Address and length columns keep their own alignment and elision.
+    // Never shape a second copy of a cell that does not contain a hit.
+    if (matchesPage() && (item.state & QStyle::State_Enabled) &&
+        (format == Format::Name || format == Format::Literal ||
+         format == Format::Text) &&
+        item.text.contains(words_.front(), Qt::CaseInsensitive)) {
+      const auto slot = textSlot(item);
+      auto label = filterExcerpt(item.text, words_, QFontMetricsF(item.font),
+                                 slot.width(), item.textElideMode);
+      // Isolate after cutting so a suffix keeps both direction marks.
+      if (leftToRightFormat(format))
+        label = leftToRight(label);
+      item.text.clear();
+      style->drawControl(QStyle::CE_ItemViewItem, &item, painter, table_);
+      const auto ink = item.state & QStyle::State_Selected
+                           ? Theme::instance().chrome("ListSelectionText")
+                           : item.palette.color(QPalette::Text);
+      paintFiltered(*painter, slot, item.font, label, words_, ink,
+                    item.direction);
+      return;
+    }
+    if (leftToRightFormat(format))
+      item.text = leftToRight(item.text);
+    style->drawControl(QStyle::CE_ItemViewItem, &item, painter, table_);
+  }
 
   bool helpEvent(QHelpEvent *event, QAbstractItemView *view,
                  const QStyleOptionViewItem &option,
@@ -942,11 +991,9 @@ public:
     if (event->type() == QEvent::ToolTip && index.isValid()) {
       QStyleOptionViewItem item(option);
       initStyleOption(&item, index);
-      const QString text = index.data(Qt::DisplayRole).toString();
-      const QRect room = view->style()->subElementRect(
-          QStyle::SE_ItemViewItemText, &item, view);
-      const bool clipped =
-          item.fontMetrics.horizontalAdvance(text) > room.width();
+      const QString &text = item.text;
+      const bool clipped = QFontMetricsF(item.font).horizontalAdvance(text) >
+                           textSlot(item).width();
       if (model_.column(index.column()).format ==
               ChooserModel::Format::Literal &&
           (clipped || table_->header()->hiddenSectionCount())) {
@@ -968,11 +1015,15 @@ public:
             view->viewport(), item.rect);
         return true;
       }
-      if (clipped) {
-        const QString besides = index.data(Qt::ToolTipRole).toString();
+      const QString besides = index.data(Qt::ToolTipRole).toString();
+      if (clipped || !besides.isEmpty()) {
+        const auto tip = !clipped ? besides
+                         : besides.isEmpty()
+                             ? text
+                             : text + QLatin1Char('\n') + besides;
         QToolTip::showText(
             event->globalPos(),
-            besides.isEmpty() ? text : text + QLatin1Char('\n') + besides,
+            Qt::mightBeRichText(tip) ? Qt::convertFromPlainText(tip) : tip,
             view->viewport(), item.rect);
         return true;
       }
@@ -985,8 +1036,6 @@ protected:
                        const QModelIndex &index) const override {
     QStyledItemDelegate::initStyleOption(option, index);
     const auto format = model_.column(index.column()).format;
-    if (leftToRightFormat(format))
-      option->text = leftToRight(option->text);
     // Keep a segment's name as well as the low digits. In a column of
     // plain addresses or hex lengths, elide the leading padding first.
     if (format == ChooserModel::Format::SegmentAddress)
@@ -1004,8 +1053,21 @@ protected:
   }
 
 private:
+  bool matchesPage() const {
+    return !words_.isEmpty() && words_.front() == model_.filter();
+  }
+
+  QRect textSlot(const QStyleOptionViewItem &item) const {
+    const auto *style = table_->style();
+    const int inset =
+        style->pixelMetric(QStyle::PM_FocusFrameHMargin, &item, table_) + 1;
+    return style->subElementRect(QStyle::SE_ItemViewItemText, &item, table_)
+        .adjusted(inset, 0, -inset, 0);
+  }
+
   const ChooserModel &model_;
   const QTreeView *table_;
+  QStringList words_;
 };
 } // namespace
 
@@ -1014,13 +1076,15 @@ private:
 //===----------------------------------------------------------------------===//
 
 ChooserView::ChooserView(Session &session, const AddressSpace &space,
-                         ChooserKind kind, QWidget *parent)
+                         ChooserKind kind, QWidget *parent, Filter filter)
     : QWidget(parent), session_(session),
       model_(new ChooserModel(session, space, kind, this)),
-      table_(new QTreeView(this)), filterRow_(new QWidget(this)),
-      filter_(makeFilterEdit(filterRow_)),
-      empty_(new QLabel(table_->viewport())), status_(new QLabel(this)),
-      progress_(new ProgressStrip(this)),
+      table_(new QTreeView(this)),
+      pinnedFilter_(filter == Filter::Pinned && model_->filterable()),
+      filterRow_(new QWidget(this)), filter_(makeFilterEdit(filterRow_)),
+      empty_(new EmptyStateLabel({}, icon(QStringLiteral("search_text")),
+                                 table_->viewport())),
+      status_(new QLabel(this)), progress_(new ProgressStrip(this)),
       cancel_(new QPushButton(tr("Cancel"), this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
@@ -1092,7 +1156,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     });
   }
   table_->setModel(model_);
-  table_->setItemDelegate(new ChooserDelegate(*model_, table_));
+  table_->setItemDelegate(new ChooserDelegate(*model_, table_, filter_));
   if (detailsButton_) {
     // Conditions… describes the chosen row: faint until one is chosen, and
     // again when new rows replace it (a reset chooses none and says nothing).
@@ -1122,7 +1186,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   // the rows' area and out of the way of the pointer.
   empty_->setObjectName(QStringLiteral("chooserEmpty"));
   empty_->setProperty("emptyState", true);
-  empty_->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+  empty_->setAlignment(Qt::AlignCenter);
   empty_->setWordWrap(true);
   empty_->setAttribute(Qt::WA_TransparentForMouseEvents);
   empty_->hide();
@@ -1133,11 +1197,19 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   filter_->setObjectName(QStringLiteral("chooserFilter"));
   filter_->installEventFilter(this);
   auto *filterRow = new QHBoxLayout(filterRow_);
-  filterRow->setContentsMargins(
-      ::neverd::limits::gui_config::kChooserViewFilterMargins);
   filterRow->addWidget(filter_);
-  filterRow_->setVisible(false);
-  layout->addWidget(filterRow_);
+  if (pinnedFilter_) {
+    // A jump dialog is a picker: leave the query above the headings so
+    // typing the first character does not move or cover a result.
+    filterRow->setContentsMargins(
+        0, 0, 0, ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
+    layout->insertWidget(0, filterRow_);
+  } else {
+    filterRow->setContentsMargins(
+        ::neverd::limits::gui_config::kChooserViewFilterMargins);
+    filterRow_->hide();
+    layout->addWidget(filterRow_);
+  }
   progress_->setObjectName(QStringLiteral("chooserProgress"));
   progress_->setAccessibleName(tr("Search progress"));
   layout->addWidget(progress_);
@@ -1156,7 +1228,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   statusLine->addWidget(status_, 1);
   // Share the end of the status line with Cancel and Retry. A quick filter
   // should be discoverable without reserving a toolbar above every table.
-  if (model_->filterable()) {
+  if (model_->filterable() && !pinnedFilter_) {
     filterToggle_ = new QToolButton(this);
     filterToggle_->setObjectName(QStringLiteral("chooserFilterToggle"));
     filterToggle_->setAutoRaise(true);
@@ -1316,6 +1388,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   }
   keepTranslated(*this, [this] {
     filter_->setPlaceholderText(tr("Quick filter"));
+    filter_->setAccessibleName(filter_->placeholderText());
     if (filterToggle_) {
       filterToggle_->setAccessibleName(filter_->placeholderText());
       filterToggle_->setToolTip(
@@ -1653,9 +1726,7 @@ void ChooserView::updateStatus() {
   if (current.isValid())
     status_->setText(tr("Line %1 of %2").arg(current.row() + 1).arg(total));
   else
-    status_->setText(!total && !model_->filter().isEmpty() ? tr("No results")
-                     : total == 1 ? tr("1 item")
-                                  : tr("%n items", "", total));
+    status_->setText(total == 1 ? tr("1 item") : tr("%n items", "", total));
 }
 
 void ChooserView::offerFirstBookmark(QAction *mark) {
@@ -1699,14 +1770,22 @@ void ChooserView::placeEmptyState() {
   const QRect area = table_->viewport()->rect();
   const int margin = ::neverd::limits::gui_config::kChooserViewEmptyMargin;
   const int width = std::max(0, area.width() - 2 * margin);
+  if (!model_->filter().isEmpty()) {
+    // Give the search mark only spare space. A short split still gets the
+    // message, and the footer reports the count instead of repeating it.
+    if (firstBookmark_)
+      firstBookmark_->hide();
+    empty_->setGeometry(margin, 0, width, area.height());
+    return;
+  }
   const int height = empty_->heightForWidth(width);
   // The action belongs to the empty viewport, never to the model. Keep
-  // the message alone when a filter is active or the pane is too small.
+  // the message alone when the pane is too small.
   int blockHeight = height;
   if (firstBookmark_) {
     const QSize button = firstBookmark_->sizeHint();
     const int gap = ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
-    const bool fits = model_->filter().isEmpty() && button.width() <= width &&
+    const bool fits = button.width() <= width &&
                       height + gap + button.height() <= area.height();
     if (fits) {
       blockHeight += gap + button.height();
@@ -1811,6 +1890,15 @@ bool ChooserView::eventFilter(QObject *object, QEvent *event) {
   if (event->type() != QEvent::KeyPress)
     return QWidget::eventFilter(object, event);
   auto *key = static_cast<QKeyEvent *>(event);
+  if (pinnedFilter_ && object == filter_) {
+    // The dialog handles navigation and acceptance. The first Escape
+    // clears a query in place; with an empty field it closes the dialog.
+    if (key->key() == Qt::Key_Escape && !filter_->text().isEmpty()) {
+      filter_->clear();
+      return true;
+    }
+    return false;
+  }
   if (object == filter_ && key->key() == Qt::Key_Escape) {
     closeFilter();
     return true;
@@ -1823,7 +1911,7 @@ bool ChooserView::eventFilter(QObject *object, QEvent *event) {
     return key->key() == Qt::Key_Down;
   }
   if (object == table_) {
-    if (key->matches(QKeySequence::Find)) {
+    if (model_->filterable() && key->matches(QKeySequence::Find)) {
       focusFilter();
       return true;
     }
