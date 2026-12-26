@@ -4,12 +4,14 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Concrete symbolic execution of original x86/x64 stack instructions.
+/// Stack-frame inference and symbolic execution of x86/x64 stack instructions.
 //===----------------------------------------------------------------------===//
 
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/symbolic/SymExec.h"
 
@@ -23,6 +25,55 @@ using namespace neverd;
 using namespace neverd::symbolic;
 
 namespace {
+
+TEST(X86StackMemory, IndexedRedZoneUsesItsPredecessorsStackDepth) {
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const NdVar SP = NdVar::reg(TRI.StackPointer, TRI.PointerSize);
+  const NdVar Addr = NdVar::tmp(TmpBase, TRI.PointerSize);
+  LowFunc Low;
+  Low.Entry = 0x1000;
+  Low.Name = "indexed_red_zone_after_epilogue";
+  Low.Blocks.resize(3);
+  for (int I = 0; I != 3; ++I) {
+    Low.Blocks[I].Id = I;
+    Low.Blocks[I].StartAddr = Low.Entry + 16 * I;
+  }
+  auto &Entry = Low.Blocks[0];
+  auto &Exit = Low.Blocks[1];
+  auto &Body = Low.Blocks[2];
+  Entry.Succs = {1, 2};
+  Exit.Preds = {0, 2};
+  Body.Preds = {0};
+  Body.Succs = {1};
+  auto Arithmetic = [](LowBlock &Block, NdOp Opcode, NdVar Out, NdVar A,
+                       NdVar B) {
+    LowOp Op;
+    Op.Opcode = Opcode;
+    Op.Output = Out;
+    Op.addInput(A);
+    Op.addInput(B);
+    Block.Ops.push_back(Op);
+  };
+  const NdVar Saved = NdVar::cst(24, TRI.PointerSize);
+  Arithmetic(Entry, NdOp::INT_SUB, SP, SP, Saved);
+  // The epilogue is earlier in memory, but does not precede Body in the CFG.
+  Arithmetic(Exit, NdOp::INT_ADD, SP, SP, Saved);
+  LowOp Ret;
+  Ret.Opcode = NdOp::RETURN;
+  Exit.Ops.push_back(Ret);
+  Arithmetic(Body, NdOp::INT_ADD, Addr, SP,
+             NdVar::reg(TRI.IntParamRegs.front(), TRI.PointerSize));
+  Arithmetic(Body, NdOp::INT_SUB, Addr, Addr, NdVar::cst(128, TRI.PointerSize));
+  LowOp Store;
+  Store.Opcode = NdOp::STORE;
+  Store.addInput(Addr);
+  Store.addInput(NdVar::cst(1, 4));
+  Body.Ops.push_back(Store);
+
+  MedFunc Med = LowToMedConverter().convert(Low, Arch::X64);
+  EXPECT_EQ(Med.FrameSize, 152);
+  EXPECT_EQ(Med.FrameHeadroom, 0);
+}
 
 constexpr uint64_t InitialSp = 0x7800;
 constexpr uint64_t Frame = 0x7300;
