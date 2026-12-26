@@ -29,6 +29,33 @@ def executable(code: bytes, writable: bool = False, base: int = 0x400000) -> byt
     return image.ljust(0x3000, b"\0") if writable else image
 
 
+def portable(code: bytes, bits: int, data: bytes = b"", config: int = 0) -> bytes:
+    """A Windows image with `code` at 0x1000 from its base, where it starts,
+    and a page of `data` at 0x2000: constants with a load configuration
+    `config` bytes into them, or variables."""
+    wide = bits == 64
+    directories = [(0, 0)] * 16
+    if config:
+        directories[10] = (0x2000 + config, 0x140)
+    optional = struct.pack("<HBBIIIII", 0x20B if wide else 0x10B, 14, 0, 0x200, 0x200, 0,
+                           0x1000, 0x1000)
+    optional += struct.pack("<Q", 0x140000000) if wide else struct.pack("<II", 0x2000, 0x400000)
+    optional += struct.pack("<IIHHHHHHIIIIHH", 0x1000, 0x200, 6, 0, 0, 0, 6, 0, 0, 0x3000, 0x400,
+                            0, 3, 0x4000 if wide else 0)
+    optional += struct.pack("<QQQQII" if wide else "<IIIIII", 0x100000, 0x1000, 0x100000, 0x1000,
+                            0, 16)
+    optional += b"".join(struct.pack("<II", *entry) for entry in directories)
+    sections = struct.pack("<8sIIIIIIHHI", b".text", 0x200, 0x1000, 0x200, 0x400, 0, 0, 0, 0,
+                           0x60000020)
+    sections += struct.pack("<8sIIIIIIHHI", b".rdata" if config else b".data", 0x1000, 0x2000,
+                            0x200, 0x600, 0, 0, 0, 0, 0x40000040 if config else 0xC0000040)
+    header = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40) + b"PE\0\0"
+    header += struct.pack("<HHIIIHH", 0x8664 if wide else 0x14C, 2, 0, 0, 0, len(optional),
+                          0x22 if wide else 0x102)
+    return ((header + optional + sections).ljust(0x400, b"\0") +
+            code.ljust(0x200, b"\xcc") + data.ljust(0x200, b"\0"))
+
+
 CHECKER = os.environ.get("NEVERD_FAST_CHECK") or shutil.which("neverd-fast-check")
 
 
@@ -173,6 +200,65 @@ class FastCheckTests(unittest.TestCase):
         self.assertRegex(result, r"values compared [1-9]")
         # A low image precludes adding the overlapping compact mapping.
         self.assertIn("checked 0, skipped 1", self.check(code))
+
+    def test_narrow_arguments_and_results(self):
+        # The convention says nothing of the register above a narrow value:
+        # it still holds what was in it before, which the route leaves out.
+        for code in [
+            "b001",  # A result written over what the caller left.
+            "488907 b001",  # Over a value that was made to be stored.
+            "85c9 0f95c3 89d8",  # A condition copied from another register.
+            "40b601 ffd0",  # An argument of a call through a pointer.
+            "80c901 ffd0",  # Bits changed in place: the whole register.
+        ]:
+            with self.subTest(code=code):
+                self.assertRegex(self.run_blocks(code), r"skipped 0; values compared [1-9]")
+
+    def test_checked_alignment_of_a_memory_operand(self):
+        # Packed arithmetic written as plain operations checks its operand's
+        # address by itself, and the store after it is compared as well.
+        self.assertRegex(self.check("0f5907 0f1106"),
+                         r"checked 1, skipped 0; values compared ([4-9]|\d{2})")
+
+    def test_fused_subtraction_of_a_nan(self):
+        # The instruction gives the addend's NaN back with its sign. The graph
+        # negates the addend first. Only a NaN's bits may differ for that.
+        for addend, value in [(0x7FC00001, "nan"), (0x40400000, "number")]:
+            with self.subTest(value=value):
+                code = "".join(
+                    f"b8{struct.pack('<I', bits).hex()} 660f6e{register} "
+                    for bits, register in [(0x3F800000, "c0"), (0x40000000, "c8"), (addend, "d0")]
+                )
+                result = self.check(code + "c4e271abc2 660f7ec0")
+                self.assertRegex(result, r"checked 1, skipped 0; values compared [1-9]")
+
+    def run_windows(self, image, only):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "block-fixture.exe"
+            path.write_bytes(image)
+            result = subprocess.run(
+                [CHECKER, "--only", f"{only:x}", "--trials", "2", path],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("mismatching blocks 0", result.stdout)
+        self.assertRegex(result.stdout, r"skipped 0; values compared [1-9]")
+
+    def test_guarded_calls_go_where_the_register_says(self):
+        # The load configuration names the slot at 0x140002000 as the one
+        # guarded calls go through, to the address in rax: mov rax, [rcx];
+        # sub rsp, 0x28; call *0x140002000; add rsp, 0x28; ret. The slot
+        # holds the address of the lone return after the function.
+        code = bytes.fromhex("488b01 4883ec28 ff15f30f0000 4883c428 c3 c3")
+        config = struct.pack("<I", 0x140).ljust(0x78, b"\0") + struct.pack("<Q", 0x140002000)
+        config = config.ljust(0x90, b"\0") + struct.pack("<I", 0x100)
+        data = struct.pack("<Q", 0x140001012).ljust(0x40, b"\0") + config
+        self.run_windows(portable(code, 64, data, 0x40), 0x140001000)
+
+    def test_a_callee_takes_its_argument_off_the_stack(self):
+        # push ecx; call *eax; mov dword [esp+4], 2; ret. Only the return
+        # says that the callee removed the word pushed for it.
+        self.run_windows(portable(bytes.fromhex("51 ffd0 c744240402000000 c3"), 32), 0x401000)
 
     def test_unmodeled_effects_are_visible(self):
         for code in [

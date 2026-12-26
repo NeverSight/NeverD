@@ -183,6 +183,8 @@ public:
   bool isNamedOperation(Value V) const {
     return isOperation(V, NdOp::INTRINSIC);
   }
+  /// What the lanes of the named operation \p V are.
+  Value lanesOf(Value V) const;
 
   bool isConstant(Value V) const {
     return Nodes[V].Kind == ValueKind::Constant;
@@ -259,8 +261,6 @@ private:
   /// through.
   Value slice(Value V, ValueKind Kind, unsigned Offset, unsigned Size);
   Value simplify(NdOp Opcode, unsigned Size, Value A, Value B, Value C);
-  /// What the lanes of the named operation \p V are.
-  Value lanesOf(Value V) const;
   Value intern(ValueNode Node);
   Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
              uint32_t A, uint32_t B, uint32_t C);

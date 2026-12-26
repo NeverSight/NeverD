@@ -17772,12 +17772,30 @@ each block it runs the lifted operations through strict `NdOpEmulator` from
 pseudo-random registers and memory. It compares available store values and
 addresses, branch conditions, call argument registers and written registers
 with the value graph. On x64 the check gathers vector inputs from adjacent
-cells, splits writes back into cells and checks complete vector stores. It
-also checks the inputs, old word and memory result of scalar atomic operations.
+cells, splits writes back into cells and checks complete vector stores. A
+packed instruction the text calls by its name is checked by the lanes the
+graph keeps for it. The check also covers the inputs, old word and memory
+result of scalar atomic operations, and the address a separate alignment check
+tests.
 The block checker evaluates x64 scalar floating addition, subtraction,
 multiplication and division on the graph's operands using one active lane
 of the x86 evaluator. The comparison is bit-exact: the sign and payload of
-a NaN are observable and the host can produce different bits.
+a NaN are observable and the host can produce different bits. The one
+exception is a value made with a fused operation, where two NaNs count as
+equal: the instruction gives a NaN it subtracts back with its sign, and the
+graph negates the operand first.
+
+A convention gives the bytes above a narrow argument or result no meaning, and
+the route leaves them out. The checker follows for itself which low bytes of a
+register the block wrote over a leftover, one from before the block or its last
+call or one another instruction has read, and accepts exactly those bytes for
+an argument or a result. An instruction that changes some bits of a register in
+place, or completes it, leaves the whole register meant. All other bytes must
+match. A call through the slot a
+PE image names for Control Flow Guard is compared with the register that holds
+its destination. Where only the function as a whole shows how many bytes a
+callee takes off the stack, the checker moves the stack pointer by what the
+route found, since no single block can confirm it.
 Opaque intrinsic results come from the emulator after matching the effect
 and its inputs. For 64-bit repeated moves and fills the checker uses the
 bounded scalar expansion from `StringTransfer`. It checks stores in element

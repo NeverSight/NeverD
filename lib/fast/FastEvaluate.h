@@ -595,6 +595,11 @@ public:
                 const CallFacts *Facts, FunctionBody &Body, std::string &Why,
                 bool Listing = false);
 
+  /// The bytes the last evaluation found the callee of the call at \p Call
+  /// to take off the stack from what the function's returns, joins and loops
+  /// need; zero for a call whose callee's effect is known otherwise.
+  int32_t takenOffBy(va_t Call) const { return TookOff.lookup(Call); }
+
   /// The addresses of the slots the loader binds to imports. A transfer
   /// whose destination was read from one goes through that slot, whether
   /// the instruction names the slot or an earlier one loaded it.

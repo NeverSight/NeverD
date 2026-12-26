@@ -41,6 +41,8 @@
 #include "neverd/support/BinaryLoading.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Endian.h"
@@ -48,6 +50,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -177,10 +180,12 @@ public:
   BlockCheck(const BinaryImage &Image, const RegisterModel &Registers,
              const ValueGraph &Values, const ExploredFunction &Function,
              const FunctionGraph &Graph, const FunctionBody &Body,
-             const FunctionFlow &Flow, const BinaryImage *Original = nullptr)
+             const FunctionFlow &Flow, const BlockEvaluator &Evaluator,
+             const BinaryImage *Original = nullptr)
       : Image(Image), Registers(Registers), Values(Values), Function(Function),
-        Graph(Graph), Body(Body), Flow(Flow), Emulator(Image),
-        Calculator(Image), Original(Original), Synthetic(Original != nullptr) {
+        Graph(Graph), Body(Body), Flow(Flow), Evaluator(Evaluator),
+        Emulator(Image), Calculator(Image), Original(Original),
+        Synthetic(Original != nullptr) {
     if (Synthetic) {
       Emulator.setStoreLimit(kCheckStoreEntries);
       Emulator.setMemoryAddressSpaceBase(NdMemoryAddressSpace::X86FS, FSBase);
@@ -325,6 +330,19 @@ private:
                       uint64_t &Compared);
   bool checkAtomic(const LowOp &Op, const Statement &S, uint32_t Index,
                    uint64_t &Compared);
+  /// Notes the registers \p Op of instruction \p Index reads, and the one it
+  /// writes.
+  void noteReads(const LowOp &Op, uint32_t Index);
+  void noteWrite(const LowOp &Op, uint32_t Index);
+  /// Whether \p Derived is the low bytes of \p Held that Written says are all
+  /// of a narrow argument or result in \p Cell.
+  bool isNarrow(uint32_t Cell, uint64_t Derived, uint64_t Held) const;
+  /// Whether \p Derived, the bytes of \p V, and what the emulator holds are
+  /// the same, or \p V is made with a fused operation and they differ only in
+  /// the bits of NaNs: the instruction gives a NaN it subtracts or negates
+  /// back with its sign, and the graph has the negation apart.
+  bool agrees(Value V, llvm::ArrayRef<uint8_t> Derived,
+              llvm::ArrayRef<uint8_t> Held) const;
   uint64_t havoc(uint32_t Statement, uint32_t Cell) const {
     const uint64_t Bits =
         mix(Seed ^ (uint64_t(Statement) << 32) ^ (uint64_t(Cell) << 8) ^ 0x77);
@@ -342,6 +360,7 @@ private:
   /// Which registers a later block reads: the route keeps no value for
   /// the others, as a flag the next instruction writes again.
   const FunctionFlow &Flow;
+  const BlockEvaluator &Evaluator;
   /// By block, the flags a path on from its end may read before writing
   /// them, by the operations of the machine code. The evaluator writes no
   /// flag that every path on writes again first, and the flow over its
@@ -369,6 +388,25 @@ private:
   std::map<Value, Bytes> WideMemo;
   std::map<std::pair<uint32_t, uint32_t>, Bytes> Results;
   llvm::DenseMap<uint32_t, uint64_t> Known;
+  /// What the block did with a register of the convention since its start or
+  /// its last call: how many low bytes it wrote together, and the first
+  /// instruction that read them since. Above bytes written alone lies what
+  /// the register merely still holds, from before the block or the call or
+  /// of a value that another instruction read, which was made for that one:
+  /// the convention gives it no meaning in an argument or a result.
+  struct RegisterUse {
+    unsigned Bytes = 0;
+    std::optional<uint32_t> Reader;
+  };
+  llvm::DenseMap<uint32_t, RegisterUse> Uses;
+  /// The last temporary that holds a whole register, of which instruction
+  /// Index sets only the low bytes.
+  struct {
+    uint32_t Index = UINT32_MAX;
+    uint32_t Cell = 0;
+    unsigned Bytes = 0;
+    uint64_t Temp = 0;
+  } LowSet;
   /// Bytes written, by address: the order of the store that wrote each and
   /// its value, oldest first.
   std::map<uint64_t, std::vector<std::pair<uint32_t, uint8_t>>> Written;
@@ -512,6 +550,113 @@ bool BlockCheck::syncView(const NdVar &Var, bool After) {
   return true;
 }
 
+void BlockCheck::noteReads(const LowOp &Op, uint32_t Index) {
+  for (unsigned K = 0; K < Op.NumInputs; ++K) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (Op.Inputs[K].isReg() &&
+        Registers.locate(Op.Inputs[K].Offset, Cell, Within))
+      if (RegisterUse &Use = Uses[Cell]; !Use.Reader)
+        Use.Reader = Index;
+  }
+}
+
+void BlockCheck::noteWrite(const LowOp &Op, uint32_t Index) {
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  if (Op.Output.isTemp()) {
+    // A truth value set in the low byte of a register is lifted as the whole
+    // register with that byte cleared and the value put there.
+    if (Op.Opcode == NdOp::INT_AND && Op.Inputs[0].isReg() &&
+        Op.Inputs[1].isConst() &&
+        Registers.locate(Op.Inputs[0].Offset, Cell, Within) && !Within &&
+        Op.Output.Size == Registers.cellBytes(Cell)) {
+      const uint64_t Low = ~Op.Inputs[1].Offset & maskOf(Op.Output.Size);
+      for (unsigned Bytes : {1u, 2u, 4u})
+        if (Low == maskOf(Bytes))
+          LowSet = {Index, Cell, Bytes, Op.Output.Offset};
+    } else if (Op.Opcode == NdOp::INT_OR && Op.Inputs[0].isTemp() &&
+               LowSet.Index == Index && LowSet.Temp == Op.Inputs[0].Offset)
+      LowSet.Temp = Op.Output.Offset;
+    return;
+  }
+  if (!Op.Output.isReg() || !Registers.locate(Op.Output.Offset, Cell, Within))
+    return;
+  const unsigned Width = Registers.cellBytes(Cell);
+  RegisterUse &Use = Uses[Cell];
+  unsigned Bytes = Within ? Width : std::min<unsigned>(Op.Output.Size, Width);
+  const bool FromItself = llvm::any_of(
+      llvm::ArrayRef(Op.Inputs, Op.NumInputs), [&](const NdVar &Input) {
+        return Input.isReg() && Input.Offset == Op.Output.Offset;
+      });
+  // Bits changed in the low bytes leave the rest a part of the value.
+  if (FromItself &&
+      (Op.Opcode == NdOp::INT_AND || Op.Opcode == NdOp::INT_OR ||
+       Op.Opcode == NdOp::INT_XOR || Op.Opcode == NdOp::INT_NOT)) {
+    Use = {Use.Bytes ? std::max(Use.Bytes, Bytes) : Width, std::nullopt};
+    return;
+  }
+  // A copy holds what the register copied does.
+  if (Op.Opcode == NdOp::COPY && Op.Inputs[0].isTemp()) {
+    if (LowSet.Index == Index && LowSet.Cell == Cell &&
+        LowSet.Temp == Op.Inputs[0].Offset)
+      Bytes = LowSet.Bytes;
+  } else if (uint32_t From = 0;
+             (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT) &&
+             Op.Inputs[0].isReg() &&
+             Registers.locate(Op.Inputs[0].Offset, From, Within) && !Within) {
+    if (const unsigned Held = Uses.lookup(From).Bytes)
+      Bytes = std::min(Bytes, Held);
+  }
+  const bool Leftover = !Use.Bytes || (Use.Reader && *Use.Reader != Index);
+  Use = {Leftover ? Bytes : std::max(Use.Bytes, Bytes), std::nullopt};
+}
+
+bool BlockCheck::isNarrow(uint32_t Cell, uint64_t Derived,
+                          uint64_t Held) const {
+  const unsigned Bytes = Uses.lookup(Cell).Bytes;
+  return Bytes && Bytes < Registers.cellBytes(Cell) &&
+         Derived == (Held & maskOf(Bytes));
+}
+
+bool BlockCheck::agrees(Value V, llvm::ArrayRef<uint8_t> Derived,
+                        llvm::ArrayRef<uint8_t> Held) const {
+  if (Derived == Held)
+    return true;
+  // What it is made of, once each, until a fused operation.
+  llvm::SmallDenseSet<Value, 32> Seen;
+  llvm::SmallVector<Value, 32> Work = {V};
+  unsigned Bytes = 0;
+  while (!Work.empty() && !Bytes) {
+    const Value At = Work.pop_back_val();
+    if (At == NoValue || !Seen.insert(At).second)
+      continue;
+    const ValueNode &N = Values.node(At);
+    if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::FLOAT_FMA)
+      Bytes = N.Size;
+    else if (N.Kind == ValueKind::Operation)
+      Work.append({N.A, N.B, N.C});
+    else if (N.Kind == ValueKind::Piece)
+      Work.append({N.A, N.B});
+  }
+  if ((Bytes != 4 && Bytes != 8) || Derived.size() != Held.size() ||
+      Derived.size() % Bytes)
+    return false;
+  const auto IsNaN = [&](llvm::ArrayRef<uint8_t> Lane) {
+    return Bytes == 8
+               ? std::isnan(llvm::support::endian::read<
+                            double, llvm::endianness::little>(Lane.data()))
+               : std::isnan(llvm::support::endian::read<
+                            float, llvm::endianness::little>(Lane.data()));
+  };
+  for (; !Derived.empty();
+       Derived = Derived.drop_front(Bytes), Held = Held.drop_front(Bytes))
+    if (Derived.take_front(Bytes) != Held.take_front(Bytes) &&
+        !(IsNaN(Derived) && IsNaN(Held)))
+      return false;
+  return true;
+}
+
 // Scalar SSE arithmetic read as plain operations by FastX86Intrinsics.
 // The value graph has only the low lane, not the state or upper lanes.
 std::optional<X86FPArithKind> x86BinaryArithmetic(NdOp Opcode) {
@@ -602,7 +747,11 @@ bool BlockCheck::calculate(const ValueNode &N) {
   return Calculator.step(Op) && !Calculator.skips().any();
 }
 
+// What the text calls by a packed instruction's name is the numbers of its
+// lanes, which the graph keeps beside it.
 std::optional<BlockCheck::Bytes> BlockCheck::wide(Value V) {
+  if (Values.isNamedOperation(V))
+    V = Values.lanesOf(V);
   if (const auto Done = WideMemo.find(V); Done != WideMemo.end())
     return Done->second;
   const ValueNode N = Values.node(V);
@@ -643,6 +792,8 @@ std::optional<BlockCheck::Bytes> BlockCheck::wide(Value V) {
 }
 
 std::optional<uint64_t> BlockCheck::eval(Value V) {
+  if (Values.isNamedOperation(V))
+    V = Values.lanesOf(V);
   if (const auto Done = Memo.find(V); Done != Memo.end())
     return Done->second;
   const ValueNode N = Values.node(V);
@@ -1013,15 +1164,17 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
       !prepareBytes(Op.Inputs[1], Op.MemoryAddressSpace, Op.Output.Size))
     return "unavailable backing for a masked load";
 
-  // FAST may express FP state and proven alignment as plain operations.
-  // An explicit effect must match at the same instruction, including its
-  // operands. Its result supplies the graph's opaque result node.
+  // FAST may express FP state, proven alignment and an instruction that only
+  // computes as plain operations: what follows is compared with the
+  // emulator's result. An explicit effect must match at the same instruction,
+  // including its operands. Its result supplies the graph's opaque result
+  // node.
   const auto Statements = Body.statements(B);
   const bool Explicit = Next < Statements.size() &&
                         Statements[Next].Kind == StatementKind::Intrinsic &&
                         Statements[Next].Address == Insn.Address &&
                         Statements[Next].Target == Op.Inputs[0].Offset;
-  if (!Explicit && !FP && Which != Intrinsic::RequireAligned)
+  if (!Explicit && !FP && !Pure && Which != Intrinsic::RequireAligned)
     return "an intrinsic without a matching statement";
   if (Explicit && !compareOperands(Op, Statements[Next], 1, Compared))
     return "an unavailable intrinsic argument";
@@ -1078,6 +1231,22 @@ std::string BlockCheck::checkIntrinsic(const LowOp &Op,
     if (!Address)
       return "an unknown floating-point control address";
     recordWrite(*Address, 4, Emulator.getMXCSR(), Statements[Next].Order);
+  }
+  // One written as plain operations has a check of its own for the alignment
+  // its operand in memory needs, where nothing proves it.
+  if (!Explicit && isX86FPStateMemoryIntrinsic(Which) &&
+      Next < Statements.size() &&
+      Statements[Next].Kind == StatementKind::Intrinsic &&
+      Statements[Next].Address == Insn.Address &&
+      Statements[Next].Target ==
+          static_cast<uint64_t>(Intrinsic::RequireAligned)) {
+    const auto Checked = eval(Body.operands(Statements[Next])[0]);
+    ++Compared;
+    if (Checked != operand(Op.Inputs[1])) {
+      Trouble = "a different address checked for its alignment";
+      return Trouble;
+    }
+    ++Next;
   }
   if (Explicit) {
     if (Op.Output.Size) {
@@ -1175,6 +1344,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   WideMemo.clear();
   Results.clear();
   Known.clear();
+  Uses.clear();
   Written.clear();
   Seeded.clear();
   Emulator.reset();
@@ -1279,34 +1449,44 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
 
   const llvm::ArrayRef<Statement> Statements = Body.statements(B);
   size_t Next = 0;
+  // Of an argument or a result the register \p Narrow passes, the bytes the
+  // block wrote may be all of it.
   auto Compare = [&](Value V, std::optional<uint64_t> Held, const char *What,
-                     va_t At) {
+                     va_t At, uint32_t Narrow = UINT32_MAX) {
     if (V == NoValue || !Held)
       return;
     const std::optional<uint64_t> Derived = eval(V);
     if (!Derived)
       return;
     ++Compared;
-    if ((*Derived ^ *Held) & maskOf(Values.node(V).Size))
-      if (Trouble.empty())
-        Trouble = std::string(What) + " at 0x" + llvm::utohexstr(At) +
-                  ": the route derives 0x" + llvm::utohexstr(*Derived) +
-                  ", the emulator holds 0x" +
-                  llvm::utohexstr(*Held & maskOf(Values.node(V).Size));
+    const unsigned Size = Values.node(V).Size;
+    const uint64_t Whole = *Held & maskOf(Size);
+    if (*Derived == Whole ||
+        (Narrow != UINT32_MAX && isNarrow(Narrow, *Derived, Whole)))
+      return;
+    uint8_t A[8], B[8];
+    llvm::support::endian::write64le(A, *Derived);
+    llvm::support::endian::write64le(B, Whole);
+    if (!agrees(V, llvm::ArrayRef(A, Size), llvm::ArrayRef(B, Size)) &&
+        Trouble.empty())
+      Trouble = std::string(What) + " at 0x" + llvm::utohexstr(At) +
+                ": the route derives 0x" + llvm::utohexstr(*Derived) +
+                ", the emulator holds 0x" + llvm::utohexstr(Whole);
   };
   auto Snapshot = [&](const Statement &S, va_t At) {
     const llvm::ArrayRef<Value> Operands = Body.operands(S);
-    for (unsigned K = 0; K < Registers.IntegerArguments.size(); ++K)
-      Compare(Operands[K],
-              Emulator.getRegister(
-                  Registers.cellOffset(Registers.IntegerArguments[K])),
-              "an argument register", At);
+    for (unsigned K = 0; K < Registers.IntegerArguments.size(); ++K) {
+      const uint32_t Cell = Registers.IntegerArguments[K];
+      Compare(Operands[K], Emulator.getRegister(Registers.cellOffset(Cell)),
+              "an argument register", At, Cell);
+    }
   };
 
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
     for (const WalkOp &Walked : Function.Ops[Insn]) {
       const LowOp Op = Function.Ops.expand(Insn, Walked);
+      noteReads(Op, I);
       if (Views)
         for (unsigned K = 0; K < Op.NumInputs; ++K)
           if (!syncView(Op.Inputs[K], false))
@@ -1383,7 +1563,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
             return SkipFor("an incomplete vector store");
           Data->resize(DataVar.Size);
           ++Compared;
-          if (*Data != *Derived)
+          if (!agrees(S.B, *Derived, *Data))
             return "a different vector stored at 0x" +
                    llvm::utohexstr(Insn.Address);
           if (!Emulator.step(Op))
@@ -1421,8 +1601,18 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
                  llvm::utohexstr(Insn.Address);
         const uint32_t Index = B.FirstStatement + static_cast<uint32_t>(Next);
         const Statement &S = Statements[Next++];
+        // Through a dispatcher's slot it goes to the address in the register
+        // the dispatcher reads.
+        const bool Dispatched =
+            Op.Opcode != NdOp::CALL && Op.Inputs[0].isConst() &&
+            llvm::is_contained(Registers.CallDispatchers, Op.Inputs[0].Offset);
+        const NdVar Destination =
+            Dispatched
+                ? NdVar::reg(Registers.DispatchedAddress,
+                             static_cast<uint16_t>(Registers.AddressBytes))
+                : Op.Inputs[0];
         if (S.A != NoValue)
-          Compare(S.A, operand(Op.Inputs[0]), "a computed destination",
+          Compare(S.A, operand(Destination), "a computed destination",
                   Insn.Address);
         Snapshot(S, Insn.Address);
         if (Op.Opcode == NdOp::INDIR_BR)
@@ -1442,6 +1632,15 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
           if (Cell != UINT32_MAX)
             Emulator.setRegister(Registers.cellOffset(Cell),
                                  havoc(Index, Cell));
+        Uses.clear();
+        // Nor does the block say what a callee takes off the stack: that is
+        // what the whole function needs it to be.
+        if (const int32_t Taken = Evaluator.takenOffBy(Insn.Address)) {
+          const uint64_t Top = Registers.cellOffset(Registers.StackPointer);
+          if (const auto Held = Emulator.getRegister(Top))
+            Emulator.setRegister(Top, (*Held + static_cast<uint64_t>(Taken)) &
+                                          maskOf(Registers.AddressBytes));
+        }
         break;
       }
       case NdOp::BRANCH:
@@ -1456,7 +1655,8 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
           Compare(Body.operands(S)[0],
                   Emulator.getRegister(
                       Registers.cellOffset(Registers.IntegerResult)),
-                  "the result register at a return", Insn.Address);
+                  "the result register at a return", Insn.Address,
+                  Registers.IntegerResult);
         }
         break;
       case NdOp::NOP:
@@ -1471,6 +1671,8 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
       }
       if (Views && !syncView(Op.Output, true))
         return SkipFor("an incomplete register result");
+      if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
+        noteWrite(Op, I);
       if (Emulator.skips().any())
         return SkipFor("an operation the emulator approximates");
     }
@@ -1670,7 +1872,8 @@ int run() {
     }
     FunctionFlow Flow(Registers, Values);
     Flow.analyze(Graph, Body, nullptr);
-    BlockCheck Check(Image, Registers, Values, Function, Graph, Body, Flow);
+    BlockCheck Check(Image, Registers, Values, Function, Graph, Body, Flow,
+                     Evaluator);
     std::optional<BlockCheck> Extra;
     for (uint32_t Id : Graph.Order) {
       ++Total.Blocks;
@@ -1750,7 +1953,7 @@ int run() {
       if (!AnyChecked && HasArena) {
         if (!Extra)
           Extra.emplace(Memory, Registers, Values, Function, Graph, Body, Flow,
-                        &Image);
+                        Evaluator, &Image);
         // Try both residues modulo 16 encountered at an x64 call boundary.
         uint64_t Trial = Trials;
         for (State Kind :
