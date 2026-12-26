@@ -86,11 +86,15 @@ void SoftwareUpdateTests::developmentBuildsDoNotAutoCheckByDefault() {
   QVERIFY(!autoCheckUpdates());
 }
 
-void SoftwareUpdateTests::channelDefaultsToStableOnDevelopmentBuilds() {
-  QCOMPARE(updateChannel(), neverd::update::Channel::Stable);
+void SoftwareUpdateTests::channelDefaultsToNightlyOnDevelopmentBuilds() {
+  QCOMPARE(QLatin1String(neverd::ReleaseChannel), QLatin1String("dev"));
+  QCOMPARE(updateChannel(), neverd::update::Channel::Nightly);
   QSettings().setValue(QLatin1String(neverd::gui::settings::UpdateChannel),
                        QStringLiteral("nightly"));
   QCOMPARE(updateChannel(), neverd::update::Channel::Nightly);
+  QSettings().setValue(QLatin1String(neverd::gui::settings::UpdateChannel),
+                       QStringLiteral("stable"));
+  QCOMPARE(updateChannel(), neverd::update::Channel::Stable);
 }
 
 void SoftwareUpdateTests::dialogShowsNewerReleaseFromLocalManifest() {

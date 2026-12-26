@@ -7,7 +7,7 @@ class SoftwareUpdateTests : public QObject {
 private slots:
   void init();
   void developmentBuildsDoNotAutoCheckByDefault();
-  void channelDefaultsToStableOnDevelopmentBuilds();
+  void channelDefaultsToNightlyOnDevelopmentBuilds();
   void dialogShowsNewerReleaseFromLocalManifest();
   void dialogFallsBackToReleasesApi();
   void skipPersistsTheOfferedTag();

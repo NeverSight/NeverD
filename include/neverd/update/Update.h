@@ -109,7 +109,7 @@ bool isNewerRelease(const ReleaseVersion &Installed,
 
 Channel parseChannel(std::string_view Text);
 std::string_view channelName(Channel Value);
-/// Nightly installs follow nightly; every other stamp follows stable.
+/// Stable installs follow stable; every other stamp follows nightly.
 Channel defaultChannel(std::string_view InstalledChannel);
 
 std::string defaultManifestUrl(Channel Value);
@@ -173,7 +173,7 @@ fetchAvailableRelease(Channel Wanted, const UpdateFetchText &Fetch,
 
 struct UpdateCheck {
   ReleaseVersion Installed;
-  Channel Selected = Channel::Stable;
+  Channel Selected = Channel::Nightly;
   InstallMode Mode = InstallMode::Unknown;
   std::optional<UpdateRelease> Available;
   bool Newer = false;

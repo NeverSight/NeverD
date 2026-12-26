@@ -44,7 +44,7 @@ ApplicationWindow {
         property string availableReleaseId: ""
         property string status: ""
         property string currentReleaseId: ""
-        property string channel: "stable"
+        property string channel: "nightly"
         property bool autoCheck: false
         property string installCommand: ""
         function check(manual) {}
