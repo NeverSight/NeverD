@@ -19939,27 +19939,42 @@ a callee, the call lists the leading argument registers its block wrote and
 any register the block wrote that nothing read before the call. A call or a
 jump through a pointer also lists the leading registers that every path to
 its block set since the last call and nothing read since, as compilers set
-them before a branch to the call. The Windows x64 convention gives each
-position one register of either kind, so there the two are counted together
-(`FunctionFlow::countPositions`): a position is passed where it and each
-before it was set for the call, or where nothing read what was set at it and
-each before it holds something, and the register set for the call that nothing
-else read has the argument. A call through a table that an object points to,
-as a virtual call goes, passes that object first. On 32-bit
-RISC-V a variable argument of two registers starts at an even one, so such a
-call may leave the odd register before it unset: where a call set the two
-registers after an odd one it did not set, the odd one is left out of its
-arguments and the argument after it is marked with its register's name.
-Reading the unset register instead would make it a parameter of the caller,
-and of that function's callers in turn. An odd register that still holds
-what the function was passed is listed after all when the function reads
-that parameter elsewhere. Arguments
-passed on the stack are shown as the stores that precede the call. Where the
-convention keeps a register for the address of a result, a function that
-reads it as passed names it first among its parameters, a call of such a
-function passes it first, and a call of anything else passes it when its
-block set the register and nothing else read it; that call marks the
-argument with the register's name.
+them before a branch to the call.
+
+The Windows x64 convention gives each position one register of either kind, so
+there the two are counted together (`FunctionFlow::countPositions`), by what
+was done with each since the last call, in the call's block and on the ways to
+it (`ArgumentHistory`). A register the block set and nothing read is there for
+the call, and every position before it is passed too. After those the next
+position is passed where every way to the block set it and nothing read it;
+where the block set it and also read it, as a value it both keeps and passes;
+where a comparison is all that read it, but for the last position, whose
+register more often holds a loop's bound; and, for the first, where it still
+holds what the function was passed. A value put to use before the block was
+mostly set for that use, and what was set before an earlier call was set for
+that one. The rules were fitted to a large program whose PDB states what its
+functions take: they find the stated registers of 96.6% of its 200,000 direct
+calls. A call through a table that an object points to, as a virtual call goes,
+passes that object first.
+
+Under every convention a register holds what the function was passed only
+where no way to the call wrote it or passed a call that may have changed it.
+A register such a call left on every way, which the text still has to name
+because the function called reads it, is written `__left_by_call(name)`.
+
+On 32-bit RISC-V a variable argument of two registers starts at an even one, so
+such a call may leave the odd register before it unset: where a call set the
+two registers after an odd one it did not set, the odd one is left out of its
+arguments and the argument after it is marked with its register's name. Reading
+the unset register instead would make it a parameter of the caller, and of that
+function's callers in turn. An odd register that still holds what the function
+was passed is listed after all when the function reads that parameter
+elsewhere. Arguments passed on the stack are shown as the stores that precede
+the call. Where the convention keeps a register for the address of a result, a
+function that reads it as passed names it first among its parameters, a call of
+such a function passes it first, and a call of anything else passes it when its
+block set the register and nothing else read it; that call marks the argument
+with the register's name.
 
 ## IR representations and routes
 

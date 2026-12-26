@@ -100,6 +100,30 @@ enum class JumpKind : uint8_t {
   Tail,
 };
 
+/// What was done with the argument registers since a call, or since the
+/// block or the function starts where no call was made since, for a
+/// convention whose positions are one register of either kind each
+/// (RegisterModel::SharesArgumentPositions), which has four: a bit for each
+/// register, numbered as a statement's ArgumentsWritten numbers them.
+struct ArgumentHistory {
+  /// Set, whatever the call may change.
+  uint8_t Set = 0;
+  /// Read, and not set after, by an instruction other than the one that set
+  /// it: by one that writes more than flags, and by one that writes nothing
+  /// else.
+  uint8_t Used = 0;
+  uint8_t Tested = 0;
+  bool operator==(const ArgumentHistory &) const = default;
+  /// This, of what follows \p Before.
+  ArgumentHistory after(const ArgumentHistory &Before) const {
+    const auto Joined = [&](uint8_t Now, uint8_t Then) {
+      return static_cast<uint8_t>(Now | (Then & ~Set));
+    };
+    return {static_cast<uint8_t>(Set | Before.Set), Joined(Used, Before.Used),
+            Joined(Tested, Before.Tested)};
+  }
+};
+
 struct Statement {
   bool hasUnknownSuccessor() const {
     return (Kind == StatementKind::ComputedJump &&
@@ -125,6 +149,19 @@ struct Statement {
   /// cell holds, or a floating result, or nothing: the second one then has
   /// what the function left there, as any register a call may change.
   bool OneResult : 1 = false;
+  /// Its block made a call before it.
+  bool AfterCall : 1 = false;
+  /// A store of the address of the instruction after its own, by an
+  /// instruction that only takes that address: a call of the next
+  /// instruction pushes it for the code there to pick up.
+  bool PushesNextAddress : 1 = false;
+  /// A call that does not come back.
+  bool NeverReturns : 1 = false;
+  /// A call: an instruction of the function reads an integer result it
+  /// returns.
+  bool ResultRead : 1 = false;
+  /// Whether running it changes memory, which ends its memory order.
+  bool ChangesMemory : 1 = false;
   /// A call where the convention passes arguments on the stack: how many
   /// words of them the call lists. Their values follow the stack pointer
   /// among the statement's operands, the one at the stack pointer first.
@@ -132,17 +169,6 @@ struct Statement {
   /// How many of those words, from the first, the function called is
   /// known to take: the rest are what the call shows.
   uint8_t StackArgumentsTaken = 0;
-  /// A store of the address of the instruction after its own, by an
-  /// instruction that only takes that address: a call of the next
-  /// instruction pushes it for the code there to pick up.
-  bool PushesNextAddress = false;
-  /// A call that does not come back.
-  bool NeverReturns = false;
-  /// A call: an instruction of the function reads an integer result it
-  /// returns.
-  bool ResultRead = false;
-  /// Whether running it changes memory, which ends its memory order.
-  bool ChangesMemory = false;
   /// A cleanup amount can be known, immaterial because the caller
   /// replaces the pointer first, or symbolic in a partial listing.
   /// Conditional describes a caller constraint without a proved return.
@@ -155,6 +181,7 @@ struct Statement {
   /// beside them FormatFloats, the floating ones. Zero where the format
   /// says nothing.
   uint8_t FormatIntegers = 0;
+  uint8_t FormatFloats = 0;
   /// For a statement with a register snapshot: the argument positions
   /// whose cell the block wrote before it and after any earlier call, and
   /// those it neither wrote nor lost to an earlier call, which hold what
@@ -171,7 +198,9 @@ struct Statement {
   /// The same of the cell that carries a result's address, where the
   /// convention has one: ResultAddressUse bits.
   uint8_t ResultAddress = 0;
-  uint8_t FormatFloats = 0;
+  /// Where a position is one register of either kind: what the block did
+  /// with them since its last call, or since it starts.
+  ArgumentHistory SinceCall;
   uint32_t Block = NoBlock;
   /// The memory order its operands are read under.
   uint32_t Order = 0;
@@ -281,6 +310,8 @@ struct BlockBody {
   /// the positions it neither read, wrote nor lost to a call.
   uint16_t ArgumentsUnreadOut = 0;
   uint16_t ArgumentsUntouched = 0;
+  /// As a statement's, where it ends.
+  ArgumentHistory SinceCall;
   /// The calls whose results the integer result cell, its second half and
   /// the floating result cell hold where it ends, or NoStatement.
   uint32_t ResultOf[3] = {NoStatement, NoStatement, NoStatement};
@@ -813,7 +844,16 @@ private:
   /// instruction, and those it read or wrote at all.
   uint16_t ReadSinceWritten = 0;
   uint16_t ArgumentsTouched = 0;
+  ArgumentHistory SinceCall;
   uint32_t Instruction = 0;
+  /// The operations of the current instruction, and the last instruction
+  /// onlyTests() was asked of with what it answered.
+  llvm::ArrayRef<WalkOp> CurrentOps;
+  uint32_t TestsAsked = UINT32_MAX;
+  bool OnlyTests = false;
+  /// Whether the current instruction writes nothing but flags, as a
+  /// comparison does.
+  bool onlyTests();
   /// Brings the two operands of an integer operation to the width it
   /// works at.
   void level(const WalkOp &Op, Value &A, Value &B);

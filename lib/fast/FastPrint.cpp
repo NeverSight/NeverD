@@ -409,6 +409,12 @@ void FunctionPrinter::entryName(const ValueNode &N) {
         return;
       }
     }
+    if (Flow->lostOnEntry(N.B, N.A)) {
+      Out->append("__left_by_call(");
+      cellName(N.A);
+      Out->push_back(')');
+      return;
+    }
   }
   cellName(N.A);
 }
