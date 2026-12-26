@@ -631,23 +631,32 @@ readPDBBuildIdentity(const std::filesystem::path &PdbPath) {
 std::optional<pdb_loader_detail::ProcedureStart>
 pdb_loader_detail::parseReferencedProcedure(llvm::ArrayRef<uint8_t> Record,
                                             llvm::StringRef Name) {
-  if (Record.size() < sizeof(llvm::codeview::RecordPrefix))
+  constexpr size_t PrefixSize = sizeof(llvm::codeview::RecordPrefix);
+  // A load reads one of these for every procedure the globals name, so the
+  // two fields it wants are read where the record has them. Before them come
+  // the parent, end and next records, the code's size, the ends of prologue
+  // and epilogue and the type, four bytes each; after them the flags.
+  constexpr size_t OffsetAt = PrefixSize + 7 * 4;
+  constexpr size_t SegmentAt = OffsetAt + 4;
+  constexpr size_t NameAt = SegmentAt + 2 + 1;
+  if (Record.size() < PrefixSize)
     return std::nullopt;
   const uint16_t RecordLen = llvm::support::endian::read16le(Record.data());
   const auto Kind = static_cast<llvm::codeview::SymbolKind>(
       llvm::support::endian::read16le(Record.data() + 2));
   if (RecordLen < 2 || Record.size() != static_cast<size_t>(RecordLen) + 2 ||
-      !isProcedureSymbol(Kind))
+      !isProcedureSymbol(Kind) || Record.size() <= NameAt)
     return std::nullopt;
-  auto Proc = llvm::codeview::SymbolDeserializer::deserializeAs<
-      llvm::codeview::ProcSym>(llvm::codeview::CVSymbol(Record));
-  if (!Proc) {
-    llvm::consumeError(Proc.takeError());
+  const llvm::StringRef Rest(
+      reinterpret_cast<const char *>(Record.data() + NameAt),
+      Record.size() - NameAt);
+  // The name ends within the record.
+  const size_t Length = Rest.find('\0');
+  if (Length == llvm::StringRef::npos || Rest.take_front(Length) != Name)
     return std::nullopt;
-  }
-  if (Proc->Name != Name)
-    return std::nullopt;
-  return ProcedureStart{Proc->Segment, Proc->CodeOffset};
+  return ProcedureStart{
+      llvm::support::endian::read16le(Record.data() + SegmentAt),
+      llvm::support::endian::read32le(Record.data() + OffsetAt)};
 }
 
 void pdb_loader_detail::publishNamedOffset(

@@ -502,6 +502,17 @@ TEST(PDBProcRefParse, PointsAtAProcedureOfItsName) {
   EXPECT_FALSE(pdb_loader_detail::parseReferencedProcedure(
                    Public, "IopTimerDispatch$fin$0")
                    .has_value());
+  // Nor does one to a record that ends within its fields or its name.
+  std::vector<uint8_t> Cut(Record.data().begin(), Record.data().end());
+  for (auto Byte = Cut.rbegin(); *Byte == 0; ++Byte)
+    *Byte = '$';
+  EXPECT_FALSE(
+      pdb_loader_detail::parseReferencedProcedure(Cut, "IopTimerDispatch$fin$0")
+          .has_value());
+  Cut.resize(16);
+  llvm::support::endian::write16le(Cut.data(), 14);
+  EXPECT_FALSE(
+      pdb_loader_detail::parseReferencedProcedure(Cut, "").has_value());
 }
 
 TEST(PDBPublicSym32Parse, RejectsWrongKindAndTruncation) {
