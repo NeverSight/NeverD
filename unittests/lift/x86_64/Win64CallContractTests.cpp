@@ -10589,3 +10589,74 @@ TEST(Win64CallContract, AMemberWithAnUndeclaredInputBindsItsResultPointer) {
     EXPECT_NE(Source.find(" *)result = "), std::string::npos) << Source;
   }
 }
+
+TEST(Win64CallContract, ASmallRecordByReferenceBindsItsResultPointer) {
+  // get(result, value, bias, flag, offset) is no method. It returns a
+  // four-byte class through the pointer in RCX, as its debug information says
+  // of the class, and also reads XMM3, which its declaration does not give
+  // it. The vector register comes before the stack argument, which keeps the
+  // name of the parameter that arrives there.
+  const std::vector<uint8_t> Code = {
+      0x48, 0x89, 0xC8,             // mov rax, rcx
+      0xF3, 0x0F, 0x2A, 0xC2,       // cvtsi2ss xmm0, edx
+      0xF3, 0x0F, 0x58, 0xC3,       // addss xmm0, xmm3
+      0x44, 0x8B, 0x54, 0x24, 0x28, // mov r10d, [rsp+0x28]
+      0x45, 0x01, 0xC2,             // add r10d, r8d
+      0x45, 0x01, 0xCA,             // add r10d, r9d
+      0xF3, 0x41, 0x0F, 0x2A, 0xCA, // cvtsi2ss xmm1, r10d
+      0xF3, 0x0F, 0x58, 0xC1,       // addss xmm0, xmm1
+      0xF3, 0x0F, 0x11, 0x01,       // movss [rcx], xmm0
+      0xC3};                        // ret
+  const BinaryImage Img = makeImage(Code, {{Text, "get"}}, {});
+  class Declaring : public NullDebugContext {
+  public:
+    bool hasInfo() const override { return true; }
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      if (Address != Text)
+        return std::nullopt;
+      auto Result = NdType::makeNamedRecord("Result", 4);
+      Result->Passing = NdRecordPassing::ByReference;
+      FunctionSym Function;
+      Function.Addr = Text;
+      Function.Name = "get";
+      Function.CallConv = DebugCallConv::Cdecl;
+      Function.ReturnType = Result;
+      Function.Params = {{"value", NdType::makeInt(4)},
+                         {"bias", NdType::makeInt(4)},
+                         {"flag", NdType::makeInt(4)},
+                         {"offset", NdType::makeInt(4)}};
+      return Function;
+    }
+  } Debug;
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM-C" : "HighC");
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.OnlyFunctionEntries = {Text};
+    Opts.LiftMode = LLVM;
+    Opts.SourceProjection = LLVM;
+    const PipelineResult Lifted = Pipeline().run(Img, Ctx, Opts, &Debug);
+    ASSERT_TRUE(Lifted.Success) << Lifted.Error;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    CEmitterOptions COptions;
+    COptions.TheArch = Img.Arch;
+    COptions.Format = Img.Format;
+    COptions.Image = &Img;
+    if (LLVM)
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(*Lifted.LlvmModule, Out, COptions, &Debug, &Img));
+    else
+      ASSERT_TRUE(HighCEmitter().emit(Lifted.HighFuncs, Out, COptions, &Debug));
+    Out.flush();
+    // LLVM-C keeps the machine width of an integer it converts.
+    const std::string Int = LLVM ? "uint32_t " : "int32_t ";
+    EXPECT_NE(Source.find("get(Result* result, " + Int + "value, " + Int +
+                          "bias, " + Int + "flag, "),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(" offset)"), std::string::npos) << Source;
+    EXPECT_NE(Source.find("return result;"), std::string::npos) << Source;
+  }
+}

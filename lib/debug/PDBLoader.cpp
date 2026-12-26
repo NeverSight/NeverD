@@ -731,6 +731,24 @@ struct PDBDebugContext::Impl {
   /// again.  Guarded by LocalMutex.
   mutable std::map<uint32_t, std::optional<llvm::pdb::ModuleDebugStreamRef>>
       LocalModuleStreams;
+  /// What the compilers of a module say of its procedures' types, by the
+  /// offset of the record that says it, for the procedures after it.  A walk
+  /// of the module reaches it before them.  Guarded by LocalMutex.
+  mutable std::map<uint32_t,
+                   std::map<uint32_t, pdb_loader_detail::ModuleSource>>
+      ModuleSources;
+  /// The source of the procedure at \p Offset of a module's symbols.
+  pdb_loader_detail::ModuleSource sourceAt(uint32_t ModuleIndex,
+                                           uint32_t Offset) const {
+    const auto Module = ModuleSources.find(ModuleIndex);
+    if (Module == ModuleSources.end())
+      return {};
+    const auto After = Module->second.upper_bound(Offset);
+    return After == Module->second.begin() ? pdb_loader_detail::ModuleSource()
+                                           : std::prev(After)->second;
+  }
+  /// \p Record as a function returns it that \p Passing describes.
+  TypeRef returnedAs(const TypeRef &Record, NdRecordPassing Passing) const;
   mutable std::mutex RecordParameterMutex;
   mutable std::set<uint32_t> RecordParameterModules;
   mutable std::map<va_t, std::vector<AuthenticatedRecordParameter>>
@@ -1085,9 +1103,10 @@ struct PDBDebugContext::Impl {
   loadType(TypeGraph &Graph, bool UseIpi, llvm::codeview::TypeIndex TI) const;
   bool visitProcedureType(
       llvm::codeview::TypeIndex TI, bool FromIpi,
-      const llvm::function_ref<void(llvm::codeview::TypeIndex,
-                                    llvm::codeview::CallingConvention,
-                                    llvm::codeview::TypeIndex)> &Fn) const;
+      const llvm::function_ref<
+          void(llvm::codeview::TypeIndex, llvm::codeview::CallingConvention,
+               llvm::codeview::TypeIndex, llvm::codeview::FunctionOptions)> &Fn)
+      const;
 };
 
 void PDBDebugContext::Impl::ensureGraph(TypeGraph &Graph, bool UseIpi) const {
@@ -1137,6 +1156,27 @@ void PDBDebugContext::Impl::ensureRecordFields(const TypeRef &Ty) const {
     Meta = It->second;
   }
   attachDisplayFields(Cur, Meta.FieldList, Meta.UseIpi, 0);
+}
+
+TypeRef PDBDebugContext::Impl::returnedAs(const TypeRef &Record,
+                                          NdRecordPassing Passing) const {
+  // Every use of the type shares Record, and others may be attaching its
+  // members, so this is a record of its own that lists the same ones.
+  const TypeRef Returned =
+      NdType::makeNamedRecord(Record->SourceName, Record->Size);
+  Returned->Passing = Passing;
+  std::optional<RecordMeta> Fields;
+  {
+    std::lock_guard<std::mutex> Guard(TypeMutex);
+    if (const auto It = RecordFields.find(Record.get());
+        It != RecordFields.end())
+      Fields = It->second;
+  }
+  if (Fields) {
+    noteRecordFields(Returned, Fields->FieldList, Fields->UseIpi);
+    ensureRecordFields(Returned);
+  }
+  return Returned;
 }
 
 void PDBDebugContext::Impl::materializeVariableType(VariableSym &VS) const {
@@ -1644,7 +1684,8 @@ bool PDBDebugContext::Impl::visitProcedureType(
     llvm::codeview::TypeIndex TI, bool FromIpi,
     const llvm::function_ref<void(
         llvm::codeview::TypeIndex ReturnTI, llvm::codeview::CallingConvention,
-        llvm::codeview::TypeIndex ThisTI)> &Fn) const {
+        llvm::codeview::TypeIndex ThisTI, llvm::codeview::FunctionOptions)> &Fn)
+    const {
   llvm::codeview::TypeIndex Cur = TI;
   bool UseIpi = FromIpi;
   for (int Depth = 0;
@@ -1684,7 +1725,7 @@ bool PDBDebugContext::Impl::visitProcedureType(
         llvm::consumeError(std::move(Err));
         return false;
       }
-      Fn(Rec.ReturnType, Rec.CallConv, {});
+      Fn(Rec.ReturnType, Rec.CallConv, {}, Rec.Options);
       return true;
     }
     if (CV->kind() == LK::LF_MFUNCTION) {
@@ -1694,7 +1735,7 @@ bool PDBDebugContext::Impl::visitProcedureType(
         llvm::consumeError(std::move(Err));
         return false;
       }
-      Fn(Rec.ReturnType, Rec.CallConv, Rec.ThisType);
+      Fn(Rec.ReturnType, Rec.CallConv, Rec.ThisType, Rec.Options);
       return true;
     }
     return false;
@@ -2287,6 +2328,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     bool PendingIsParam = false;
     bool PendingPlaced = false;
     bool Wanted = false;
+    pdb_loader_detail::ModuleSource Source;
     // The inline sites open at this record. Their variables are their
     // callees', where each was inlined, not this procedure's.
     unsigned InlineSites = 0;
@@ -2305,6 +2347,12 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     if (FuncIt == PImpl->Functions.end())
       return;
     FunctionSym &Function = FuncIt->second;
+    // An assembler's one type for all its procedures says nothing of this
+    // one: how the code uses its registers tells what it takes and returns.
+    if (!Proc.Source.DescribesProcedures)
+      Proc.FunctionType = llvm::codeview::TypeIndex();
+    if (!Proc.Source.PlatformConvention)
+      Function.PlatformConvention = false;
     const auto Signature = PImpl->functionTypeFromType(
         Proc.FunctionType, Proc.FunctionTypeFromIpi);
     TypeRef ThisType;
@@ -2313,9 +2361,24 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
           Proc.FunctionType, Proc.FunctionTypeFromIpi,
           [&](llvm::codeview::TypeIndex Return,
               llvm::codeview::CallingConvention CC,
-              llvm::codeview::TypeIndex This) {
-            if (!Function.ReturnType)
+              llvm::codeview::TypeIndex This,
+              llvm::codeview::FunctionOptions Options) {
+            if (!Function.ReturnType) {
               Function.ReturnType = PImpl->resolveTpi(Return);
+              // Whether a small record comes back in a register or through
+              // memory, only the procedure's options tell. A method's
+              // always comes back through memory.
+              const TypeRef Record = Function.ReturnType;
+              if (Record && Record->Kind == NdTypeKind::Struct &&
+                  !Record->IsEnum && This.isNoneType() &&
+                  pdb_loader_detail::fitsRegister(Record->Size))
+                if (const auto Passing =
+                        pdb_loader_detail::returnedRecordPassing(
+                            Proc.Source, /*Instance=*/false, Options,
+                            Record->Size);
+                    Passing != Record->Passing)
+                  Function.ReturnType = PImpl->returnedAs(Record, Passing);
+            }
             if (Function.CallConv == DebugCallConv::Unknown)
               Function.CallConv = pdb_loader_detail::debugCallConv(CC);
             if (!This.isNoneType()) {
@@ -2409,6 +2472,10 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     }
 
     const llvm::codeview::SymbolKind Kind = It->kind();
+    if (const auto Source = pdb_loader_detail::moduleSource(Kind, It->data())) {
+      PImpl->ModuleSources[ModuleIndex].insert_or_assign(Off, *Source);
+      continue;
+    }
     if (isProcedureSymbol(Kind)) {
       auto ProcOr = llvm::codeview::SymbolDeserializer::deserializeAs<
           llvm::codeview::ProcSym>(*It);
@@ -2426,6 +2493,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
         PImpl->ModuleProcedureOffs[ModuleIndex].emplace(Next.VA, Off);
       }
       Next.Wanted = Next.VA == Addr;
+      Next.Source = PImpl->sourceAt(ModuleIndex, Off);
       if (Next.Wanted && Next.VA != 0 && !ProcOr->Name.empty()) {
         std::lock_guard<std::mutex> Publics(PImpl->PublicMutex);
         FunctionSym &FS = PImpl->Functions[Next.VA];
@@ -2887,6 +2955,7 @@ void PDBDebugContext::Impl::loadRecordParameters(uint32_t ModuleIndex) const {
   std::map<va_t, AuthenticatedReturnValueState> Declarations;
   va_t Entry = 0;
   uint32_t End = 0, CodeSize = 0, Nesting = 0;
+  pdb_loader_detail::ModuleSource Source;
   std::optional<TypeIndex> Parameter;
   size_t Work = ::neverd::limits::debug::
       kPDBLoaderPDBDebugContextImplLoadRecordParametersWork;
@@ -2897,6 +2966,10 @@ void PDBDebugContext::Impl::loadRecordParameters(uint32_t ModuleIndex) const {
       return;
     --Work;
     const auto Kind = It->kind();
+    if (const auto Stated = pdb_loader_detail::moduleSource(Kind, It->data())) {
+      Source = *Stated;
+      continue;
+    }
     if (isProcedureSymbol(Kind)) {
       if (Entry)
         return;
@@ -2914,9 +2987,10 @@ void PDBDebugContext::Impl::loadRecordParameters(uint32_t ModuleIndex) const {
       if (!Staged.emplace(Entry, std::vector<AuthenticatedRecordParameter>{})
                .second)
         Ambiguous.insert(Entry);
-      // Only an ordinary procedure type supplies a source return declaration.
+      // Only an ordinary procedure type supplies a source return declaration,
+      // and none of an assembler's module does.
       // The physical record-pointer binding below is specific to Win64 RAX.
-      if (!isProcedureIdSymbol(Kind))
+      if (!isProcedureIdSymbol(Kind) && Source.DescribesProcedures)
         if (auto CV = loadType(Tpi, false, Proc->FunctionType);
             CV && CV->kind() == TypeLeafKind::LF_PROCEDURE) {
           ProcedureRecord Type;

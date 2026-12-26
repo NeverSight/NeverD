@@ -264,18 +264,6 @@ private:
 // The procedures of the modules
 //===----------------------------------------------------------------------===//
 
-/// What the compiler of a module lets its procedures' types say.
-struct ModuleSource {
-  /// It passes a record as the platform's C compilers do.
-  bool PassesRecordsAsC = true;
-  /// A procedure's options say whether a small record it returns comes back
-  /// through memory. Other compilers of C++ set them by other rules, and
-  /// what decides it, such as a private member, no record of theirs states.
-  bool StatesSmallResults = false;
-
-  auto operator<=>(const ModuleSource &) const = default;
-};
-
 /// A procedure's type as its symbol names it.
 struct TypeUse {
   uint32_t Type = 0;
@@ -291,48 +279,20 @@ struct Procedure {
   TypeUse Use;
 };
 
-/// A module's source, or none where its procedures' types say nothing of how
-/// they are called: its language does that by rules of its own, or it is an
-/// assembler's, which gives them all one type that takes and returns nothing.
-std::optional<ModuleSource> sourceOf(uint32_t Flags, llvm::StringRef Compiler) {
-  ModuleSource Source;
-  switch (static_cast<SourceLanguage>(Flags & 0xff)) {
-  case SourceLanguage::C:
-    Source.StatesSmallResults = true;
-    break;
-  case SourceLanguage::Cpp:
-    Source.StatesSmallResults = Compiler.starts_with("Microsoft");
-    break;
-  case SourceLanguage::Rust:
-    // Two registers for a record of two scalars, as a slice is.
-    Source.PassesRecordsAsC = false;
-    break;
-  case SourceLanguage::ObjC:
-  case SourceLanguage::ObjCpp:
-  case SourceLanguage::Link:
-  case SourceLanguage::Cvtres:
-    break;
-  default:
-    return std::nullopt;
-  }
-  return Source;
-}
-
 /// Appends the procedures the symbols in the first \p Bytes of \p Stream
 /// describe.
 void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
                 llvm::function_ref<va_t(uint16_t, uint32_t)> AddressOf,
                 std::vector<Procedure> &Found) {
-  // The fixed parts of the records read, from their prefix on.
-  constexpr uint32_t ProcedureBytes = 39, Compile2Bytes = 22,
-                     Compile3Bytes = 26;
+  // The fixed part of a procedure's record, from its prefix on.
+  constexpr uint32_t ProcedureBytes = 39;
   PDBStreamBytes::Room Copy;
   Bytes = std::min(Bytes, Stream.size());
   const auto Magic = Stream.read(0, sizeof(uint32_t), Copy);
   if (Magic.empty() ||
       read32le(Magic.data()) != llvm::COFF::DEBUG_SECTION_MAGIC)
     return;
-  std::optional<ModuleSource> Source = ModuleSource();
+  ModuleSource Source;
   for (uint32_t Offset = sizeof(uint32_t);
        Offset < Bytes && Bytes - Offset >= sizeof(RecordPrefix);) {
     const auto Prefix = Stream.read(Offset, sizeof(RecordPrefix), Copy);
@@ -344,19 +304,11 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
     uint32_t Next = Offset + Length;
     switch (Kind) {
     case SymbolKind::S_COMPILE2:
-    case SymbolKind::S_COMPILE3: {
-      const uint32_t Fixed =
-          Kind == SymbolKind::S_COMPILE3 ? Compile3Bytes : Compile2Bytes;
-      if (Length <= Fixed)
-        break;
-      const auto Record = Stream.read(Offset, Length, Copy);
-      const auto Compiler =
-          llvm::StringRef(reinterpret_cast<const char *>(Record.data()) + Fixed,
-                          Length - Fixed);
-      Source =
-          sourceOf(read32le(Record.data() + sizeof(RecordPrefix)), Compiler);
+    case SymbolKind::S_COMPILE3:
+      if (const auto Stated =
+              moduleSource(Kind, Stream.read(Offset, Length, Copy)))
+        Source = *Stated;
       break;
-    }
     case SymbolKind::S_LPROC32:
     case SymbolKind::S_GPROC32:
     case SymbolKind::S_LPROC32_ID:
@@ -373,8 +325,9 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
       P.Use.Identifier = Kind == SymbolKind::S_LPROC32_ID ||
                          Kind == SymbolKind::S_GPROC32_ID ||
                          Kind == SymbolKind::S_LPROC32_DPC_ID;
-      if (P.Entry && P.Use.Type && Source) {
-        P.Use.Source = *Source;
+      if (P.Entry && P.Use.Type && Source.DescribesProcedures &&
+          Source.PlatformConvention) {
+        P.Use.Source = Source;
         Found.push_back(P);
       }
       // What lies up to its end describes its inside.
@@ -455,9 +408,7 @@ struct ValueType {
   bool operator==(const ValueType &) const = default;
 
   bool isRecord() const { return Of == Class::Record; }
-  bool fitsRegister() const {
-    return Bytes == 1 || Bytes == 2 || Bytes == 4 || Bytes == 8;
-  }
+  bool fitsRegister() const { return pdb_loader_detail::fitsRegister(Bytes); }
   /// All of it in one word. A size is told up to the largest a type of the
   /// decompiler has: no register holds more.
   uint32_t code() const {
@@ -894,13 +845,10 @@ SignatureCode signatureCode(const ModuleSource &Source,
   if (Returned.isRecord()) {
     if (Returned.Passing == NdRecordPassing::Unknown)
       return {};
-    const bool Told = Record.Instance || !Returned.fitsRegister() ||
-                      Source.StatesSmallResults;
-    ResultByAddress =
-        Record.Instance || (Told && Has(FunctionOptions::CxxReturnUdt));
-    Returned.Passing = ResultByAddress ? NdRecordPassing::ByReference
-                       : Told          ? NdRecordPassing::ByValue
-                                       : NdRecordPassing::Microsoft;
+    Returned.Passing = returnedRecordPassing(
+        Source, Record.Instance, static_cast<FunctionOptions>(Record.Options),
+        Returned.Bytes);
+    ResultByAddress = Returned.Passing == NdRecordPassing::ByReference;
   }
   uint32_t Flags = uint32_t(debugCallConv(Record.Convention));
   if (Counted->Variadic)
@@ -959,6 +907,62 @@ ProcedureSignature signatureOf(llvm::ArrayRef<uint32_t> Code,
 }
 
 } // namespace
+
+std::optional<ModuleSource>
+pdb_loader_detail::moduleSource(SymbolKind Kind,
+                                llvm::ArrayRef<uint8_t> Record) {
+  // The fixed parts, from the prefix on; the compiler's name follows them.
+  constexpr size_t Compile2Bytes = 22, Compile3Bytes = 26;
+  size_t Fixed = 0;
+  if (Kind == SymbolKind::S_COMPILE3)
+    Fixed = Compile3Bytes;
+  else if (Kind == SymbolKind::S_COMPILE2)
+    Fixed = Compile2Bytes;
+  if (Fixed == 0 || Record.size() <= Fixed)
+    return std::nullopt;
+  const llvm::StringRef Compiler(reinterpret_cast<const char *>(Record.data()) +
+                                     Fixed,
+                                 Record.size() - Fixed);
+  const uint32_t Flags = read32le(Record.data() + sizeof(RecordPrefix));
+  ModuleSource Source;
+  switch (static_cast<SourceLanguage>(Flags & 0xff)) {
+  case SourceLanguage::C:
+    Source.StatesSmallResults = true;
+    break;
+  case SourceLanguage::Cpp:
+    Source.StatesSmallResults = Compiler.starts_with("Microsoft");
+    break;
+  case SourceLanguage::Rust:
+    // Two registers for a record of two scalars, as a slice is.
+    Source.PassesRecordsAsC = false;
+    break;
+  case SourceLanguage::ObjC:
+  case SourceLanguage::ObjCpp:
+  case SourceLanguage::Link:
+  case SourceLanguage::Cvtres:
+    break;
+  case SourceLanguage::Masm:
+    Source.DescribesProcedures = false;
+    break;
+  default:
+    Source.PlatformConvention = false;
+    break;
+  }
+  return Source;
+}
+
+NdRecordPassing
+pdb_loader_detail::returnedRecordPassing(const ModuleSource &Source,
+                                         bool Instance, FunctionOptions Options,
+                                         uint64_t Bytes) {
+  if (Instance)
+    return NdRecordPassing::ByReference;
+  if (fitsRegister(Bytes) && !Source.StatesSmallResults)
+    return NdRecordPassing::Microsoft;
+  return (Options & FunctionOptions::CxxReturnUdt) != FunctionOptions::None
+             ? NdRecordPassing::ByReference
+             : NdRecordPassing::ByValue;
+}
 
 ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
     llvm::pdb::PDBFile &File,

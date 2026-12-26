@@ -19,11 +19,14 @@
 #include "neverd/debug/ProcedureSignature.h"
 #include "neverd/ir/NdTypes.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/DebugInfo/CodeView/CodeView.h"
 #include "llvm/DebugInfo/CodeView/TypeIndex.h"
 
+#include <compare>
 #include <cstdint>
+#include <optional>
 
 namespace llvm::pdb {
 class PDBFile;
@@ -36,6 +39,43 @@ TypeRef primitiveType(llvm::codeview::TypeIndex Index, uint16_t PointerBytes);
 
 /// The source convention a CodeView one is, or Unknown.
 DebugCallConv debugCallConv(llvm::codeview::CallingConvention Convention);
+
+/// What the compiler of a module lets its procedures' types say.
+struct ModuleSource {
+  /// They say what its procedures take and return. An assembler gives them
+  /// all one type, which takes and returns nothing.
+  bool DescribesProcedures = true;
+  /// Its procedures are called as the platform's C compilers call theirs,
+  /// not by rules of a language's own.
+  bool PlatformConvention = true;
+  /// It passes a record as those do.
+  bool PassesRecordsAsC = true;
+  /// A procedure's options say whether a small record it returns comes back
+  /// through memory. Other compilers of C++ set them by other rules, and
+  /// what decides it, such as a private member, no record of theirs states.
+  bool StatesSmallResults = false;
+
+  auto operator<=>(const ModuleSource &) const = default;
+};
+
+/// What the symbol \p Record of \p Kind says of the source of the procedures
+/// after it, or none if it is no record of a compiler.
+std::optional<ModuleSource> moduleSource(llvm::codeview::SymbolKind Kind,
+                                         llvm::ArrayRef<uint8_t> Record);
+
+/// Whether a record of \p Bytes is one the Microsoft conventions return in a
+/// register unless its class forbids it.
+inline bool fitsRegister(uint64_t Bytes) {
+  return Bytes == 1 || Bytes == 2 || Bytes == 4 || Bytes == 8;
+}
+
+/// How the record of \p Bytes that a procedure of \p Source returns comes
+/// back: ByReference in room whose address its caller passes, ByValue as its
+/// size says, and Microsoft where nothing tells. \p Instance says whether the
+/// procedure is called on an object, \p Options is of its type.
+NdRecordPassing returnedRecordPassing(const ModuleSource &Source, bool Instance,
+                                      llvm::codeview::FunctionOptions Options,
+                                      uint64_t Bytes);
 
 /// The signatures the modules of \p File state of their procedures.
 /// \p AddressOf gives the address of an offset in one of the image's

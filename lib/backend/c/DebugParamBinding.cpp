@@ -59,7 +59,10 @@ std::optional<DebugParamBindings> neverd::bindMsvcIndirectResultParams(
       !Signature.Params.empty() && Signature.Params[0].first == "this";
   const bool RegisterSized = Record->Size == 1 || Record->Size == 2 ||
                              Record->Size == 4 || Record->Size == 8;
-  if (!Member && (RegisterSized || !Record->Size))
+  // A small record comes back so only where the source says it does.
+  if (!Member &&
+      (!Record->Size ||
+       (RegisterSized && Record->Passing != NdRecordPassing::ByReference)))
     return std::nullopt;
   const int SretId = Member ? 1 : 0;
   FunctionSym Explicit = Signature;

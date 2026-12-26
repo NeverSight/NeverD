@@ -7,7 +7,8 @@
 /// \file
 /// PDBDebugContext::procedureSignatures() on PDBs written here type by type
 /// and symbol by symbol: what a procedure's record, its class's and its
-/// module's compiler together say it takes and returns.
+/// module's compiler together say it takes and returns. What the context
+/// says of one function follows the same records.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -20,6 +21,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -56,6 +58,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -166,6 +169,9 @@ public:
   /// Its signatures, read from the file it makes. \p Unindexed takes the
   /// file's index of its type records away first.
   ProcedureSignatures signatures(bool Unindexed = false);
+  /// Calls \p Use with what is read from the file it makes.
+  void read(llvm::function_ref<void(const PDBDebugContext &)> Use,
+            bool Unindexed = false);
 
 private:
   llvm::Error write(const std::filesystem::path &Path, const GUID &Guid);
@@ -203,6 +209,8 @@ llvm::Error Program::write(const std::filesystem::path &Path,
           llvm::ArrayRef(reinterpret_cast<const uint8_t *>(&Text),
                          sizeof(Text))))
     return Error;
+  std::vector<llvm::pdb::SectionContrib> Contributions;
+  std::set<uint32_t> Kept;
   for (const Module &M : Modules) {
     auto Added = Dbi.addModuleInfo("unit.obj");
     if (!Added)
@@ -232,8 +240,23 @@ llvm::Error Program::write(const std::filesystem::path &Path,
                           .length();
       Add(Procedure);
       Add(ScopeEndSym(SymbolRecordKind::ScopeEndSym));
+      // The linker kept the first module's copy of what several share.
+      if (!Kept.insert(Offset).second)
+        continue;
+      llvm::pdb::SectionContrib Contribution{};
+      Contribution.ISect = 1;
+      Contribution.Off = static_cast<int32_t>(Offset);
+      Contribution.Size = 0x10;
+      Contribution.Characteristics = Text.Characteristics;
+      Contribution.Imod = Added->getModuleIndex();
+      Contributions.push_back(Contribution);
     }
   }
+  // The file lists them by address.
+  llvm::sort(Contributions,
+             [](const auto &A, const auto &B) { return A.Off < B.Off; });
+  for (const auto &Contribution : Contributions)
+    Dbi.addSectionContrib(Contribution);
   auto &Tpi = Builder.getTpiBuilder();
   Tpi.setVersionHeader(llvm::pdb::PdbTpiV80);
   for (const llvm::ArrayRef<uint8_t> Record : Types.records()) {
@@ -266,6 +289,17 @@ void dropTypeIndex(const std::filesystem::path &Path) {
 }
 
 ProcedureSignatures Program::signatures(bool Unindexed) {
+  ProcedureSignatures Result;
+  read(
+      [&](const PDBDebugContext &Context) {
+        Result = Context.procedureSignatures();
+      },
+      Unindexed);
+  return Result;
+}
+
+void Program::read(llvm::function_ref<void(const PDBDebugContext &)> Use,
+                   bool Unindexed) {
   llvm::SmallString<128> Folder;
   EXPECT_FALSE(
       llvm::sys::fs::createUniqueDirectory("neverd-signatures", Folder));
@@ -280,7 +314,7 @@ ProcedureSignatures Program::signatures(bool Unindexed) {
   EXPECT_FALSE(static_cast<bool>(Written));
   if (Written) {
     ADD_FAILURE() << llvm::toString(std::move(Written));
-    return {};
+    return;
   }
   if (Unindexed)
     dropTypeIndex(Path);
@@ -299,15 +333,14 @@ ProcedureSignatures Program::signatures(bool Unindexed) {
   Text.Size = TextBytes;
   Text.FileOff = 0x400;
   Text.FileSz = TextBytes;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
   Text.Type = 0x60000020;
   Image.Sections.push_back(Text);
-  ProcedureSignatures Result;
   if (auto Context = PDBDebugContext::load(Path, Image))
-    Result = (*Context)->procedureSignatures();
+    Use(**Context);
   else
     ADD_FAILURE() << llvm::toString(Context.takeError());
   llvm::sys::fs::remove_directories(Folder);
-  return Result;
 }
 
 /// A type as `i32`, `u8`, `p64`, `f32`, `void`, `v128`, or a record as its
@@ -491,6 +524,92 @@ TEST(PDBProcedureSignatures, LanguagesWithTheirOwnRulesAreLeftOut) {
   EXPECT_EQ(at(Read, 0x020), Stated{});
   EXPECT_EQ(at(Read, 0x030), Stated{});
   EXPECT_EQ(Read.Undescribed, 1u);
+}
+
+// What one function is said to take and return follows the same records: an
+// assembler's type says neither, and callers use what its functions return.
+TEST(PDBFunctionType, AnAssemblersTypeStatesNothing) {
+  Program P;
+  const TypeIndex Nothing = P.function(Void, {});
+  P.Modules.push_back({SourceLanguage::Masm,
+                       "Microsoft (R) Macro Assembler",
+                       {{0x000, Nothing}, {0x010, Nothing}}});
+  P.add({{0x100, Nothing}});
+  P.Modules.push_back({SourceLanguage::Swift,
+                       "Swift version 6.0",
+                       {{0x200, P.function(Int32, {Int64})}}});
+  P.read([](const PDBDebugContext &Context) {
+    const auto Function = [&](uint32_t Offset) {
+      return Context.resolveFunction(ImageBase + TextRVA + Offset);
+    };
+    // The second is read after a walk that stopped at the first.
+    for (const uint32_t Offset : {0x000, 0x010}) {
+      SCOPED_TRACE(Offset);
+      const auto Assembled = Function(Offset);
+      ASSERT_TRUE(Assembled.has_value());
+      EXPECT_EQ(Assembled->Name, "procedure");
+      EXPECT_EQ(Assembled->ReturnType, nullptr);
+      EXPECT_TRUE(Assembled->Params.empty());
+      EXPECT_TRUE(Assembled->PlatformConvention);
+      EXPECT_EQ(Context
+                    .resolveAuthenticatedReturnValueState(ImageBase + TextRVA +
+                                                          Offset)
+                    .Kind,
+                AuthenticatedReturnKind::Unknown);
+    }
+    const auto Compiled = Function(0x100);
+    ASSERT_TRUE(Compiled && Compiled->ReturnType);
+    EXPECT_EQ(Compiled->ReturnType->Kind, NdTypeKind::Void);
+    EXPECT_TRUE(Compiled->PlatformConvention);
+    EXPECT_EQ(
+        Context
+            .resolveAuthenticatedReturnValueState(ImageBase + TextRVA + 0x100)
+            .Kind,
+        AuthenticatedReturnKind::NoValue);
+    // Its types are known, and not where the language passes them.
+    const auto Other = Function(0x200);
+    ASSERT_TRUE(Other && Other->ReturnType);
+    EXPECT_EQ(Other->ReturnType->Size, 4);
+    EXPECT_FALSE(Other->PlatformConvention);
+  });
+}
+
+TEST(PDBFunctionType, OptionsTellHowASmallRecordComesBack) {
+  Program P;
+  const TypeIndex Small = P.record("Small", 8);
+  const TypeIndex Large = P.record("Large", 24);
+  const TypeIndex This = P.pointer(P.forward("Widget"));
+  const TypeIndex Plain = P.function(Small, {Int32});
+  const TypeIndex InMemory =
+      P.function(Small, {Int32}, FunctionOptions::CxxReturnUdt);
+  P.add({{0x000, Plain},
+         {0x010, InMemory},
+         {0x020, P.method(Small, This, {}, FunctionOptions::CxxReturnUdt)},
+         {0x030, P.function(Large, {})},
+         {0x040, P.function(P.pointer(Small), {})}});
+  P.Modules.push_back(
+      {SourceLanguage::Cpp, "clang version 23.0.0", {{0x100, Plain}}});
+  P.Modules.push_back(
+      {SourceLanguage::C, "clang version 23.0.0", {{0x200, Plain}}});
+  P.read([](const PDBDebugContext &Context) {
+    const auto Result = [&](uint32_t Offset) {
+      const auto Function =
+          Context.resolveFunction(ImageBase + TextRVA + Offset);
+      return Function ? spelled(Function->ReturnType) : "no function";
+    };
+    EXPECT_EQ(Result(0x000), "8");
+    EXPECT_EQ(Result(0x010), "8 by address");
+    // Its class or its size already says how the rest come back.
+    EXPECT_EQ(Result(0x020), "8 perhaps by address");
+    EXPECT_EQ(Result(0x030), "24 perhaps by address");
+    EXPECT_EQ(Result(0x040), "p64");
+    EXPECT_EQ(Result(0x100), "8 perhaps by address");
+    EXPECT_EQ(Result(0x200), "8");
+    // Both spell the record the types describe, whose members they share.
+    EXPECT_EQ(
+        Context.resolveFunction(ImageBase + TextRVA)->ReturnType->SourceName,
+        "Small");
+  });
 }
 
 TEST(PDBProcedureSignatures, ForwardNamesFindTheirDefinitions) {
