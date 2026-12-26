@@ -237,8 +237,10 @@ def prior_results(
 ) -> ET.Element:
     """Reuse only matching registrations with one final outcome from this job."""
     known = set(records)
-    observations: dict[inventory.TestRecord, list[TestOutcome]] = {}
-    cases: dict[inventory.TestRecord, ET.Element] = {}
+    # Keep the first XML case and its outcome, not every parsed outcome.
+    # Once two observations disagree, this identity stays ineligible even if
+    # later documents return to the first outcome.
+    observations: dict[inventory.TestRecord, tuple[str, ET.Element] | None] = {}
     for document in documents:
         for result, case in zip(parse_junit(document), document, strict=True):
             if result.test not in known:
@@ -246,27 +248,30 @@ def prior_results(
                     "completed result has an unknown inventory identity: "
                     + _identity(result.test)
                 )
-            observations.setdefault(result.test, []).append(result)
-            cases.setdefault(result.test, case)
-    outcomes = {
-        test: {result.outcome for result in observations[test]}
-        for test in selected if test in observations
+            if result.test not in observations:
+                observations[result.test] = (result.outcome, case)
+            else:
+                first = observations[result.test]
+                if first is not None and first[0] != result.outcome:
+                    observations[result.test] = None
+    eligible = {
+        test for test in selected
+        if (first := observations.get(test)) is not None
+        and first[0] in REUSABLE_OUTCOMES
     }
-    eligible = {test for test, states in outcomes.items()
-                if len(states) == 1 and states <= REUSABLE_OUTCOMES}
     # A focused binary and its aggregate can register the same name with
     # different owners. CTest excludes by name, so retain every selected owner
     # of that name together or leave all of them for the remaining execution.
     remaining_names = {test.name for test in selected if test not in eligible}
     reused = [test for test in selected
               if test in eligible and test.name not in remaining_names]
-    skipped = sum(outcomes[test] == {"skipped"} for test in reused)
+    skipped = sum(observations[test][0] == "skipped" for test in reused)
     root = ET.Element("testsuite", tests=str(len(reused)), failures="0",
                       disabled="0", skipped=str(skipped))
     for test in reused:
         if any(character in test.name for character in "\r\n"):
             raise ResultError("test name cannot be represented in a CTest name file")
-        root.append(copy.deepcopy(cases[test]))
+        root.append(copy.deepcopy(observations[test][1]))
     return root
 
 
@@ -502,12 +507,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             document = json.loads(arguments.inventory.read_text(encoding="utf-8"))
             discovery = inventory.audit_inventory(
-                document, arguments.profile, arguments.exclude_label_regex
+                document, arguments.profile, arguments.exclude_label_regex,
+                retain_full_records=True,
             )
+            # The audited records now own the names and label sets. Release
+            # the raw discovery JSON before allocating completed XML trees.
+            del document
+            selected_count = discovery.selected_count
             completed = [ET.parse(path).getroot() for path in arguments.completed_junit]
             retained = prior_results(
-                inventory.parse_inventory(document), discovery.selected_records, completed
+                discovery.full_records, discovery.selected_records, completed
             )
+            # prior_results owns copies of the retained cases.
+            del discovery, completed
             reused = parse_junit(retained)
             ET.ElementTree(retained).write(
                 arguments.prior_results, encoding="utf-8", xml_declaration=True
@@ -521,10 +533,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "head": os.environ.get("GITHUB_SHA"),
                 "run_id": os.environ.get("GITHUB_RUN_ID"),
                 "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-                "selected_count": discovery.selected_count,
+                "selected_count": selected_count,
                 "reused_passed": sum(result.outcome == "passed" for result in reused),
                 "reused_skipped": sum(result.outcome == "skipped" for result in reused),
-                "remaining_count": discovery.selected_count - len(reused),
+                "remaining_count": selected_count - len(reused),
                 "inventory_sha256": hashlib.sha256(arguments.inventory.read_bytes()).hexdigest(),
                 "completed_junit": [
                     {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
