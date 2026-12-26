@@ -24,6 +24,15 @@ import tempfile
 import time
 
 
+def output_digest(path: str) -> str:
+    """Hash large decompilation outputs without a full-size Python allocation."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as produced:
+        for chunk in iter(lambda: produced.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def run(side: str, arguments: list[str], output: str):
     words = shlex.split(side)
     environment = dict(os.environ)
@@ -40,8 +49,7 @@ def run(side: str, arguments: list[str], output: str):
     cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
     digest = "-"
     if os.path.exists(output):
-        with open(output, "rb") as produced:
-            digest = hashlib.sha256(produced.read()).hexdigest()
+        digest = output_digest(output)
         os.remove(output)
     return code, cpu, wall, digest
 

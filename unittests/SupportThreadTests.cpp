@@ -171,6 +171,51 @@ TEST(SupportThreads, WeightedLoopRetainsDescendingStableDispatch) {
   EXPECT_EQ(Visited, (std::vector<size_t>{1, 2, 0, 3}));
 }
 
+TEST(SupportThreads, SerialLargeLoopsRetainClaimOrder) {
+  ScopedThreadCount Threads(1);
+  constexpr size_t Count = neverd::limits::kMinParallelIRWorkItems * 2;
+  std::vector<uint64_t> Weight(Count);
+  std::vector<size_t> Expected, Visited;
+  for (size_t I = 0; I < Count; ++I) {
+    Expected.push_back(I);
+    Weight[I] = Count - I / 2;
+  }
+  const auto Work = [&](auto Claim, size_t Total) {
+    for (size_t Index; (Index = Claim()) < Total;)
+      Visited.push_back(Index);
+    EXPECT_GE(Claim(), Total);
+  };
+  neverd::parallelForEach(Count, Work);
+  EXPECT_EQ(Visited, Expected);
+  Visited.clear();
+  neverd::parallelForEachWeighted(Weight, Work);
+  EXPECT_EQ(Visited, Expected);
+  Visited.clear();
+  std::reverse(Weight.begin(), Weight.end());
+  Expected.clear();
+  for (size_t I = Count; I > 0; I -= 2) {
+    Expected.push_back(I - 2);
+    Expected.push_back(I - 1);
+  }
+  neverd::parallelForEachWeighted(Weight, Work);
+  EXPECT_EQ(Visited, Expected);
+}
+
+TEST(SupportThreads, DescendingWeightedParallelLoopVisitsEveryIndexOnce) {
+  ScopedThreadCount Threads(4);
+  constexpr size_t Count = neverd::limits::kMinParallelIRWorkItems * 2;
+  std::array<std::atomic<unsigned>, Count> Visits{};
+  std::vector<uint64_t> Weight(Count);
+  for (size_t I = 0; I < Count; ++I)
+    Weight[I] = Count - I / 2;
+  neverd::parallelForEachWeighted(Weight, [&](auto Claim, size_t Total) {
+    for (size_t Index; (Index = Claim()) < Total;)
+      Visits[Index].fetch_add(1);
+  });
+  for (size_t Index = 0; Index < Visits.size(); ++Index)
+    EXPECT_EQ(Visits[Index].load(), 1u) << "index " << Index;
+}
+
 TEST(SupportThreads, WeightedLoopPropagatesWorkerFailure) {
   ScopedThreadCount Threads(2);
   EXPECT_THROW(neverd::parallelForEachWeighted({5, 15, 1},

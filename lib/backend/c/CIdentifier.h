@@ -31,10 +31,12 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace neverd {
@@ -765,10 +767,14 @@ public:
   /// Allocates \p Identifier, already a C identifier, as it is spelled
   /// unless another name holds it.
   std::string allocateVerbatim(llvm::StringRef Identifier) {
-    std::string Base = Identifier.str();
-    auto [It, Inserted] = Used.try_emplace(Base, 2);
-    if (Inserted)
+    const std::string_view View = Identifier;
+    const auto It = Used.lower_bound(View);
+    if (It == Used.end() || It->first != View) {
+      std::string Base = Identifier.str();
+      Used.emplace_hint(It, Base, 2);
       return Base;
+    }
+    const std::string &Base = It->first;
     // Names never leave this allocator. Every suffix before this cursor is
     // already occupied, including names reserved through another stem. Keep
     // the original first-free spelling without rescanning the whole prefix.
@@ -783,11 +789,11 @@ public:
 
   /// Whether a name holds \p Identifier.
   bool holds(llvm::StringRef Identifier) const {
-    return Used.count(Identifier.str()) != 0;
+    return Used.find(std::string_view(Identifier)) != Used.end();
   }
 
 private:
-  std::map<std::string, unsigned> Used;
+  std::map<std::string, unsigned, std::less<>> Used;
 };
 
 } // namespace neverd

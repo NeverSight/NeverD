@@ -29,6 +29,17 @@ TEST(GraphCycles, GroupsNodesThatReachEachOther) {
             (std::vector<bool>{false, true, true, false, true, false}));
 }
 
+TEST(GraphCycles, DistinguishesActiveFromCompletedSuccessors) {
+  // Node 2 reaches both a completed component (1) and an active ancestor
+  // (0). Node 3 reaches only an already completed cyclic component.
+  const std::vector<std::vector<size_t>> Succs = {
+      {1, 2}, {}, {1, 0}, {2}, {4}, {1, 4}};
+  EXPECT_EQ(stronglyConnectedComponents(Succs),
+            (std::vector<size_t>{1, 0, 1, 2, 3, 4}));
+  EXPECT_EQ(nodesOnCycles(Succs),
+            (std::vector<bool>{true, false, true, false, true, false}));
+}
+
 TEST(GraphCycles, HandlesAChainDeeperThanTheCallStack) {
   // A million-node path closed into one cycle, then left open.
   const size_t N = 1000000;

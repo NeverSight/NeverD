@@ -369,10 +369,15 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
 
   auto IsPrologueEpilogue = [&](const HighStmt &S) -> bool {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Val) {
-      if (S.Val->hasOrderedMemoryAccess())
+      if (S.Dst->Kind != ExprKind::Var)
         return false;
-      if (S.Dst->Kind == ExprKind::Var && IsSPReg(S.Dst->Var) &&
-          S.Val->Kind == ExprKind::BinOp &&
+      const bool Stack = IsSPReg(S.Dst->Var);
+      const bool Frame = IsFPReg(S.Dst->Var);
+      // Only these destinations can be stripped here. Avoid traversing the
+      // RHS expression graph for unrelated assignments.
+      if ((!Stack && !Frame) || S.Val->hasOrderedMemoryAccess())
+        return false;
+      if (Stack && S.Val->Kind == ExprKind::BinOp &&
           (S.Val->Op == NdOp::INT_SUB || S.Val->Op == NdOp::INT_ADD) &&
           S.Val->Operands.size() == 2 &&
           S.Val->Operands[0]->Kind == ExprKind::Var &&
@@ -382,7 +387,7 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
       }
       // RBP is also a general callee-saved register (MSVC x64): keep a
       // definition whose value still has an effect, such as a call.
-      if (S.Dst->Kind == ExprKind::Var && IsFPReg(S.Dst->Var))
+      if (Frame)
         return UsedFrameVars.count(S.Dst->str()) == 0 &&
                valueIsDisposable(S.Val);
       // A temporary derived from SP may address live local storage, including
@@ -397,13 +402,12 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
       return false;
     if (S.Dst->Kind != ExprKind::Var)
       return false;
-    if (S.Val->hasOrderedMemoryAccess())
-      return false;
     // Once the prologue saved them, the link and frame registers are general
     // registers too (`mla lr, r12, r2, r1`): only a value no statement reads
     // is the epilogue's.
     if (IsLRReg(S.Dst->Var) || IsFPReg(S.Dst->Var))
-      return UsedFrameVars.count(S.Dst->str()) == 0 && valueIsDisposable(S.Val);
+      return !S.Val->hasOrderedMemoryAccess() &&
+             UsedFrameVars.count(S.Dst->str()) == 0 && valueIsDisposable(S.Val);
     return false;
   };
 

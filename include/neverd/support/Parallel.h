@@ -43,9 +43,13 @@ template <typename Fn> void runPipelineWorkers(unsigned Count, Fn &Worker) {
 template <typename Fn> void parallelForEach(size_t Total, Fn ThreadBody) {
   if (Total == 0)
     return;
-  // Small batches need only one worker, but still require the scheduler
-  // stack contract when invoked by an SDK caller with a small native stack.
-  if (Total < limits::kMinParallelIRWorkItems) {
+  // Small batches or a one-worker limit need no atomic claim, but still
+  // require the scheduler stack contract for an SDK caller with a small stack.
+  const unsigned NumThreads =
+      Total < limits::kMinParallelIRWorkItems
+          ? 1
+          : static_cast<unsigned>(std::min<size_t>(workerThreadCount(), Total));
+  if (NumThreads == 1) {
     size_t Claimed = 0;
     auto Claim = [&]() -> size_t {
       return Claimed < Total ? Claimed++ : Total;
@@ -54,8 +58,6 @@ template <typename Fn> void parallelForEach(size_t Total, Fn ThreadBody) {
     runPipelineWorkers(1, Worker);
     return;
   }
-  const unsigned NumThreads =
-      static_cast<unsigned>(std::min<size_t>(workerThreadCount(), Total));
   std::atomic<size_t> NextIdx{0};
   auto Claim = [&]() -> size_t {
     return NextIdx.fetch_add(1, std::memory_order_relaxed);
@@ -87,10 +89,18 @@ void parallelForEachWeighted(
   std::vector<size_t> Order(Total);
   for (size_t I = 0; I < Total; ++I)
     Order[I] = I;
-  std::sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
-    return Weight[A] != Weight[B] ? Weight[A] > Weight[B] : A < B;
-  });
-  if (Total < MinWorkItems || MaxThreads <= 1) {
+  // Equal or already descending weights are already in dispatch order.
+  if (!std::is_sorted(Weight.begin(), Weight.end(),
+                      [](uint64_t A, uint64_t B) { return A > B; }))
+    std::sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
+      return Weight[A] != Weight[B] ? Weight[A] > Weight[B] : A < B;
+    });
+  const unsigned NumThreads =
+      Total < MinWorkItems || MaxThreads <= 1
+          ? 1
+          : static_cast<unsigned>(std::min<size_t>(
+                std::min(workerThreadCount(), MaxThreads), Total));
+  if (NumThreads == 1) {
     size_t Pos = 0;
     auto Claim = [&]() -> size_t { return Pos < Total ? Order[Pos++] : Total; };
     auto Worker = [&] { ThreadBody(Claim, Total); };
@@ -98,8 +108,6 @@ void parallelForEachWeighted(
     return;
   }
 
-  const unsigned NumThreads = static_cast<unsigned>(
-      std::min<size_t>(std::min(workerThreadCount(), MaxThreads), Total));
   std::atomic<size_t> NextPos{0};
   // Claim returns the next real element index (mapped through the heaviest-
   // first order), or a value >= Total once the work is exhausted — matching the

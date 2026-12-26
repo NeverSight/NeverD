@@ -6,6 +6,7 @@
 /// \file
 /// Execute source projections of explicit incoming stack carriers.
 
+#include "../../../lib/pipeline/PipelineCallAbiDetail.h"
 #include "../../../lib/pipeline/PipelineIncomingStack.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
@@ -26,6 +27,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/IR/LLVMContext.h"
@@ -36,6 +38,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -628,6 +631,18 @@ TEST(IncomingHomeSource, OmittedStackLeafUsesTheOrdinaryCalleeReader) {
       Decoder Dec;
       ASSERT_TRUE(Dec.init(Image));
       ASSERT_TRUE(mayReadIncomingStackLeaf(Image, Callee, Dec));
+      const ExecutableCodeOwnerIndex Owners(Image);
+      ASSERT_TRUE(mayReadIncomingStackLeaf(Image, Callee, Dec, &Owners));
+      // A finite metadata endpoint that stops before the return rejects the
+      // candidate in either the indexed or the live lookup.
+      auto Bounded = Image;
+      Bounded.Symbols.back().Size = 1;
+      const ExecutableCodeOwnerIndex BoundedOwners(Bounded);
+      Decoder BoundedDec;
+      ASSERT_TRUE(BoundedDec.init(Bounded));
+      ASSERT_FALSE(mayReadIncomingStackLeaf(Bounded, Callee, BoundedDec));
+      ASSERT_FALSE(mayReadIncomingStackLeaf(Bounded, Callee, BoundedDec,
+                                            &BoundedOwners));
       CFGBuilder Builder;
       const std::set<va_t> Entries{Caller, Callee};
       Builder.setKnownFuncEntries(&Entries);
@@ -641,6 +656,66 @@ TEST(IncomingHomeSource, OmittedStackLeafUsesTheOrdinaryCalleeReader) {
       const auto Hints = readIncomingStackCallees(Image, Result, {Callee});
       ASSERT_EQ(Hints.size(), 1u);
       ASSERT_TRUE(Hints.count(Callee));
+    }
+}
+
+TEST(IncomingHomeSource, OmittedLeafReusesTheAdoptedMetadataOwners) {
+  constexpr va_t Next = Callee + 0x40;
+  constexpr va_t Bounded = Next + 0x40;
+  for (Arch Architecture : {Arch::X64, Arch::AArch64})
+    for (BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF}) {
+      SCOPED_TRACE(static_cast<unsigned>(Architecture));
+      SCOPED_TRACE(static_cast<unsigned>(Format));
+      auto Image = homeImage(Architecture, Format);
+      auto &Text = Image.Segments.front();
+      const std::vector<uint8_t> Leaf(Text.Data.begin() + (Callee - Caller),
+                                      Text.Data.end());
+      for (va_t Entry : {Next, Bounded}) {
+        Text.Data.resize(Entry - Caller);
+        Text.Data.insert(Text.Data.end(), Leaf.begin(), Leaf.end());
+        auto Function = Symbol::makeFunc(Entry);
+        Function.Size = Entry == Bounded ? 1 : Leaf.size();
+        Function.Name = Entry == Bounded ? "bounded_home" : "next_home";
+        Image.Symbols.push_back(std::move(Function));
+      }
+      Text.Size = Text.FileSz = Text.Data.size();
+
+      // The local reader starts without an index; its first accepted lift
+      // lends one. Subsequent gates must accept the second complete leaf
+      // and refuse the one whose metadata stops before its return.
+      PipelineResult Local;
+      const auto LocalHints =
+          readIncomingStackCallees(Image, Local, {Callee, Next, Bounded});
+      ASSERT_EQ(LocalHints.size(), 2u);
+      EXPECT_TRUE(LocalHints.contains(Callee));
+      EXPECT_TRUE(LocalHints.contains(Next));
+      EXPECT_FALSE(LocalHints.contains(Bounded));
+
+      PipelineResult Cached;
+      Cached.CalleeSignatureMemo = std::make_shared<OmittedCalleeMemo>();
+      auto &Memo = *Cached.CalleeSignatureMemo;
+      ASSERT_EQ(Memo.existingCodeOwners(), nullptr);
+      // A wholly rejected scan must not allocate an index solely for the gate.
+      EXPECT_TRUE(readIncomingStackCallees(Image, Cached, {Bounded}).empty());
+      EXPECT_EQ(Memo.existingCodeOwners(), nullptr);
+      ASSERT_TRUE(readIncomingStackCallees(Image, Cached, {Callee})
+                      .contains(Callee));
+      const auto *Owners = Memo.existingCodeOwners();
+      ASSERT_NE(Owners, nullptr);
+      EXPECT_EQ(Memo.Adoptions, 1u);
+      const auto Warm = readIncomingStackCallees(Image, Cached, {Next});
+      ASSERT_EQ(Warm.size(), 1u);
+      EXPECT_TRUE(Warm.contains(Next));
+      EXPECT_EQ(Memo.existingCodeOwners(), Owners);
+      EXPECT_EQ(Memo.Adoptions, 1u);
+
+      // Adoption of a different immutable image invalidates the prior index
+      // and the cached candidate verdicts, even at identical addresses.
+      auto Other = Image;
+      Other.Symbols[Other.Symbols.size() - 2].Size = 1;
+      EXPECT_TRUE(readIncomingStackCallees(Other, Cached, {Next}).empty());
+      EXPECT_EQ(Memo.Adoptions, 2u);
+      EXPECT_EQ(Memo.existingCodeOwners(), nullptr);
     }
 }
 

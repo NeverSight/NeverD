@@ -47,6 +47,23 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("B/A wall:", result.stdout)
         self.assertNotIn("A_wall_ms", result.stdout)
 
+    def test_hash_reads_are_bounded_and_digest_matches_across_chunks(self):
+        data = bytes(range(256)) * 8193
+        stream = io.BytesIO(data)
+
+        def bounded_read(size=-1):
+            self.assertGreater(size, 0)
+            self.assertLessEqual(size, 1024 * 1024)
+            return io.BytesIO.read(stream, size)
+
+        with patch.object(stream, "read", side_effect=bounded_read), \
+             patch.object(ab, "open", return_value=stream, create=True):
+            self.assertEqual(ab.output_digest("large.out"), hashlib.sha256(data).hexdigest())
+
+    def test_empty_output_digest(self):
+        with tempfile.NamedTemporaryFile() as output:
+            self.assertEqual(ab.output_digest(output.name), hashlib.sha256(b"").hexdigest())
+
     def test_failed_command_with_matching_output_is_invalid(self):
         result = self.compare(
             "import pathlib, sys; pathlib.Path(sys.argv[1]).write_bytes(b'ok'); sys.exit(3)",

@@ -30,6 +30,31 @@ TEST(SignatureMatcherCRC16, MatchesPublishedCheckVectors) {
             0x6E90u);
 }
 
+TEST(SignatureMatcherCRC16, MatchesBitwiseAcrossSliceBoundaries) {
+  // A separate, one-bit reflected polynomial implementation checks every
+  // supported checksum length and every alignment in a four-byte word.
+  const auto Bitwise = [](const uint8_t *Data, size_t Len) {
+    uint16_t CRC = 0xffff;
+    for (size_t I = 0; I < Len; ++I) {
+      CRC ^= Data[I];
+      for (unsigned Bit = 0; Bit < 8; ++Bit)
+        CRC = static_cast<uint16_t>((CRC >> 1) ^
+                                    ((CRC & 1) ? 0x8408 : 0));
+    }
+    CRC = static_cast<uint16_t>(~CRC);
+    return static_cast<uint16_t>((CRC << 8) | (CRC >> 8));
+  };
+  std::mt19937 Generate(45019);
+  std::array<uint8_t, 259> Data{};
+  for (auto &Byte : Data)
+    Byte = static_cast<uint8_t>(Generate());
+  for (size_t Offset = 0; Offset < 4; ++Offset)
+    for (size_t Len = 0; Len <= 255; ++Len)
+      EXPECT_EQ(SignatureMatcher::computeCRC16(Data.data() + Offset, Len),
+                Bitwise(Data.data() + Offset, Len))
+          << "offset " << Offset << ", length " << Len;
+}
+
 TEST(SignatureMatcherRange, TruncatesCoverageAtDeclaredFunctionEnd) {
   constexpr std::array<uint8_t, 4> Data = {0xAA, 0x42, 0x43, 0xFF};
 

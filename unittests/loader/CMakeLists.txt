@@ -40,6 +40,7 @@ add_neverd_unittest(NeverDMachOFilesetTests
 
 add_neverd_unittest(NeverDStaticSymbolTableTests
   StaticSymbolTableTests.cpp
+  ELFSymbolCollectorTests.cpp
   LINK_COMPONENTS Loader Support
 )
 

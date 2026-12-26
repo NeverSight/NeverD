@@ -187,6 +187,38 @@ TEST(TaskScheduler, SmallAndSerialBatchesRetainTheWorkerStackContract) {
   EXPECT_EQ(Completed, (std::array<unsigned, 3>{3, 3, 3}));
 }
 
+TEST(TaskScheduler, LargeSingleWorkerLoopsRetainStackAndFailureContract) {
+  const unsigned Previous = neverd::workerThreadOverride().load();
+  struct RestoreWorkerCount {
+    unsigned Previous;
+    ~RestoreWorkerCount() { neverd::setWorkerThreadCount(Previous); }
+  } Restore{Previous};
+  neverd::setWorkerThreadCount(1);
+  constexpr size_t Count = neverd::limits::kMinParallelIRWorkItems * 2;
+  std::thread Caller([&] {
+    auto Work = [&](auto Claim, size_t Total) {
+      EXPECT_EQ(touchLargeStack(), 163200u);
+      for (size_t Index = 0; Index < Total; ++Index)
+        EXPECT_EQ(Claim(), Index);
+      EXPECT_GE(Claim(), Total);
+      throw Failure{73};
+    };
+    try {
+      neverd::parallelForEach(Count, Work);
+      FAIL() << "single worker exception was lost";
+    } catch (const Failure &F) {
+      EXPECT_EQ(F.Value, 73u);
+    }
+    try {
+      neverd::parallelForEachWeighted(std::vector<uint64_t>(Count, 1), Work);
+      FAIL() << "single weighted worker exception was lost";
+    } catch (const Failure &F) {
+      EXPECT_EQ(F.Value, 73u);
+    }
+  });
+  Caller.join();
+}
+
 TEST(TaskScheduler, NestedCallbacksRetainIndependentLargeFrames) {
   auto Work = [] { EXPECT_EQ(nestedLargeStack(), 163200u); };
   neverd::runPipelineWorkers(2, Work);

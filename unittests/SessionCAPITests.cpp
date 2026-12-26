@@ -16346,6 +16346,25 @@ TEST_F(SessionCAPITest, SignaturesMatchARoutineOnlyACallReveals) {
   EXPECT_EQ(Address, Entry + 6);
 }
 
+TEST_F(SessionCAPITest, LargeAnnotationSidecarReadsWithoutTruncation) {
+  const auto Input = write("long-notes.elf", makeNamedNativeELF("entry"));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
+  // Cross multiple sidecar read blocks, with an incomplete final block.
+  constexpr size_t ChunkBytes = neverd::limits::support::kProjectStreamBytes;
+  std::string Text(2 * ChunkBytes + 17, 'x');
+  Text[ChunkBytes - 1] = 'a';
+  Text[ChunkBytes] = 'b';
+  const std::string Rows =
+      "[\r\n{\"addr\":37,\"text\":\"" + Text + "\"}\r\n]";
+  write("long-notes.elf.neverd/annotations.json", Rows);
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  EXPECT_EQ(takeString(neverd_annotation_get(Session, 37)), Text);
+
+  write("long-notes.elf.neverd/annotations.json", Rows + "!");
+  EXPECT_NE(neverd_annotations_load(Session), 0);
+  EXPECT_EQ(takeString(neverd_annotation_get(Session, 37)), Text);
+}
+
 TEST_F(SessionCAPITest, AnnotationsPreserveExactNumericAddressKeys) {
   const auto Input = write("integer-notes.elf", makeNamedNativeELF("entry"));
   ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1);
