@@ -1088,6 +1088,45 @@ TEST(SymMBAObservedWindow, RejectsDamagedProductBands) {
   }
 }
 
+TEST(SymMBAObservedWindow, DistributesSharedFactorsAcrossAlignedCells) {
+  SymContext C;
+  constexpr unsigned W = 32;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto Low = [&](SymRef V, uint64_t Mask) {
+    return C.mkAnd(V, C.mkConst(W, Mask));
+  };
+  auto High = [&](SymRef V, unsigned N) {
+    return C.mkLShr(V, C.mkConst(W, N));
+  };
+  auto Mid = Low(High(X, 6), 2047);
+  auto Top = High(X, 17);
+  auto Group = C.mkAdd(C.mkMul(Mid, High(Y, 11)), C.mkMul(Top, Low(Y, 127)));
+  auto Row = [&](unsigned Power) {
+    auto Term = [&](SymRef V, unsigned S) {
+      return C.mkMul({C.mkConst(W, 1u << S), Z, Z, V});
+    };
+    return C.mkAdd({Term(C.mkMul(Low(X, 63), Y), 0),
+                    Term(C.mkMul(Mid, Low(Y, 2047)), 6), Term(Group, Power),
+                    Term(C.mkMul(Top, High(Y, 7)), 24)});
+  };
+  MBAOptions Opts;
+  Opts.MaxWork = 512;
+  Opts.VerifySamples = 0;
+  auto Full = C.mkMul({X, Y, Z, Z});
+  const auto Reduced = simplifyMBADeep(C, Row(17), Opts);
+  EXPECT_EQ(Reduced.Expr, Full);
+  EXPECT_LT(Reduced.Work, Opts.MaxWork);
+  // The same factors at a smaller shift must not lose their low bit.
+  auto Bad = Row(16);
+  auto Partial = simplifyMBADeep(C, Bad, Opts);
+  auto Eval = [&](SymRef E) {
+    return SymEvalPlan(C, E).eval(
+        {llvm::APInt(W, 64), llvm::APInt(W, 2048), llvm::APInt(W, 3)});
+  };
+  EXPECT_NE(Eval(Bad), Eval(Full));
+  EXPECT_EQ(Eval(Partial.Expr), Eval(Bad));
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

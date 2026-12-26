@@ -152,6 +152,34 @@ def sliced_product_elf(*, staggered=False):
     return elf(code), "x*y*z"
 
 
+def ragged_product_elf():
+    # System V x64: the cut in y depends on the digit of x. Two cells
+    # share shift 17, so LLVM can group them before multiplying by z.
+    def digit(move, begin, end):
+        code = bytearray.fromhex(move)
+        if begin:
+            code.extend(bytes.fromhex("c1e8"))
+            code.append(begin)
+        if end < 32:
+            code.append(0x25)
+            code.extend(((1 << (end - begin)) - 1).to_bytes(4, "little"))
+        return code
+
+    code = bytearray.fromhex("4531c9")
+    for begin, end, cut in ((0, 6, 9), (6, 17, 11), (17, 32, 7)):
+        for low, high in ((0, cut), (cut, 32)):
+            code.extend(digit("89f8", begin, end))
+            code.extend(bytes.fromhex("89c1"))
+            code.extend(digit("89f0", low, high))
+            code.extend(bytes.fromhex("0fafc1 0fafc2"))
+            if begin + low:
+                code.extend(bytes.fromhex("c1e0"))
+                code.append(begin + low)
+            code.extend(bytes.fromhex("4101c1"))
+    code.extend(bytes.fromhex("4489c8 c3"))
+    return elf(code), "x*y*z"
+
+
 def clipped_product_elf():
     # System V x64: the first cross product is signed at 16 bits
     # and, unlike the other two, contributes at unit weight.
@@ -1062,7 +1090,7 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
             assert code.count("*") <= 5 and ">>" in code, text
         elif kind == "staggered-product":
             assert code.count("*") <= 7 and ">>" in code, text
-        elif kind == "sliced-product":
+        elif kind in ("sliced-product", "ragged-product"):
             assert code.count("*") == 2 and "&" not in code and ">>" not in code, text
         elif kind == "sparse-weight-fields":
             assert code.count("*") <= 2 and code.count("&") <= 2, text
@@ -1134,7 +1162,7 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
                         assert code.count("*") > 5, ordinary
                     elif kind == "staggered-product":
                         assert code.count("*") > 7, ordinary
-                    elif kind == "sliced-product":
+                    elif kind in ("sliced-product", "ragged-product"):
                         assert code.count("*") > 2, ordinary
                     elif kind == "masked":
                         assert code.count("^") >= 3, ordinary
@@ -1321,6 +1349,7 @@ if __name__ == "__main__":
             ("mixed-weight-fields", *mixed_weight_fields_elf()),
             ("signed-weight-fields", *signed_weight_fields_elf()),
             ("sliced-product", *sliced_product_elf()),
+            ("ragged-product", *ragged_product_elf()),
             ("staggered-product", *sliced_product_elf(staggered=True)),
             ("clipped-product", *clipped_product_elf()),
             ("sparse-weight-fields", *sparse_weight_fields_elf()),

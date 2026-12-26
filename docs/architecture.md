@@ -26369,6 +26369,12 @@ including sign contributions, processing lower columns first. A shift
 and truncation become a direct extract only when the requested bits
 contain neither padding nor sign fill.
 
+A compiler may sum several cells at the same shift before multiplying
+by the common factors. For one such sum of unscaled products, the
+suffix expansion attaches the outer scale and every shared factor to
+each cell without constructing a distributed graph. A cell missing a
+shift bit cannot borrow a correction from the whole group.
+
 A wrapped product of three or more factors can participate even with
 no outer shift or with an odd coefficient. For instance, a clipped
 term T that needs alignment by d bits contributes both `2^d * T`

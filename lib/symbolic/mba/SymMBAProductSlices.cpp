@@ -1542,7 +1542,8 @@ struct SliceSum {
   }
 
   bool add(SymRef Term, unsigned Outer = 0,
-           const llvm::APInt *Multiplier = nullptr, bool SingleCell = false) {
+           const llvm::APInt *Multiplier = nullptr, bool SingleCell = false,
+           llvm::ArrayRef<SymRef> Shared = {}) {
     // A shift of an already truncated product can leave a redundant
     // high mask around the entire term.
     if (Ctx.op(Term) == SymOp::And) {
@@ -1605,9 +1606,9 @@ struct SliceSum {
       return true;
     }
     if (Factors.size() < 2 ||
-        Factors.size() > limits::kMaxSliceProductFactors ||
+        Factors.size() + Shared.size() > limits::kMaxSliceProductFactors ||
         ++Products > limits::kMaxPolynomialCofactorTerms ||
-        !Budget.consume(Factors.size() + 1))
+        !Budget.consume(Factors.size() + Shared.size() + 1))
       return false;
     if (Multiplier) {
       if (Scale.isOne()) {
@@ -1626,6 +1627,12 @@ struct SliceSum {
     unsigned Zeros = Trailing + Outer;
     llvm::SmallVector<Slice, limits::kMaxSliceProductFactors> Fields;
     unsigned Right = 0;
+    llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Combined;
+    if (!Shared.empty()) {
+      Combined.append(Factors.begin(), Factors.end());
+      Combined.append(Shared.begin(), Shared.end());
+      Factors = Combined;
+    }
     for (auto V : Factors) {
       auto F = Views.lookup(V.index());
       if (!F.Word) {
@@ -1645,7 +1652,7 @@ struct SliceSum {
       Fields.push_back(F);
     }
     if (Right > Zeros) {
-      if (Outer ||
+      if (Outer || !Shared.empty() ||
           llvm::any_of(
               Fields,
               [&](const Slice &F) { return Ctx.op(F.Word) == SymOp::Mul; }) ||
@@ -1774,6 +1781,34 @@ bool mayHaveSlices(const SymContext &Ctx, SymRef Term) {
                   Op == SymOp::Extract;
          });
 }
+
+// An equal weight can group several cells before multiplication by a
+// common cofactor. Distribute only a single sum of unscaled products;
+// never cross an extension, a truncation or a second sum.
+SymRef sharedColumn(const SymContext &Ctx, SymRef Term) {
+  if (Ctx.op(Term) != SymOp::Mul || Ctx.numOperands(Term) < 3 ||
+      Ctx.numOperands(Term) > limits::kMaxSliceProductFactors ||
+      !Ctx.isConst(Ctx.operand(Term, 0)))
+    return {};
+  SymRef Group;
+  for (auto F : Ctx.operands(Term).drop_front()) {
+    if (Ctx.op(F) != SymOp::Add)
+      continue;
+    if (Group || Ctx.numOperands(F) > limits::kMaxPolynomialCofactorTerms)
+      return {};
+    Group = F;
+  }
+  if (!Group)
+    return {};
+  for (auto V : Ctx.operands(Group))
+    if (Ctx.op(V) != SymOp::Mul || Ctx.isConst(Ctx.operand(V, 0)) ||
+        Ctx.numOperands(V) + Ctx.numOperands(Term) - 2 >
+            limits::kMaxSliceProductFactors ||
+        !mayHaveSlices(Ctx, V))
+      return {};
+  return Group;
+}
+
 // An outer scale makes a low extract and its extension redundant if
 // every discarded bit is shifted out. Reuse the original coefficient
 // and the other factors directly; no polynomial is needed for one term.
@@ -2218,6 +2253,24 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
                                          : FactorOriginal());
   bool Tightened = false;
   for (auto [I, T] : llvm::enumerate(Originals)) {
+    if (!Partial[I]) {
+      if (auto Group = sharedColumn(Ctx, T)) {
+        auto Shared = llvm::to_vector(Sum.unscaled(T));
+        Shared.erase(llvm::find(Shared, Group));
+        const size_t Scratch =
+            (Shared.size() + Ctx.numOperands(Group)) * sizeof(SymRef) +
+            Words * sizeof(uint64_t);
+        if (Sum.Bytes < Scratch || !Budget.consume(Words + Shared.size()))
+          return Root;
+        Sum.Bytes -= Scratch;
+        const auto K = Ctx.constValue(Ctx.operand(T, 0));
+        for (auto V : llvm::to_vector(Ctx.operands(Group)))
+          if (!Sum.add(V, 0, &K, false, Shared))
+            return Root;
+        Sum.Bytes += Scratch;
+        continue;
+      }
+    }
     if (!Partial[I] || (Local && hasOpaqueCoordinate(Ctx, T))) {
       Result.push_back(T);
       continue;
