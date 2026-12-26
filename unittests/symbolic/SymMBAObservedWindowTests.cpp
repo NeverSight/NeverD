@@ -868,7 +868,13 @@ TEST(SymMBAObservedWindow, ChecksSplitProductsIndependentlyOfTheReading) {
   };
   MBAOptions Opts;
   auto Source = Row(Low);
+  // All digit coordinates already exist. The independent check must
+  // not intern either distributed polynomial in the caller's DAG.
+  C.mkAnd(Y, C.mkConst(~LowBits));
+  C.mkAShr(Y, C.mkConst(W, W - 1));
+  auto Count = C.numNodes();
   EXPECT_TRUE(detail::proveSplitProductIdentity(C, Source, Square, Opts));
+  EXPECT_EQ(C.numNodes(), Count);
   auto WithSign = C.mkAdd(Square, C.mkMul({X, Low, Signed}));
   auto WithZero = C.mkAdd(Source, C.mkMul({X, Low, High}));
   EXPECT_FALSE(detail::proveSplitProductIdentity(C, WithZero, WithSign, Opts));

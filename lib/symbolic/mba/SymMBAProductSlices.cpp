@@ -1729,22 +1729,37 @@ bool proveSplitProductIdentity(SymContext &Ctx, SymRef Before, SymRef After,
       continue;
     for (auto F : Ctx.operands(T))
       if (Ctx.op(F) == SymOp::ZExt &&
-          Ctx.op(Ctx.operand(F, 0)) == SymOp::Extract)
+          Ctx.op(Ctx.operand(F, 0)) == SymOp::Extract &&
+          Ctx.node(Ctx.operand(F, 0)).Aux)
         Middle = F;
   }
   if (!Middle)
     return false;
   auto E = Ctx.operand(Middle, 0), Word = Ctx.operand(E, 0);
   const unsigned A = Ctx.node(E).Aux, B = A + Ctx.width(E);
-  if (Ctx.width(Word) != Width || !A || B >= Width)
+  if (Ctx.width(Word) != Width || B >= Width)
     return false;
-  // Limit the secondary proof to the cost of checking the requested
-  // assignments. Reserve one traversal for substitution. An incomplete
-  // identity check falls back to the complete sample stream.
+  // Distribute both expressions into the same small table, without
+  // interning expanded sums or substituting inside opaque coordinates.
+  // Equal keys denote equal products, including repeated factors.
+  using Factors = llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors>;
+  struct Term {
+    Factors Key;
+    llvm::APInt Weight;
+  };
+  struct Partial {
+    llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors + 1> Pending;
+    Factors Key;
+    SymRef Literal;
+    unsigned Shift = 0;
+  };
   const size_t Words = llvm::APInt::getNumWords(Width);
   const size_t Nodes = readingCost(Ctx, Before) + readingCost(Ctx, After);
-  const size_t Bytes =
-      Nodes * (sizeof(SymNode) + 4 * sizeof(SymRef) + Words * sizeof(uint64_t));
+  // Reserve one row per side, plus the digit masks, shifts and
+  // temporary coefficient. Excess distribution goes to the sample check.
+  constexpr size_t Capacity = 2 * limits::kMaxQuadraticRowTerms;
+  const size_t Bytes = Capacity * (sizeof(Term) + sizeof(Partial)) +
+                       (Capacity + 8) * Words * sizeof(uint64_t);
   if (Bytes > Opts.MaxTableBytes)
     return false;
   WorkBudget Proof(llvm::SaturatingMultiply(
@@ -1753,26 +1768,86 @@ bool proveSplitProductIdentity(SymContext &Ctx, SymRef Before, SymRef After,
       Ctx.mkAnd(Word, Ctx.mkConst(llvm::APInt::getLowBitsSet(Width, A)));
   const auto Upper = Ctx.mkAnd(
       Word, Ctx.mkConst(llvm::APInt::getHighBitsSet(Width, Width - A)));
-  auto Shift = Ctx.mkConst(Width, B);
-  // Multiplying a logical shift back by its scale would rebuild
-  // the very mask we need to expand. Use the signed digit instead;
-  // a logical digit differs by the sign bit at position Width-B.
-  const auto High = Ctx.mkAShr(Word, Shift);
-  const auto Unsigned = Ctx.mkLShr(Word, Shift);
-  auto SignMask = Ctx.mkAShr(Word, Ctx.mkConst(Width, Width - 1));
-  auto Logical =
-      Ctx.mkSub(High, Ctx.mkShl(SignMask, Ctx.mkConst(Width, Width - B)));
-  const auto Tail = Ctx.mkAdd(Ctx.mkShl(Middle, Ctx.mkConst(Width, A)),
-                              Ctx.mkShl(High, Shift));
-  auto Expanded =
-      Ctx.substituteAll({Before, After}, {{Word.index(), Ctx.mkAdd(Low, Tail)},
-                                          {Upper.index(), Tail},
-                                          {Middle.index(), Middle},
-                                          {Low.index(), Low},
-                                          {High.index(), High},
-                                          {Unsigned.index(), Logical}});
-  return proveArithmeticIdentity(Ctx, Expanded[0], Expanded[1], Proof,
-                                 Opts.MaxTableBytes - Bytes, false);
+  const auto Shift = Ctx.mkConst(Width, B);
+  const auto High = Ctx.mkLShr(Word, Shift);
+  const auto Signed = Ctx.mkAShr(Word, Shift);
+  const auto Fill = Ctx.mkAShr(Word, Ctx.mkConst(Width, Width - 1));
+  llvm::SmallVector<Term, Capacity> Terms;
+  llvm::SmallVector<Partial, Capacity> Open;
+  auto Accumulate = [&](SymRef Root, bool Subtract) {
+    Open.emplace_back().Pending.push_back(Root);
+    while (!Open.empty()) {
+      auto P = Open.pop_back_val();
+      while (!P.Pending.empty() && P.Shift < Width) {
+        if (!Proof.consume() || P.Key.size() == limits::kMaxSliceProductFactors)
+          return false;
+        auto F = P.Pending.pop_back_val();
+        if (F == Word || F == Upper || F == Signed) {
+          if (Open.size() + 2 > Capacity)
+            return false;
+          auto Branch = [&](SymRef Digit, unsigned Power) {
+            if (Power >= Width - P.Shift)
+              return;
+            auto &Q = Open.emplace_back(P);
+            Q.Key.push_back(Digit);
+            Q.Shift += Power;
+          };
+          if (F == Signed) {
+            // AShr = LShr + sign-mask * 2^(Width-B). Never identify
+            // the two shifts on an unaligned term.
+            Branch(Fill, Width - B);
+            P.Key.push_back(High);
+          } else {
+            if (F == Word)
+              Branch(Low, 0);
+            Branch(High, B);
+            P.Key.push_back(Middle);
+            P.Shift += std::min(A, Width - P.Shift);
+          }
+        } else if (Ctx.op(F) == SymOp::Add) {
+          auto Args = Ctx.operands(F);
+          if (Args.size() > Capacity - Open.size())
+            return false;
+          for (auto V : Args.drop_front())
+            Open.emplace_back(P).Pending.push_back(V);
+          P.Pending.push_back(Args.front());
+        } else if (Ctx.op(F) == SymOp::Mul) {
+          auto Args = Ctx.operands(F);
+          if (P.Pending.size() + Args.size() >
+              limits::kMaxSliceProductFactors + 1)
+            return false;
+          P.Pending.append(Args.rbegin(), Args.rend());
+        } else if (Ctx.isConst(F)) {
+          // A second scale would require a full-width multiplication.
+          if (P.Literal)
+            return false;
+          P.Literal = F;
+        } else {
+          P.Key.push_back(F);
+        }
+      }
+      if (P.Shift == Width)
+        continue;
+      if (!Proof.consume(Words + Terms.size()))
+        return false;
+      auto K = P.Literal ? Ctx.constValue(P.Literal) : llvm::APInt(Width, 1);
+      K <<= P.Shift;
+      if (Subtract)
+        K.negate();
+      llvm::sort(P.Key);
+      auto It =
+          llvm::find_if(Terms, [&](const Term &T) { return T.Key == P.Key; });
+      if (It != Terms.end())
+        It->Weight += K;
+      else if (Terms.size() == Capacity)
+        return false;
+      else
+        Terms.push_back({std::move(P.Key), std::move(K)});
+    }
+    return true;
+  };
+  return Accumulate(Before, false) && Accumulate(After, true) &&
+         llvm::all_of(Terms, [](const Term &T) { return T.Weight.isZero(); });
 }
 
 SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,

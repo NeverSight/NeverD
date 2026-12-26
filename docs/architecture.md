@@ -26300,12 +26300,12 @@ the remainder `d S^2 + r L S` is `r Y S` when `r = d` and
 precision of the diagonal. Without an `L M` term the simplifier can
 keep the squares separate and preserve the exact `L H` term.
 
-For small sums of wide products, a separate check expands the word
-in both the source and the result into disjoint digits. It represents
-the difference between logical and arithmetic right shifts explicitly
-and compares the resulting modular polynomials. A complete identity
-covers every assignment. If substitution or normalization cannot prove
-the identity within the verification allowance, the original sample
+For small sums of wide products, a separate check distributes both
+expressions into a bounded table of products of independent digits.
+It accumulates the difference modulo the full width, preserving factor
+multiplicities and the sign fill of unaligned shifts. The expanded
+polynomials never enter the expression graph. Only a zero coefficient
+for every product replaces the requested sample check. Otherwise the
 check runs in full.
 
 When twice the common cut reaches the native word width, only one high
