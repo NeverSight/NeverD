@@ -488,6 +488,9 @@ struct Assumptions {
     llvm::SmallVector<va_t, 2> Others;
   };
   llvm::SmallVector<Slot, 2> Slots;
+  /// Loops an evaluation of the function under these found to lose a cell,
+  /// by the address each starts at: the next one knows it from the start.
+  llvm::SmallVector<std::pair<va_t, uint32_t>, 4> LostAt;
   bool empty() const { return Cells == 0 && Slots.empty(); }
 };
 
@@ -567,6 +570,8 @@ public:
   /// The cells the last evaluation was given to assume, or took as copies
   /// of such a cell, and gave up where a loop starts but kept elsewhere.
   uint64_t refusedGivenCells() const { return RefusedGivenCells; }
+  /// Those loops and cells, as Assumptions::LostAt keeps them.
+  llvm::SmallVector<std::pair<va_t, uint32_t>, 4> lostAt() const;
   /// The cells below 64 that held an address of the image where a loop of
   /// the last evaluation starts, which it did not take past there because
   /// the loop writes the cell.
@@ -1019,6 +1024,17 @@ private:
   llvm::SmallVector<std::pair<uint32_t, uint32_t>, 4> GivenRefusals;
   uint64_t RefusedGivenCells = 0;
   uint64_t RefusedCopies = 0;
+  /// How many of those, the first ones, Assumptions::LostAt said.
+  size_t TakenRefusals = 0;
+  /// Gives up nothing yet, but for what Assumptions::LostAt says where
+  /// \p Take is set.
+  void assumeAll(bool Take);
+  /// Whether the evaluation shows of each refusal taken from
+  /// Assumptions::LostAt that no assumption keeps the cell there.
+  bool showsTakenRefusals();
+  /// Whether some way back to \p Head, where a loop starts, passes a call
+  /// that changes \p Cell whatever is assumed, and no write of it after.
+  bool callLosesInLoop(uint32_t Head, uint32_t Cell);
   uint64_t LostAddresses = 0;
   bool NothingLeft = false;
   /// Gives up the cell of entry \p Index of FunctionBody::Assumed, which

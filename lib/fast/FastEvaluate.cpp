@@ -3418,16 +3418,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   Refusal.clear();
   // Instructions are numbered from the start of each function.
   TestsAsked = UINT32_MAX;
-  AssumeStackPointer = AssumeFramePointer = AssumeModule = true;
-  ExceptionGivenUp.clear();
-  GivenCells = Given ? Given->Cells : 0;
-  DroppedCells = 0;
-  RefusedCopies = 0;
-  RefusedGivenCells = 0;
-  GivenRefusals.clear();
-  NothingLeft = false;
-  FailedReturn = ReturnStackFailure::None;
-  UnbalancedCallAt = ConflictAt = InvalidVA;
+  assumeAll(/*Take=*/true);
   AllowSymbolicStack = Listing;
   TookOff.clear();
   // A function that reads or sets the floating environment sees what its
@@ -3479,7 +3470,17 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   // Only a listing can retain symbolic addresses after unresolved calls.
   unsigned Restarts = 0;
   for (unsigned Rounds = 0;;) {
-    if (!evaluateOnce()) {
+    const bool Evaluated = evaluateOnce();
+    // What was taken for lost from the start has to be so. Otherwise, and
+    // where the evaluation ends early, it is made without that.
+    if (TakenRefusals &&
+        (Evaluated ? !showsTakenRefusals() : !Refusal.empty() || NothingLeft)) {
+      Refusal.clear();
+      assumeAll(/*Take=*/false);
+      Restarts = 0;
+      continue;
+    }
+    if (!Evaluated) {
       if (!Refusal.empty()) {
         Why = Refusal;
         return false;
@@ -3751,6 +3752,89 @@ bool BlockEvaluator::solveCoupledEffects(bool &Found) {
     }
   }
   return true;
+}
+
+void BlockEvaluator::assumeAll(bool Take) {
+  AssumeStackPointer = AssumeFramePointer = AssumeModule = true;
+  ExceptionGivenUp.clear();
+  GivenCells = Given ? Given->Cells : 0;
+  DroppedCells = 0;
+  RefusedCopies = 0;
+  RefusedGivenCells = 0;
+  GivenRefusals.clear();
+  TakenRefusals = 0;
+  NothingLeft = false;
+  FailedReturn = ReturnStackFailure::None;
+  UnbalancedCallAt = ConflictAt = InvalidVA;
+  if (!Take || !Given || Registers.CalleesMayTakeArguments)
+    return;
+  for (const auto &[At, Cell] : Given->LostAt) {
+    const auto Starts = [&](const Block &B) {
+      return Function->Instructions[B.First].Address;
+    };
+    const auto Head = llvm::partition_point(
+        Graph->Blocks, [&](const Block &B) { return Starts(B) < At; });
+    if (Head == Graph->Blocks.end() || Starts(*Head) != At)
+      continue;
+    GivenRefusals.emplace_back(Head - Graph->Blocks.begin(), Cell);
+    RefusedGivenCells |= uint64_t(1) << Cell;
+  }
+  TakenRefusals = GivenRefusals.size();
+}
+
+llvm::SmallVector<std::pair<va_t, uint32_t>, 4> BlockEvaluator::lostAt() const {
+  llvm::SmallVector<std::pair<va_t, uint32_t>, 4> Lost;
+  for (const auto &[Head, Cell] : GivenRefusals)
+    Lost.emplace_back(Function->Instructions[Graph->Blocks[Head].First].Address,
+                      Cell);
+  return Lost;
+}
+
+bool BlockEvaluator::showsTakenRefusals() {
+  return llvm::all_of(llvm::ArrayRef(GivenRefusals).take_front(TakenRefusals),
+                      [&](const auto &Refused) {
+                        return callLosesInLoop(Refused.first, Refused.second);
+                      });
+}
+
+bool BlockEvaluator::callLosesInLoop(uint32_t Head, uint32_t Cell) {
+  // An edge from a block that comes no earlier in the order closes a loop.
+  // Where some blocks have an order of their own, that is not looked into.
+  if (!Graph->EvaluationOrder.empty())
+    return false;
+  const uint64_t Bit = uint64_t(1) << Cell;
+  if (InLoop.empty())
+    InLoop.assign(Graph->Blocks.size(), 0);
+  ++LoopStamp;
+  LoopWork.clear();
+  const auto Visit = [&](uint32_t Id) {
+    if (InLoop[Id] == LoopStamp)
+      return;
+    InLoop[Id] = LoopStamp;
+    LoopWork.push_back(Id);
+  };
+  for (uint32_t Pred : Graph->preds(Graph->Blocks[Head]))
+    if (Graph->Blocks[Pred].OrderIndex >= Graph->Blocks[Head].OrderIndex)
+      Visit(Pred);
+  while (!LoopWork.empty()) {
+    const uint32_t Id = LoopWork.back();
+    LoopWork.pop_back();
+    const BlockBody &B = Body->Blocks[Id];
+    if (B.Lost & Bit) {
+      // What a call through a register changes may be known once more is
+      // assumed of the register.
+      if (llvm::none_of(Body->statements(B), [](const Statement &S) {
+            return S.Kind == StatementKind::Call && S.A != NoValue;
+          }))
+        return true;
+      continue;
+    }
+    if (Id == Head || (BlockWrites[Id] & Bit))
+      continue;
+    for (uint32_t Pred : Graph->preds(Graph->Blocks[Id]))
+      Visit(Pred);
+  }
+  return false;
 }
 
 void BlockEvaluator::dropGiven(uint32_t Head, uint32_t Index) {

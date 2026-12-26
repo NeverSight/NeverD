@@ -10560,9 +10560,9 @@ TEST(FastDecompile, AGuardOnTheEdgeThatClosesALoopBoundsItsIndex) {
 //   again:  dec r9d; jnz call; mov r8, r14; jmp head
 //   case 1: xor r8d, r8d; call helper; lea r10, [table]; mov r8, r10;
 //           jmp head
-//   done:   mov eax, r9d; pop rbx; ret
+//   done:   lea rax, [r8 + r9]; pop rbx; ret
 //   helper: xor r8d, r8d; ret
-TEST(FastDecompile, AJumpBaseALoopLosesIsGivenUpAtThatLoopAlone) {
+std::string dispatchLoop(std::initializer_list<uint8_t> Helper) {
   std::vector<uint8_t> Body = {
       0x53, 0x4c, 0x8d, 0x05, 0xf8, 0x0f, 0x00, 0x00, 0x48, 0x39, 0xd1, 0x73,
       0x3f, 0x0f, 0xb6, 0x01, 0x48, 0xff, 0xc1, 0x83, 0xf8, 0x01, 0x77, 0xf0,
@@ -10570,9 +10570,9 @@ TEST(FastDecompile, AJumpBaseALoopLosesIsGivenUpAtThatLoopAlone) {
       0x45, 0x85, 0xc9, 0x75, 0x05, 0xe8, 0x32, 0x00, 0x00, 0x00, 0x41, 0xff,
       0xc9, 0x75, 0xf6, 0x4d, 0x89, 0xf0, 0xeb, 0xd0, 0x45, 0x31, 0xc0, 0xe8,
       0x20, 0x00, 0x00, 0x00, 0x4c, 0x8d, 0x15, 0xb9, 0x0f, 0x00, 0x00, 0x4d,
-      0x89, 0xd0, 0xeb, 0xbc, 0x44, 0x89, 0xc8, 0x5b, 0xc3};
+      0x89, 0xd0, 0xeb, 0xbc, 0x4b, 0x8d, 0x04, 0x08, 0x5b, 0xc3};
   Body.resize(0x60, 0xcc);
-  Body.insert(Body.end(), {0x45, 0x31, 0xc0, 0xc3});
+  Body.insert(Body.end(), Helper);
   // Each case as its offset from the table.
   constexpr uint8_t Table[] = {0x21, 0xf0, 0xff, 0xff, 0x38, 0xf0, 0xff, 0xff};
   BinaryImage Image;
@@ -10587,12 +10587,31 @@ TEST(FastDecompile, AJumpBaseALoopLosesIsGivenUpAtThatLoopAlone) {
   fasttest::mapBytes(Image, ".rdata", Image.Base + 0x2000,
                      SegmentFlags::Readable, std::begin(Table),
                      std::end(Table));
-  const std::string Text = fasttest::decompile(
+  return fasttest::decompile(
       Image, {{Image.Base + 0x1000, "reads"}, {Image.Base + 0x1060, "helper"}});
+}
+
+TEST(FastDecompile, AJumpBaseALoopLosesIsGivenUpAtThatLoopAlone) {
+  const std::string Text = dispatchLoop({0x45, 0x31, 0xc0, 0xc3});
   EXPECT_EQ(Text.find("is left out"), std::string::npos) << Text;
   const std::string Reads = functionText(Text, "reads");
   ASSERT_FALSE(Reads.empty()) << Text;
   EXPECT_EQ(Reads.find("runtime target"), std::string::npos) << Reads;
+  for (const char *Case : {"case 0:", "case 1:"})
+    EXPECT_NE(Reads.find(Case), std::string::npos) << Case << "\n" << Reads;
+}
+
+// What the first reading of a function finds a loop to lose holds only
+// while nothing is known of the function called there. Once it is known to
+// leave the register alone, the loop loses nothing, and the text has the
+// table's address itself where the call reads the register.
+//   helper: mov eax, [r8]; ret
+TEST(FastDecompile, WhatALoopLosesIsAskedAgainOnceItsCalleesAreKnown) {
+  const std::string Text = dispatchLoop({0x41, 0x8b, 0x00, 0xc3});
+  const std::string Reads = functionText(Text, "reads");
+  EXPECT_NE(Reads.find("helper(rcx, rdx, &g_140002000);"), std::string::npos)
+      << Text;
+  EXPECT_EQ(Reads.find("r8 = "), std::string::npos) << Text;
   for (const char *Case : {"case 0:", "case 1:"})
     EXPECT_NE(Reads.find(Case), std::string::npos) << Case << "\n" << Reads;
 }

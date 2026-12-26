@@ -428,30 +428,61 @@ public:
   struct Refused {
     uint64_t Cells = 0;
     llvm::SmallVector<int64_t, 4> Slots;
+    bool empty() const { return Cells == 0 && Slots.empty(); }
+  };
+  /// What a reading learned of a function's computed jumps. The rounds that
+  /// found it evaluate a function of many jumps many times over, and what a
+  /// later reading finds is most often the same.
+  struct JumpFindings {
+    Refused NotHeld;
+    /// Everything assumed held and nothing found on the way was dropped
+    /// again: the function read with what follows known from the start is
+    /// what the rounds made it.
+    bool Settled = false;
+    std::vector<JumpCases> Cases;
+    std::vector<va_t> EndingCalls;
+    Assumptions Given;
+    /// The walk went on after calls that were found never to return.
+    bool FollowedEnds = false;
   };
   enum class Purpose { Summary, Listing, Walk, EntryCall };
   /// Reads the function at \p Entry: its instructions, its computed jumps
   /// and the code they name, its values, with what \p Facts says of its
   /// callees. False with refusal() set when the route does not take it.
   /// \p Known, when given, is what an earlier reading of the function
-  /// found not to hold, which this one does not assume again.
+  /// learned: this one starts from it, and does not assume again what did
+  /// not hold.
   bool read(va_t Entry, const CallFacts &Facts, Purpose Use,
-            const Refused *Known = nullptr);
+            const JumpFindings *Known = nullptr);
   bool hasRuntimeJump() const {
     return llvm::any_of(Jumps, [](const ResolvedJump &J) {
       return J.Kind == JumpKind::Runtime;
     });
   }
-  /// What the last reading assumed and found not to hold.
-  std::unique_ptr<Refused> refused() const {
-    if (!NotHeld.Cells && NotHeld.Slots.empty())
+  /// What the last reading learned of the function's computed jumps; null
+  /// for most functions, which have none.
+  std::unique_ptr<JumpFindings> findings() const {
+    const bool Settled = JumpsSettled && NotHeld.empty() &&
+                         (!CaseTargets.empty() || !EndingCalls.empty() ||
+                          !Given.empty() || FollowedEnds);
+    if (!Settled && NotHeld.empty())
       return nullptr;
-    return std::make_unique<Refused>(NotHeld);
+    auto Found = std::make_unique<JumpFindings>();
+    Found->NotHeld = NotHeld;
+    if (Settled) {
+      Found->Settled = true;
+      Found->Cases = CaseTargets;
+      Found->EndingCalls = EndingCalls;
+      Found->Given = Given;
+      Found->FollowedEnds = FollowedEnds;
+    }
+    return Found;
   }
   const std::string &refusal() const { return Function.Refusal; }
-  /// Read the function and retain its first-pass facts.
+  /// Read the function and retain its first-pass facts. Under other facts
+  /// than an earlier reading's, what \p Known says did not hold may.
   bool readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
-                   PairSummary *High);
+                   PairSummary *High, const JumpFindings *Known = nullptr);
   /// Whether no path of the function returns once a call of itself is
   /// taken to end its path, and it has such a call.
   bool returnsOnlyThroughItself();
@@ -594,14 +625,19 @@ public:
 
 private:
   bool readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
-                const Refused *Known,
+                const JumpFindings *Known,
                 const std::string *FloatingFailure = nullptr);
+  /// The rounds of a reading. From what an earlier one found, which
+  /// \p Settled is, they end in the first that shows something else.
+  bool readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
+                  const JumpFindings *Known, const JumpFindings *Settled,
+                  const std::string *FloatingFailure);
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
-                          const Refused *Known,
+                          const JumpFindings *Known,
                           const std::string *FloatingFailure = nullptr);
   bool keepEntryCall(const CallFacts &Facts);
   bool readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
-                              const Refused *Known,
+                              const JumpFindings *Known,
                               const std::string *FloatingFailure,
                               bool CutShared);
   bool FailedFloating = false;
@@ -658,6 +694,9 @@ private:
   Assumptions Given;
   Refused NotHeld;
   unsigned AssumptionRounds = 0;
+  /// The function was read, and each round found all the earlier ones did.
+  bool JumpsSettled = false;
+  bool FollowedEnds = false;
   /// What the function is left out for where nothing assumed for the jump
   /// that asked is left.
   std::string Unassumed;
@@ -676,7 +715,7 @@ private:
 };
 
 bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
-                  const Refused *Known) {
+                  const JumpFindings *Known) {
   Explorer.setListing(Use == Purpose::Listing);
   if (readBody(Entry, Facts, Use, Known))
     return true;
@@ -704,7 +743,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, Purpose Use,
 }
 
 bool Worker::readIndependentArm(va_t Entry, const CallFacts &Facts,
-                                const Refused *Known,
+                                const JumpFindings *Known,
                                 const std::string *FloatingFailure) {
   if (!Explorer.reachedSharedCode())
     return readBeforeStackFailure(Entry, Facts, Known, FloatingFailure, false);
@@ -808,7 +847,7 @@ bool Worker::keepEntryCall(const CallFacts &Facts) {
 }
 
 bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
-                                    const Refused *Known,
+                                    const JumpFindings *Known,
                                     const std::string *FloatingFailure,
                                     bool CutShared) {
   if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
@@ -999,9 +1038,19 @@ bool Worker::readBeforeStackFailure(va_t Entry, const CallFacts &Facts,
 }
 
 bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
-                      const Refused *Known,
+                      const JumpFindings *Known,
                       const std::string *FloatingFailure) {
+  return (Known && Known->Settled && !FloatingFailure &&
+          Use != Purpose::EntryCall &&
+          readRounds(Entry, Facts, Use, Known, Known, nullptr)) ||
+         readRounds(Entry, Facts, Use, Known, nullptr, FloatingFailure);
+}
+
+bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
+                        const JumpFindings *Known, const JumpFindings *Settled,
+                        const std::string *FloatingFailure) {
   FailedFloating = false;
+  JumpsSettled = FollowedEnds = false;
   FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
   // What was said of the function read before this one.
@@ -1024,9 +1073,13 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   }
   EndingCalls.clear();
   Given = Assumptions();
-  NotHeld = Known ? *Known : Refused();
+  NotHeld = Known && Use != Purpose::Summary ? Known->NotHeld : Refused();
   AssumptionRounds = 0;
-  Evaluator.setAssumptions(nullptr);
+  if (Settled) {
+    EndingCalls = Settled->EndingCalls;
+    Given = Settled->Given;
+  }
+  Evaluator.setAssumptions(Given.empty() ? nullptr : &Given);
   Explorer.setEndingCalls(EndingCalls);
   if (Use == Purpose::EntryCall) {
     if (!keepEntryCall(Facts))
@@ -1035,15 +1088,27 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
   } else {
     Explorer.explore(Entry, Function);
   }
+  CaseTargets.clear();
+  if (Settled) {
+    CaseTargets = Settled->Cases;
+    NewTargets.clear();
+    for (const JumpCases &Jump : CaseTargets)
+      for (const JumpCase &C : Jump.second)
+        NewTargets.push_back(C.Target);
+    Explorer.extend(Function, NewTargets);
+    FollowedEnds =
+        Settled->FollowedEnds && Explorer.followInferredEnds(Function);
+  }
   WalkFailed = !Function.Refusal.empty();
   if (Function.Refusal.empty() && Function.UsesUnfollowed &&
       !Registers.RebaseStack)
     Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
   // Read the function, say what its computed jumps are, read the code its
   // jump tables name, and again until nothing is new.
-  CaseTargets.clear();
   va_t OpenDispatch = InvalidVA;
   bool FollowEnds = true;
+  // Whether each round found all that the ones before it did.
+  bool Grows = true;
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
     // A register stack's registers named in the order control reaches
@@ -1102,11 +1167,14 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
     // function is evaluated again without the slots. Neither is assumed
     // again.
     if (!Given.empty()) {
+      Given.LostAt = Evaluator.lostAt();
       NotHeld.Cells |= Evaluator.droppedCells();
       Given.Cells &= ~NotHeld.Cells;
       if (!Given.Slots.empty()) {
         Flow.analyze(Graph, Body, &Facts);
         if (!Flow.slotsHold(Graph, Body, Given.Slots)) {
+          if (Settled)
+            return false;
           for (const Assumptions::Slot &Slot : Given.Slots)
             NotHeld.Slots.push_back(Slot.Offset);
           Given.Slots.clear();
@@ -1114,6 +1182,8 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
         }
       }
     }
+    if (Settled && !NotHeld.empty())
+      return false;
     // A call through a register that the values show to be a direct call of
     // something that never returns ends its path, which the walk did not
     // know: the function is walked again from its start with that said.
@@ -1128,6 +1198,10 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
           !llvm::is_contained(Function.FollowedCalls, S.Address))
         EndingCalls.push_back(S.Address);
     if (EndingCalls.size() != Known) {
+      if (Settled)
+        return false;
+      Grows = true;
+      FollowedEnds = false;
       llvm::sort(EndingCalls);
       Explorer.setEndingCalls(EndingCalls);
       Explorer.explore(Entry, Function);
@@ -1149,6 +1223,8 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       // to callers and no closed list of successors to the walk checker.
       if (Jump.Kind == JumpKind::Unresolved ||
           (Jump.Kind == JumpKind::Runtime && Use != Purpose::Listing)) {
+        if (Settled)
+          return false;
         // A destination of no form a jump table has may be computed from
         // a register whose constant was not followed around a loop, or
         // from a slot of the frame the constant was kept in: the function
@@ -1226,6 +1302,12 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       Evaluator.setAssumptions(&Given);
       continue;
     }
+    if (Settled) {
+      if (NewCases != CaseTargets)
+        return false;
+      // The rounds that found it end where this one does.
+      Settled = nullptr;
+    }
     if (NewCases == CaseTargets) {
       // Nothing is new. What a call comes back to could not be read, and
       // the values did not show that call to stay away.
@@ -1240,8 +1322,9 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       if (FollowEnds && Explorer.followInferredEnds(Function)) {
         // What cannot be read is no code the compiler put there: the calls
         // end their paths, as they were found to.
-        if (!Function.Refusal.empty()) {
-          FollowEnds = false;
+        FollowedEnds = Function.Refusal.empty();
+        if (!FollowedEnds) {
+          FollowEnds = Grows = false;
           CaseTargets.clear();
           Explorer.explore(Entry, Function);
         }
@@ -1304,6 +1387,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
         if (Jump.Kind == JumpKind::Table || Jump.Kind == JumpKind::Runtime)
           S.B = Jump.Index;
       }
+      JumpsSettled = Grows;
       return true;
     }
     if (Round == fast::limits::kMaxJumpTableRounds) {
@@ -1324,9 +1408,14 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
             CaseTargets.front().first &&
         Body.Statements[Jumps.front().Statement].A != NoValue) {
       OpenDispatch = CaseTargets.front().first;
+      Grows = false;
       CaseTargets.clear();
       Explorer.explore(Entry, Function);
     } else {
+      Grows &= !FollowedEnds &&
+               llvm::all_of(CaseTargets, [&](const JumpCases &Earlier) {
+                 return llvm::is_contained(NewCases, Earlier);
+               });
       CaseTargets.swap(NewCases);
       Explorer.extend(Function, NewTargets);
     }
@@ -1339,8 +1428,8 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
 }
 
 bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
-                         PairSummary *High) {
-  if (read(Entry, Facts, Purpose::Summary)) {
+                         PairSummary *High, const JumpFindings *Known) {
+  if (read(Entry, Facts, Purpose::Summary, Known)) {
     summarize(Facts, Out);
     stackEffect(Out, true);
     if (High)
@@ -3901,7 +3990,7 @@ llvm::Error run(const BinaryImage &Image,
     va_t Entry;
     Summary Result;
     PairSummary High;
-    std::unique_ptr<Worker::Refused> Refused;
+    std::unique_ptr<Worker::JumpFindings> Jumps;
   };
   std::vector<FirstSummary> FirstSummaries;
   if (CalledFunctions) {
@@ -3920,7 +4009,7 @@ llvm::Error run(const BinaryImage &Image,
       First.Entry = Selected[I];
       Summary &S = First.Result;
       W.readSummary(First.Entry, Facts, S, TrackSecond ? &First.High : nullptr);
-      First.Refused = W.refused();
+      First.Jumps = W.findings();
       // A partial walk can still name dependencies for the closure.
       if (S.WalkFailed)
         W.walkedCallees(S);
@@ -3991,18 +4080,17 @@ llvm::Error run(const BinaryImage &Image,
   if (Only)
     Summaries.resize(Count);
   std::vector<PairSummary> High(TrackSecond ? Count : 0);
-  // What each function's last reading here assumed for a computed jump and
-  // found not to hold: the second pass does not try it again, so it reads
-  // no function this pass left out for it.
-  // Most functions have no rejected jump assumptions. Keep their slots
-  // and cell masks only for the few functions that need them on replay.
-  std::vector<std::unique_ptr<Worker::Refused>> NotHeld(Count);
+  // What each function's last reading here learned of its computed jumps:
+  // the next one starts from it. The second pass does not assume again what
+  // did not hold, so it reads no function this pass left out for it. Most
+  // functions have no such jump, and nothing is kept for them.
+  std::vector<std::unique_ptr<Worker::JumpFindings>> JumpsFound(Count);
   for (FirstSummary &First : FirstSummaries) {
     const size_t I = IndexOf.find(First.Entry)->second;
     Summaries[I] = std::move(First.Result);
     if (TrackSecond)
       High[I] = std::move(First.High);
-    NotHeld[I] = std::move(First.Refused);
+    JumpsFound[I] = std::move(First.Jumps);
   }
   llvm::DenseSet<va_t> NeverReturns;
   std::vector<size_t> Todo(Count);
@@ -4078,8 +4166,9 @@ llvm::Error run(const BinaryImage &Image,
         for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
           const size_t I = Todo[Slot];
           const bool Read = W.readSummary(Entries[I], Facts, Summaries[I],
-                                          High.empty() ? nullptr : &High[I]);
-          NotHeld[I] = W.refused();
+                                          High.empty() ? nullptr : &High[I],
+                                          JumpsFound[I].get());
+          JumpsFound[I] = W.findings();
           if (!Only && !Walk &&
               W.function().Instructions.size() >=
                   fast::limits::kLargeListingInstructions) {
@@ -5680,7 +5769,7 @@ llvm::Error run(const BinaryImage &Image,
         if (!Reuse &&
             !W.read(Entries[I], Facts,
                     Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
-                    NotHeld[I].get())) {
+                    JumpsFound[I].get())) {
           if (!Walk && W.function().Assembly) {
             printAssemblyLeaf(W.function(), Name, Output, Page);
             if (First)
