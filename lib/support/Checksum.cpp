@@ -83,12 +83,12 @@ bool debianNightlyNamesMatch(std::string_view Left, std::string_view Right) {
   return Left.empty() && Right.empty();
 }
 
-bool sumsNameMatches(std::string_view Listed, std::string_view Wanted) {
+bool sumsNameMatches(std::string_view Listed, std::string_view WantedName,
+                     bool WantedDebian) {
   const auto ListedName = baseName(Listed);
-  const auto WantedName = baseName(Wanted);
   if (ListedName == WantedName)
     return true;
-  if (!endsWith(ListedName, ".deb") || !endsWith(WantedName, ".deb"))
+  if (!WantedDebian || !endsWith(ListedName, ".deb"))
     return false;
   return debianNightlyNamesMatch(ListedName, WantedName);
 }
@@ -223,6 +223,9 @@ std::string lowerSha256Hex(std::string_view Text) {
 
 std::optional<std::string> sha256FromSums(std::string_view Sums,
                                           std::string_view FileName) {
+  constexpr std::size_t DigestLength = 64;
+  const auto WantedName = baseName(FileName);
+  const bool WantedDebian = endsWith(WantedName, ".deb");
   while (!Sums.empty()) {
     const auto LineEnd = Sums.find('\n');
     auto Line = trim(Sums.substr(0, LineEnd));
@@ -232,16 +235,19 @@ std::optional<std::string> sha256FromSums(std::string_view Sums,
       Sums.remove_prefix(LineEnd + 1);
     if (Line.empty() || Line.front() == '#')
       continue;
-    const auto Split = Line.find_first_of(" \t");
-    if (Split == std::string_view::npos)
+    // A valid SHA-256 digest has exactly 64 hex digits. Reject other
+    // record shapes before examining the name, and only validate the full
+    // digest for a matching asset.
+    if (Line.size() <= DigestLength ||
+        (Line[DigestLength] != ' ' && Line[DigestLength] != '\t'))
       continue;
-    const auto Digest = Line.substr(0, Split);
-    auto Name = trim(Line.substr(Split));
+    auto Name = trim(Line.substr(DigestLength));
     if (!Name.empty() && Name.front() == '*')
       Name.remove_prefix(1);
-    if (!isSha256Hex(Digest))
+    if (!sumsNameMatches(Name, WantedName, WantedDebian))
       continue;
-    if (sumsNameMatches(Name, FileName))
+    const auto Digest = Line.substr(0, DigestLength);
+    if (isSha256Hex(Digest))
       return lowerSha256Hex(Digest);
   }
   return std::nullopt;
