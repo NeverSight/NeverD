@@ -110,6 +110,16 @@ bool needsShaping(QStringView line) {
 
 } // namespace
 
+void StyledText::append(const QString &part, const QString &role) {
+  if (part.isEmpty())
+    return;
+  const auto begin = Bytes;
+  Bytes += static_cast<size_t>(part.toUtf8().size());
+  if (!role.isEmpty())
+    Colors.push_back({begin, Bytes, codeColor(role)});
+  Text += part;
+}
+
 TextRanges proseRanges(const QString &line, LineKind kind) {
   if ((kind != LineKind::Prose && kind != LineKind::Heading &&
        kind != LineKind::Quote && kind != LineKind::Table) ||

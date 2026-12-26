@@ -29,35 +29,35 @@ struct CrossReferences {
   int AddressWidth = 0;
   int KindWidth = 0;
 
-  QString render(int width) const {
+  StyledText render(int width, const QString &metadata) const {
     QString count = QString::number(Rows.size());
     if (Total > Rows.size())
       count += " / " + QString::number(Total);
     const auto title = Incoming
                            ? guiText("EvidenceView", "Incoming references")
                            : guiText("EvidenceView", "Outgoing references");
-    QStringList lines{title + "  ·  " + count};
+    StyledText page;
+    page.append(plain(metadata, true));
+    page.append(title + "  ·  " + count, "keyword");
     if (Rows.isEmpty())
-      lines << guiText("EvidenceView", "No references found.");
+      page.append("\n" + guiText("EvidenceView", "No references found."),
+                  "comment");
     const bool wide = AddressWidth + KindWidth + 14 <= width;
     for (const auto &row : Rows) {
-      if (wide) {
-        const auto prefix =
-            row.Address +
-            QString(AddressWidth + 2 - columns(row.Address), ' ') + row.Kind +
-            QString(KindWidth + 2 - columns(row.Kind), ' ');
-        if (AddressWidth + KindWidth + 4 + columns(row.Location) <= width) {
-          lines << prefix + row.Location;
-          continue;
-        }
-        lines << prefix.trimmed();
-      } else {
-        lines << row.Address + "  ·  " + row.Kind;
-      }
-      if (!row.Location.isEmpty())
-        lines << "  " + row.Location;
+      page.append("\n");
+      page.append(row.Address, "number");
+      page.append(wide ? QString(AddressWidth + 2 - columns(row.Address), ' ')
+                       : "  ·  ");
+      page.append(row.Kind, "type");
+      if (row.Location.isEmpty())
+        continue;
+      const bool fits =
+          wide && AddressWidth + KindWidth + 4 + columns(row.Location) <= width;
+      page.append(fits ? QString(KindWidth + 2 - columns(row.Kind), ' ')
+                       : "\n  ");
+      page.append(row.Location);
     }
-    return lines.join('\n');
+    return page;
   }
 };
 
@@ -278,7 +278,7 @@ void WorkspaceScreen::showEvidencePage(bool raw) {
     return;
   if (!raw)
     ReaderLayout = [prefix, rows = std::move(*table)](int width) {
-      return prefix + rows.render(width);
+      return rows.render(width, prefix);
     };
   const auto mode = raw ? guiText("EvidenceView", "Cross references")
                         : guiText("EvidenceView", "Show raw data");

@@ -2005,9 +2005,15 @@ Element WorkspaceScreen::readerView(int width, int height) {
   const bool reflow = ReaderLayout && LayoutWidth != bodyWidth;
   if (reflow) {
     LayoutWidth = bodyWidth;
-    Body = ReaderLayout(bodyWidth);
+    auto layout = ReaderLayout(bodyWidth);
+    Body = std::move(layout.Text);
+    wrapReader(bodyWidth);
+    for (auto &line : ReaderLines)
+      line.Colors =
+          sliceRanges(layout.Colors, line.SourceOffset, line.Text.size());
+  } else {
+    wrapReader(bodyWidth);
   }
-  wrapReader(bodyWidth);
   if (reflow && ReaderFinding)
     readerSearch();
   ReaderTop =
@@ -2031,7 +2037,8 @@ Element WorkspaceScreen::readerView(int width, int height) {
        i < static_cast<int>(ReaderLines.size()) && i < ReaderTop + PageRows;
        ++i) {
     const auto &line = ReaderLines[i];
-    auto row = evidence ? text(line.Text) : readingRow(line);
+    auto row =
+        evidence && line.Colors.empty() ? text(line.Text) : readingRow(line);
     if (evidence && i == 0)
       row |= bold;
     if (ReaderFinding && ReaderMatch >= 0 && ReaderMatch < ReaderHits.size()) {
@@ -2159,7 +2166,10 @@ Element WorkspaceScreen::render() {
                       label(heading) | xflex, text("  "),
                       label(state) | bold | color(statusColor), text(" ")}),
                 separator() | color(Rule)};
-  const int height = dims.dimy - 4 - !Feedback.isEmpty();
+  // A delayed acknowledgement must not move the composer or its click
+  // targets. In chat the notice temporarily replaces the footer rule.
+  const bool showRule = Feedback.isEmpty() || Current != Page::Chat;
+  const int height = dims.dimy - 3 - showRule - !Feedback.isEmpty();
   if (Current == Page::Chat) {
     view.push_back(conversation(width, height, setup));
   } else if (Current == Page::File) {
@@ -2191,7 +2201,8 @@ Element WorkspaceScreen::render() {
   if (!Feedback.isEmpty())
     view.push_back(
         hbox({text(width >= 60 ? "  " : ""), label(Feedback) | color(Gold)}));
-  view.push_back(separator() | color(Rule));
+  if (showRule)
+    view.push_back(separator() | color(Rule));
   QString hint = TerminalText::tr("Esc Back   PgUp/PgDn Scroll");
   switch (Current) {
   case Page::Home:

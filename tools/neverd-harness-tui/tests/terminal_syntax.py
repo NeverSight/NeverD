@@ -31,8 +31,10 @@ def capture(view, keys, *expected):
 def colored(output, token):
     # ConPTY can quantize or coalesce SGR. Check text and navigation there.
     if os.name != "nt":
-        pattern = rb"\x1b\[[0-9;]*38;2;\d+;\d+;\d+m(?:\x1b\[[0-9;]*m)*" + re.escape(token)
-        assert re.search(pattern, output), (token, output[-2400:])
+        pattern = rb"\x1b\[[0-9;]*38;2;(\d+;\d+;\d+)m(?:\x1b\[[0-9;]*m)*" + re.escape(token)
+        match = re.search(pattern, output)
+        assert match, (token, output[-2400:])
+        return match.group(1)
 
 
 def exercise(tui, cli, root, server):

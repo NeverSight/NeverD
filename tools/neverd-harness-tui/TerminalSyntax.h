@@ -27,6 +27,19 @@ struct TextRange {
   Face Style = Face::Normal;
 };
 using TextRanges = std::vector<TextRange>;
+
+// A reflowable page keeps visual ranges separate from the searchable text.
+// Record UTF-8 offsets at composition time, before wrapping into terminal
+// cells.
+struct StyledText {
+  QString Text;
+  TextRanges Colors;
+  void append(const QString &part, const QString &role = {});
+
+private:
+  size_t Bytes = 0;
+};
+
 QString codeModeName(const QString &language);
 TextRanges proseRanges(const QString &line, LineKind kind);
 TextRanges codeRanges(const QString &line, const QString &language,

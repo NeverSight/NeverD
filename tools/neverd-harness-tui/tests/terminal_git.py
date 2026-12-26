@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from terminal_session import Workspace, run_fixture, terminal
+from terminal_syntax import capture, colored
 from terminal_workspace import command, ESC
 
 
@@ -21,7 +22,8 @@ def exercise(tui, cli, root, server):
     for name in list(os.environ):
         if name.startswith("GIT_"):
             os.environ.pop(name)
-    os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "no-global-config"),
+    os.environ.update(COLORTERM="truecolor", NO_COLOR="",
+                      GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "no-global-config"),
                       GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(root))
 
     def git(*args):
@@ -39,6 +41,7 @@ def exercise(tui, cli, root, server):
     git("config", "core.hooksPath", str(root / "no-hooks"))
     note = ws.book / "story.txt"
     original = "start\n" + "\n".join(f"body {n}" for n in range(20)) + "\nend\n"
+    original = original.replace("body 1\n", "body 1 │ 对照\n")
     note.write_bytes(original.encode())
     git("add", "--", "story.txt")
     git("commit", "-qm", "First edition")
@@ -84,10 +87,15 @@ def exercise(tui, cli, root, server):
         assert "+body altered 0" in git("diff", "--cached")
         view.write(b"staged\rstory.txt\r")
         view.expect("View diff", "+opening")
-        view.write(b"\rcompare side by side\r")
-        view.expect("Compare side by side", "-start", "+opening", "Unstage selected lines")
+        output = capture(view, b"\rcompare side by side\r", "Compare side by side",
+                         "-start", "+opening", "Unstage selected lines", "body 1 │ 对照")
+        if os.name != "nt":
+            assert colored(output, b"-start") != colored(output, b"+opening")
         view.resize(73, 25)
-        split = view.expect("-body 0", "+body altered 0", "Unified diff")
+        output = capture(view, None, "-body 0", "+body altered 0", "Unified diff", "body 1 │ 对照")
+        split = view.screen.text()
+        if os.name != "nt":
+            assert colored(output, b"-body 0") != colored(output, b"+body altered 0")
         # Use the row the terminal displayed after resizing. The two columns
         # share a row for each replacement, unlike a unified patch.
         number = re.search(r"(?m)^\s*(\d+) +2 -body 0[^\n]*\+body altered 0", split)

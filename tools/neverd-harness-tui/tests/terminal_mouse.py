@@ -56,6 +56,7 @@ def exercise(tui, cli, root, server):
         view.expect("Marker 47", "READY")
         view.write(b"Keep this text")
         view.expect("Keep this text", "Marker 47")
+        status_row = point(view, "chat-only")[1]
         view.write(mouse((8, 5), 64) * 22)
         view.expect("COPPER noted.", "Keep this text")
         view.write(mouse((8, 5), 65) * 22)
@@ -65,7 +66,9 @@ def exercise(tui, cli, root, server):
         click(view, "Enter")
         view.expect(SAMPLE_INSTRUCTION, "A Attach")
         click(view, "A Attach")
-        view.expect("1 attached", "Keep this text")
+        view.expect("1 attached", "Keep this text", "Evidence reference added.")
+        # A delayed notice should never move the status under the pointer.
+        assert point(view, "1 attached")[1] == status_row
 
         click(view, "1 attached")
         view.expect("Draft attachments", "evidence")

@@ -334,10 +334,13 @@ void WorkspaceScreen::gitCompare() {
   Back = [this] { gitDiff(); };
 }
 
-QString WorkspaceScreen::splitPatch(int available) {
+StyledText WorkspaceScreen::splitPatch(int available) {
+  StyledText result;
   const auto sides = Git.splitText();
-  if (sides.size() != 2)
-    return guiText("GitPanel", "No text changes.");
+  if (sides.size() != 2) {
+    result.append(guiText("GitPanel", "No text changes."));
+    return result;
+  }
   const auto left = sides[0].split('\n'), right = sides[1].split('\n');
   // Retain the projection row even on small screens. It is the index used
   // for selection. The two source line numbers are additional context.
@@ -369,17 +372,24 @@ QString WorkspaceScreen::splitPatch(int available) {
       return QString(gutter, ' ');
     return QString::number(line).rightJustified(gutter - 1, ' ') + " ";
   };
-  QStringList result;
   for (qsizetype i = 0; i < left.size(); ++i) {
     const auto pair = Git.splitRows(i + 1);
     const bool changed = pair.x() != pair.y();
-    result << QString::number(i + 1).rightJustified(digits, ' ') + " " +
-                  number(Git.lineNumbers(pair.x()).x()) +
-                  (changed && pair.x() ? "-" : " ") + fit(left[i]) + " │ " +
-                  number(Git.lineNumbers(pair.y()).y()) +
-                  (changed && pair.y() ? "+" : " ") + fit(right.value(i));
+    if (i)
+      result.append("\n");
+    result.append(QString::number(i + 1).rightJustified(digits, ' ') + " " +
+                      number(Git.lineNumbers(pair.x()).x()),
+                  "comment");
+    const auto common = !changed && left[i].startsWith("@@") ? "keyword" : "";
+    const bool removed = changed && pair.x();
+    const bool added = changed && pair.y();
+    result.append((removed ? "-" : " ") + fit(left[i]),
+                  removed ? "removed" : common);
+    result.append(" │ " + number(Git.lineNumbers(pair.y()).y()), "comment");
+    result.append((added ? "+" : " ") + fit(right.value(i)),
+                  added ? "added" : common);
   }
-  return result.join('\n');
+  return result;
 }
 
 void WorkspaceScreen::gitSelection() {

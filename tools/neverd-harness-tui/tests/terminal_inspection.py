@@ -1,6 +1,5 @@
 """Capture a synthetic function in the worker and reuse the saved record from the TUI."""
 
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -49,7 +48,7 @@ def check_references(tui, root, ws, address, original):
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         data = text.encode("utf-8")
         content.write_bytes(data)
-        record.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        record["bytes"] = len(data)
         descriptor.write_text(json.dumps(record), encoding="utf-8")
 
     def open_snapshot(view):
@@ -68,7 +67,9 @@ def check_references(tui, root, ws, address, original):
         view.expect("Outgoing references", "0x401020", "notes.md:21")
         view.write(b"\x06notes.md")
         view.expect("1/1", "notes.md:21")
-        view.write(ESC + b"R")
+        view.write(ESC)
+        view.expect("R Show raw data")
+        view.write(b"R")
         view.expect('"columns"', "R Cross references")
         view.quit()
 

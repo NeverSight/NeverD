@@ -217,7 +217,7 @@ private:
     Action Run;
   };
   std::vector<ReaderKey> ReaderKeys;
-  std::function<QString(int)> ReaderLayout;
+  std::function<StyledText(int)> ReaderLayout;
   int LayoutWidth = 0;
   QString PendingModes, PendingInspection;
   bool PendingReview = false;
@@ -460,7 +460,7 @@ private:
   bool gitCanEdit() const;
   void gitBlock(int row, Action back);
   void gitKeys(int row, Action back);
-  QString splitPatch(int width);
+  StyledText splitPatch(int width);
   void gitMenu();
   void gitWait(Action next);
   void gitChanges(bool staged);
