@@ -25,6 +25,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -810,6 +811,81 @@ void FunctionPrinter::slot(int64_t Offset) {
   }
 }
 
+bool FunctionPrinter::integerObject(int64_t Offset, uint32_t Room) const {
+  return Room <= Registers.AddressBytes && llvm::isPowerOf2_32(Room) &&
+         Offset % static_cast<int64_t>(Room) == 0;
+}
+
+void FunctionPrinter::declareObjects(std::string &Text, size_t Start) {
+  if (ObjectsNamed.empty())
+    return;
+  llvm::sort(ObjectsNamed);
+  ObjectsNamed.erase(llvm::unique(ObjectsNamed), ObjectsNamed.end());
+  // Every slot bounds an object, named or not: the registers the function
+  // saves for its caller, the guard of the frame and what it returns to.
+  std::vector<std::pair<int64_t, unsigned>> Slots;
+  Slots.reserve(SlotBytes.size());
+  for (const auto &[Offset, Use] : SlotBytes)
+    if (Offset < 0)
+      Slots.emplace_back(Offset, Use.Widest);
+  llvm::sort(Slots);
+  // The names written behind the mark, and whether each is an array's.
+  llvm::StringMap<bool> Objects;
+  std::string *const WasOut = Out;
+  std::string Name;
+  int64_t Reach = INT64_MIN;
+  for (size_t K = 0, Next = 0; K < ObjectsNamed.size(); ++K) {
+    const int64_t Offset = ObjectsNamed[K];
+    Name.clear();
+    Out = &Name;
+    slot(Offset);
+    bool &IsArray = Objects[Name];
+    for (; Next < Slots.size() && Slots[Next].first <= Offset; ++Next)
+      Reach = std::max(Reach, Slots[Next].first + Slots[Next].second);
+    // An address inside a slot is no object of its own.
+    if (Reach > Offset)
+      continue;
+    int64_t End = Next < Slots.size() ? Slots[Next].first : 0;
+    if (K + 1 < ObjectsNamed.size())
+      End = std::min(End, ObjectsNamed[K + 1]);
+    if (End - Offset > UINT32_MAX)
+      continue;
+    const auto Room = static_cast<uint32_t>(End - Offset);
+    Declared.push_back({Offset, 0, Room});
+    IsArray = !integerObject(Offset, Room);
+  }
+  Out = WasOut;
+  // The name of an array is its address. A mark in front of any other name
+  // is a byte of a symbol's own name.
+  std::vector<size_t> Removed;
+  for (size_t At = Text.find(ObjectAddress, Start); At != std::string::npos;
+       At = Text.find(ObjectAddress, At + 1)) {
+    const llvm::StringRef Written =
+        llvm::StringRef(Text).drop_front(At + 1).take_while(
+            [](char C) { return llvm::isAlnum(C) || C == '_'; });
+    const auto Known = Objects.find(Written);
+    if (Known == Objects.end())
+      continue;
+    if (Known->second)
+      Removed.push_back(At);
+    else
+      Text[At] = '&';
+  }
+  if (Removed.empty())
+    return;
+  size_t To = Removed.front();
+  for (size_t K = 0; K < Removed.size(); ++K) {
+    const size_t From = Removed[K] + 1;
+    const size_t Until = K + 1 < Removed.size() ? Removed[K + 1] : Text.size();
+    std::copy(Text.begin() + From, Text.begin() + Until, Text.begin() + To);
+    To += Until - From;
+  }
+  Text.resize(To);
+  if (LineMarks)
+    for (auto &[Byte, Address] : *LineMarks)
+      Byte -= llvm::lower_bound(Removed, Byte) - Removed.begin();
+}
+
 FunctionPrinter::Shown FunctionPrinter::cast(size_t Begin, size_t End,
                                              unsigned Size, bool Signed,
                                              const Shown &Was) {
@@ -1447,7 +1523,12 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
         Out->push_back(')');
       return typed(N.Size, Wrapped ? PrecPrimary : PrecAdditive);
     }
-    Out->push_back('&');
+    // An object the function hands out and does not read or write itself
+    // is declared once every slot of the frame is known.
+    const bool Object = Offset < 0 && Slot == SlotBytes.end();
+    if (Object && !Dry)
+      ObjectsNamed.push_back(Offset);
+    Out->push_back(Object ? ObjectAddress : '&');
     slot(Offset);
     return typed(N.Size, PrecUnary);
   }
@@ -7300,6 +7381,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // Which values contain a read of memory, and how wide each frame slot
   // is read and written.
   SlotBytes.clear();
+  ObjectsNamed.clear();
   Dereferences.clear();
   auto Slot = [&](Value Address, unsigned Size) -> SlotUse * {
     if (!Values.isStack(Address))
@@ -7762,7 +7844,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   for (const auto &[Offset, Use] : SlotBytes)
     if (Use.Named && Offset < 0 && !Use.Inside && !Use.Home &&
         (!Use.Array || Use.Container == Offset))
-      Declared.emplace_back(Offset, Use.Widest);
+      Declared.push_back({Offset, Use.Widest, 0});
+  declareObjects(Text, BodyStart);
   // And the registers it names that hold floating values, but those it
   // takes as parameters.
   FloatDeclared.clear();
@@ -7778,7 +7861,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       RegistersDeclared.push_back(Cell);
   if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty())
     return;
-  llvm::sort(Declared);
+  llvm::sort(Declared, [](const DeclaredSlot &L, const DeclaredSlot &R) {
+    return L.Offset < R.Offset;
+  });
   // Compose only the declarations. Inserting them moves the body once
   // without first copying it to a second string.
   std::string &Declarations = InsertionScratch;
@@ -7813,8 +7898,21 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Declarations.append(CellNames[Cell]);
     Declarations.append(";\n");
   }
-  for (const auto &[Offset, Bytes] : Declared) {
+  for (const auto &[Offset, Bytes, Room] : Declared) {
     Declarations.append("    ");
+    if (Room) {
+      const bool Integer = integerObject(Offset, Room);
+      type(Integer ? Room : 1);
+      Declarations.push_back(' ');
+      slot(Offset);
+      if (!Integer) {
+        Declarations.push_back('[');
+        decimal(Room);
+        Declarations.push_back(']');
+      }
+      Declarations.append(";\n");
+      continue;
+    }
     // An array of slots that overlap: its bytes.
     if (const uint32_t Span = SlotBytes.find(Offset)->second.Span) {
       Declarations.append("uint8_t ");

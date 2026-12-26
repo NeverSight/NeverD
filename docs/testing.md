@@ -17900,7 +17900,8 @@ gives is cut to the type the callee's heading declares, as C would, so a
 heading narrower than what a caller reads shows as a disagreement of the
 caller. The rewrite takes the address of a frame slot as C
 does, a pointer of the slot's type, so the run checks the text's arithmetic on
-it.
+it. An array of bytes the text declares in the frame is its own address there,
+as it is in the text.
 A parameter the heading declares narrower than its register is a variable of
 that width in the rewrite, as it is in the text: the function is passed the
 whole register and reads the low bytes of it. A parameter the heading names as

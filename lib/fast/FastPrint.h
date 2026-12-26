@@ -869,7 +869,30 @@ private:
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.
   llvm::DenseMap<int64_t, SlotUse> SlotBytes;
-  std::vector<std::pair<int64_t, uint8_t>> Declared;
+  /// The slots of the frame the text declares.
+  struct DeclaredSlot {
+    int64_t Offset;
+    /// The widest access of the slot; zero for an object the function only
+    /// hands out by its address.
+    uint8_t Bytes;
+    /// The bytes of the frame such an object may have.
+    uint32_t Room;
+  };
+  std::vector<DeclaredSlot> Declared;
+  /// Stands in the text before the name of an object the function only
+  /// hands out by its address, until declareObjects() has settled whether
+  /// the name of the object is its address, as an array's is, or `&` is
+  /// written before it.
+  static constexpr char ObjectAddress = '\1';
+  /// The offsets of those objects, as often as the text names each.
+  std::vector<int64_t> ObjectsNamed;
+  /// Adds each object the text of the function, from \p Start of \p Text,
+  /// only names the address of to Declared: the bytes from it up to the
+  /// next slot or object of the frame.
+  void declareObjects(std::string &Text, size_t Start);
+  /// Whether an object of \p Room bytes at \p Offset is declared one
+  /// integer and not an array of bytes.
+  bool integerObject(int64_t Offset, uint32_t Room) const;
   /// The block's reads that are used after memory changes, by order.
   std::vector<std::pair<uint32_t, Value>> Stale;
   /// The memory orders of the block being written that follow a store the

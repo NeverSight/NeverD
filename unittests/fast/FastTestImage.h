@@ -82,6 +82,9 @@ decompile(const BinaryImage &Image,
   llvm::Error Failure = fast::fastDecompile(Image, Functions, OS, Stats);
   EXPECT_FALSE(static_cast<bool>(Failure));
   llvm::consumeError(std::move(Failure));
+  // The writer marks the addresses of stack objects until it knows how each
+  // is declared: no mark stays in the text.
+  EXPECT_EQ(Text.find('\1'), std::string::npos) << Text;
   return Text;
 }
 

@@ -1113,7 +1113,8 @@ def transform(f, names, imports, machine, import_slots, takes,
     # need conversion. A slot's address is a pointer regardless of the
     # slot's own type. Its destination may be another, word-sized slot.
     pointers = {name for name, kind in narrow.items() if kind.endswith("*")}
-    pointers.update(name for name, kind in slots.items() if kind.endswith("*"))
+    pointers.update(name for name, kind in slots.items()
+                    if kind.endswith(("*", "[]")))
     if re.search("&" + LOCAL, body):
         pointers.update("&" + name for name in slots
                         if below_entry(name, 0) is not None)

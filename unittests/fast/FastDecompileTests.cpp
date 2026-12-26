@@ -5858,6 +5858,112 @@ TEST(FastDecompile, AFramePointerSetLateInALongFunctionStillNamesItsSlots) {
   EXPECT_NE(Late.find("return var_C;"), std::string::npos) << Text;
 }
 
+// An object the function only hands out by its address is declared as the
+// bytes from there up to the next slot or object of the frame: an integer
+// where those are one's, and an array otherwise, whose name is its address.
+//
+//   buffer: sub $0x108, %rsp; mov %rsp, %rdi; call h; add $0x108, %rsp; ret
+//   mixed:  push %rbp; mov %rsp, %rbp; sub $0x20, %rsp; lea -0x14(%rbp), %rdi;
+//           lea -0x10(%rbp), %rsi; lea -1(%rbp), %rdx; call k;
+//           mov -4(%rbp), %ax; movzwl %ax, %eax; leave; ret
+//   keeps:  push %rbx; sub $0x20, %rsp; lea 8(%rsp), %rbx; mov %rbx, %rdi;
+//           call h; mov %rbx, %rax; sub %rsp, %rax; add $0x20, %rsp;
+//           pop %rbx; ret
+//   inside: sub $0x18, %rsp; mov %rdi, 8(%rsp); lea 12(%rsp), %rdi; call h;
+//           mov 8(%rsp), %rax; add $0x18, %rsp; ret
+TEST(FastDecompile, AnObjectOnlyItsAddressNamesIsDeclared) {
+  static constexpr uint8_t Code[] = {
+      0x48, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00, 0x48, 0x89, 0xe7, 0xe8, 0x91,
+      0x00, 0x00, 0x00, 0x48, 0x81, 0xc4, 0x08, 0x01, 0x00, 0x00, 0xc3, 0x66,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x83, 0xec, 0x20, 0x48, 0x8d, 0x7d, 0xec, 0x48, 0x8d, 0x75, 0xf0,
+      0x48, 0x8d, 0x55, 0xff, 0xe8, 0x77, 0x00, 0x00, 0x00, 0x66, 0x8b, 0x45,
+      0xfc, 0x0f, 0xb7, 0xc0, 0xc9, 0xc3, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+      0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x66, 0x66,
+      0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8d, 0x5c, 0x24, 0x08, 0x48, 0x89,
+      0xdf, 0xe8, 0x2e, 0x00, 0x00, 0x00, 0x48, 0x89, 0xd8, 0x48, 0x29, 0xe0,
+      0x48, 0x83, 0xc4, 0x20, 0x5b, 0xc3, 0x66, 0x90, 0x48, 0x83, 0xec, 0x18,
+      0x48, 0x89, 0x7c, 0x24, 0x08, 0x48, 0x8d, 0x7c, 0x24, 0x0c, 0xe8, 0x0d,
+      0x00, 0x00, 0x00, 0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x18,
+      0xc3, 0x0f, 0x1f, 0x00, 0xc6, 0x07, 0x00, 0xc3, 0x66, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc7, 0x07, 0x00, 0x00,
+      0x00, 0x00, 0xc6, 0x06, 0x00, 0xc6, 0x02, 0x00, 0xc3};
+  const std::string Text = decompileCode(Code, {{0x401000, "buffer"},
+                                                {0x401020, "mixed"},
+                                                {0x401060, "keeps"},
+                                                {0x401080, "inside"},
+                                                {0x4010a0, "h"},
+                                                {0x4010b0, "k"}});
+  const std::string Buffer = functionText(Text, "buffer");
+  EXPECT_NE(Buffer.find("    uint8_t local_108[264];\n    h(local_108);\n"),
+            std::string::npos)
+      << Text;
+  const std::string Mixed = functionText(Text, "mixed");
+  EXPECT_NE(Mixed.find("    uint32_t var_14;\n    uint8_t var_10[12];\n"
+                       "    uint16_t var_4;\n    uint8_t var_1;\n"
+                       "    k(&var_14, var_10, &var_1);\n"),
+            std::string::npos)
+      << Text;
+  // The register saved for the caller bounds an object as a variable does.
+  const std::string Keeps = functionText(Text, "keeps");
+  EXPECT_NE(Keeps.find("    uint8_t local_20[24];\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Keeps.find("h(local_20);\n"), std::string::npos) << Text;
+  // Part of a variable is no object of its own.
+  const std::string Inside = functionText(Text, "inside");
+  EXPECT_NE(Inside.find("h(&local_c);\n"), std::string::npos) << Text;
+  EXPECT_EQ(Inside.find("local_c;"), std::string::npos) << Text;
+}
+
+// The lines of a function's page say which instructions they show wherever
+// the declared arrays leave their addresses shorter. A symbol's own name
+// keeps every byte it has, also the one that marks those addresses while the
+// text is written.
+TEST(FastDecompile, NamesOfArraysMoveNoLineOfAPage) {
+  constexpr unsigned Calls = 64;
+  std::vector<uint8_t> Code = {0x48, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00};
+  const size_t Callee = Code.size() + 8 * Calls + 8;
+  for (unsigned K = 0; K < Calls; ++K) {
+    Code.insert(Code.end(), {0x48, 0x89, 0xe7, 0xe8}); // mov rdi, rsp; call h
+    const auto Displacement = static_cast<uint32_t>(Callee - Code.size() - 4);
+    for (unsigned Byte = 0; Byte < 4; ++Byte)
+      Code.push_back(static_cast<uint8_t>(Displacement >> (8 * Byte)));
+  }
+  // add rsp, 0x108; ret; h: mov byte [rdi], 0; ret
+  Code.insert(Code.end(), {0x48, 0x81, 0xc4, 0x08, 0x01, 0x00, 0x00, 0xc3});
+  ASSERT_EQ(Code.size(), Callee);
+  Code.insert(Code.end(), {0xc6, 0x07, 0x00, 0xc3});
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  fast::FastDecompileOutput Output;
+  llvm::Error Failure = fast::fastDecompileFunction(
+      Image, {{0x401000, "many"}, {0x401000 + Callee, "\1h"}}, 0x401000,
+      Output);
+  ASSERT_FALSE(static_cast<bool>(Failure))
+      << llvm::toString(std::move(Failure));
+  ASSERT_EQ(Output.Functions.size(), 1u);
+  const auto &Many = Output.Functions.front();
+  llvm::SmallVector<llvm::StringRef, 80> Lines;
+  llvm::StringRef(Many.Text).split(Lines, '\n');
+  unsigned Found = 0;
+  for (const auto &[Line, Address] : Many.Lines) {
+    if (Address < 0x401007 || Address >= 0x401007 + 8 * Calls)
+      continue;
+    ASSERT_LT(Line, Lines.size());
+    EXPECT_TRUE(Lines[Line].ends_with("\1h(local_108);")) << Many.Text;
+    ++Found;
+  }
+  EXPECT_EQ(Found, Calls) << Many.Text;
+}
+
 // Code compiled without optimization starts a function by storing each
 // parameter in a slot of its frame, and reads and writes the slot from
 // then on. Such a slot is the parameter: the heading names the parameter

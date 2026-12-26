@@ -19509,6 +19509,16 @@ other function has no such place, and `local_14` lies 0x14 bytes below the
 stack pointer the function starts with. `stack_8`, a word passed on the
 stack, lies that far above it in both.
 
+A function may only hand out the address of an object in its frame, as it
+does to have `stat` fill a record, and never read or write the object by a
+name of its own. The text declares such an object too: its bytes run from
+that address up to the next slot or object of the frame, whether the text
+names that slot or not. Where these are the bytes of one integer at its own
+alignment, the object is that integer and the call takes `&var_14`.
+Otherwise it is an array of bytes, `uint8_t local_a8[144]`, whose name is
+its address. An address inside a slot the function reads or writes is part
+of that variable and declares nothing.
+
 Code compiled without optimization starts a function by storing each
 parameter in a slot of its frame, and reads and writes the slot from then
 on. Such a slot is the parameter. The heading names the parameter as the
