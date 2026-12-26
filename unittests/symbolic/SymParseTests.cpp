@@ -243,6 +243,19 @@ TEST(SymParse, WideHexDigitsKeepEveryLaneAndCanonicalCase) {
   }
 }
 
+TEST(SymParse, PrintsSolidHexLimbsBetweenMixedDigits) {
+  SymContext C;
+  for (unsigned N : {0u, 1u, 15u}) {
+    SCOPED_TRACE(N);
+    const auto Digits = std::string(N, '2') + "FFFFFFFFFFFFFFFF" +
+                        "0000000000000000" + "0123456789ABCDEF";
+    const unsigned W = 4 * Digits.size() + 1;
+    const auto V = C.mkConst(llvm::APInt(W, Digits, 16));
+    EXPECT_EQ(C.toString(V), "0x" + Digits);
+    EXPECT_EQ(C.toString(C.mkNeg(V)), "-0x" + Digits);
+  }
+}
+
 TEST(SymParse, RepeatedHexLimbsRespectBothHalvesAndTheLeadingFragment) {
   const std::string Block = "00aBcDEfABCDEf01";
   for (unsigned I = 0; I < Block.size(); ++I) {
