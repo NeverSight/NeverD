@@ -110,7 +110,7 @@ inline llvm::StringRef portableScalarDeclaration(const FunctionSym &Function,
                                                  llvm::StringRef Name) {
   if ((!Function.PrototypeFromHeader && !Function.PrototypeFromCLibrary &&
        Function.PrototypeLibrary != UserPrototypeLibrary) ||
-      !Function.PlatformConvention || !Function.ParamEntryLocations.empty() ||
+      !Function.takesParamsInOrder() ||
       (Function.CallConv != DebugCallConv::Unknown &&
        Function.CallConv != DebugCallConv::Cdecl &&
        Function.CallConv != DebugCallConv::Stdcall) ||

@@ -3869,9 +3869,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       // the unit does not name (bionic's long time_t, where the unit's
       // exact widths say int32_t), is reached through void *, which
       // converts to it.
-      const TypeRef Declared = !Defined && I < Callee->Params.size()
-                                   ? Callee->Params[I].second
-                                   : nullptr;
+      const TypeRef Declared =
+          !Defined && Callee->takesParamsInOrder() && I < Callee->Params.size()
+              ? Callee->Params[I].second
+              : nullptr;
       const bool Array = Declared && Declared->Kind == NdTypeKind::Array;
       TypeRef Expected =
           Defined ? emittedParamTypeAt(*Defined, I)

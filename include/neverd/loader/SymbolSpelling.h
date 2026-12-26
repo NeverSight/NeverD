@@ -71,6 +71,14 @@ std::string cxxSourceName(llvm::StringRef Name);
 /// it returns a machine value.
 bool isItaniumConstructorOrDestructor(llvm::StringRef Name);
 
+/// Whether \p Name is the symbol GCC gives code it made of a function that
+/// takes other parameters than the function declares: `pop.isra.0`, which
+/// takes the members it reads in place of the pointer to them,
+/// `copy.constprop.0`, one of whose arguments is a constant, `walk.part.0`, a
+/// part of the body split off, or one behind another
+/// (`show.constprop.0.isra.0`).
+bool namesChangedCopy(llvm::StringRef Name);
+
 /// Simplify a type supplied by debug information using the same exact
 /// standard-library aliases as demangled symbols; custom template arguments
 /// remain visible.

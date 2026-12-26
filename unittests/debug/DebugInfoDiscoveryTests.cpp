@@ -46,7 +46,9 @@
 #include "llvm/DebugInfo/DWARF/DWARFUnit.h"
 #include "llvm/Object/ELF.h"
 #include "llvm/Object/ELFTypes.h"
+#include "llvm/ObjectYAML/yaml2obj.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
@@ -3690,6 +3692,275 @@ TEST(DWARFParallelLoad, DuplicateDIEsAcrossWorkersCannotAuthenticateAType) {
           AuthenticatedReturnKind::Unknown);
     }
   }
+}
+
+/// A function a compiler made of
+/// `int show(int item, int unused, int text, int mode)`.
+struct ShowCopy {
+  std::string Symbol = "show";
+  /// The declared parameters its DIE lists, by position and in its order.
+  std::vector<unsigned> Formals = {0, 1, 2, 3};
+  /// Its own DW_AT_calling_convention.
+  uint8_t Convention = llvm::dwarf::DW_CC_normal;
+};
+
+/// An image of \p Copies, each in a unit of its own that holds the declared
+/// function too, as its abstract instance with \p DeclaredConvention.  Copy I
+/// is entered at 0x1000 + 16 * I, or in \p Relocatable objects at the start
+/// of the section `.text.I`, and is I + 1 bytes long.  Each unit ends with
+/// \p Padding empty bytes.
+std::vector<uint8_t> makeELFDWARFCopiesFixture(
+    const std::vector<ShowCopy> &Copies,
+    uint8_t DeclaredConvention = llvm::dwarf::DW_CC_normal,
+    bool Relocatable = false, size_t Padding = 0) {
+  using namespace llvm::dwarf;
+  std::vector<uint8_t> Abbrev, Info;
+  const auto declare =
+      [&](unsigned Code, Tag TheTag, bool Children,
+          std::initializer_list<std::pair<Attribute, Form>> Attributes) {
+        appendULEB(Abbrev, Code);
+        appendULEB(Abbrev, TheTag);
+        Abbrev.push_back(Children ? DW_CHILDREN_yes : DW_CHILDREN_no);
+        for (const auto &[Attr, Form] : Attributes)
+          appendAttributeSpec(Abbrev, Attr, Form);
+        Abbrev.insert(Abbrev.end(), {0, 0});
+      };
+  declare(1, DW_TAG_compile_unit, true, {{DW_AT_language, DW_FORM_data2}});
+  declare(2, DW_TAG_base_type, false,
+          {{DW_AT_name, DW_FORM_string},
+           {DW_AT_byte_size, DW_FORM_data1},
+           {DW_AT_encoding, DW_FORM_data1}});
+  declare(3, DW_TAG_subprogram, true,
+          {{DW_AT_name, DW_FORM_string},
+           {DW_AT_type, DW_FORM_ref4},
+           {DW_AT_calling_convention, DW_FORM_data1},
+           {DW_AT_inline, DW_FORM_data1}});
+  declare(4, DW_TAG_formal_parameter, false,
+          {{DW_AT_name, DW_FORM_string}, {DW_AT_type, DW_FORM_ref4}});
+  declare(5, DW_TAG_subprogram, true,
+          {{DW_AT_abstract_origin, DW_FORM_ref4},
+           {DW_AT_low_pc, DW_FORM_addr},
+           {DW_AT_high_pc, DW_FORM_data4}});
+  declare(6, DW_TAG_subprogram, true,
+          {{DW_AT_abstract_origin, DW_FORM_ref4},
+           {DW_AT_low_pc, DW_FORM_addr},
+           {DW_AT_high_pc, DW_FORM_data4},
+           {DW_AT_calling_convention, DW_FORM_data1}});
+  declare(7, DW_TAG_formal_parameter, false,
+          {{DW_AT_abstract_origin, DW_FORM_ref4}});
+  Abbrev.push_back(0);
+
+  std::string Text, Relocations, Symbols;
+  for (size_t I = 0; I < Copies.size(); ++I) {
+    const ShowCopy &Copy = Copies[I];
+    const size_t Unit = Info.size();
+    const auto here = [&] { return static_cast<uint32_t>(Info.size() - Unit); };
+    const auto name = [&](llvm::StringRef Name) {
+      Info.insert(Info.end(), Name.begin(), Name.end());
+      Info.push_back(0);
+    };
+    appendU32LE(Info, 0);
+    appendU16LE(Info, 4);
+    appendU32LE(Info, 0);
+    Info.push_back(8);
+    appendULEB(Info, 1);
+    appendU16LE(Info, DW_LANG_C99);
+    const uint32_t Int = here();
+    appendULEB(Info, 2);
+    name("int");
+    Info.push_back(4);
+    Info.push_back(DW_ATE_signed);
+    const uint32_t Declared = here();
+    appendULEB(Info, 3);
+    name("show");
+    appendU32LE(Info, Int);
+    Info.push_back(DeclaredConvention);
+    Info.push_back(DW_INL_inlined);
+    std::vector<uint32_t> Parameters;
+    for (const char *Name : {"item", "unused", "text", "mode"}) {
+      Parameters.push_back(here());
+      appendULEB(Info, 4);
+      name(Name);
+      appendU32LE(Info, Int);
+    }
+    Info.push_back(0);
+    const bool Marked = Copy.Convention != DW_CC_normal;
+    appendULEB(Info, Marked ? 6 : 5);
+    appendU32LE(Info, Declared);
+    const std::string Section =
+        Relocatable ? ".text." + std::to_string(I) : ".text";
+    const uint64_t Entry = Relocatable ? 0 : 0x1000 + 16 * I;
+    Relocations += llvm::formatv("      - {{ Offset: {0}, Symbol: {1}, "
+                                 "Type: R_X86_64_64 }\n",
+                                 Info.size(), Section)
+                       .str();
+    appendU64LE(Info, Entry);
+    appendU32LE(Info, static_cast<uint32_t>(I + 1));
+    if (Marked)
+      Info.push_back(Copy.Convention);
+    for (const unsigned Formal : Copy.Formals) {
+      appendULEB(Info, 7);
+      appendU32LE(Info, Parameters[Formal]);
+    }
+    Info.push_back(0);
+    Info.push_back(0);
+    Info.insert(Info.end(), Padding, 0);
+    patchU32LE(Info, Unit, static_cast<uint32_t>(Info.size() - Unit - 4));
+    if (Relocatable || I == 0)
+      Text +=
+          llvm::formatv("  - {{ Name: {0}, Type: SHT_PROGBITS, Flags: [ "
+                        "SHF_ALLOC, SHF_EXECINSTR ], Address: {1}, "
+                        "Size: {2} }\n",
+                        Section, Entry, 16 * (Relocatable ? 1 : Copies.size()))
+              .str();
+    if (Relocatable)
+      Symbols += llvm::formatv("  - {{ Name: {0}, Type: STT_SECTION, "
+                               "Section: {0} }\n",
+                               Section)
+                     .str();
+    // yaml2obj drops the suffix that tells equal names apart.
+    Symbols += llvm::formatv("  - {{ Name: '{0} ({1})', Type: STT_FUNC, "
+                             "Section: {2}, Value: {3}, Size: {4} }\n",
+                             Copy.Symbol, I, Section, Entry, I + 1)
+                   .str();
+  }
+  std::string YAML =
+      llvm::formatv("--- !ELF\nFileHeader: {{ Class: ELFCLASS64, Data: "
+                    "ELFDATA2LSB, Type: {0}, Machine: EM_X86_64 }\n"
+                    "Sections:\n{1}",
+                    Relocatable ? "ET_REL" : "ET_EXEC", Text)
+          .str();
+  for (const auto &[Name, Content] :
+       {std::pair{".debug_abbrev", &Abbrev}, std::pair{".debug_info", &Info}})
+    YAML += llvm::formatv("  - {{ Name: {0}, Type: SHT_PROGBITS, Content: "
+                          "\"{1}\" }\n",
+                          Name, llvm::toHex(*Content))
+                .str();
+  if (Relocatable)
+    YAML += "  - Name: .rela.debug_info\n    Type: SHT_RELA\n"
+            "    Info: .debug_info\n    Relocations:\n" +
+            Relocations;
+  YAML += "Symbols:\n" + Symbols;
+  llvm::SmallVector<char, 0> Storage;
+  std::string Diagnostic;
+  EXPECT_TRUE(llvm::yaml::yaml2ObjectFile(
+      Storage, YAML, [&](const llvm::Twine &T) { Diagnostic = T.str(); }))
+      << Diagnostic;
+  return {Storage.begin(), Storage.end()};
+}
+
+/// The functions of makeELFDWARFCopiesFixture's image \p Bytes, copy I at I.
+std::vector<FunctionSym> loadCopies(const std::vector<uint8_t> &Bytes) {
+  ScratchDir Dir;
+  const auto Path = Dir.writeBytes("copies.elf", Bytes);
+  const auto Context = DWARFDebugContext::load(Path, BinaryFormat::ELF,
+                                               DWARFLoadTrust::InImage, Bytes);
+  EXPECT_TRUE(Context && Context->hasInfo());
+  std::vector<FunctionSym> Functions;
+  if (Context)
+    Functions = Context->allFunctions();
+  llvm::sort(Functions, [](const FunctionSym &A, const FunctionSym &B) {
+    return A.Size < B.Size;
+  });
+  return Functions;
+}
+
+// The position of an argument names a declared parameter only where the code
+// takes the parameters the function declares.  What its result and parameters
+// are called and typed stays known either way.
+TEST(DWARFChangedCopies, TheSymbolSaysThatACopyTakesOtherParameters) {
+  const std::vector<std::pair<std::string, bool>> Cases = {
+      {"show", true},
+      {"show.isra.0", false},
+      {"show.constprop.0", false},
+      {"show.part.0", false},
+      {"show.constprop.0.isra.0", false},
+      {"show.localalias", true},
+      {"show.lto_priv.0", true}};
+  std::vector<ShowCopy> Copies;
+  for (const auto &[Symbol, InOrder] : Cases)
+    Copies.push_back({Symbol});
+  const auto Functions = loadCopies(makeELFDWARFCopiesFixture(Copies));
+  ASSERT_EQ(Functions.size(), Cases.size());
+  for (size_t I = 0; I < Cases.size(); ++I) {
+    SCOPED_TRACE(Cases[I].first);
+    EXPECT_EQ(Functions[I].takesParamsInOrder(), Cases[I].second);
+    EXPECT_EQ(Functions[I].Name, "show");
+    ASSERT_EQ(Functions[I].Params.size(), 4u);
+    EXPECT_EQ(Functions[I].Params[2].first, "text");
+    ASSERT_TRUE(Functions[I].ReturnType);
+    EXPECT_EQ(Functions[I].ReturnType->Size, 4u);
+  }
+}
+
+TEST(DWARFChangedCopies, AListThatIsNotTheDeclaredOneSaysSoWithoutASymbol) {
+  const std::vector<std::pair<std::vector<unsigned>, bool>> Cases = {
+      {{0, 1, 2, 3}, true},
+      // A constructor lists the VTT parameter only where it takes one.
+      {{0, 2, 3}, true},
+      {{}, true},
+      // What the code still takes, ahead of what GCC dropped.
+      {{0, 2, 3, 1}, false},
+      {{1, 0, 2, 3}, false},
+      // A parameter taken apart.
+      {{0, 1, 2, 3, 3}, false},
+      {{0, 0, 1, 2, 3}, false}};
+  std::vector<ShowCopy> Copies;
+  for (const auto &[Formals, InOrder] : Cases)
+    Copies.push_back({"show", Formals});
+  const auto Functions = loadCopies(makeELFDWARFCopiesFixture(Copies));
+  ASSERT_EQ(Functions.size(), Cases.size());
+  for (size_t I = 0; I < Cases.size(); ++I) {
+    SCOPED_TRACE(I);
+    EXPECT_EQ(Functions[I].takesParamsInOrder(), Cases[I].second);
+    EXPECT_EQ(Functions[I].Params.size(), Cases[I].first.size());
+  }
+}
+
+TEST(DWARFChangedCopies, AConventionOfItsOwnSaysSo) {
+  using namespace llvm::dwarf;
+  ShowCopy Marked;
+  Marked.Convention = DW_CC_nocall;
+  // LLVM marks the abstract instance where the function was inlined too.
+  for (const uint8_t Declared : {DW_CC_normal, DW_CC_nocall}) {
+    SCOPED_TRACE(int(Declared));
+    const auto Functions =
+        loadCopies(makeELFDWARFCopiesFixture({{}, Marked}, Declared));
+    ASSERT_EQ(Functions.size(), 2u);
+    EXPECT_EQ(Functions[0].takesParamsInOrder(), Declared == DW_CC_normal);
+    EXPECT_FALSE(Functions[1].takesParamsInOrder());
+  }
+}
+
+// The workers that read the units read no symbols of their own.
+TEST(DWARFChangedCopies, EveryWorkerKnowsTheCopies) {
+  std::vector<ShowCopy> Copies(16);
+  for (size_t I = 0; I < Copies.size(); I += 3)
+    Copies[I].Symbol = "show.isra." + std::to_string(I);
+  const auto Bytes = makeELFDWARFCopiesFixture(
+      Copies, llvm::dwarf::DW_CC_normal, /*Relocatable=*/false,
+      /*Padding=*/32 * 1024);
+  const unsigned Saved = workerThreadOverride().load();
+  llvm::scope_exit Restore([&] { setWorkerThreadCount(Saved); });
+  for (const unsigned Threads : {1u, 4u}) {
+    SCOPED_TRACE(Threads);
+    setWorkerThreadCount(Threads);
+    const auto Functions = loadCopies(Bytes);
+    ASSERT_EQ(Functions.size(), Copies.size());
+    for (size_t I = 0; I < Copies.size(); ++I)
+      EXPECT_EQ(Functions[I].takesParamsInOrder(), I % 3 != 0) << I;
+  }
+}
+
+// Every section of an object file starts at zero.
+TEST(DWARFChangedCopies, ACopyIsKnownByItsSectionInAnObjectFile) {
+  const auto Functions = loadCopies(makeELFDWARFCopiesFixture(
+      {{"show.isra.0"}, {"show"}, {"show.part.0"}}, llvm::dwarf::DW_CC_normal,
+      /*Relocatable=*/true));
+  ASSERT_EQ(Functions.size(), 3u);
+  EXPECT_FALSE(Functions[0].takesParamsInOrder());
+  EXPECT_TRUE(Functions[1].takesParamsInOrder());
+  EXPECT_FALSE(Functions[2].takesParamsInOrder());
 }
 
 TEST(DWARFSubprogramExtentRegistry, DisjointSubprogramsRemainUnique) {

@@ -261,6 +261,104 @@ TEST(NativeCallSignatures, IncompleteOrNonPlatformDeclarationsStayUnbound) {
       }
 }
 
+/// The C text of `probe`, and of `helper` where \p Defined, by one route.
+std::string changedCopySource(BinaryImage &Image, DebugContext &Debug,
+                              bool Defined, bool LLVM) {
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.OnlyFunctionEntries = {Caller};
+  if (Defined)
+    Options.OnlyFunctionEntries.insert(Callee);
+  Options.EmitDumpOutput = false;
+  Options.NoOpt = true;
+  Options.LiftMode = Options.SourceProjection = LLVM;
+  const auto Result = Pipeline().run(Image, Context, Options, &Debug);
+  EXPECT_TRUE(Result.Success) << Result.Error;
+  if (!Result.Success)
+    return {};
+  CEmitterOptions COptions;
+  COptions.TheArch = Image.Arch;
+  COptions.Format = Image.Format;
+  COptions.Image = &Image;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  EXPECT_TRUE(
+      LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Out, COptions, &Debug,
+                                 &Image)
+           : HighCEmitter().emit(Result.HighFuncs, Out, COptions, &Debug));
+  return Source;
+}
+
+// GCC dropped `dropped` and `unused` from the code of `helper.constprop.0`,
+// which takes `first` alone, where `dropped` would be.
+TEST(NativeCallSignatures, CodeWithParametersOfItsOwnIsCalledWithWhatItTakes) {
+  const TypeRef Word = NdType::makeInt(4, false);
+  const TypeRef Mode = NdType::makeNamedRecord("Mode", 4);
+  Mode->IsEnum = true;
+  Mode->FieldDisplayNames = {"Strict"};
+  Mode->FieldDisplayOffsets = {7};
+  for (const TypeRef &Dropped : {Mode, NdType::makeArray(Word, 4, 16)})
+    for (Arch Architecture : {Arch::X64, Arch::AArch64})
+      for (bool Defined : {false, true})
+        for (bool LLVM : {false, true}) {
+          SCOPED_TRACE(Dropped->IsEnum);
+          SCOPED_TRACE(static_cast<unsigned>(Architecture));
+          SCOPED_TRACE(Defined);
+          SCOPED_TRACE(LLVM);
+          auto Image = integerImage(Architecture, BinaryFormat::ELF);
+          NativeDeclaration Debug;
+          Debug.Function.Params = {
+              {"dropped", Dropped}, {"first", Word}, {"unused", Word}};
+          Debug.Function.PlatformConvention = false;
+          std::string Source = changedCopySource(Image, Debug, Defined, LLVM);
+          // No name, enumerator or pointer of a parameter it does not take.
+          for (const char *Declared : {"Strict", "dropped", "unused", "*)"})
+            EXPECT_EQ(Source.find(Declared), std::string::npos)
+                << Declared << "\n"
+                << Source;
+          EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+          if (!Defined)
+            continue;
+          Source += "int main(void) { return probe() != 10; }\n";
+          for (const auto Level : {"-O0", "-O2"})
+            source_call_execution_test::compileAndRun(Source, {Level});
+        }
+}
+
+// The code takes the address of an array where the declared function takes a
+// pointer to a smaller record: the caller's array keeps every element.
+TEST(NativeCallSignatures, AnObjectForCodeWithParametersOfItsOwnStaysWhole) {
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Image = integerImage(Arch::X64, BinaryFormat::ELF);
+    const auto Put = [&](va_t Address, std::initializer_list<uint8_t> Code) {
+      std::copy(Code.begin(), Code.end(),
+                Image.Segments.front().Data.begin() + Address - Caller);
+    };
+    // sub rsp,24; mov dword [rsp],3; mov dword [rsp+16],4; mov rdi,rsp;
+    // call helper; add rsp,24; ret
+    Put(Caller, {0x48, 0x83, 0xec, 24, 0xc7, 0x04, 0x24, 3,    0,    0,    0,
+                 0xc7, 0x44, 0x24, 16, 4,    0,    0,    0,    0x48, 0x89, 0xe7,
+                 0xe8, 0xe5, 0,    0,  0,    0x48, 0x83, 0xc4, 24,   0xc3});
+    // mov eax,[rdi]; add eax,[rdi+16]; ret
+    Put(Callee, {0x8b, 0x07, 0x03, 0x47, 16, 0xc3});
+    const TypeRef Small = NdType::makeNamedRecord("Small", 4);
+    Small->FieldDisplayNames = {"value"};
+    Small->FieldDisplayOffsets = {0};
+    Small->FieldDisplayTypes = {NdType::makeInt(4, false)};
+    NativeDeclaration Debug;
+    Debug.Function.Params = {{"dropped", NdType::makePtr(Small)},
+                             {"values", NdType::makeInt(4, false)}};
+    Debug.Function.PlatformConvention = false;
+    std::string Source = changedCopySource(Image, Debug, true, LLVM);
+    EXPECT_EQ(Source.find("Small", Source.find("probe")), std::string::npos)
+        << Source;
+    Source += "int main(void) { return probe() != 7; }\n";
+    for (const auto Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source, {Level});
+  }
+}
+
 TEST(NativeCallSignatures, MixedScalarArgumentsKeepTheirPhysicalCarriers) {
   for (Arch Architecture : {Arch::X86, Arch::X64, Arch::AArch64})
     for (auto Format :

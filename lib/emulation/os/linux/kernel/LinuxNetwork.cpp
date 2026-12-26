@@ -110,7 +110,7 @@ llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options) {
     // The explicit count and the execution budget bound their consumption.
   }
   uint64_t Bytes = 0;
-  for (const auto &C : Options.Connections) {
+  auto ValidateStream = [&](const LinuxStreamConnection &C) -> llvm::Error {
     if (!networkAddressFamily(C.Peer) || !connectError(C.ConnectErrno) ||
         !C.MaxSend ||
         C.MaxSend > ::neverd::limits::emulation::
@@ -142,8 +142,9 @@ llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options) {
     if (Bytes > ::neverd::limits::emulation::
                     kLinuxNetworkValidateNetworkOptionsBytesLimit)
       return failure("offline network stream byte limit exceeded");
-  }
-  for (const auto &C : Options.DatagramConnections) {
+    return llvm::Error::success();
+  };
+  auto ValidateDatagram = [&](const LinuxDatagramConnection &C) -> llvm::Error {
     if (!networkAddressFamily(C.Peer) || !connectError(C.ConnectErrno) ||
         C.ExpectedSend.size() >
             ::neverd::limits::emulation::
@@ -170,7 +171,22 @@ llvm::Error validateNetworkOptions(const LinuxNetworkOptions &Options) {
     if (Bytes > ::neverd::limits::emulation::
                     kLinuxNetworkValidateNetworkOptionsBytesLimit)
       return failure("offline network byte limit exceeded");
-  }
+    return llvm::Error::success();
+  };
+  auto ConnectionError = [](llvm::Error E, llvm::StringRef Protocol,
+                            size_t Index) {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        llvm::formatv("{0} ({1} connection index {2})",
+                      llvm::toString(std::move(E)), Protocol, Index)
+            .str());
+  };
+  for (size_t I = 0; I != Streams; ++I)
+    if (auto E = ValidateStream(Options.Connections[I]))
+      return ConnectionError(std::move(E), "TCP", I);
+  for (size_t I = 0; I != Datagrams; ++I)
+    if (auto E = ValidateDatagram(Options.DatagramConnections[I]))
+      return ConnectionError(std::move(E), "UDP", I);
   return llvm::Error::success();
 }
 

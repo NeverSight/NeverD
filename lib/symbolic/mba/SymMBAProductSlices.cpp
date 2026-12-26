@@ -119,6 +119,12 @@ struct Weight {
     return Units.sextOrTrunc(Width).shl(Shift);
   }
 
+  bool vanishes(const Product &Key, unsigned Width) const {
+    for (const auto &F : Key)
+      Width -= F.second;
+    return Shift + Units.countr_zero() >= Width;
+  }
+
   bool accumulate(const llvm::APInt &K, unsigned Power, bool Negative,
                   unsigned Width, WorkBudget &Budget) {
     if (Units.isZero()) {
@@ -242,6 +248,176 @@ struct SliceSum {
     if (Ctx.isConst(V))
       return {Ctx.constWords(V), 0};
     return {{}, 1};
+  }
+
+  static unsigned lowMaskLength(llvm::ArrayRef<uint64_t> Mask) {
+    const auto End =
+        llvm::find_if(Mask, [](uint64_t X) { return X != UINT64_MAX; });
+    if (End == Mask.end() || (*End & (*End + 1)) ||
+        !std::all_of(End + 1, Mask.end(), [](uint64_t X) { return X == 0; }))
+      return 0;
+    return (End - Mask.begin()) * 64 + std::countr_one(*End);
+  }
+
+  // When different words are split at unrelated boundaries, every
+  // aligned product covers a box of bit positions. With a common scale
+  // K, expand its endpoints with unit signs instead of a full-width
+  // coefficient at every corner. Neighbouring boxes need not use the
+  // same cuts in the other coordinates.
+  SymRef joinBands(llvm::ArrayRef<SymRef> Terms) {
+    constexpr size_t Degree = limits::kMaxSliceProductFactors;
+    using Point = std::array<unsigned, Degree>;
+    struct Band {
+      Point Begin{}, End{};
+      std::array<SymRef, Degree> Masks{};
+      unsigned Shift = 0;
+    };
+    struct Axis {
+      SymRef Word;
+      unsigned Begin, End;
+      SymRef Mask{};
+    };
+    llvm::SmallVector<Band, 4> Bands;
+    llvm::SmallVector<SymRef, Degree + 1> Common, Axes;
+    SymRef Origin;
+    // Coefficients and masks are read directly in contiguous blocks.
+    // There is no expanded coefficient matrix or width-sized temporary.
+    constexpr auto Block = limits::kWideMaskBlockLimbs;
+    const size_t Blocks = llvm::divideCeil(Words, Block);
+    size_t Work = Terms.size() * (1 + Blocks);
+    const size_t Storage = Terms.size() * sizeof(Band);
+    if (Bytes < Storage || !Budget.canConsume(Work))
+      return {};
+    Bands.reserve(Terms.size());
+    for (auto T : Terms) {
+      if (Ctx.op(T) != SymOp::Mul || unscaled(T).size() > Degree)
+        return {};
+      llvm::SmallVector<Axis, Degree> Fields;
+      llvm::SmallVector<SymRef, Degree> Fixed;
+      for (auto V : unscaled(T)) {
+        auto Op = Ctx.op(V);
+        if (Op == SymOp::ZExt && Ctx.op(Ctx.operand(V, 0)) == SymOp::Extract) {
+          auto E = Ctx.operand(V, 0);
+          const unsigned A = Ctx.node(E).Aux;
+          Fields.push_back({Ctx.operand(E, 0), A, A + Ctx.width(E)});
+        } else if ((Op == SymOp::LShr || Op == SymOp::AShr) &&
+                   Ctx.isConst(Ctx.operand(V, 1))) {
+          // Alignment discards sign fill, but only for a top field.
+          const unsigned A = Ctx.constWords(Ctx.operand(V, 1)).front();
+          Fields.push_back({Ctx.operand(V, 0), A, Width});
+        } else if (Op == SymOp::And && Ctx.numOperands(V) == 2 &&
+                   Ctx.isConst(Ctx.operand(V, 0))) {
+          Work += Blocks;
+          Fields.push_back({Ctx.operand(V, 1), 0, 0, Ctx.operand(V, 0)});
+        } else {
+          Fixed.push_back(V);
+        }
+      }
+      if (Fields.size() < 2)
+        return {};
+      llvm::sort(Fields, [](auto A, auto B) { return A.Word < B.Word; });
+      if (Bands.empty()) {
+        Common.append(Fixed);
+        for (auto F : Fields)
+          Axes.push_back(F.Word);
+      } else if (Fields.size() != Axes.size() || Common != Fixed) {
+        return {};
+      }
+      auto &B = Bands.emplace_back();
+      for (auto [I, F] : llvm::enumerate(Fields)) {
+        if (Ctx.width(F.Word) != Width || F.Word != Axes[I] ||
+            (I && F.Word == Axes[I - 1]) || F.Begin >= Width - B.Shift)
+          return {};
+        B.Begin[I] = F.Begin;
+        B.End[I] = F.End;
+        B.Masks[I] = F.Mask;
+        B.Shift += F.Begin;
+      }
+      if (!B.Shift) {
+        if (Origin)
+          return {};
+        Origin = T;
+      }
+      Work += unscaled(T).size();
+    }
+    if (!Origin)
+      return {};
+    std::map<Point, int> Balance;
+    constexpr size_t Entry =
+        sizeof(decltype(Balance)::value_type) + 4 * sizeof(void *);
+    if ((Terms.size() << Axes.size()) > (Bytes - Storage) / Entry ||
+        !Budget.canConsume(Work + Terms.size()))
+      return {};
+    const auto K = coefficient(Origin);
+    const auto Last =
+        llvm::maskTrailingOnes<uint64_t>(Width - 64 * (Words - 1));
+    // Reject mixed scales from the alignment limb before paying for
+    // full rows. This is not evidence: every limb is checked below.
+    for (auto [I, T] : llvm::enumerate(Terms)) {
+      const auto S = Bands[I].Shift;
+      const auto J = S / 64;
+      if (coefficient(T).limb(J) !=
+          (K.shifted(J, S) & (J + 1 == Words ? Last : UINT64_MAX)))
+        return {};
+    }
+    Budget.consume(Work);
+    unsigned Live = Width;
+    if (!K.Data.empty()) {
+      const auto First =
+          llvm::find_if(K.Data, [](uint64_t X) { return X != 0; });
+      Live -= (First - K.Data.begin()) * 64 + std::countr_zero(*First);
+    }
+    Balance[Point{}] = -1;
+    for (auto [I, T] : llvm::enumerate(Terms)) {
+      auto &B = Bands[I];
+      for (size_t D = 0; D < Axes.size(); ++D) {
+        if (!B.Masks[D])
+          continue;
+        B.End[D] = lowMaskLength(Ctx.constWords(B.Masks[D]));
+        if (!B.End[D])
+          return {};
+      }
+      if (T != Origin) {
+        const auto C = coefficient(T);
+        for (size_t Base = 0; Base < Words; Base += Block) {
+          uint64_t Different = 0;
+          for (size_t J = Base; J < std::min(Base + Block, Words); ++J) {
+            const auto Expected = K.shifted(J, B.Shift);
+            Different |=
+                (Expected ^ C.limb(J)) & (J + 1 == Words ? Last : UINT64_MAX);
+          }
+          if (Different)
+            return {};
+        }
+      }
+      // Replacing a lower endpoint by its upper endpoint negates the
+      // contribution. Stop a whole subtree when its lowest bit is dead.
+      Point P = B.Begin;
+      auto Add = [&](auto &Self, size_t First, unsigned Start,
+                     int Sign) -> bool {
+        if (!Budget.consume())
+          return false;
+        Balance[P] += Sign;
+        for (size_t D = First; D < Axes.size(); ++D) {
+          const unsigned Span = B.End[D] - B.Begin[D];
+          if (Span >= Live - Start)
+            continue;
+          P[D] = B.End[D];
+          if (!Self(Self, D + 1, Start + Span, -Sign))
+            return false;
+          P[D] = B.Begin[D];
+        }
+        return true;
+      };
+      if (B.Shift >= Live || !Add(Add, 0, B.Shift, 1))
+        return {};
+    }
+    if (llvm::any_of(Balance, [](const auto &E) { return E.second != 0; }))
+      return {};
+    Common.append(Axes);
+    if (Ctx.isConst(Ctx.operand(Origin, 0)))
+      Common.push_back(Ctx.operand(Origin, 0));
+    return Ctx.mkMul(Common);
   }
 
   struct Difference {
@@ -1366,7 +1542,8 @@ struct SliceSum {
   }
 
   bool add(SymRef Term, unsigned Outer = 0,
-           const llvm::APInt *Multiplier = nullptr, bool SingleCell = false) {
+           const llvm::APInt *Multiplier = nullptr, bool SingleCell = false,
+           llvm::ArrayRef<SymRef> Shared = {}) {
     // A shift of an already truncated product can leave a redundant
     // high mask around the entire term.
     if (Ctx.op(Term) == SymOp::And) {
@@ -1429,9 +1606,9 @@ struct SliceSum {
       return true;
     }
     if (Factors.size() < 2 ||
-        Factors.size() > limits::kMaxSliceProductFactors ||
+        Factors.size() + Shared.size() > limits::kMaxSliceProductFactors ||
         ++Products > limits::kMaxPolynomialCofactorTerms ||
-        !Budget.consume(Factors.size() + 1))
+        !Budget.consume(Factors.size() + Shared.size() + 1))
       return false;
     if (Multiplier) {
       if (Scale.isOne()) {
@@ -1450,6 +1627,12 @@ struct SliceSum {
     unsigned Zeros = Trailing + Outer;
     llvm::SmallVector<Slice, limits::kMaxSliceProductFactors> Fields;
     unsigned Right = 0;
+    llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Combined;
+    if (!Shared.empty()) {
+      Combined.append(Factors.begin(), Factors.end());
+      Combined.append(Shared.begin(), Shared.end());
+      Factors = Combined;
+    }
     for (auto V : Factors) {
       auto F = Views.lookup(V.index());
       if (!F.Word) {
@@ -1469,7 +1652,7 @@ struct SliceSum {
       Fields.push_back(F);
     }
     if (Right > Zeros) {
-      if (Outer ||
+      if (Outer || !Shared.empty() ||
           llvm::any_of(
               Fields,
               [&](const Slice &F) { return Ctx.op(F.Word) == SymOp::Mul; }) ||
@@ -1598,6 +1781,34 @@ bool mayHaveSlices(const SymContext &Ctx, SymRef Term) {
                   Op == SymOp::Extract;
          });
 }
+
+// An equal weight can group several cells before multiplication by a
+// common cofactor. Distribute only a single sum of unscaled products;
+// never cross an extension, a truncation or a second sum.
+SymRef sharedColumn(const SymContext &Ctx, SymRef Term) {
+  if (Ctx.op(Term) != SymOp::Mul || Ctx.numOperands(Term) < 3 ||
+      Ctx.numOperands(Term) > limits::kMaxSliceProductFactors ||
+      !Ctx.isConst(Ctx.operand(Term, 0)))
+    return {};
+  SymRef Group;
+  for (auto F : Ctx.operands(Term).drop_front()) {
+    if (Ctx.op(F) != SymOp::Add)
+      continue;
+    if (Group || Ctx.numOperands(F) > limits::kMaxPolynomialCofactorTerms)
+      return {};
+    Group = F;
+  }
+  if (!Group)
+    return {};
+  for (auto V : Ctx.operands(Group))
+    if (Ctx.op(V) != SymOp::Mul || Ctx.isConst(Ctx.operand(V, 0)) ||
+        Ctx.numOperands(V) + Ctx.numOperands(Term) - 2 >
+            limits::kMaxSliceProductFactors ||
+        !mayHaveSlices(Ctx, V))
+      return {};
+  return Group;
+}
+
 // An outer scale makes a low extract and its extension redundant if
 // every discarded bit is shifted out. Reuse the original coefficient
 // and the other factors directly; no polynomial is needed for one term.
@@ -1708,7 +1919,51 @@ bool hasOpaqueCoordinate(const SymContext &Ctx, SymRef T) {
            isBitwise(Ctx.op(Ctx.operand(V, 0)));
   });
 }
+
 } // namespace
+
+// Independently expand the original coefficients, not unit corners.
+// Subtract the proposed product with its operands left opaque. Partial
+// alignments and unaccounted wraps cannot discharge a sample check.
+bool proveBandProduct(SymContext &Ctx, SymRef Before, SymRef After,
+                      const MBAOptions &Opts) {
+  const unsigned Width = Ctx.width(Before);
+  if (Opts.VerifySamples <= 1 || Ctx.width(After) != Width ||
+      Ctx.op(Before) != SymOp::Add || Ctx.op(After) != SymOp::Mul ||
+      Ctx.numOperands(Before) > limits::kStructuralFactorMaxTerms)
+    return false;
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  const size_t Nodes = readingCost(Ctx, Before) + readingCost(Ctx, After);
+  WorkBudget Proof(llvm::SaturatingMultiply(
+      Words * Nodes, static_cast<size_t>(Opts.VerifySamples - 1)));
+  const auto Storage = Ctx.numOperands(Before) * sizeof(SymRef);
+  if (Opts.MaxTableBytes < Storage + Words * sizeof(uint64_t))
+    return false;
+  SliceSum Check{Ctx, Proof, Opts.MaxTableBytes - Storage, Width, Words,
+                 {},  {}};
+  auto Factors = Check.unscaled(After);
+  if (Factors.size() > limits::kMaxSliceProductFactors)
+    return false;
+  for (auto F : Factors)
+    Check.Key.emplace_back(F, 0);
+  const auto K = Ctx.operand(After, 0);
+  if (!Check.expand({},
+                    Ctx.isConst(K) ? Ctx.constValue(K) : llvm::APInt(Width, 1),
+                    0, 0, true))
+    return false;
+  Check.Key.clear();
+  for (auto T : llvm::to_vector(Ctx.operands(Before)))
+    if (Ctx.op(T) != SymOp::Mul || Check.unscaled(T).size() < 2 ||
+        !Check.add(T) || !Check.Corrections.empty())
+      return false;
+  for (const auto &[Key, Scale] : Check.Coefficients) {
+    if (!Proof.consume(Key.size() + Scale.Units.getNumWords()))
+      return false;
+    if (!Scale.Units.isZero() && !Scale.vanishes(Key, Width))
+      return false;
+  }
+  return true;
+}
 
 // Check a small product identity over *independent* digits. Reopen the
 // word on both sides without consulting the reconstructed coefficients.
@@ -1851,14 +2106,15 @@ bool proveSplitProductIdentity(SymContext &Ctx, SymRef Before, SymRef After,
 }
 
 SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
-                         WorkBudget &Budget, bool &Complete) {
+                         WorkBudget &Budget, ProductFold &Status) {
   if (Ctx.op(Root) == SymOp::Mul) {
     auto Candidate =
         stripProductExtensions(Ctx, Root, Budget, Opts.MaxTableBytes);
     if (Candidate == Root ||
         readingScore(Ctx, Candidate) >= readingScore(Ctx, Root))
       return Root;
-    Complete = !Budget.unlimited() && directProduct(Ctx, Candidate);
+    if (!Budget.unlimited() && directProduct(Ctx, Candidate))
+      Status = ProductFold::Complete;
     return Candidate;
   }
   const auto Terms = Ctx.operands(Root);
@@ -1951,7 +2207,7 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
   auto Finish = [&](SymRef Candidate) {
     if (!Better(Candidate, Root))
       return Root;
-    Complete = true;
+    Status = ProductFold::Complete;
     return Candidate;
   };
   const bool Local = !CanSolve();
@@ -1960,7 +2216,7 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
   };
   if (!Wrapped && !HasIsolated && !Budget.unlimited() &&
       Terms.size() <= limits::kStructuralFactorMaxTerms) {
-    // These two sparse layouts have direct solutions. The general
+    // These sparse layouts have direct solutions. The general
     // suffix expansion below still owns other cuts and live carries.
     bool SignedMiddle = false;
     auto Joined = Sum.joinSquares(Originals, SignedMiddle);
@@ -1974,6 +2230,13 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
       auto Folded = Sum.factorOriginal(Original, false, !Local);
       if (Better(Folded, Joined))
         Joined = Folded;
+    }
+    if (!Joined && Partial.count() == Originals.size()) {
+      auto Product = Sum.joinBands(Originals);
+      if (Product && Better(Product, Root)) {
+        Status = ProductFold::Bands;
+        return Product;
+      }
     }
     if (!Joined && Local && Width <= 64)
       Joined = Sum.joinColumns(Originals, false);
@@ -1990,6 +2253,24 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
                                          : FactorOriginal());
   bool Tightened = false;
   for (auto [I, T] : llvm::enumerate(Originals)) {
+    if (!Partial[I]) {
+      if (auto Group = sharedColumn(Ctx, T)) {
+        auto Shared = llvm::to_vector(Sum.unscaled(T));
+        Shared.erase(llvm::find(Shared, Group));
+        const size_t Scratch =
+            (Shared.size() + Ctx.numOperands(Group)) * sizeof(SymRef) +
+            Words * sizeof(uint64_t);
+        if (Sum.Bytes < Scratch || !Budget.consume(Words + Shared.size()))
+          return Root;
+        Sum.Bytes -= Scratch;
+        const auto K = Ctx.constValue(Ctx.operand(T, 0));
+        for (auto V : llvm::to_vector(Ctx.operands(Group)))
+          if (!Sum.add(V, 0, &K, false, Shared))
+            return Root;
+        Sum.Bytes += Scratch;
+        continue;
+      }
+    }
     if (!Partial[I] || (Local && hasOpaqueCoordinate(Ctx, T))) {
       Result.push_back(T);
       continue;
@@ -2047,10 +2328,7 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
       return Root;
     if (Scale.Units.isZero())
       continue;
-    unsigned Live = Width;
-    for (const auto &F : Key)
-      Live -= F.second;
-    if (Scale.Shift + Scale.Units.countr_zero() >= Live)
+    if (Scale.vanishes(Key, Width))
       Scale.Units.clearAllBits();
     else if (++Kept > Sum.Products)
       return Direct || (!Budget.unlimited() && !HasCorrections)
@@ -2131,9 +2409,12 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
       return Finish(FactorOriginal());
     return Root;
   }
-  Complete = !Budget.unlimited() && llvm::all_of(Result, [&](SymRef R) {
-    return directProduct(Ctx, R, HasCorrections);
-  });
+  const bool Complete =
+      !Budget.unlimited() && llvm::all_of(Result, [&](SymRef R) {
+        return directProduct(Ctx, R, HasCorrections);
+      });
+  if (Complete)
+    Status = ProductFold::Complete;
   if (!Complete && !CanSolve()) {
     Candidate = Sum.factor(Candidate);
     if (Several && Kept + Sum.Corrections.size() >= Sum.Products &&

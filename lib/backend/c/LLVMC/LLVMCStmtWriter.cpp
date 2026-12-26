@@ -8520,6 +8520,8 @@ LLVMCWriter::joinAllocaForCallArg(const llvm::Value *Arg,
 namespace {
 TypeRef debugCallArgType(const FunctionSym &FS, size_t Index,
                          const CEmitterOptions &Opts) {
+  if (!FS.takesParamsInOrder())
+    return {};
   const bool Indirect =
       isMsvcIndirectReturn(FS.ReturnType, Opts.TheArch, Opts.Format);
   const bool Member =

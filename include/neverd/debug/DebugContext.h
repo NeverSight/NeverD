@@ -64,10 +64,12 @@ struct FunctionSym {
   /// Params names only the fixed prefix of a variadic declaration.
   bool IsVariadic = false;
   DebugCallConv CallConv = DebugCallConv::Unknown;
-  /// The function follows the platform's C calling convention, as C, C++,
-  /// Objective-C and Rust code does.  False for a language with conventions
-  /// of its own, such as Go's register ABI, or one the debug information
-  /// does not name: no C placement rules locate its parameters.
+  /// The function takes Params as the platform's C calling convention passes
+  /// them, as C, C++, Objective-C and Rust code does.  False for a language
+  /// with conventions of its own, such as Go's register ABI, or one the debug
+  /// information does not name, and for code the optimizer gave other
+  /// parameters than the function declares (GCC's `pop.isra.0`): no C
+  /// placement rules locate its parameters.
   bool PlatformConvention = true;
   /// Where each parameter enters the function, for one the debug information
   /// places in a register at the entry where the platform's convention would
@@ -104,6 +106,12 @@ struct FunctionSym {
   /// The function never returns, as its declaration says (`_Noreturn`).
   bool NoReturn = false;
 
+  /// Whether the function takes Params one after the other where the
+  /// platform's convention puts them, so that the position of a call's
+  /// argument tells its parameter.
+  bool takesParamsInOrder() const {
+    return PlatformConvention && ParamEntryLocations.empty();
+  }
   bool contains(va_t Address) const {
     return Address >= Addr && Address - Addr < Size;
   }

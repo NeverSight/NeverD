@@ -1251,6 +1251,8 @@ bool isArgListRecord(const TypeRef &Ty) {
 
 TypeRef debugCallArgPointer(const FunctionSym &FS, unsigned Index,
                             const CEmitterOptions &Opts) {
+  if (!FS.takesParamsInOrder())
+    return {};
   const bool Indirect =
       isMsvcIndirectReturn(FS.ReturnType, Opts.TheArch, Opts.Format);
   const bool Member =
@@ -3523,7 +3525,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       // recovered anyway, such as an ECX a call passes on, comes before the
       // stack arguments and moves every name after it.  Where more arguments
       // were recovered than declared, none is named.
-      DebugPositional = DebugFn->ParamEntryLocations.empty() &&
+      DebugPositional = DebugFn->takesParamsInOrder() &&
                         (Opts.TheArch != Arch::X86 ||
                          (DebugFn->CallConv != DebugCallConv::Cdecl &&
                           DebugFn->CallConv != DebugCallConv::Stdcall &&

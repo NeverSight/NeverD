@@ -782,6 +782,45 @@ INSTANTIATE_TEST_SUITE_P(Raw, LinuxNetwork,
                          testing::Values(GuestArchitecture::X64,
                                          GuestArchitecture::AArch64));
 
+TEST(LinuxNetworkJSON, ContractErrorsUseStoredConnectionIndices) {
+  // The counted failures are attempts, not rows in the TCP array.
+  auto P = processOptionsFromJSON(R"({"linux_network":{
+    "tcp_connect_failures":{"errno":101,"count":4097,"after_connections":1},
+    "connections":[
+      {"peer_hex":"020023297f0000010000000000000000"},
+      {"peer_hex":"020023297f0000010000000000000000",
+       "connect_errno":111,"expected_send_hex":"aa"}
+    ]
+  }})");
+  ASSERT_FALSE(bool(P));
+  EXPECT_EQ(llvm::toString(P.takeError()),
+            "invalid offline TCP connection contract (TCP connection index 1)");
+}
+
+TEST(LinuxNetworkAdmission, ReceiveErrorsIdentifyTheProtocolAndRow) {
+  LinuxNetworkOptions N;
+  LinuxStreamConnection Stream;
+  Stream.Peer = {2, 0, 0x23, 0x29, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+  N.Connections.assign(3, Stream);
+  auto &Last = N.Connections.back();
+  Last.ReceiveEvents = {{{1}, 0, 0, 2}};
+  Last.ReceiveQuietUntilNS = 1;
+  LinuxDatagramConnection Route;
+  Route.Peer = Stream.Peer;
+  N.DatagramConnections.assign(2, Route);
+  N.DatagramConnections.back().ReceiveEvents = {{{1}, 0, 1}};
+  auto Validate = [&] {
+    return llvm::toString(linux_model::validateNetworkOptions(N));
+  };
+  EXPECT_EQ(Validate(),
+            "invalid offline receive end time (TCP connection index 2)");
+  Last.ReceiveQuietUntilNS = 2;
+  EXPECT_EQ(Validate(),
+            "invalid offline receive event (UDP connection index 1)");
+  N.DatagramConnections.back().ReceiveEvents.front().AfterSend = 0;
+  EXPECT_EQ(Validate(), "");
+}
+
 TEST(LinuxNetworkJSON, StrictWireAndSemanticAdmission) {
   auto Check = [](llvm::StringRef Text, bool Valid) {
     SCOPED_TRACE(Text.str());

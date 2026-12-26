@@ -6418,7 +6418,7 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
   // A call's arguments come in the order of the registers they travel in,
   // which a function the debug information says enters with them in
   // registers need not follow.
-  if (!FS.PlatformConvention || !FS.ParamEntryLocations.empty())
+  if (!FS.takesParamsInOrder())
     return false;
   if (const auto Signature =
           libc::floatingCallArguments(FS, Opts.TheArch, Opts.Format, Dbg);
