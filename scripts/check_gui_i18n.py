@@ -73,6 +73,30 @@ def messages(path):
     return root, entries
 
 
+def validate_entries(path, entries, locale, errors, *, english_plurals=True):
+    """Validate translations using shared diagnostics and preserve each catalog policy."""
+    for key, translation in entries.items():
+        source = key[1]
+        if translation is None or translation.get("type") == "unfinished":
+            errors.append(f"{path.name}: unfinished {key[:2]!r}")
+            continue
+        forms = translation.findall("numerusform") if key[3] == "yes" else [translation]
+        if not forms:
+            errors.append(f"{path.name}: empty plural forms {key[:2]!r}")
+        for form in forms:
+            value = "".join(form.itertext())
+            if not value.strip():
+                errors.append(f"{path.name}: empty translation {key[:2]!r}")
+            if value == source:
+                continue
+            if sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source)):
+                errors.append(f"{path.name}: placeholder mismatch {key[:2]!r}")
+            if value.count("\n") != source.count("\n"):
+                errors.append(f"{path.name}: multiline layout mismatch {key[:2]!r}")
+            if locale == "en" and (english_plurals or key[3] != "yes"):
+                errors.append(f"{path.name}: English catalog differs from source {key[:2]!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-sources", action="store_true", help="Use lupdate to check the actual C++ source keys")
@@ -86,7 +110,7 @@ def main():
     if expected_files != actual_files:
         errors.append(f"locale files: missing {sorted(expected_files - actual_files)}, extra {sorted(actual_files - expected_files)}")
     try:
-        _, reference = messages(directory / "neverd_en.ts")
+        reference_root, reference = messages(directory / "neverd_en.ts")
     except (OSError, ET.ParseError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
@@ -98,7 +122,7 @@ def main():
         if not path.exists():
             continue
         try:
-            root, entries = messages(path)
+            root, entries = (reference_root, reference) if locale == "en" else messages(path)
         except (OSError, ET.ParseError, ValueError) as error:
             errors.append(str(error)); continue
         if root.get("language") != locale:
@@ -107,24 +131,7 @@ def main():
             missing = sorted(set(reference) - set(entries))
             extra = sorted(set(entries) - set(reference))
             errors.append(f"{path.name}: missing source keys {missing!r}; extra keys {extra!r}")
-        for key, translation in entries.items():
-            source = key[1]
-            if translation is None or translation.get("type") == "unfinished":
-                errors.append(f"{path.name}: unfinished {key[:2]!r}")
-                continue
-            forms = translation.findall("numerusform") if key[3] == "yes" else [translation]
-            if not forms:
-                errors.append(f"{path.name}: empty plural forms {key[:2]!r}")
-            for form in forms:
-                value = "".join(form.itertext())
-                if not value.strip():
-                    errors.append(f"{path.name}: empty translation {key[:2]!r}")
-                if sorted(PLACEHOLDER.findall(value)) != sorted(PLACEHOLDER.findall(source)):
-                    errors.append(f"{path.name}: placeholder mismatch {key[:2]!r}")
-                if value.count("\n") != source.count("\n"):
-                    errors.append(f"{path.name}: multiline layout mismatch {key[:2]!r}")
-                if locale == "en" and value != source:
-                    errors.append(f"{path.name}: English catalog differs from source {key[:2]!r}")
+        validate_entries(path, entries, locale, errors)
         # Within a menu, each entry has its own access key.
         texts = {key[:2]: "".join(translation.itertext()) for key, translation in entries.items()
                  if translation is not None}
