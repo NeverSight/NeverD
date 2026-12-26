@@ -6036,7 +6036,15 @@ same half-open field-start selection, target-owner checks and instruction-end
 relative adjustment on every architecture and format. No cached range or
 mutation invalidation is introduced.
 The jump-table resolver shares complete guest-address COPY/ZEXT tracing across
-ordinary, unscaled and two-level loads. An AArch64 compact load whose index is
+ordinary, unscaled and two-level loads.
+For a bit-test clamp selecting a constant or a program byte, an original
+AArch64 register-offset LDRB can supply the byte. Its full-width index must
+match the bit-test counter and stay within the immutable program object
+at the load. The whole address range must be independent of address controls.
+Each possible selected value must fit the target table. A register name or
+an adjacent data object alone does not establish these facts.
+
+An AArch64 compact load whose index is
 a same-block zero-extend of a dense low-bit AND uses that mask as the selector
 domain when no controlling compare reads the lane. The other operand's origin
 is not part of the fact, so an incomplete origin walk does not withdraw the
