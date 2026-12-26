@@ -175,6 +175,8 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Generation-time references (off by default).** [`--citation-read-study`](../tools/neverd-harness/README.md#citing-a-file-record-during-answer-generation) invites one optional, private reference to the final table record in the same response. Harness checks the key, field direction, public conclusion and every supporting claim against ordered read receipts. The user sees only the answer. A missing or invalid reference is not itself a contradiction. Only a proven conflict permits one tool-free recheck. The 10 unresolved historical answers were simulated at their recorded clause counts; their original text was unavailable.
 
+**Four rounds, 256 turns (serial reads → references).** No turn was replayed. Before the audit fix (5 pairs): 4 → 5 exact answers, 4 → 3 strict passes, P90 5.643 → 4.341 s and 10,556 → 10,772 tokens. After the fix (123 pairs): 104 → 116 exact answers, 98 → 104 strict passes, P90 12.784 → 13.880 s and 370,043 → 388,597 tokens. On 30 direct lookups after the fix, strict passes fell from 23 to 22. The experiment stays off by default.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

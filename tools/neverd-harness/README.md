@@ -8461,16 +8461,45 @@ On scripted correct replies, both arms made the same number of calls:
 only eight terminal instructions changed per panel, adding 760 estimated
 input tokens in total per panel. These are estimates, not billed usage.
 
-**Interpreting an interrupted study.** Report the results
-for each build separately. A visible answer can be correct even
-when the provider envelope contains a private marker. This
-occurred on the tenth live turn of the original build. It stopped
-the run, retained the visible outcome and measured cost, and earned
-no strict credit. The regression test injects a marker in an auxiliary
-field. The corrected runtime saves only the public message even in
-this case. Do not replay billed turns, mix builds in a promotion
-comparison or assume a missing receipt costs zero. The experiment
-remains off by default.
+**Four rounds, two builds.** The frozen comparison used
+`morph-dsv41flash-1214` over Responses. Each round paired the previous
+serial-read policy with the citation trial on 24 file turns and eight
+text controls. The order alternated. The two builds share prompts,
+scoring and the planned order, but their results are separate. All 256
+turns were accounted for exactly once. P90 is nearest-rank end-to-end
+latency; tokens include measured input and output across all requests.
+Do not combine builds to decide whether to enable the feature or count
+missing usage as zero. Both groups had complete usage records.
+
+**Before the fix (turns 1–10, five pairs).** The tenth answer was correct
+and contained no private marker, but the recorded provider output did.
+The check stopped the run. We counted its answer, time and tokens but
+gave no strict credit. An invalid reference also cost one strict pass.
+Serial reads → citation trial: 4 → 5 exact answers, 4 → 3 strict passes,
+5.643 → 4.341 s P90 and 10,556 → 10,772 tokens. With only five observations
+per arm, P90 is the maximum.
+
+**After the fix (turns 11–256, 123 pairs).** The study resumed at the
+next task without replaying any turn. For final text replies in the
+trial, the runtime now records only the public message. A regression
+test puts a marker in an auxiliary field. In the live run, no marker
+was detected in public text or recorded response outputs. Exact answers
+rose from 104 to 116 and strict passes from 98 to 104. P90 rose from
+12.784 to 13.880 s (+8.57%) and tokens from 370,043 to 388,597 (+5.01%).
+Of the 18,554 additional tokens, 9,899 came from text controls where
+the citation policy was inactive. The totals do not isolate its effect.
+
+**Why the experiment stays off by default.** On 30 direct lookups,
+exact answers rose from 23 to 27 but strict passes fell from 23 to 22.
+Twenty references were verified and two plain answers matched. Six
+references were invalid, five of them alongside correct public
+answers. Two more references could not be proved.
+Local checks could not resolve either multi-clause answer (one lookup
+and one filter). No private selector ran. The only recheck resolved
+a sorting conflict that serial reads also answered correctly. It was
+not a correction based on a citation. Across the 123 pairs the trial
+lost six previously correct answers and 12 strict passes despite the
+net gains. Neither the quality nor the cost requirements were met.
 
 ### Comparing DeepSeek pre-compaction policies
 

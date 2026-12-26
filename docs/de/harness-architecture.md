@@ -114,6 +114,8 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Beleg bei der Antworterzeugung (standardmäßig aus).** Mit [`--citation-read-study`](../../tools/neverd-harness/README.md#citing-a-file-record-during-answer-generation) kann das Modell in derselben Antwort intern auf einen Datensatz der letzten Tabelle verweisen. Harness prüft Schlüssel, Feldrichtung, sichtbare Schlussfolgerung und alle stützenden Aussagen anhand der protokollierten Lesevorgänge. Nur der Antworttext ist sichtbar. Ein fehlender oder ungültiger Verweis allein ist kein Widerspruch. Nur ein belegter Widerspruch erlaubt eine einmalige Nachprüfung ohne Werkzeuge. Die 10 zuvor ungeklärten Antworten wurden anhand der protokollierten Anzahl von Teilsätzen simuliert. Der Wortlaut war nicht mehr verfügbar.
 
+**4 Runden, 256 Dialogschritte (sequenzielles Lesen → Beleg bei der Antworterzeugung).** Kein Schritt wurde wiederholt. Vor der Korrektur des Prüfprotokolls (5 Paare): 4 → 5 exakte Antworten, 4 → 3 bestandene strenge Prüfungen, P90 5,643 → 4,341 s und 10.556 → 10.772 Token. Nach der Korrektur (123 Paare): 104 → 116 exakte Antworten, 98 → 104 bestandene strenge Prüfungen, P90 12,784 → 13,880 s und 370.043 → 388.597 Token. Bei den 30 Paaren direkter Abfragen nach der Korrektur sank die Zahl der bestandenen strengen Prüfungen von 23 auf 22. Der Versuch bleibt standardmäßig deaktiviert.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben
