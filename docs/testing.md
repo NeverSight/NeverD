@@ -17668,6 +17668,9 @@ one it used before the call, registers set before a branch, which of a
 position's two registers has the argument, an argument after an empty position,
 and a register that an earlier call may have changed, on Windows and on System
 V.
+`FastLeavingJumpTests.cpp` covers a conditional jump to another function: it
+passes that function's arguments and returns its result, also where the other
+way out is a jump to a third function that takes others.
 `FastPrototypeTests.cpp` states what functions take and return: a heading with
 an argument the code never reads, a call that passes what is stated and no
 more, a result stated as nothing, as a number and as four bytes, a statement

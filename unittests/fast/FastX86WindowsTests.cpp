@@ -2800,7 +2800,8 @@ TEST(FastX86Windows, NeverForwardsAnAlreadyConsumedFloatingArgument) {
 TEST(FastX86Windows, MarksOnlyTheConditionalExitMissingItsFloatingArgument) {
   // An external arm needs ST0. The local arm just returns an integer.
   // Neither the test nor the branch supplies the missing value.
-  const auto Check = [&](const std::vector<uint8_t> &Bytes, unsigned Offset) {
+  const auto Check = [&](const std::vector<uint8_t> &Bytes, unsigned Offset,
+                         const char *Exit) {
     const auto Image = stackFixture(Bytes);
     const std::vector<std::pair<va_t, std::string>> Entries{
         {Text, "nd_fixture_33"}, {Text + Offset, "nd_fixture_34"}};
@@ -2808,9 +2809,7 @@ TEST(FastX86Windows, MarksOnlyTheConditionalExitMissingItsFloatingArgument) {
     EXPECT_NE(Output.find("0 left out"), std::string::npos) << Output;
     EXPECT_NE(Output.find("Partial listings: 1"), std::string::npos) << Output;
     const auto From = functionText(Output, "nd_fixture_33");
-    EXPECT_NE(From.find("goto nd_fixture_34; // x87 argument unavailable"),
-              std::string::npos)
-        << Output;
+    EXPECT_NE(From.find(Exit), std::string::npos) << Output;
     EXPECT_EQ(From.find("long double st0"), std::string::npos) << Output;
     std::string Walk;
     llvm::raw_string_ostream OS(Walk);
@@ -2821,10 +2820,14 @@ TEST(FastX86Windows, MarksOnlyTheConditionalExitMissingItsFloatingArgument) {
   };
   Check({0x85, 0xc9, 0x74, 6, 0xb8, 7, 0, 0, 0, 0xc3, 0x50, 0xdb, 0x1c, 0x24,
          0x58, 0xc3},
-        10);
+        10,
+        "return nd_fixture_34(__unknown_st0() "
+        "/* x87 argument unavailable */); // jumps there");
   Check({0x85, 0xc9, 0x74, 6, 0x50, 0xdb, 0x1c, 0x24, 0x58, 0xc3, 0xb8, 7, 0, 0,
          0, 0xc3},
-        4);
+        4,
+        "if (ecx != 0) goto nd_fixture_34; "
+        "// x87 argument unavailable on fallthrough");
 }
 
 TEST(FastX86Windows, TracksDuplicatedTopAndReportsAMissingInputOnlyInListings) {

@@ -18342,7 +18342,11 @@ under a condition, under another instruction or in a delay slot is refused
 as it is decoded. An instruction that runs under a condition is lifted as
 a jump over the rest of its own operations; the walk makes it two entries,
 the jump and what runs, and folds a jump under a condition into one
-conditional jump. Instructions right after one another under one condition
+conditional jump. On every machine a conditional jump to another function is
+written the other way round, as a jump over the one that leaves
+(`splitLeavingJump`): the way out is then a tail call of its own, which
+passes what that function takes and returns what it returns. Instructions
+right after one another under one condition
 or its opposite, while none of them changes the flags or calls, need one
 test: each part leads to the next that runs with it, and past the run where
 none does. An instruction lifted as a choice between a new value and the old

@@ -356,7 +356,8 @@ TEST(FastPowerPC, KeepsAJumpToItsOwnSecondWayInInside) {
 // that function.
 TEST(FastPowerPC, LeavesForAnotherFunctionByAJumpUnderACondition) {
   const std::string Function = functionText(decompile64(), "jumps_on");
-  EXPECT_NE(Function.find("if (r3 == 0) goto reads_toc; // another function"),
+  EXPECT_NE(Function.find("if (r3 != 0)"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return reads_toc(); // jumps there"),
             std::string::npos)
       << Function;
   EXPECT_NE(Function.find("return r3 + 1;"), std::string::npos) << Function;

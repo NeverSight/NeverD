@@ -634,6 +634,62 @@ void FunctionExplorer::extend(ExploredFunction &Function,
     walk(Function);
 }
 
+void FunctionExplorer::splitLeavingJump(ExploredFunction &Function,
+                                        size_t At) const {
+  ExploredInstruction Over = Function.Instructions[At];
+  if (Over.Leaves != Transfer::ConditionalJump || !Over.LeavesFunction ||
+      Over.GuardsNext || Over.FallsIntoEntry || Over.Size < 2 ||
+      seen(Over.Address + 1))
+    return;
+  llvm::SmallVector<LowOp, 8> Ops;
+  uint64_t FreeTemp = 0;
+  for (const WalkOp &Op : Function.Ops[Over]) {
+    Ops.push_back(Function.Ops.expand(Over, Op));
+    if (const NdVar &Made = Ops.back().Output; Made.isTemp())
+      FreeTemp = std::max(FreeTemp, Made.Offset + Made.Size);
+  }
+  if (Ops.empty() || Ops.back().Opcode != NdOp::COND_BR ||
+      Ops.back().NumInputs != 2 || !Ops.back().Inputs[0].isConst())
+    return;
+  const LowOp Jump = Ops.pop_back_val();
+  LowOp Fails;
+  Fails.Opcode = NdOp::BOOL_NOT;
+  Fails.Addr = Jump.Addr;
+  Fails.Seq = Jump.Seq;
+  Fails.Output = NdVar::tmp(FreeTemp, Jump.Inputs[1].Size);
+  Fails.addInput(Jump.Inputs[1]);
+  LowOp Past = Jump;
+  Past.Inputs[0].Offset = Over.Address + Over.Size;
+  Past.Inputs[1] = Fails.Output;
+  Ops.append({Fails, Past});
+  LowOp Leave;
+  Leave.Opcode = NdOp::BRANCH;
+  Leave.Addr = Jump.Addr;
+  Leave.Seq = Jump.Seq;
+  Leave.addInput(Jump.Inputs[0]);
+
+  ExploredInstruction Rest = Over;
+  Rest.Address = Over.Address + 1;
+  Rest.Size = static_cast<uint16_t>(Over.Size - 1);
+  Rest.SlotAt = 0;
+  Rest.Leaves = Transfer::Jump;
+  Rest.Intrinsic = false;
+  Rest.Template = 0;
+  Rest.First = 0;
+  Rest.Count = 1;
+  Function.Ops.append(Rest, Leave);
+  Over.Size = 1;
+  Over.Target = Past.Inputs[0].Offset;
+  Over.LeavesFunction = false;
+  Over.GuardsNext = true;
+  Over.Template = 0;
+  Over.First = 0;
+  Over.Count = static_cast<uint32_t>(Ops.size());
+  Function.Ops.append(Over, Ops);
+  Function.Instructions[At] = Over;
+  Function.Instructions.push_back(Rest);
+}
+
 NdVar *WalkOperations::extraInputs(const LowOp &Op) {
   constexpr unsigned Inline = WalkOp::Operands::Inline;
   if (Op.NumInputs <= Inline)
@@ -787,12 +843,16 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Function.Refusal = std::move(Why);
   };
 
+  // Whether a conditional jump of the walk leads to another function.
+  bool LeavesUnderCondition = false;
   const auto FollowTarget = [&](ExploredInstruction &Part,
                                 std::optional<InstructionMode> Mode) {
-    if (startsAnotherFunction(Part.Target))
+    if (startsAnotherFunction(Part.Target)) {
       Part.LeavesFunction = true;
-    else
+      LeavesUnderCondition |= Part.Leaves == Transfer::ConditionalJump;
+    } else {
       Pending.push_back({Part.Target, Mode});
+    }
   };
   const auto IsEndingSite = [&](va_t Site) {
     return std::binary_search(EndingCalls.begin(), EndingCalls.end(), Site);
@@ -1846,6 +1906,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
+  if (LeavesUnderCondition)
+    for (size_t I = 0, Count = Instructions.size(); I != Count; ++I)
+      splitLeavingJump(Function, I);
   Function.orderInstructions(Seen.empty() ? SeenWords.size() * 64 : 0);
   for (size_t I = 1; I < Instructions.size(); ++I) {
     const auto &A = Instructions[I - 1];

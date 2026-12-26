@@ -598,6 +598,11 @@ private:
   bool separateEntry(va_t Address);
   /// Whether this walk has already started an instruction at \p Address.
   bool seen(va_t Address) const;
+  /// Writes the instruction at index \p At, where it is a conditional jump to
+  /// another function, as the jump there under a condition: the jump over the
+  /// rest of it where the condition fails, and the rest, which leaves as any
+  /// jump to a function does.
+  void splitLeavingJump(ExploredFunction &Function, size_t At) const;
   /// Sets the decoder up for the image, as the route reads it.
   bool initDecoder();
   /// The first separate entry from \p Next onwards, or InvalidVA.
