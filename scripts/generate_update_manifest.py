@@ -11,8 +11,11 @@ import sys
 INSTALL_MODES = (
     "MacOSSignedPkg",
     "MacOSPortableTar",
+    "MacOSCliTar",
     "WindowsPortableZip",
+    "WindowsCliZip",
     "LinuxPortableTar",
+    "LinuxCliTar",
     "LinuxDeb",
     "LinuxArch",
     "Unknown",
@@ -40,18 +43,19 @@ def infer_modes(name: str) -> list[str]:
     lower = name.lower()
     if lower.endswith("-signatures.tar.xz"):
         return []
+    cli = "-cli-" in lower
     if lower.endswith(".pkg"):
         return ["MacOSSignedPkg"]
     if "macos" in lower or lower.endswith(".tar.xz") and "darwin" in lower:
-        return ["MacOSPortableTar"]
+        return ["MacOSCliTar"] if cli else ["MacOSPortableTar"]
     if lower.endswith(".zip"):
-        return ["WindowsPortableZip"]
+        return ["WindowsCliZip"] if cli else ["WindowsPortableZip"]
     if lower.endswith(".deb"):
         return ["LinuxDeb"]
     if lower.endswith(".pkg.tar.zst"):
         return ["LinuxArch"]
     if lower.endswith(".tar.xz"):
-        return ["LinuxPortableTar"]
+        return ["LinuxCliTar"] if cli else ["LinuxPortableTar"]
     return []
 
 

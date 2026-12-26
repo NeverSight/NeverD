@@ -295,3 +295,5 @@ endif()
 if(BUILD_TESTING)
     add_subdirectory(unittests)
 endif()
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDCliPackaging.cmake")

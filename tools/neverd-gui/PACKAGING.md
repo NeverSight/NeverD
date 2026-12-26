@@ -130,6 +130,10 @@ The archive target writes `dist/neverd-<version>-windows-<arch>.zip` on Windows
 and `dist/neverd-<version>-linux-<arch>.tar.xz` on Linux. Extract the whole
 directory. Run `bin/neverd` or `bin/neverd-harness` in a terminal, or open
 `bin/neverd-gui` or `bin/neverd-harness-gui` for the corresponding window.
+A standalone CLI archive without Qt, Harness GUI or `signature/` is
+`python3 scripts/package_cli.py --source build-release --release-id <version> --output dist`,
+or the `neverd-cli-archive` target. Those archives are named
+`neverd-<release_id>-cli-<platform>.tar.xz` or `.zip`.
 Windows executables have the `.exe` extension. Harness entries are included when
 Harness is enabled. The archive includes the deployed runtime, file icons and
 the dependency audit. To inspect just that payload before compression, run

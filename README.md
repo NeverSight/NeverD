@@ -136,6 +136,26 @@ cmake --build build
 ./build/bin/neverd disasm --func 0x401000 binary
 ```
 
+<!-- i18n-section: cli-install -->
+
+## CLI Installation & Update
+
+Install or update the standalone CLI on Linux or macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh
+```
+
+Install or update the standalone CLI on Windows PowerShell:
+
+```bash
+irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
+```
+
+The default channel is nightly. Pin a channel or a published tag with `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`. After install, `neverd update` downloads the matching CLI archive for this install.
+
+The macOS CLI package is currently unsigned. If Gatekeeper blocks `neverd`, clear the quarantine attribute with `xattr -dr com.apple.quarantine ~/.neverd`, or use the extracted directory path. `install.sh` also runs that `xattr` command on macOS when `xattr` is available.
+
 <!-- i18n-section: building -->
 
 ## Building
