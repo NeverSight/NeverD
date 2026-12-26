@@ -423,6 +423,14 @@ WorkspaceScreen::WorkspaceScreen(WorkspaceClient &client, App &screen,
             }
             message(error);
           });
+  connect(&Directory, &PathDirectory::loadingChanged, this, [this] {
+    if (Browsing && !Directory.loading()) {
+      showDirectory();
+      Screen.PostEvent(Event::Custom);
+    }
+  });
+  connect(&Git, &ProjectGit::statusChanged, this,
+          [this] { FileMatchesPatch = false; });
   connect(&Git, &ProjectGit::busyChanged, this, [this] {
     if (!Git.busy() && GitReady) {
       auto action = std::exchange(GitReady, {});
@@ -574,6 +582,7 @@ void WorkspaceScreen::chat() {
   resetActions();
   Current = Page::Chat;
   Sheet = {};
+  RestorePath = {};
   FieldValue.clear();
   setProviderValue(3, {});
   SelectingModel = SelectingAdvisor = false;
@@ -675,15 +684,15 @@ void WorkspaceScreen::workspace() {
   }
   if (!active.isEmpty())
     choose(TerminalText::tr("+ Add analysis object…"), [this] {
-      ask(TerminalText::tr("Analysis object path"), {},
-          [this](const QString &path) {
-            if (path.isEmpty()) {
-              Feedback = TerminalText::tr("Enter a file path.");
-              return false;
-            }
-            Client.addObject(QFileInfo(path).absoluteFilePath());
-            return true;
-          });
+      askPath(PathKind::File, TerminalText::tr("Analysis object path"), {},
+              [this](const QString &path) {
+                if (path.isEmpty()) {
+                  Feedback = TerminalText::tr("Enter a file path.");
+                  return false;
+                }
+                Client.addObject(QFileInfo(path).absoluteFilePath());
+                return true;
+              });
     });
   for (const auto &item : projects) {
     const auto row = item.toMap();
@@ -699,25 +708,26 @@ void WorkspaceScreen::workspace() {
            [this, row] { inactiveProject(row); });
   }
   choose(TerminalText::tr("Open project directory…"), [this] {
-    ask(TerminalText::tr("Existing project directory"), {},
-        [this](const QString &path) {
-          if (path.isEmpty()) {
-            Feedback = TerminalText::tr("Enter a project directory.");
-            return false;
-          }
-          return Client.openProject(QFileInfo(path).absoluteFilePath());
-        });
+    askPath(PathKind::Directory, TerminalText::tr("Existing project directory"),
+            {}, [this](const QString &path) {
+              if (path.isEmpty()) {
+                Feedback = TerminalText::tr("Enter a project directory.");
+                return false;
+              }
+              return Client.openProject(QFileInfo(path).absoluteFilePath());
+            });
   });
   choose(TerminalText::tr("Create project in directory…"), [this] {
-    ask(TerminalText::tr("Directory for new project"), {},
-        [this](const QString &path) {
-          if (path.isEmpty()) {
-            Feedback = TerminalText::tr("Enter a project directory.");
-            return false;
-          }
-          const QFileInfo info(QDir::cleanPath(path));
-          return Client.createProject(info.fileName(), info.absoluteFilePath());
-        });
+    askPath(PathKind::Directory, TerminalText::tr("Directory for new project"),
+            {}, [this](const QString &path) {
+              if (path.isEmpty()) {
+                Feedback = TerminalText::tr("Enter a project directory.");
+                return false;
+              }
+              const QFileInfo info(QDir::cleanPath(path));
+              return Client.createProject(info.fileName(),
+                                          info.absoluteFilePath());
+            });
   });
   choose(TerminalText::tr("Configure model provider…"), [this] { provider(); });
   choose(TerminalText::tr("Interface language…") + "  ·  Ctrl-L",
@@ -2093,6 +2103,7 @@ Element WorkspaceScreen::fileView(int width, int height) {
           : std::max(3,
                      static_cast<int>(QString::number(line + PageRows).size()));
   const int gutter = digits ? digits + 3 : 0;
+  const bool reviewed = reviewingFile();
   auto visible =
       editorWindow(FileText, start, FileCursor, static_cast<int>(line),
                    width - gutter, PageRows, file.Wrap);
@@ -2113,7 +2124,27 @@ Element WorkspaceScreen::fileView(int width, int height) {
     if (digits) {
       auto number = source.Continuation ? QStringLiteral("·")
                                         : QString::number(source.Number);
-      cells.push_back(label(" " + number.rightJustified(digits) + "  ") |
+      const auto mark = reviewed && !source.Continuation
+                            ? Git.changeAt(source.Number)
+                            : QPoint{};
+      auto prefix = text(" ");
+      if (mark.x()) {
+        prefix = text(mark.y() > 0   ? "+"
+                      : mark.y() < 0 ? "-"
+                                     : "~") |
+                 bold |
+                 color(mark.y() > 0   ? Ready
+                       : mark.y() < 0 ? Color::RGB(233, 151, 128)
+                                      : Gold);
+        prefix =
+            clickable(std::move(prefix), QString::number(mark.x()),
+                      [this, row = mark.x()] {
+                        if (reviewingFile())
+                          gitBlock(row, [this] { openBuffer(BufferPath); });
+                      });
+      }
+      cells.push_back(std::move(prefix));
+      cells.push_back(label(number.rightJustified(digits) + "  ") |
                       color(active ? Accent : Muted));
     }
     cells.push_back(styledRow(source.Before, ranges, source.Offset));
@@ -2247,6 +2278,9 @@ Element WorkspaceScreen::render() {
            guiText("EditorWorkspace", "Line %1").arg("…") + "   Ctrl-T " +
            guiText("Main", "Project files") + "   " +
            TerminalText::tr("Esc Chat");
+    if (reviewingFile())
+      hint = "F7 " + guiText("CodeEditor", "Next change") + "   F8 " +
+             guiText("CodeEditor", "Previous change") + "   " + hint;
     break;
   case Page::Options:
     hint = "F5 " + Sheet.ApplyLabel + "   " +
@@ -2267,6 +2301,8 @@ Element WorkspaceScreen::render() {
   case Page::Workspace:
   case Page::Picker:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Back");
+    if (Browsing)
+      hint = "F6 " + guiText("PathDialog", "Locations") + "   " + hint;
     break;
   case Page::ProviderModels:
     hint = TerminalText::tr("↑↓ Choose   Enter Select   Esc Model settings");
@@ -2276,6 +2312,8 @@ Element WorkspaceScreen::render() {
                ? TerminalText::tr(
                      "F5 Save   Enter New line   Ctrl-U Clear   Esc Cancel")
                : TerminalText::tr("Enter Apply   Esc Cancel");
+    if (FieldPath != PathKind::None)
+      hint = "F3 " + guiText("Main", "Browse…") + "   " + hint;
     break;
   case Page::Approval:
     hint =
@@ -2352,6 +2390,10 @@ Element WorkspaceScreen::render() {
 }
 
 bool WorkspaceScreen::handleList(Event event) {
+  if (Browsing && event == Event::F6) {
+    directoryActions();
+    return true;
+  }
   if (event == Event::CtrlU || event == Event::CtrlW) {
     if (event == Event::CtrlU)
       Filter.clear();
@@ -2622,6 +2664,10 @@ bool WorkspaceScreen::handle(Event event) {
     return true;
   }
   if (event == Event::F3) {
+    if (Current == Page::Field && FieldPath != PathKind::None) {
+      browsePath();
+      return true;
+    }
     if (Current == Page::Provider) {
       browseModels();
       return true;

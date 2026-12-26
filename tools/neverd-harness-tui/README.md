@@ -75,7 +75,7 @@ Existing installations use their saved model and tool access settings.
 | F5 | Send the draft, or queue it when a turn is running. Bracketed paste preserves tabs and empty lines, and normalizes CRLF to one newline. Pasted text stays in the editor until submitted. |
 | F6 / F7 | Add the draft to the running turn / stop that turn. |
 | F3 | Read current activity and the input queue. |
-| F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range, P the previous range and R the first. Press A to attach it to the next question or Esc to return. |
+| F4 | Inspect saved evidence from the conversation. Select an earlier reply by its question to find evidence the assistant did not cite. Choose a record with Enter. PgUp/PgDn scroll within its displayed byte range. N opens the next range and P the previous one. R jumps back to the first range or toggles raw text on a complete cross-reference table. Press A to attach it to the next question or Esc to return. |
 | Ctrl-P | Open the command list, including the interface language and tool access for all chats. |
 | Ctrl-R | Recall a previous prompt. After a backend disconnect, reopen the same project and conversation. Check the saved conversation before restoring interrupted input from Ctrl-P. Restoration only fills an empty draft. |
 | F8 | Review pending analysis objects. |
@@ -148,6 +148,21 @@ it and Ctrl-Y offers to copy the call. For a recorded subtask in the same
 chat with full tool access, **Ctrl-B** offers a follow-up in the draft.
 Review it before sending.
 
+## Browse a local path
+
+Press **F3** when a path field shows **Browse…**. This works for opening or
+creating a project, adding or relocating an analysis object, exporting a
+conversation and choosing files or folders in settings. Type part of a name
+to filter the list. Enter opens a folder or returns the selected path to
+the original form. **F6** offers locations, sorting by name or size, hidden
+files and refresh. In a folder picker you can also create a subfolder after
+confirming its full path.
+
+Esc restores the original input and cursor. Review the filled path and
+press Enter to apply it. For export, enter the Markdown file name before
+browsing to keep it when you select another folder. A relative export path
+starts in the project that owns the conversation.
+
 ## Files and Git
 
 Open a project file with `/open notes.md:12:4` or create a file with
@@ -183,7 +198,14 @@ Git view covers working and staged changes, file and line staging, commits,
 history, comparisons, remotes and explicit fetch and push actions.
 In a diff, **F7** and **F8** move between changes. **Ctrl-O** from a working
 change opens the corresponding file line when available. Esc returns to
-the change. In **Compare side by side**, press **S** and enter the leftmost
+the change. The editor marks added, modified and removed lines with **+**,
+**~** and **-** when the saved file matches the reviewed working changes.
+Use **F7** or **F8** to preview the change at the cursor or the next or
+previous block. Press Esc to return. Click a marker with `--mouse` to review
+that block. Markers disappear while you edit. **Ctrl-O** offers file history
+and available working or staged diffs after you trust the project.
+
+In **Compare side by side**, press **S** and enter the leftmost
 row number or a range to stage or unstage just those rows. The confirmation
 shows the complete selected lines, including both sides of a replacement.
 
@@ -288,7 +310,10 @@ language selection, a multiline comment spanning hundreds of lines and an
 unchanged save after undo. The tool fixture registers a temporary profile,
 checks discovery without an installed client and restores the original state.
 Git tests use a disposable local repository and verify the actual index
-after resizing a split diff and unstaging a single row. Reply tests cover duplicate passages,
+after resizing a split diff and unstaging a single row. They also verify that
+an unsaved edit hides the controls for staging that working change. The path
+fixture browses Unicode file names, cancels a folder creation and saves a
+conversation to the selected directory. Reply tests cover duplicate passages,
 clipboard output in a private PTY and missing sources. The Linux package
 check cancels a slow request, retries against a loopback manifest and stops
 before downloading an update.

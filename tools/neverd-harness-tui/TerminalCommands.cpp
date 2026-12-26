@@ -155,6 +155,9 @@ void WorkspaceScreen::resetActions() {
   MoreLabel.clear();
   Slash = false;
   AcceptField = {};
+  FieldPath = PathKind::None;
+  FieldBase.clear();
+  Browsing = false;
   Choices.clear();
   Sections.clear();
   Section = 0;
@@ -519,6 +522,7 @@ void WorkspaceScreen::editOption(int index) {
           return false;
         });
     Multiline = row.Multiline;
+    FieldPath = row.Path;
   }
   Back = [this, index] { showOptions(index); };
 }

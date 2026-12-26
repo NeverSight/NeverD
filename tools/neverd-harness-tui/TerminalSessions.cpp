@@ -290,12 +290,15 @@ void WorkspaceScreen::sessionActions(QVariantMap project, QVariantMap row) {
            Back = restore;
          });
   choose(guiText("Main", "Export conversation…"), [this, project, id, restore] {
-    ask(guiText("Main", "Export conversation…") + "  ·  .md", {},
+    askPath(
+        PathKind::Save, guiText("Main", "Export conversation…") + "  ·  .md",
+        {},
         [this, project, id, restore](const QString &path) {
           if (!path.isEmpty() && Client.exportToPath(project, id, {}, path))
             restore();
           return false;
-        });
+        },
+        field(project, "directory"));
     Back = restore;
   });
 }
@@ -344,7 +347,8 @@ void WorkspaceScreen::exportChat(QString fileName) {
   }
   picker(guiText("ChatComposer", "Export conversation · clipboard or [file]"));
   choose(guiText("Main", "Export conversation…") + "  ·  .md", [this, apply] {
-    ask(guiText("Main", "Export conversation…") + "  ·  .md", {}, apply);
+    askPath(PathKind::Save,
+            guiText("Main", "Export conversation…") + "  ·  .md", {}, apply);
   });
   choose(guiText("ChatTranscript", "Copy") + "  ·  Markdown", [this] {
     const auto text = Client.sessionMarkdown(ProjectId, SessionId, SideId);
@@ -391,11 +395,14 @@ void WorkspaceScreen::archive() {
                    openSession(pid, id);
                });
         choose(guiText("Main", "Export conversation…"), [this, project, id] {
-          ask(guiText("Main", "Export conversation…") + "  ·  .md", {},
+          askPath(
+              PathKind::Save,
+              guiText("Main", "Export conversation…") + "  ·  .md", {},
               [this, project, id](const QString &path) {
                 return !path.isEmpty() &&
                        Client.exportToPath(project, id, {}, path);
-              });
+              },
+              field(project, "directory"));
         });
         choose(guiText("Main", "Delete conversation…"),
                [this, project, row] { deleteSession(project, row); });

@@ -29,9 +29,10 @@ qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp Term
   TerminalCommands.cpp TerminalSessions.cpp TerminalMessages.cpp TerminalExecution.cpp TerminalEvidence.cpp
   TerminalProjects.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
   TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
-  TerminalNavigation.cpp TerminalUpdates.cpp
+  TerminalNavigation.cpp TerminalPaths.cpp TerminalUpdates.cpp
   "${harness_dir}/client/SourceTokens.cpp"
   "${harness_dir}/client/ProjectText.cpp" "../neverd-harness-gui/app/ProjectGit.cpp"
+  "../neverd-harness-gui/app/PathDirectory.cpp"
   "${harness_dir}/client/HarnessProcess.cpp" "${harness_dir}/client/WorkspaceClient.cpp"
   "${harness_dir}/platform/AppearanceSettings.cpp"
   "${harness_dir}/platform/AppPaths.cpp" "${harness_dir}/platform/Translation.cpp"
@@ -128,6 +129,7 @@ if(BUILD_TESTING)
       neverd_terminal_test(Syntax terminal_syntax.py 180)
       neverd_terminal_test(Shortcuts terminal_shortcuts.py 180)
       neverd_terminal_test(Picker terminal_picker.py 180)
+      neverd_terminal_test(Paths terminal_paths.py 180)
       neverd_terminal_test(Mouse terminal_mouse.py 180)
       neverd_terminal_test(Markdown terminal_markdown.py 180)
       neverd_terminal_test(Execution terminal_execution.py 180)

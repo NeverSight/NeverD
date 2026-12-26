@@ -127,13 +127,13 @@ void WorkspaceScreen::objectMenu() {
            [this, row] { objectOperations(row); });
   }
   choose(guiText("Main", "Add analysis object…"), [this] {
-    ask(TerminalText::tr("Enter a file path."), {},
-        [this](const QString &path) {
-          if (path.isEmpty())
-            return false;
-          Client.addObject(QFileInfo(path).absoluteFilePath());
-          return true;
-        });
+    askPath(PathKind::File, TerminalText::tr("Enter a file path."), {},
+            [this](const QString &path) {
+              if (path.isEmpty())
+                return false;
+              Client.addObject(QFileInfo(path).absoluteFilePath());
+              return true;
+            });
     Back = [this] { objectMenu(); };
   });
 }
@@ -165,7 +165,9 @@ void WorkspaceScreen::objectOperations(QVariantMap row) {
     chat();
   });
   choose(guiText("Main", "Relocate file…"), [this, id] {
-    ask(guiText("Main",
+    askPath(
+        PathKind::File,
+        guiText("Main",
                 "Select the analysis object's file · SHA-256 will be verified"),
         {}, [this, id](const QString &path) {
           if (path.isEmpty())

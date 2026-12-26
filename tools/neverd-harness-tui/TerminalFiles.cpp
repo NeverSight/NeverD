@@ -291,6 +291,7 @@ void WorkspaceScreen::openBuffer(const QString &path) {
   Current = Page::File;
   FileText = file.Text;
   FileCursor = file.Cursor;
+  FileMatchesPatch = matchesPatch(file);
   Feedback.clear();
 }
 
@@ -320,6 +321,8 @@ bool WorkspaceScreen::saveBuffer() {
     Feedback = file.Document.problem();
     return false;
   }
+  if (file.Saved != file.Text)
+    FileMatchesPatch = false;
   file.Saved = file.Text;
   Feedback = TerminalText::tr("Saved %1").arg(file.Document.relativePath());
   return true;
@@ -729,6 +732,7 @@ void WorkspaceScreen::fileActions() {
     choose(guiText("EditorWorkspace", "Reload from disk"),
            [this] { reloadBuffer(); });
   choose(guiText("CodeEditor", "Close"), [this] { closeBuffer(); });
+  fileGitActions();
   choose(guiText("EditorWorkspace", "Source control"), [this] { git(); });
   choose(guiText("EditorWorkspace", "Back to conversation"),
          [this] { chat(); });
@@ -759,6 +763,8 @@ bool WorkspaceScreen::handleFile(Event event) {
     fileLine();
   else if (event == Event::F3)
     fileMatch(1, false, false);
+  else if ((event == Event::F7 || event == Event::F8) && reviewingFile())
+    previewFileChange(event == Event::F8);
   else if (event == Event::F4)
     fileMatch(-1, false, false);
   else if (event == Event::CtrlZ)

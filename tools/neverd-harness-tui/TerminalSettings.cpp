@@ -101,7 +101,12 @@ void WorkspaceScreen::workspaceAccess() {
         {"objects",
          guiText("WorkspaceSettings", "Analysis objects added by AI") +
              "  ·  " + guiText("WorkspaceSettings", "Allow automatically")},
-        {"path", guiText("WorkspaceSettings", "NeverD workbench executable")}},
+        {"path",
+         guiText("WorkspaceSettings", "NeverD workbench executable"),
+         {},
+         {},
+         false,
+         PathKind::File}},
        guiText("WorkspaceSettings", "Save settings"),
        [this](const QVariantMap &data) {
          const auto sharing = data.value("sharing").toBool(),

@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from terminal_mouse import click
 from terminal_session import Workspace, run_fixture, terminal
 from terminal_syntax import capture, colored
 from terminal_workspace import command, ESC
@@ -49,7 +50,7 @@ def exercise(tui, cli, root, server):
         "body 0", "body altered 0").replace("end", "closing")
     note.write_bytes(changed.encode())
 
-    with terminal(tui, root) as view:
+    with terminal(tui, root, mouse=True) as view:
         view.expect("Still writing")
         command(view, "git", "Trust and open Git", "Y Confirm")
         view.write(ESC)
@@ -64,15 +65,37 @@ def exercise(tui, cli, root, server):
         view.write(b"\x1b[18~")
         view.expect("2/2", "Stage block", "+closing")
         view.write(b"\x0f")
-        view.expect("Ln 22, Col 1", "closing")
+        view.expect("Ln 22, Col 1", "~ 22  closing", "F7 Next change")
+        view.write(b"#")
+        edited = view.expect("#closing", "* story.txt")
+        assert "~ 22" not in edited and "F7 Next change" not in edited
+        # Return directly from an edit. The block still shows the saved
+        # patch, but staging it must no longer be offered.
         view.write(ESC)
+        blocked = view.expect("2/2", "F8", "+closing")
+        assert "Stage block" not in blocked and "Ctrl-O" not in blocked
+        assert note.read_text() == changed and not git("diff", "--cached")
+        view.write(ESC)
+        view.expect("View diff", "+opening", "+closing")
+        view.write(b"\r")
+        blocked = view.expect("Edit file", "Git shows saved files only")
+        assert "Stage file" not in blocked and "Stage selected lines" not in blocked
+        view.write(b"Edit file\r")
+        view.expect("#closing", "* story.txt")
+        view.write(b"\x1a")  # Undo restores the saved text and its markers.
+        view.expect("~ 22  closing", "F7 Next change")
+        view.write(b"\x1b[18~")
         view.expect("2/2", "Stage block", "+closing")
         view.write(b"\x1b[19~")
         view.expect("1/2", "Stage block", "+opening")
         view.write(ESC)
-        view.expect("View diff", "+opening", "+closing")
-        view.write(b"\r")
-        view.expect("Stage file", "Search changes in this file")
+        view.expect("Ln 22, Col 1", "F8 Previous change")
+        click(view, "~ 22")
+        view.expect("2/2", "+closing", "Stage block")
+        view.write(ESC)
+        view.expect("Ln 22, Col 1", "F8 Previous change")
+        view.write(b"\x0f")
+        view.expect("Search changes in this file", "File history")
         view.write(b"Search changes\r")
         view.expect("opening", "closing")
         view.write(b"opening\r")
@@ -86,6 +109,11 @@ def exercise(tui, cli, root, server):
         assert "+closing" in git("diff")
         assert "+body altered 0" in git("diff", "--cached")
         view.write(b"staged\rstory.txt\r")
+        view.expect("View diff", "+opening")
+        view.write(b"\redit file\r")
+        staged = view.expect("story.txt", "closing", "Ctrl-S")
+        assert "~ 22" not in staged and "F7 Next change" not in staged
+        view.write(b"\x0fstaged\r")
         view.expect("View diff", "+opening")
         output = capture(view, b"\rcompare side by side\r", "Compare side by side",
                          "-start", "+opening", "Unstage selected lines", "body 1 │ 对照")
@@ -134,7 +162,7 @@ def exercise(tui, cli, root, server):
         view.write(b"\r")
         view.expect("Changed files", "story.txt")
         view.write(b"\r")
-        view.expect("View diff", "+opening")
+        view.expect("View diff", "+opening", git("rev-parse", "HEAD")[:8])
         assert "+closing" not in view.screen.text()
         view.quit()
     assert not git("remote")

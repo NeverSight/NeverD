@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <algorithm>
 #include <ftxui/screen/string.hpp>
 #include <utility>
 
@@ -192,8 +193,12 @@ void WorkspaceScreen::gitChanges(bool staged) {
 void WorkspaceScreen::gitDiff() {
   const auto path = Git.diffPath();
   const bool history = !Git.diffCommit().isEmpty(), staged = Git.diffStaged();
-  const auto heading = path + "   +" + QString::number(Git.additions()) +
-                       "  −" + QString::number(Git.deletions());
+  const auto base = Git.diffBase();
+  const auto revision = (base.isEmpty() ? QString{} : base.left(8) + " → ") +
+                        Git.diffCommit().left(8);
+  const auto heading = (history ? revision + "   " : QString{}) + path +
+                       "   +" + QString::number(Git.additions()) + "  −" +
+                       QString::number(Git.deletions());
   const auto patch = Git.diff().isEmpty()
                          ? guiText("GitPanel", "No text changes.")
                          : Git.diff();
@@ -271,6 +276,96 @@ bool WorkspaceScreen::gitCanEdit() const {
   return Git.diffStaged() || buffer == Buffers.cend() || !buffer->modified();
 }
 
+// Only project a working-tree patch onto the saved file it describes.
+// An open tab can predate the patch. Check its context and additions once
+// on entry, without running Git or reading the disk during a repaint.
+bool WorkspaceScreen::matchesPatch(const OpenFile &file) const {
+  if (Git.busy() || !Git.hunkCount() || Git.diffStaged() ||
+      !Git.diffCommit().isEmpty() || file.Document.newFile() ||
+      file.Document.conflict() ||
+      file.Document.relativePath() != Git.diffPath() ||
+      file.Document.root() != Git.directory())
+    return false;
+
+  const auto saved = QString::fromStdString(file.Saved);
+  const auto patch = Git.diff();
+  int row = 0, number = 1;
+  qsizetype start = 0;
+  for (auto part : QStringView(patch).tokenize(u'\n')) {
+    const int target = Git.lineNumbers(++row).y();
+    if (!target)
+      continue;
+    while (number < target) {
+      const auto end = saved.indexOf(u'\n', start);
+      if (end < 0)
+        return false;
+      start = end + 1;
+      ++number;
+    }
+    part = part.sliced(1);
+    if (target == 1 && part.startsWith(QChar::ByteOrderMark))
+      part = part.sliced(1);
+    if (part.endsWith(u'\r'))
+      part.chop(1);
+    const auto tail = QStringView(saved).sliced(start);
+    if (!tail.startsWith(part) ||
+        (tail.size() > part.size() && tail[part.size()] != u'\n'))
+      return false;
+  }
+  return true;
+}
+
+bool WorkspaceScreen::reviewingFile() const {
+  if (!FileMatchesPatch || Git.busy())
+    return false;
+  const auto file = Buffers.constFind(BufferPath);
+  return file != Buffers.cend() && !file->Document.conflict() &&
+         file->Saved == FileText;
+}
+
+void WorkspaceScreen::previewFileChange(bool previous) {
+  const int line = static_cast<int>(std::count(
+                       FileText.begin(), FileText.begin() + FileCursor, '\n')) +
+                   1;
+  const int row = Git.workingHunk(line, previous);
+  if (row)
+    gitBlock(row, [this] { openBuffer(BufferPath); });
+}
+
+void WorkspaceScreen::fileGitActions() {
+  const auto &file = Buffers[BufferPath];
+  if (Git.busy() || GitRoot.isEmpty() || GitRoot != Git.directory() ||
+      file.Document.root() != GitRoot || Git.canInitialize())
+    return;
+  if (reviewingFile()) {
+    choose("F7  " + guiText("CodeEditor", "Next change"),
+           [this] { previewFileChange(false); });
+    choose("F8  " + guiText("CodeEditor", "Previous change"),
+           [this] { previewFileChange(true); });
+    choose(guiText("CodeEditor", "Search changes in this file"),
+           [this] { gitHunks(); });
+  }
+  const auto path = file.Document.relativePath();
+  for (const bool staged : {false, true}) {
+    const auto entries = staged ? Git.staged() : Git.changes();
+    for (const auto &entry : entries) {
+      const auto item = entry.toMap();
+      if (field(item, "path") != path || !item.value("available").toBool())
+        continue;
+      const auto title = staged ? guiText("GitPanel", "Staged")
+                                : guiText("GitPanel", "Changes");
+      choose(title + "   ·   " + path, [this, path, staged] {
+        Git.showDiff(path, staged);
+        gitWait([this] { gitDiff(); });
+      });
+      break;
+    }
+  }
+  if (!file.Document.newFile())
+    choose(guiText("GitHistoryDialog", "File history"),
+           [this, path] { gitHistory(0, path); });
+}
+
 void WorkspaceScreen::gitKeys(int row, Action back) {
   if (!ReaderLayout)
     ReaderLanguage = "diff";
@@ -296,6 +391,9 @@ void WorkspaceScreen::gitKeys(int row, Action back) {
 }
 
 void WorkspaceScreen::gitBlock(int row, Action back) {
+  // Read the live editor before deciding whether staging is available.
+  // Esc, a gutter click or undo followed by F7 can all arrive here.
+  snapshotFile();
   const auto ordinal = Git.hunkAt(row);
   if (!ordinal)
     return;

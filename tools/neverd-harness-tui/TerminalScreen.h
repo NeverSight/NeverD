@@ -9,6 +9,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_TUI_TERMINALSCREEN_H
 #define NEVERD_TOOLS_HARNESS_TUI_TERMINALSCREEN_H
 
+#include "../neverd-harness-gui/app/PathDirectory.h"
 #include "../neverd-harness-gui/app/ProjectGit.h"
 #include "Terminal.h"
 #include "TerminalMarkdown.h"
@@ -86,10 +87,12 @@ struct Choice {
   std::function<void()> Details = {};
   QString Summary = {};
 };
+enum class PathKind { None, File, Directory, Save };
 struct Option {
   QString Key, Label;
   QStringList Values = {}, Names = {};
   bool Multiline = false;
+  PathKind Path = PathKind::None;
 };
 
 struct Options {
@@ -192,6 +195,12 @@ private:
   std::vector<PickerSection> Sections;
   size_t Section = 0;
   std::function<bool(QString)> AcceptField;
+  PathKind FieldPath = PathKind::None;
+  PathDirectory Directory;
+  bool Browsing = false, Hidden = false, BySize = false, Descending = false;
+  PathKind BrowseKind = PathKind::None;
+  QString SaveName, FieldBase;
+  std::function<void(QString)> RestorePath;
   Action Back, Accept, More;
   QString MoreLabel;
   Options Sheet;
@@ -232,6 +241,7 @@ private:
   EditorSyntax FileSyntax;
   Component FileInput;
   bool FileMatchCase = false, FileWholeWord = false;
+  bool FileMatchesPatch = false;
   ProjectGit Git;
   QString GitRoot, GitQuery;
   bool GitByAuthor = false;
@@ -274,6 +284,13 @@ private:
   void choose(QString caption, std::function<void()> action);
   void setProviderValue(size_t index, const QString &value);
   void ask(QString title, QString initial, std::function<bool(QString)> action);
+  void askPath(PathKind kind, QString title, QString initial,
+               std::function<bool(QString)> action, QString base = {});
+  void browsePath();
+  void enterDirectory(const QString &folder);
+  void showDirectory();
+  void directoryActions();
+  void finishPath(const QString &path = {});
   void reader(QString title, QString body);
   void reconnect();
   bool listPage() const {
@@ -458,6 +475,10 @@ private:
   void gitSelection();
   void gitRange(bool split);
   bool gitCanEdit() const;
+  bool matchesPatch(const OpenFile &file) const;
+  bool reviewingFile() const;
+  void previewFileChange(bool previous);
+  void fileGitActions();
   void gitBlock(int row, Action back);
   void gitKeys(int row, Action back);
   StyledText splitPatch(int width);

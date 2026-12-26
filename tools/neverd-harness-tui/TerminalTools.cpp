@@ -187,11 +187,20 @@ void WorkspaceScreen::sourceMenu(bool plugin) {
                       : guiText("ToolCenter", "Add MCP server");
   QList<Option> rows{
       {"id", guiText("ToolCenter", "Source ID")},
-      {"path", plugin ? guiText("ToolCenter", "Plugin manifest (plugin.json)")
-                      : guiText("ToolCenter", "Server executable")}};
+      {"path",
+       plugin ? guiText("ToolCenter", "Plugin manifest (plugin.json)")
+              : guiText("ToolCenter", "Server executable"),
+       {},
+       {},
+       false,
+       PathKind::File}};
   if (plugin)
-    rows.append(
-        Option{"catalog", guiText("ToolCenter", "Tool catalog (tools.json)")});
+    rows.append(Option{"catalog",
+                       guiText("ToolCenter", "Tool catalog (tools.json)"),
+                       {},
+                       {},
+                       false,
+                       PathKind::File});
   else
     rows.append(
         Option{"args", guiText("ToolCenter", "Add argument"), {}, {}, true});
@@ -594,13 +603,21 @@ void WorkspaceScreen::backupKey(QString mode, QVariantMap report) {
   }
   QList<Option> choices;
   if (mode == "preview-import" || mode == "export-backups")
-    choices.append(
-        Option{"directory", mode == "export-backups"
-                                ? guiText("BackupKeys", "Destination folder")
-                                : guiText("BackupKeys", "Choose folder…")});
+    choices.append(Option{"directory",
+                          mode == "export-backups"
+                              ? guiText("BackupKeys", "Destination folder")
+                              : guiText("BackupKeys", "Choose folder…"),
+                          {},
+                          {},
+                          false,
+                          PathKind::Directory});
   if (mode != "export-backups")
-    choices.append(
-        Option{"keyPath", guiText("BackupKeys", "Recovery key file")});
+    choices.append(Option{"keyPath",
+                          guiText("BackupKeys", "Recovery key file"),
+                          {},
+                          {},
+                          false,
+                          PathKind::File});
   options({title,
            {},
            choices,
