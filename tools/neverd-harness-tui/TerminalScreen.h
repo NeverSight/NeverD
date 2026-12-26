@@ -152,6 +152,7 @@ private:
   Component Composer, Entry, ProviderForm;
   std::string Draft, FieldValue;
   int DraftCursor = 0, FieldCursor = 0;
+  int DraftWidth = 0, FieldWidth = 0;
   QString ProjectId, SessionId, SideId, Feedback, Title, Body, ApprovalId,
       EvidenceId, EvidenceHistoryId;
   QTimer SaveDraft, FinishClose;

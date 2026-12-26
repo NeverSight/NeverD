@@ -118,6 +118,25 @@ def exercise(tui, cli, root, server):
         assert ws.side["draft"] == "independent draft"
         assert len(ws.state["projects"][0]["sessions"]) == 3
         assert [row["text"] for row in ws.rows] == ["First question", "First answer."]
+        ws.invoke("setDraft", "FIRST-DRAFT\n界" + "A" * 59 + "finish")
+    finally:
+        ws.close()
+
+    # A long final line must not push earlier lines out of the viewport.
+    # 42 columns leave 37 cells for the draft. Up moves by one visual row,
+    # preserving the display column across the two-cell character.
+    with terminal(tui, root, columns=42, rows=23) as view:
+        view.expect("FIRST-DRAFT", "界AAAA", "finish")
+        view.write(b"\x1b[AX\x1b[B!")
+        view.expect("FIRST-DRAFT", "AXAAA", "finish!")
+        view.resize(112)
+        view.expect("FIRST-DRAFT", "AXAAA", "finish!")
+        view.quit()
+
+    try:
+        ws.open()
+        assert ws.state["draft"] == "FIRST-DRAFT\n界" + "A" * 28 + "X" + "A" * 31 + "finish!"
+        assert len(server.requests) == 2
     finally:
         ws.close()
 

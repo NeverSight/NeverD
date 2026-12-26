@@ -185,6 +185,29 @@ Element inputView(const Component &input, const std::string &value,
   return hbox({text("▎") | color(Accent) | focusCursorBarBlinking, hint});
 }
 
+// Keep editing in FTXUI, but wrap multiline fields into display cells. A
+// horizontal frame would scroll every short line as the last line grows.
+static Elements inputLines(const Component &input, const std::string &value,
+                           int cursor, int width, int height,
+                           const QString &placeholder = {}) {
+  if (value.empty())
+    return {inputView(input, value, placeholder)};
+  const auto visible = inputWindow(value, cursor, width, height);
+  Elements content;
+  content.reserve(visible.size());
+  for (const auto &row : visible) {
+    if (row.Cursor.empty()) {
+      content.push_back(text(row.Before));
+      continue;
+    }
+    auto caret = text(row.Cursor);
+    if (input->Focused())
+      caret |= focusCursorBarBlinking;
+    content.push_back(hbox({text(row.Before), caret, text(row.After)}));
+  }
+  return content;
+}
+
 // Ellipsize in terminal cells. Cropping a UTF-16 string by character count
 // can cut a wide glyph in half or spill into the command column.
 std::string clipped(const QString &caption, int width, bool tail = false) {
@@ -525,6 +548,10 @@ void WorkspaceScreen::restoreDraft() {
   }
 }
 void WorkspaceScreen::editDraft(Event event) {
+  if (DraftWidth && (event == Event::ArrowUp || event == Event::ArrowDown)) {
+    moveInputCursor(Draft, DraftCursor, DraftWidth, event == Event::ArrowDown);
+    return;
+  }
   if (editInput(Composer, Draft, std::move(event)))
     SaveDraft.start();
 }
@@ -1710,18 +1737,22 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
                   [](const QVariant &item) {
                     return field(item.toMap(), "kind") == "evidence";
                   });
-  const int editorRows = std::clamp(
-      static_cast<int>(std::count(Draft.begin(), Draft.end(), '\n')) + 1, 1,
-      height < 11 ? 2 : std::clamp(height / 3, 4, 9));
+  const int available = height - 4 - setup - needsReadAccess;
   const bool welcome = Messages.empty() && Client.connected() && !running() &&
-                       !Ticket &&
-                       height >= editorRows + 4 + setup + needsReadAccess;
+                       !Ticket && available > 0;
   const int column = welcome ? std::clamp(width - 4, 1, 72) : width;
+  const bool padded = welcome || height >= 15;
+  DraftWidth = std::max(1, column - 3 - (padded ? 2 : 0));
+  const int limit = height < 11 ? 2 : std::clamp(height / 3, 4, 9);
   const auto placeholder = Messages.empty()
                                ? TerminalText::tr("Ask about this project…")
                                : TerminalText::tr("Ask a follow-up…");
+  auto input =
+      inputLines(Composer, Draft, DraftCursor, DraftWidth,
+                 welcome ? std::min(limit, available) : limit, placeholder);
+  const int editorRows = static_cast<int>(input.size());
   auto editor = hbox({text(" › ") | color(Accent) | bold,
-                      inputView(Composer, Draft, placeholder) | xflex}) |
+                      vbox(std::move(input)) | xflex}) |
                 size(HEIGHT, EQUAL, editorRows);
 
   // Keep attachment counts and tool access visible even with a long model ID.
@@ -1826,7 +1857,7 @@ Element WorkspaceScreen::conversation(int width, int height, bool setup) {
            label("    " + field(goal, "objective").simplified()) | xflex}));
     }
   }
-  if (welcome || height >= 15)
+  if (padded)
     editor |= borderEmpty;
   view.push_back(editor | bgcolor(Panel));
   if (setup)
@@ -2347,12 +2378,16 @@ Element WorkspaceScreen::render() {
     view.push_back(providerView(width, height));
   } else if (Current == Page::Field) {
     const int column = std::clamp(width - 4, 1, 72);
-    auto input = hbox({text(" › ") | color(Accent) | bold,
-                       inputView(Entry, FieldValue) | xflex});
-    if (Multiline) {
-      input |= size(HEIGHT, EQUAL, std::clamp(height - 4, 1, 14));
-    }
-    if (dims.dimy >= 10)
+    const bool padded = dims.dimy >= 10;
+    FieldWidth = std::max(1, column - 3 - (padded ? 2 : 0));
+    const int limit = std::clamp(height - 4, 1, 14);
+    auto body = Multiline ? vbox(inputLines(Entry, FieldValue, FieldCursor,
+                                            FieldWidth, limit))
+                          : inputView(Entry, FieldValue);
+    auto input = hbox({text(" › ") | color(Accent) | bold, body | xflex});
+    if (Multiline)
+      input |= size(HEIGHT, EQUAL, limit);
+    if (padded)
       input |= borderEmpty;
     input |= bgcolor(Panel);
     view.push_back(vbox({label(Title) | bold, input}) |
@@ -2986,7 +3021,11 @@ bool WorkspaceScreen::handle(Event event) {
     } else if (event == Event::CtrlU) {
       FieldValue.clear();
       FieldCursor = 0;
-    } else if (Multiline && event == Event::Tab)
+    } else if (Multiline && FieldWidth &&
+               (event == Event::ArrowUp || event == Event::ArrowDown))
+      moveInputCursor(FieldValue, FieldCursor, FieldWidth,
+                      event == Event::ArrowDown);
+    else if (Multiline && event == Event::Tab)
       Entry->OnEvent(Event::Character("\t"));
     else
       Entry->OnEvent(event);

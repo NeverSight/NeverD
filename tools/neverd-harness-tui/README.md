@@ -70,7 +70,7 @@ Existing installations use their saved model and tool access settings.
 | Ctrl-K | Search projects and chats. Use Left and Right to filter results and F6 for actions on one result. |
 | Ctrl-B | Open side chats. |
 | Ctrl-S | Stash or swap a chat draft. In the file editor, save to disk. |
-| Up | Search earlier questions when the draft is empty. |
+| Up / Down | Move between visible rows of a draft or multiline field. Up with an empty draft opens earlier questions. |
 | F2 | Find a conversation, switch projects or objects, or configure a provider. You can filter the list while a send is pending. Press Enter to switch once Harness acknowledges the input. |
 | Enter | Send or queue when the terminal confirms bracketed paste support. On other terminals, insert a newline. In a picker, select the highlighted row. |
 | Ctrl-F | Search the current conversation, including long replies. Choose an occurrence and press Enter. Ctrl-G and Alt-G move between matches. F4 opens that turn’s evidence. Esc returns to the latest message. |
@@ -86,6 +86,11 @@ Existing installations use their saved model and tool access settings.
 | F9 | Configure the API URL, protocol, model and optional API key. F6 in this form opens advanced settings, credential controls, connection tests and server limits. |
 | PgUp / PgDn | Scroll through the conversation or the open evidence. |
 | F10 | Save and close the workspace. |
+
+Long drafts and multiline settings wrap to fit the window. The caret follows
+the displayed column across tabs and wide characters. Wrapping and resizing
+leave the stored text alone. Use **Ctrl-N** to add a line break to a draft.
+Each literal tab in these inputs appears as `⇥`.
 
 ## Find an action
 

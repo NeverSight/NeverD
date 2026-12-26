@@ -43,6 +43,8 @@ int columns(std::string_view prefix) {
              static_cast<int>(std::count(prefix.begin(), prefix.end(), '\t'));
 }
 
+enum class Layout { Pan, Wrap, Input };
+
 } // namespace
 
 EditorPosition editorPosition(std::string_view content, size_t cursor) {
@@ -59,9 +61,10 @@ EditorPosition editorPosition(std::string_view content, size_t cursor) {
   return {start, static_cast<int>(lines + 1), static_cast<int>(columns + 1)};
 }
 
-std::deque<EditorRow> editorWindow(std::string_view content, size_t start,
-                                   size_t cursor, int line, int width,
-                                   int height, bool wrap) {
+static std::deque<EditorRow> window(std::string_view content, size_t start,
+                                    size_t cursor, int line, int width,
+                                    int height, Layout layout) {
+  const bool wrap = layout != Layout::Pan;
   width = std::max(4, width);
   height = std::max(1, height);
   // Pan all visible lines together so indentation stays aligned.
@@ -98,7 +101,7 @@ std::deque<EditorRow> editorWindow(std::string_view content, size_t start,
         break;
       const size_t next = last ? pos + 1 : nextGlyph(value, pos);
       auto glyph = last ? std::string_view(" ") : value.substr(pos, next - pos);
-      if (glyph == "\t")
+      if (glyph == "\t" && layout != Layout::Input)
         glyph = "    ";
       const int size = glyph.size() == 1 ? 1 : ftxui::string_width(glyph);
       if (wrap && cell && cell + size > width) {
@@ -140,6 +143,51 @@ std::deque<EditorRow> editorWindow(std::string_view content, size_t start,
       rows.pop_back();
   }
   return rows;
+}
+
+std::deque<EditorRow> editorWindow(std::string_view content, size_t start,
+                                   size_t cursor, int line, int width,
+                                   int height, bool wrap) {
+  return window(content, start, cursor, line, width, height,
+                wrap ? Layout::Wrap : Layout::Pan);
+}
+
+std::deque<EditorRow> inputWindow(std::string_view text, size_t cursor,
+                                  int width, int height) {
+  const auto last = text.substr(0, cursor).rfind('\n');
+  const auto start = last == std::string_view::npos ? 0 : last + 1;
+  return window(text, start, cursor, 1, width, height, Layout::Input);
+}
+
+void moveInputCursor(std::string_view text, int &cursor, int width, bool down) {
+  // Recompute the neighboring rows from the current input. A paste and
+  // several arrow keys can all arrive before the next render.
+  const auto rows = inputWindow(text, cursor, width, 3);
+  const auto here = std::find_if(rows.begin(), rows.end(), [](const auto &row) {
+    return !row.Cursor.empty();
+  });
+  if (here == rows.end())
+    return;
+  if (down ? here + 1 == rows.end() : here == rows.begin()) {
+    cursor = down ? static_cast<int>(text.size()) : 0;
+    return;
+  }
+  const auto &target = down ? here[1] : here[-1];
+  const auto start = target.LineStart + target.Offset;
+  const auto line = std::string_view(target.Before);
+  const auto end = start + line.size();
+  const bool continues = end < text.size() && text[end] != '\n';
+  int column = ftxui::string_width(here->Before);
+  size_t pos = 0;
+  while (pos < line.size()) {
+    const auto next = nextGlyph(line, pos);
+    column -= ftxui::string_width(line.substr(pos, next - pos));
+    // A cursor just past the end of a wrapped row belongs to the next row.
+    if (column < 0 || (next == line.size() && continues))
+      break;
+    pos = next;
+  }
+  cursor = static_cast<int>(start + pos);
 }
 
 } // namespace neverd::harness::terminal

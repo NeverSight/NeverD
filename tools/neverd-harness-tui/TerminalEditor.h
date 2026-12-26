@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Lay out only the part of a project document that fits on screen.
+/// Lay out the visible rows of a project document or multiline input.
 
 #ifndef NEVERD_TOOLS_HARNESS_TUI_TERMINALEDITOR_H
 #define NEVERD_TOOLS_HARNESS_TUI_TERMINALEDITOR_H
@@ -38,6 +38,12 @@ struct EditorRow {
 std::deque<EditorRow> editorWindow(std::string_view content, size_t start,
                                    size_t cursor, int line, int width,
                                    int height, bool wrap);
+
+// In drafts and forms a tab has one visible cell. Soft wrapping must never
+// insert a newline or change the UTF-8 offset used by FTXUI.
+std::deque<EditorRow> inputWindow(std::string_view text, size_t cursor,
+                                  int width, int height);
+void moveInputCursor(std::string_view text, int &cursor, int width, bool down);
 
 } // namespace neverd::harness::terminal
 
