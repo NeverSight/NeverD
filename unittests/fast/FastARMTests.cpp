@@ -991,4 +991,42 @@ TEST(FastARM, ARegisterACallsResultIsWrittenToStaysANumber) {
   EXPECT_NE(Function.find("        r0 = v1;\n"), std::string::npos) << All;
 }
 
+// The operations of an interpreter that share one jump: each leaves in the
+// register the jump reads where the next one starts, with the low bit that
+// says Thumb. The cases are named without it.
+//
+//   runs: movs r1, #0; ldr r2, =Ops; ldrb r3, [r0]; and r3, r3, #1;
+//         ldr.w r3, [r2, r3, lsl #2]; b 9f
+//   op 0: adds r1, #1; adds r0, #1; ldrb r3, [r0]; and r3, r3, #1;
+//         ldr.w r3, [r2, r3, lsl #2]; 9: bx r3
+//   op 1: mov r0, r1; bx lr; .word Ops
+//   Ops:  .word op 0 + 1, op 1 + 1
+TEST(FastARM, AJumpEveryThumbOperationSharesGoesByTheAddress) {
+  static constexpr uint8_t Text[] = {
+      0x00, 0x21, 0x08, 0x4a, 0x03, 0x78, 0x03, 0xf0, 0x01, 0x03,
+      0x52, 0xf8, 0x23, 0x30, 0x06, 0xe0, 0x01, 0x31, 0x01, 0x30,
+      0x03, 0x78, 0x03, 0xf0, 0x01, 0x03, 0x52, 0xf8, 0x23, 0x30,
+      0x18, 0x47, 0x08, 0x46, 0x70, 0x47, 0x00, 0x20, 0x40, 0x00};
+  static constexpr uint8_t Ops[] = {0x11, 0x10, 0x40, 0x00,
+                                    0x21, 0x10, 0x40, 0x00};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::Thumb;
+  Image.LoadsAtLinkAddress = true;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     std::begin(Ops), std::end(Ops));
+  const std::string All = fasttest::decompile(Image, {{0x401000, "runs"}});
+  const std::string Runs = functionText(All, "runs");
+  for (const char *Part : {"uint32_t runs(uint8_t *r0)\n",
+                           "case 0x401010:", "case 0x401020:", "return r1;"})
+    EXPECT_NE(Runs.find(Part), std::string::npos) << Part << "\n" << All;
+}
+
 } // namespace

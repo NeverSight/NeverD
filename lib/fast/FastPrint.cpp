@@ -5387,6 +5387,13 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
     UseAssigned = false;
     Assigned.clear();
   }
+  // Where the address itself tells the cases apart, they are addresses.
+  bool ByAddress = true;
+  for (size_t I = 0; I < Cases.size() && ByAddress; ++I)
+    ByAddress =
+        Graph->CaseIndices[G.FirstCase + I] ==
+        static_cast<uint32_t>(
+            Function->Instructions[Graph->Blocks[Cases[I]].First].Address);
   Around.push_back({false, X, Next, false});
   bool Falls = false;
   for (size_t I = 0; I < Cases.size(); ++I) {
@@ -5403,7 +5410,12 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
         if (Cases[J] == To) {
           indent();
           Out->append("case ");
-          decimal(Graph->CaseIndices[G.FirstCase + J]);
+          if (ByAddress) {
+            Out->append("0x");
+            hex(Graph->CaseIndices[G.FirstCase + J]);
+          } else {
+            decimal(Graph->CaseIndices[G.FirstCase + J]);
+          }
           Out->append(":\n");
         }
     ++Level;

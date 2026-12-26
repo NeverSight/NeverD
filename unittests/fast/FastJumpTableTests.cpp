@@ -9,7 +9,8 @@
 /// test bounds, as an interpreter's by the operation field of the
 /// instruction it read: the field can hold more values than the table has
 /// entries, and what lies past the table is no case of the function. And
-/// what it makes of a table several jumps go by.
+/// what it makes of a table several jumps go by, and of one jump several
+/// reads of a table lead to.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -212,4 +213,28 @@ TEST(FastJumpTables, JumpsByOneTableEachHaveTheirOwnCases) {
   EXPECT_EQ(Cases(Wide), 4u) << Ways;
   EXPECT_EQ(Cases(Narrow), 2u) << Ways;
 }
+
+// Every operation of an interpreter leaves in one register where the next
+// one starts and goes to the one jump they share: the register is what the
+// jump goes by, and the operations are its cases.
+TEST(FastJumpTables, AJumpEveryOperationSharesGoesByTheAddress) {
+  const std::string Whole = sharedText();
+  const std::string Runs = functionText(Whole, "runs");
+  for (const char *Part : {"uint32_t runs(uint8_t *rdi)\n", "switch (rax) {",
+                           "case 0x401052:", "case 0x401068:", "case 0x40107e:",
+                           "case 0x401093:", "return (uint32_t)rdx;"})
+    EXPECT_NE(Runs.find(Part), std::string::npos) << Part << "\n" << Whole;
+  EXPECT_EQ(Runs.find("goto"), std::string::npos) << Runs;
+}
+
+// Where one of the ways there brings something else, the jump may leave the
+// function's code for anywhere.
+TEST(FastJumpTables, AJumpOneWayBringsAnotherAddressToStaysOpen) {
+  const std::string Strays = functionText(sharedText(), "strays");
+  EXPECT_EQ(Strays.find("switch"), std::string::npos) << Strays;
+  EXPECT_NE(Strays.find("runtime target, not followed at 0x4010b9"),
+            std::string::npos)
+      << Strays;
+}
+
 } // namespace
