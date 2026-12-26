@@ -20,6 +20,8 @@
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/loader/ExceptionInfo.h"
 
+#include "llvm/ADT/STLExtras.h"
+
 #include <algorithm>
 #include <vector>
 
@@ -484,6 +486,119 @@ TEST(ExceptionCFGEdge,
             (std::vector<std::pair<ExceptionalEdgeKind, va_t>>{
                 {ExceptionalEdgeKind::SEHHandler, kEntry + 0x14}}));
   EXPECT_TRUE(edgesFrom(Func, kEntry + 0x10).empty());
+}
+
+TEST(ExceptionCFGEdge, AnX64ScopeLeavesOutACallThatReturnsPastItsEnd) {
+  // Three calls, a return and the handler.  The unwinder looks a frame below a
+  // call up by its return address.
+  constexpr va_t Second = kEntry + 5, Third = kEntry + 0xa,
+                 Return = kEntry + 0xf, Handler = kEntry + 0x10;
+  const std::vector<uint8_t> Code = {
+      0xe8, 0x1b, 0x00, 0x00, 0x00, // call entry + 0x20
+      0xe8, 0x16, 0x00, 0x00, 0x00, //
+      0xe8, 0x11, 0x00, 0x00, 0x00, //
+      0xc3,                         // ret
+      0xc3,                         // the handler: ret
+  };
+  struct Shape {
+    const char *Name;
+    ExceptionAddressRange Range;
+    va_t End;
+    std::vector<va_t> Starts, Guarded;
+  };
+  const Shape Shapes[] = {
+      {"one byte past the second call's return address, as Clang ended it",
+       {kEntry, Third + 1},
+       Third,
+       {kEntry, Third, Return, Handler},
+       {kEntry}},
+      {"at the third call's return address",
+       {kEntry, Return},
+       Third,
+       {kEntry, Third, Return, Handler},
+       {kEntry}},
+      {"behind the instruction that follows the last call",
+       {kEntry, Handler},
+       Handler,
+       {kEntry, Handler},
+       {kEntry}},
+      {"one call alone",
+       {Second, Third},
+       Third,
+       {kEntry, Second, Third, Handler},
+       {Second}},
+  };
+  for (const Shape &S : Shapes) {
+    SCOPED_TRACE(S.Name);
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::COFF;
+    Img.Base = kBase;
+    Segment Text;
+    Text.Name = ".text";
+    Text.VA = kEntry;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Data = Code;
+    Text.Data.resize(0x21, 0xc3);
+    Text.Size = Text.Data.size();
+    Img.Segments.push_back(std::move(Text));
+    ExceptionFunction EH = makeRecord(ExceptionEncoding::X64UnwindV1,
+                                      ExceptionPersonality::CSpecificHandler);
+    EH.CodeRange = {kEntry, kEntry + 0x11};
+    SEHScopeRecord Scope;
+    Scope.GuardedRange = S.Range;
+    Scope.Kind = SEHScopeKind::CatchAll;
+    Scope.HandlerVA = Handler;
+    EH.SEH.emplace().Scopes.push_back(Scope);
+    const LowFunc Func = buildWith(Img, std::move(EH), Arch::X64);
+    EXPECT_EQ(blockStarts(Func), S.Starts);
+    // The record keeps the range the image gives.
+    const SEHScopeRecord &Kept = Func.ExceptionMetadata->SEH->Scopes.front();
+    EXPECT_EQ(Kept.GuardedRange.End, S.Range.End);
+    const auto Guards =
+        getSemanticSEHGuardedRange(Kept, Arch::X64, *Func.ExceptionMetadata);
+    ASSERT_TRUE(Guards);
+    EXPECT_EQ(Guards->End, S.End);
+    for (const va_t Start : S.Starts)
+      EXPECT_EQ(edgesFrom(Func, Start).size(),
+                llvm::is_contained(S.Guarded, Start))
+          << std::hex << Start;
+  }
+}
+
+TEST(ExceptionCFGEdge, AnARM64ScopeKeepsACallThatReturnsAtItsEnd) {
+  // There the unwinder looks a frame up by the instruction before the return
+  // address: the call itself.
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = kBase;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = kEntry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = {
+      0x04, 0x00, 0x00, 0x94, // bl entry + 0x10
+      0x03, 0x00, 0x00, 0x94, // bl entry + 0x10
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0xc0, 0x03, 0x5f, 0xd6, // the handler: ret
+      0xc0, 0x03, 0x5f, 0xd6, // the callee: ret
+  };
+  Text.Size = Text.Data.size();
+  Img.Segments.push_back(std::move(Text));
+  ExceptionFunction EH = makeRecord(ExceptionEncoding::ARM64Unpacked,
+                                    ExceptionPersonality::CSpecificHandler);
+  SEHScopeRecord Scope;
+  Scope.GuardedRange = {kEntry, kEntry + 8};
+  Scope.Kind = SEHScopeKind::CatchAll;
+  Scope.HandlerVA = kEntry + 0xc;
+  EH.SEH.emplace().Scopes.push_back(Scope);
+  const LowFunc Func = buildWith(Img, std::move(EH), Arch::AArch64);
+  EXPECT_EQ(blockStarts(Func),
+            (std::vector<va_t>{kEntry, kEntry + 8, kEntry + 0xc}));
+  EXPECT_EQ(edgesFrom(Func, kEntry).size(), 1u);
 }
 
 TEST(ExceptionCFGEdge, ReadsACallSiteWithNoActionAsAnUnconditionalCleanup) {

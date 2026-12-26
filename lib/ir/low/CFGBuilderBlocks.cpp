@@ -108,6 +108,8 @@ void CFGBuilder::splitBlocks() {
                 getSemanticSEHGuardedRange(Scope, CurrentImg->Arch, *Fn)) {
           SEHBounds.push_back(Range->Begin);
           SEHBounds.push_back(Range->End);
+          if (const auto Call = unguardedLastCall(Scope))
+            BlockStarts.insert(*Call);
         }
   llvm::sort(SEHBounds);
   for (auto Next = Insns.begin(); Next != Insns.end();) {

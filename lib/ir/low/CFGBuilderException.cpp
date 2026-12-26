@@ -73,6 +73,20 @@ LowFunc registration_abi::buildOrdinaryCxxFrameGraph(
       });
 }
 
+std::optional<va_t>
+CFGBuilder::unguardedLastCall(const SEHScopeRecord &Scope) const {
+  const ExceptionAddressRange &Range = Scope.GuardedRange;
+  if (!CurrentImg || CurrentImg->Arch != Arch::X64 || !Range.isValid())
+    return std::nullopt;
+  const auto Behind = Insns.lower_bound(Range.End);
+  if (Behind == Insns.begin())
+    return std::nullopt;
+  const auto &[Address, Last] = *std::prev(Behind);
+  if (!Last.IsCall || Address <= Range.Begin || Address + Last.Size < Range.End)
+    return std::nullopt;
+  return Address;
+}
+
 void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
   for (LowBlock &Block : Func.Blocks) {
     Block.ExceptionalSuccs.clear();
@@ -80,6 +94,9 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
   }
   if (!Func.ExceptionMetadata)
     return;
+  if (Func.ExceptionMetadata->SEH)
+    for (SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes)
+      Scope.GuardedCodeEnd = unguardedLastCall(Scope).value_or(0);
   const ExceptionFunction &Metadata = *Func.ExceptionMetadata;
   Func.RegistrationStates.reset();
   if (usesAnalysisRecovery() && Metadata.Registration) {

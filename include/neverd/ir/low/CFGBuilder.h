@@ -1354,6 +1354,13 @@ private:
   void splitBlocks();
   void linkSuccessors(LowFunc &Func, const std::map<va_t, int> &AddrToBlock);
   void linkExceptionalSuccessors(LowFunc &Func);
+  /// The call the range of \p Scope ends with, where the runtime does not
+  /// guard it: x64 looks a frame below a call up by its return address, and
+  /// this one returns at or past the end.  Clang through version 20 ends a
+  /// range one byte past the return address of its last call, where the next
+  /// call may already stand.  (A call that returns to a range's begin is
+  /// guarded by it for the same reason; no edge shows that.)
+  std::optional<va_t> unguardedLastCall(const SEHScopeRecord &Scope) const;
   /// Take from \p Func the `__except` blocks its scope table names for guarded
   /// code the function does not hold, as behind a `return`.
   void dropUnenteredSEHHandlers(LowFunc &Func);

@@ -45,6 +45,9 @@ struct SEHScopeRecord {
   /// Keep new aggregate fields at the end so positional initializers remain
   /// source-compatible with the pre-provenance layout.
   va_t NormalizedFilterVA = 0;
+  /// Where the code the runtime guards ends, if that is ahead of the encoded
+  /// end (CFGBuilder::unguardedLastCall); zero otherwise.
+  va_t GuardedCodeEnd = 0;
 };
 
 /// Return the instruction-domain range described by a native SEH scope while

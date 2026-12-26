@@ -302,6 +302,15 @@ TEST(SEHSourceRuns, HandlersShareTheArgumentsOnTheStackOfTheirFunction) {
        "filter, passed on"});
 }
 
+/// Scopes that meet at a call's return address, in the tables Clang wrote until
+/// LLVM 20: a range ends one byte past the return address of its last call. The
+/// call that stands there is outside, and two records of one `__try` meet the
+/// same way.
+TEST(SEHSourceRuns, AScopeEndsAtTheReturnAddressOfItsLastCall) {
+  expectExportsRunAsOriginal(
+      {{"seh_meeting_scopes.c", "seh_meeting_scopes.s"}, "done"});
+}
+
 /// Allocations of a computed size in functions with scopes. Clang makes room
 /// around each call of such a function, in its handlers too, so a handler
 /// resumes with one of several stack pointers and only the frame register

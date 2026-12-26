@@ -29461,9 +29461,16 @@ may begin. Several records can make up one `__try` (`sehRecordTries`): those
 with one handler block and one filter or termination handler whose ranges
 cross, and those that take every exception from one range. The runtime meets
 each record on its own, so it asks such a filter that declines once more for
-code two of the records share, which one `__try` does not. A handler block that
-ordinary code also reaches is a jump target of its `__except` arm, which prints
-a `goto` to it, so no pass takes its label for unused.
+code two of the records share, which one `__try` does not. On x64 the runtime
+looks a frame below a call up by its return address, which for the last call of
+a range lies at the end or past it: Clang through version 20 let a range reach
+one byte into the call behind, and that call is not in the `__try`.
+`CFGBuilder::unguardedLastCall` finds it, and `SEHScopeRecord::GuardedCodeEnd`
+records where the guarded code ends. The range the image encodes stays as it
+is, for native output and for display. ARM64 looks up the call itself. A
+handler block that ordinary code also reaches is a jump target of its
+`__except` arm, which prints a `goto` to it, so no pass takes its label for
+unused.
 
 `setjmp` on x64, ARM and ARM64 Windows takes its caller's EstablisherFrame after
 the jump buffer, and `longjmp` unwinds to the frame it finds in the buffer. The

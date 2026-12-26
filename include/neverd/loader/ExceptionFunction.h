@@ -32,6 +32,7 @@
 #include "neverd/loader/LanguageEHRegistration.h"
 #include "neverd/loader/LanguageEHRust.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -269,7 +270,8 @@ struct ExceptionFunction {
 };
 
 /// The instruction-domain range of \p Scope when it lies in one part of
-/// \p Owner's code, normalized against that part.
+/// \p Owner's code, normalized against that part.  It ends where the code the
+/// runtime guards does (SEHScopeRecord::GuardedCodeEnd).
 inline std::optional<ExceptionAddressRange>
 getSemanticSEHGuardedRange(const SEHScopeRecord &Scope, Arch TargetArch,
                            const ExceptionFunction &Owner) {
@@ -277,7 +279,11 @@ getSemanticSEHGuardedRange(const SEHScopeRecord &Scope, Arch TargetArch,
       Owner.codeChunkContaining(Scope.GuardedRange);
   if (!Chunk)
     return std::nullopt;
-  return getSemanticSEHGuardedRange(Scope, TargetArch, *Chunk);
+  std::optional<ExceptionAddressRange> Range =
+      getSemanticSEHGuardedRange(Scope, TargetArch, *Chunk);
+  if (Range && Scope.GuardedCodeEnd)
+    Range->End = std::min(Range->End, Scope.GuardedCodeEnd);
+  return Range;
 }
 
 } // namespace neverd
