@@ -229,6 +229,7 @@ add_neverd_unittest(NeverDLowRunTimeBytesTests
 add_neverd_unittest(NeverDCallStackRangeTests
   core/CallStackRangeTests.cpp
   x86_64/X64CallArgumentSetupTests.cpp
+  x86_64/X64FrameGuardTests.cpp
   x86_64/X64HandlerArgumentsTests.cpp
   x86_64/X64HomeSlotsTests.cpp
   LINK_COMPONENTS IRLow Lift

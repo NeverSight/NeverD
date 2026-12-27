@@ -33,6 +33,9 @@ namespace neverd {
 
 struct BinaryImage;
 struct ExceptionFunction;
+namespace libc {
+class StackProbeIndex;
+}
 
 /// Words of a function's stack arguments, each by its distance above the stack
 /// pointer the function is entered with.
@@ -47,11 +50,13 @@ struct X64HandlerArguments {
 /// What the handlers of \p EH do with the stack arguments of its function,
 /// where every one of them can be followed.  \p VisitBody calls its visitor
 /// with the body of the function at an address, where the image has one.
+/// \p StackProbes is \p Img's index, where the caller has one.
 std::optional<X64HandlerArguments> x64HandlerArguments(
     const BinaryImage &Img, const ExceptionFunction &EH,
     llvm::function_ref<void(va_t,
                             llvm::function_ref<void(CallRegisterBodyView)>)>
-        VisitBody);
+        VisitBody,
+    const libc::StackProbeIndex *StackProbes = nullptr);
 
 } // namespace neverd
 

@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace neverd {
@@ -28,7 +29,10 @@ using CallStackOffsets =
 
 /// Query once, lazily, when the ordinary literal-offset proof needs an index.
 /// Borrowed operation keys remain valid only while this body is unchanged.
-CallStackOffsets finiteCallStackOffsets(CallRegisterBodyView Function);
+/// \p StackProbes are the x64 routines of \p Function's calls that change no
+/// general register: `mov eax, Size; call __chkstk; sub rsp, rax`.
+CallStackOffsets finiteCallStackOffsets(CallRegisterBodyView Function,
+                                        const std::set<va_t> &StackProbes);
 
 } // namespace neverd
 

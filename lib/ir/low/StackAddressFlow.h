@@ -24,11 +24,18 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace neverd {
+
+struct BinaryImage;
+namespace libc {
+class StackProbeIndex;
+}
 
 /// The bytes of the x86-64 general registers in the register space.
 inline constexpr uint64_t kX64GPRBytes = 16 * 8;
@@ -37,6 +44,8 @@ inline constexpr uint64_t kX64GPRBytes = 16 * 8;
 /// [Lo, Hi], or an address of the root's object whose offset is not known.
 struct StackValue {
   enum Kind : uint8_t { Unrelated, Range, Unknown };
+  /// Hi of an address that may be any from Lo on, as one a loop steps up.
+  static constexpr int64_t NoUpperBound = std::numeric_limits<int64_t>::max();
   Kind K = Unrelated;
   int64_t Lo = 0;
   int64_t Hi = 0;
@@ -48,11 +57,13 @@ struct StackValue {
     return K == Range && Lo == Hi ? std::optional(Lo) : std::nullopt;
   }
   StackValue shifted(int64_t Min, int64_t Max, bool Subtract = false) const {
-    int64_t First, Last;
-    const bool Overflow = Subtract ? llvm::SubOverflow(Lo, Max, First) ||
-                                         llvm::SubOverflow(Hi, Min, Last)
-                                   : llvm::AddOverflow(Lo, Min, First) ||
-                                         llvm::AddOverflow(Hi, Max, Last);
+    int64_t First, Last = NoUpperBound;
+    const bool Bounded = Hi != NoUpperBound;
+    const bool Overflow =
+        Subtract ? llvm::SubOverflow(Lo, Max, First) ||
+                       (Bounded && llvm::SubOverflow(Hi, Min, Last))
+                 : llvm::AddOverflow(Lo, Min, First) ||
+                       (Bounded && llvm::AddOverflow(Hi, Max, Last));
     return Overflow ? unknown() : StackValue{K, First, Last};
   }
   bool operator==(const StackValue &) const = default;
@@ -119,7 +130,8 @@ inline StackValue stackValueOf(const StackState &S, const NdVar &V) {
 
 /// Join \p From into \p Into, what a block is entered with: a value either
 /// side relates to the root may be that address.  With \p Widen a value that
-/// still changes is taken for an unknown offset.  Whether \p Into changed.
+/// still changes has no upper bound from here on, or an unknown offset where
+/// its lower bound changes.  Whether \p Into changed.
 inline bool joinStackState(StackState &Into, const StackState &From,
                            bool Widen) {
   bool Changed = false;
@@ -128,7 +140,14 @@ inline bool joinStackState(StackState &Into, const StackState &From,
     const StackValue Next = joinStack(Slot, Value);
     if (Next == Slot)
       continue;
-    Slot = Widen ? StackValue::unknown() : Next;
+    if (Widen)
+      Slot =
+          Slot.K == StackValue::Range && Next.K == StackValue::Range &&
+                  Next.Lo == Slot.Lo
+              ? StackValue{StackValue::Range, Slot.Lo, StackValue::NoUpperBound}
+              : StackValue::unknown();
+    else
+      Slot = Next;
     Changed = true;
   }
   return Changed;
@@ -138,12 +157,26 @@ inline bool joinStackState(StackState &Into, const StackState &From,
 class StackAddressFlow {
 public:
   /// \p Kept is a register that always holds an address of the root's object,
-  /// as the stack pointer does.
-  explicit StackAddressFlow(CallRegisterBodyView F,
-                            std::optional<StackKey> Kept = std::nullopt)
-      : Body(F), Kept(Kept) {}
+  /// as the stack pointer does.  \p StackProbes is \p Img's index, where the
+  /// caller has one.
+  StackAddressFlow(const BinaryImage &Img, CallRegisterBodyView F,
+                   std::optional<StackKey> Kept = std::nullopt,
+                   const libc::StackProbeIndex *StackProbes = nullptr)
+      : Img(Img), Body(F), Kept(Kept), StackProbes(StackProbes) {}
 
   void set(StackState &S, const NdVar &V, StackValue Value) const;
+
+  /// Apply the operation at \p I of \p Block where a compiler put it there to
+  /// guard the frame.  It hands no address on, whatever its operands hold: an
+  /// address mixed with the image's stack cookie is none
+  /// (`mov rax, [cookie]; xor rax, rsp`), a cookie check returns only with the
+  /// cookie in its argument register and changes nothing else, and a stack
+  /// probe changes nothing at all.  False leaves \p S as it was.
+  bool guard(const LowBlock &Block, size_t I, StackState &S) const;
+
+  /// Whether \p Op calls the compiler's stack probe, which keeps every
+  /// argument register.
+  bool probesStack(const LowOp &Op) const;
 
   /// Apply \p Op where it only copies, selects, adds or subtracts, or writes a
   /// constant whatever its operands held.  False leaves \p S as it was.
@@ -154,8 +187,12 @@ public:
   void obscure(const LowOp &Op, StackState &S) const;
 
 private:
+  std::set<va_t> stackProbes() const;
+
+  const BinaryImage &Img;
   CallRegisterBodyView Body;
   std::optional<StackKey> Kept;
+  const libc::StackProbeIndex *StackProbes;
   std::optional<CallStackOffsets> ScalarOffsets;
 };
 

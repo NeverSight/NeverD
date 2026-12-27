@@ -6054,7 +6054,7 @@ bool computeCallRegisterEffects(
     // MSVC homes an argument register first where a local takes over its slot.
     // That is an argument only where a routine handed the slot's address reads
     // the register there.
-    X64ArgumentReads Reads(Img, VisitBody);
+    X64ArgumentReads Reads(Img, VisitBody, &StackProbes);
     for (auto &[Entry, Effect] : settleX64HomeSpills(Effects, Reads)) {
       auto Settled =
           std::make_shared<const LocalRegisterEffect>(std::move(Effect));
@@ -6076,7 +6076,7 @@ bool computeCallRegisterEffects(
       if (!EH || !coff_loader::callbacksReceiveFrame(*EH))
         continue;
       std::optional<X64HandlerArguments> Used =
-          x64HandlerArguments(Img, *EH, VisitBody);
+          x64HandlerArguments(Img, *EH, VisitBody, &StackProbes);
       if (!Used)
         continue;
       int64_t Last = Arguments.EntryStackBase - Arguments.SlotBytes;
