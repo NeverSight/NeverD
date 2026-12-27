@@ -16,6 +16,7 @@
 
 #include "neverd/debug/CompressedSections.h"
 #include "neverd/debug/Limits.h"
+#include "neverd/debug/ParameterPacks.h"
 #include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -888,6 +889,24 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
   return Ctx;
 }
 
+/// The parameters the function \p Die lists and the DIE of its `...`, in
+/// order.  GCC lists the parameters a C++ parameter pack expands to under a DIE
+/// of the pack.
+static llvm::SmallVector<llvm::DWARFDie, 8>
+listedParameters(llvm::DWARFDie Die) {
+  using namespace llvm::dwarf;
+  llvm::SmallVector<llvm::DWARFDie, 8> Listed;
+  for (const llvm::DWARFDie Child : Die.children())
+    if (Child.getTag() == DW_TAG_formal_parameter ||
+        Child.getTag() == DW_TAG_unspecified_parameters)
+      Listed.push_back(Child);
+    else if (Child.getTag() == DW_TAG_GNU_formal_parameter_pack)
+      for (const llvm::DWARFDie Part : Child.children())
+        if (Part.getTag() == DW_TAG_formal_parameter)
+          Listed.push_back(Part);
+  return Listed;
+}
+
 std::vector<SourceABIValueLocation>
 DWARFDebugContext::Impl::parameterEntryLocations(llvm::DWARFDie Die,
                                                  va_t Entry) const {
@@ -895,7 +914,7 @@ DWARFDebugContext::Impl::parameterEntryLocations(llvm::DWARFDie Die,
   if (MachineArch != llvm::Triple::x86)
     return Entries;
   bool InRegister = false;
-  for (llvm::DWARFDie Child : Die.children()) {
+  for (const llvm::DWARFDie Child : listedParameters(Die)) {
     if (Child.getTag() != llvm::dwarf::DW_TAG_formal_parameter)
       continue;
     Entries.push_back(parameterEntryLocation(Child, Entry));
@@ -1501,13 +1520,7 @@ bool describesOwnSignature(llvm::DWARFDie Subprogram) {
       Type &&
       !isUnstatedType(Subprogram.getAttributeValueAsReferencedDie(*Type)))
     return true;
-  for (llvm::DWARFDie Child : Subprogram.children()) {
-    const auto Tag = Child.getTag();
-    if (Tag == llvm::dwarf::DW_TAG_formal_parameter ||
-        Tag == llvm::dwarf::DW_TAG_unspecified_parameters)
-      return true;
-  }
-  return false;
+  return !listedParameters(Subprogram).empty();
 }
 
 /// Whether any subprogram of the unit under \p Root records its signature.
@@ -2299,9 +2312,10 @@ static bool listsFormalsInOrder(llvm::DWARFDie Die) {
       Die.getAttributeValueAsReferencedDie(DW_AT_abstract_origin);
   if (!Origin)
     return true;
-  auto Next = Origin.begin();
-  const auto End = Origin.end();
-  for (const llvm::DWARFDie Child : Die.children()) {
+  const auto Formals = listedParameters(Origin);
+  auto Next = Formals.begin();
+  const auto End = Formals.end();
+  for (const llvm::DWARFDie Child : listedParameters(Die)) {
     if (Child.getTag() != DW_TAG_formal_parameter)
       continue;
     const auto Formal =
@@ -3224,24 +3238,29 @@ void DWARFDebugContext::Impl::parseFunction(llvm::DWARFDie Die,
   }
   std::vector<AuthenticatedRecordParameter> EntryRecords;
   const bool Go = ofGoUnit(Die);
-  for (llvm::DWARFDie Child : Die.children()) {
+  for (const llvm::DWARFDie Child : listedParameters(Die)) {
     if (Child.getTag() == llvm::dwarf::DW_TAG_unspecified_parameters) {
       Sym.IsVariadic = true;
       continue;
     }
-    if (Child.getTag() != llvm::dwarf::DW_TAG_formal_parameter ||
-        (Go && goResult(Child)))
+    if (Go && goResult(Child))
       continue;
     if (auto Record = recordParameter(Child, Addr))
       EntryRecords.push_back(std::move(*Record));
+    // A pack's parameters have its name (namePackParameters).
     std::string Name;
     if (const char *RawName = Child.getName(llvm::DINameKind::ShortName))
       Name = RawName;
+    else if (const llvm::DWARFDie Pack = Child.getParent();
+             Pack.getTag() == llvm::dwarf::DW_TAG_GNU_formal_parameter_pack)
+      if (const char *PackName = Pack.getName(llvm::DINameKind::ShortName))
+        Name = PackName;
     auto ParamDie = declaredTypeDie(Child);
     TypeRef Type =
         ParamDie.isValid() ? signatureType(ParamDie, Records) : nullptr;
     Sym.Params.emplace_back(std::move(Name), std::move(Type));
   }
+  namePackParameters(Sym.Params);
   // What the DIE lists is what the declared function takes.  No convention
   // places it where the code takes something else.
   const auto EntryRange =

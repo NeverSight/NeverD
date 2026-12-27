@@ -19,6 +19,7 @@
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
 #include "neverd/debug/Limits.h"
+#include "neverd/debug/ParameterPacks.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
@@ -2450,6 +2451,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     }
     if (Params.empty())
       return;
+    namePackParameters(Params);
     Function.Params = std::move(Params);
   };
 

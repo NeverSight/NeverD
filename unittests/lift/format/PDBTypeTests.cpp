@@ -334,6 +334,31 @@ extern "C" __declspec(dllexport) int keep(int *S) {
   }
 }
 
+TEST_F(PDBTypeTest, EveryPartOfAPackHasAName) {
+  // A parameter pack gives each of its parts the pack's name, which only one
+  // parameter of a C function can have.
+  build(R"(
+struct Sum {
+  int Total, Last;
+  template <class... Args> int add(Args... args);
+};
+template <class... Args>
+__declspec(noinline) int Sum::add(Args... args) {
+  Total = (0 + ... + (int)args);
+  return Last;
+}
+extern "C" __declspec(dllexport) int use(Sum *S) {
+  return S->add(1, 'x', 3L) + S->add(S->Total);
+}
+)");
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    view("use", Route);
+    const std::string Text = view("??$add@HDJ@Sum@@QEAAHHDJ@Z", Route);
+    EXPECT_NE(Text.find("args_2"), std::string::npos) << Text;
+  }
+}
+
 TEST_F(PDBTypeTest, AMembersAddressIsTheMembers) {
   // An empty base takes no room, so its address is that of the member there.
   // The callee's type is not that member's.
