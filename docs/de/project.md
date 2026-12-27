@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ Das macOS-CLI-Paket ist derzeit unsigniert. Wenn Gatekeeper `neverd` blockiert, 
 > Lies `<path-to-SKILL.md>` und zeige mir, wie ich mit NeverD das Format und die Architektur einer Binärdatei bestimme.
 
 Wenn Sie das Archiv selbst entpackt haben, verwenden Sie `bin/skills/neverd-cli/SKILL.md` im entpackten Verzeichnis. Lassen Sie `references/` neben dieser Datei. Das Installationsprogramm registriert den Skill nicht und ändert keine Einstellungen Ihres Assistenten.
+
+Im interaktiven Terminal gibt `neverd update` denselben Pfad nach erfolgreichem Austausch der portablen Installation auf der Standardfehlerausgabe aus. Hat eine ältere CLI das Update ausgeführt, zeigt der erste interaktive Textbefehl den Pfad einmalig an, sofern das passende CLI-Archiv noch im Update-Cache liegt. Bei JSON-Ausgabe, umgeleiteten Datenströmen, CI und unbeaufsichtigten Updates (`--yes` oder `--apply`) erscheint der Hinweis nicht und bleibt für später vorgemerkt.
 
 <!-- i18n-section: building -->
 

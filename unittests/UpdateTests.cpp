@@ -217,11 +217,10 @@ TEST(UpdateSums, SkipsMalformedRecordsAndUsesFirstValidMatchingDigest) {
   const std::string Wanted = "release/NeverD~nightly.deb";
   const auto Sums = "# Comment\n" + std::string(63, 'a') + "  " + Target +
                     "\n" + std::string(65, 'a') + "  " + Target + "\n" +
-                    std::string(64, 'g') + "  " + Target + "\n" +
-                    Upper + "  unrelated.deb\n" +
-                    Upper + "x\t" + Target + "\n" +
-                    " \t" + Upper + "\t*" + Target + "\r\n" +
-                    Other + "  " + Target;
+                    std::string(64, 'g') + "  " + Target + "\n" + Upper +
+                    "  unrelated.deb\n" + Upper + "x\t" + Target + "\n" +
+                    " \t" + Upper + "\t*" + Target + "\r\n" + Other + "  " +
+                    Target;
   EXPECT_EQ(sha256FromSums(Sums, Wanted), Lower);
   EXPECT_FALSE(sha256FromSums(Sums, "NeverD.deb"));
   EXPECT_FALSE(sha256FromSums(std::string(64, 'g') + "  " + Target, Wanted));
@@ -689,9 +688,11 @@ TEST(UpdatePortableApply, WritesHelpersThatWaitVerifyAndStayOutsideInstall) {
                      std::istreambuf_iterator<char>());
   EXPECT_NE(Script.find("4242"), std::string::npos);
   EXPECT_NE(Script.find(Request.ArchiveSha256), std::string::npos);
+  EXPECT_EQ(Script.find("AI skill:"), std::string::npos);
 #ifdef _WIN32
   EXPECT_NE(Script.find("Wait-Process"), std::string::npos);
-  EXPECT_NE(Script.find("Expand-Archive"), std::string::npos);
+  EXPECT_NE(Script.find("ExtractToDirectory($Archive, $Staging)"),
+            std::string::npos);
   EXPECT_EQ(Script.find("Invoke-Expression"), std::string::npos);
 #else
   EXPECT_NE(Script.find("kill -0"), std::string::npos);
@@ -864,6 +865,7 @@ TEST(UpdatePortableApply, HelperCanSkipRelaunchForCliUpdates) {
   Request.HelperDirectory = (Root / "cache").string();
   Request.GuiPid = 99;
   Request.Relaunch = false;
+  Request.ShowCliSkillHint = true;
   std::filesystem::create_directories(Request.InstallRoot);
   std::string Error;
   ASSERT_TRUE(portableApplyRequestIsSafe(Request, &Error)) << Error;
@@ -872,9 +874,19 @@ TEST(UpdatePortableApply, HelperCanSkipRelaunchForCliUpdates) {
   std::ifstream In(*Helper);
   std::string Script((std::istreambuf_iterator<char>(In)),
                      std::istreambuf_iterator<char>());
+  const auto Hint = Script.find("AI skill:");
+  ASSERT_NE(Hint, std::string::npos);
+  EXPECT_LT(Script.find("bin/skills/neverd-cli/SKILL.md"), Hint);
+  EXPECT_LT(Script.find(neverd::update::cliSkillHintReceipt(
+                Request.HelperDirectory, Request.InstallRoot)),
+            Hint);
 #ifdef _WIN32
+  EXPECT_LT(Script.find("[IO.Directory]::Move($Payload, $InstallRoot)"), Hint);
+  EXPECT_LT(Script.find("[Console]::Error.WriteLine"), Hint);
   EXPECT_NE(Script.find("IsNullOrWhiteSpace($Relaunch)"), std::string::npos);
 #else
+  EXPECT_LT(Script.find("mv \"$PAYLOAD\" \"$INSTALL_ROOT\""), Hint);
+  EXPECT_LT(Script.find("[ -t 2 ]"), Hint);
   EXPECT_NE(Script.find("if [ -n \"$RELAUNCH\" ]"), std::string::npos);
 #endif
 }

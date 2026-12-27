@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ Il pacchetto CLI per macOS non è ancora firmato. Se Gatekeeper blocca `neverd`,
 > Leggi `<path-to-SKILL.md>` e mostrami come identificare il formato e l’architettura di un file binario con NeverD.
 
 Se l’archivio è stato estratto manualmente, usare `bin/skills/neverd-cli/SKILL.md` nella directory di estrazione. Lasciare `references/` accanto al file. Il programma di installazione non registra la skill né modifica le impostazioni dell’assistente.
+
+In modalità interattiva, `neverd update` mostra lo stesso percorso sullo standard error dopo aver sostituito l’installazione portatile. Se l’aggiornamento è stato eseguito con una versione precedente della CLI, il primo comando interattivo in modalità testo mostra il percorso una sola volta, purché l’archivio CLI corrispondente sia ancora nella cache degli aggiornamenti. L’output JSON, i reindirizzamenti, la CI e gli aggiornamenti non presidiati (`--yes` o `--apply`) non mostrano l’avviso né lo contrassegnano come già visualizzato.
 
 <!-- i18n-section: building -->
 

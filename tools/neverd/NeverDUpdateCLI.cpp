@@ -13,6 +13,7 @@
 #include "neverd/support/SHA256.h"
 #include "neverd/update/Update.h"
 
+#include "llvm/Support/Process.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -125,6 +126,28 @@ bool headless() {
   return !_isatty(_fileno(stdout));
 #else
   return !isatty(STDOUT_FILENO);
+#endif
+}
+
+bool interactiveTerminal() {
+  using llvm::sys::Process;
+  return !headless() && !std::getenv("CI") &&
+         Process::FileDescriptorIsDisplayed(0) &&
+         Process::StandardErrIsDisplayed();
+}
+
+std::string installedCliArchive() {
+  std::string Name = std::string("neverd-") + ReleaseId + "-cli-";
+#ifdef __APPLE__
+  return Name + "macos-arm64.tar.xz";
+#elif defined(_WIN32)
+  return Name + (update::compiledHostArch() == update::HostArch::Arm64
+                     ? "windows-arm64.zip"
+                     : "windows-x64.zip");
+#else
+  return Name + (update::compiledHostArch() == update::HostArch::Arm64
+                     ? "linux-arm64.tar.xz"
+                     : "linux-x86_64.tar.xz");
 #endif
 }
 
@@ -284,6 +307,8 @@ int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
         update::portableInstallRoot(update::currentExecutablePath());
     Request.HelperDirectory = update::defaultUpdateCacheDirectory();
     Request.Relaunch = false;
+    Request.ShowCliSkillHint =
+        !UpdateYes && !UpdateApply && interactiveTerminal();
     Request.GuiPid =
 #ifdef _WIN32
         static_cast<std::int64_t>(_getpid());
@@ -313,7 +338,10 @@ int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
     llvm::outs() << "Verified archive: " << PackagePath << "\n"
                  << "Applying the portable update after this process exits.\n";
 #ifdef _WIN32
-    std::string Launch = "start \"\" ";
+    // Keep the terminal for an interactive handoff. A new console would
+    // disappear with the helper, taking its final diagnostic with it.
+    std::string Launch =
+        Request.ShowCliSkillHint ? "start \"\" /b " : "start \"\" ";
     for (const auto &Part : Plan->LaunchCommand) {
       Launch += '"';
       Launch += Part;
@@ -367,6 +395,35 @@ int applyDownloaded(update::InstallMode Mode, const std::string &PackagePath,
 
 } // namespace
 
+void maybeShowUpdatedSkill() {
+  if (!interactiveTerminal())
+    return;
+
+  // Old updaters leave the downloaded archive in the cache, but no receipt.
+  // Don't infer an upgrade from a mere update check or a bundled SKILL.md.
+  const auto Cache = update::defaultUpdateCacheDirectory();
+  const auto Directory = pathFromUTF8(Cache);
+  std::error_code EC;
+  if (!Directory.is_absolute() ||
+      !fs::is_regular_file(Directory / installedCliArchive(), EC))
+    return;
+  const auto Root =
+      update::portableInstallRoot(update::currentExecutablePath());
+  if (Root.empty())
+    return;
+  const auto Install = pathFromUTF8(Root);
+  const auto Skill = Install / "bin" / "skills" / "neverd-cli" / "SKILL.md";
+  if (fs::exists(Install / "CMakeCache.txt", EC) || EC ||
+      !fs::is_regular_file(Skill, EC))
+    return;
+
+  // An atomic claim makes concurrent launches quiet after the first. A
+  // read-only cache must not turn an optional hint into a command failure.
+  const auto Receipt = pathFromUTF8(update::cliSkillHintReceipt(Cache, Root));
+  if (fs::create_directory(Receipt, EC))
+    llvm::errs() << "AI skill: " << pathToUTF8(Skill) << '\n';
+}
+
 int runUpdate(bool CheckOnly) {
   if (!UpdateChannel.empty() && UpdateChannel != "stable" &&
       UpdateChannel != "nightly") {
@@ -409,8 +466,6 @@ int runUpdate(bool CheckOnly) {
     return 1;
   }
   llvm::outs() << "Verified download: " << PackagePath << "\n";
-  (void)UpdateYes;
-  (void)UpdateApply;
   return applyDownloaded(Mode, PackagePath, PackageDigest, *Check->Available);
 }
 

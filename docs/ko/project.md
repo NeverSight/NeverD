@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `n
 > `<path-to-SKILL.md>`를 읽고 NeverD로 바이너리의 형식과 아키텍처를 확인하는 방법을 알려 주세요.
 
 압축을 직접 풀었다면 압축을 푼 디렉터리의 `bin/skills/neverd-cli/SKILL.md`를 사용하세요. `references/`는 이 파일과 같은 디렉터리에 두세요. 설치 프로그램은 스킬을 자동으로 등록하거나 AI 어시스턴트의 설정을 변경하지 않습니다.
+
+대화형 터미널에서 `neverd update`를 실행하면 포터블 버전 교체에 성공한 후 같은 경로를 표준 오류로 출력합니다. 이전 CLI로 업데이트한 경우 업데이트 캐시에 해당 CLI 압축 파일이 남아 있으면 첫 대화형 텍스트 명령에서 경로를 한 번만 표시합니다. JSON 출력, 입출력 리디렉션, CI 및 무인 업데이트(`--yes` 또는 `--apply`)에서는 안내를 표시하지 않으며 표시한 것으로 기록하지도 않습니다.
 
 <!-- i18n-section: building -->
 

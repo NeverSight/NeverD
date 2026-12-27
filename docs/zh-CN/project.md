@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，�
 > 请阅读 `<path-to-SKILL.md>`，告诉我如何用 NeverD 查看二进制文件的格式和架构。
 
 如果手动解压了安装包，请使用解压目录下的 `bin/skills/neverd-cli/SKILL.md`，并保留同级的 `references/` 目录。安装脚本不会自动注册 Skill，也不会修改 AI 助手的设置。
+
+在交互式终端中，`neverd update` 成功替换便携版后才会将同一路径写入标准错误。用旧版 CLI 升级后，如果更新缓存中仍有对应的 CLI 归档，首次交互式运行文本命令时会补充提示一次。JSON 输出、输入输出重定向、CI 和无人值守更新（`--yes` 或 `--apply`）都不会显示提示，也不会占用这次提醒。
 
 <!-- i18n-section: building -->
 

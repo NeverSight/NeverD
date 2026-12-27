@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 > Прочитай `<path-to-SKILL.md>` и покажи, как с помощью NeverD определить формат и архитектуру двоичного файла.
 
 Если вы распаковали архив вручную, используйте `bin/skills/neverd-cli/SKILL.md` в каталоге распаковки. Оставьте папку `references/` рядом с этим файлом. Установщик не регистрирует навык и не меняет настройки ассистента.
+
+В интерактивном режиме `neverd update` выводит тот же путь в стандартный поток ошибок после успешной замены переносной установки. Если обновление выполнила старая версия CLI, первая интерактивная команда с текстовым выводом покажет путь один раз, пока соответствующий архив CLI хранится в кеше обновлений. При выводе JSON, перенаправлении потоков, в CI и при автоматическом обновлении (`--yes` или `--apply`) напоминание не выводится и не отмечается как показанное.
 
 <!-- i18n-section: building -->
 

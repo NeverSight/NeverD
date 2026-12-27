@@ -78,6 +78,23 @@ static void reportOutOfMemory(void *, const char *Reason, bool) {
   std::_Exit(1);
 }
 
+// These text modes bypass the shared session banner. Opt in rather than
+// assuming that lack of --json means text (web, execution, objdump
+// capabilities and several inventories have implicit JSON output).
+static bool hasStandaloneTextOutput() {
+  if (JsonOutput || IsaJson || IrJson || SimplifyJson || DiffJson ||
+      OptimizeIRJson)
+    return false;
+  return IdentifyCmd || NECmd || (PluginsCmd && PluginRun.empty()) ||
+         ((WasmCmd || CILCmd) && !WasmInventory) ||
+         (JavaCmd && !JavaInventory) || LuaCmd ||
+         (PythonCmd && !PythonNative.getNumOccurrences()) ||
+         (MobileCmd && !MobileInternalIOSWorker &&
+          !MobileFindRefs.getNumOccurrences()) ||
+         BytecodeCmd || IsaCmd || IrCmd || SimplifyCmd ||
+         (DiffCmd && !DiffStructural) || OptimizeIRCmd;
+}
+
 static int realMain(int Argc, char *Argv[]) {
   // Honor ignored signals inherited from the caller. In particular, an
   // ignored SIGXFSZ lets a size-limited write report EFBIG and discard its
@@ -85,6 +102,16 @@ static int realMain(int Argc, char *Argv[]) {
   InitLLVM X(Argc, Argv, /*InstallPipeSignalExitHandler=*/true,
              /*NeedsPOSIXUtilitySignalHandling=*/true);
   install_bad_alloc_error_handler(reportOutOfMemory);
+
+  // LLVM exits inside the parser for help and version. Recognize only a
+  // standalone request, not a flag embedded in a machine-oriented command.
+  if (Argc == 1 || Argc == 2 ||
+      (Argc == 3 && !StringRef(Argv[1]).starts_with("-"))) {
+    const StringRef Last = Argv[Argc - 1];
+    if (Argc == 1 || Last == "--version" || Last == "-version" ||
+        Last == "--help" || Last == "-help" || Last == "-h")
+      maybeShowUpdatedSkill();
+  }
 
   cl::ParseCommandLineOptions(
       Argc, Argv,
@@ -99,6 +126,8 @@ static int realMain(int Argc, char *Argv[]) {
   // reads textual LLVM IR.
   if (CheckUpdate || UpdateCmd)
     return runUpdate(CheckUpdate || UpdateCheck);
+  if (hasStandaloneTextOutput())
+    maybeShowUpdatedSkill();
   if (ScanCmd && modelScanRequested())
     return runModelScan();
   if (PluginsCmd)
@@ -513,6 +542,8 @@ static int realMain(int Argc, char *Argv[]) {
 
   if (!PatchBytesCmd && !JsonOutput && !SymbolicCmd && !ScanCmd &&
       !(PatchCmd && PatchReport)) {
+    if (!ExportCmd)
+      maybeShowUpdatedSkill();
     const char *ArchStr = neverd_session_arch_name(Sess);
     outs() << "=== " << ProjectName << " v" << VersionString << " (" << Command
            << ") ===\n";
