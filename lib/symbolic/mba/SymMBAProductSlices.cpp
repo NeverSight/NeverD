@@ -2207,10 +2207,8 @@ struct SliceSum {
   // (D-2^(b+1) K) == (C-2^(a+1) K) << (b-a) iff D == C << (b-a).
   // The two subtractions carry independently, even past a zero limb.
   std::optional<Residues> squareRow(unsigned A, unsigned B,
-                                    const SquareProducts &Row, SymRef MaskedLow,
-                                    size_t Work, size_t Space, bool IsSigned) {
-    const auto MaskWords = MaskedLow ? Ctx.constWords(Ctx.operand(MaskedLow, 0))
-                                     : llvm::ArrayRef<uint64_t>{};
+                                    const SquareProducts &Row, size_t Work,
+                                    size_t Space, bool IsSigned) {
     const auto K = coefficient(Row.LowSquare),
                Diagonal = coefficient(Row.MiddleSquare);
     const auto C = coefficient(Row.LowMiddle), D = coefficient(Row.LowHigh);
@@ -2222,12 +2220,6 @@ struct SliceSum {
     const auto Last =
         llvm::maskTrailingOnes<uint64_t>(Width - 64 * (Words - 1));
     auto Matches = [&](size_t I, uint64_t Mask) {
-      if (!MaskWords.empty()) {
-        const unsigned Count =
-            64 * I < A ? std::min<size_t>(64, A - 64 * I) : 0;
-        if (MaskWords[I] != llvm::maskTrailingOnes<uint64_t>(Count))
-          return false;
-      }
       if ((K.shifted(I, 2 * A) & Mask) != Diagonal.limb(I)) {
         if (IsSigned)
           return false;
@@ -2245,8 +2237,7 @@ struct SliceSum {
     // The end of the diagonal and the low-field cut are inexpensive
     // rejection tests, never proof of the intervening limbs.
     if (!Matches(Words - 1, Last) ||
-        (!MaskWords.empty() && A / 64 != Words - 1 &&
-         !Matches(A / 64, UINT64_MAX)))
+        (A / 64 != Words - 1 && !Matches(A / 64, UINT64_MAX)))
       return std::nullopt;
     Budget.consume(Work);
     Bytes -= Space;
@@ -2271,6 +2262,71 @@ struct SliceSum {
                     llvm::APInt(Width, High.Digits), Aligned, UnequalSquares};
   }
 
+  // For S = 2^A M + 2^B H, propose J from the M*M weight, then
+  // compare every bit of J*S*S with the three original coefficients.
+  // A missing product has zero weight. A single differing wide literal
+  // can stay attached to its original product, with both H views intact.
+  SymRef upperSquareWeight(const SquareProducts &Row, unsigned A, unsigned B,
+                           size_t Work, size_t Space,
+                           llvm::SmallVectorImpl<SymRef> &Rest) {
+    if (Width > 64) {
+      Budget.consume(Work);
+      Bytes -= Space;
+    }
+    // No borrow or limb-wise residual solve. Compare the three
+    // projected literals directly, using the grid's block matcher.
+    const auto D = Ctx.operand(Row.MiddleSquare, 0);
+    auto J = Ctx.constValue(D).ashr(2 * A);
+    const Literal Unit{{J.getRawData(), J.getNumWords()}, 0};
+    const auto Blocks = llvm::divideCeil(Words, limits::kWideMaskBlockLimbs);
+    SymRef Correction;
+    unsigned Position = 0;
+    auto Match = [&](SymRef T, unsigned Offset) {
+      llvm::SmallVector<uint64_t, 0> Scratch;
+      if (Band{}.matches(Unit, coefficient(T), {0, Offset, Width}, Scratch))
+        return true;
+      if (!T || Width <= 64 || Correction)
+        return false;
+      Correction = T;
+      Position = Offset;
+      return true;
+    };
+    if (!Match(Row.MiddleSquare, 2 * A) ||
+        (B < Width - A && !Match(Row.MiddleHigh, A + B + 1)) ||
+        (B < Width - B && !Match(Row.HighSquare, 2 * B)))
+      return {};
+    if (Width <= 64) {
+      Budget.consume(Work);
+      Bytes -= Space;
+    }
+    if (Correction) {
+      const auto Edges = Ctx.numOperands(Correction);
+      if (!Budget.canConsume(Blocks + Edges + 1))
+        return {};
+      Budget.consume(Blocks);
+      auto K = Ctx.operand(Correction, 0);
+      auto Left = Ctx.isConst(K) ? Ctx.constValue(K) : llvm::APInt(Width, 1);
+      auto Right = J.shl(Position);
+      auto Different = Left ^ Right;
+      const auto First = Different.countr_zero();
+      const auto End = Different.getActiveBits();
+      // The common prefix and suffix cancel. Keep one extra bit
+      // above the differing interval for the subtraction's sign.
+      const auto Bits = End - First + (End != Width);
+      const size_t Fix = Edges + llvm::APInt::getNumWords(Bits);
+      if (!Budget.canConsume(Fix))
+        return {};
+      Budget.consume(Fix);
+      auto Delta =
+          Left.extractBits(Bits, First) - Right.extractBits(Bits, First);
+      Delta = Delta.sext(Width).shl(First);
+      auto F = llvm::to_vector(unscaled(Correction));
+      F.push_back(Ctx.mkConst(Delta));
+      Rest.push_back(Ctx.mkMul(F));
+    }
+    return Ctx.mkConst(J);
+  }
+
   // With Y = L + S and S = 2^a M + 2^b H, start with K*Y^2.
   // The M^2 diagonal fixes the remaining weight of S^2. Only M^2
   // contributes to that upper square when a+b reaches the width.
@@ -2293,16 +2349,13 @@ struct SliceSum {
         return {};
       const bool Even = Ctx.isConst(Ops.front()) &&
                         !(Ctx.constWords(Ops.front()).front() & 1);
-      if (Width <= 64 && !Even)
-        continue;
-      for (size_t I = Width <= 64 ? 2 : 1; I < Ops.size(); ++I) {
+      for (size_t I = Ctx.isConst(Ops.front()) ? 2 : 1; I < Ops.size(); ++I) {
         auto V = Ops[I];
         if (V != Ops[I - 1])
           continue;
-        // A repeated masked field can be read directly. Its mask
-        // still has to match every limb in the coefficient pass.
-        if (Width > 64 && Ctx.op(V) == SymOp::And && Ctx.numOperands(V) == 2 &&
-            Ctx.isConst(Ctx.operand(V, 0))) {
+        // The low square can have an overlapping or notched mask.
+        // Only a complete low prefix can be replaced by Y - S.
+        if (masked(V)) {
           SeveralMasks |= MaskedLow && MaskedLow != V;
           MaskedLow = V;
         }
@@ -2315,8 +2368,17 @@ struct SliceSum {
         }
       }
     }
-    if (!Middle)
+    if (!Middle) {
+      // Without a middle diagonal, an odd row sharing one literal
+      // low digit has no aligned carry to reconstruct.
+      if (Local && Width <= 64 && MaskedLow && !SeveralMasks &&
+          llvm::all_of(Terms, [&](SymRef T) {
+            return Ctx.op(T) == SymOp::Mul && (nativeUnits(T) & 1) &&
+                   llvm::is_contained(unscaled(T), MaskedLow);
+          }))
+        return factor(Ctx.mkAdd(Terms));
       return {};
+    }
     auto E = Ctx.operand(Middle, 0), Word = Ctx.operand(E, 0);
     const unsigned A = Ctx.node(E).Aux, B = A + Ctx.width(E);
     const bool IsSigned = Ctx.op(Middle) == SymOp::SExt;
@@ -2326,10 +2388,22 @@ struct SliceSum {
     // Pay for the operand index and one streamed row. When the low
     // mask is not already available it needs a separate construction.
     // The signed case additionally builds three suffixes and weights.
-    if (MaskedLow && (SeveralMasks || Ctx.operand(MaskedLow, 1) != Word))
+    if (MaskedLow &&
+        (IsSigned || SeveralMasks || Ctx.operand(MaskedLow, 1) != Word))
       MaskedLow = {};
+    const size_t Index = Edges + Terms.size();
+    const size_t Blocks = llvm::divideCeil(Words, limits::kWideMaskBlockLimbs);
+    bool SeparateLow = false;
+    if (MaskedLow) {
+      if (!Budget.canConsume(Index + Blocks))
+        return factor(Ctx.mkAdd(Terms));
+      unsigned Start, End;
+      SeparateLow = !maskInterval(Ctx.constWords(Ctx.operand(MaskedLow, 0)),
+                                  Start, End) ||
+                    Start != 0 || End != A;
+    }
     const size_t Passes = IsSigned ? 10 : 1 + size_t(!MaskedLow);
-    const size_t Work = Edges + Terms.size() + Passes * Words;
+    const size_t Work = Index + (SeparateLow ? 4 * Blocks : Passes * Words);
     const size_t Space =
         (Edges + Terms.size()) * sizeof(SymRef) + 8 * Words * sizeof(uint64_t);
     if (Bytes < Space)
@@ -2417,14 +2491,33 @@ struct SliceSum {
       }
       Rest.push_back(T);
     }
-    auto Residual = Row.LowSquare && (Row.LowMiddle || !IsSigned)
-                        ? squareRow(A, B, Row, MaskedLow, Work, Space, IsSigned)
-                        : std::nullopt;
-    if (!Residual) {
+    // For a shifted low square the ordinary projector can discard
+    // additional bits. Native tails can still share the original digits.
+    SymRef UpperWeight;
+    if (SeparateLow && Row.LowSquare && (Rest.empty() || Width > 64) &&
+        (nativeUnits(MaskedLow) & nativeUnits(Row.LowSquare) & 1))
+      UpperWeight = upperSquareWeight(Row, A, B, Work, Space, Rest);
+    auto Residual =
+        Row.LowSquare && (Row.LowMiddle || !IsSigned) && !SeparateLow
+            ? squareRow(A, B, Row, Work, Space, IsSigned)
+            : std::nullopt;
+    if (!Residual && !UpperWeight) {
       // An incomplete row can still share its literal factors. Prefer
       // that reading when the general expansion cannot even budget one
       // coefficient per node. A missing common diagonal needs separate
       // factor passes; a live high square opens the full triangle.
+      // In the partial pass between a structural revisit and a
+      // full expansion, project an explicit scale before factoring.
+      // Leave shifted masks with a parity-only diagonal to the grid.
+      const size_t Reach = Budget.available() / kFactorPasses;
+      if (Width <= 64 && !Row.HighSquare && MaskedLow && Row.LowSquare &&
+          Reach < Cost && Reach + Terms.size() >= Cost &&
+          ((nativeUnits(MaskedLow) & 1) ||
+           (Ctx.isConst(Ctx.operand(Row.LowSquare, 0)) &&
+            Width - std::countr_zero(nativeUnits(Row.MiddleSquare)) > 2))) {
+        auto Original = llvm::to_vector(Terms);
+        return factorOriginal(Original, true);
+      }
       if (Width > 64 || Row.HighSquare) {
         auto Sum = Ctx.mkAdd(Terms);
         const size_t Visits = Row.LowSquare ? std::max(Words, kFactorPasses)
@@ -2434,12 +2527,69 @@ struct SliceSum {
       }
       return {};
     }
-    const auto &[U, V, Aligned, UnequalSquares] = *Residual;
     if (!High)
       High = Ctx.mkAShr(Word, Ctx.mkConst(Width, B));
     auto Scale = Ctx.operand(Row.LowSquare, 0);
     if (!Ctx.isConst(Scale))
       Scale = Ctx.mkOne(Width);
+    // Keep the low row literal if its mask overlaps the upper
+    // square or has a hole. Only the upper triangle needs alignment;
+    // an unaligned L*H must use its actual shift, including sign fill.
+    auto FromDigits = [&](SymRef First, SymRef Last, SymRef Weight) {
+      auto Weighted = [&](SymRef T, SymRef F) {
+        if (!T || !F)
+          return Ctx.mkZero(Width);
+        auto K = Ctx.operand(T, 0);
+        return Ctx.isConst(K) ? Ctx.mkMul(K, F) : F;
+      };
+      auto Line =
+          Ctx.mkAdd({Ctx.mkMul(Scale, First), Weighted(Row.LowMiddle, Middle),
+                     Weighted(Row.LowHigh, Last)});
+      auto Axis = Middle;
+      if (Weight)
+        Axis = Ctx.mkAnd(
+            Word, Ctx.mkConst(llvm::APInt::getHighBitsSet(Width, Width - A)));
+      auto D = Weight ? Weight : Ctx.operand(Row.MiddleSquare, 0);
+      auto Top = Ctx.mkMul({D, Axis, Axis});
+      if (!Weight) {
+        const unsigned Live =
+            Width - std::countr_zero(nativeUnits(Row.MiddleSquare));
+        if (Live <= 2 && Budget.canConsume(2)) {
+          Budget.consume(2);
+          Top = reducePowers(Top, Live);
+        }
+      }
+      if (UpperWeight && !Rest.empty()) {
+        // Keep the two products visible to the factor search: a
+        // remaining term can share either L or an outer factor.
+        auto Pieces = llvm::to_vector(Rest);
+        Common.push_back(Top);
+        Pieces.push_back(Ctx.mkMul(Common));
+        Common.back() = Line;
+        Common.push_back(Low);
+        Pieces.push_back(Ctx.mkMul(Common));
+        return factor(Ctx.mkAdd(Pieces));
+      }
+      // Only repeat a shorter common block to share L with the tail.
+      if (!Row.LowMiddle ||
+          (Rest.size() == 1 && Ctx.op(Rest.front()) == SymOp::Mul &&
+           Common.size() >= unscaled(Rest.front()).size())) {
+        Top = Ctx.mkAdd(Ctx.mkMul(Low, Line), Top);
+        Line = Ctx.mkZero(Width);
+      }
+      return joinSquareTail(Common, Rest, Top, Low, Line);
+    };
+    if (UpperWeight) {
+      const bool KeepPower =
+          Width <= 64 && !Row.MiddleHigh && !Row.HighSquare &&
+          Width - std::countr_zero(nativeUnits(Row.MiddleSquare)) <= 2;
+      return FromDigits(Low, High, KeepPower ? SymRef{} : UpperWeight);
+    }
+    const auto &[U, V, Aligned, UnequalSquares] = *Residual;
+    if (UnequalSquares && !Row.LowMiddle) {
+      const auto D = Ctx.operand(Row.MiddleSquare, 0);
+      return FromDigits(Low, High, Ctx.mkConst(Ctx.constValue(D).ashr(2 * A)));
+    }
     // Exposing a signed borrow may cost more than sharing the
     // original digits. Compare both before returning the expansion.
     auto Select = [&](SymRef Joined) {
@@ -2472,6 +2622,20 @@ struct SliceSum {
         auto Mask = llvm::APInt::getLowBitsSet(Width, A);
         Mask.setHighBits(Width - B);
         auto Wide = Ctx.mkAnd(Word, Ctx.mkConst(Mask));
+        // The diagonal and both mixed products already share Common.
+        // Keep that block intact instead of rediscovering it in each row.
+        if (Rest.size() == 1 && Ctx.op(Rest.front()) == SymOp::Mul &&
+            !Common.empty()) {
+          const size_t Build = Ctx.numOperands(Row.LowMiddle) +
+                               Ctx.numOperands(Row.MiddleSquare);
+          if (!Budget.canConsume(Build))
+            return Joined;
+          Budget.consume(Build);
+          auto Other = FromDigits(Wide, {}, {});
+          return factor(readingScore(Ctx, Other) < readingScore(Ctx, Joined)
+                            ? Other
+                            : Joined);
+        }
         auto Factors = llvm::to_vector(Ctx.operands(Row.LowSquare));
         *llvm::find(Factors, Low) = Wide;
         *llvm::find(Original, Row.LowSquare) = Ctx.mkMul(Factors);
@@ -2509,18 +2673,6 @@ struct SliceSum {
       auto Square = [&](const llvm::APInt &N, SymRef F) {
         return Ctx.mkMul({Ctx.mkConst(N), F, F});
       };
-      // When there is no L*M term, keep the two squares apart and
-      // retain L*H verbatim, even when its sign fill is observable.
-      if (!Row.LowMiddle) {
-        auto L = Ctx.mkMul(Scale, Low);
-        if (Row.LowHigh) {
-          auto D = Ctx.operand(Row.LowHigh, 0);
-          L = Ctx.mkAdd(L, Ctx.isConst(D) ? Ctx.mkMul(D, High) : High);
-        }
-        Full =
-            Ctx.mkAdd(Ctx.mkMul(L, Low), Square(Diagonal.ashr(2 * A), Upper));
-        return joinSquareTail(Common, Rest, Full, Low, Ctx.mkZero(Width));
-      }
       // The remaining correction is d*S^2 + r*L*S for S = Y-L.
       // If r=d it shares Y; if r=2d it is d*(Y^2-L^2). Compare
       // at diagonal precision, not at an arbitrary lift of d.
@@ -2612,6 +2764,13 @@ struct SliceSum {
   SymRef joinSquareTail(llvm::SmallVectorImpl<SymRef> &Common,
                         llvm::ArrayRef<SymRef> Rest, SymRef Full, SymRef Low,
                         SymRef R) {
+    // Preserve the already matched prefix for a possible second reading.
+    auto WithCommon = [&](SymRef Term) {
+      Common.push_back(Term);
+      auto Product = Ctx.mkMul(Common);
+      Common.pop_back();
+      return Product;
+    };
     // Prefer sharing L across several remaining products. If only
     // a single tail uses L, it may share a digit with the correction
     // instead. Do not distribute the unrelated factors of that tail.
@@ -2627,30 +2786,22 @@ struct SliceSum {
           Other.push_back(T);
       }
       if (Shared.size() == 1 && Other.empty() && Ctx.op(R) == SymOp::Add) {
-        for (auto T : llvm::to_vector(Ctx.operands(R))) {
-          Common.push_back(T);
-          Shared.push_back(Ctx.mkMul(Common));
-          Common.pop_back();
-        }
-        Common.push_back(Full);
-        return Ctx.mkAdd(Ctx.mkMul(Common),
+        for (auto T : llvm::to_vector(Ctx.operands(R)))
+          Shared.push_back(WithCommon(T));
+        return Ctx.mkAdd(WithCommon(Full),
                          Ctx.mkMul(Low, factor(Ctx.mkAdd(Shared))));
       }
       if (Shared.size() > 1) {
-        auto Factors = llvm::to_vector(Common);
-        Factors.push_back(R);
-        Common.push_back(Full);
-        auto Folded = Ctx.mkAdd(Ctx.mkMul(Factors), factor(Ctx.mkAdd(Shared)));
+        auto Folded = Ctx.mkAdd(WithCommon(R), factor(Ctx.mkAdd(Shared)));
         Other.push_back(Ctx.mkMul(Low, Folded));
-        Other.push_back(Ctx.mkMul(Common));
+        Other.push_back(WithCommon(Full));
         return Ctx.mkAdd(Other);
       }
     }
     auto Inner = Ctx.mkAdd(Full, Ctx.mkMul(Low, R));
     if (auto Scale = outerScale(Full); Scale && Scale == outerScale(R))
       Inner = factor(Inner, 0, true);
-    Common.push_back(Inner);
-    auto Body = Ctx.mkMul(Common);
+    auto Body = WithCommon(Inner);
     if (Rest.empty())
       return Body;
     if (Rest.size() == 1 && outerScale(Body) &&

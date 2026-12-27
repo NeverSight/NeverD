@@ -2720,6 +2720,150 @@ TEST(SymMBAObservedWindow, DoesNotCancelAPaddedFactorAgainstItsScale) {
       ASSERT_EQ(Plan.evalU64({I, J}), 8 * (I & J & 1));
 }
 
+TEST(SymMBAObservedWindow, SharesTheMatchedSignedSquareAcrossBothReadings) {
+  constexpr unsigned W = 5;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+  auto K = [&](unsigned N) { return C.mkConst(W, N); };
+  auto Low = C.mkAnd(Y, K(1));
+  auto Middle = C.mkSExt(C.mkExtract(Y, 1, 3), W);
+  auto High = C.mkLShr(Y, K(4));
+  auto Common = C.mkMul({X, X, Z});
+  auto Root = C.mkAdd(
+      {C.mkMul({K(3), Low, Middle, Z}), C.mkMul({K(22), Common, Low, Middle}),
+       C.mkMul({K(13), Common, Low, Low}), C.mkMul({K(16), Common, Low, High}),
+       C.mkMul({K(20), Common, Middle, Middle})});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_LE(R.SizeAfter, 39u);
+  EXPECT_LT(R.Work, 96u);
+  SymEvalPlan Plan(C, R.Expr);
+  for (unsigned A = 0; A < 32; ++A)
+    for (unsigned B = 0; B < 32; ++B) {
+      auto L = B & 1;
+      auto M = ((B >> 1) & 7) - ((B & 8) ? 8u : 0u);
+      auto P = 13 * L * L + 16 * L * (B >> 4) + 22 * L * M + 20 * M * M;
+      for (unsigned D = 0; D < 32; ++D)
+        ASSERT_EQ(Plan.evalU64({A, B, D}), (D * (A * A * P + 3 * L * M)) & 31);
+    }
+}
+
+TEST(SymMBAObservedWindow, RebuildsOnlyTheUpperSquareOfOverlappingDigits) {
+  constexpr unsigned W = 8;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto K = [&](unsigned N) { return C.mkConst(W, N); };
+  // L and M both include bit one. The M*H and H*H weights discard
+  // sign fill but the odd L*H weight observes it.
+  auto L = C.mkAnd(Y, K(3));
+  auto M = C.mkZExt(C.mkExtract(Y, 1, 2), W);
+  auto G = C.mkLShr(Y, K(3)), H = C.mkAShr(Y, K(3));
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  for (unsigned Mixed : {96u, 97u}) {
+    auto Source =
+        C.mkAdd({C.mkMul({K(3), X, L, L}), C.mkMul({K(12), X, M, M}),
+                 C.mkMul({K(23), X, L, M}), C.mkMul({K(17), X, L, H}),
+                 C.mkMul({K(Mixed), X, M, G}), C.mkMul({K(192), X, H, G})});
+    auto R = simplifyMBADeep(C, Source, Opts);
+    if (Mixed == 96) {
+      EXPECT_LE(R.SizeAfter, 33u);
+      EXPECT_LT(R.Work, 64u);
+    }
+    SymEvalPlan Plan(C, R.Expr);
+    for (unsigned B = 0; B < 256; ++B) {
+      auto Low = B & 3, Mid = (B >> 1) & 3, High = B >> 3;
+      auto Signed = High - ((B & 128) ? 32u : 0u);
+      auto P = Low * (3 * Low + 23 * Mid + 17 * Signed) + 12 * Mid * Mid +
+               Mixed * Mid * High + 192 * Signed * High;
+      for (unsigned A = 0; A < 256; ++A)
+        ASSERT_EQ(Plan.evalU64({A, B}), (A * P) & 255);
+    }
+  }
+}
+
+TEST(SymMBAObservedWindow, ProjectsTheLastTwoBitsOfAnOverlappingDiagonal) {
+  constexpr unsigned W = 8;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto K = [&](unsigned N) { return C.mkConst(W, N); };
+  auto L = C.mkAnd(Y, K(15));
+  auto M = C.mkZExt(C.mkExtract(Y, 3, 2), W);
+  auto H = C.mkAShr(Y, K(5));
+  auto Root = C.mkAdd({C.mkMul({K(187), X, L, H}), C.mkMul({K(192), X, M, M}),
+                       C.mkMul({K(119), X, L, L}), C.mkMul({K(115), X, L, M})});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_LE(R.SizeAfter, 29u);
+  SymEvalPlan Plan(C, R.Expr);
+  for (unsigned B = 0; B < 256; ++B) {
+    auto Low = B & 15, Mid = (B >> 3) & 3;
+    auto High = (B >> 5) - ((B & 128) ? 8u : 0u);
+    auto P = Low * (119 * Low + 115 * Mid + 187 * High) + 192 * Mid * Mid;
+    for (unsigned A = 0; A < 256; ++A)
+      ASSERT_EQ(Plan.evalU64({A, B}), (A * P) & 255);
+  }
+}
+
+TEST(SymMBAObservedWindow, PreservesOffCutWeightsAcrossWideSquareLimbs) {
+  for (unsigned W : {65u, 129u, 257u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    const unsigned A = W / 4 + 1, B = 3 * W / 8;
+    auto Bit = [&](unsigned I) { return llvm::APInt::getOneBitSet(W, I); };
+    auto Prefix = llvm::APInt::getLowBitsSet(W, A);
+    auto Mask = Prefix ^ Bit(A - 2);
+    auto L = C.mkAnd(Y, C.mkConst(Mask));
+    auto M = C.mkZExt(C.mkExtract(Y, A, B - A), W);
+    auto H = C.mkAShr(Y, C.mkConst(W, B)), U = C.mkLShr(Y, C.mkConst(W, B));
+    auto Cell = [&](const llvm::APInt &K, SymRef F, SymRef G) {
+      return C.mkMul({C.mkConst(K), X, F, G});
+    };
+    // Distinct low and upper scales. A middle-limb correction multiplies
+    // M*H, not U*H; a second perturbation must survive independently.
+    auto J = Bit(W - 1 - 2 * A) + 11;
+    auto Sign = Bit(W - 1), Witness = Bit(B) | Bit(A) | Bit(A - 2) | 1;
+    for (unsigned Faults : {0u, 1u, 2u}) {
+      SCOPED_TRACE(Faults);
+      auto Cross = Faults ? Bit(W / 2) : llvm::APInt(W, 0);
+      // A negative correction keeps the sign fill in M*H observable.
+      if (Faults && W == 65)
+        Cross.setAllBits();
+      auto Top = Faults == 2 ? Sign : llvm::APInt(W, 0);
+      auto Root =
+          C.mkAdd({Cell(llvm::APInt(W, 3), L, L), Cell(llvm::APInt(W, 7), L, M),
+                   Cell(llvm::APInt(W, 5), L, H), Cell(J.shl(2 * A), M, M),
+                   Cell(J.shl(A + B + 1) + Cross, M, H),
+                   Cell(J.shl(2 * B) + Top, U, H)});
+      MBAOptions Opts;
+      Opts.VerifySamples = 0;
+      Opts.MaxWork = Faults ? 512 : 128;
+      auto R = simplifyMBADeep(C, Root, Opts);
+      EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+      EXPECT_LT(R.Work, Opts.MaxWork);
+      EXPECT_LT(R.SizeAfter, R.SizeBefore);
+      if (Faults < 2)
+        EXPECT_LE(R.SizeAfter, Faults ? 43u : 33u);
+      SymEvalPlan Plan(C, R.Expr);
+      for (const auto &V :
+           {Witness, Witness | Sign, llvm::APInt::getAllOnes(W)}) {
+        auto Low = V & Mask, Upper = V & ~Prefix;
+        auto Mid = V.extractBits(B - A, A).zext(W), High = V.ashr(B);
+        auto Line = Low * 3 + Mid * 7 + High * 5;
+        auto Expected = Low * Line + J * Upper * Upper + Cross * Mid * High +
+                        Top * V.lshr(B) * High;
+        ASSERT_EQ(Plan.eval({llvm::APInt(W, 3), V}), Expected * 3);
+      }
+    }
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

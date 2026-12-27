@@ -26832,9 +26832,22 @@ cheaper. If the weight of `L H` is precisely `K << b` modulo the word
 width, then `K L^2 + (K << b) L H` is `K L` times the original word
 with its middle bits cleared. Any sign fill from the high shift
 disappears on realignment. An unmatched weight stays in the row.
+Both readings of a signed square reuse the matched factors. A diagonal
+observed through at most two low bits needs just the parity of its digit.
 
-The row check reads the weights together, one limb at a time. It checks
-every bit of a reused low mask and carries two independent borrows when
+If the low mask overlaps `S` or has a hole, `Y = L + S` no longer
+holds. The low row can still be written as `L (K L + C M + D H)`,
+keeping the original shift for `H`. Independently, the upper square
+contributes `J S^2` when its three weights match, including any absent
+terms. This path uses block comparisons of the complete literals, not
+the two borrow chains. A single differing wide coefficient can be
+retained on its original product. In subtracting the weights, equal
+leading and trailing bits cancel; one extra bit above the differing
+interval preserves the sign unless the interval already reaches the
+word boundary. Two mismatches reject that reconstruction.
+
+The full-word route checks every bit of a reused low mask. It reads
+the weights one limb at a time and carries two independent borrows when
 subtracting the contributions of `K Y^2` to `L M` and `L H`. These
 corrections combine into `r L S` only if the first is divisible by
 `2^a` and shifting it by `b-a` gives the second. With `d = J - K`,
