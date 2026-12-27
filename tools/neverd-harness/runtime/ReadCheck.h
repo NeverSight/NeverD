@@ -96,9 +96,12 @@ public:
   /// Only an explicit single-key lookup can identify a receipt without
   /// trusting a reference supplied by the model.
   bool canCite() const { return ExplicitKey && graph(); }
+  /// Formatting reminders for a completely parsed operation, not a result.
+  QString answerGuidance() const;
   /// Only query terms and table structure, not a selected row or value.
   /// Optionally distinguish shared IDs by physical column.
-  QString citationAnchor(bool separateRoles = false) const;
+  enum class Anchor { Query, Roles, Lean };
+  QString citationAnchor(Anchor style = Anchor::Query) const;
   Comparison citedConclusion(const QString &answer,
                              const QString &citation) const;
   static QString previousValue(const QString &answer);

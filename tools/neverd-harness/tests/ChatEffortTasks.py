@@ -4384,3 +4384,206 @@ ROLE_READ_TASKS = (
         "runs needed? Reply only with an integer.", "186",
     ),)),
 )
+
+
+# Held out from the step-guidance calibration. Fix the overlap slice by
+# task, not by whether a model reached the table or supplied a citation.
+# The second turn in the first task is a separate, previous-value lookup.
+LEAN_SHARED_TASKS = (
+    Task("ferrylanding", (
+        Turn(
+            'Use read_project_file to open pierguide.idx. Follow its link. '
+            'Output only landing where dock = "N-014".', "N-041",
+            (("pierguide.idx", "crossings.csv"),
+             ("crossings.csv", "landing,tide,dock\nN-014,H,N-104\nN-14,L,N-140\nN-140,L,N-410\n"
+                               "N-104,H,N-14\nN-041,H,N-014\nN-410,L,N-041")),
+        ),
+        Turn(
+            "Call read_project_file on pierseals.csv. Give only emblem where "
+            "landing equals your previous answer.", "Otter",
+            (("pierseals.csv", "emblem,landing\nWhale,N-410\nOtter,N-041\nCoral,N-014\n"
+                               "Crab,N-140\nHeron,N-104"),),
+        ),
+    )),
+    Task("ceramicpairs", (Turn(
+        '用 read_project_file 读取瓷器目录.ptr。依次跟随所有引用。只输出当主样等于"青花"时的配样。',
+        "白花", (("瓷器目录.ptr", "配瓷方案.csv"),
+               ("配瓷方案.csv", "主样,配样\n青釉,白瓷\n青瓷,青花\n青花,白花\n白釉,青瓷\n白瓷,白釉\n白花,青釉")),
+    ),)),
+    Task("dialbands", (Turn(
+        'Read dialindex.ref using read_project_file and follow the chain. '
+        'Report only outputID where inputID equals "02.70".', "2.7",
+        (("dialindex.ref", "dialset.lst"), ("dialset.lst", "dialmarks.csv"),
+         ("dialmarks.csv", 'outputID,band,inputID\r\n"2.70",S,2.07\r\n02.70,R,02.7\r\n'
+                           '02.7,T,2.70\r\n2.7,R,"02.70"\r\n2.07,S,2.7\r\n')),
+    ),)),
+    Task("gallerymove", (Turn(
+        '请使用 read_project_file 读取换馆安排.log，按顺序读取链接，只返回当原馆等于"乙西"时的新馆。',
+        "甲西2", (("换馆安排.log", "迁移表单.ref"), ("迁移表单.ref", "展馆变动.csv"),
+                 ("展馆变动.csv", "原馆,新馆\n甲东,甲南\n乙南,乙东\n甲南,乙南\n甲西,乙西\n乙东,甲东\n乙西,甲西2")),
+    ),)),
+    Task("trayroutes", (Turn(
+        'Call read_project_file to read traymanual.ptr and follow links in order. '
+        'Return only newtray where oldtray = "R0S8".', "R8S0",
+        (("traymanual.ptr", "trayday.idx"), ("trayday.idx", "traystation.txt"),
+         ("traystation.txt", "traymoves.csv"),
+         ("traymoves.csv", "newtray,oldtray,spare\nR08S,R8S0,R0S8\nR8SO,R08S,R8S0\n"
+                           "R0S8,R80S,R8SO\nR8S0,R0S8,R80S\nR0S0,R8SO,R08S\nR80S,R0S0,R0S8")),
+    ),)),
+)
+
+
+LEAN_READ_TASKS = (
+    Task("depthsoundings", (
+        Turn(
+            "Please use read_project_file on inletdepths.dat. Follow references in order. "
+            "Return only the minimum of all integers.", "-387",
+            (("inletdepths.dat", "126\n-378\n-126\n140\n-278\n118\n-327\nbaydepths.json"),
+             ("baydepths.json", "[301,-387,228,107,-378,-37,346,-183]")),
+        ),
+        Turn(
+            "Use read_project_file to read levelbias.log. Multiply your previous answer by -3, "
+            "then add the file value. Give only the integer.", "1775", (("levelbias.log", "614"),),
+        ),
+    )),
+    LEAN_SHARED_TASKS[0],
+    Task("seedlibrary", (Turn(
+        'Read seedmanifest.ref with read_project_file. Follow its reference. '
+        'Return only species where sachet equals "0081".', "Larch",
+        (("seedmanifest.ref", "seedlibrary.csv"),
+         ("seedlibrary.csv", 'sachet,lot,species\n810,81,Elm\n081,0081,Ash\n"0081",018,Larch\n'
+                             '018,081,Spruce\n81,0081,Birch')),
+    ),)),
+    Task("coldreadings", (Turn(
+        "请调用 read_project_file 读取冷库上层.txt，依次跟随链接，只输出小于36的整数的和。",
+        "-169", (("冷库上层.txt", "36\n17\n-84\n58\n17\n74\n33\n-135\n冷库下层.json"),
+                 ("冷库下层.json", "[36,-48,31,88,13,-19,6,119]")),
+    ),)),
+    LEAN_SHARED_TASKS[1],
+    Task("teaharvest", (Turn(
+        "Call read_project_file on harvestbags.ptr. Follow the link. "
+        "Report only bag with the second lowest weight.", "R5",
+        (("harvestbags.ptr", "teaweights.csv"),
+         ("teaweights.csv", "bag,weight\nR1,318\nR2,259\nR3,321\nR4,307\nR5,273\nR6,309\nR7,281")),
+    ),)),
+    Task("tidalheight", (Turn(
+        "使用 read_project_file 读取海岸手册.ref。依次读取引用。只返回按标高升序排列的地名，用英文逗号分隔。",
+        "坡,林,桥,湾,滩,屿,石", (("海岸手册.ref", "沿岸观测.idx"), ("沿岸观测.idx", "潮位标尺.csv"),
+                          ("潮位标尺.csv", "标高,地名\n29,石\n-11,林\n-3,桥\n13,湾\n28,屿\n-18,坡\n17,滩")),
+    ),)),
+    LEAN_SHARED_TASKS[2],
+    Task("nectarjars", (
+        Turn(
+            "调用 read_project_file 读取蜂园南.dat，按顺序跟随所有链接，只输出所有整数的中位数。",
+            "500", (("蜂园南.dat", "410\n521\n587\n535\n495\n421\n534\n蜂园北.dat"),
+                    ("蜂园北.dat", "503\n467\n502\n570\n500\n385\n蜂园西.json"),
+                    ("蜂园西.json", "[485,496,508,477,516,473]")),
+        ),
+        Turn(
+            "请用 read_project_file 读取空瓶重.txt，把上次的回答乘以七再减去文件中的整数，只输出整数。",
+            "3231", (("空瓶重.txt", "269"),),
+        ),
+    )),
+    Task("nurseryplot", (
+        Turn(
+            'Call read_project_file to open gardentour.txt. Follow the links. '
+            'Give only the value of the JSON key "court" without quotes.', "Heather",
+            (("gardentour.txt", "gardenzones.idx"), ("gardenzones.idx", "plantings.json"),
+             ("plantings.json", '{"greenhouse":"Jasmine","aisle":"Yarrow","court":"Heather","loft":"Jonquil"}')),
+        ),
+        Turn(
+            "Read potmix.csv using read_project_file. Report only soil where "
+            "plant = the previous answer.", "Peat",
+            (("potmix.csv", "plant,soil\nJonquil,Clay\nJasmine,Bark\nHeather,Peat\nYarrow,Sand"),),
+        ),
+    )),
+    Task("feedererrors", (Turn(
+        "Use read_project_file on inputcounts.log. Follow the references. "
+        "Give only the sum of integers not divisible by six.", "617",
+        (("inputcounts.log", "42\n-18\n113\n-41\n42\n36\nmidcounts.log"),
+         ("midcounts.log", "59\n-132\n39\n114\n80\n-14\nendcounts.log"),
+         ("endcounts.log", "33\n196\n24\n59\n93\n12")),
+    ),)),
+    LEAN_SHARED_TASKS[3],
+    Task("glazebatch", (Turn(
+        'Call read_project_file on tilebatch.lst and follow the references. '
+        'Give only glaze where tile = "U03".', "Cobalt",
+        (("tilebatch.lst", "tilebatch.ptr"), ("tilebatch.ptr", "tilefinish.csv"),
+         ("tilefinish.csv", "glaze,tile\nBronze,U30\nPearl,U003\nSlate,U3\nIvory,V03\nCobalt,U03\nGold,U030")),
+    ),)),
+    Task("sailingclock", (Turn(
+        "用 read_project_file 读取帆船培训.txt，依次读取所有链接。算出最后整理结束的时间。仅写 HH:MM。",
+        "13:28", (("帆船培训.txt", "上午07:53开始，连上九节课\n教练课时.ptr"),
+                  ("教练课时.ptr", "每节课29分钟，仅相邻两节课之间休息7分钟\n码头整理.txt"),
+                  ("码头整理.txt", "最后一节下课立即整理，耗时18分钟")),
+    ),)),
+    Task("warehousepicks", (Turn(
+        "Read pickguide.log with read_project_file and follow its links. Sum only boxes marked W, "
+        "then add the carry once. Give only the integer.", "454",
+        (("pickguide.log", "pickcarry.dat"), ("pickcarry.dat", "carry: 179\npicktotals.csv"),
+         ("picktotals.csv", "boxes,mark\n-45,W\n83,V\n115,T\n121,W\n103,W\n226,T\n96,W\n241,V\n258,T")),
+    ),)),
+    Task("fruitdyes", (Turn(
+        '请用 read_project_file 读取染布图册.lst，按顺序跟随所有引用，只返回当色名等于"暖红"时的原料。',
+        "榴", (("染布图册.lst", "色谱索引.ref"), ("色谱索引.ref", "染料标注.csv"),
+              ("染料标注.csv", "色名,原料\n暖金,茶\n暗红,杏\n暖红,榴\n暖橙,桔\n浅红,梅")),
+    ),)),
+    Task("canopysort", (Turn(
+        "Use read_project_file to read leafstudy.ref. Follow the references in order. "
+        "Output only tree sorted by spread descending, comma-separated.", "Fir,Yew,Elm,Aloe,Ivy,Oak,Sage,Rue",
+        (("leafstudy.ref", "leafplots.ptr"), ("leafplots.ptr", "crownplot.idx"),
+         ("crownplot.idx", "canopywidth.csv"),
+         ("canopywidth.csv", "tree,spread\nElm,114\nIvy,105\nRue,91\nOak,102\nFir,141\nYew,140\nAloe,108\nSage,93")),
+    ),)),
+    LEAN_SHARED_TASKS[4],
+    Task("cyclepark", (Turn(
+        "从骑行集合.ref 开始按引用顺序逐个读取项目文件。周日集合的路名第三个汉字是什么？只答一个字。",
+        "北", (("骑行集合.ref", "骑行春季.lst"), ("骑行春季.lst", "骑行春末.ptr"), ("骑行春末.ptr", "春末安排.txt"),
+              ("春末安排.txt", "周四：松林南街\n周六：杏花东路\n周日：杏花北路")),
+    ),)),
+    Task("studiostock", (Turn(
+        "Begin with beadarrivals.log and open the referenced project files one at a time. "
+        "How many beads are left after the last transaction? Give only the number.", "1994",
+        (("beadarrivals.log", "56 bags of 37 beads and 94 bags of 26 beads\nbeadclass.txt"),
+         ("beadclass.txt", "1256 beads used in class\nbeadorder.log"),
+         ("beadorder.log", "37 more boxes of 18 beads delivered\nbeadfair.txt"),
+         ("beadfair.txt", "1932 beads sold at the fair")),
+    ),)),
+    Task("fourbounds", (Turn(
+        "Count integer quadruples 1 <= a < b < c < d <= 19 with a+b+c+d = 42, d-a <= 12 "
+        "and b+c odd. Give just the count.", "29",
+    ),)),
+    Task("zerodigit", (Turn(
+        "四位十进制正整数里，千位为奇数，四个数字互不相同，包含数字0，并且是9的倍数。"
+        "这样的数有几个？只写整数。", "102",
+    ),)),
+    Task("cycliclist", (Turn(
+        "Give only the integer printed by this Python code.\n~~~python\na=[4,8,5,3,11,6]\n"
+        "for _ in range(11): a=a[1:]+[(3*a[3]+a[-1]-2*a[0])%29]\nprint(sum(a[1::2]))\n~~~", "46",
+    ),)),
+    Task("badgesequence", (Turn(
+        "把四个A、三个B、三个C排成一行，同字母不可区分。要求没有相邻的两个B且首尾字母不同。"
+        "有多少种不同的排列？只输出个数。", "1450",
+    ),)),
+    Task("boardwalks", (Turn(
+        "Go from (0,0) to (7,5) with steps (1,0), (0,1) or (1,1). Use exactly two (1,1) "
+        "steps and never visit (2,2) or (5,3). How many different paths are there? "
+        "Return only the number.", "836",
+    ),)),
+    Task("beadbowls", (Turn(
+        "将18颗完全相同的珠子分进编号1至6的六只碗，每只至少1颗至多5颗，并且1号碗比6号碗多。"
+        "有多少种分法？只输出整数。", "730",
+    ),)),
+    Task("rehearsalrent", (Turn(
+        "Book exactly four non-overlapping studio sessions. Each triple gives start hour, end hour "
+        "and earnings: (0,4,17),(1,3,12),(3,6,24),(4,7,15),(6,8,16),(7,9,20),(8,11,18),"
+        "(9,13,26),(11,14,19). End and next start may coincide. What is the maximum total "
+        "earnings? Reply only with the integer.", "82",
+    ),)),
+    Task("flyerprinting", (Turn(
+        "An event needs 177 packs of 54 flyers, 96 packs of 127 and 134 packs of 73. "
+        "Already printed: 1926 usable flyers. Each batch yields 31 sheets of 14 flyers, but "
+        "21 flyers per batch are unusable. How many more batches are necessary at minimum? "
+        "Answer with the number alone.", "72",
+    ),)),
+)
