@@ -918,6 +918,16 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         for path in macho_files:
             sign_macos(path)
 
+    # Prefer the skill staged with the input executable. Older staged layouts
+    # can be packaged using the current source tree's portable guide.
+    relative_skill = Path("skills/neverd-cli/SKILL.md")
+    skill = source_bin / relative_skill
+    if not skill.is_file():
+        skill = repo / "resources" / relative_skill
+    destination = dest_bin / relative_skill
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(skill, destination)
+
 
 def write_archive(payload: Path, archive: Path, platform_id: str) -> None:
     archive.parent.mkdir(parents=True, exist_ok=True)

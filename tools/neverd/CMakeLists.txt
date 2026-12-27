@@ -135,6 +135,8 @@ add_neverd_tool(neverd
   nlohmann_json::nlohmann_json
 )
 neverd_stage_json_notice(neverd)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCliSkill.cmake")
+neverd_stage_cli_skill(neverd)
 
 if(APPLE)
   target_link_libraries(neverd PRIVATE "-framework Security" "-framework CoreFoundation")
