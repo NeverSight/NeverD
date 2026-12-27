@@ -4001,12 +4001,11 @@ NativeFunctionIndex::NativeFunctionIndex(
     RelativeAt = relativeAddresses(Image);
   };
   const auto Inventory = [&] {
-    // An object file's undefined functions are declarations: the loader
-    // gives each a slot of no bytes for its calls to reach, and the route
-    // names those calls by their imports without writing a body.
-    indexListedNames(Functions, Lifetime,
-                     Image.IsRelocatable ? &Image.ObjectExternFunctionEntries
-                                         : nullptr);
+    // An object file's undefined functions are declarations, as are the
+    // imports a module's code branches to: the loader gives each a slot of no
+    // bytes for its calls to reach, and the route names those calls by their
+    // imports without writing a body.
+    indexListedNames(Functions, Lifetime, &Image.ObjectExternFunctionEntries);
     if (Ready)
       Ready(Listed);
   };
@@ -4285,10 +4284,11 @@ llvm::Error run(const BinaryImage &Image,
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
     // An object file's undefined function has a slot and no body.
-    if (Image.IsRelocatable && Image.ObjectExternFunctionEntries.count(*Only))
+    if (Image.ObjectExternFunctionEntries.count(*Only))
       return llvm::createStringError(
           llvm::inconvertibleErrorCode(),
-          "the object file declares the function at 0x" +
+          (Image.IsRelocatable ? "the object file declares the function at 0x"
+                               : "the module imports the function at 0x") +
               llvm::utohexstr(*Only, /*LowerCase=*/true) +
               " and does not define it: it has no body to read");
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
@@ -4387,8 +4387,7 @@ llvm::Error run(const BinaryImage &Image,
   // reach directly, as they reach a stub.
   for (const auto &[Address, Name] : Names.Imports)
     if (Image.isCodeAddress(Address) ||
-        (Image.IsRelocatable &&
-         Image.ObjectExternFunctionEntries.count(Address)))
+        Image.ObjectExternFunctionEntries.count(Address))
       Names.ImportStubs.push_back(Address);
   llvm::sort(Names.ImportStubs);
   // Where the loader's reads of immutable memory do not take the image's

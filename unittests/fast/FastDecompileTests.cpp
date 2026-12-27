@@ -9854,6 +9854,16 @@ TEST(FastDecompile, AnObjectsUndefinedFunctionsAreImportsWithoutABody) {
   EXPECT_EQ(llvm::toString(std::move(Declared)),
             "the object file declares the function at 0x100 and does not "
             "define it: it has no body to read");
+  // A module whose system relocates it as it loads it has such a slot for
+  // each function it imports.
+  Image.IsRelocatable = false;
+  EXPECT_EQ(fasttest::decompile(Image, Functions), Text);
+  llvm::Error Imported =
+      fast::fastDecompileFunction(Image, Functions, Strlen, Output);
+  ASSERT_TRUE(static_cast<bool>(Imported));
+  EXPECT_EQ(llvm::toString(std::move(Imported)),
+            "the module imports the function at 0x100 and does not define it: "
+            "it has no body to read");
 }
 
 TEST(FastDecompile, UsesThePlatformOfMappedX64Code) {

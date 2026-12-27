@@ -598,7 +598,7 @@ FunctionPrinter::Shown FunctionPrinter::constant(const ValueNode &N,
 bool FunctionPrinter::isImportSlot(uint64_t Address) const {
   // An object file's undefined function has a slot of no bytes that stands
   // for the function, not a pointer to it.
-  if (Image.IsRelocatable && Image.ObjectExternFunctionEntries.count(Address))
+  if (Image.ObjectExternFunctionEntries.count(Address))
     return false;
   return Image.getSegmentFor(Address) && !Image.isCodeAddress(Address);
 }

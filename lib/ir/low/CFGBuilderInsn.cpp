@@ -459,8 +459,7 @@ bool CFGBuilder::isTailCallTarget(va_t Target,
   // ObjectExterns owns undefined callable identities separately from executable
   // veneers and IAT storage. A relocated direct branch to one is an external
   // tail call even though no instruction bytes are allocated for that callee.
-  if (CurrentImg && CurrentImg->IsRelocatable &&
-      CurrentImg->ObjectExternFunctionEntries.count(Target))
+  if (CurrentImg && CurrentImg->ObjectExternFunctionEntries.count(Target))
     return true;
   if (CurrentImg && !CurrentImg->isFunctionEntryCandidateAt(Target))
     return false;

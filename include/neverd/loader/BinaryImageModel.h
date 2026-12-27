@@ -622,13 +622,13 @@ struct BinaryImage {
   /// Only a field disjoint from this complete set can be classified as an
   /// unrelocated numeric immediate; target-VA coincidence supplies no role.
   std::optional<std::set<va_t>> ObjectRelocationWriteBytes;
-  /// Relocation fields in the executable code of an ELF ET_REL object that
-  /// the loader left as the assembler wrote them, by mapped field VA, with the
-  /// relocation type: a type it does not model (a thread-local access, a MOVW
-  /// group), or a conditional branch whose field cannot reach its target.  An
-  /// instruction over such a field does not read as it will run, so CFG
-  /// lifting reports it as unsupported instead of lifting the unrelocated
-  /// bytes.
+  /// Relocation fields in the executable code of an ELF ET_REL object or of a
+  /// Wii U module that the loader left as the file has them, by mapped field
+  /// VA, with the relocation type: a type it does not model (a thread-local
+  /// access, a MOVW group), or a conditional branch whose field cannot reach
+  /// its target.  An instruction over such a field does not read as it will
+  /// run, so CFG lifting reports it as unsupported instead of lifting the
+  /// unrelocated bytes.
   std::map<va_t, uint32_t> UnappliedCodeRelocations;
   /// Virtual addresses that a relocation resolves to inside a WRITABLE data
   /// segment (.data/.bss), filled by the loader as it applies relocations.  The
@@ -794,9 +794,12 @@ struct BinaryImage {
   /// slot, historically a Mach-O stub); recording another executable spelling
   /// of the import must never repurpose that field.
   std::map<va_t, size_t> ImportStubIndices;
-  /// Callable identities synthesized for undefined functions of relocatable
-  /// objects by ObjectExterns. Their extern storage is not executable code or
-  /// an IAT pointer slot, but a relocated direct branch may tail-call them.
+  /// Callable identities synthesized by ObjectExterns for functions that code
+  /// branches to and another module defines: the undefined functions of a
+  /// relocatable object, and the imports of a module whose system relocates
+  /// each such branch as it loads it (a Wii U RPX or RPL). Their extern
+  /// storage is not executable code or an IAT pointer slot, but a relocated
+  /// direct branch may tail-call them.
   std::set<va_t> ObjectExternFunctionEntries;
   /// An undefined data symbol of a relocatable object, whose storage
   /// ObjectExterns places in the `extern` segment.  Another module defines
