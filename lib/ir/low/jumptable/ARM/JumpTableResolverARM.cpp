@@ -8,7 +8,8 @@
 /// ARM-family architecture-gated jump-table detectors:
 ///
 ///   - tryARMTableBranch      — ARM32 TBB/TBH table-branch pattern.
-///   - tryAArch64CompactTable — AArch64 compact and word-relative tables.
+///   - tryCompactTable        — AArch64 compact and word-relative tables, and
+///                              the compact tables of ARM code.
 ///
 /// These are the only architecture-specific table recognizers; the generic
 /// resolver framework and every pattern-based (architecture-neutral) strategy
@@ -239,7 +240,7 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
 }
 
 //===----------------------------------------------------------------------===//
-// tryAArch64CompactTable — AArch64 byte/halfword compact jump table
+// tryCompactTable — byte/halfword compact jump table
 //===----------------------------------------------------------------------===//
 
 /// Recognize the AArch64 compact-table dispatch clang emits for medium switch
@@ -253,11 +254,15 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
 ///
 /// Unlike the PIC word table the entry base (Xt) and the relative base (Xa)
 /// differ and the entry is scaled, so it needs TargetBase + entry*EntryScale.
-bool CFGBuilder::tryAArch64CompactTable(const BinaryImage &Img,
-                                        const InsnRecord &Rec,
-                                        JumpTableInfo &Info,
-                                        size_t *CandidateEvidenceBudget) const {
-  if (!CurrentImg || CurrentImg->Arch != Arch::AArch64)
+/// GCC's ARM code counts instructions from the one it reads PC in:
+///
+///   ldrb Rn, [Rt, Rk]             ; entry = table[k]
+///   add  pc, pc, Rn, lsl #2       ; target = PC + entry << 2
+bool CFGBuilder::tryCompactTable(const BinaryImage &Img, const InsnRecord &Rec,
+                                 JumpTableInfo &Info,
+                                 size_t *CandidateEvidenceBudget) const {
+  if (!CurrentImg ||
+      (CurrentImg->Arch != Arch::AArch64 && CurrentImg->Arch != Arch::ARM))
     return false;
 
   uint64_t TargetReg = InvalidVA;

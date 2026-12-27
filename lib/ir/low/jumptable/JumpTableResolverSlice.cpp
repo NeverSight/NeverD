@@ -42,6 +42,7 @@
 #include "neverd/ir/low/RegistrationSharedCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/PointerRelocation.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/solver/BitVectorSolver.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -3828,6 +3829,34 @@ int jumpTableAddressDef(const std::vector<LowOp> &Ops, int FromIdx,
                            });
 }
 
+std::optional<ValueUse> jumpAddressUse(llvm::ArrayRef<LowOp> Ops,
+                                       uint16_t PointerSize,
+                                       uint32_t InsnAlignment) {
+  int At = static_cast<int>(Ops.size()) - 1;
+  while (At >= 0 && Ops[At].Opcode != NdOp::INDIR_BR)
+    --At;
+  if (At < 0 || Ops[At].NumInputs < 1)
+    return std::nullopt;
+  ValueUse Address{Ops[At].Inputs[0], Ops[At].Addr, Ops[At].Seq};
+  const uint64_t Bits =
+      PointerSize < 8 ? (uint64_t{1} << (PointerSize * 8)) - 1 : ~uint64_t{0};
+  while (Address.Value.isTemp()) {
+    while (--At >= 0 && Ops[At].Output != Address.Value)
+      ;
+    if (At < 0 || Ops[At].NumInputs < 2 || !Ops[At].Inputs[1].isConst() ||
+        Ops[At].Output.Size != PointerSize ||
+        Ops[At].Inputs[0].Size != PointerSize)
+      break;
+    const uint64_t Constant = Ops[At].Inputs[1].Offset & Bits;
+    const bool Aligns =
+        Ops[At].Opcode == NdOp::INT_AND && (~Constant & Bits) < InsnAlignment;
+    if (!Aligns && (Ops[At].Opcode != NdOp::INT_ADD || Constant != 0))
+      break;
+    Address = {Ops[At].Inputs[0], Ops[At].Addr, Ops[At].Seq};
+  }
+  return Address;
+}
+
 /// Trace a nd-var backward through COPY chains to a plain register.
 uint64_t traceToRegister(const std::vector<LowOp> &Ops, int FromIdx, NdVar V) {
   for (int Depth = 0; Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
@@ -5245,7 +5274,7 @@ bool CFGBuilder::exactI386ModelZeroReaches(const LowOp &Use, int BaseSide,
 bool CFGBuilder::analyzeTableLoadAddr(
     const std::vector<LowOp> &Ops, int FromIdx, const NdVar &AddrV,
     uint64_t &BaseReg, uint64_t &IndexReg, bool &HasScaledIndex, uint64_t &Disp,
-    va_t *AddrAddVA, NdVar *IndexValue, va_t *IndexUseAddr, int *IndexUseSeq,
+    NdVar *IndexValue, va_t *IndexUseAddr, int *IndexUseSeq,
     JumpTableValueOccurrence *AddressOccurrence,
     JumpTableFrameAddressUse *FrameRuntimeBase) const {
   Disp = 0;
@@ -5280,12 +5309,6 @@ bool CFGBuilder::analyzeTableLoadAddr(
         *IndexUseAddr = CandidateUseAddr;
       if (IndexUseSeq)
         *IndexUseSeq = CandidateUseSeq;
-      // The base+index combining add: clang -O0 on ARM folds the scaled index
-      // into the base register here (`add rB,rB,idx,lsl#k`), so a caller that
-      // needs the *base* constant must fold rB before this add executes, not at
-      // the load (where rB already holds base+index).
-      if (AddrAddVA)
-        *AddrAddVA = Ops[AddIdx].Addr;
       if (AddressOccurrence)
         *AddressOccurrence = {Ops[AddIdx].Output, Ops[AddIdx].Addr,
                               Ops[AddIdx].Seq,
@@ -5307,8 +5330,9 @@ bool CFGBuilder::analyzeTableLoadAddr(
     if (!Ops[AddIdx].Inputs[Which].isConst())
       continue;
     uint64_t D = Ops[AddIdx].Inputs[Which].Offset;
-    int InnerIdx =
-        reachingDefIdx(Ops, AddIdx - 1, Ops[AddIdx].Inputs[1 - Which]);
+    const int InnerIdx =
+        jumpTableAddressDef(Ops, AddIdx - 1, Ops[AddIdx].Inputs[1 - Which],
+                            CurrentImg ? CurrentImg->getPointerSize() : 0);
     if (InnerIdx < 0 || Ops[InnerIdx].Opcode != NdOp::INT_ADD ||
         Ops[InnerIdx].NumInputs < 2)
       continue;
@@ -5562,6 +5586,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     QueryConstantAddresses->assign(Queries.size(), std::nullopt);
   if (!JumpTableProofContextComplete || !CurrentImg || Queries.empty())
     return Results;
+  const bool NumbersAreAddresses = CurrentImg->numbersAreAddresses();
   if (CandidateTargetsOverride && CandidateBranchesSharingTargets &&
       GraphWorkBudget) {
     const size_t Lookup =
@@ -6863,10 +6888,10 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
                                 IsTaken);
   };
 
-  auto supportsRelocatedLiteral = [&](uint16_t Size) {
+  auto supportsLiteral = [&](uint16_t Size) {
     return CurrentImg->isELF() && CurrentImg->Arch == Arch::ARM && Size == 4;
   };
-  auto relocatedLiteralValue = [&](va_t Slot, uint16_t Size) -> ResolverValue {
+  auto literalValue = [&](va_t Slot, uint16_t Size) -> ResolverValue {
     // ARM ELF materializes a data/code address as
     //   ldr rN, [pc, #literal]
     //   add rN, pc, rN
@@ -6874,8 +6899,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     // pointer; it is a relocation-authenticated fragment whose owner is the
     // relocation symbol.  Preserve that owner so the exact ADD below can
     // complete the address without treating an arbitrary integer literal as
-    // relocation evidence.
-    if (!supportsRelocatedLiteral(Size))
+    // relocation evidence.  A word no relocation writes is the number it holds.
+    if (!supportsLiteral(Size))
       return {};
     if (!consumeEvidence(CurrentImg->Segments.size()))
       return {};
@@ -6897,9 +6922,17 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
                                    : CurrentImg->Relocations.size()) ||
         Ambiguous)
       return {};
-    const RelocationEntry *Relocation =
-        First != Last ? &CurrentImg->Relocations[First->second] : nullptr;
-    if (!Relocation || Relocation->SymbolName.empty())
+    if (First == Last) {
+      const auto Number =
+          readImmutableBranchScalar(*CurrentImg, Slot, Size, GraphWorkBudget);
+      return Number
+                 ? budgetedResolverConstant(*Number, Size,
+                                            ConstantAddressProvenance::Scalar,
+                                            InvalidVA, consumeEvidence)
+                 : ResolverValue();
+    }
+    const RelocationEntry *Relocation = &CurrentImg->Relocations[First->second];
+    if (Relocation->SymbolName.empty())
       return {};
     if (!consumeSymbolNameLookup(Relocation->SymbolName))
       return {};
@@ -8923,13 +8956,16 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
                                             std::move(ScalarModelOrigin));
           }
         }
-      } else if (ActiveValueQuery && ActiveValueQuery->FoldScalarConstantOps &&
+      } else if (((ActiveValueQuery &&
+                   ActiveValueQuery->FoldScalarConstantOps) ||
+                  NumbersAreAddresses) &&
                  (Def.Opcode == NdOp::INT_AND || Def.Opcode == NdOp::INT_OR ||
                   Def.Opcode == NdOp::INT_LEFT) &&
                  Def.NumInputs >= 2 && Def.Output.Size != 0 &&
                  Def.Output.Size <= sizeof(uint64_t)) {
         // Materialized scalar masks often span several instructions (for
-        // example, two immediate halves joined by a shift and OR). Prove
+        // example, two immediate halves joined by a shift and OR), and so
+        // does the address of a table in an image that is not moved. Prove
         // their exact value at the queried use instead of trusting a linear
         // prefix fold that cannot account for alternate control-flow paths.
         ResolverResult Left = applyNumericOperandRole(
@@ -9142,15 +9178,13 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           }
           return AddressValue.Kind == ResolverResultKind::Value;
         };
-        if (!Full && !HasFrameSlot &&
-            supportsRelocatedLiteral(Def.Output.Size)) {
+        if (!Full && !HasFrameSlot && supportsLiteral(Def.Output.Size)) {
           resolveLoadAddress();
           if (AddressValue.Kind == ResolverResultKind::Value &&
               AddressValue.Value &&
               AddressValue.Value->K == ResolverValueExpr::Kind::Constant &&
               isExactAddressProvenance(AddressValue.Value->Provenance))
-            Full = relocatedLiteralValue(AddressValue.Value->Constant,
-                                         Def.Output.Size);
+            Full = literalValue(AddressValue.Value->Constant, Def.Output.Size);
         }
         if (HasFrameSlot) {
           ResolverResult Loaded =
@@ -9685,8 +9719,12 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       return false;
     if (!Value || !Allowed || Value->K != ResolverValueExpr::Kind::Constant ||
         Allowed->K != ResolverValueExpr::Kind::Constant ||
-        Value->Size != Allowed->Size || Value->Constant != Allowed->Constant ||
-        !isExactAddressProvenance(Value->Provenance) ||
+        Value->Size != Allowed->Size || Value->Constant != Allowed->Constant)
+      return false;
+    if (NumbersAreAddresses && !Value->ScalarModelOrigin &&
+        !Allowed->ScalarModelOrigin)
+      return true;
+    if (!isExactAddressProvenance(Value->Provenance) ||
         !isExactAddressProvenance(Allowed->Provenance))
       return false;
     // A generic exact-address anchor intentionally has no object owner.  When
@@ -11368,7 +11406,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       }
       if (!Proposed || Proposed->K != ResolverValueExpr::Kind::Constant ||
           Proposed->Size != CurrentImg->getPointerSize() ||
-          !isExactAddressProvenance(Proposed->Provenance) ||
+          (!NumbersAreAddresses &&
+           !isExactAddressProvenance(Proposed->Provenance)) ||
           Proposed->ScalarModelOrigin)
         continue;
       if (!consumeEvidence(3)) {
@@ -12016,8 +12055,8 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
     // not be reinterpreted as a relative offset.  Conversely, a relative or
     // compact table begins with an entry-sized offset whose declared
     // extension/scale/anchor transform must be observed before publication.
-    if (!Info.IsRelative && TargetLoad->Output.Size != PointerSize)
-      return false;
+    // An absolute entry narrower than a pointer, as 64-bit RISC-V code at low
+    // addresses keeps them, must be seen to be extended.
     if (!consumeWork())
       return false;
     LexicalTransformBegin = std::min(LexicalTransformBegin, TargetLoad->Addr);
@@ -12027,9 +12066,9 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
   }
 
   uint8_t RequiredState = TargetRaw;
+  if (Info.EntrySize < PointerSize)
+    RequiredState |= TargetExtended;
   if (Info.IsRelative) {
-    if (Info.EntrySize < PointerSize)
-      RequiredState |= TargetExtended;
     if (Info.EntryScale > 1)
       RequiredState |= TargetScaled;
     RequiredState |= TargetAnchored;
@@ -12204,8 +12243,7 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
             if (Op.NumInputs >= 1) {
               uint8_t Next = State;
               if (Op.Inputs[0].Size < Op.Output.Size) {
-                if (!Info.IsRelative || Info.IsSigned ||
-                    !(RequiredState & TargetExtended) ||
+                if (Info.IsSigned || !(RequiredState & TargetExtended) ||
                     (State & (TargetScaled | TargetAnchored)) ||
                     Op.Output.Size > PointerSize)
                   break;
@@ -12231,8 +12269,7 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
             break;
           case NdOp::INT_ZEXT:
           case NdOp::INT_SEXT:
-            if (Op.NumInputs >= 1 && Info.IsRelative &&
-                (RequiredState & TargetExtended) &&
+            if (Op.NumInputs >= 1 && (RequiredState & TargetExtended) &&
                 !(State & (TargetScaled | TargetAnchored)) &&
                 Op.Inputs[0].Size < Op.Output.Size &&
                 Op.Output.Size <= PointerSize &&
@@ -12466,7 +12503,8 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
   auto FinalAlternatives = alternativesFor(RequiredState);
   if (!FinalAlternatives || FinalAlternatives->empty())
     return false;
-  if (IndirectBranch->Inputs[0].Size != PointerSize)
+  const auto Address = jumpAddressUse(Rec.Ops, PointerSize, getInsnAlignment());
+  if (!Address || Address->Value.Size != PointerSize)
     return false;
   for (const JumpTableValueOccurrence &Alternative : *FinalAlternatives) {
     if (!consumeWork())
@@ -12484,9 +12522,9 @@ bool CFGBuilder::branchTargetDependsOnTableLoad(
   if (!ensureAppendCapacity(FinalQueries))
     return false;
   JumpTableValueQuery FinalQuery;
-  FinalQuery.Candidate = IndirectBranch->Inputs[0];
-  FinalQuery.UseAddr = IndirectBranch->Addr;
-  FinalQuery.UseSeq = IndirectBranch->Seq;
+  FinalQuery.Candidate = Address->Value;
+  FinalQuery.UseAddr = Address->Addr;
+  FinalQuery.UseSeq = Address->Seq;
   FinalQuery.UseDefinedAlternativesAsOccurrenceRoots =
       UsedLexicalTargetRegion || UseDefinedAlternativesAsRoots;
   FinalQuery.AllowPrivateFrameMemoryAcrossCalls =

@@ -246,7 +246,7 @@ std::optional<va_t> decodeTableEntry(const uint8_t *P, uint16_t EntrySize,
   if (IsRelative)
     return static_cast<va_t>(((BaseAddr & AddressMask) + Entry) & AddressMask);
 
-  return Raw & AddressMask;
+  return static_cast<va_t>(Entry & AddressMask);
 }
 
 std::optional<va_t> canonicalizeAbsoluteTableCodeTarget(const BinaryImage &Img,
@@ -374,11 +374,12 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
     if (const auto Mode = Info.boundedExchangeMode()) {
       // BX and A32 ALUWritePC select the state from the sum, not the
       // displacement. A mixed table cannot carry one mode per branch.
-      const auto Canonical = armExchangeTarget(Img, Target, *Mode);
+      const auto Canonical =
+          armExchangeTarget(Img, Info.KeepsState ? Target | 1 : Target, *Mode);
       if (!Canonical)
         return {};
       Target = *Canonical;
-    } else if (Info.RelativeExchangeMode == InstructionMode::Thumb) {
+    } else if (Info.IsRelative && Info.ExchangeMode == InstructionMode::Thumb) {
       return {};
     } else if (!Info.IsRelative && !Info.HasTargetBase) {
       std::optional<va_t> Canonical =

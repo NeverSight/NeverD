@@ -180,7 +180,7 @@ void CFGBuilder::detectNormalization(const InsnRecord &Rec,
     int IndexUseSeq = -1;
     bool Scaled = false;
     if (!analyzeTableLoadAddr(BlockOps, I - 1, AddrV, BaseReg, IdxReg, Scaled,
-                              LoadDisp, nullptr, &IndexValue, &IndexUseAddr,
+                              LoadDisp, &IndexValue, &IndexUseAddr,
                               &IndexUseSeq)) {
       // analyzeTableLoadAddr requires a *register* base (`base + index*scale`).
       // A non-PIC absolute table folds the base to a constant in the dispatch

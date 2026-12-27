@@ -325,6 +325,73 @@ static bool lastWriteReloadsFrameCell(const std::vector<LowOp> &Ops, int Before,
   return false;
 }
 
+/// How an entry becomes the address its jump goes to.
+enum class EntryUse { Other, Whole, SignExtended, ZeroExtended };
+
+/// Whether the word \p Load reads is the address \p Jump goes to: only copies,
+/// and one extension of a word narrower than a pointer, stand between the two.
+static EntryUse entryUse(const std::vector<LowOp> &Ops, int Load,
+                         const std::optional<ValueUse> &Jump) {
+  if (!Jump)
+    return EntryUse::Other;
+  EntryUse Use = EntryUse::Whole;
+  int At = static_cast<int>(Ops.size()) - 1;
+  while (At >= 0 && (Ops[At].Addr != Jump->Addr || Ops[At].Seq != Jump->Seq))
+    --At;
+  NdVar Value = Jump->Value;
+  for (int Depth = 0; Depth < limits::kMaxQuasiCopyDepth; ++Depth) {
+    if (!Value.isReg() && !Value.isTemp())
+      break;
+    At = reachingDefIdx(Ops, At - 1, Value);
+    if (At <= Load)
+      return At == Load && Ops[At].Output == Value ? Use : EntryUse::Other;
+    const LowOp &Def = Ops[At];
+    if (Def.NumInputs < 1 || Def.Output != Value)
+      break;
+    if (Def.Opcode == NdOp::INT_SEXT || Def.Opcode == NdOp::INT_ZEXT) {
+      if (Use != EntryUse::Whole)
+        break;
+      Use = Def.Opcode == NdOp::INT_SEXT ? EntryUse::SignExtended
+                                         : EntryUse::ZeroExtended;
+    } else if (Def.Opcode != NdOp::COPY || Def.Inputs[0].Size != Value.Size) {
+      break;
+    }
+    Value = Def.Inputs[0];
+  }
+  return EntryUse::Other;
+}
+
+/// The table a load at \p Address reads when its base is a number inside the
+/// address itself (`mov table(,%rax,8), %rax`), with the scaled index.
+struct FixedBaseLoad {
+  va_t Table = InvalidVA;
+  uint64_t IndexReg = InvalidVA;
+  ValueUse Index;
+  int Add = -1;
+};
+static std::optional<FixedBaseLoad> fixedBaseLoad(const std::vector<LowOp> &Ops,
+                                                  int Load,
+                                                  const NdVar &Address,
+                                                  uint16_t PointerSize) {
+  const int Add = jumpTableAddressDef(Ops, Load - 1, Address, PointerSize);
+  if (Add < 0 || Ops[Add].Opcode != NdOp::INT_ADD || Ops[Add].NumInputs < 2)
+    return std::nullopt;
+  for (int Side = 0; Side < 2; ++Side) {
+    if (!Ops[Add].Inputs[Side].isConst())
+      continue;
+    FixedBaseLoad Read;
+    Read.IndexReg =
+        scaledIndexReg(Ops, Add - 1, Ops[Add].Inputs[1 - Side],
+                       &Read.Index.Value, &Read.Index.Addr, &Read.Index.Seq);
+    if (Read.IndexReg == InvalidVA)
+      continue;
+    Read.Table = Ops[Add].Inputs[Side].Offset;
+    Read.Add = Add;
+    return Read;
+  }
+  return std::nullopt;
+}
+
 bool CFGBuilder::tryCrossInstrRelativeTable(
     const BinaryImage &Img, const InsnRecord &Rec, JumpTableInfo &Info,
     size_t *CandidateEvidenceBudget) const {
@@ -378,7 +445,6 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   bool CrossBlockReloc = false;
   int LoadIdx = -1;
   uint64_t Disp = 0;
-  va_t CrossBlockAddVA = InvalidVA;
   JumpTableValueOccurrence AddressOccurrence;
   JumpTableFrameAddressUse FrameRuntimeBase;
   auto RecordLoadedEntryExtensions = [&](const std::vector<LowOp> &Ops,
@@ -446,12 +512,40 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
     if (!AddrV.isReg() && !AddrV.isTemp())
       continue;
     if (analyzeTableLoadAddr(BlockOps, I - 1, AddrV, BaseReg, IndexReg,
-                             HasScaledIndex, Disp, nullptr, &IndexValueAtUse,
+                             HasScaledIndex, Disp, &IndexValueAtUse,
                              &IndexUseAddr, &IndexUseSeq, &AddressOccurrence,
                              &FrameRuntimeBase)) {
       LoadWidth = W;
       LoadIdx = I;
       RecordLoadedEntryExtensions(BlockOps, I);
+      break;
+    }
+  }
+
+  // Unoptimized code for a fixed address reads the table in an instruction of
+  // its own, with the table's address as the displacement.
+  std::optional<va_t> FixedBase;
+  if (BaseReg == InvalidVA && Img.numbersAreAddresses()) {
+    for (int I = static_cast<int>(BlockOps.size()) - 1; I >= 0; --I) {
+      const LowOp &L = BlockOps[I];
+      if (L.Opcode != NdOp::LOAD || L.NumInputs < 1 ||
+          L.Output.Size != Img.getPointerSize())
+        continue;
+      const auto Read =
+          fixedBaseLoad(BlockOps, I, L.Inputs[L.NumInputs >= 2 ? 1 : 0],
+                        Img.getPointerSize());
+      if (!Read)
+        continue;
+      FixedBase = Read->Table;
+      IndexReg = Read->IndexReg;
+      HasScaledIndex = true;
+      IndexValueAtUse = Read->Index.Value;
+      IndexUseAddr = Read->Index.Addr;
+      IndexUseSeq = Read->Index.Seq;
+      AddressOccurrence = {BlockOps[Read->Add].Output, BlockOps[Read->Add].Addr,
+                           BlockOps[Read->Add].Seq, /*DefinedAtPoint=*/true};
+      LoadWidth = L.Output.Size;
+      LoadIdx = I;
       break;
     }
   }
@@ -465,7 +559,7 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   // Acceptance is gated on an absolute code-pointer reloc run below, so a
   // register-indirect function-pointer tail call (no reloc table) is never
   // misread as a jump table.
-  if (BaseReg == InvalidVA) {
+  if (BaseReg == InvalidVA && !FixedBase) {
     std::vector<LowOp> PathOps = collectPathOps(BlkStart, Rec.Addr);
     if (PathOps.size() > BlockOps.size()) {
       for (int I = static_cast<int>(PathOps.size()) - 1; I >= 0; --I) {
@@ -479,8 +573,8 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
         if (!AddrV.isReg() && !AddrV.isTemp())
           continue;
         if (analyzeTableLoadAddr(PathOps, I - 1, AddrV, BaseReg, IndexReg,
-                                 HasScaledIndex, Disp, &CrossBlockAddVA,
-                                 &IndexValueAtUse, &IndexUseAddr, &IndexUseSeq,
+                                 HasScaledIndex, Disp, &IndexValueAtUse,
+                                 &IndexUseAddr, &IndexUseSeq,
                                  &AddressOccurrence, &FrameRuntimeBase)) {
           LoadWidth = W;
           LoadIdx = I;
@@ -500,7 +594,7 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   va_t UnscaledLoadAddr = InvalidVA;
   int UnscaledLoadSeq = -1;
   bool UnscaledComplete = true;
-  if (BaseReg == InvalidVA)
+  if (BaseReg == InvalidVA && !FixedBase)
     Unscaled = detectUnscaledRelocTableLoad(
         Img, Rec, BaseReg, IndexReg, LoadWidth, Disp, UnscaledTableAddr,
         &UnscaledLoadOutput, &UnscaledLoadAddr, &UnscaledLoadSeq,
@@ -511,7 +605,8 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
     return false;
   }
 
-  if (BaseReg == InvalidVA || LoadWidth == 0 || (!HasScaledIndex && !Unscaled))
+  if ((BaseReg == InvalidVA && !FixedBase) || LoadWidth == 0 ||
+      (!HasScaledIndex && !Unscaled))
     return false;
 
   // The index register at the table load (e.g. RCX in `movslq (rdx,rcx,4)`) is
@@ -575,7 +670,7 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
       lastWriteMakesConstant(BlockOps, LoadIdx, BaseReg, Img.getPointerSize());
   bool BaseIsFrame =
       BaseReg != InvalidVA && !BaseHoldsConstant && TRIcg.isFrameReg(BaseReg);
-  if (!BaseIsFrame && !BaseHoldsConstant) {
+  if (!BaseIsFrame && !BaseHoldsConstant && !FixedBase) {
     // AArch64/ARM commonly materialise a local table base in a scratch
     // register (`add x8, sp, #off`) before combining it with the scaled index.
     // This preflight only decides whether the full all-path stack-table
@@ -719,24 +814,22 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   // in the displacement field.  Accept that interpretation only when the
   // displacement itself names mapped data; an unmapped PE RVA must instead be
   // added to its authenticated image-base occurrence below.
-  const bool GotOff =
-      Disp != 0 && DispIsDataVA && (!BaseIsFrame || FrameMayBeI386GOT);
-  if (Unscaled) {
+  // Where numbers are addresses the load reads at the sum, and the low half of
+  // an address is no address even if something is mapped there.
+  const bool GotOff = Disp != 0 && DispIsDataVA &&
+                      (!BaseIsFrame || FrameMayBeI386GOT) &&
+                      (Img.Arch == Arch::X86 || !Img.numbersAreAddresses());
+  if (FixedBase) {
+    TableAddr = *FixedBase;
+  } else if (Unscaled) {
     TableAddr = UnscaledTableAddr;
   } else if (GotOff) {
     TableAddr = Disp;
   } else {
-    // Fold the base register at the table load, not at the branch: the base may
-    // be reused after the target is computed (`add %r11,%r10; mov %edx,%r11d;
-    // jmp *%r10`), and emulating past that clobber would read the wrong value.
-    // For a cross-block decoupled dispatch the base register is also clobbered
-    // *before* the load (ARM `add rB,rB,idx,lsl#k; ldr [rB]`), so fold it at
-    // the base+index add — before the index is folded in — to read the pure
-    // base.
-    va_t LoadAddr = (LoadIdx >= 0) ? BlockOps[LoadIdx].Addr : InvalidVA;
-    va_t FoldAt = (CrossBlockReloc && CrossBlockAddVA != InvalidVA)
-                      ? CrossBlockAddVA
-                      : LoadAddr;
+    // Fold the base register where the address reads it. By the branch it may
+    // be reused (`add %r11,%r10; mov %edx,%r11d; jmp *%r10`), and by the load
+    // it may hold the sum already (ARM `add rB,rB,idx,lsl#k; ldr [rB]`).
+    const va_t FoldAt = FrameRuntimeBase.Use.Addr;
     // A local (non-`static`) computed-goto table is materialised on the stack
     // at -O0: the base register is a frame slot (SP/FP + const) into which the
     // read-only initializer run was copied.  Such a base folds to a bogus
@@ -1197,6 +1290,19 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
     // absolute target addresses.
     Info.IsRelative = false;
     Info.IsSigned = false;
+  } else if (const EntryUse Use =
+                 LoadIdx >= 0 && LoadWidth == sizeof(uint32_t)
+                     ? entryUse(BlockOps, LoadIdx,
+                                jumpAddressUse(Rec.Ops, Img.getPointerSize(),
+                                               getInsnAlignment()))
+                     : EntryUse::Other;
+             Use != EntryUse::Other) {
+    // The word is an address as the linker wrote it, which is where the code
+    // stands only in an image that is loaded where it was linked.
+    if (!Img.numbersAreAddresses())
+      return false;
+    Info.IsRelative = false;
+    Info.IsSigned = Use == EntryUse::SignExtended;
   } else {
     Info.IsRelative = (LoadWidth < limits::kMaxEntryBytes);
     if (SawSext && SawZext)

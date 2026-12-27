@@ -37,6 +37,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/symbolic/SymExpr.h"
 
@@ -420,6 +421,21 @@ bool frameSlotKey(const std::vector<LowOp> &Ops, int FromIdx, NdVar AddrV,
 //===----------------------------------------------------------------------===//
 // Table entry decoding
 //===----------------------------------------------------------------------===//
+
+/// A value at the operation that reads it.
+struct ValueUse {
+  NdVar Value;
+  va_t Addr = InvalidVA;
+  int Seq = -1;
+};
+
+/// Where the indirect jump of \p Ops goes, at the operation that reads it.
+/// `jalr` and `bctr` clear low bits no instruction address has, and every
+/// published target is aligned to \p InsnAlignment, so the word they clear
+/// names the same place.
+std::optional<ValueUse> jumpAddressUse(llvm::ArrayRef<LowOp> Ops,
+                                       uint16_t PointerSize,
+                                       uint32_t InsnAlignment);
 
 /// Decode a single table entry into a target address.  When HasTargetBase is
 /// set, the target is `TargetBase + entry * Scale`; otherwise relative tables

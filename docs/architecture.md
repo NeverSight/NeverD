@@ -14084,7 +14084,27 @@ machine does. On i386 the sum of a memory operand has 32 bits and wraps there,
 and the lifter extends it only for the load, so the shape of a table at a fixed
 address is the same as with 64-bit addresses.
 
-The AArch64 compact table (`tryAArch64CompactTable`) traces the shifted entry
+An image that runs at its link address holds its addresses as plain numbers
+(`BinaryImage::numbersAreAddresses`: `LoadsAtLinkAddress`, and no relocatable
+object). A table's base is then a number in an instruction, the two halves most
+RISC machines build an address of, or a word that ARM code keeps beside itself.
+The resolver folds the halves and reads the word where they are used. Two
+constants are the same value there when their bits agree, unless one of them
+comes from a scalar model. No provenance is needed: the switch replaces the
+jump, and only the targets are published, each of which must be code of the
+function. An entry narrower than a pointer is an address only where the code
+extends it to a whole one or loads it as one (`entryUse`), and only bits that
+the machine ignores at a jump are masked (`Entry & AddressMask`).
+
+An ARM table states the instruction set of each case in bit zero, as `bx` and
+`ldr pc` read it. `JumpTableInfo::ExchangeMode` holds the state all entries
+agree on, and `KeepsState` says that the jump cannot change it (`add pc` and
+`mov pc`, and `ldr pc` before ARMv5T). A table whose entries name both states
+is refused. `tryCompactTable` reads ARM's tables of bytes and halfwords with
+AArch64's rules. A table that only trial runs of the emulator find must be one
+the code reads: every run has to load its entry from it (`readsEntry`).
+
+The compact table (`tryCompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,
 or its zero or sign extension, as GCC's `add xd, xa, wo, sxtb #2` makes it. A
@@ -14343,7 +14363,7 @@ Other table bases and target anchors use a constant-address query on that same
 graph. The reconstructed value proposes one pointer-width address, and the
 ordinary all-path matcher authenticates it against every reaching arm. Scalar
 collisions and address fragments cannot propose addresses. Ordinary relative,
-absolute, selected and two-level tables, AArch64 compact tables and Thumb
+absolute, selected and two-level tables, compact tables and Thumb
 register-based TBB/TBH share this query, independently of format or lexical
 distance. A completed refusal can retain legacy candidate folding; incomplete
 work cannot. Address results participate in the value cache's output identity,

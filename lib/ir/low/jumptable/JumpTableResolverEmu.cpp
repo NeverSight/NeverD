@@ -256,6 +256,20 @@ std::vector<va_t> CFGBuilder::tryEmulatedResolution(const BinaryImage &Img,
 
   NdOpEmulator Emu(Img);
   Emu.setCallPreservedRegisters(callPreservedRegs(Img));
+  Emu.setLoadCollect(true);
+
+  // A run says what the processor does for an index only if it reads the entry
+  // that index names.  Code that takes its index from the stack once more, or
+  // from another register, computes one and the same target for every index.
+  const uint64_t Stride =
+      Info.EntryStride != 0 ? Info.EntryStride : Info.EntrySize;
+  auto readsEntry = [&](uint32_t Index) {
+    const auto &Loads = Emu.getLoadRecords();
+    return !Info.HasBaseAddr ||
+           std::any_of(Loads.begin(), Loads.end(), [&](const auto &Load) {
+             return Load.Addr == Info.BaseAddr + uint64_t(Index) * Stride;
+           });
+  };
 
   // Emulate one target per candidate index into \p Out.  A self-bounding
   // (unbounded) scan must stop on a long run of identical targets: an
@@ -270,7 +284,8 @@ std::vector<va_t> CFGBuilder::tryEmulatedResolution(const BinaryImage &Img,
     int DupRun = 0;
     for (uint32_t Idx = 0; Idx < Limit; ++Idx) {
       auto Tgt = Emu.computeTarget(Ops, SwitchReg, Idx);
-      if (!Tgt || !isValidTarget(Img, *Tgt, CurrentFuncEntry))
+      if (!Tgt || !readsEntry(Idx) ||
+          !isValidTarget(Img, *Tgt, CurrentFuncEntry))
         break;
       if (SelfBounding) {
         if (*Tgt == PrevTgt) {

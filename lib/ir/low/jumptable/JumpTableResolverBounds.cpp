@@ -1243,7 +1243,8 @@ uint32_t CFGBuilder::inferBoundsFromMaskWithAbsoluteProof(
     // full candidate here would retain and later destroy every dynamic proof
     // vector before any fixed-point evidence charge.
     JumpTableInfo Physical;
-    Physical.RelativeExchangeMode = Info.RelativeExchangeMode;
+    Physical.ExchangeMode = Info.ExchangeMode;
+    Physical.KeepsState = Info.KeepsState;
     Physical.BaseAddr = Info.BaseAddr;
     Physical.HasBaseAddr = Info.HasBaseAddr;
     Physical.EntrySize = Info.EntrySize;
@@ -5370,7 +5371,8 @@ bool CFGBuilder::inferBoundsFromModulo(
       // layout projection; its runtime-domain vectors intentionally stay
       // empty.
       JumpTableInfo Physical;
-      Physical.RelativeExchangeMode = Info.RelativeExchangeMode;
+      Physical.ExchangeMode = Info.ExchangeMode;
+      Physical.KeepsState = Info.KeepsState;
       Physical.BaseAddr = Info.BaseAddr;
       Physical.HasBaseAddr = Info.HasBaseAddr;
       Physical.EntrySize = Info.EntrySize;
