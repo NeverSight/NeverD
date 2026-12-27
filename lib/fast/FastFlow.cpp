@@ -35,6 +35,7 @@ unsigned FunctionFlow::track(uint32_t Cell) {
       Tracked.push_back(Cell);
     } else {
       Index = Untracked;
+      WideIndex[Cell] = static_cast<uint16_t>(Overflowed.size());
       Overflowed.push_back(Cell);
     }
   }
@@ -2031,6 +2032,10 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
   const size_t Blocks = Graph.Blocks.size();
   LiveOut.assign(Blocks, 0);
   LiveIn.assign(Blocks, 0);
+  if (!Overflowed.empty()) {
+    solveWideLiveness(Graph, Body);
+    return;
+  }
   propagate</*Forward=*/false>(Graph, [&](uint32_t Id) {
     const Block &G = Graph.Blocks[Id];
     const BlockBody &B = Body.Blocks[Id];
@@ -2056,6 +2061,118 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
     LiveIn[Id] = In;
     return Changed;
   });
+  if (UndemandedArguments && EntryBlock < Blocks)
+    LiveIn[EntryBlock] &= ~UndemandedArguments;
+}
+
+void FunctionFlow::solveWideLiveness(const FunctionGraph &Graph,
+                                     const FunctionBody &Body) {
+  const size_t Blocks = Graph.Blocks.size();
+  const size_t Words = wideWords();
+  WideOut.assign(Blocks * Words, 0);
+  WideIn.assign(Blocks * Words, 0);
+  Followed.assign((Values.size() + 63) / 64, 0);
+  // Each value is followed to the cells it is made from once, where a
+  // statement reads it or a block leaves it in a cell a later one reads.
+  bool Elsewhere = false;
+  uint32_t Here = NoBlock;
+  llvm::SmallVector<Value, 64> Open;
+  const auto Take = [&](Value V) {
+    uint64_t &Word = Followed[V / 64];
+    const uint64_t Bit = uint64_t(1) << (V % 64);
+    if (V != NoValue && !(Word & Bit)) {
+      Word |= Bit;
+      Open.push_back(V);
+    }
+  };
+  const auto Read = [&](Value Whole) {
+    for (Take(Whole); !Open.empty();) {
+      const ValueNode &N = Values.node(Open.pop_back_val());
+      switch (N.Kind) {
+      case ValueKind::Entry: {
+        if (ownsAtLandingPad(Graph, N))
+          break;
+        const uint32_t At = N.B < Blocks ? N.B : Here;
+        Elsewhere |= At != Here;
+        if (const uint8_t Index = CellIndex[N.A]; Index < 64) {
+          LiveIn[At] |= uint64_t(1) << Index;
+        } else if (Index == Untracked) {
+          const unsigned Wide = WideIndex[N.A];
+          WideIn[At * Words + Wide / 64] |= uint64_t(1) << (Wide % 64);
+        }
+        break;
+      }
+      case ValueKind::Load:
+        Take(N.A);
+        break;
+      case ValueKind::Operation:
+        Take(N.A);
+        Take(N.B);
+        Take(N.C);
+        break;
+      case ValueKind::Piece:
+        Take(N.A);
+        Take(N.B);
+        break;
+      default:
+        break;
+      }
+    }
+  };
+  for (uint32_t Id : Graph.Order) {
+    Here = Id;
+    for (const Statement &S : Body.statements(Body.Blocks[Id]))
+      forEachUse(Body, S, Read);
+  }
+  llvm::SmallVector<uint64_t, 8> Through(Words);
+  do {
+    Elsewhere = false;
+    propagate</*Forward=*/false>(Graph, [&](uint32_t Id) {
+      Here = Id;
+      const BlockBody &B = Body.Blocks[Id];
+      uint64_t Out = 0;
+      uint64_t *const Outs = &WideOut[Id * Words];
+      uint64_t *const Ins = &WideIn[Id * Words];
+      Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
+        Out |= LiveIn[To];
+        for (size_t W = 0; W < Words; ++W)
+          Outs[W] |= WideIn[To * Words + W];
+      });
+      // As in solveLiveness(); of the cells without a bit, all of them.
+      const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+      if (!Statements.empty() && Statements.back().hasUnknownSuccessor()) {
+        Out |= Statements.back().Jump == JumpKind::Runtime ? WrittenOut[Id]
+                                                           : ~uint64_t(0);
+        std::fill_n(Outs, Words, ~uint64_t(0));
+      }
+      LiveOut[Id] = Out;
+      const uint64_t InBefore = LiveIn[Id];
+      std::copy_n(Outs, Words, Through.begin());
+      const auto Leaves = [&](uint32_t Cell) {
+        const unsigned Wide = WideIndex[Cell];
+        const uint64_t Bit = uint64_t(1) << (Wide % 64);
+        Through[Wide / 64] &= ~Bit;
+        return (Outs[Wide / 64] & Bit) != 0;
+      };
+      llvm::SmallVector<uint64_t, 8> WideBefore(Ins, Ins + Words);
+      for (const CellValue &Held : Body.outs(B))
+        if (const uint8_t Index = CellIndex[Held.Cell];
+            Index < 64 ? (Out >> Index) & 1
+                       : Index == Untracked && Leaves(Held.Cell))
+          Read(Held.V);
+      if (B.LastCall != NoStatement)
+        for (uint32_t Cell : Overflowed)
+          if (leftByCall(B, Cell))
+            Leaves(Cell);
+      LiveIn[Id] |= Out & ~(Writes[Id] | CallWrites[Id]);
+      bool Changed = LiveIn[Id] != InBefore;
+      for (size_t W = 0; W < Words; ++W) {
+        Ins[W] |= Through[W];
+        Changed |= Ins[W] != WideBefore[W];
+      }
+      return Changed;
+    });
+  } while (Elsewhere);
   if (UndemandedArguments && EntryBlock < Blocks)
     LiveIn[EntryBlock] &= ~UndemandedArguments;
 }
@@ -2211,8 +2328,7 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
          I != B.FirstStatement + B.StatementCount; ++I)
       ReadBy(Body.Statements[I], I);
     for (const CellValue &Held : Body.outs(B))
-      if (const uint8_t Index = CellIndex[Held.Cell];
-          Index == Untracked || (Index >= 64 && liveOut(Id, Held.Cell)))
+      if (CellIndex[Held.Cell] >= 64 && liveOut(Id, Held.Cell))
         Operand(Held.V, ~uint64_t(0));
   }
   const auto FoundAll = [&] { return Sought && !(Sought & ~readAtEntry()); };
@@ -2457,6 +2573,17 @@ bool FunctionFlow::carriesValue(uint32_t Cell) const {
          llvm::is_contained(Registers.FloatArguments, Cell);
 }
 
+// A value every landing pad starts with, as the exception object or what the
+// unwinder put back in a register a call keeps, is no cell a block reads where
+// it starts, but a value of its own, as a constant is: a block that names it,
+// as one past a pad's test of the selector, reads no register for it, and no
+// edge enters a pad.
+bool FunctionFlow::ownsAtLandingPad(const FunctionGraph &Graph,
+                                    const ValueNode &N) const {
+  return N.B < Graph.Blocks.size() && Graph.Blocks[N.B].LandingPad &&
+         Graph.Blocks[N.B].PredCount == 0 && Registers.sharedAtLandingPads(N.A);
+}
+
 uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
                                     const FunctionBody &Body) {
   // Nodes are made after their operands, so one pass in order gives each
@@ -2468,14 +2595,7 @@ uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
     const ValueNode &N = Values.node(V);
     switch (N.Kind) {
     case ValueKind::Entry:
-      // A value every landing pad starts with, as the exception object or
-      // what the unwinder put back in a register a call keeps, is no cell a
-      // block reads where it starts, but a value of its own, as a constant
-      // is: a block that names it, as one past a pad's test of the selector,
-      // reads no register for it, and no edge enters a pad.
-      if (N.B < Graph.Blocks.size() && Graph.Blocks[N.B].LandingPad &&
-          Graph.Blocks[N.B].PredCount == 0 &&
-          Registers.sharedAtLandingPads(N.A))
+      if (ownsAtLandingPad(Graph, N))
         break;
       if (const unsigned Index = track(N.A); Index < 64)
         Leaves[V] = uint64_t(1) << Index;
@@ -2544,6 +2664,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // place for, starts again as unread.
   forgetCells();
   CellIndex.resize(Registers.CellCount, Unread);
+  WideIndex.resize(Registers.CellCount);
   uint64_t Results = collectCells(Graph, Body);
   // One without a place counts as read where the function starts. Where the
   // function names more than the masks have bits for, as one that works in
@@ -2567,12 +2688,9 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     uint64_t Mask = 0;
     if (B.LastCall == NoStatement)
       return Mask;
-    for (unsigned I = 0; I < Tracked.size(); ++I) {
-      const uint32_t Cell = Tracked[I];
-      if (Cell < 64 ? (B.Lost >> Cell) & 1
-                    : B.WideLost && !Registers.CallPreserved[Cell])
+    for (unsigned I = 0; I < Tracked.size(); ++I)
+      if (leftByCall(B, Tracked[I]))
         Mask |= uint64_t(1) << I;
-    }
     return Mask;
   };
 

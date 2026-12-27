@@ -129,13 +129,11 @@ public:
   /// function itself was passed, in the register kept for it.
   bool forwardsResultAddress(const Statement &S) const;
 
-  /// Whether a later block may read \p Cell as \p Block left it. A cell
-  /// the masks have no bit for may be read by any block that follows; no
-  /// block follows one the function leaves through.
+  /// Whether a later block may read \p Cell as \p Block left it.
   bool liveOut(uint32_t Block, uint32_t Cell) const {
     const uint8_t Index = CellIndex[Cell];
     if (Index == Untracked)
-      return !Last[Block];
+      return hasWide(WideOut, Block, Cell);
     return Index != Unread && (LiveOut[Block] >> Index) & 1;
   }
   /// Whether \p Block, or a block after it, reads \p Cell as it stands
@@ -143,7 +141,7 @@ public:
   bool liveIn(uint32_t Block, uint32_t Cell) const {
     const uint8_t Index = CellIndex[Cell];
     if (Index == Untracked)
-      return true;
+      return hasWide(WideIn, Block, Cell);
     return Index != Unread && (LiveIn[Block] >> Index) & 1;
   }
   /// Whether the function may have written \p Cell on a path to where
@@ -500,8 +498,31 @@ private:
                             const FunctionBody &Body);
   /// Reads, and ReadsNow where it is kept, of block \p Id.
   void blockReads(const FunctionBody &Body, uint32_t Id);
-  /// LiveIn and LiveOut from Reads.
+  /// LiveIn and LiveOut from Reads; and where the function names more cells
+  /// than the masks have bits for, those with WideIn and WideOut.
   void solveLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// The same for a function that names more, from the values themselves: a
+  /// cell without a bit is in no mask of what a value reads.
+  void solveWideLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Whether \p V, what a landing pad's block \p N.B starts with in a
+  /// register, is a value of its own rather than a read of the register.
+  bool ownsAtLandingPad(const FunctionGraph &Graph, const ValueNode &N) const;
+  /// Whether \p Cell, whether or not the masks have a bit for it, holds
+  /// where \p B ends what a call left.
+  bool leftByCall(const BlockBody &B, uint32_t Cell) const {
+    return B.LastCall != NoStatement &&
+           (Cell < 64 ? (B.Lost >> Cell) & 1
+                      : B.WideLost && !Registers.CallPreserved[Cell]);
+  }
+  /// Whether \p Sets, WideIn or WideOut, has \p Cell, which the masks have
+  /// no bit for, at \p Block.
+  bool hasWide(const std::vector<uint64_t> &Sets, uint32_t Block,
+               uint32_t Cell) const {
+    const unsigned Index = WideIndex[Cell];
+    return (Sets[Block * wideWords() + Index / 64] >> (Index % 64)) & 1;
+  }
+  /// The words of a set of the cells the masks have no bit for.
+  size_t wideWords() const { return (Overflowed.size() + 63) / 64; }
   /// Finds the stores storesUnread() answers for, from the reads counted
   /// with every store taken to read what it stores. True where that
   /// changes what a block reads: where one stores an argument as the
@@ -594,12 +615,19 @@ private:
   /// incoming value, or Untracked when the masks have no bit left for it.
   std::vector<uint8_t> CellIndex;
   std::vector<uint32_t> Tracked;
-  /// The cells the masks had no bit left for.
+  /// The cells the masks had no bit left for, and by cell the place of each
+  /// among them.
   std::vector<uint32_t> Overflowed;
+  std::vector<uint16_t> WideIndex;
   std::vector<uint64_t> Leaves;
   uint64_t LoadLeaves = 0;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
+  /// The same of the cells in Overflowed, wideWords() words for each block;
+  /// and a bit for each value solveWideLiveness() found read.
+  std::vector<uint64_t> WideOut;
+  std::vector<uint64_t> WideIn;
+  std::vector<uint64_t> Followed;
   /// Where the facts of the functions of the image are still to come:
   /// the argument cells live where the function starts that it does not
   /// read where no path has changed them, each as its bit in laterFrom()'s
