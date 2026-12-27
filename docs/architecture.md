@@ -26897,6 +26897,29 @@ digit. In total bit-vector semantics a logical self-shift is zero, since
 every nonnegative integer `x` is less than `2^x`. This does not apply to
 arithmetic shifts or to a count held in a different expression.
 
+For native products, a row can discard high bits of one factor only
+when the coefficient or **other** factors supply enough low zeros. This
+also applies after two masked rows have been factored. To combine
+overlapping digits, separate their disjoint pieces, including sign bits.
+A piece whose first bit is at position `p` needs the low `live - p` bits of
+its coefficient. The earliest surviving piece fixes the common weight.
+An offset outside a mask stays outside it: only an addition that cannot
+carry into another live bit is a bit toggle. An affine product loses
+its mixed term only when its scaled coefficient vanishes at word width.
+
+Before building minterm tables for two quadratic terms, the polynomial
+solver can sometimes rule out a single scaled product of Boolean words.
+With abstract inputs set to zero or all ones, such a product has at most
+one nonzero value. Two different nonzero corner readings therefore
+exclude this candidate. They do not rule out arithmetic factoring or
+any other independent rewrite.
+
+The final finite-selection pass counts toward the reported work. Operands
+precede their users in a symbolic context, so a rewritten root earlier
+than the first conditional cannot contain one. The original conditional
+root, if any, remains a candidate even when the rewritten tree is free of
+selections. All CLI and workbench callers use these same solver rules.
+
 Different words may be split at unrelated cuts, even when later cuts
 depend on the earlier fields in a product. Each aligned product then
 covers a box of bit positions. If the box at the origin has scale `K`,
