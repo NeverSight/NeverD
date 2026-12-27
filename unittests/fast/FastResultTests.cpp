@@ -529,3 +529,83 @@ TEST(FastResult, AResultWithANameIsAsWideAsWhatItHolds) {
 }
 
 } // namespace
+
+namespace {
+
+constexpr va_t FormatBase = 0x401000;
+
+// System V functions, each on a boundary of 16 bytes:
+//
+//   load_or_zero:   testl %esi, %esi; je 1f; movsd (%rdi), %xmm0; ret; 1:
+//                   xorps %xmm0, %xmm0; ret
+//   load_or_keep:   cmpl $4, %esi; jl 1f; movsd 32(%rdi), %xmm0; 1: ret
+//   twice_or_jump:  testl %esi, %esi; jne 1f; addsd %xmm0, %xmm0; ret; 1: jmp
+//                   load_or_zero
+//   count_or_twice: testl %esi, %esi; je 1f; leal 1(%rsi), %eax; ret; 1: addsd
+//                   %xmm0, %xmm0; ret
+constexpr uint8_t FormatCode[] = {
+    0x85, 0xf6, 0x74, 0x05, 0xf2, 0x0f, 0x10, 0x07, 0xc3, 0x0f, 0x57,
+    0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0x83, 0xfe, 0x04, 0x7c, 0x05, 0xf2,
+    0x0f, 0x10, 0x47, 0x20, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x85,
+    0xf6, 0x75, 0x05, 0xf2, 0x0f, 0x58, 0xc0, 0xc3, 0xeb, 0xd5, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0x85, 0xf6, 0x74, 0x04, 0x8d, 0x46, 0x01,
+    0xc3, 0xf2, 0x0f, 0x58, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc};
+
+std::string formatText() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = FormatBase - 0x1000;
+  Image.Entry = 0;
+  fasttest::mapBytes(Image, ".text", FormatBase,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FormatCode), std::end(FormatCode));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  return fasttest::decompile(Image, {{FormatBase + 0x0, "load_or_zero"},
+                                     {FormatBase + 0x10, "load_or_keep"},
+                                     {FormatBase + 0x20, "twice_or_jump"},
+                                     {FormatBase + 0x30, "count_or_twice"}});
+}
+
+} // namespace
+
+// C converts what a `return` gives to the type the heading has. Where the
+// function returns a number of eight bytes on one path, what the others give is
+// one too: zero, the bits it was entered with, or what the function it jumps to
+// returns. Where one of them returns an integer, the number is written as bits.
+TEST(FastResult, EveryReturnGivesTheTypeOfTheHeading) {
+  const std::string Text = formatText();
+  EXPECT_EQ(functionText(Text, "load_or_zero"),
+            "double load_or_zero(void *rdi, uint32_t rsi)\n"
+            "{\n"
+            "    if (rsi == 0) {\n"
+            "        return 0.0;\n"
+            "    }\n"
+            "    return *(double *)rdi;\n"
+            "}\n");
+  EXPECT_EQ(functionText(Text, "load_or_keep"),
+            "double load_or_keep(void *rdi, uint32_t rsi, uint64_t xmm0_0)\n"
+            "{\n"
+            "    if ((int32_t)rsi >= 4) {\n"
+            "        return *(double *)(rdi + 0x20);\n"
+            "    }\n"
+            "    return __builtin_bit_cast(double, xmm0_0);\n"
+            "}\n");
+  EXPECT_EQ(functionText(Text, "twice_or_jump"),
+            "double twice_or_jump(void *rdi, uint32_t rsi, double xmm0_0)\n"
+            "{\n"
+            "    if (rsi != 0) {\n"
+            "        return load_or_zero(rdi, rsi); // jumps there\n"
+            "    }\n"
+            "    return xmm0_0 + xmm0_0;\n"
+            "}\n");
+  EXPECT_EQ(functionText(Text, "count_or_twice"),
+            "uint64_t count_or_twice(uint64_t rdi, uint32_t rsi, double "
+            "xmm0_0)\n"
+            "{\n"
+            "    if (rsi == 0) {\n"
+            "        return __builtin_bit_cast(uint64_t, xmm0_0 + xmm0_0);\n"
+            "    }\n"
+            "    return rsi + 1;\n"
+            "}\n");
+}

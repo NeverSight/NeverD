@@ -18934,7 +18934,12 @@ floating register the text names is declared at the top of the body unless
 the heading takes it. What the floating result register returns is written
 as a floating number where its format is certain: a value of a floating
 type, one read whole from memory of a format's width, or a constant of
-eight bytes whose upper half no float widened with zeros has. Integer
+eight bytes whose upper half no float widened with zeros has. C converts what
+a `return` gives to the type of the heading, so one format is found for all
+returns before the first is written (`FunctionPrinter::findReturnFormat`):
+where one gives a number, zero is returned as `0.0` and other bits as the
+number they are; where the numbers differ in format, or one path returns an
+integer register, all of them give bits. Integer
 operations that clear, flip or copy the sign bit of a floating operation's
 value are `__builtin_fabs`, a negation and `__builtin_copysign`; floating
 comparisons are truth values, combined with `&&`, `||` and `!`. A truth

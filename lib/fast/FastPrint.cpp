@@ -2920,36 +2920,127 @@ bool FunctionPrinter::keepsDouble(Value V) const {
   return Some;
 }
 
-void FunctionPrinter::floatResult(Value V) {
+unsigned FunctionPrinter::formatReturned(Value V) const {
+  const ValueNode &N = Values.node(V);
+  if (V < FloatOf.size() && FloatOf[V])
+    return FloatOf[V];
+  return keepsDouble(V) ? N.Size : 0;
+}
+
+void FunctionPrinter::findReturnFormat() {
+  ReturnFormat = 0;
   // What is stated of the result outranks what its bits show.
   if (Stated && Stated->Returns == StatedFunction::Result::Floating) {
-    returned(Stated->ResultBytes, /*Float=*/true);
-    floatValue(lowPart(V, Stated->ResultBytes), PrecLowest,
-               Stated->ResultBytes);
+    ReturnFormat = Stated->ResultBytes;
     return;
   }
-  // What the floating result register carries is floating where its format
-  // is known: a value of a floating type, one read whole from memory of a
-  // format's width, or a constant of eight bytes that no float of four
-  // widened with zeros is. Bits of another kind stay bits.
+  const uint32_t Result = Registers.FloatResult;
+  if (Result == UINT32_MAX || Flow->returnsOnStack())
+    return;
+  // Of the numbers it returns, and of the words that are only read from memory
+  // or given, the one format there is; and whether any other bits are.
+  constexpr unsigned Unlike = UINT_MAX;
+  unsigned Numbers = 0, Words = 0;
+  bool Bits = false, Kept = false;
+  const auto Add = [](unsigned &To, unsigned Of) {
+    To = To == 0 || To == Of ? Of : Unlike;
+  };
+  const auto See = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    if (const unsigned Of = formatReturned(V)) {
+      Add(Numbers, Of);
+    } else if (N.Kind == ValueKind::Load && (N.Size == 4 || N.Size == 8)) {
+      Add(Words, N.Size);
+    } else if (N.Kind == ValueKind::Constant &&
+               N.Aux != ValueGraph::IsAddress && (N.Size == 4 || N.Size == 8)) {
+      // Zero is a number of either format, and one of eight bytes that a float
+      // of four widened with zeros is says nothing.
+      const uint64_t Of = Values.constantBits(V);
+      if (N.Size == 4 || Of >> 32)
+        Add(Words, N.Size);
+      else
+        Bits |= Of != 0;
+    } else if (N.Kind == ValueKind::Operation || N.Kind == ValueKind::Piece) {
+      Bits = true;
+    } else {
+      Kept |= N.Kind == ValueKind::Entry && N.A == Result;
+    }
+  };
+  for (uint32_t Id : Graph->Order) {
+    const llvm::ArrayRef<Statement> Statements =
+        Body->statements(Body->Blocks[Id]);
+    if (Statements.empty() || Statements.back().Kind != StatementKind::Return)
+      continue;
+    if (Flow->returnsInteger(Statements.back()))
+      return;
+    if (Flow->returnsFloat(Statements.back()))
+      See(Body->operands(Statements.back())[2]);
+  }
+  // What the blocks before leave in the register for it.
+  for (uint32_t Id : Graph->Order) {
+    if (!Kept)
+      break;
+    const BlockBody &B = Body->Blocks[Id];
+    if (!Flow->liveOut(Id, Result))
+      continue;
+    for (const CellValue &Left : Body->outs(B))
+      if (Left.Cell == Result)
+        See(Left.V);
+    if (B.ResultOf[2] != NoStatement && Result < CellFloat.size() &&
+        CellFloat[Result])
+      Add(Numbers, CellFloat[Result]);
+  }
+  const unsigned Format = Numbers ? Numbers : Bits ? 0 : Words;
+  ReturnFormat = isFloatFormat(Format) ? Format : 0;
+}
+
+void FunctionPrinter::floatResult(Value V) {
   const ValueNode &N = Values.node(V);
-  unsigned Bytes = V < FloatOf.size() ? FloatOf[V] : 0;
-  if (!Bytes && N.Kind == ValueKind::Load && (N.Size == 4 || N.Size == 8))
-    Bytes = N.Size;
-  if (!Bytes && N.Kind == ValueKind::Constant &&
-      N.Aux != ValueGraph::IsAddress &&
-      (N.Size == 4 || (N.Size == 8 && Values.constantBits(V) >> 32)))
-    Bytes = N.Size;
-  if (!Bytes && keepsDouble(V)) {
-    Bytes = N.Size;
-    V = N.A;
-  }
-  if (Bytes) {
-    returned(Bytes, /*Float=*/true);
-    floatValue(V, PrecLowest, Bytes);
-  } else {
+  unsigned Bytes = ReturnFormat;
+  // A register stack holds numbers, whatever the format each was made in.
+  if (!Bytes && Flow->returnsOnStack())
+    Bytes = V < FloatOf.size() ? FloatOf[V] : 0;
+  if (!Bytes) {
     returned(value(V, PrecLowest).Bytes);
+    return;
   }
+  returned(Bytes, /*Float=*/true);
+  floatValue(keepsDouble(V) ? N.A : lowPart(V, Bytes), PrecLowest, Bytes);
+}
+
+void FunctionPrinter::resultLeft(const Assignment &A) {
+  // The type its name was declared with, bits as wide as the register or a
+  // number, may be another than the one the function returns.
+  const unsigned Named = A.Cell < CellFloat.size() && !BitTemps.count(A.Temp)
+                             ? CellFloat[A.Cell]
+                             : 0;
+  const unsigned Holds = Named ? Named : Registers.cellBytes(A.Cell);
+  const unsigned Bytes = ReturnFormat ? ReturnFormat : Holds;
+  returned(Bytes, /*Float=*/ReturnFormat != 0);
+  if (Named == ReturnFormat) {
+    temp(A.Temp);
+    return;
+  }
+  if (ReturnFormat) {
+    Out->append("__builtin_bit_cast(");
+    Out->append(floatTypeName(ReturnFormat));
+    Out->append(", ");
+    if (Bytes < Holds) {
+      Out->push_back('(');
+      type(Bytes);
+      Out->push_back(')');
+    }
+  }
+  if (Named) {
+    Out->append("__builtin_bit_cast(");
+    type(Named);
+    Out->append(", ");
+  }
+  temp(A.Temp);
+  if (Named)
+    Out->push_back(')');
+  if (ReturnFormat)
+    Out->push_back(')');
 }
 
 FunctionPrinter::Shown FunctionPrinter::floatBody(Value V, unsigned Parent) {
@@ -4449,12 +4540,16 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         if (A.V == NoValue) {
           // What a call left in the register: all of it, but where the
           // function's own result is narrower.
-          if (!Integer && A.Cell < CellFloat.size() && CellFloat[A.Cell])
-            returned(CellFloat[A.Cell], /*Float=*/true);
-          else
-            returned(Integer && ResultBytes ? ResultBytes
-                                            : Registers.cellBytes(A.Cell));
-          carriedTemp(A);
+          if (!Integer && !Flow->returnsOnStack()) {
+            resultLeft(A);
+          } else {
+            if (!Integer && A.Cell < CellFloat.size() && CellFloat[A.Cell])
+              returned(CellFloat[A.Cell], /*Float=*/true);
+            else
+              returned(Integer && ResultBytes ? ResultBytes
+                                              : Registers.cellBytes(A.Cell));
+            carriedTemp(A);
+          }
         } else if (!Integer)
           floatResult(A.V);
         else
@@ -7293,9 +7388,11 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
   }
   // A jump to another function hands back a register of what that one
   // returns, whose type this function's text does not say: as much of it as
-  // is known to be a result.
+  // is known to be a result. Where the function returns floating numbers
+  // otherwise, and nothing else, that one does too.
   unsigned Called = 0;
-  if (ReturnsCalled && Registers.IntegerResult != UINT32_MAX)
+  if (ReturnsCalled && !ReturnedFloatBytes &&
+      Registers.IntegerResult != UINT32_MAX)
     Called = ResultBytes ? ResultBytes
                          : Registers.cellBytes(Registers.IntegerResult);
   const unsigned Bytes = std::max(ReturnedBytes, Called);
@@ -8184,6 +8281,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   findProtector();
   findEnds();
   floatTypes();
+  findReturnFormat();
   narrowParameters();
   if (Stated)
     stateParameters(Known->Arguments);
