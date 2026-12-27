@@ -414,22 +414,25 @@ TEST(FastAArch64, ExactViewRereadsACallerWhenItsCalleeCannotReturn) {
 TEST(FastAArch64, TwoThunksThroughOneSlotDoNotDeclareImportArguments) {
   auto Image = fixtureImage();
   auto Listed = fixtureFunctions();
-  // adrp x16, 0x403000; ldr x16, [x16, #16]; br x16. Two aliases of
-  // an unknown import cannot supply an argument count for each other.
+  // caller: stp x29, x30, [sp, #-16]!; mov w0, #7; mov w1, #9;
+  // bl opaque_import; add w0, w0, #1; ldp x29, x30, [sp], #16; ret. The
+  // other two: adrp x16, 0x403000; ldr x16, [x16, #16]; br x16. Two aliases
+  // of an unknown import cannot supply an argument count for each other.
   const va_t Top = 0x405000, Slot = 0x403010;
-  const uint8_t Code[] = {
-      0x10, 0x00, 0x80, 0x52, 0xe0, 0x00, 0x80, 0x52, 0x21, 0x01, 0x80, 0x52,
-      0xf0, 0xff, 0xff, 0xd0, 0x10, 0x0a, 0x40, 0xf9, 0x00, 0x02, 0x1f, 0xd6,
-      0xf0, 0xff, 0xff, 0xd0, 0x10, 0x0a, 0x40, 0xf9, 0x00, 0x02, 0x1f, 0xd6,
-      0xf0, 0xff, 0xff, 0xd0, 0x10, 0x0a, 0x40, 0xf9, 0x00, 0x02, 0x1f, 0xd6};
+  const uint8_t Code[] = {0xfd, 0x7b, 0xbf, 0xa9, 0xe0, 0x00, 0x80, 0x52, 0x21,
+                          0x01, 0x80, 0x52, 0x04, 0x00, 0x00, 0x94, 0x00, 0x04,
+                          0x00, 0x11, 0xfd, 0x7b, 0xc1, 0xa8, 0xc0, 0x03, 0x5f,
+                          0xd6, 0xf0, 0xff, 0xff, 0xd0, 0x10, 0x0a, 0x40, 0xf9,
+                          0x00, 0x02, 0x1f, 0xd6, 0xf0, 0xff, 0xff, 0xd0, 0x10,
+                          0x0a, 0x40, 0xf9, 0x00, 0x02, 0x1f, 0xd6};
   fasttest::mapBytes(Image, ".stubs", Top,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(Code), std::end(Code));
   fasttest::bindImport(Image, "opaque_import", Slot);
   Image.Entry = Top;
   Listed.emplace_back(Top, "caller");
-  Listed.emplace_back(Top + 24, "opaque_import");
-  Listed.emplace_back(Top + 36, "alias");
+  Listed.emplace_back(Top + 28, "opaque_import");
+  Listed.emplace_back(Top + 40, "alias");
   const std::string Whole = fasttest::decompile(Image, Listed);
   EXPECT_NE(functionText(Whole, "caller").find("opaque_import(7, 9)"),
             std::string::npos)

@@ -72,6 +72,56 @@ void expectHas(const std::string &Text, const char *Name,
         << Function;
 }
 
+// A function that jumps through an import's slot is the import's linkage
+// code only where it leaves the arguments to its caller. One that sets some
+// calls the import, and has a name and parameters of its own.
+//
+//   0x00 report: movq %rdi, %rsi; leaq 0x402000(%rip), %rdi;
+//                xorl %eax, %eax; jmpq *0x403000(%rip)
+//   0x40 stub:   jmpq *0x403008(%rip)
+//   0x50 calls:  pushq %rbx; movq %rdi, %rbx; call report; movq %rbx, %rdi;
+//                popq %rbx; jmp stub
+TEST(FastLeavingJump, OnlyAJumpThatSetsNoArgumentIsLinkageCode) {
+  constexpr va_t Text = 0x401000;
+  constexpr uint8_t Code[] = {
+      0x48, 0x89, 0xfe, 0x48, 0x8d, 0x3d, 0xf6, 0x0f, 0x00, 0x00, 0x31, 0xc0,
+      0xff, 0x25, 0xee, 0x1f, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x2e, 0x0f, 0x1f,
+      0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x66, 0x90, 0xff, 0x25, 0xc2, 0x1f, 0x00, 0x00, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb,
+      0xe8, 0xa7, 0xff, 0xff, 0xff, 0x48, 0x89, 0xdf, 0x5b, 0xeb, 0xe1,
+  };
+  constexpr uint8_t Format[] = "value %s\n";
+  constexpr uint8_t Slots[16] = {};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = Text - 0x1000;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".rodata", Text + 0x1000, SegmentFlags::Readable,
+                     std::begin(Format), std::end(Format));
+  fasttest::mapBytes(Image, ".got", Text + 0x2000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  fasttest::bindImport(Image, "printf", Text + 0x2000);
+  fasttest::bindImport(Image, "puts", Text + 0x2008);
+  const std::string Out = fasttest::decompile(
+      Image,
+      {{Text + 0x00, "report"}, {Text + 0x40, "stub"}, {Text + 0x50, "calls"}});
+  const std::string Report = functionText(Out, "report");
+  EXPECT_NE(Report.find(" report(uint8_t *rdi)\n"), std::string::npos) << Out;
+  EXPECT_NE(Report.find("printf(\"value %s\\n\", rdi)"), std::string::npos)
+      << Out;
+  const std::string Calls = functionText(Out, "calls");
+  EXPECT_NE(Calls.find("    report(rdi);\n"), std::string::npos) << Out;
+  EXPECT_NE(Calls.find("puts(rdi); // jumps there"), std::string::npos) << Out;
+}
+
 } // namespace
 
 // What the function jumped to takes, the one that jumps there takes too, and

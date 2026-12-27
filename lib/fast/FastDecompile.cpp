@@ -679,6 +679,11 @@ private:
   bool OpaqueBody = false;
   /// Finds NamedTransfers and OpaqueBody for the body last analyzed.
   void findNamedTransfers();
+  /// Whether the block that ends with \p S, a jump through a slot, leaves
+  /// each argument as the function was passed it, as the linkage code of an
+  /// import does, which stands for that import. One that sets an argument
+  /// is a function of its own that calls it.
+  bool leavesArguments(const Statement &S) const;
   FunctionPrinter Printer;
   /// The loops of the function being printed whose opening line may carry
   /// their test.
@@ -1894,7 +1899,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
     }
   if (Count == 1 && Only->Kind == StatementKind::ComputedJump &&
       Only->Jump == JumpKind::Tail && Only->A == NoValue &&
-      Names.Imports.count(Only->Target))
+      Names.Imports.count(Only->Target) && leavesArguments(*Only))
     Out.ThunkSlot = Only->Target;
   // Linkage code that jumps through a slot it finds by a register of its
   // caller's does not show which slot. The loader knows the stub of each
@@ -1916,6 +1921,23 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
       std::unique(Out.SlotCallees.begin(), Out.SlotCallees.end()),
       Out.SlotCallees.end());
   Out.Writes = Evaluator.ownWrites();
+}
+
+bool Worker::leavesArguments(const Statement &S) const {
+  return llvm::none_of(
+      Body.outs(Body.Blocks[S.Block]), [&](const CellValue &Left) {
+        const ValueNode &N = Values.node(Left.V);
+        // The slot's own address or word may pass through any register.
+        if ((N.Kind == ValueKind::Entry && N.A == Left.Cell &&
+             N.B == Graph.Entry) ||
+            (N.Kind == ValueKind::Load && Values.asConstant(N.A) == S.Target) ||
+            Values.asConstant(Left.V) == S.Target)
+          return false;
+        return Left.Cell == Registers.FloatArgumentCount ||
+               Left.Cell == Registers.ResultAddress ||
+               llvm::is_contained(Registers.IntegerArguments, Left.Cell) ||
+               llvm::is_contained(Registers.FloatArguments, Left.Cell);
+      });
 }
 
 void Worker::findNamedTransfers() {
