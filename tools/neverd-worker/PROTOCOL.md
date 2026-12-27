@@ -985,6 +985,11 @@ for the exact single-line fragment `source`, not extra instructions or
 recompilable output. Apply only one unambiguous match on that row after
 decoration. The canonical `text`, source byte offsets, edits, mappings and
 addresses do not change. Absent alternatives leave the source untouched.
+For a scalar port or MSR call the fragment can be the short C call and
+terminator rather than an assembly statement. Both alternatives retain the
+call and append a comment with the instruction spelling. Only one mapped
+origin may match the operation and width; unrelated consumers can share
+the row. Clients must not require `__asm` in the source to show an alternative.
 
 ## Variable associations
 

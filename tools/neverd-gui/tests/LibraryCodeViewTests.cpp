@@ -58,6 +58,28 @@ private slots:
     QCOMPARE(view.text(), changed);
   }
 
+  void scalarInstructionCommentsLeaveTheirArgumentsEditable() {
+    const QString call = "__inbyte(port);";
+    const QString source = "  value = " + call + "\n  use(value);\n";
+    const QString intel = call + " /* in al, dx */";
+    const QString att = call + " /* inb %dx, %al */";
+    const QVariantMap spellings{
+        {"source", call}, {"intel", intel}, {"att", att}};
+    const QVariantList rows{QVariantMap{{"line", 0}, {"x86_asm", spellings}}};
+    LibraryCodeView view;
+    view.reset(source, rows, {}, 0, false, true);
+    QCOMPARE(view.text(), QString(source).replace(call, intel));
+    QVERIFY(view.assemblySource(source.indexOf("port")).isEmpty());
+    view.setAssemblyATT(true);
+    QCOMPARE(view.text(), QString(source).replace(call, att));
+    QCOMPARE(view.originalPosition(view.text().indexOf("use(")),
+             source.indexOf("use("));
+    QCOMPARE(view.originalSelection(0, view.text().size()), source);
+    const QString changed = QString(source).replace("port", "other");
+    view.reset(changed, rows, {}, 0, false, true);
+    QCOMPARE(view.text(), changed);
+  }
+
   void pageOffsetsBeyondWholeDocumentBudgetKeepUtf8Spans() {
     const QString source = QString::fromUtf8("// 中文\nreturn end - begin;\n");
     const qint64 offset = 512 * 1024 * 1024;
