@@ -124,6 +124,10 @@ def launch(command, cwd, console):
                                  ctypes.sizeof(w.HANDLE), None, None))
         startup = StartupInfoEx()
         startup.startup.cb = ctypes.sizeof(startup)
+        # Without explicit null handles, Windows can duplicate CTest's
+        # redirected streams even when handle inheritance is disabled.
+        # Let ConPTY populate all three (microsoft/terminal#11276).
+        startup.startup.flags = subprocess.STARTF_USESTDHANDLES
         startup.attributes = ctypes.cast(attributes, w.LPVOID)
         info = ProcessInfo()
         argv = [os.fspath(value) for value in command]
@@ -209,8 +213,7 @@ def windows_terminal(command, cwd, columns, rows):
             check_hresult(create_console(Coord(columns, rows), msvcrt.get_osfhandle(input_r),
                                          msvcrt.get_osfhandle(output_w), 0, ctypes.byref(console)))
             with launch(command, cwd, console) as process:
-                # conhost owns its ends now. STARTF_USESTDHANDLES and process
-                # handle inheritance stay disabled so the child sees the console.
+                # conhost owns its ends now.
                 input_read.close()
                 output_write.close()
                 writer.start()
