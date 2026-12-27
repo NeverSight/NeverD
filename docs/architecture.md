@@ -26890,6 +26890,35 @@ not fit one limb, the solver uses full precision when affordable or
 factors intervals of the original columns without changing coefficient
 precision. Optional changes of basis are priced for the entire split.
 
+A masked factor can have different spellings in different monomials.
+For a complementary pair the pass compares factors in one truth table.
+It reads at most 128 distinct nodes and six same-width inputs through
+`&`, `|`, `^` and `~`. Variables, shifts, extracts and extensions are
+whole inputs. The gates act independently at each bit, so agreement on
+every assignment proves equality at full width even when the inputs
+are related.
+
+A single unmatched factor at a pure endpoint need not defeat the row.
+Replacing `K*P^(d-1)*Z` by `K*P^d` leaves `K*P^(d-1)*(Z-P)`. If the set bits of one column are
+a subset of the other's, the difference is their XOR with the
+appropriate sign. Otherwise the subtraction stays explicit. A residual
+product can expose one further complete row, not a chain of remainders.
+When a scale would turn a logical right shift into a full-width mask,
+the pass can multiply by the common factors before applying the scale.
+
+For four to six inputs the pass can also shorten a surviving word or
+an XOR with multiple AND terms. It splits the truth table down to
+three-input recipes, then reads the rebuilt expression with a fresh
+cache and the same input bindings. Both width and truth column must
+match. With less work to spare on a surviving selector, a local rule
+uses the fact that the AND of an odd number of literals implies their
+XOR. It checks the operands and signs before combining gated parities.
+Both searches respect the work and table limits and keep a rewrite
+only if its reading score improves.
+
+The CLI's `--symbolic-simplify` and the workbench's **Optimization →
+Symbolic simplification** enable this shared pass in HighC and LLVM-to-C.
+
 A projected product digit that crosses a right shift retains the visible
 zero or sign padding. A rotation or scale can expose bit zero of another
 expression; projection accounts for that source before rebuilding the
