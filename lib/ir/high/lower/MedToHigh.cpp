@@ -2214,8 +2214,9 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.ImageBytes = Med.ImageBytes;
   Func.FrameSize = Med.FrameSize;
   Func.FrameHeadroom = Med.FrameHeadroom;
-  Func.PrivateFrameBias = privateFrameBias(
-      Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
+  const auto FrameFormat = Image ? Image->abiFormat() : BinaryFormat::Unknown;
+  Func.PrivateFrameBias = privateFrameBias(Med, TheArch, FrameFormat);
+  Func.FrameStorage = sourceFrameStorage(Med, TheArch, FrameFormat);
   // The incoming stack argument homes seeded below, written in place or read
   // in place by a variadic function's va_arg walk.
   std::vector<std::pair<int, int64_t>> IncomingStackHomes =

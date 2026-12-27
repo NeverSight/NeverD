@@ -605,6 +605,14 @@ Independent native Linux x64 write/read fixtures reproduce both former constant
 folds. x86/x64/ARM/ARM64 model checks cover page-crossing reads; native ARM page
 configurations remain separate coverage.
 
+For a shared C frame, compare the emitted offsets relative to entry SP,
+not just the spelling of a leading gap. HighC and LLVM C can omit unused
+call homes and independently verified saves, without changing physical
+LLVM storage. Raw byte references, interior pointers and indexed accesses
+must still designate the same bytes. See `Win64CallContract.FrameStorage*`
+and `CDisplayFrameRecord.FrameStorage*`; a gap used by a raw address is
+not evidence of wasted space.
+
 ## Open
 
 Go code keeps Go's call register contract (`callRegisterContractOf`,

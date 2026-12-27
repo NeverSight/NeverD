@@ -14,6 +14,7 @@
 #ifndef NEVERD_LIB_BACKEND_C_LLVMC_LLVMCWRITER_H
 #define NEVERD_LIB_BACKEND_C_LLVMC_LLVMCWRITER_H
 
+#include "../CFrameMemory.h"
 #include "../CIdentifier.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
@@ -1450,9 +1451,12 @@ public:
   bool FrameRecord = false;
   bool IndirectFrameRecord = false;
   std::string FrameRecordName;
-  /// When all observers are confined to independently accessed words,
-  /// the surviving interval in the original alloca's coordinates.
-  std::optional<std::pair<uint64_t, uint64_t>> FrameRecordBounds;
+  /// Rebasing a record does not confine its users to independent words.
+  std::optional<CFrameBounds> FrameRecordBounds;
+  bool BorrowedFrameRecord = false;
+  /// Check the source bounds against the final LLVM observations.
+  std::optional<CFrameBounds>
+  privateFrameRecordBounds(bool AllUsesBounded) const;
   /// Address within the shared storage, not within one of its fields.
   std::string frameRecordByteAddress(uint64_t Off) const;
   /// \p Slot's spelling: its name, or its member of the frame record.

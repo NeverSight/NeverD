@@ -1636,6 +1636,21 @@ record without its synthetic margins. `LLVMCFrameMemory` also checks
 partial overwrites and the difference between a widened pointer and
 a genuinely truncated value.
 
+`Win64CallContract.FrameStorage*` recompiles both C routes with an
+interior pointer, observed register homes and a guarded two-buffer loop.
+Changing the cursor's origin, reversing its stride or admitting a zero
+count must not justify the same cut. `SysVCallContract.FrameStorage*`
+checks the same address residue without register homes on ELF and Mach-O.
+`MedSourceStackAccesses.OnlyUnobservedMatchingSavesBoundTheLocals`
+distinguishes an unobserved reload from a live one, with and without
+separate call summaries. `CDisplayFrameRecord.FrameStorage*` checks
+stale allocation coordinates, a forwarded call result, extra alignment
+and a transfer crossing the proposed end by one byte.
+
+When measuring rebuilt stack use, compare the same target and optimization
+level, not just the record size. On Win64 check Clang's `.su` against the
+COFF allocation plus pushes.
+
 `SourceUnknownSpills.InputReadBeforeInitializingAPrivateWord` separates
 input loads from private frame reads without dropping a fault or proving
 a physical register overwrite. Pair this with

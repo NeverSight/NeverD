@@ -2188,6 +2188,7 @@ bool LLVMCWriter::frameRecordAdmits(uint64_t Off, const TypeRef &Ty) const {
           ? llvm::dyn_cast<llvm::ArrayType>(SyntheticFrame->getAllocatedType())
           : nullptr;
   if (!Size || !Bytes || Off % frameMemberAlignment(Ty) ||
+      (FrameRecordBounds && !FrameRecordBounds->contains(Off, Size)) ||
       Size > Bytes->getNumElements() || Off > Bytes->getNumElements() - Size)
     return false;
   for (const auto &[Other, Slot] : FrameSlots)
@@ -2198,7 +2199,7 @@ bool LLVMCWriter::frameRecordAdmits(uint64_t Off, const TypeRef &Ty) const {
 }
 
 std::string LLVMCWriter::frameRecordByteAddress(uint64_t Off) const {
-  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
+  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->Begin : 0;
   return "((uint8_t *)" +
          (IndirectFrameRecord ? FrameRecordName : "&" + FrameRecordName) +
          " + " + std::to_string(Off - Begin) + ")";
@@ -2206,9 +2207,9 @@ std::string LLVMCWriter::frameRecordByteAddress(uint64_t Off) const {
 
 std::string
 LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
-  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
+  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->Begin : 0;
   const uint64_t Size =
-      FrameRecordBounds ? FrameRecordBounds->second - Begin
+      FrameRecordBounds ? FrameRecordBounds->End - Begin
                         : llvm::cast<llvm::ArrayType>(Frame.getAllocatedType())
                               ->getNumElements();
   std::set<std::string> Names;
@@ -2272,7 +2273,7 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
   if (!Peeled || Peeled->first != SyntheticFrame)
     return std::nullopt;
   const uint64_t Off = Peeled->second;
-  if (FrameRecordBounds) {
+  if (BorrowedFrameRecord) {
     if (!FrameScalarWidths.count(Off))
       return std::nullopt;
     Synthesize = true;
@@ -2487,7 +2488,7 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       // select only one word. Leaving its type unknown declares an eight-byte
       // local and truncates the store before that selection.
       uint16_t Width = AccessSize;
-      if (!FrameRecord || FrameRecordBounds)
+      if (!FrameRecord || BorrowedFrameRecord)
         if (auto It = FrameScalarWidths.find(Off);
             It != FrameScalarWidths.end())
           Width = It->second;
@@ -2536,7 +2537,7 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       return std::nullopt;
     TypedAccess Out;
     if (AddressOf) {
-      if (FrameRecordBounds) {
+      if (BorrowedFrameRecord) {
         Out.Text = frameRecordByteAddress(Off);
         Out.Type = NdType::makePtr(NdType::makeInt(1, false));
       } else {
@@ -4156,17 +4157,20 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
         // other offsets retain their original modular integer expression.
         const std::string Name = getName(const_cast<llvm::AllocaInst *>(AI));
         const uint64_t Begin = AI == SyntheticFrame && FrameRecordBounds
-                                   ? FrameRecordBounds->first
+                                   ? FrameRecordBounds->Begin
                                    : 0;
-        const int64_t Signed =
-            static_cast<int64_t>(Peeled->second) - static_cast<int64_t>(Begin);
-        if (Signed == 0)
+        const auto Off = Peeled->second;
+        // Intermediate SP values can lie outside the retained bytes. Form
+        // them in integer space; never construct an out-of-object C GEP.
+        if (AI == SyntheticFrame && FrameRecordBounds &&
+            !FrameRecordBounds->contains(Off, 0))
+          return AddressText(
+              "((void *)((uintptr_t)&" + Name + (Off < Begin ? " - " : " + ") +
+              std::to_string(Off < Begin ? Begin - Off : Off - Begin) + "))");
+        if (Off == Begin)
           return AddressText("&" + Name);
-        if (Signed > 0)
-          return AddressText("((char*)&" + Name + " + " +
-                             std::to_string(Signed) + ")");
-        return AddressText("((char*)&" + Name + " - " +
-                           std::to_string(-Signed) + ")");
+        return AddressText("((char*)&" + Name + " + " +
+                           std::to_string(Off - Begin) + ")");
       }
     }
   }

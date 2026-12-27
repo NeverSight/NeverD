@@ -2072,6 +2072,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     if (Bytes && certifiedFrameStorageDisplacement(*Addr) != Disp)
       Bytes = 0;
     if (AddressTaken) {
+      Slot.TransferExtent = std::max(Slot.TransferExtent, Bytes);
       if (!Slot.AddressTaken || !Bytes)
         Slot.BorrowedBytes = Bytes;
       else if (Slot.BorrowedBytes)
@@ -8289,8 +8290,16 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     uint64_t FrameBaseOffset = checkedStackAdd(LowerSize, EntryResidue);
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     GoFrameBase = FrameBaseOffset;
-    collectFrameRecordMembers(
-        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize);
+    const bool Private = Func.FrameStorage && !Bias && !CompactRecord &&
+                         !Win32WaitFrame && !GoLowered && !MsvcCatchFunclet &&
+                         MsvcInvokes.empty() && !PrecallEntry &&
+                         !sehFilterReadsFrame(Func) &&
+                         (!Opts.FrameVariables || Opts.FrameVariables->empty());
+    const auto Window = collectFrameRecordMembers(
+        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize,
+        Private ? Func.FrameStorage : std::nullopt);
+    FrameBaseOffset -= Window.Begin;
+    StorageSize = Window.End - Window.Begin;
     // Rebase only the exact scalar layout the borrow proof saw. A debug
     // overlay, raw byte view or any other kind of access keeps the full
     // backing and its original entry residue.
@@ -8364,8 +8373,11 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
                              " + " + std::to_string(FrameBaseOffset) + ")";
     }
-    // Form the architectural value in integer space, not as a pointer
-    // before the beginning of the storage object.
+    // A virtual entry SP past the final member or below a biased frame is
+    // an integer coordinate, not a C pointer outside the storage object.
+    if (FrameBaseOffset > StorageSize)
+      FrameBaseDeclaration = FrameBaseInit + RecordAddress + " + " +
+                             std::to_string(FrameBaseOffset);
     if (Bias)
       FrameBaseDeclaration += " - " + std::to_string(Bias);
     // The rebuilt storage has the host's pointer width, which a 64-bit

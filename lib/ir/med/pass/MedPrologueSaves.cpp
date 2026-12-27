@@ -10,10 +10,12 @@
 #include "../abi/MedABIPassDetail.h"
 #include "MedEntryStackOffsets.h"
 #include "MedFrameBorrowReads.h"
+#include "MedStackRecurrence.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/RegistrationDisplay.h"
+#include "neverd/ir/SourceFrameStorage.h"
 #include "neverd/ir/SourceStackFrame.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
@@ -33,6 +35,7 @@
 #include "neverd/ir/med/X86/X87ControlWord.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -354,10 +357,10 @@ bool formsFrameAddress(const MedOp &Op, unsigned Input) {
 /// proofs, without assigning an exact offset to a dynamic address. With
 /// \p AddressesOnly, only address computations (formsFrameAddress) carry the
 /// derivation, not every value computed from a frame address.
-bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
-                           const FrameAccessMap &Accesses,
-                           FrameAddressSet &FrameAddresses, size_t &Budget,
-                           bool AddressesOnly = false) {
+template <typename Lookup>
+bool traceFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
+                         Lookup Locate, FrameAddressSet &FrameAddresses,
+                         size_t &Budget, bool AddressesOnly) {
   const auto Derived = [&](const MedVar &V) {
     return isFrameAddress(V, TRI, FrameAddresses);
   };
@@ -387,21 +390,18 @@ bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
           continue;
         if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
             Derived(Op.Inputs[1])) {
-          const auto At = Accesses.find(&Op);
-          if (At != Accesses.end() &&
-              llvm::none_of(AddressSlots, [&](const auto &Slot) {
-                return Slot.first == At->second->Offset &&
-                       Slot.second == At->second->Offset + At->second->Size;
+          if (const auto At = Locate(Op);
+              At && llvm::none_of(AddressSlots, [&](const auto &Slot) {
+                return Slot.first == At->Offset &&
+                       Slot.second == At->Offset + At->Size;
               })) {
-            AddressSlots.emplace_back(At->second->Offset,
-                                      At->second->Offset + At->second->Size);
+            AddressSlots.emplace_back(At->Offset, At->Offset + At->Size);
             Changed = true;
           }
           continue;
         }
         if (Op.Opcode == NdOp::LOAD) {
-          const auto At = Accesses.find(&Op);
-          if (At != Accesses.end() && HoldsAddress(*At->second))
+          if (const auto At = Locate(Op); At && HoldsAddress(*At))
             Add(Op.Output);
           continue;
         }
@@ -418,6 +418,19 @@ bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
   }
 
   return true;
+}
+
+bool collectFrameAddresses(const MedFunc &Func, const TargetRegInfo &TRI,
+                           const FrameAccessMap &Accesses,
+                           FrameAddressSet &FrameAddresses, size_t &Budget,
+                           bool AddressesOnly = false) {
+  return traceFrameAddresses(
+      Func, TRI,
+      [&](const MedOp &Op) {
+        const auto At = Accesses.find(&Op);
+        return At == Accesses.end() ? nullptr : At->second;
+      },
+      FrameAddresses, Budget, AddressesOnly);
 }
 
 /// The bytes \p Callee reaches through the address its integer argument
@@ -3153,6 +3166,208 @@ private:
 };
 
 } // namespace
+
+std::optional<SourceFrameStorage> sourceFrameStorage(const MedFunc &Func,
+                                                     Arch Architecture,
+                                                     BinaryFormat Format) {
+  if (Func.FrameSize <= 0 || Func.SkippedSSA || Func.AnalystStackFrame ||
+      Func.EntryKind != StackEntryKind::Call || Func.IsVariadic ||
+      Func.StackArgumentsOnly || Func.ChecksGoStack ||
+      Func.GoStackResultBuffer || !Func.GoStackResults.empty() ||
+      Func.EntryMachineFrameBytes || Func.PreservesAllRegisters ||
+      !Func.EntryFrameWords.empty() || !Func.MutableStackParamHomes.empty() ||
+      Func.RegistrationStates || Func.RegistrationPhysicalFrame ||
+      Func.RegistrationSEH4PhysicalFrame || Func.HasUnresolvedSEHFrame ||
+      !Func.SEHTerminationFrameBytes.empty() ||
+      !Func.SEHHomedArguments.empty() || stackPointerBias(Architecture))
+    return std::nullopt;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const auto Layout = TRI.integerArgumentLayout(Format);
+  if (TRI.addressRegisterBytes() != TRI.PointerSize ||
+      Layout.CallStackBase < 0 || Func.FrameSize <= Layout.CallStackBase)
+    return std::nullopt;
+  // No removable alignment unit and no call homes. In particular most
+  // link-register ABIs need no work at all.
+  if (!Layout.CallStackBase &&
+      !syntheticEntryStackResidue(Architecture, Format, Func.EntryKind))
+    return std::nullopt;
+
+  // A call owns its register homes, not its caller's locals. Only use that
+  // boundary for a fixed frame where every call actually has the same SP.
+  // Real accesses (including a caller's own use of a home) can extend it.
+  int64_t Begin = -Func.FrameSize + Layout.CallStackBase;
+  size_t Work = limits::ir::kSourceFrameBorrowWork;
+  std::vector<std::pair<int64_t, int64_t>> Saves;
+  if (Func.ExceptionMetadata) {
+    const auto &EH = *Func.ExceptionMetadata;
+    if (EH.Personality != ExceptionPersonality::None ||
+        EH.ParseStatus != ExceptionParseStatus::Complete || EH.SEH || EH.Cxx ||
+        EH.Go || EH.Registration || EH.GSCookie || EH.HandlerDataVA ||
+        EH.PersonalityVA || EH.Itanium)
+      return std::nullopt;
+    if (Architecture == Arch::X64 && Format == BinaryFormat::COFF) {
+      auto Frame =
+          decodeX64UnwindFrame(EH, /*AllowFrameRegister=*/false, &Work);
+      if (!Frame) {
+        llvm::consumeError(Frame.takeError());
+        return std::nullopt;
+      }
+      if (EH.UnwindFlags || EH.CodeRange.Begin != Func.Entry ||
+          Frame->AllocatedBytes != static_cast<uint64_t>(Func.FrameSize))
+        return std::nullopt;
+      Saves = std::move(Frame->SavedRegisterSlots);
+    }
+  }
+
+  // HighIR can receive the arguments on CALL itself without a CallInfos
+  // table. Use the actual calls to establish a common SP. A target alone
+  // on that path doesn't account for the arguments.
+  const auto Stacks = sourceCallStackPointers(Func, Architecture, Work);
+  if (Stacks.empty())
+    return std::nullopt;
+  EntryStackOffsetProof Proof(Func, Architecture, Format, Func.EntryKind);
+  for (const auto &[Call, SP] : Stacks)
+    if (Call->IsTailCall || Call->SourceCallHint ||
+        (Func.CallInfos.empty() && Call->NumInputs <= 1) ||
+        Proof.offset(SP) != -Func.FrameSize)
+      return std::nullopt;
+
+  // Reuse the spill proof's frame derivation, including PHIs and pointers
+  // reloaded from overlapping slots. A lost offset is not a non-frame use.
+  const auto Locate = [&](const MedOp &Op) -> std::optional<FrameAccess> {
+    const auto At = Proof.offset(Op.Inputs[0]);
+    const uint16_t Size =
+        Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size : Op.Output.Size;
+    if (!At || !isPrivateFrameAccess(Func, Layout, *At, Size))
+      return std::nullopt;
+    return FrameAccess{*At, Size};
+  };
+  FrameAddressSet Derived;
+  if (!traceFrameAddresses(Func, TRI, Locate, Derived, Work,
+                           /*AddressesOnly=*/true))
+    return std::nullopt;
+  const auto Address = [&](const MedVar &V) {
+    return isFrameAddress(V, TRI, Derived);
+  };
+  // One address may expose many slots. Retain the *entire* local interval,
+  // not just the named words or the first element of an array.
+  int64_t UsedEnd = Begin;
+  const auto Observe = [&](const MedVar &V) {
+    if (!Address(V))
+      return true;
+    const auto At = Proof.offset(V);
+    if (!At || *At < -Func.FrameSize || *At >= 0 || V.Size != TRI.PointerSize)
+      return false;
+    Begin = std::min(Begin, *At);
+    UsedEnd = std::max(UsedEnd, *At + 1);
+    return true;
+  };
+  for (const auto &Call : Func.CallInfos)
+    if (Call.SourceCallHint || !llvm::all_of(Call.Args, Observe))
+      return std::nullopt;
+  llvm::SmallVector<MedVar, 4> Indexed;
+  llvm::SmallVector<std::pair<int64_t, int64_t>, 8> Hidden;
+  llvm::sort(Saves);
+  std::optional<ValueReads> Reads;
+  int64_t AddressLimit = -Func.FrameSize;
+  for (const MedBlock &Block : Func.Blocks) {
+    if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+      return std::nullopt;
+    for (const auto &Op : Block.Ops) {
+      if (Op.PrologueSave && !Saves.empty() && Op.Opcode == NdOp::STORE &&
+          Op.Addr >= Func.Entry &&
+          Op.Addr - Func.Entry < Func.ExceptionMetadata->PrologueSize)
+        if (const auto At = Locate(Op))
+          Hidden.emplace_back(At->Offset, At->Offset + At->Size);
+      if (Op.Dead || Op.PrologueSave)
+        continue;
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        if (!Stacks.count(&Op) || !Op.NumInputs || !Op.Inputs[0].isConst())
+          return std::nullopt;
+        for (unsigned I = 1; I < Op.NumInputs; ++I)
+          if (!Observe(Op.Inputs[I]))
+            return std::nullopt;
+        continue;
+      }
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+        const bool Store = Op.Opcode == NdOp::STORE;
+        const bool Spill = Store && Address(Op.Inputs[1]);
+        if (!Address(Op.Inputs[0])) {
+          if (Spill)
+            return std::nullopt;
+          continue;
+        }
+        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None)
+          return std::nullopt;
+        const auto Access = Locate(Op);
+        if (Spill) {
+          if (!Access || !Observe(Op.Inputs[1]))
+            return std::nullopt;
+          AddressLimit = std::max(AddressLimit, Access->Offset + Access->Size);
+        }
+        if (!Access) {
+          if (Op.Inputs[0].Size != TRI.PointerSize)
+            return std::nullopt;
+          Indexed.push_back(Op.Inputs[0]);
+          continue;
+        }
+        Begin = std::min(Begin, Access->Offset);
+        const int64_t Limit = Access->Offset + Access->Size;
+        // An epilogue reload may still feed a dead register copy here.
+        // Apply the save proof's reader test only to exact unwind slots.
+        // The hidden store must independently match before cutting one.
+        if (!Store &&
+            llvm::binary_search(Saves, std::pair{Access->Offset, Limit})) {
+          if (!Reads)
+            Reads.emplace(Func);
+          if (Reads->onlyDeadCopiesAndExtensions(Op.Output, Work))
+            continue;
+        }
+        UsedEnd = std::max(UsedEnd, Limit);
+        continue;
+      }
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        if (!Address(Op.Inputs[I]))
+          continue;
+        // A mask may select a new alignment origin. A bound on the
+        // resulting byte offset alone would not preserve that origin.
+        if (!formsFrameAddress(Op, I) ||
+            ((Op.Opcode == NdOp::INT_AND || Op.Opcode == NdOp::INT_OR) &&
+             !Proof.offset(Op.Output)))
+          return std::nullopt;
+      }
+    }
+  }
+  if (!Indexed.empty()) {
+    auto Ranges = entryStackOffsetRanges(Func, Indexed, Architecture, Format,
+                                         Func.EntryKind);
+    if (llvm::is_contained(Ranges, std::nullopt))
+      boundCountedFrameCursors(Func, Indexed, Ranges, Proof, Work);
+    // An indexed access may run through the entire upper margin. Do not
+    // use its element width, or even the start of the last named member,
+    // as the end of an array. It must not reload an untracked frame alias.
+    UsedEnd = 0;
+    for (const auto &Range : Ranges) {
+      if (!Range || Range->Min < AddressLimit || Range->Min >= 0)
+        return std::nullopt;
+      Begin = std::min(Begin, Range->Min);
+    }
+  }
+  // Count only consecutive slots ending at entry SP. The unwind record
+  // and the source pass that actually hid each store must agree. A gap, an
+  // observed slot or a save inside the locals is not an object boundary.
+  int64_t End = 0;
+  llvm::sort(Hidden);
+  for (const auto &Slot : llvm::reverse(Saves))
+    if (Slot.second == End && Slot.first >= UsedEnd &&
+        llvm::binary_search(Hidden, Slot))
+      End = Slot.first;
+  if (Begin >= End)
+    return std::nullopt;
+  return SourceFrameStorage{static_cast<uint64_t>(-Begin),
+                            static_cast<uint64_t>(-End)};
+}
 
 bool isSourcePrivateFrameAccess(const MedFunc &Func, Arch Architecture,
                                 BinaryFormat Format, int64_t Offset,

@@ -9554,7 +9554,7 @@ std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,
   // buffer. Even through void *, a checked header sees only the word's
   // size. Take the address in the actual backing record instead. Keep
   // declared objects and analyst-provided views at their stated bounds.
-  if (FrameRecord && !FrameRecordBounds &&
+  if (FrameRecord && !BorrowedFrameRecord &&
       (!Opts.FrameVariables || Opts.FrameVariables->empty())) {
     const auto Location = peelPointerOffset(&Pointer);
     const auto Slot = FrameSlots.find(Location->second);
@@ -10967,7 +10967,7 @@ std::string LLVMCWriter::windowsEHFilterExpr(const llvm::CatchSwitchInst &CS) {
       // The frame as one object: its first bytes may be a member's.
       const uint64_t Begin =
           Adapted->Frame == SyntheticFrame && FrameRecordBounds
-              ? FrameRecordBounds->first
+              ? FrameRecordBounds->Begin
               : 0;
       EmulatedFrame =
           "(void *)((char *)&" + getName(Adapted->Frame) + " + " +

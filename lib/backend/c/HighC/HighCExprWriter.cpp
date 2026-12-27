@@ -653,9 +653,9 @@ std::string bareFrameRead(std::string Text, int ParentPrec) {
 
 } // anonymous namespace
 
-void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
-                                            int64_t FrameBaseOffset,
-                                            uint64_t StorageSize) {
+CFrameBounds HighCWriter::collectFrameRecordMembers(
+    const HighFunc &Func, int64_t FrameBaseOffset, uint64_t StorageSize,
+    std::optional<SourceFrameStorage> Storage) {
   FrameRecordMembers.clear();
   auto ProjectedSlotRead =
       [&](const HighExpr &E) -> std::optional<std::pair<int64_t, TypeRef>> {
@@ -838,9 +838,40 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
       return Object.first < End && Begin < Object.second;
     });
   };
-  // The storage spans [Low, High) in displacements.
-  const int64_t Low = -FrameBaseOffset;
-  const int64_t High = Low + static_cast<int64_t>(StorageSize);
+  // Check the final projection, including observations that will stay raw.
+  // Choose the bounds before an untyped last address grows to the end.
+  CFrameBounds Window{0, StorageSize};
+  if (Storage && DebugTypes.empty()) {
+    if (const auto Bounds =
+            frameStorageBounds(*Storage, FrameBaseOffset, StorageSize)) {
+      const auto Holds = [&](int64_t Disp, uint64_t Size) {
+        return Bounds->contains(static_cast<uint64_t>(FrameBaseOffset) + Disp,
+                                Size);
+      };
+      if (llvm::all_of(Accesses,
+                       [&](const auto &Entry) {
+                         return llvm::all_of(
+                             Entry.second, [&](const Access &A) {
+                               return Holds(Entry.first, A.Size);
+                             });
+                       }) &&
+          llvm::all_of(Addresses,
+                       [&](int64_t Disp) { return Holds(Disp, 1); }) &&
+          llvm::all_of(FrameStorageSlots, [&](const auto &Entry) {
+            const auto &[Disp, Slot] = Entry;
+            uint64_t Bytes = std::max<uint64_t>(1, Slot.TransferExtent);
+            for (const auto &Type : {Slot.Type, Slot.CallType})
+              if (Type)
+                Bytes = std::max<uint64_t>(Bytes, Type->Size);
+            if (Slot.RegionBytes > 0)
+              Bytes = std::max<uint64_t>(Bytes, Slot.RegionBytes);
+            return Holds(Disp, Bytes);
+          }))
+        Window = *Bounds;
+    }
+  }
+  const int64_t Low = static_cast<int64_t>(Window.Begin) - FrameBaseOffset;
+  const int64_t High = static_cast<int64_t>(Window.End) - FrameBaseOffset;
   std::set<std::string> Names;
   auto Claim = [&](int64_t Disp, TypeRef Type, uint64_t Size) {
     std::string Name;
@@ -972,6 +1003,7 @@ void HighCWriter::collectFrameRecordMembers(const HighFunc &Func,
     const uint64_t Bytes = Record ? Record->Size : End - Disp;
     Claim(Disp, std::move(Record), Bytes);
   }
+  return Window;
 }
 
 const std::pair<const int64_t, HighCWriter::FrameRecordMember> *

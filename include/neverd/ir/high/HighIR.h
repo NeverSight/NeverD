@@ -18,6 +18,7 @@
 #include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/SourceFrameBytes.h"
+#include "neverd/ir/SourceFrameStorage.h"
 #include "neverd/ir/SourceImageBytes.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
@@ -717,6 +718,7 @@ struct HighFunc {
   /// Bytes reserved below and above the synthetic entry stack pointer.
   int64_t FrameSize = 0;
   int64_t FrameHeadroom = 0;
+  std::optional<SourceFrameStorage> FrameStorage;
   /// A nonzero bias means all memory accesses fit in the physical frame.
   /// Stack displacements still refer to the original register value.
   int64_t PrivateFrameBias = 0;

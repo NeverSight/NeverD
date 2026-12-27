@@ -15915,6 +15915,26 @@ can disappear only when no load, escaped address or exceptional use can
 observe it. A stack realignment separates coordinates; it does not turn
 a masked stack pointer back into the entry pointer.
 
+Keeping one object need not reproduce the machine's entire activation.
+`sourceFrameStorage` bounds the private part in entry-SP coordinates.
+It checks arguments both on the call instruction and in the optional
+call summary. At a fixed call SP the ABI's outgoing homes belong to the
+call. A use of a home extends the interval back to that byte. At the other
+end, only consecutive register saves up to entry SP, covered by both
+complete fixed-frame unwind information and the suppressed prologue
+stores, can bound the locals. These rules neither delete argument stores
+nor infer a buffer's size from a pointer type or a transfer count.
+
+Both C writers recheck their own accesses before rebasing. The cut is
+aligned so every retained address keeps its residue, including on ABIs
+without register homes. A gap can contain raw loads, stores or part of
+an array; all interior bytes stay together.
+A counted cursor can establish a lower bound without justifying removal
+of the upper margin. A missing bound, frame edits or shared exception
+storage keep the original layout. HighIR carries the bounds separately
+from frame size; LLVM C accepts them only on the matching allocation in
+its owner. The physical LLVM allocation and stack coordinates do not move.
+
 For a stack argument load, the last store must be in the same block.
 Its address may use a final zero extension of the native SP computation,
 or a unique full-width SSA adjustment from a predecessor. Neither rule

@@ -19,6 +19,7 @@
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
+#include "neverd/backend/llvm/SourceFrameStorage.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
@@ -738,7 +739,8 @@ enum class CopyOrigin {
 std::string renderFrameCopy(bool LLVM, BinaryFormat Format, unsigned Count,
                             bool Imported, bool Escape, bool Paired = false,
                             bool Realign = false,
-                            CopyOrigin Origin = CopyOrigin::Entry) {
+                            CopyOrigin Origin = CopyOrigin::Entry,
+                            std::optional<SourceFrameStorage> Storage = {}) {
   FrameDisplacementCase C;
   C.Options.EmitIncludes = false;
   // The session adapter supplies a map even when there are no analyst edits.
@@ -772,6 +774,8 @@ std::string renderFrameCopy(bool LLVM, BinaryFormat Format, unsigned Count,
     B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
     auto *Frame = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 72),
                                  nullptr, "frame");
+    if (Storage)
+      writeSourceFrameStorage(*Frame, 0x1000, 72, 72, *Storage);
     auto *Base = B.CreatePtrToInt(
         B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(72), "frame_end"),
         B.getInt64Ty(), "rsp_init");
@@ -839,6 +843,7 @@ std::string renderFrameCopy(bool LLVM, BinaryFormat Format, unsigned Count,
   } else {
     C.Function.Name = "copy_view";
     C.Function.Entry = 0x1000;
+    C.Function.FrameStorage = Storage;
     C.Function.ReturnType = C.Stack->Type;
     const auto Base =
         Realign ? C.step(NdOp::INT_AND, C.Stack, ~UINT64_C(15)) : C.Stack;
@@ -877,6 +882,122 @@ std::string renderFrameCopy(bool LLVM, BinaryFormat Format, unsigned Count,
   }
   Out.flush();
   return Text;
+}
+
+TEST(CDisplayFrameRecord, FrameStorageRechecksBothEndsAfterLowering) {
+  // The destination escapes independently. An exact transfer from the
+  // source just fits; a single byte more would enter the saved suffix.
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto Check = [&](SourceFrameStorage Storage, unsigned Count,
+                           bool Fits) {
+      const auto Text =
+          renderFrameCopy(LLVM, BinaryFormat::COFF, Count, true, true, true,
+                          false, CopyOrigin::Entry, Storage);
+      EXPECT_NE(Text.find(Fits ? "gap0[8]" : "gap0[24]"), std::string::npos)
+          << Text;
+      EXPECT_NE(Text.find("RtlCopyMemory("), std::string::npos) << Text;
+      EXPECT_NE(Text.find("consume("), std::string::npos) << Text;
+    };
+    Check({48, 8}, 16, true);
+    Check({48, 8}, 17, false);
+    Check({40, 8}, 16, false);
+    Check({48, 16}, 16, false);
+  }
+}
+
+TEST(CDisplayFrameRecord, OnlyBoundedUsesCanRefineTheLowerLimit) {
+  // A transfer extends beyond its first independently observed word. It
+  // cannot be scalarized, but the lower margin is no longer referenced.
+  for (bool Escape : {false, true}) {
+    const auto Text =
+        renderFrameCopy(true, BinaryFormat::COFF, 12, true, Escape, false,
+                        false, CopyOrigin::Entry, SourceFrameStorage{64, 8});
+    EXPECT_NE(Text.find(Escape ? "gap0[24]" : "gap0[8]"), std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("RtlCopyMemory("), std::string::npos) << Text;
+  }
+}
+
+TEST(CDisplayFrameRecord, FrameStorageKeepsTheObjectBehindAResult) {
+  // Passing a local to a call exposes its whole region. Spilling the
+  // returned status does not compute another offset; arithmetic can.
+  enum class Result { Whole, Narrow, Adjusted };
+  for (const auto Kind : {Result::Whole, Result::Narrow, Result::Adjusted}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    FrameDisplacementCase C;
+    C.Options.EmitIncludes = false;
+    C.Options.Format = BinaryFormat::COFF;
+    llvm::LLVMContext Context;
+    llvm::Module M("result-view", Context);
+    M.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> B(Context);
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt64Ty(), false),
+        llvm::GlobalValue::ExternalLinkage, "result_view", M);
+    rewrite_source::setOriginalVA(*F, 0x1000);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    auto *Frame = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 72),
+                                 nullptr, "frame");
+    writeSourceFrameStorage(*Frame, 0x1000, 72, 72, {48, 8});
+    auto *Base = B.CreatePtrToInt(
+        B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(72), "frame_end"),
+        B.getInt64Ty(), "rsp_init");
+    const auto Slot = [&](unsigned Distance) {
+      return B.CreateIntToPtr(B.CreateSub(Base, B.getInt64(Distance)),
+                              B.getPtrTy());
+    };
+    auto *Object = Slot(48);
+    auto *Status = Slot(16);
+    B.CreateStore(B.getInt64(7), Object);
+    llvm::Value *V = B.CreateCall(
+        M.getOrInsertFunction("consume", B.getInt64Ty(), B.getPtrTy()),
+        {Object});
+    if (Kind == Result::Narrow)
+      V = B.CreateTrunc(V, B.getInt32Ty());
+    if (Kind == Result::Adjusted)
+      V = B.CreateSub(V, B.getInt64(16));
+    B.CreateStore(V, Status);
+    B.CreateRet(
+        B.CreateAdd(B.CreateLoad(B.getInt64Ty(), Object),
+                    B.CreateZExtOrTrunc(B.CreateLoad(V->getType(), Status),
+                                        B.getInt64Ty())));
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    ASSERT_TRUE(LLVMCEmitter().emit(M, Out, C.Options, nullptr, nullptr, F));
+    EXPECT_NE(Text.find(Kind == Result::Adjusted ? "gap0[24]" : "gap0[8]"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Text.find("consume("), std::string::npos) << Text;
+  }
+}
+
+TEST(CDisplayFrameRecord, FrameStorageBelongsToOnePhysicalAllocation) {
+  llvm::LLVMContext Context;
+  llvm::Module M("frame-bounds", Context);
+  llvm::IRBuilder<> B(Context);
+  auto *F =
+      llvm::Function::Create(llvm::FunctionType::get(B.getVoidTy(), false),
+                             llvm::GlobalValue::ExternalLinkage, "owner", M);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+  auto *Frame = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 168));
+  B.CreateRetVoid();
+  writeSourceFrameStorage(*Frame, 0x1000, 120, 168, {72, 8});
+  EXPECT_FALSE(readSourceFrameStorage(*Frame, 0x2000, 120, 168));
+  EXPECT_FALSE(readSourceFrameStorage(*Frame, 0x1000, 104, 168));
+  EXPECT_FALSE(readSourceFrameStorage(*Frame, 0x1000, 120, 152));
+  auto Storage = readSourceFrameStorage(*Frame, 0x1000, 120, 168);
+  ASSERT_TRUE(Storage);
+  auto Bounds = frameStorageBounds(*Storage, 120, 168, 32);
+  ASSERT_TRUE(Bounds);
+  EXPECT_EQ(Bounds->Begin, 32u);
+  EXPECT_EQ(Bounds->End, 112u);
+  EXPECT_TRUE(Bounds->contains(48, 64));
+  EXPECT_FALSE(Bounds->contains(48, UINT64_MAX));
+  EXPECT_FALSE(Bounds->contains(31, 1));
+  EXPECT_FALSE(Bounds->contains(112, 1));
+  EXPECT_FALSE(frameStorageBounds({121, 8}, 120, 168));
+  EXPECT_FALSE(frameStorageBounds({72, 72}, 120, 168));
 }
 
 TEST(CDisplayFrameRecord, OnlyConfinedImportedTransfersCanUseScalarLocals) {

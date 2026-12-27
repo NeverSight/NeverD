@@ -33,6 +33,7 @@
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/backend/llvm/SourceFrameStorage.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHNativeSource.h"
 #include "neverd/backend/llvm/X86/I386SegmentPair.h"
@@ -667,6 +668,10 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
           llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx), StorageSize);
       FrameAlloca = FrameB.CreateAlloca(FrameTy, nullptr, "frame");
       FrameAlloca->setAlignment(llvm::Align(FrameAlignment));
+      if (PreserveUnknownSourceValues && !Bias)
+        if (auto Storage = sourceFrameStorage(Func, TargetArch, TargetFormat))
+          writeSourceFrameStorage(*FrameAlloca, Func.Entry, FrameBaseOffset,
+                                  StorageSize, *Storage);
       auto *FrameEnd = FrameB.CreateInBoundsGEP(
           llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
           llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), FrameBaseOffset),

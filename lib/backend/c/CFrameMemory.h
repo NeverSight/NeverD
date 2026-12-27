@@ -5,20 +5,49 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// A byte routine can borrow one scalar's address without observing the
-/// surrounding stack layout. Preserve the entire borrowed span as live,
-/// including initializers only partly overwritten by a destination call.
+/// Storage bounds for one shared frame, or for a borrow whose entire span
+/// stays live, including initializers only partly overwritten by a call.
 ///
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_BACKEND_C_CFRAMEMEMORY_H
 #define NEVERD_LIB_BACKEND_C_CFRAMEMEMORY_H
 
+#include "neverd/ArchSupport.h"
+#include "neverd/ir/SourceFrameStorage.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace neverd {
+
+/// Half-open interval in the original synthetic allocation. Slot names and
+/// analysis keys stay in their original coordinates until emission.
+struct CFrameBounds {
+  uint64_t Begin;
+  uint64_t End;
+
+  bool contains(uint64_t Offset, uint64_t Bytes) const {
+    return Offset >= Begin && Offset <= End && Bytes <= End - Offset;
+  }
+};
+
+/// The two C routes have the same entry residue, but LLVM may ask for more
+/// alignment. Leave enough padding for every address to keep its low bits.
+inline std::optional<CFrameBounds>
+frameStorageBounds(SourceFrameStorage Storage, uint64_t Base, uint64_t Size,
+                   uint64_t Alignment = kSyntheticStackAlignment) {
+  if (Storage.Saved >= Storage.Depth || Storage.Depth > Base || Base > Size)
+    return std::nullopt;
+  Alignment = std::max(Alignment, kSyntheticStackAlignment);
+  const uint64_t Begin = (Base - Storage.Depth) & ~(Alignment - 1);
+  const uint64_t End = Storage.Saved ? Base - Storage.Saved : Size;
+  if (!Begin && End == Size)
+    return std::nullopt;
+  return CFrameBounds{Begin, End};
+}
 
 /// A byte count never establishes the object's size. Require a complete,
 /// independently observed scalar contained below the entry SP.

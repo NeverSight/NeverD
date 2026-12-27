@@ -10731,6 +10731,158 @@ bothViews(const BinaryImage &Img, const std::set<va_t> &Entries) {
   return Views;
 }
 
+/// A pushed nonvolatile, then a fixed allocation. The save bounds the
+/// locals only if both the unwind information and the hidden store agree.
+void describeSavedFrame(BinaryImage &Image, va_t Limit, unsigned Bytes) {
+  ExceptionFunction EH;
+  EH.CodeRange = {Text, Limit};
+  EH.Encoding = ExceptionEncoding::X64UnwindV1;
+  EH.UnwindVersion = 1;
+  EH.PrologueSize = 5;
+  UnwindOperation Allocation, Save;
+  Allocation.Kind = UnwindOperationKind::AllocateSmall;
+  Allocation.CodeOffset = 5;
+  Allocation.StackOffset = Bytes;
+  Save.Kind = UnwindOperationKind::PushNonVolatile;
+  Save.CodeOffset = 1;
+  Save.Register = 3;
+  EH.UnwindOperations = {Allocation, Save};
+  Image.ExceptionMetadata.Functions.push_back(std::move(EH));
+  Image.ExceptionMetadata.rebuildIndex();
+}
+
+TEST(Win64CallContract, FrameStorageKeepsInteriorPointersAndObservedHomes) {
+  // The argument points between the words the callee reads. Keep their
+  // distance and the address's low bits. Include two different uses of the
+  // register home area, one not on a full alignment boundary.
+  constexpr va_t Reader = Text + 0x40;
+  for (const uint8_t First : {0x20, 0x10, 0x08}) {
+    SCOPED_TRACE(unsigned(First));
+    std::vector<uint8_t> Code(0x60, 0xCC);
+    std::vector<uint8_t> Caller = {0x53,
+                                   0x48,
+                                   0x83,
+                                   0xEC,
+                                   0x50, // push rbx; sub rsp,50h
+                                   0xC7,
+                                   0x44,
+                                   0x24,
+                                   First,
+                                   19,
+                                   0,
+                                   0,
+                                   0, // first = 19
+                                   0xC7,
+                                   0x44,
+                                   0x24,
+                                   uint8_t(First + 36),
+                                   23,
+                                   0,
+                                   0,
+                                   0,
+                                   0x48,
+                                   0x8D,
+                                   0x4C,
+                                   0x24,
+                                   uint8_t(First + 8), // rcx = &first + 8
+                                   0xE8};
+    const auto ToReader = rel32(Text + Caller.size() + 4, Reader);
+    Caller.insert(Caller.end(), ToReader.begin(), ToReader.end());
+    Caller.insert(Caller.end(), {0x48, 0x83, 0xC4, 0x50, 0x5B, 0xC3});
+    put(Code, Text, Caller);
+    put(Code, Reader,
+        {0x8B, 0x41, 0xF8,   // mov eax,[rcx-8]
+         0x03, 0x41, 0x1C,   // add eax,[rcx+28]
+         0x83, 0xE1, 0x0F,   // and ecx,15
+         0x01, 0xC8, 0xC3}); // add eax,ecx; ret
+    auto Image =
+        makeImage(Code, {{Text, "use_record"}, {Reader, "read_record"}}, {});
+    describeSavedFrame(Image, Text + Caller.size(), 0x50);
+    for (const auto &[Route, Source] : bothViews(Image, {Text, Reader})) {
+      SCOPED_TRACE(Route);
+      EXPECT_NE(Source.find("var_m"), std::string::npos) << Source;
+      if (First == 8)
+        EXPECT_NE(Source.find("gap0[8]"), std::string::npos) << Source;
+      else
+        EXPECT_EQ(Source.find("gap0["), std::string::npos) << Source;
+      if (First == 0x20)
+        EXPECT_NE(Source.find("gap28[8]"), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(
+          Source + "\nint main(void) { return (uint32_t)use_record() != " +
+              std::to_string(42 + ((First + 8) & 15)) + "; }\n",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
+TEST(Win64CallContract, FrameStorageRequiresABoundedCursor) {
+  // The same cursor walks two arrays. A negative stride, a different
+  // origin or an unguarded wide decrement admits no such lower bound.
+  constexpr va_t Count = Text + 0x50;
+  enum Shape { Forward, Backward, OtherOrigin, ZeroEntry };
+  for (const Shape Kind : {Forward, Backward, OtherOrigin, ZeroEntry}) {
+    SCOPED_TRACE(int(Kind));
+    std::vector<uint8_t> Code(0x60, 0xCC);
+    put(Code, Text, {0x53, 0x48, 0x83,
+                     0xEC, 0x60,       // push rbx; sub rsp,60h
+                     0x48, 0x89, 0xCB, // mov rbx,rcx
+                     0x89, 0x54, 0x24,
+                     0x20, // save index
+                     0xC7, 0x44, 0x24,
+                     0x38, 0x15, 0x14,
+                     0x13, 0x12, 0x48,
+                     0x8D, 0x4C, 0x24,
+                     0x20, // lea rcx,[rsp+20h]
+                     0xE8, 0x32, 0,
+                     0,    0, // call get_count
+                     0x85, 0xC0, uint8_t(Kind == ZeroEntry ? 0x75 : 0x74),
+                     0x21, 0x44, 0x8B,
+                     0x4C, 0x24, 0x20, // mov r9d,[rsp+20h]
+                     0x49, 0x01, 0xD9, // add r9,rbx
+                     0x4C, 0x8D, 0x44,
+                     0x24, 0x38,       // lea r8,[rsp+38h]
+                     0x49, 0x29, 0xD8, // sub r8,rbx
+                     0x89, 0xC2,       // mov edx,eax
+                     0x43, 0x8A, 0x0C,
+                     0x08,             // mov cl,[r8+r9]
+                     0x41, 0x88, 0x09, // mov [r9],cl
+                     0x49, 0xFF, uint8_t(Kind == Backward ? 0xC9 : 0xC1),
+                     0x48, 0xFF, 0xCA,
+                     0x75, 0xF1, // dec rdx; jnz loop
+                     0x8B, 0x44, 0x24,
+                     0x20, // mov eax,[rsp+20h]
+                     0x48, 0x83, 0xC4,
+                     0x60, 0x5B, 0xC3});
+    if (Kind == OtherOrigin)
+      put(Code, Text + 0x2F, {0x4D, 0x29, 0xC8}); // sub r8,r9
+    put(Code, Count, {0x8B, 0x01, 0x83, 0xE0, 0x03, 0xC3});
+    auto Image =
+        makeImage(Code, {{Text, "bounded_record"}, {Count, "get_count"}}, {});
+    describeSavedFrame(Image, Text + 0x4D, 0x60);
+    for (const auto &[Route, Source] : bothViews(Image, {Text, Count})) {
+      SCOPED_TRACE(Route);
+      EXPECT_NE(Source.find("var_m"), std::string::npos) << Source;
+      EXPECT_EQ(Source.find("gap0[") == std::string::npos, Kind == Forward)
+          << Source;
+      if (Kind != Forward)
+        continue;
+      // Only the lower bound is useful; keep the whole upper margin.
+      EXPECT_NE(Source.find("[44];"), std::string::npos) << Source;
+      source_call_execution_test::compileAndRun(
+          Source + R"C(
+int main(void) {
+  uint8_t out[6] = {0};
+  for (unsigned i = 0; i <= 2; ++i)
+    if (bounded_record((uintptr_t)out, i) != i) return 1;
+  return out[0] || out[1] != 0x14 || out[2] != 0x13 || out[3] != 0x12 ||
+         out[4] || out[5];
+}
+)C",
+          {"-O2", "-fno-strict-aliasing"});
+    }
+  }
+}
+
 TEST(Win64CallContract, APointerCallTakesTheWordsAboveItsOwnStackPointer) {
   // MSVC addresses the locals it keeps in the home slots of its arguments
   // from RBP, which it sets before it makes the frame: [rbp+20h] is R8's

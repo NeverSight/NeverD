@@ -15,6 +15,7 @@
 #define NEVERD_LIB_BACKEND_C_HIGHC_HIGHCWRITER_H
 
 #include "../../AArch64OriginalMemory.h"
+#include "../CFrameMemory.h"
 #include "../CIdentifier.h"
 #include "../COFFSEHTransfer.h"
 #include "../CSourceRecorder.h"
@@ -2200,6 +2201,8 @@ public:
     int64_t RegionBytes = 0;
     /// Width of the narrowest store at this displacement, 0 if none.
     unsigned MinStoreSize = 0;
+    /// Required even when a second use makes the transfer non-exclusive.
+    uint64_t TransferExtent = 0;
   };
   std::map<int64_t, NamedFrameSlot> FrameSlots;
   // Valid between slot-name mutations. Offsets preserve the original lookup
@@ -2251,8 +2254,9 @@ public:
   TypeRef outParameterRecordPointer(const HighExpr &Call, size_t Index) const;
   /// What each slot was named before frame storage replaced it.
   std::map<int64_t, std::string> FrameSlotNamesBeforeStorage;
-  void collectFrameRecordMembers(const HighFunc &Func, int64_t FrameBaseOffset,
-                                 uint64_t StorageSize);
+  CFrameBounds collectFrameRecordMembers(
+      const HighFunc &Func, int64_t FrameBaseOffset, uint64_t StorageSize,
+      std::optional<SourceFrameStorage> Storage = std::nullopt);
   /// A type a member holds or a view reads: a float, a double, or an integer
   /// of a C scalar's width.
   bool frameRecordScalar(const TypeRef &T) const;

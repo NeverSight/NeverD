@@ -8,6 +8,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/SourceFrameStorage.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -7779,6 +7780,73 @@ MedFunc handsOutTheSave(MedOp Call, va_t Target) {
     Func.CallInfos.push_back(Info);
   }
   return Func;
+}
+
+TEST(MedSourceStackAccesses, OnlyUnobservedMatchingSavesBoundTheLocals) {
+  auto Func = handsOutTheSave(
+      op(NdOp::CALL, none(), {MedVar::makeConst(0x3000, 8)}), 0x3000);
+  auto &Ops = Func.Blocks.front().Ops;
+  auto &Args = Func.CallInfos.front().Args;
+  Args.clear();
+  Func.FrameSize = 72;
+  Ops[5].Inputs[1] = Ops[7].Inputs[1] = MedVar::makeConst(64, 8);
+  auto &Store = Ops[4];
+  Store.Addr = Func.Entry;
+  Store.PrologueSave = true;
+  auto &EH = Func.ExceptionMetadata.emplace();
+  EH.CodeRange = {Func.Entry, Func.Entry + 32};
+  EH.Encoding = ExceptionEncoding::X64UnwindV1;
+  EH.UnwindVersion = 1;
+  EH.PrologueSize = 5;
+  UnwindOperation Allocate, Push;
+  Allocate.Kind = UnwindOperationKind::AllocateSmall;
+  Allocate.CodeOffset = 5;
+  Allocate.StackOffset = 64;
+  Push.Kind = UnwindOperationKind::PushNonVolatile;
+  Push.CodeOffset = 1;
+  Push.Register = 3;
+  EH.UnwindOperations = {Allocate, Push};
+  const auto Storage = [&] {
+    return sourceFrameStorage(Func, Arch::X64, BinaryFormat::COFF);
+  };
+  const auto Check = [&](uint64_t Depth, uint64_t Saved) {
+    const auto Bounds = Storage();
+    ASSERT_TRUE(Bounds);
+    EXPECT_EQ(Bounds->Depth, Depth);
+    EXPECT_EQ(Bounds->Saved, Saved);
+  };
+  Check(40, 8);
+  // An otherwise dead restore now feeds the return value.
+  Ops.back().Inputs[0] = rbx(2);
+  Check(40, 0);
+  Ops.back().Inputs[0] = rbx(1);
+  Store.PrologueSave = false;
+  Check(40, 0);
+  Store.PrologueSave = true;
+  Args = {sp(1)};
+  Check(40, 0);
+  Args = {sp(2)};
+  Check(72, 8);
+  Args.clear();
+  Func.FrameSize += 16;
+  EXPECT_FALSE(Storage());
+  Func.FrameSize -= 16;
+  EH.ParseStatus = ExceptionParseStatus::Partial;
+  EXPECT_FALSE(Storage());
+  EH.ParseStatus = ExceptionParseStatus::Complete;
+  // With no side table a target-only call isn't enough. The explicit
+  // operands can expose a home just as the side table did above.
+  Func.CallInfos.clear();
+  EXPECT_FALSE(Storage());
+  Ops[6].addInput(sp(2));
+  Check(72, 8);
+  Ops[6].Inputs[1] = rbx(1);
+  Check(40, 8);
+  // Only outgoing homes and the saved register remain: no object.
+  Func.FrameSize = 40;
+  Ops[5].Inputs[1] = Ops[7].Inputs[1] = MedVar::makeConst(32, 8);
+  EH.UnwindOperations.front().StackOffset = 32;
+  EXPECT_FALSE(Storage());
 }
 
 TEST_P(MedPrologueSaves, OwnHandlersTakeTheFrameAndNotTheSave) {

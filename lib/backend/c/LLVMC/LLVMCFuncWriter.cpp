@@ -67,6 +67,7 @@
 #include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/SourceFrameBytes.h"
+#include "neverd/backend/llvm/SourceFrameStorage.h"
 #include "neverd/backend/llvm/SourceImageBytes.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
@@ -3375,6 +3376,82 @@ bool LLVMCWriter::precedesInLayout(const llvm::BasicBlock *Earlier,
          A->second < B->second;
 }
 
+// The alias walk conservatively follows an unknown call's result back to
+// *all* its arguments. Forwarding that result doesn't form another frame
+// offset. The arguments themselves are checked separately and still expose
+// the entire local interval. Never use this for scalarization or liveness.
+static bool
+forwardsCallResult(const LLVMCAnalysisState::FrameAddressEscape &Escape) {
+  const llvm::Value *V;
+  if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(Escape.User))
+    V = Store->getValueOperand();
+  else if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Escape.User))
+    V = Call->getArgOperand(Escape.Operand);
+  else
+    return false;
+  if (llvm::isa<llvm::TruncInst, llvm::ZExtInst, llvm::SExtInst>(V))
+    V = llvm::cast<llvm::CastInst>(V)->getOperand(0);
+  const auto *Call = llvm::dyn_cast<llvm::CallInst>(V);
+  return Call && Call->getType()->isIntegerTy() && !Call->isInlineAsm() &&
+         Call->getIntrinsicID() == llvm::Intrinsic::not_intrinsic;
+}
+
+std::optional<CFrameBounds>
+LLVMCWriter::privateFrameRecordBounds(bool AllUsesBounded) const {
+  if (!FunctionEntry || !FrameSlots.empty() ||
+      Opts.PrecallMemory != Win64PrecallMemory::None)
+    return std::nullopt;
+  const uint64_t Bytes =
+      llvm::cast<llvm::ArrayType>(SyntheticFrame->getAllocatedType())
+          ->getNumElements();
+  const auto Storage = readSourceFrameStorage(*SyntheticFrame, *FunctionEntry,
+                                              FrameBaseOffset, Bytes);
+  if (!Storage)
+    return std::nullopt;
+  const auto Alignment = SyntheticFrame->getAlign().value();
+  const auto Bounds =
+      frameStorageBounds(*Storage, FrameBaseOffset, Bytes, Alignment);
+  if (!Bounds)
+    return std::nullopt;
+
+  // A gap can hold a real load or store. Include raw locations and
+  // transferred bytes even if no declared member will refer to them.
+  uint64_t First = FrameBaseOffset;
+  const auto Holds = [&](uint64_t Off, uint64_t Size) {
+    First = std::min(First, Off);
+    return Bounds->contains(Off, Size) &&
+           !debugFrameVariable(static_cast<int64_t>(Off) -
+                               static_cast<int64_t>(FrameBaseOffset));
+  };
+  for (const auto &[Start, End] : FrameAccessExtents)
+    if (!Holds(Start, End - Start))
+      return std::nullopt;
+  for (const auto &[Location, Size] : Analysis.RawFrameExtents)
+    if (Location.first == SyntheticFrame && !Holds(Location.second, Size))
+      return std::nullopt;
+  for (const auto &Escape : Analysis.FrameEscapes) {
+    if (Escape.UnresolvedFrames.count(SyntheticFrame) &&
+        !forwardsCallResult(Escape))
+      return std::nullopt;
+    uint64_t Size = std::max<uint64_t>(Escape.BorrowedBytes, 1);
+    if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Escape.User))
+      if (const auto Type = expectedCallArgType(*Call, Escape.Operand);
+          Type && Type->Pointee)
+        Size = std::max<uint64_t>(Size, Type->Pointee->Size);
+    for (const auto &[Frame, Off] : Escape.Locations)
+      if (Frame == SyntheticFrame && !Holds(Off, Size))
+        return std::nullopt;
+  }
+  // LLVM can remove outgoing argument stores. Only a complete use walk
+  // (direct accesses and confined byte transfers) permits starting at the
+  // first remaining observation. A transfer still cannot size its object.
+  if (AllUsesBounded && First < FrameBaseOffset &&
+      FrameBaseOffset - First < Storage->Depth)
+    return frameStorageBounds({FrameBaseOffset - First, Storage->Saved},
+                              FrameBaseOffset, Bytes, Alignment);
+  return Bounds;
+}
+
 void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   DeferredUnknownFlags.clear();
   ObservedKnownBits.clear();
@@ -3487,6 +3564,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   IndirectFrameRecord = false;
   FrameRecordName.clear();
   FrameRecordBounds.reset();
+  BorrowedFrameRecord = false;
   OverlappingFrameAccessOffsets.clear();
   FrameAccessExtents.clear();
   FrameScalarWidths.clear();
@@ -3798,6 +3876,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   // access run past it. Likewise, an interior byte cannot be split from its
   // containing word. Collect extents before any synthesized names are cached.
   std::vector<std::pair<uint64_t, uint64_t>> FrameAccesses;
+  bool KnownFrameWidths = true;
   for (const auto &BB : Fn) {
     for (const auto &Inst : BB) {
       const llvm::Value *Pointer = nullptr;
@@ -3811,11 +3890,15 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         Pointer = Store->getPointerOperand();
         Size = llvmAccessSize(Store->getValueOperand()->getType());
       }
-      if (!Pointer || !Size)
+      if (!Pointer)
         continue;
       const auto Peeled = peelPointerOffset(Pointer);
       if (!Peeled || Peeled->first != SyntheticFrame)
         continue;
+      if (!Size) {
+        KnownFrameWidths = false;
+        continue;
+      }
       const uint64_t Offset = Peeled->second;
       if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst))
         OnlyByteTransfers &=
@@ -3944,8 +4027,9 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
                       Borrow == BorrowedBytes.end() ? 0 : Borrow->second);
     });
     if (Complete && Span.complete() && Accounted == BorrowedBytes.size()) {
-      FrameRecordBounds = {FrameAccesses.front().first,
-                           FrameAccesses.back().second};
+      BorrowedFrameRecord = true;
+      FrameRecordBounds = CFrameBounds{FrameAccesses.front().first,
+                                       FrameAccesses.back().second};
       for (const auto &[Start, End] : FrameAccesses)
         FrameScalarWidths[Start] = static_cast<uint16_t>(End - Start);
     }
@@ -3956,6 +4040,10 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       llvm::isa<llvm::ArrayType>(SyntheticFrame->getAllocatedType())) {
     FrameRecord = true;
     FrameRecordName = getName(SyntheticFrame);
+    if (!FrameRecordBounds && KnownFrameWidths && !HasFrameEdits &&
+        !Fn.hasPersonalityFn())
+      FrameRecordBounds =
+          privateFrameRecordBounds(CanCompact && !BorrowedBytes.empty());
   }
   ReturnsNoValue = analyzeVoidReturn(Analysis, Fn);
   InferredVoid = !Opts.PreserveLLVMFunctionTypes && ReturnsNoValue;
