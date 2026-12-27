@@ -9740,12 +9740,16 @@ Prepared arbitrary-width evaluation reuses each output slot's allocation for
 associative arithmetic, bitwise operations and shifts, starting from the
 first operand. A fixed rotation records the source position of bit zero.
 When the wrapped part fits in one limb, the evaluator shifts the other
-part in place and inserts that limb from the unmodified input. Variable
-counts still use the full count at each assignment.
+part in place and inserts that limb from the unmodified input. Longer
+wraps use the same storage for short runs, or copy the two runs at their
+respective bit offsets and join them in the limb containing the wrap.
+Variable counts still use the full count at each assignment.
 A product stops multiplying after its complete word becomes zero; all input
 steps have already been evaluated. Standalone and prepared evaluation use the
 same general operator implementation. Wide plans propagate the largest observed
 low-bit prefix from every use through modular arithmetic and bitwise operations.
+An extract ending within the first limb needs the prefix through its last
+bit, not just the extracted width. Another use can still require more bits.
 A constant product coefficient reduces the required factor prefix by its
 trailing-zero count. Prefixes fitting a native word use modular word arithmetic
 and inline APInt storage. Their wide product consumers first multiply the
@@ -10332,7 +10336,9 @@ and the applicable nesting depth have been checked. Calls with the same short
 prefix keep separate complete spellings. A lookup stops at the longest spelling
 already parsed for that prefix. Inside a grouped operand, the same
 depth check applies to short, flat groups beginning with an identifier.
-The spelling scan stops at a nested opening parenthesis.
+The spelling scan stops at a nested opening parenthesis. Parenthesized
+decimal factors use the complete signed spelling through the closing
+parenthesis. A suffix, operator or missing delimiter falls back to the parser.
 A scaled product can also contain several weighted fields per factor. If
 the outer scale leaves `p` bits and every weight is divisible by
 `2^ceil(p/2)`, products of two perturbations vanish. Recovery groups the
@@ -26862,7 +26868,34 @@ When building a sum of products, the canonical order is the order of
 the unscaled bases. Each such base predates the sum that contains it.
 A new product whose base was interned later can be appended without
 collecting the earlier coefficients again. A new coefficient on an old
-base still requires collection.
+base still requires collection. Removing the leading literal from an
+interned product leaves its other factors in canonical order. The sum
+builder allocates a full-width constant term only when it sees a literal.
+
+For a homogeneous sum in two masked words `A` and `B`, the shared MBA
+pass indexes monomials by the exponent of `B`. Missing entries are zero;
+a present monomial without a literal has coefficient one. With `S = A + B`,
+the outer coefficients determine a term in `S^d` and any endpoint
+correction. Subtract its binomial row and repeat on the interior, keeping
+the common factor `A*B`. Unequal coefficients remain explicit unless
+another exact decomposition accounts for both. Overlapping masks keep
+the full sum. Only complementary selectors on a shared word allow
+substituting that word for `S` and using the trailing zeros of `A*B`.
+
+The degree is bounded by the product factor limit. If wide coefficients
+repeat pairs of bits, the solver can keep just transition windows and
+carry-settling bits for these bounded linear combinations. It restores
+all omitted pairs before interning a new coefficient. If the windows do
+not fit one limb, the solver uses full precision when affordable or
+factors intervals of the original columns without changing coefficient
+precision. Optional changes of basis are priced for the entire split.
+
+A projected product digit that crosses a right shift retains the visible
+zero or sign padding. A rotation or scale can expose bit zero of another
+expression; projection accounts for that source before rebuilding the
+digit. In total bit-vector semantics a logical self-shift is zero, since
+every nonnegative integer `x` is less than `2^x`. This does not apply to
+arithmetic shifts or to a count held in a different expression.
 
 Different words may be split at unrelated cuts, even when later cuts
 depend on the earlier fields in a product. Each aligned product then
