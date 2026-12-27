@@ -80,8 +80,10 @@ def exercise(tui, cli, root, server):
         view.write(b"\r")
         view.expect("nd-evidence://", evidence_id, "Esc Latest")
         view.write(b"\x1b")
-        compact = view.expect("Source received. [1]", "F4 Evidence")
-        assert "nd-evidence://" not in compact
+        # An in-flight redraw of the match also contains "[1]" and
+        # "F4 Evidence for this turn". Wait for the normal chat shortcuts.
+        compact = view.expect("Source received. [1]", "F4 Evidence", "Ctrl-P Commands")
+        assert "nd-evidence://" not in compact, compact
         view.write(F4)
         view.expect("[1] · sample.elf", evidence_id)
         view.quit()

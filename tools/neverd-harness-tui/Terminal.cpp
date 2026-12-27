@@ -1472,6 +1472,15 @@ static Element readingRow(const Line &line, qsizetype begin = 0,
   return row;
 }
 
+// Every rendered transcript row belongs to the message whose first row
+// is at or immediately before it.
+static int messageAtRow(const std::vector<size_t> &offsets, int row) {
+  return static_cast<int>(std::upper_bound(offsets.begin(), offsets.end(),
+                                           static_cast<size_t>(row)) -
+                          offsets.begin()) -
+         1;
+}
+
 Element WorkspaceScreen::transcript(int width, int rows) {
   const int margin = width >= 60 || Current == Page::Reader ? 2 : 0;
   width -= 2 * margin;
@@ -1488,12 +1497,7 @@ Element WorkspaceScreen::transcript(int width, int rows) {
     if (!Follow && reflow && Top >= 0 &&
         static_cast<size_t>(Top) < Transcript.size() &&
         !MessageOffsets.empty()) {
-      anchorMessage =
-          static_cast<int>(std::upper_bound(MessageOffsets.begin(),
-                                            MessageOffsets.end(),
-                                            static_cast<size_t>(Top)) -
-                           MessageOffsets.begin()) -
-          1;
+      anchorMessage = messageAtRow(MessageOffsets, Top);
       anchorOffset = Transcript[Top].SourceOffset;
       anchorKind = Transcript[Top].Kind;
     }
@@ -1572,15 +1576,6 @@ Element WorkspaceScreen::transcript(int width, int rows) {
   }
   int end = std::max(0, static_cast<int>(Transcript.size()) - rows);
   Top = Follow ? end : std::clamp(Top, 0, end);
-  const CitationLink link = [this](Element part, const QString &target) {
-    if (!State.mouse || Current != Page::Chat)
-      return part;
-    return clickable(
-        std::move(part), target, [this, target, origin = chatKey()] {
-          if (Client.connected() && !TranscriptDirty && chatKey() == origin)
-            readEvidence(target);
-        });
-  };
   Elements body;
   for (int i = Top; i < static_cast<int>(Transcript.size()) && i < Top + rows;
        ++i) {
@@ -1594,6 +1589,24 @@ Element WorkspaceScreen::transcript(int width, int rows) {
           std::clamp(Located->Begin - line.SourceOffset, qsizetype{0}, length);
       end = std::clamp(Located->End - line.SourceOffset, qsizetype{0}, length);
     }
+    const CitationLink link = [this, i](Element part, const QString &target) {
+      if (!State.mouse || Current != Page::Chat)
+        return part;
+      return clickable(
+          std::move(part), target, [this, i, target, origin = chatKey()] {
+            if (!Client.connected() || chatKey() != origin)
+              return;
+            // A draft update can invalidate the transcript between frames
+            // without changing the reply under the pointer.
+            if (TranscriptDirty) {
+              const auto message = messageAtRow(MessageOffsets, i);
+              if (message >= Messages.size() ||
+                  Messages.at(message) != WrappedMessages.at(message))
+                return;
+            }
+            readEvidence(target);
+          });
+    };
     auto row = readingRow(line, begin, end, link);
     if (line.Kind == LineKind::ReplyHeading)
       row |= bold | color(warm(Accent));
