@@ -8,6 +8,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/debug/Limits.h"
+#include "neverd/support/Inflate.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -16,7 +17,6 @@
 #include "llvm/Object/ELF.h"
 #include "llvm/Support/MathExtras.h"
 
-#include <zlib.h>
 #ifdef NEVERD_DEBUG_ZSTD
 #include <zstd.h>
 #endif
@@ -46,13 +46,10 @@ struct CompressedSection {
 /// states.
 bool expandPayload(const CompressedSection &Section, uint8_t *Out) {
   switch (Section.Type) {
-  case llvm::ELF::ELFCOMPRESS_ZLIB: {
-    uLongf Size = static_cast<uLongf>(Section.Size);
-    const uLong Given = static_cast<uLong>(Section.Payload.size());
-    return Size == Section.Size && Given == Section.Payload.size() &&
-           uncompress(Out, &Size, Section.Payload.data(), Given) == Z_OK &&
-           Size == Section.Size;
-  }
+  case llvm::ELF::ELFCOMPRESS_ZLIB:
+    return compression::inflateZlib(
+        Section.Payload,
+        llvm::MutableArrayRef<uint8_t>(Out, static_cast<size_t>(Section.Size)));
 #ifdef NEVERD_DEBUG_ZSTD
   case llvm::ELF::ELFCOMPRESS_ZSTD: {
     const size_t Size = ZSTD_decompress(

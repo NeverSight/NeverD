@@ -174,6 +174,12 @@ add_neverd_unittest(NeverDAppleCompressionTests
   LINK_COMPONENTS Compression
 )
 
+add_neverd_unittest(NeverDInflateTests
+  InflateTests.cpp
+  LINK_COMPONENTS Compression
+  LINK_LIBS ZLIB::ZLIB
+)
+
 add_neverd_unittest(NeverDRemoteDebugTests
   RemoteDebugTests.cpp
   LINK_COMPONENTS RemoteDebug

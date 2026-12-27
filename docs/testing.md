@@ -6446,6 +6446,14 @@ match reaches back into, an LZSS stream laid out by hand, and streams cut
 short, corrupted or decoding to more than allowed, each failing with its
 reason.
 
+`NeverDInflateTests` compares the expander of zlib streams with zlib. Texts
+of several kinds, packed at every level, strategy and window size, expand to
+themselves; of several thousand streams damaged at random it takes those that
+zlib's `uncompress` takes, with the same bytes, and refuses the others. The
+other cases give the output one byte too few or too many, lay out by hand
+code sets the format allows and forbids, and carry a checksum on from one
+part of a buffer to the next.
+
 `NeverDDigestTests` owns the former Lift `InputDigest.*` vector checks and adds
 multi-block vectors, every byte alignment and padding boundary, read-only input
 next to an inaccessible page, bounded progress, cancellation and retry.
