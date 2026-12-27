@@ -362,6 +362,30 @@ TEST(SymExpr, SumsCollectLikeTerms) {
   EXPECT_EQ(Ctx.mkAdd(XY, XY), Ctx.mkMul(Ctx.mkConst(W32, 2), XY));
 }
 
+TEST(SymExpr, AppendedProductsAreOrderedByTheirUnscaledBases) {
+  for (unsigned W : {8u, 65u, 257u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Old = C.mkMul(X, X);
+    auto XY = C.mkMul(X, Y);
+    auto Sum = C.mkAdd(XY, C.mkMul(Y, Y));
+    for (unsigned I = 0; I < 40; ++I) {
+      auto V = C.mkVar("v" + std::to_string(I), W);
+      auto Term = C.mkMul({C.mkConst(W, 3), X, V});
+      auto Next = C.mkAdd(Sum, Term);
+      // A variadic sum forces the coefficient collector.
+      EXPECT_EQ(Next, C.mkAdd({Term, Sum, C.mkZero(W)}));
+      Sum = Next;
+    }
+    // Both products are new, but neither base belongs at the end.
+    auto Rescaled = C.mkMul(C.mkConst(W, 5), Old);
+    EXPECT_EQ(C.mkAdd(Sum, Rescaled), C.mkAdd(Rescaled, Sum));
+    auto Remove = C.mkNeg(XY);
+    EXPECT_EQ(C.mkAdd(Sum, Remove), C.mkAdd({Sum, Remove, C.mkZero(W)}));
+  }
+}
+
 TEST(SymExpr, SumCollectionKeepsCanonicalOrderAcrossTableGrowth) {
   std::mt19937_64 Random(0x73756d73);
   for (unsigned Width : {1u, 7u, 8u, 16u, 32u, 64u, 65u, 257u}) {

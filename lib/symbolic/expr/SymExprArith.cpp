@@ -34,9 +34,17 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
   assert(!Ops.empty() && "mkAdd needs at least one operand");
   uint32_t W = width(Ops[0]);
 
-  // A literal and one already-canonical term need no coefficient map. Keep
-  // nested sums, masked/packed words and coefficient-bearing long products
-  // on the collector path, where flattening or no-borrow identities apply.
+  auto Unscaled = [&](SymRef R) {
+    const auto Factors = operands(R).drop_front();
+    if (Factors.size() == 1)
+      return Factors.front();
+    llvm::SmallVector<SymRef, 4> Tail(Factors);
+    return mkMul(Tail);
+  };
+
+  // A literal and one already-canonical term need no coefficient map.
+  // Leave masked and packed words to the collector so it can recover
+  // disjoint fields and no-borrow identities.
   if (Ops.size() == 2) {
     SymRef A = Ops[0], B = Ops[1];
     assert(width(B) == W && "mkAdd operands must share a width");
@@ -56,6 +64,23 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
         return intern(SymOp::Add, W, Pair, 0);
       }
     } else {
+      // A sum of products is already sorted by unscaled base. Each
+      // base was interned before the sum, so a later base cannot
+      // combine with any earlier term and belongs at the end. Compare
+      // bases, not products: scaling an old base also creates a new node.
+      if (op(A) == SymOp::Add && op(B) == SymOp::Mul && A < B &&
+          llvm::all_of(
+              operands(A), [&](SymRef T) { return op(T) == SymOp::Mul; })) {
+        const auto Base = isConst(operand(B, 0)) ? Unscaled(B) : B;
+        if (A < Base) {
+          auto Existing = operands(A);
+          llvm::SmallVector<SymRef, 16> Terms;
+          Terms.reserve(Existing.size() + 1);
+          Terms.append(Existing.begin(), Existing.end());
+          Terms.push_back(B);
+          return intern(SymOp::Add, W, Terms, 0);
+        }
+      }
       // Distinct coefficient bases cannot combine. The collector would keep
       // each original term and order it by that base, without changing either
       // coefficient. Masks, unions and nested sums need the complete collector.
@@ -89,14 +114,8 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
   auto collect = [&](SymRef R) {
     SymRef Base = R, Scale;
     if (op(R) == SymOp::Mul && isConst(operand(R, 0))) {
-      const auto Factors = operands(R).drop_front();
+      Base = Unscaled(R);
       Scale = operand(R, 0);
-      if (Factors.size() == 1) {
-        Base = Factors.front();
-      } else {
-        llvm::SmallVector<SymRef, 4> Tail(Factors);
-        Base = mkMul(Tail);
-      }
     }
     auto [It, Added] = Terms.try_emplace(Base.index());
     auto &Entry = It->second;
