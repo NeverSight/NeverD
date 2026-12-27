@@ -56,18 +56,22 @@ bool isDisplayName(llvm::StringRef Name) {
 
 /// The enumerators of \p Enum, of \p Bytes, a display names its values by,
 /// as a PDB's enumerations hold them: none negative, none wider than 16
-/// bits.
+/// bits.  \p C gives the names a unit's definition of it does; without it
+/// they are the source's.
 std::vector<std::pair<uint16_t, std::string>>
-displayedEnumerators(const types::EnumDef &Enum, unsigned Bytes) {
+displayedEnumerators(const types::EnumDef &Enum, unsigned Bytes,
+                     const types::EmbeddedCRenderer *C) {
   std::vector<std::pair<uint16_t, std::string>> Shown;
   const unsigned Bits = Bytes * 8;
-  for (const types::Enumerator &Value : Enum.Values) {
+  for (size_t I = 0; I < Enum.Values.size(); ++I) {
+    const types::Enumerator &Value = Enum.Values[I];
     if (types::builtinInfo(Enum.Underlying).Signed && Bits &&
         (Value.Value >> (Bits - 1) & 1))
       continue;
     if (Value.Value > std::numeric_limits<uint16_t>::max())
       continue;
-    Shown.emplace_back(uint16_t(Value.Value), Value.Name);
+    Shown.emplace_back(uint16_t(Value.Value),
+                       C ? C->enumeratorName(Enum, I) : Value.Name);
   }
   return Shown;
 }
@@ -94,6 +98,10 @@ public:
   /// record, incomplete, laid out as the Microsoft C++ ABI lays it out: a
   /// Microsoft C++ name states the class, which no library need declare.
   void keepMicrosoftClassPointees() { MicrosoftClassPointees = true; }
+  /// Enumerators take the names \p Renderer's C gives them.
+  void nameEnumeratorsAs(const types::EmbeddedCRenderer &Renderer) {
+    C = &Renderer;
+  }
 
   /// Converts the members of \p Named, a record a shared conversion named,
   /// as record() converts those of a record it names.
@@ -117,12 +125,14 @@ public:
     case types::TypeExprKind::Pointer: {
       // A pointer's own value is all a decompiled signature needs: what it
       // points to only names it, so a pointee it cannot describe is void.
-      TypeRef Pointee =
-          Type.Element
-              ? (CompleteValues ? Converter(Library, PrototypeSpeller)
-                                      .convert(*Type.Element, Depth + 1)
-                                : convert(*Type.Element, Depth + 1))
-              : NdType::makeVoid();
+      const auto Named = [&](const types::TypeExpr &Pointed) {
+        Converter Name(Library, PrototypeSpeller);
+        Name.C = C;
+        return Name.convert(Pointed, Depth + 1);
+      };
+      TypeRef Pointee = !Type.Element    ? NdType::makeVoid()
+                        : CompleteValues ? Named(*Type.Element)
+                                         : convert(*Type.Element, Depth + 1);
       if (!Pointee && MicrosoftClassPointees && Type.Element &&
           Type.Element->Kind == types::TypeExprKind::Named &&
           !Type.Element->Name.empty() &&
@@ -262,7 +272,7 @@ private:
                                             /*Enum=*/true);
     Named->IsSigned = Integer->IsSigned;
     for (const auto &[Value, Enumerator] :
-         displayedEnumerators(Enum, Library.builtinBytes(Enum.Underlying))) {
+         displayedEnumerators(Enum, Library.builtinBytes(Enum.Underlying), C)) {
       Named->FieldDisplayNames.push_back(Enumerator);
       Named->FieldDisplayOffsets.push_back(Value);
     }
@@ -277,6 +287,7 @@ private:
     // A callback needs borrowed record identities, not member reconstruction
     // or recursive ownership through a record's own callback fields.
     Converter Borrowed(Library, PrototypeSpeller, false, true, Shared);
+    Borrowed.C = C;
     const auto declared = [&](const types::TypeExpr *Type) -> TypeRef {
       TypeRef Converted = Type ? Borrowed.convert(*Type, Depth + 1) : nullptr;
       if (!Converted)
@@ -510,6 +521,7 @@ private:
 
   const types::TypeLibrary &Library;
   const types::TypeSpeller *PrototypeSpeller;
+  const types::EmbeddedCRenderer *C = nullptr;
   bool MicrosoftClassPointees = false;
   bool CompleteValues;
   bool BorrowRecords;
@@ -556,9 +568,12 @@ void heldRecords(const types::TypeLibrary &Library, const types::TypeExpr &Type,
 class SharedRecordConversion {
 public:
   SharedRecordConversion(const types::TypeLibrary &Library,
+                         const types::EmbeddedCRenderer &C,
                          llvm::StringMap<TypeRef> &Records)
       : Library(Library), Build{Records, {}},
-        Convert(Library, nullptr, false, false, &Build) {}
+        Convert(Library, nullptr, false, false, &Build) {
+    Convert.nameEnumeratorsAs(C);
+  }
 
   /// The shared node of the library's record \p Local, with every record it
   /// reaches converted.
@@ -656,6 +671,33 @@ bool reachesMoreRecords(const types::TypeLibrary &Library, llvm::StringRef Name,
       return true;
     for (std::string &Named : types::mentionedTypeNames(*Type))
       Work.push_back(std::move(Named));
+  }
+  return false;
+}
+
+/// Whether \p Def has a member \p Offset bytes in, its own or one of a record
+/// it holds there by value, as a class holds its bases: a debug format lists
+/// what a class inherits among its own members, local types in the base.
+bool memberStartsAt(const types::TypeLibrary &Library,
+                    const types::RecordDef &Def, uint64_t Offset,
+                    unsigned Depth = 0) {
+  if (Depth > kMaxLocalTypeConversionDepth)
+    return false;
+  for (const types::FlatMember &Flat : types::flattenMembers(Def)) {
+    const uint64_t At = Flat.BitOffset / 8;
+    if (Flat.BitWidth || !Flat.Type || At > Offset)
+      continue;
+    if (At == Offset)
+      return true;
+    const types::RecordDef *Held = nullptr;
+    if (Flat.Type->Kind == types::TypeExprKind::Record)
+      Held = Flat.Type->Record.get();
+    else if (Flat.Type->Kind == types::TypeExprKind::Named)
+      if (const types::LocalType *Local = Library.find(Flat.Type->Name))
+        Held = Local->Record.get();
+    if (Held && Offset - At < Held->Size &&
+        memberStartsAt(Library, *Held, Offset - At, Depth + 1))
+      return true;
   }
   return false;
 }
@@ -915,7 +957,8 @@ void LocalTypesDebugContext::refreshBoundFunctionEntries() {
 
 LocalTypesDebugContext::~LocalTypesDebugContext() {
   std::lock_guard<std::mutex> Guard(Mutex);
-  for (Named &Type : Completed) {
+  // The last first: a type named again had its names of before then.
+  for (Named &Type : llvm::reverse(Completed)) {
     Type.Type->FieldDisplayNames = std::move(Type.Names);
     Type.Type->FieldDisplayOffsets = std::move(Type.Offsets);
     Type.Type->FieldDisplayTypes = std::move(Type.Types);
@@ -976,7 +1019,15 @@ void LocalTypesDebugContext::takeNewTypes(const types::TypeLibrary &Library,
   Rendered.clear();
   RenderedBytes = 0;
   CRenderer.reset();
-  RenamedInC.reset();
+  // An enumerator can have another name in C now.  makeCRenderer names those
+  // of the enumerations completed one by one again; a shared record's are
+  // completed so where they show next.
+  llvm::SmallVector<const NdType *, 16> Enumerations;
+  for (const NdType *Node : SharedNodes)
+    if (Node->IsEnum)
+      Enumerations.push_back(Node);
+  for (const NdType *Node : Enumerations)
+    SharedNodes.erase(Node);
 }
 
 void LocalTypesDebugContext::releaseSharedRecords() const {
@@ -1036,9 +1087,14 @@ LocalTypesDebugContext::definedRecord(llvm::StringRef Name,
 
 TypeRef
 LocalTypesDebugContext::libraryRecord(const types::LocalType &Local) const {
+  makeCRenderer();
+  const auto Alone = [&] {
+    Converter Convert(*Types);
+    Convert.nameEnumeratorsAs(*CRenderer);
+    return Convert.convert(*types::makeNamed(Local.Name, Local.Kind), 0);
+  };
   if (UnsharedRecords.contains(Local.Name))
-    return Converter(*Types).convert(*types::makeNamed(Local.Name, Local.Kind),
-                                     0);
+    return Alone();
   if (const auto Found = SharedRecords.find(Local.Name);
       Found != SharedRecords.end() && SharedNodes.contains(Found->second.get()))
     return Found->second;
@@ -1046,11 +1102,10 @@ LocalTypesDebugContext::libraryRecord(const types::LocalType &Local) const {
   // conversion shared reads as its own decides it.
   if (reachesMoreRecords(*Types, Local.Name, kMaxLocalTypeSharedClosure)) {
     UnsharedRecords.insert(Local.Name);
-    return Converter(*Types).convert(*types::makeNamed(Local.Name, Local.Kind),
-                                     0);
+    return Alone();
   }
   const TypeRef Root =
-      SharedRecordConversion(*Types, SharedRecords).convert(Local);
+      SharedRecordConversion(*Types, *CRenderer, SharedRecords).convert(Local);
   for (const auto &Entry : SharedRecords)
     if (!SharedNodes.contains(Entry.second.get()))
       collectTypeNodes(Entry.second, SharedNodes);
@@ -1069,8 +1124,10 @@ bool LocalTypesDebugContext::takeLibraryNames(const TypeRef &Type) const {
     Local = Types->find(Type->SourceName);
     if (!Local || Local->Kind != types::TypeKind::Enum || !Local->Enum)
       return false;
+    makeCRenderer();
     for (const auto &[Value, Enumerator] : displayedEnumerators(
-             *Local->Enum, Types->builtinBytes(Local->Enum->Underlying))) {
+             *Local->Enum, Types->builtinBytes(Local->Enum->Underlying),
+             CRenderer.get())) {
       Names.push_back(Enumerator);
       Offsets.push_back(Value);
     }
@@ -1096,13 +1153,16 @@ bool LocalTypesDebugContext::takeLibraryNames(const TypeRef &Type) const {
     }
     // Each member the debug information gave lies where one of the
     // library's does, as the members of the same record do under names the
-    // user changed; a record laid out otherwise keeps its own.
+    // user changed, or those it inherits in the bases local types give it; a
+    // record laid out otherwise keeps its own.
     const std::set<uint16_t> Lie(From->FieldDisplayOffsets.begin(),
                                  From->FieldDisplayOffsets.end());
     for (size_t I = 0; I < Type->FieldDisplayNames.size(); ++I)
       if (!Type->FieldDisplayNames[I].empty() &&
           (I >= Type->FieldDisplayOffsets.size() ||
-           !Lie.count(Type->FieldDisplayOffsets[I])))
+           (!Lie.count(Type->FieldDisplayOffsets[I]) &&
+            !memberStartsAt(*Types, *Local->Record,
+                            Type->FieldDisplayOffsets[I]))))
         return false;
     Names = From->FieldDisplayNames;
     Offsets = From->FieldDisplayOffsets;
@@ -1196,21 +1256,6 @@ void LocalTypesDebugContext::completeType(const TypeRef &Type) const {
   }
 }
 
-void LocalTypesDebugContext::readRenamedInC() const {
-  if (RenamedInC)
-    return;
-  makeCRenderer();
-  RenamedInC.emplace();
-  for (const auto &[Name, Spelled] : CRenderer->renamed()) {
-    RenamedInC->insert(Name);
-    // An enumerator's key is its enumeration's: Owner::Value.
-    if (const size_t Scope = Name.rfind("::"); Scope != std::string::npos)
-      if (const auto Owner = CRenderer->sourceTypeName(Name.substr(0, Scope));
-          !Owner.empty())
-        RenamedInC->insert(Owner + "::");
-  }
-}
-
 void LocalTypesDebugContext::makeCRenderer() const {
   if (CRenderer)
     return;
@@ -1228,6 +1273,10 @@ void LocalTypesDebugContext::makeCRenderer() const {
       break;
     }
   CRenderer = std::make_unique<types::EmbeddedCRenderer>(*Types, Options);
+  // Enumerations completed under an earlier library's names keep up.
+  for (const TypeRef &Type : KeptTypes)
+    if (Type->IsEnum && CompletedRecords.contains(Type.get()))
+      takeLibraryNames(Type);
 }
 
 std::shared_ptr<const types::EmbeddedC> LocalTypesDebugContext::renderedC(
@@ -1260,7 +1309,6 @@ std::shared_ptr<const types::EmbeddedC> LocalTypesDebugContext::renderedC(
 
 void LocalTypesDebugContext::prepareDefinitions() const {
   std::lock_guard<std::mutex> Guard(Mutex);
-  readRenamedInC();
   makeCRenderer();
 }
 
@@ -1281,21 +1329,20 @@ LocalTypesDebugContext::sourceTypeName(llvm::StringRef Identifier) const {
 CRecordDefinitions
 LocalTypesDebugContext::definitions(const std::vector<TypeRef> &Records) const {
   std::lock_guard<std::mutex> Guard(Mutex);
-  readRenamedInC();
+  makeCRenderer();
   // Whether \p Type, of the library's type \p Local, names its members or
   // enumerators as the library does.
   const auto Agrees = [&](const NdType &Type, const types::LocalType &Local) {
     if (Local.Kind != types::TypeKind::Enum)
       return Local.Record && membersAgree(Type, *Local.Record);
-    // An enumeration none of whose enumerators C spells otherwise.
-    return Local.Enum && !RenamedInC->contains(Local.Name + "::") &&
-           llvm::all_of(Type.FieldDisplayNames, [&](const std::string &Name) {
-             return Name.empty() ||
-                    llvm::any_of(Local.Enum->Values,
-                                 [&](const types::Enumerator &Value) {
-                                   return Value.Name == Name;
-                                 });
-           });
+    if (!Local.Enum)
+      return false;
+    llvm::StringSet<> Names;
+    for (size_t I = 0; I < Local.Enum->Values.size(); ++I)
+      Names.insert(CRenderer->enumeratorName(*Local.Enum, I));
+    return llvm::all_of(Type.FieldDisplayNames, [&](const std::string &Name) {
+      return Name.empty() || Names.contains(Name);
+    });
   };
   // ... as each type the debug information gave of its name does.
   const auto AllAgree = [&](const NdType &Type, const types::LocalType &Local) {

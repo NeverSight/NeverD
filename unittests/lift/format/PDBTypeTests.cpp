@@ -181,6 +181,133 @@ int main(void) {
   }
 }
 
+TEST_F(PDBTypeTest, TemplateInstancesNameTheirMembers) {
+  // The PDB names `Node<Point>` in full, and so does the type the text finds
+  // its members in.
+  build(R"(
+template <class T> struct Node { Node *Next; T Value; int Count; };
+template <class T, int N> struct Ring {
+  T *First;
+  Node<T> *Head;
+  int Used;
+  T Slots[N];
+};
+struct Point { int X, Y; };
+namespace { struct Hidden { int Low; Point Where; }; }
+#define OUT extern "C" __declspec(dllexport) __declspec(noinline)
+OUT int walk(Node<Point> *N) {
+  int S = 0;
+  for (; N; N = N->Next)
+    S += N->Value.Y * N->Count;
+  return S;
+}
+OUT int first(Ring<int, 4> *R) { return R->Head->Value + R->Used; }
+OUT void put(Ring<Point, 2> *R, int V) {
+  R->Slots[1].Y = V;
+  R->Head->Count++;
+}
+OUT int hidden(void *P) { return ((Hidden *)P)->Where.Y; }
+int seen(Hidden *H) { return H->Low + H->Where.X; }
+OUT int through(void *P) { return seen((Hidden *)P); }
+)");
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    const auto Names = [&](const std::string &Function,
+                           std::initializer_list<const char *> Members) {
+      const std::string Text = body(view(Function, Route));
+      for (const char *Member : Members)
+        EXPECT_NE(Text.find(Member), std::string::npos) << Member << Text;
+    };
+    Names("first", {"->Head->Value", "->Used"});
+    Names("put", {"->Slots[1].Y = ", "->Head", "->Count"});
+    // LLVM C keeps what a loop hands on as a number.
+    if (Route.empty())
+      Names("walk", {"->Next", "->Value.Y", "->Count"});
+    else
+      view("walk", Route);
+    view("hidden", Route);
+    view("through", Route);
+  }
+}
+
+TEST_F(PDBTypeTest, ClassLayoutsKeepTheirSizes) {
+  // C has no base classes, tables of virtual functions or pointers to members.
+  // Their bytes still take the places Microsoft's compiler gives them: bases
+  // with a table first, an empty one nowhere, a pointer to a member as many
+  // words as its class needs.  The text asserts every size and offset.
+  build(R"(
+struct Empty {};
+struct Plain { int A; };
+struct Virt { virtual int go(int); int B; };
+struct First { virtual void one(); int C; };
+struct Second { virtual void two(); int D; };
+struct Many : First, Second { int E; int run(int); };
+struct Tagged : Empty, Plain { int F; };
+struct Late : Plain { virtual void three(); int G; };
+struct Mixed : Plain, Virt { int H; };
+struct Diamond : virtual Plain { int K; int spin(int); };
+struct Opaque;
+struct Holder {
+  int (Virt::*Single)(int);
+  int (Many::*Multiple)(int);
+  int Plain::*Data;
+  int (Diamond::*Virtual)(int);
+  int Diamond::*Member;
+  int (Opaque::*Unknown)(int);
+  int Mark;
+};
+#define OUT extern "C" __declspec(dllexport) __declspec(noinline)
+OUT int holder(Holder *H) { return H->Mark + (H->Data == nullptr); }
+OUT int tagged(Tagged *T) { return T->A + T->F; }
+OUT int late(Late *L) { return L->A * L->G; }
+OUT int mixed(Mixed *M) { return M->A + M->B + M->H; }
+OUT int many(Many *M) { return M->C + M->D + M->E; }
+int Virt::go(int X) { return X; }
+void First::one() {}
+void Second::two() {}
+int Many::run(int X) { return E + X; }
+void Late::three() {}
+int Diamond::spin(int X) { return K + X; }
+)");
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    EXPECT_NE(view("holder", Route).find("->Mark"), std::string::npos);
+    EXPECT_NE(view("tagged", Route).find("->F"), std::string::npos);
+    EXPECT_NE(view("late", Route).find("->G"), std::string::npos);
+    EXPECT_NE(view("mixed", Route).find("->H"), std::string::npos);
+    EXPECT_NE(view("many", Route).find("->E"), std::string::npos);
+  }
+}
+
+TEST_F(PDBTypeTest, EnumeratorsOfOneNameStayApart) {
+  // C has one namespace for all enumerators: the second `None` takes its
+  // enumeration's name too, in the definition and wherever a value of it
+  // prints.
+  build(R"(
+enum class Shape : int { None, Round, Square };
+enum class Color : int { None, Red, Blue };
+struct Thing { Shape S; Color C; };
+#define OUT extern "C" __declspec(dllexport) __declspec(noinline)
+OUT void paint(Thing *T, Color C) { T->C = C; }
+OUT void form(Thing *T, Shape S) { T->S = S; }
+OUT void reset(Thing *T) {
+  paint(T, Color::None);
+  form(T, Shape::None);
+  paint(T, Color::Blue);
+  form(T, Shape::Square);
+}
+)");
+  for (const std::string Route : Routes) {
+    SCOPED_TRACE(Route);
+    const std::string Text = view("reset", Route);
+    const std::string Body = body(Text);
+    for (const char *Value : {"Blue)", "Square)", "None)"})
+      EXPECT_NE(Body.find(Value), std::string::npos) << Value << Text;
+    view("paint", Route);
+    view("form", Route);
+  }
+}
+
 TEST_F(PDBTypeTest, ConstantMembersCanBeWritten) {
   // A constructor writes the members its class calls `const`, which C lets
   // nobody do.

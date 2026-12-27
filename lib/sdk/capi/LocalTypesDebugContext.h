@@ -424,8 +424,6 @@ private:
       StatedNames;
   /// Fills StatedNames.  Holds Mutex.
   void readStatedNames() const;
-  /// Fills RenamedInC.  Holds Mutex.
-  void readRenamedInC() const;
   /// Makes CRenderer.  Holds Mutex.
   void makeCRenderer() const;
   mutable std::map<va_t, std::string> ImportNames;
@@ -466,8 +464,6 @@ private:
   /// GivenEnumeratorsRead types: Given only grows.
   mutable llvm::StringMap<const types::LocalType *> GivenEnumerators;
   mutable std::optional<size_t> GivenEnumeratorsRead;
-  /// The library's names C spells otherwise, which a unit cannot name.
-  mutable std::optional<llvm::StringSet<>> RenamedInC;
 };
 
 } // namespace neverd::sdk

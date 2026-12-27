@@ -36,6 +36,16 @@ class PDBFile;
 
 namespace neverd::types {
 
+/// Whether \p Name is that of a record MSVC names only by its place: an
+/// anonymous union, structure or enumeration, which the member that uses it
+/// defines in place.  Local types hold every other record of a PDB under the
+/// name its type record gives, template arguments and all.
+inline bool isUnnamedPDBRecord(llvm::StringRef Name) {
+  return Name.empty() || Name.starts_with("<unnamed-") ||
+         Name.starts_with("<anonymous-") || Name.starts_with("__unnamed") ||
+         Name.contains("::<unnamed-");
+}
+
 /// What an import read.
 struct PDBTypeImportStats {
   unsigned Structs = 0;

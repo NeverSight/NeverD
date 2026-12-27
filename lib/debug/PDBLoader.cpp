@@ -27,6 +27,7 @@
 #include "neverd/support/FilePath.h"
 #include "neverd/types/CodeViewCallingConvention.h"
 #include "neverd/types/CodeViewFunctionParameters.h"
+#include "neverd/types/PDBTypeImport.h"
 
 #define DEBUG_TYPE "neverd-pdb-loader"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -504,7 +505,13 @@ TypeRef pdb_loader_detail::primitiveType(llvm::codeview::TypeIndex Index,
 
 namespace {
 
+/// The name of a record, which local types define it under: one template's
+/// instances are different types.  A decorated name, or one that only says
+/// where an anonymous record lies, gives what can be read of it.
 std::string udtSpelling(llvm::StringRef Name, llvm::StringRef UniqueName) {
+  if (!types::isUnnamedPDBRecord(Name) && !Name.starts_with(".?A") &&
+      !Name.starts_with("?$"))
+    return Name.str();
   if (const std::string FromUnique = msvcRttiTypeSpelling(UniqueName);
       !FromUnique.empty())
     return FromUnique;

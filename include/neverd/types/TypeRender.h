@@ -252,6 +252,10 @@ public:
   EmbeddedC render(llvm::ArrayRef<const LocalType *> Roots) const;
   std::string typeName(llvm::StringRef SourceName) const;
   std::string sourceTypeName(llvm::StringRef Identifier) const;
+  /// How the C spells enumerator \p Index of \p Enum, one of the library's:
+  /// C has one name for all its enumerations' enumerators, so that all but
+  /// one that share a name are named after their enumerations too.
+  std::string enumeratorName(const EnumDef &Enum, size_t Index) const;
   const std::vector<std::pair<std::string, std::string>> &renamed() const;
 
 private:
