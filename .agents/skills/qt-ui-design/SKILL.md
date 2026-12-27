@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.143"
+  version: "1.144"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate tool lists from the reading surface. Distinguish focus from a choice and keep explanations readable when translated or wrapped."
+  changelog: "Mark keyboard entry without outlining entire panes. Keep high-contrast focus explicit and distinguish the Ask Agent action from the NeverD Harness product."
 ---
 # Qt UI Design
 

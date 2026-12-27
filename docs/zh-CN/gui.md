@@ -112,7 +112,7 @@ ctest --test-dir build-gui --output-on-failure
 
 ## 键盘
 
-启用 [Harness 插件](../../tools/neverd-harness/README.md#chat-in-neverd-gui)后，按 **Ctrl+Alt+I**（macOS 上为 **⌘⌥I**）打开「询问 Harness」或将焦点切回小窗。在小窗中，**Ctrl+Shift+P** 搜索会话命令，**Ctrl+/** 查快捷键，**Ctrl+F** 查找消息，**Ctrl+S** 暂存或交换当前会话的草稿。焦点回到工作台后，这些按键仍执行工作台原有操作。macOS 上用 Command 代替上述 Ctrl。
+启用 [Harness 插件](../../tools/neverd-harness/README.md#chat-in-neverd-gui)后，点击工作台右下角的「询问 Agent」即可打开 NeverD Harness 小窗。按 **Ctrl+Alt+I**（macOS 上为 **⌘⌥I**）也能打开小窗或切回对话。在小窗中，**Ctrl+Shift+P** 搜索会话命令，**Ctrl+/** 查快捷键，**Ctrl+F** 查找消息，**Ctrl+S** 暂存或交换当前会话的草稿。焦点回到工作台后，这些按键仍执行工作台原有操作。macOS 上用 Command 代替上述 Ctrl。
 
 在地址跳转途中进入专注模式，伪代码预览加载后不会打断聊天框或命令行里的输入。如果在跳转完成前退出专注模式，本次自动预览随之取消。
 

@@ -115,11 +115,11 @@ QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base
 /* WorkbenchStyle paints these small read-only panels on device pixels. */
 QAbstractScrollArea[readPanel="true"] { background: transparent; border: 1px solid transparent; }
 QPlainTextEdit[readPanel="true"] { padding: 6px 7px; }
-/* The catalog is lighter than a docked list. Keep hover distinct from the panel. */
-QListWidget#mcpCatalog { padding: 3px; }
-QListWidget#mcpCatalog::item { padding: 3px 5px; margin: 1px 0; border-radius: 3px; }
-QListWidget#mcpCatalog::item:hover:!selected { background: ${ReadPanelHover}; }
-QListWidget#mcpCatalog::item:selected { background: ${ReadPanelSelection}; }
+/* Catalogs and diagnostics use lighter paper than docked lists. */
+QListWidget[readPanel="true"] { padding: 3px; }
+QListWidget[readPanel="true"]::item { padding: 3px 5px; margin: 1px 0; border-radius: 3px; }
+QListWidget[readPanel="true"]::item:hover:!selected { background: ${ReadPanelHover}; }
+QListWidget[readPanel="true"]::item:selected { background: ${ReadPanelSelection}; }
 /* Leave the command row breathing room without reducing the visible log. */
 QPlainTextEdit#outputLog { padding: 1px 4px; border-radius: 0; }
 QLineEdit, QAbstractSpinBox, QPlainTextEdit[readOnly="false"], QTextEdit[readOnly="false"] { font: ${CodeFont}; }

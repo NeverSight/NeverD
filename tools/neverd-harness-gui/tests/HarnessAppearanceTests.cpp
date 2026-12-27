@@ -1302,6 +1302,17 @@ ContextMeter {
           visibleItem(window.contentItem(), "reviewNextContext"), "click"));
       QTRY_VERIFY(visibleItem(window.contentItem(), "contextSource1"));
       auto *source = visibleItem(window.contentItem(), "contextSource1");
+      if (QByteArrayView(action) == "locateContextSource") {
+        const auto *theme =
+            engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+        auto *face = source->property("background").value<QQuickItem *>();
+        QVERIFY(theme && face);
+        source->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(source->property("visualFocus").toBool());
+        QCOMPARE(QQmlProperty(face, "border.width").read().toInt(), 1);
+        QCOMPARE(QQmlProperty(face, "border.color").read().value<QColor>(),
+                 theme->property("quietFocus").value<QColor>());
+      }
       const auto label = source->property("text").toString();
       QVERIFY(label.contains("Partial request") && label.contains("<b>MAPLE"));
       QVERIFY(label.contains("Replaces previous version"));
@@ -6917,23 +6928,43 @@ private:
         QTest::mouseMove(window, from + delta);
         QTest::mouseRelease(window, Qt::LeftButton, {}, from + delta);
       };
-      // Drag the actual heading, then the lower-right corner. Neither
-      // gesture should move the application window or lose the selection.
+      // Tab can land on the list before a file has been chosen.
+      auto *entries = find("pickerEntries");
+      QVERIFY(entries);
+      entries->forceActiveFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(entries->hasActiveFocus());
+      QCOMPARE(entries->property("currentIndex").toInt(), -1);
+      QVERIFY(selected().isEmpty());
+      QCOMPARE(QQmlProperty(entries->parentItem(), "border.color")
+                       .read()
+                       .value<QColor>()
+                       .alpha() > 0,
+               appearance.highContrast());
+      QCOMPARE(bool(find("pickerHeadingFocus")), !appearance.highContrast());
       click("pickerEntry:alpha.txt");
       QTRY_COMPARE(selected().size(), 1);
+      QVERIFY(!find("pickerHeadingFocus"));
       const auto *palette =
           engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
       QVERIFY(palette);
-      const auto *entries = find("pickerEntries");
-      QVERIFY(entries);
       QCOMPARE(entries->parentItem()->property("color").value<QColor>(),
                palette->property("toolPaper").value<QColor>());
-      const auto *face = find("pickerEntry:alpha.txt")
-                             ->property("background")
-                             .value<QQuickItem *>();
+      auto *face = find("pickerEntry:alpha.txt")
+                       ->property("background")
+                       .value<QQuickItem *>();
       QVERIFY(face);
       QCOMPARE(face->property("color").value<QColor>(),
                palette->property("toolRowSelected").value<QColor>());
+      const auto rowEdge = [&] {
+        return QQmlProperty(face, "border.color").read().value<QColor>();
+      };
+      QCOMPARE(rowEdge().alpha() > 0, appearance.highContrast());
+      find("pickerName")->forceActiveFocus(Qt::TabFocusReason);
+      entries->forceActiveFocus(Qt::BacktabFocusReason);
+      QTRY_COMPARE(rowEdge(), palette->property("quietFocus").value<QColor>());
+      QCOMPARE(selected().size(), 1);
+      // Drag the actual heading, then the lower-right corner. Neither
+      // gesture should move the application window or lose the selection.
       const auto host = window->geometry();
       const auto initial = bounds();
       const auto title = [&] { return bounds().topLeft() + QPoint(90, 18); };
@@ -11659,7 +11690,17 @@ Item {
         &window, Qt::LeftButton, {},
         jump->mapToScene(jump->boundingRect().center()).toPoint());
     QTRY_VERIFY(!visible());
-    QTRY_VERIFY(thread->property("atYEnd").toBool());
+    // The newest copy is message 7. The next two rows may extend below
+    // the viewport, so reaching this question need not mean reaching the end.
+    QQmlExpression newest(qmlContext(thread), thread,
+                          "itemAtIndex(6)?.messageBody");
+    const auto questionInView = [&] {
+      auto *body = newest.evaluate().value<QQuickItem *>();
+      return body && thread->contains(body->mapToItem(
+                         thread, body->boundingRect().center()));
+    };
+    QTRY_VERIFY(questionInView());
+    QCOMPARE(sends.count(), 0);
     QVERIFY(editor->hasActiveFocus());
     QCOMPARE(draft(), "Alpha\nbeta @");
 

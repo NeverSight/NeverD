@@ -72,6 +72,8 @@
 #include <QFontDialog>
 #include <QFontInfo>
 #include <QGlyphRun>
+#include <QGraphicsItem>
+#include <QGraphicsView>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -80,6 +82,7 @@
 #include <QInputDialog>
 #include <QItemSelectionModel>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
@@ -120,6 +123,7 @@
 #include <QToolTip>
 #include <QTranslator>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -161,6 +165,23 @@ qreal luminance(const QColor &color) {
 qreal contrast(const QColor &ink, const QColor &surface) {
   const qreal a = luminance(over(ink, surface)), b = luminance(surface);
   return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+}
+
+// A keyboard target must be obvious without framing all four sides of
+// a large panel in the normal themes.
+void checkFieldFocus(const QImage &image, const QColor &paper) {
+  auto &theme = Theme::instance();
+  const int x = image.width() / 2, y = image.height() / 2;
+  const auto mark = image.pixelColor(x, image.height() - 1);
+  QCOMPARE(mark, theme.chrome("FieldFocus"));
+  QVERIFY(contrast(mark, paper) >= 3.0);
+  for (const auto &side : {image.pixelColor(x, 0), image.pixelColor(0, y),
+                           image.pixelColor(image.width() - 1, y)}) {
+    if (theme.highContrast())
+      QCOMPARE(side, mark);
+    else
+      QVERIFY(contrast(side, paper) < 2.0);
+  }
 }
 
 void addControlThemes() {
@@ -1900,8 +1921,12 @@ private slots:
     QCOMPARE(color(field, 3), input);
     field->setFocus(Qt::TabFocusReason);
     QTRY_VERIFY(field->hasFocus());
-    QCOMPARE(color(field, 0), theme.chrome("FieldFocus"));
-    QVERIFY(color(field, 0) != hoverEdge && color(field, 0) != restingEdge);
+    checkFieldFocus(field->grab().toImage(), input);
+    // Clicking a control that's already focused doesn't send FocusIn.
+    QTest::mouseClick(field, Qt::LeftButton);
+    QVERIFY(field->hasFocus());
+    QCOMPARE(color(field, 0),
+             theme.highContrast() ? theme.chrome("FieldFocus") : hoverEdge);
     // A path keeps its fill. A large writing area lifts the paper instead
     // of tracing the whole perimeter on Tab or initial focus.
     QCOMPARE(color(field, 3), input);
@@ -1957,11 +1982,27 @@ private slots:
     QVERIFY(search->hasFocus());
     field->setFocus(Qt::BacktabFocusReason);
     QTRY_VERIFY(field->hasFocus());
-    QCOMPARE(color(field, 0), theme.chrome("FieldFocus"));
+    checkFieldFocus(field->grab().toImage(), input);
     for (const auto &fill : {input, color(choice, 3)}) {
       QVERIFY(fill != theme.chrome("ListSelection"));
       QVERIFY(contrast(theme.chrome("PlaceholderText"), fill) >= 4.5);
       QVERIFY(contrast(theme.chrome("FieldFocus"), fill) >= 3.0);
+    }
+
+    // These composite fields pass mouse events to the embedded editor.
+    // Only the enclosing field paints a focus indicator.
+    for (auto *box :
+         {static_cast<QWidget *>(editable), static_cast<QWidget *>(spin)}) {
+      box->setFocus(Qt::TabFocusReason);
+      QTRY_VERIFY(box->hasFocus());
+      checkFieldFocus(box->grab().toImage(), input);
+      auto *child = box->findChild<QLineEdit *>();
+      QVERIFY(child);
+      QTest::mouseClick(child, Qt::LeftButton);
+      QVERIFY(box->hasFocus());
+      const auto image = box->grab().toImage();
+      QCOMPARE(image.pixelColor(image.width() / 2, image.height() - 1),
+               theme.highContrast() ? theme.chrome("FieldFocus") : hoverEdge);
     }
 
     // A standalone sample edit misses Qt's first measurement in QInputDialog.
@@ -3274,7 +3315,11 @@ private slots:
     for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
       theme.setMode(mode);
       const auto input = theme.chrome("TextField");
-      QVERIFY(theme.chrome("FieldFocus").saturationF() < 0.10);
+      for (const auto *role : {"InputBorder", "FieldHover"})
+        QVERIFY(theme.chrome(role).saturationF() < 0.10);
+      const auto cue = theme.chrome("FieldFocus");
+      QVERIFY(cue.blue() > cue.green() && cue.green() > cue.red());
+      QVERIFY(cue.saturationF() < theme.chrome("Focus").saturationF());
       const auto checked = theme.chrome("CheckboxChecked");
       QVERIFY(input != theme.chrome("Button"));
       QVERIFY(checked != theme.chrome("ButtonPrimary"));
@@ -3874,6 +3919,48 @@ private slots:
       QVERIFY(!button->isDefault() && !button->autoDefault());
   }
 
+  void operatorGraphUsesThemeColors() {
+    auto &palette = Theme::instance();
+    const auto choice = palette.choice();
+    const auto restore = qScopeGuard([&] { palette.setChoice(choice); });
+    palette.setMode(Theme::Mode::Dark);
+    ModelScanDialog dialog(QString{}, nullptr);
+    auto *tree = dialog.findChild<QTreeWidget *>("modelEvidence");
+    auto *view = dialog.findChild<QGraphicsView *>("modelOperatorGraph");
+    QVERIFY(tree && view);
+    auto *row = new QTreeWidgetItem(tree, {"Example"});
+    row->setData(0, Qt::UserRole,
+                 QJsonDocument::fromJson(R"({
+      "node_count": 2, "nodes": [
+        {"id":"a","op_type":"Input"},
+        {"id":"b","op_type":"Output","input_edges":[{"node":"a"}]}
+      ]})")
+                     .object());
+    tree->setCurrentItem(row);
+    auto *scene = view->scene();
+    QCOMPARE(scene->items().size(), 5);
+    // Changing theme must not rebuild the graph and lose the selection.
+    for (auto *item : scene->items())
+      if (qgraphicsitem_cast<QGraphicsLineItem *>(item))
+        item->setSelected(true);
+    for (auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      palette.setMode(mode);
+      QCOMPARE(scene->selectedItems().size(), 1);
+      for (auto *item : scene->items()) {
+        if (auto *box = qgraphicsitem_cast<QGraphicsRectItem *>(item))
+          QCOMPARE(box->pen().color(),
+                   palette.color(ColorRole::GraphNodeBorder));
+        if (auto *line = qgraphicsitem_cast<QGraphicsLineItem *>(item))
+          QCOMPARE(line->pen().color(),
+                   palette.color(ColorRole::GraphEdgeNormal));
+        if (auto *text = qgraphicsitem_cast<QGraphicsSimpleTextItem *>(item))
+          QCOMPARE(text->brush(), dialog.palette().brush(QPalette::Text));
+      }
+    }
+  }
+
   void connectionCatalogDistinguishesHoverFromSelection_data() {
     subviewsShareOneQuietSelection_data();
   }
@@ -3919,6 +4006,21 @@ private slots:
     QVERIFY(contrast(fill(1), fill(2)) >=
             contrast(theme.chrome("ListSelection"), theme.chrome("Hover")));
     QVERIFY(contrast(theme.chrome("ListSelectionText"), fill(1)) >= 7);
+    // Hover keeps the keyboard cue. Clicking the already current row
+    // switches to pointer mode, and the next arrow key brings it back.
+    const auto viewport = list->viewport()->geometry();
+    checkFieldFocus(image, fill(0));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      center(1));
+    QVERIFY(list->hasFocus());
+    QCOMPARE(list->currentRow(), 1);
+    const auto clicked = list->grab().toImage();
+    QCOMPARE(clicked.pixelColor(clicked.width() / 2, clicked.height() - 1),
+             theme.chrome("InputBorder"));
+    QTest::keyClick(list, Qt::Key_Down);
+    QCOMPARE(list->currentRow(), 2);
+    checkFieldFocus(list->grab().toImage(), fill(0));
+    QCOMPARE(list->viewport()->geometry(), viewport);
   }
 
   void exportPreviewKeepsItsPlaceOnKeyboardFocus_data() { addControlThemes(); }
@@ -3971,8 +4073,17 @@ private slots:
     const auto focused = preview->grab().toImage();
     QCOMPARE(preview->viewport()->geometry(), viewport);
     QCOMPARE(focused.pixelColor(focused.rect().center()), paper);
-    QVERIFY(edge(focused) != edge(rest));
-    QVERIFY(contrast(edge(focused), paper) >= 3.0);
+    checkFieldFocus(focused, paper);
+    QTest::mouseClick(preview->viewport(), Qt::LeftButton);
+    QVERIFY(preview->hasFocus());
+    const auto reclicked = preview->grab().toImage();
+    QCOMPARE(edge(reclicked), edge(clicked));
+    QCOMPARE(
+        reclicked.pixelColor(reclicked.width() / 2, reclicked.height() - 1),
+        edge(clicked));
+    QTest::keyClick(preview, Qt::Key_PageDown);
+    checkFieldFocus(preview->grab().toImage(), paper);
+    QCOMPARE(preview->viewport()->geometry(), viewport);
   }
 
   void exportRangeFeedbackFollowsTheInvalidBound() {
@@ -5507,7 +5618,11 @@ private slots:
       selector->setAttribute(Qt::WA_UnderMouse, false);
       selector->setFocus(Qt::TabFocusReason);
       QTRY_VERIFY(selector->hasFocus());
-      QCOMPARE(color(0), theme.chrome("FieldFocus"));
+      checkFieldFocus(selector->grab().toImage(), theme.chrome("ToolBar"));
+      view.text()->setFocus();
+      selector->setFocus(Qt::MouseFocusReason);
+      QTRY_VERIFY(selector->hasFocus());
+      QCOMPARE(color(0).alpha(), 0);
     }
   }
 

@@ -15,6 +15,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QStyle>
 #include <QTextBlock>
 #include <QTextEdit>
@@ -82,15 +83,19 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
   editor_ = new QPlainTextEdit(area);
   editor_->setLayoutDirection(Qt::LeftToRight);
   editor_->setObjectName(QStringLiteral("declareEditor"));
-  editor_->setFont(Theme::instance().codeFont());
   editor_->setLineWrapMode(QPlainTextEdit::NoWrap);
-  editor_->setTabStopDistance(
-      4 * editor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')));
+  const auto updateFont = [this] {
+    editor_->setFont(Theme::instance().codeFont());
+    editor_->setTabStopDistance(
+        4 * editor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')));
+  };
+  updateFont();
   editor_->setPlainText(source);
   highlighter_ = new TypeSourceHighlighter(editor_->document());
   body->addWidget(editor_, 1);
 
   problems_ = new QListWidget(area);
+  problems_->setProperty("readPanel", true);
   const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
   problems_->setIconSize(QSize(side, side));
   problems_->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
@@ -144,6 +149,7 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
       problems_->clear();
       problems_->hide();
       editor_->setExtraSelections({});
+      editor_->setAccessibleDescription({});
     }
   };
   const auto changeLanguage = [this, edited] {
@@ -158,10 +164,32 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
   connect(buttons, &QDialogButtonBox::accepted, this,
           &DeclareTypesDialog::declare);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+  const auto markLine = [this](const QTextCursor &cursor) {
+    QTextEdit::ExtraSelection mark;
+    mark.cursor = cursor;
+    auto tint = Theme::instance().color(ColorRole::FitOutside);
+    tint.setAlphaF(0.12);
+    mark.format.setBackground(tint);
+    mark.format.setProperty(QTextFormat::FullWidthSelection, true);
+    editor_->setExtraSelections({mark});
+  };
+  const auto recolor = [this, updateFont, markLine] {
+    // A change of theme is not an edit. Keep both the diagnostic and
+    // the reader's caret even when they've moved to different lines.
+    const QSignalBlocker quiet(editor_);
+    updateFont();
+    highlighter_->rehighlight();
+    const auto marks = editor_->extraSelections();
+    if (!marks.isEmpty())
+      markLine(marks.first().cursor);
+  };
+  connect(&Theme::instance(), &Theme::changed, this, recolor);
   connect(problems_, &QListWidget::itemActivated, this,
-          [this](QListWidgetItem *item) {
+          [this, markLine](QListWidgetItem *item) {
             const int line = item->data(LineRole).toInt();
             const int column = item->data(ColumnRole).toInt();
+            editor_->setExtraSelections({});
+            editor_->setAccessibleDescription(item->text());
             editor_->setFocus();
             if (line <= 0)
               return;
@@ -174,13 +202,7 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
                                 QTextCursor::MoveAnchor,
                                 std::max(column - 1, 0));
             editor_->setTextCursor(cursor);
-            QTextEdit::ExtraSelection mark;
-            mark.cursor = cursor;
-            auto tint = Theme::instance().color(ColorRole::FitOutside);
-            tint.setAlphaF(0.12);
-            mark.format.setBackground(tint);
-            mark.format.setProperty(QTextFormat::FullWidthSelection, true);
-            editor_->setExtraSelections({mark});
+            markLine(cursor);
           });
   editor_->setFocus();
 }
@@ -234,7 +256,6 @@ void DeclareTypesDialog::declare() {
 
 void DeclareTypesDialog::showProblems(const QJsonArray &problems) {
   problems_->clear();
-  editor_->setExtraSelections({});
   for (const QJsonValue &value : problems) {
     const QJsonObject problem = value.toObject();
     const int line = problem.value("line").toInt();
@@ -251,8 +272,10 @@ void DeclareTypesDialog::showProblems(const QJsonArray &problems) {
     item->setIcon(icon(QStringLiteral("message_critical")));
   }
   problems_->setVisible(problems_->count() > 0);
-  if (problems_->count())
-    emit problems_->itemActivated(problems_->item(0));
+  if (problems_->count()) {
+    problems_->setCurrentRow(0);
+    emit problems_->itemActivated(problems_->currentItem());
+  }
 }
 
 } // namespace neverd::gui

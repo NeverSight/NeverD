@@ -6,7 +6,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The workbench's Harness entry: an "Ask Harness" button at the workbench's
+/// The workbench's Harness entry: an "Ask Agent" button at the workbench's
 /// corner, as Office places its Copilot button, and a conversation window
 /// that opens at the golden section across the workbench, on the side a
 /// line starts from, moves by its title as VS Code's quick input does, and
@@ -171,7 +171,10 @@ QString chatStyle(const Colors &color) {
   const auto hover = contrast ? color("ToolBarHover") : color.layer(0.115f);
   const auto raised =
       contrast ? color("ToolButtonChecked") : color.layer(0.155f);
-  const auto focusEdge = contrast ? color("Focus") : color.layer(0.4f);
+  // Outline compact transcript actions like the rest of the chat, not in
+  // the label's ink. Match the two quietFocus weights in Harness.
+  const auto focusEdge =
+      contrast ? color("Focus") : color.layer(color.dark() ? 0.43f : 0.56f);
   // Match Harness's passage selection, not a selected command row.
   // Keep the host's hit areas and both high-contrast color pairs.
   const auto reading =
@@ -207,7 +210,7 @@ QLabel#NeverDHarnessExecutionLatest, QLabel#NeverDHarnessTeachingText {
   color: %4;
 }
 QFrame#NeverDHarnessEvidence {
-  background: %21; border: 1px solid %2; border-radius: 10px;
+  background: %8; border: 1px solid %2; border-radius: 10px;
 }
 QLabel#NeverDHarnessEvidenceTitle { color: %13; font-weight: 600; }
 QLabel#NeverDHarnessEvidenceHint { color: %4; font-size: %12px; }
@@ -219,7 +222,7 @@ QFrame#NeverDHarnessEvidence QToolButton {
   border-radius: 6px; padding: 0 3px; color: %13;
 }
 QFrame#NeverDHarnessEvidence QToolButton:hover { background: %7; }
-QFrame#NeverDHarnessEvidence QToolButton:focus { border-color: %8; }
+QFrame#NeverDHarnessEvidence QToolButton:focus { border-color: %15; }
 QLabel#NeverDHarnessWelcomeTitle { color: %13; }
 QLabel#NeverDHarnessTitle { color: %13; font-size: %11px; font-weight: 600; }
 QLabel#NeverDHarnessSpeaker { font-size: %12px; font-weight: 600; }
@@ -239,7 +242,7 @@ QToolButton#NeverDHarnessTurnDetails {
   padding: 2px 5px; border-radius: 5px; font-size: %12px;
 }
 QToolButton#NeverDHarnessTurnDetails:enabled:hover { background: %7; }
-QToolButton#NeverDHarnessTurnDetails:focus { border-color: %4; }
+QToolButton#NeverDHarnessTurnDetails:focus { border-color: %15; }
 QToolButton#NeverDHarnessCopyFailures, QToolButton#NeverDHarnessFailures,
 QToolButton#NeverDHarnessExecutionToggle {
   color: %4; background: transparent; border: 1px solid transparent;
@@ -249,7 +252,7 @@ QToolButton#NeverDHarnessCopyFailures:hover, QToolButton#NeverDHarnessFailures:h
 QToolButton#NeverDHarnessExecutionToggle:hover { background: %7; }
 QToolButton#NeverDHarnessFailures:checked { background: %14; color: %17; }
 QToolButton#NeverDHarnessCopyFailures:focus, QToolButton#NeverDHarnessFailures:focus,
-QToolButton#NeverDHarnessExecutionToggle:focus { border-color: %8; }
+QToolButton#NeverDHarnessExecutionToggle:focus { border-color: %15; }
 QLabel#NeverDHarnessCallFailure { color: %19; padding: 3px 6px; font-size: %12px; }
 QScrollArea#NeverDHarnessTranscript, QWidget#NeverDHarnessMessages,
 QScrollArea#NeverDHarnessWelcomeArea, QWidget#NeverDHarnessWelcome {
@@ -292,7 +295,7 @@ QToolButton#NeverDHarnessBackToReading, QToolButton#NeverDHarnessLatest {
 QToolButton#NeverDHarnessBackToReading:hover,
 QToolButton#NeverDHarnessLatest:hover, QToolButton#NeverDHarnessCopyCode:hover { background: %7; }
 QToolButton#NeverDHarnessBackToReading:focus,
-QToolButton#NeverDHarnessLatest:focus, QToolButton#NeverDHarnessCopyCode:focus { border-color: %4; }
+QToolButton#NeverDHarnessLatest:focus, QToolButton#NeverDHarnessCopyCode:focus { border-color: %15; }
 QLineEdit#NeverDHarnessFilter, QLineEdit#NeverDHarnessFind, QLineEdit#NeverDHarnessChatName, QLineEdit#NeverDHarnessModelId {
   background: transparent; border: 1px solid transparent; padding: 5px 9px;
   font: %10;
@@ -379,13 +382,13 @@ QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
       .arg(surface.name(QColor::HexArgb), edge.name(QColor::HexArgb),
            QString::number(CardRadius), secondary, bubble.name(QColor::HexArgb),
            QString::number(BubbleBorderWidth), hover.name(QColor::HexArgb),
-           contrast ? hex("Focus") : secondary, outline.name(QColor::HexArgb))
+           hex(color.dark() ? "Base" : "AlternateBase"),
+           outline.name(QColor::HexArgb))
       .arg(promptFont, QString::number(qRound(pixels * 1.16)),
            QString::number(qRound(pixels * 0.94)))
       .arg(text, raised.name(QColor::HexArgb), focusEdge.name(QColor::HexArgb),
            hex("Menu"), contrast ? hex("ToolButtonCheckedText") : text,
-           hex("DisabledText"), hex("IconError"), reading,
-           hex(color.dark() ? "Base" : "AlternateBase"));
+           hex("DisabledText"), hex("IconError"), reading);
 }
 
 // Keep the 16-unit Codicons at vector resolution even at fractional scales.
@@ -425,7 +428,7 @@ void paintSpinner(QPainter &painter, const QRectF &box, const QColor &color,
   painter.restore();
 }
 
-/// The workbench's "Ask Harness" button, or its mark alone when docked.
+/// The workbench's "Ask Agent" button, or its mark alone when docked.
 class Launcher final : public QAbstractButton {
   Q_DECLARE_TR_FUNCTIONS(neverd::gui::pluginui::Launcher)
 
@@ -448,6 +451,8 @@ public:
     });
     retranslate();
   }
+
+  static QString askLabel() { return tr("Ask Agent"); }
 
   bool docked() const { return Docked; }
   void setDocked(bool docked) {
@@ -577,19 +582,16 @@ private:
 
   int buttonHeight() const { return std::max(44, fontMetrics().height() + 20); }
   QString label() const {
-    return Returning ? tr("Back to chat")
-           : Busy    ? tr("Working…")
-                     : tr("Ask Harness");
+    return Returning ? tr("Back to chat") : Busy ? tr("Working…") : askLabel();
   }
   void retranslate() {
     const auto shortcut = QKeySequence(QString::fromLatin1(OpenShortcut))
                               .toString(QKeySequence::NativeText);
-    setAccessibleName(Returning ? label() : tr("Ask NeverD Harness"));
-    setToolTip(
-        Returning ? label() + QStringLiteral(" (") + shortcut + ')'
-        : Subject.isEmpty()
-            ? tr("Ask NeverD Harness (%1)").arg(shortcut)
-            : tr("Ask NeverD Harness about %1 (%2)").arg(Subject, shortcut));
+    setAccessibleName(Returning ? label() : askLabel());
+    setToolTip(Returning ? label() + QStringLiteral(" (") + shortcut + ')'
+               : Subject.isEmpty()
+                   ? tr("Ask Agent (%1)").arg(shortcut)
+                   : tr("Ask Agent about %1 (%2)").arg(Subject, shortcut));
     updateGeometry();
     update();
   }
@@ -2448,7 +2450,7 @@ private:
     if (OpenAction)
       OpenAction->setText(tr("Open NeverD Harness"));
     if (LauncherAction)
-      LauncherAction->setText(tr("Show Ask Harness button"));
+      LauncherAction->setText(tr("Show Ask Agent button"));
     updateTitle();
     hint(NewButton, tr("New chat"));
     NewButton->setToolTip(
@@ -2507,7 +2509,7 @@ private:
       Suggestions[index]->setText(suggestions[index]);
       Suggestions[index]->setToolTip(suggestions[index]);
     }
-    TeachingTitle->setText(tr("Ask NeverD Harness"));
+    TeachingTitle->setText(Launcher::askLabel());
     TeachingText->setText(
         tr("Press %1 to ask about this function. Drag the button or title bar "
            "to move it. Use More (⋯) to detach or reset the chat.")
@@ -3021,7 +3023,7 @@ private:
     auto *hint = new QMessageBox(
         QMessageBox::Information, tr("NeverD Harness"),
         tr("%1 still opens the conversation. To show the button again, choose "
-           "Plugins → NeverD Harness → Show Ask Harness button.")
+           "Plugins → NeverD Harness → Show Ask Agent button.")
             .arg(shortcut),
         QMessageBox::Ok, Ball->parentWidget());
     hint->setObjectName("NeverDHarnessLauncherHint");

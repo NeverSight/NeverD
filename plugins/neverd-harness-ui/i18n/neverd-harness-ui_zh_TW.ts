@@ -314,8 +314,8 @@
         <translation>開啟 NeverD Harness</translation>
     </message>
     <message>
-        <source>Show Ask Harness button</source>
-        <translation>顯示「詢問 Harness」按鈕</translation>
+        <source>Show Ask Agent button</source>
+        <translation>顯示「詢問 Agent」按鈕</translation>
     </message>
     <message>
         <source>NeverD Harness</source>
@@ -350,10 +350,6 @@
         <translation>附加目前的選取範圍</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>詢問 NeverD Harness</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>我知道了</translation>
     </message>
@@ -378,8 +374,8 @@
         <translation>隱藏按鈕</translation>
     </message>
     <message>
-        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Harness button.</source>
-        <translation>仍可按 %1 開啟對話。若要重新顯示按鈕，請選擇「外掛 → NeverD Harness → 顯示『詢問 Harness』按鈕」。</translation>
+        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Agent button.</source>
+        <translation>仍可按 %1 開啟對話。若要重新顯示按鈕，請選擇「外掛 → NeverD Harness → 顯示『詢問 Agent』按鈕」。</translation>
     </message>
     <message>
         <source>Open a binary to ask about its analysis.</source>
@@ -593,20 +589,16 @@
         <translation>正在處理…</translation>
     </message>
     <message>
-        <source>Ask Harness</source>
-        <translation>詢問 Harness</translation>
+        <source>Ask Agent</source>
+        <translation>詢問 Agent</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>詢問 NeverD Harness</translation>
+        <source>Ask Agent (%1)</source>
+        <translation>詢問 Agent（%1）</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness (%1)</source>
-        <translation>詢問 NeverD Harness（%1）</translation>
-    </message>
-    <message>
-        <source>Ask NeverD Harness about %1 (%2)</source>
-        <translation>就 %1 詢問 NeverD Harness（%2）</translation>
+        <source>Ask Agent about %1 (%2)</source>
+        <translation>就 %1 詢問 Agent（%2）</translation>
     </message>
 </context>
 <context>

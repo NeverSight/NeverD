@@ -7628,7 +7628,7 @@ void MainWindow::toggleFocusMode() {
     functions->revealAddress(*function);
   focusSidebar_ =
       new FocusSidebar(*floating, *area, *functions, tr("Functions"));
-  // Plugin views, such as the Harness's Ask Harness button and conversation,
+  // Plugin views, such as the Ask Agent button and its conversation,
   // stay with the person in the workspace that covers the workbench.
   pluginUi_->lendViews(*floating, [this,
                                    workspace = QPointer<QWidget>(floating),

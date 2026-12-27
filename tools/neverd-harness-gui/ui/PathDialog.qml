@@ -557,7 +557,7 @@ Dialog {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     color: Theme.toolPaper
-                    border.color: rows.activeFocus && rows.currentIndex < 0 ? Theme.quietFocus : "transparent"
+                    border.color: Theme.highContrast && rows.waitingForRow ? Theme.focusBorder : "transparent"
                     PaneHint {
                         anchors.centerIn: rows
                         width: rows.width
@@ -567,6 +567,16 @@ Dialog {
                         text: directory.loading ? qsTr("Loading…")
                               : search.length ? qsTranslate("WorkspaceSettings", "No matches")
                               : qsTr("No items")
+                    }
+                    // Before the first arrow key, light the headings rather
+                    // than outlining the entire file pane or picking a file.
+                    Rectangle {
+                        id: headingFocus
+                        objectName: "pickerHeadingFocus"
+                        anchors.fill: columns
+                        visible: rows.waitingForRow && rows.keyboardSelection && !Theme.highContrast
+                        color: Theme.hover
+                        radius: Theme.iconFaceRadius
                     }
                     RowLayout {
                         id: columns
@@ -588,13 +598,13 @@ Dialog {
                         Icon {
                             visible: !form.sortSize
                             name: "chevron_down"; rotation: form.descending ? 0 : 180
-                            color: Theme.quiet
+                            color: headingFocus.visible ? Theme.activityInk : Theme.quiet
                         }
                         Item { Layout.fillWidth: true }
                         Icon {
                             visible: form.sortSize
                             name: "chevron_down"; rotation: form.descending ? 0 : 180
-                            color: Theme.quiet
+                            color: headingFocus.visible ? Theme.activityInk : Theme.quiet
                         }
                         ActionButton {
                             objectName: "sortPickerSizes"
@@ -617,7 +627,11 @@ Dialog {
                     ScrollList {
                         id: rows
                         objectName: "pickerEntries"
+                        readonly property bool waitingForRow: activeFocus && currentIndex < 0
                         property bool keyboardSelection: false
+                        // Tab and Backtab return to the existing row without
+                        // picking it again. A pointer click opts out below.
+                        onActiveFocusChanged: if (activeFocus) keyboardSelection = true
                         function focusRow(index) {
                             keyboardSelection = true
                             forceActiveFocus(Qt.TabFocusReason)
@@ -676,8 +690,8 @@ Dialog {
                             Accessible.name: entryName
                             Accessible.selected: picked
                             onClicked: {
-                                rows.keyboardSelection = false
                                 rows.forceActiveFocus(Qt.MouseFocusReason)
+                                rows.keyboardSelection = false
                                 form.pick(index, pointer.modifiers)
                             }
                             onDoubleClicked: form.activate(index)

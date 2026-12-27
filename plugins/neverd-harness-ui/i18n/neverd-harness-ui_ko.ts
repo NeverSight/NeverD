@@ -314,8 +314,8 @@
         <translation>NeverD Harness 열기</translation>
     </message>
     <message>
-        <source>Show Ask Harness button</source>
-        <translation>&apos;Harness에게 질문&apos; 버튼 표시</translation>
+        <source>Show Ask Agent button</source>
+        <translation>'에이전트에게 질문' 버튼 표시</translation>
     </message>
     <message>
         <source>NeverD Harness</source>
@@ -350,10 +350,6 @@
         <translation>현재 선택 영역 첨부</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>NeverD Harness에게 질문</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>확인</translation>
     </message>
@@ -378,8 +374,8 @@
         <translation>버튼 숨기기</translation>
     </message>
     <message>
-        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Harness button.</source>
-        <translation>%1 키를 눌러도 대화를 열 수 있습니다. 버튼을 다시 표시하려면 플러그인 → NeverD Harness → &apos;Harness에게 질문&apos; 버튼 표시를 선택하세요.</translation>
+        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Agent button.</source>
+        <translation>%1 키를 눌러도 대화를 열 수 있습니다. 버튼을 다시 표시하려면 플러그인 → NeverD Harness → '에이전트에게 질문' 버튼 표시를 선택하세요.</translation>
     </message>
     <message>
         <source>Open a binary to ask about its analysis.</source>
@@ -593,20 +589,16 @@
         <translation>처리 중…</translation>
     </message>
     <message>
-        <source>Ask Harness</source>
-        <translation>Harness에게 질문</translation>
+        <source>Ask Agent</source>
+        <translation>에이전트에게 질문</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>NeverD Harness에게 질문</translation>
+        <source>Ask Agent (%1)</source>
+        <translation>에이전트에게 질문(%1)</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness (%1)</source>
-        <translation>NeverD Harness에게 질문(%1)</translation>
-    </message>
-    <message>
-        <source>Ask NeverD Harness about %1 (%2)</source>
-        <translation>%1에 대해 NeverD Harness에게 질문(%2)</translation>
+        <source>Ask Agent about %1 (%2)</source>
+        <translation>%1에 대해 에이전트에게 질문(%2)</translation>
     </message>
 </context>
 <context>

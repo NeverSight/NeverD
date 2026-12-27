@@ -1285,9 +1285,11 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 ## Keyboard
 
 With the optional [Harness plugin](../tools/neverd-harness/README.md#chat-in-neverd-gui),
-**Ctrl+Alt+I** (**⌘⌥I** on macOS) opens or focuses **Ask Harness**. While
-chat has focus, **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists
-shortcuts, **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
+click **Ask Agent** at the bottom right to open NeverD Harness.
+**Ctrl+Alt+I** (**⌘⌥I** on macOS) opens the chat or returns focus to it.
+While chat has focus,
+**Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists shortcuts,
+**Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
 instead of saving the analysis. Focus a workbench view for its shortcuts.
 Entering focus mode during a jump loads the destination's pseudocode without
 interrupting typing in chat or the command line. Leaving focus mode cancels
@@ -1425,7 +1427,9 @@ acts on both panes; each **Show instruction** belongs to the pane above it.
 
 In Dark+, typing fields are lighter than the panel and drop-downs sit
 between the two. In Light+, typing fields are white and choices lightly
-shaded. Short form fields change their edge on hover and keyboard focus.
+shaded. Tab into a short field or a read-only panel such as the MCP tool
+list to see a thin blue line along the bottom. Clicking inside clears the
+line without moving the panel. Use the arrow keys to show it again.
 In **Edit comment** and other multiline editors, the writing surface
 lightens behind the caret instead. Both high contrast themes keep a black
 or white surface and change the outline on focus. **System** follows the
@@ -1966,6 +1970,8 @@ and `#pragma pack`, shows a problem at its place, and declares the types when
 asked; undo takes them away again. In the same editor, a blank draft shows
 a C/C++, Rust or Go example without inserting it. The footer tracks the
 cursor's line and column. Activate a diagnostic to return to its line.
+A diagnostic without a line clears the previous highlight and leaves the
+caret in place. Switching themes preserves the draft and current diagnostic.
 Editing the draft or changing language clears the old diagnostics.
 
 **File → Load file → PDB file...** selects a PDB anywhere on disk for the

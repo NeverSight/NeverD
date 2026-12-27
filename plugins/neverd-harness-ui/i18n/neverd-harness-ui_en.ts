@@ -314,8 +314,8 @@
         <translation>Open NeverD Harness</translation>
     </message>
     <message>
-        <source>Show Ask Harness button</source>
-        <translation>Show Ask Harness button</translation>
+        <source>Show Ask Agent button</source>
+        <translation>Show Ask Agent button</translation>
     </message>
     <message>
         <source>NeverD Harness</source>
@@ -350,10 +350,6 @@
         <translation>Attach current selection</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>Ask NeverD Harness</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>Got it</translation>
     </message>
@@ -378,8 +374,8 @@
         <translation>Hide the button</translation>
     </message>
     <message>
-        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Harness button.</source>
-        <translation>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Harness button.</translation>
+        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Agent button.</source>
+        <translation>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Agent button.</translation>
     </message>
     <message>
         <source>Open a binary to ask about its analysis.</source>
@@ -593,20 +589,16 @@
         <translation>Working…</translation>
     </message>
     <message>
-        <source>Ask Harness</source>
-        <translation>Ask Harness</translation>
+        <source>Ask Agent</source>
+        <translation>Ask Agent</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>Ask NeverD Harness</translation>
+        <source>Ask Agent (%1)</source>
+        <translation>Ask Agent (%1)</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness (%1)</source>
-        <translation>Ask NeverD Harness (%1)</translation>
-    </message>
-    <message>
-        <source>Ask NeverD Harness about %1 (%2)</source>
-        <translation>Ask NeverD Harness about %1 (%2)</translation>
+        <source>Ask Agent about %1 (%2)</source>
+        <translation>Ask Agent about %1 (%2)</translation>
     </message>
 </context>
 <context>

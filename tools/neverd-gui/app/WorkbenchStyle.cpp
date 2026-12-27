@@ -419,6 +419,19 @@ bool isField(const QWidget &widget) {
   return false;
 }
 
+// The viewport and a combo's editor get the clicks, but the enclosing
+// field owns the focus cue. Changing input there sends no new FocusIn.
+void fieldInput(QObject *target, bool keyboard) {
+  auto *field = QApplication::focusWidget();
+  if (!field || !target->isWidgetType() ||
+      (field != target &&
+       !field->isAncestorOf(static_cast<QWidget *>(target))) ||
+      field->property(KeyboardEntry).toBool() == keyboard || !isField(*field))
+    return;
+  field->setProperty(KeyboardEntry, keyboard);
+  field->update();
+}
+
 /// The face of a button or field that cannot act: the control receded to a
 /// faint plate, inside a faint edge where the theme's plate alone would be
 /// lost, neither standing out from the surface by more than a quarter.
@@ -443,11 +456,12 @@ DeviceBox disabledFace() {
 DeviceBox fieldFace(const QWidget &field) {
   DeviceBox face;
   face.radius = ::neverd::limits::gui_config::kWorkbenchStyleCardRadius;
+  const auto &theme = Theme::instance();
   // Frameless read-only facts share the form surface. Focus still shows
   // where copying will act, and high contrast retains the field outline.
   if (const auto *line = qobject_cast<const QLineEdit *>(&field);
       line && line->isReadOnly() && !line->hasFrame() && !line->hasFocus() &&
-      !Theme::instance().highContrast()) {
+      !theme.highContrast()) {
     face.borderWidth = 0;
     return face;
   }
@@ -461,37 +475,43 @@ DeviceBox fieldFace(const QWidget &field) {
     face.borderWidth = 0;
     return face;
   }
+  const bool focus = field.hasFocus();
+  // Use the existing bottom pixel row instead of outlining a whole page.
+  // Keep the full perimeter for high contrast, regardless of input device.
+  const auto markFocus = [&] {
+    if (!focus)
+      return;
+    if (!theme.highContrast()) {
+      if (!field.property(KeyboardEntry).toBool())
+        return;
+      face.edges = Qt::BottomEdge;
+    }
+    face.border = chrome("FieldFocus");
+  };
   // A frameless selector belongs to a toolbar. Keep the chevron, but only
   // paint a face on interaction. High contrast keeps the field outline.
   const auto *combo = qobject_cast<const QComboBox *>(&field);
-  if (combo && !combo->hasFrame() && !Theme::instance().highContrast()) {
+  if (combo && !combo->hasFrame() && !theme.highContrast()) {
     const auto option = paintedOption<QComboBox, QStyleOptionComboBox>(*combo);
     if (option.state & (QStyle::State_On | QStyle::State_Sunken))
       face.fill = chrome("ToolButtonChecked");
     else if (option.state & QStyle::State_MouseOver)
       face.fill = chrome("ToolBarHover");
-    if (option.state & QStyle::State_HasFocus)
-      face.border = chrome("FieldFocus");
+    markFocus();
     return face;
   }
-  const bool focus = field.hasFocus();
-  const auto focusEdge = [&field](const char *pointer) {
-    const bool ring = Theme::instance().highContrast() ||
-                      field.property(KeyboardEntry).toBool();
-    return chrome(ring ? "FieldFocus" : pointer);
-  };
   if (editor) {
     // Read-only panels keep the same paper when copying. A click needn't
     // draw a bright box around the whole result; Tab must be easy to see.
     if (field.property("readPanel").toBool()) {
       face.fill = chrome("ReadPanel");
-      face.border = focus ? focusEdge("InputBorder") : chrome("Border");
+      face.border = chrome(focus ? "InputBorder" : "Border");
+      markFocus();
       return face;
     }
     // A form's keyboard ring overwhelms a whole page of text. Lift the
     // paper instead and keep the white page's hairline still. In high
     // contrast the outline identifies the editor even before entry.
-    const auto &theme = Theme::instance();
     face.fill = chrome(focus ? "TextField" : "EditorRest");
     if (theme.highContrast())
       face.border = chrome(focus ? "FieldFocus" : "InputBorder");
@@ -511,7 +531,7 @@ DeviceBox fieldFace(const QWidget &field) {
       field.objectName() == QLatin1String("findInViewText") ||
       (qobject_cast<const QLineEdit *>(&field) &&
        qobject_cast<QInputDialog *>(field.parentWidget()));
-  if (!Theme::instance().highContrast() &&
+  if (!theme.highContrast() &&
       (command || field.property(SearchField).toBool())) {
     // Command inputs sit above the panel. A shared lift and the search
     // lens show focus without a bright frame or a recessed editor.
@@ -524,10 +544,9 @@ DeviceBox fieldFace(const QWidget &field) {
   // Paint the outer box once, including for spin boxes and editable combos.
   const bool choice = combo && !combo->isEditable();
   face.fill = chrome(choice ? "ChoiceField" : "TextField");
-  if (focus)
-    face.border = focusEdge("FieldHover");
-  else
-    face.border = chrome(field.underMouse() ? "FieldHover" : "InputBorder");
+  face.border =
+      chrome(focus || field.underMouse() ? "FieldHover" : "InputBorder");
+  markFocus();
   return face;
 }
 
@@ -1718,14 +1737,21 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
     break;
   }
   case QEvent::KeyPress:
-    if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt) {
-      heldByMenu_ = false;
-      setKeyboardCues(true);
-      break;
-    }
-    [[fallthrough]];
   case QEvent::MouseButtonPress:
   case QEvent::MouseMove:
+    if (event->type() == QEvent::KeyPress) {
+      const int key = static_cast<QKeyEvent *>(event)->key();
+      if (key == Qt::Key_Alt) {
+        heldByMenu_ = false;
+        setKeyboardCues(true);
+        break;
+      }
+      // Home, End, arrows and paging resume keyboard navigation.
+      if (key >= Qt::Key_Home && key <= Qt::Key_PageDown)
+        fieldInput(watched, true);
+    } else if (event->type() == QEvent::MouseButtonPress) {
+      fieldInput(watched, false);
+    }
     // The release of an Alt that the window manager took never arrives.
     if (cues_ && !heldByMenu_ &&
         !(static_cast<QInputEvent *>(event)->modifiers() & Qt::AltModifier))

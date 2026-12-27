@@ -14,6 +14,7 @@
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "Language.h"
+#include "Theme.h"
 #include "WorkbenchStyle.h"
 
 #include "neverd/model/Limits.h"
@@ -60,6 +61,23 @@ QTreeWidgetItem *evidenceRow(QTreeWidgetItem *Group, const QJsonObject &Obj) {
                        Obj["format"].toString(Obj["status"].toString())))});
   Item->setData(0, Qt::UserRole, Obj);
   return Item;
+}
+
+// Graphics items keep their brushes across palette changes. Recolor in place
+// so changing theme preserves the selected operator or connection.
+void colorGraph(QGraphicsScene &Scene, const QPalette &Palette) {
+  const auto &Colors = Theme::instance();
+  const QPen Border(Colors.color(ColorRole::GraphNodeBorder));
+  const QPen Edge(Colors.color(ColorRole::GraphEdgeNormal));
+  for (auto *Item : Scene.items()) {
+    if (auto *Box = qgraphicsitem_cast<QGraphicsRectItem *>(Item)) {
+      Box->setPen(Border);
+      Box->setBrush(Palette.brush(QPalette::Base));
+    } else if (auto *Line = qgraphicsitem_cast<QGraphicsLineItem *>(Item))
+      Line->setPen(Edge);
+    else if (auto *Text = qgraphicsitem_cast<QGraphicsSimpleTextItem *>(Item))
+      Text->setBrush(Palette.brush(QPalette::Text));
+  }
 }
 } // namespace
 ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
@@ -168,6 +186,8 @@ ModelScanDialog::ModelScanDialog(const QString &Worker, QWidget *Parent)
   auto *Right = new QSplitter(Qt::Vertical, Split);
   GraphView = new QGraphicsView(Right);
   GraphView->setScene(new QGraphicsScene(GraphView));
+  connect(&Theme::instance(), &Theme::changed, this,
+          [this] { colorGraph(*GraphView->scene(), palette()); });
   GraphView->setObjectName("modelOperatorGraph");
   GraphView->setAccessibleName(tr("Exported graphs"));
   GraphView->hide();
@@ -484,9 +504,7 @@ void ModelScanDialog::showGraph(const QJsonObject &Graph) {
     QPointF At(Column * (Width + Height), Rows[Column]++ * Height * 2);
     Columns.insert(ID, Column);
     Positions.insert(ID, At);
-    auto *Box = Scene->addRect(0, 0, Width, Height,
-                               QPen(palette().color(QPalette::Text)),
-                               palette().brush(QPalette::Base));
+    auto *Box = Scene->addRect(0, 0, Width, Height);
     Box->setPos(At);
     Box->setFlag(QGraphicsItem::ItemIsSelectable);
     Box->setData(0, N);
@@ -495,7 +513,6 @@ void ModelScanDialog::showGraph(const QJsonObject &Graph) {
         fontMetrics().elidedText(N["op_type"].toString(), Qt::ElideRight,
                                  Width - 8),
         Box);
-    Text->setBrush(palette().brush(QPalette::Text));
     Text->setPos(4, (Height - Text->boundingRect().height()) / 2);
   }
   for (auto Value : Nodes) {
@@ -507,13 +524,13 @@ void ModelScanDialog::showGraph(const QJsonObject &Graph) {
       if (From == Positions.cend())
         continue;
       auto *Line =
-          Scene->addLine(QLineF(*From + QPointF(Width, Height / 2), To),
-                         QPen(palette().color(QPalette::Text)));
+          Scene->addLine(QLineF(*From + QPointF(Width, Height / 2), To));
       Line->setZValue(-1);
       Line->setData(0, E);
       Line->setFlag(QGraphicsItem::ItemIsSelectable);
     }
   }
+  colorGraph(*Scene, palette());
   Scene->setSceneRect(Scene->itemsBoundingRect());
 }
 void ModelScanDialog::updateActions() {

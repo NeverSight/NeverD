@@ -314,7 +314,7 @@
         <translation>فتح NeverD Harness</translation>
     </message>
     <message>
-        <source>Show Ask Harness button</source>
+        <source>Show Ask Agent button</source>
         <translation>إظهار زر «اسأل الوكيل»</translation>
     </message>
     <message>
@@ -350,10 +350,6 @@
         <translation>إرفاق التحديد الحالي</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>اسأل NeverD Harness</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>حسنًا</translation>
     </message>
@@ -378,7 +374,7 @@
         <translation>إخفاء الزر</translation>
     </message>
     <message>
-        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Harness button.</source>
+        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Agent button.</source>
         <translation>لا يزال %1 يفتح المحادثة. لإظهار الزر مرة أخرى، اختر الإضافات ← NeverD Harness ← إظهار زر «اسأل الوكيل».</translation>
     </message>
     <message>
@@ -593,20 +589,16 @@
         <translation>جارٍ العمل…</translation>
     </message>
     <message>
-        <source>Ask Harness</source>
+        <source>Ask Agent</source>
         <translation>اسأل الوكيل</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>اسأل NeverD Harness</translation>
+        <source>Ask Agent (%1)</source>
+        <translation>اسأل الوكيل (%1)</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness (%1)</source>
-        <translation>اسأل NeverD Harness (%1)</translation>
-    </message>
-    <message>
-        <source>Ask NeverD Harness about %1 (%2)</source>
-        <translation>اسأل NeverD Harness عن %1 (%2)</translation>
+        <source>Ask Agent about %1 (%2)</source>
+        <translation>اسأل الوكيل عن %1 (%2)</translation>
     </message>
 </context>
 <context>

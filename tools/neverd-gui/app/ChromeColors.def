@@ -223,7 +223,9 @@ NEVERD_CHROME_COLOR(ReadPanelSelection, "#DFE1E4", "#414144", "#1A0F4A85",
 NEVERD_CHROME_COLOR(EditorRest, "#F9F9FA", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#414143", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(FieldHover, "#A1A5AA", "#515154", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(FieldFocus, "#797B7E", "#838384", "#006BBD", "#F38518")
+// A keyboard baseline, in the same muted blue as the active-tab rule.
+// High contrast keeps the full focus perimeter.
+NEVERD_CHROME_COLOR(FieldFocus, "#587F9F", "#6487A7", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(DisabledBorder, "#E5E5E5", "#3C3C3C", "#7F7F7F", "#A5A5A5")
 // A button or field that cannot act recedes to a faint plate (#AARRGGBB): the
 // button gray at 40%, as Visual Studio Code fades a disabled button whole and

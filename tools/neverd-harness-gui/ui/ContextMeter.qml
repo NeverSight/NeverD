@@ -739,7 +739,7 @@ ToolButton {
                         radius: Theme.toolRadius
                         color: source.highlighted ? Theme.rowSelected : source.hovered ? Theme.toolHover : "transparent"
                         border.width: source.visualFocus ? 1 : 0
-                        border.color: Theme.text
+                        border.color: Theme.quietFocus
                     }
                     onClicked: review.selected = modelData
                 }

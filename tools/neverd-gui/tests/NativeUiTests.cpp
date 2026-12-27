@@ -508,6 +508,10 @@ private slots:
       auto *toggle = action(menuActions(), "NeverDHarnessLauncherVisibility");
       auto *open = action(menuActions(), "NeverDHarnessOpenChat");
       QVERIFY(toggle && toggle->isChecked() && open);
+      QCOMPARE(ball->accessibleName(), QStringLiteral("Ask Agent"));
+      QVERIFY(ball->toolTip().startsWith(ball->accessibleName()));
+      QCOMPARE(toggle->text(), QStringLiteral("Show Ask Agent button"));
+      QCOMPARE(open->text(), QStringLiteral("Open NeverD Harness"));
       QCOMPARE(open->shortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+I")));
 
       // Hovering previews nothing; a click opens the conversation, and it
@@ -574,7 +578,7 @@ private slots:
       QVERIFY(ball->isHidden() && panel->isHidden());
       QVERIFY(!toggle->isChecked());
       auto *hint = window.findChild<QMessageBox *>(hintId);
-      QVERIFY(hint && hint->text().contains("Show Ask Harness button"));
+      QVERIFY(hint && hint->text().contains(toggle->text()));
       hint->accept();
       QTRY_VERIFY(!window.findChild<QMessageBox *>(hintId));
       window.activateWindow();
@@ -663,6 +667,8 @@ private slots:
       return image;
     };
     const auto idle = capture("idle");
+    QCOMPARE(button->accessibleName(), QStringLiteral("询问 Agent"));
+    QVERIFY(button->toolTip().contains(button->accessibleName()));
     const auto at = [&](int x, int y) {
       return idle.pixelColor(qRound(x * idle.devicePixelRatio()),
                              qRound(y * idle.devicePixelRatio()));
@@ -1310,7 +1316,7 @@ private slots:
     QVERIFY(panel->isHidden());
   }
 
-  // In focus mode, F pressed three times, the Ask Harness button and the
+  // In focus mode, F pressed three times, the Ask Agent button and the
   // conversation are in the workspace that covers the workbench, clear of
   // its command line, and they come back with the workbench.
   void askHarnessFollowsFocusMode() {
@@ -2445,6 +2451,27 @@ private slots:
     auto *toggle = tool("NeverDHarnessTurnDetails");
     QTRY_VERIFY(toggle && toggle->isVisible());
     QVERIFY(!toggle->accessibleName().isEmpty());
+    // The queue menu was a separate popup. Give the host keyboard focus
+    // again before checking where Tab lands.
+    auto *owner = toggle->window();
+    owner->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(owner));
+    toggle->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(toggle->hasFocus());
+    capture("turn-focus");
+    const auto chip = toggle->grab().toImage();
+    const auto edge = chip.pixelColor(chip.width() / 2, 0);
+    if (palette.highContrast()) {
+      QCOMPARE(edge, palette.chrome("Focus"));
+    } else {
+      // The outline belongs between the paper and the secondary text,
+      // not at the same strength as the label.
+      const auto paper = palette.chrome(palette.dark() ? "Window" : "Base");
+      const auto ink = palette.chrome("TabActiveText");
+      const auto weight = (edge.lightnessF() - paper.lightnessF()) /
+                          (ink.lightnessF() - paper.lightnessF());
+      QVERIFY(weight >= 0.35 && weight <= 0.60);
+    }
     QTest::mouseClick(toggle, Qt::LeftButton);
     auto *details = panel->findChild<QLabel *>("NeverDHarnessTurnStats");
     QTRY_VERIFY(details && details->isVisible());

@@ -18348,7 +18348,8 @@ private slots:
     language->setCurrentIndex(0);
     text->setPlainText(QStringLiteral("struct S {\n  NOPE field;\n};"));
     const QJsonObject error{{"line", 2}, {"column", 3}, {"message", "NOPE"}};
-    const QJsonObject result{{"problems", QJsonArray{error}}};
+    const QJsonObject general{{"message", "Check the declaration"}};
+    const QJsonObject result{{"problems", QJsonArray{error, general}}};
     button->click();
     QVERIFY(reply && text->isReadOnly() && !language->isEnabled());
     reply(result);
@@ -18356,8 +18357,36 @@ private slots:
     QVERIFY(problems->isVisible() && !problems->item(0)->icon().isNull());
     QCOMPARE(text->extraSelections().size(), 1);
     QCOMPARE(position->text(), QStringLiteral("Line 2, column 3"));
+    QCOMPARE(text->accessibleDescription(), problems->item(0)->text());
+    // Changing the palette is not an edit. Keep the same problem marked,
+    // but don't leave either its tint or the syntax in the old colors.
+    auto &theme = Theme::instance();
+    const auto original = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(original); });
+    text->moveCursor(QTextCursor::Start);
+    theme.setMode(theme.dark() ? Theme::Mode::Light : Theme::Mode::Dark);
+    QCOMPARE(problems->count(), 2);
+    QCOMPARE(text->extraSelections().size(), 1);
+    QCOMPARE(text->extraSelections().first().cursor.blockNumber(), 1);
+    const auto tint =
+        text->extraSelections().first().format.background().color();
+    QCOMPARE(tint.rgb(), theme.color(ColorRole::FitOutside).rgb());
+    QVERIFY(tint.alphaF() > 0 && tint.alphaF() < 0.5);
+    const auto syntax = text->document()->begin().layout()->formats();
+    QVERIFY(!syntax.isEmpty());
+    QCOMPARE(syntax.first().format.foreground().color(),
+             theme.color(ColorRole::ListingKeyword));
+    QCOMPARE(text->textCursor().position(), 0);
+    // A message without a location must not point at the previous line.
+    emit problems->itemActivated(problems->item(1));
+    QCOMPARE(text->textCursor().position(), 0);
+    QCOMPARE(text->accessibleDescription(), problems->item(1)->text());
+    QVERIFY(text->extraSelections().isEmpty());
+    emit problems->itemActivated(problems->item(0));
+    QCOMPARE(text->extraSelections().size(), 1);
     text->insertPlainText(QStringLiteral("X"));
     QVERIFY(!problems->isVisible() && text->extraSelections().isEmpty());
+    QVERIFY(text->accessibleDescription().isEmpty());
     button->click();
     reply(result);
     QVERIFY(problems->isVisible());

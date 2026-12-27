@@ -314,8 +314,8 @@
         <translation>打开 NeverD Harness</translation>
     </message>
     <message>
-        <source>Show Ask Harness button</source>
-        <translation>显示“询问 Harness”按钮</translation>
+        <source>Show Ask Agent button</source>
+        <translation>显示“询问 Agent”按钮</translation>
     </message>
     <message>
         <source>NeverD Harness</source>
@@ -350,10 +350,6 @@
         <translation>附带当前选区</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>询问 NeverD Harness</translation>
-    </message>
-    <message>
         <source>Got it</source>
         <translation>知道了</translation>
     </message>
@@ -378,8 +374,8 @@
         <translation>隐藏按钮</translation>
     </message>
     <message>
-        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Harness button.</source>
-        <translation>%1 仍可打开对话。要重新显示按钮，请选择“插件 → NeverD Harness → 显示‘询问 Harness’按钮”。</translation>
+        <source>%1 still opens the conversation. To show the button again, choose Plugins → NeverD Harness → Show Ask Agent button.</source>
+        <translation>%1 仍可打开对话。要重新显示按钮，请选择“插件 → NeverD Harness → 显示‘询问 Agent’按钮”。</translation>
     </message>
     <message>
         <source>Open a binary to ask about its analysis.</source>
@@ -593,20 +589,16 @@
         <translation>正在处理…</translation>
     </message>
     <message>
-        <source>Ask Harness</source>
-        <translation>询问 Harness</translation>
+        <source>Ask Agent</source>
+        <translation>询问 Agent</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness</source>
-        <translation>询问 NeverD Harness</translation>
+        <source>Ask Agent (%1)</source>
+        <translation>询问 Agent (%1)</translation>
     </message>
     <message>
-        <source>Ask NeverD Harness (%1)</source>
-        <translation>询问 NeverD Harness (%1)</translation>
-    </message>
-    <message>
-        <source>Ask NeverD Harness about %1 (%2)</source>
-        <translation>就 %1 询问 NeverD Harness (%2)</translation>
+        <source>Ask Agent about %1 (%2)</source>
+        <translation>就 %1 询问 Agent (%2)</translation>
     </message>
 </context>
 <context>

@@ -1203,7 +1203,7 @@ verification. Use a disposable data directory for testing.
 
 The desktop installation supplies and enables the **NeverD Harness** native GUI
 plugin on first use. Its enabled setting is managed in
-**Plugins → Plugin manager…**. The **Ask Harness** button sits above the
+**Plugins → Plugin manager…**. The **Ask Agent** button sits above the
 command line in the bottom-right corner. Its speech bubble and label share one
 surface. Keyboard focus and high-contrast modes retain a visible outline.
 A card explains it on first use.
@@ -1231,7 +1231,7 @@ Returning the chat to the workbench also returns its dialogs there.
 
 Drag the button to move it; let go at the side
 and it docks there as its mark alone. Its context menu docks, undocks, resets
-the position or hides the button. **Plugins → NeverD Harness → Show Ask Harness
+the position or hides the button. **Plugins → NeverD Harness → Show Ask Agent
 button** brings a hidden button back, and the shortcut keeps working while it
 is hidden. With an analysis open, a new conversation offers first
 questions about the current function. Otherwise it leaves a hint to open
@@ -2312,8 +2312,10 @@ folder and name before opening or saving. On macOS you can select the
 workbench’s `.app` bundle directly in the executable picker.
 Use **Alt+Up** for the parent
 folder and **Alt+Left** to go back. Press **Ctrl+F**
-to filter by name. Sort by name or size,
-show hidden entries or create a folder. Where several files are allowed,
+to filter by name. Tab into the list before picking a file to highlight
+the headings. Use the arrow keys to move to a row. In high contrast,
+the outline marks focus. Sort by name or size, show hidden entries or
+create a folder. Where several files are allowed,
 use Ctrl/Command-click or Shift-click. Enter a name or an absolute path
 at the bottom. Choosing a save path never writes it; confirming replacement
 does not override the caller's checks. **Esc** cancels the current question
@@ -5173,7 +5175,7 @@ project runtime. The worker is found beside the configured GUI or Harness, or
 on `PATH`, and uses its matching engine library. The native catalog and
 `neverd-mcp` share query schemas, argument validation and result formatting.
 Object identity is verified before process start and when the worker opens
-the image. The bundled Ask Harness uses the same tools against the attached
+the image. The bundled chat plugin uses the same tools against the attached
 workbench session. An explicit external MCP path selects that provider.
 Tool answers name an object's file and the debug files read with it, without
 the folder the host keeps them in, and a failure to open an object names the

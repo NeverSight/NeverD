@@ -60,7 +60,7 @@ states").
 | `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
 | `TextField` | `#353536` | `#FFFFFF` | Short typing fields and focused multiline editors |
 | `EditorRest` | `#303031` | `#F9F9FA` | Unfocused multiline editors |
-| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#515154`, `#838384` | `#C4C9CE`, `#A1A5AA`, `#797B7E` | Form edges at rest, under the pointer and on keyboard entry |
+| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#515154`, `#6487A7` | `#C4C9CE`, `#A1A5AA`, `#587F9F` | Form edges at rest and under the pointer; bottom rule for keyboard entry |
 | `PlaceholderText` | `#A0A6AC` | `#656C73` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
@@ -130,18 +130,21 @@ In logical pixels, which Qt scales for the screen.
   size hints. Check the full format in every language: the Russian end
   address label once crowded “file only” out of the field.
 - Check a read-only preview at rest, after a click and after Tab. In
-  Export data, update notes and MCP results use the dialog's `readPanel`
-  face, not a code canvas. The viewport must not cover the rounded edge.
-  Keep the quiet click edge and the stronger keyboard or high-contrast
-  outline on the same pixels. Don't retint the main views.
+  Export data, update notes, MCP results and type diagnostics use the
+  dialog's `readPanel` face, not a code canvas. Keep the quiet side edges.
+  Show the keyboard cue at the bottom, or around the entire panel in high
+  contrast. Don't let a viewport cover the cue. In lists check that an
+  unselected hovered row and the selection remain visually distinct. A
+  diagnostic with no line must clear the previous mark. Don't retint the
+  main views.
 - Quiet states: a disabled command in a strip dims its icon and label without
   adding a face. Standalone buttons and fields keep a faint plate; a main
   button keeps a faint accent. Commands that cannot apply in the window's
   mode stay away as a group; single commands disable in place
   ("Control states", "Judging a look").
 - Every state reads: hover shows on every enabled control and never on a
-  disabled one; keyboard focus frames the visible face of a short control,
-  and focus given by the pointer draws none; every control the style
+  disabled one; a keyboard cue marks the focused control without
+  overpowering the content; every control the style
   sheet colors has a `:disabled` rule ("Control states").
 - Command rows: commands grouped by what they act on, in the order of use, at
   their natural widths, wrapping a group whole; a command at the foot of a
@@ -242,8 +245,8 @@ judge each change in the real window.
 - A toolbar selector is a choice, not a text field. The representation in
   `CodeView` and the origin and spelling in Local Types use
   `QComboBox::setFrame(false)` for the adjacent buttons' hover and open fills.
-  Leave the chevron and the keyboard focus outline; keep the usual field
-  edge in high contrast and in dialog forms.
+  Keep the chevron and keyboard baseline. High contrast retains the
+  full outline. Selectors in dialog forms keep their normal field edge.
 - Show a control when it helps. A dock tab shows its close button only while it
   is current or hovered, and the hidden button keeps its space so the tabs do
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
@@ -861,8 +864,8 @@ rules below do, not from taste.
   must activate the focused command once, not the default job.
 - Reserve selected-row gray for rows. Give the control its role before
   picking a color. In a form the editable combo and spin box take the
-  typing surface once, on the outer control. Only a short field's edge changes
-  on hover or focus; focus wins. A toolbar's frameless selector is not a
+  typing surface once, on the outer control. Mark keyboard entry along the
+  bottom, without changing the fill. A toolbar's frameless selector is not a
   form field. Check the same controls in the following states:
 
   | Palette | Typing vs choosing | Main action |
@@ -1032,12 +1035,15 @@ rules below do, not from taste.
   control never reacts to the pointer. In a render test, send a mouse move
   over the button as well as setting `WA_UnderMouse`; see
   `AppearanceTests::secondaryButtonsRestOnTheWindow`.
-- Frame keyboard focus around the whole control in the `Focus` color. Short
-  fields in forms use `FieldFocus` on Tab, Backtab and shortcut entry.
-  Keep the softer `FieldHover` on pointer focus. Search fields use their
-  lens as a cue. Verify 3:1 against the input for keyboard entry in forms.
-  See the command palette and Output below
-  for their quieter focus cues. Preserve high-contrast focus colors.
+- Use `Focus` around buttons. For short form fields, frameless selectors
+  and `readPanel` use a single `FieldFocus` bottom edge on Tab, Backtab
+  and shortcut entry. In ordinary themes a click inside the focused
+  field or viewport clears the rule; arrows, Home, End and paging bring
+  it back. Hover alone must not change the input mode. Check the bottom
+  edge at 1× and fractional scales, with at least 3:1 against the input.
+  Keep the full focus outline in high contrast. Search fields use their
+  lens as a cue. See the command palette and Output below for their
+  quieter focus cues.
   `WorkbenchStyle` draws `PE_FrameFocusRect` as that frame: a
   button's face, a check box's or radio button's box with its label, a tab,
   a dock's tab. A push button keeps a line of the surface it stands on between
@@ -1547,7 +1553,7 @@ replacement and deletion with Cancel as the default.
 
 - Keep the command line one row wide and inset it from the pane. Its fill is
   enough at rest. On focus lift the dark fill, retain white paper in Light+
-  and use the quiet `InputBorder`, not the brighter form focus perimeter.
+  and use the quiet `InputBorder`, not a form’s keyboard rule.
   Keep the full outline in high contrast. The terminal and **NeverD**
   open command help; **Clear output** belongs at the
   opposite end. Neither command changes the draft or history.
@@ -2507,9 +2513,13 @@ the workbench.
   resizing or moving a detached window. Test a second link, Esc, a saved
   conversation and a stale live session. Only explicit, verified navigation
   hands focus to the workbench; reuse the launcher for the return trip.
-- The workbench's **Ask Harness** launcher has one surface. In the
-  everyday themes mix the neutral menu and text roles. Reserve navigation
-  ink for the same 16-unit Microsoft `comment` as the standalone chat.
+- **Ask Agent** (询问 Agent) is an action. Keep **NeverD Harness** as
+  the product and chat title. Reuse the action name on its first-use
+  card, tooltip, accessible label and visibility menu, including the
+  recovery hint. Check name and shortcut after hiding and restoring it.
+  The workbench launcher has one surface. In the everyday themes mix
+  the neutral menu and text roles. Reserve navigation ink for the same
+  16-unit Microsoft `comment` as the standalone chat.
   Leave 7 pixels before the label. No blue plate or nested disc. Keep a
   44-pixel or taller target even when the face is slimmer. The docked form
   keeps just the glyph; a progress arc and unread dot must still fit.
@@ -2562,7 +2572,7 @@ the workbench.
   `windowControl` to avoid a second toolbar wash. Only a window's Close
   gets the rose hover and press roles; inline cancel and remove stay
   neutral. A hidden window need not receive Leave. Click Close, reopen
-  using Ask Harness and verify the cross is idle both in and out of the
+  using Ask Agent and verify the cross is idle both in and out of the
   workbench. Keep New blue, History muted gold, the prompt quote jade and
   settings in the settings role. Leave the ellipsis and keyboard neutral.
   Keep the 36 px Close target; at the shortest height, leave room for a
@@ -3072,6 +3082,11 @@ the workbench.
   the two lines before both become ellipses. Keep the status and actions
   aligned across deletions. Test duplicate names, long paths, large type
   and RTL. Keep the full path in the tooltip and accessible name.
+- In the Harness file picker Tab should not select a file. When no row
+  is current, light the headings and sort arrow instead of framing the
+  entire pane. Keep the explicit frame in high contrast. Check a click,
+  arrow movement and Backtab as separate states. Use `Theme.quietFocus`
+  for the context review's keyboard edge, not text ink.
 - In the Harness file picker, the last folder yields space to the pencil.
   Click it once beside Show hidden files, also in RTL; verify the path field
   actually takes focus. Parent folders must remain reachable. Use a long
