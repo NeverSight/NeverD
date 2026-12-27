@@ -457,10 +457,10 @@ TEST_P(RAMReservationWriters,
         else
           EXPECT_FALSE(
               llvm::cantFail(Witness.intact())); // Opaque stays opaque.
-        // Checked observers cancel before commit. The software contract may
-        // finish its current store after stop(); its AFTER event must describe
-        // those real bytes, rather than treating the stop flag as rollback.
-        const bool Committed = !Cancel || Contract == ExecutionContract::Legacy;
+        // An observer that stops the run cancels its store before the commit
+        // under either contract: a software run ends in front of the
+        // instruction. What is recorded must describe the real bytes.
+        const bool Committed = !Cancel;
         EXPECT_EQ(llvm::cantFail(Space->readInteger(Data, WordBytes)),
                   Committed ? StoredValue : 0);
         for (uint64_t I = 0; I < WordBytes; ++I)
