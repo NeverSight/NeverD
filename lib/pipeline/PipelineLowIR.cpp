@@ -4745,6 +4745,29 @@ ImportPrototypeArguments importPrototypeArguments(
               stdcallArgumentBytes(Sym.Name, Img.abiFormat(), Img.Arch);
           Bytes && *Bytes % TRI.PointerSize == 0)
         DecoratedBytes.try_emplace(Sym.Addr, *Bytes);
+  // What the declaration of a variadic function of this image states: its
+  // calls pass the arguments before the variable ones as it declares them, and
+  // each what it sets past them.
+  auto StatedVariadic =
+      [&](const FunctionSym &Function) -> std::optional<StatedCallRegisters> {
+    if (!Convention || !Convention->VariadicFromSummary)
+      return std::nullopt;
+    const auto Named =
+        libc::variadicCallArguments(Function, Img.Arch, Img.abiFormat());
+    if (!Named)
+      return std::nullopt;
+    StatedCallRegisters Known;
+    Known.Results = resultRegisterBytes(*Function.ReturnType, Img);
+    Known.VariadicFrom = static_cast<int>(Named->size());
+    for (size_t K = 0; K < Registers.size(); ++K)
+      if (const auto Family = gprFamilyOf(Img.Arch, Registers[K])) {
+        if (K < Named->size())
+          Known.Parameters[*Family] = static_cast<uint8_t>((*Named)[K]);
+        else
+          Known.Variable |= GPRFamilyMask(1) << *Family;
+      }
+    return Known;
+  };
   auto DecoratedArguments = [&](va_t Addr) -> std::optional<Arguments> {
     const auto It = DecoratedBytes.find(Addr);
     if (It == DecoratedBytes.end())
@@ -4968,6 +4991,11 @@ ImportPrototypeArguments importPrototypeArguments(
           Function = DeclaredAt(Callee);
       if (!Function)
         return;
+      if (Function->Addr == Callee && Effects.count(Addr))
+        if (const auto Known = StatedVariadic(*Function)) {
+          Result.Stated[Addr] = *Known;
+          return;
+        }
       if (Function->Addr == Callee && Convention &&
           Convention->ImportArgumentsFromPrototype) {
         if (auto Arguments = declaredCallArguments(*Function, Img, Dbg)) {

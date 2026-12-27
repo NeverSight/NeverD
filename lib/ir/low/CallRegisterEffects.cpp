@@ -3337,9 +3337,14 @@ CallRegisterSummaries solveCallRegisterEffects(
   // They depend on no register read, and a pushed argument's read
   // (RegisterStep::SlotRead) depends on them: solve them first.
   std::set<va_t> UnknownStack;
-  for (const auto &[Entry, Effect] : Funcs)
-    if (Effect->UnknownStackReads && !FixedEntryStackArgs.count(Entry))
+  for (const auto &[Entry, Effect] : Funcs) {
+    // What a body reads of its variable arguments bounds no call's.
+    const auto Known = Stated.find(Entry);
+    const bool Open = Known != Stated.end() && Known->second.VariadicFrom >= 0;
+    if ((Effect->UnknownStackReads || Open) &&
+        !FixedEntryStackArgs.count(Entry))
       UnknownStack.insert(Entry);
+  }
   for (bool Changed = true; Changed;) {
     Changed = false;
     for (const auto &[Entry, Effect] : Funcs) {
@@ -3354,9 +3359,13 @@ CallRegisterSummaries solveCallRegisterEffects(
       }
     }
   }
-  for (const auto &[Entry, Effect] : Funcs)
-    if (Effect->VariadicFrom >= 0)
-      Result.VariadicFrom[Entry] = Effect->VariadicFrom;
+  for (const auto &[Entry, Effect] : Funcs) {
+    const auto Known = Stated.find(Entry);
+    if (const int From = Known == Stated.end() ? Effect->VariadicFrom
+                                               : Known->second.VariadicFrom;
+        From >= 0)
+      Result.VariadicFrom[Entry] = From;
+  }
   std::map<va_t, int> &StackArgs = Result.EntryStackArgs;
   for (const auto &[Entry, Effect] : Funcs)
     if (!UnknownStack.count(Entry))
@@ -3524,11 +3533,16 @@ CallRegisterSummaries solveCallRegisterEffects(
     GPRReadWidths &Widths =
         Unknown != CertainReads.end() ? Unknown->second : Reads[Solved[I]];
     GPRReadWidths Next = Widths;
+    const auto Known = Stated.find(Solved[I]);
     joinReads(Next, entryLiveWidths(*Funcs.at(Solved[I]), Writes, Reads,
                                     VolatileFamilies, ArgumentFamilies,
                                     DispatchThunks, VectorArgumentCallees,
                                     CertainReads, Unknown != CertainReads.end(),
                                     Result.EntryStackArgs, VariadicImports));
+    if (Known != Stated.end())
+      for (unsigned Family = 0; Family < Next.size(); ++Family)
+        if ((Known->second.Variable >> Family) & 1)
+          Next[Family] = 0;
     if (Next == Widths)
       continue;
     Widths = Next;

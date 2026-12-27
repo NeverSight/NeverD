@@ -753,6 +753,47 @@ TEST(CallRegisterUnread, AStatedParameterNobodyReadsIsNoReadOfTheCaller) {
   }
 }
 
+TEST(CallRegisterUnread, AStatedVariadicFunctionNamesItsFixedParameters) {
+  // The callee's code looks as if it took three arguments and variable ones
+  // after them, and its type names two.  What it reads past those is what a
+  // caller chose to pass: its reads ask no caller for a third register, and
+  // do not say how much of the stack a call passes.
+  constexpr va_t Callee = 0x2000;
+  constexpr unsigned First = x86reg::RCX / 8, Second = x86reg::RDX / 8,
+                     Third = x86reg::R8 / 8;
+  constexpr auto ThirdBit = GPRFamilyMask{1} << Third;
+  constexpr auto Arguments =
+      (GPRFamilyMask{1} << First) | (GPRFamilyMask{1} << Second) | ThirdBit;
+  RegisterStep Read;
+  Read.Reads[First] = Read.Reads[Second] = Read.Reads[Third] = 8;
+  auto Takes = body({Read});
+  Takes.VariadicFrom = 3;
+  Takes.StackArgs = 2;
+  const LocalRegisterEffectRefs Bodies{{Callee, &Takes}};
+
+  const auto Alone = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+  EXPECT_EQ(Alone.VariadicFrom.at(Callee), 3);
+  EXPECT_EQ(Alone.EntryReads.at(Callee)[Third], 8u);
+  EXPECT_EQ(Alone.EntryStackArgs.at(Callee), 2);
+
+  StatedCallRegisters Stated;
+  Stated.Parameters[First] = Stated.Parameters[Second] = 8;
+  Stated.VariadicFrom = 2;
+  Stated.Variable = ThirdBit;
+  const auto Known = solveCallRegisterEffects(Bodies, Arguments, Arguments, {},
+                                              {}, {}, {}, {{Callee, Stated}});
+  EXPECT_EQ(Known.VariadicFrom.at(Callee), 2);
+  EXPECT_EQ(Known.EntryReads.at(Callee), Stated.Parameters);
+  EXPECT_FALSE(Known.EntryStackArgs.count(Callee));
+
+  // One stated without variable arguments has none, whatever its code does.
+  Stated.VariadicFrom = -1;
+  Stated.Variable = 0;
+  const auto Fixed = solveCallRegisterEffects(Bodies, Arguments, Arguments, {},
+                                              {}, {}, {}, {{Callee, Stated}});
+  EXPECT_FALSE(Fixed.VariadicFrom.count(Callee));
+}
+
 TEST(CallRegisterUnread, AStatedVectorParameterNobodyReadsIsNoReadOfTheCaller) {
   // As above, of a parameter in the second vector register.  A scalar takes
   // the first four or eight bytes of it, and an instruction may write or read

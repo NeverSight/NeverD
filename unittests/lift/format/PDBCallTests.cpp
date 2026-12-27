@@ -1415,3 +1415,138 @@ int main(void) {
     EXPECT_EQ(Text.substr(0, Text.find('\n')), Heading) << Text;
   }
 }
+
+TEST_F(PDBCallTest, AVariadicFunctionTakesItsNamedParametersAndTheRest) {
+  // Such a function stores the registers of its variable arguments, which it
+  // then reads in memory.  Neither the guard in one's frame nor the probe that
+  // makes the other's room hides that, and the type gives the callers the
+  // parameters it names.  A narrow string of one character, its terminator and
+  // the padding behind it are the bytes of a wide string too: the symbol of
+  // the string tells which it is.
+  build(R"(
+struct Sink { long long Sum; int Calls; };
+extern "C" {
+#define NAKED __attribute__((naked))
+#define API __declspec(dllexport) __declspec(noinline) NAKED
+unsigned long long __security_cookie = 0x2B992DDFA232;
+// An x64 load configuration names the cookie at 58h.
+extern const unsigned long long _load_config_used[39] = {
+    0x138, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    (unsigned long long)&__security_cookie};
+NAKED void __report_gsfailure(unsigned long long) {
+  __asm__("movl $2, %ecx\n"
+          "int $0x29");
+}
+NAKED void __security_check_cookie(unsigned long long) {
+  __asm__("cmpq __security_cookie(%rip), %rcx\n"
+          "jne 1f\n"
+          "rolq $16, %rcx\n"
+          "testw $-1, %cx\n"
+          "jne 2f\n"
+          "retq\n"
+          "2: rorq $16, %rcx\n"
+          "1: jmp __report_gsfailure");
+}
+NAKED void __chkstk(void) { __asm__("retq"); }
+NAKED int print(char *, long long, const char *, __builtin_va_list) {
+  __asm__("movsbl (%r8), %eax\n"
+          "addl (%r9), %eax\n"
+          "movb %al, (%rcx,%rdx)\n"
+          "retq");
+}
+#define HOMES "movq %rdx, 16(%rsp)\n" \
+              "movq %r8, 24(%rsp)\n" \
+              "movq %r9, 32(%rsp)\n"
+API int guarded(Sink *, const char *, ...) {
+  __asm__(HOMES "pushq %rbx\n"
+          "subq $96, %rsp\n"
+          "movq __security_cookie(%rip), %rax\n"
+          "xorq %rsp, %rax\n"
+          "movq %rax, 88(%rsp)\n"
+          "movq %rcx, %rbx\n"
+          "leaq 128(%rsp), %r9\n"
+          "movq %rdx, %r8\n"
+          "movl $32, %edx\n"
+          "leaq 48(%rsp), %rcx\n"
+          "callq print\n"
+          "incl 8(%rbx)\n"
+          "movq 88(%rsp), %rcx\n"
+          "xorq %rsp, %rcx\n"
+          "callq __security_check_cookie\n"
+          "addq $96, %rsp\n"
+          "popq %rbx\n"
+          "retq");
+}
+API int probed(Sink *, const char *, ...) {
+  __asm__(HOMES "pushq %rdi\n"
+          "movl $6272, %eax\n"
+          "callq __chkstk\n"
+          "subq %rax, %rsp\n"
+          "movq %rcx, %rdi\n"
+          "leaq 6304(%rsp), %r9\n"
+          "movq %rdx, %r8\n"
+          "movl $2048, %edx\n"
+          "leaq 64(%rsp), %rcx\n"
+          "callq print\n"
+          "incl 8(%rdi)\n"
+          "addq $6272, %rsp\n"
+          "popq %rdi\n"
+          "retq");
+}
+#undef API
+#define API __declspec(dllexport)
+API int uses(Sink *S, int A, int B) {
+  int N = guarded(S, "x");
+  N += guarded(S, "d", (long long)A);
+  N += probed(S, "y");
+  N += probed(S, "dd", (long long)A, (long long)B);
+  return N;
+}
+}
+)");
+  const std::string Main = R"(
+#include <stdarg.h>
+typedef struct { long long Sum; int Calls; } Sink;
+int uses(Sink *, int, int);
+static int add(Sink *S, const char *Format, va_list Args) {
+  int N = 0;
+  for (++S->Calls; *Format; ++Format)
+    if (*Format == 'd') {
+      S->Sum = S->Sum * 100 + va_arg(Args, long long);
+      ++N;
+    }
+  return N;
+}
+#define VARIADIC(Name)                                                        \
+  int Name(Sink *S, const char *Format, ...) {                                \
+    va_list Args;                                                             \
+    va_start(Args, Format);                                                   \
+    const int N = add(S, Format, Args);                                       \
+    va_end(Args);                                                             \
+    return N;                                                                 \
+  }
+VARIADIC(guarded)
+VARIADIC(probed)
+int main(void) {
+  Sink S = {0, 0};
+  return uses(&S, 5, 7) != 3 || S.Sum != 50507 || S.Calls != 4;
+}
+)";
+  runViews({"uses"}, Main, "");
+  const std::string Text = view("uses");
+  for (const char *Name : {"guarded", "probed"})
+    EXPECT_NE(Text.find("extern int32_t " + std::string(Name) +
+                        "(Sink* arg0, char* arg1, ...);"),
+              std::string::npos)
+        << Text;
+  const std::string Calls = body(Text);
+  for (const char *Call : {"guarded(S, \"x\")", "guarded(S, \"d\", ",
+                           "probed(S, \"y\")", "probed(S, \"dd\", "})
+    EXPECT_NE(Calls.find(Call), std::string::npos) << Call << Calls;
+  // Their registers and stack slots, and no more.
+  const std::string LLVM = view("uses", "--llvm");
+  for (const char *Name : {"guarded", "probed"})
+    EXPECT_NE(LLVM.find(std::string(Name) + "(uint64_t, uint64_t, ...);"),
+              std::string::npos)
+        << LLVM;
+}

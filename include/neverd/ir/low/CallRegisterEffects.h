@@ -460,6 +460,12 @@ constexpr bool provesUnread(GPRFamilyMask Unread, unsigned Family,
 struct StatedCallRegisters {
   GPRReadWidths Parameters{};
   GPRReadWidths Results{};
+  /// How many arguments the function takes before the variable ones
+  /// (LocalRegisterEffect::VariadicFrom, which this decides over), else -1.
+  int VariadicFrom = -1;
+  /// The registers that hold a variable argument where a caller passes one,
+  /// which none of the function's reads asks for.
+  GPRFamilyMask Variable = 0;
 };
 
 /// Solve may-write and entry-read GPR sets over \p Funcs (entry -> local

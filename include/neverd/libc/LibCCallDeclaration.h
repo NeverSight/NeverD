@@ -19,11 +19,12 @@
 
 namespace neverd::libc {
 
+/// Whether \p Function declares how a call passes its parameters: all the
+/// arguments, or those before the variable ones.
 inline bool
-hasFixedPlatformCallDeclaration(const FunctionSym &Function,
-                                const DebugContext *NativeDebug = nullptr) {
-  if (!Function.PlatformConvention || Function.IsVariadic ||
-      !Function.ParamEntryLocations.empty() ||
+hasPlatformCallDeclaration(const FunctionSym &Function,
+                           const DebugContext *NativeDebug = nullptr) {
+  if (!Function.PlatformConvention || !Function.ParamEntryLocations.empty() ||
       Function.CallConv == DebugCallConv::Fastcall ||
       Function.CallConv == DebugCallConv::Thiscall)
     return false;
@@ -35,6 +36,13 @@ hasFixedPlatformCallDeclaration(const FunctionSym &Function,
   return NativeDebug && NativeDebug->hasAuthenticatedFunctionSignatures() &&
          NativeDebug->resolveAuthenticatedReturnValueState(Function.Addr)
                  .Kind != AuthenticatedReturnKind::Unknown;
+}
+
+inline bool
+hasFixedPlatformCallDeclaration(const FunctionSym &Function,
+                                const DebugContext *NativeDebug = nullptr) {
+  return !Function.IsVariadic &&
+         hasPlatformCallDeclaration(Function, NativeDebug);
 }
 
 } // namespace neverd::libc

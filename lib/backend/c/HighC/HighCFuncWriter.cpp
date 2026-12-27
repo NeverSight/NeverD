@@ -6383,9 +6383,17 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
   // Windows variadic prefixes use their own ABI admission. Other platforms
   // retain the positional scalar signature below, including libSystem's
   // named pointer parameters before an Apple ARM64 stack-passed tail.
-  if (FS.IsVariadic && Opts.Format == BinaryFormat::COFF)
-    return libc::variadicCallArguments(FS, Opts.TheArch, Opts.Format)
+  if (FS.IsVariadic && Opts.Format == BinaryFormat::COFF) {
+    // Debug information states the calls of a function of the image itself,
+    // unless one passes more than the declaration lists: room for its result.
+    const std::optional<FunctionSym> Stated =
+        Dbg && FS.Addr ? Dbg->resolveCallSignature(FS.Addr) : std::nullopt;
+    return libc::variadicCallArguments(
+               Stated && Stated->Params.size() == FS.Params.size() ? *Stated
+                                                                   : FS,
+               Opts.TheArch, Opts.Format)
         .has_value();
+  }
   // A call's arguments come in the order of the registers they travel in,
   // which a function the debug information says enters with them in
   // registers need not follow.
