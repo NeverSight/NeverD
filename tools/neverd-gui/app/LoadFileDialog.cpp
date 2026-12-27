@@ -274,7 +274,6 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   note_->setTextFormat(Qt::PlainText);
   noteIcon_ = new IconLabel({}, this);
   noteIcon_->setObjectName(QStringLiteral("loadNoteIcon"));
-  noteIcon_->setMinimumHeight(note_->fontMetrics().height());
   feedback->addWidget(noteIcon_, 0, Qt::AlignTop);
   feedback->addWidget(note_, 1);
   layout->addLayout(feedback);
@@ -658,7 +657,7 @@ void LoadFileDialog::showNote(QString note, QLineEdit *invalid,
                                 ? QStringLiteral("message_critical")
                                 : QStringLiteral("message_information")));
   noteIcon_->setVisible(!note.isEmpty());
-  note_->setText(note);
+  setStatusMessage(*note_, *noteIcon_, note);
   note_->setVisible(!note.isEmpty());
 }
 

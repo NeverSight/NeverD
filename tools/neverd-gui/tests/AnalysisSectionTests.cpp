@@ -22,9 +22,12 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QFormLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -134,20 +137,62 @@ private slots:
     QVERIFY(path);
     auto *browse = path->findChild<QToolButton *>();
     QVERIFY(browse && !browse->icon().isNull());
-    QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
-    path->setText(bytes);
-    field("sectionName")->setText(QStringLiteral(".from_dialog"));
-    field("sectionFunction")->setText(QStringLiteral("dialog_returns_42"));
-    // Reject overlap and keep the same dialog editable for correction.
-    field("sectionAddress")->setText(QStringLiteral("0x400078"));
-    buttons->button(QDialogButtonBox::Ok)->click();
+    auto *ok = buttons->button(QDialogButtonBox::Ok);
+    QVERIFY(ok->isDefault());
+    auto *form = dialog->findChild<QFormLayout *>();
     auto *error = dialog->findChild<QLabel *>(QStringLiteral("sectionError"));
+    auto *permissions = dialog->findChild<QComboBox *>();
+    auto *define = dialog->findChild<QCheckBox *>();
+    auto *address = field("sectionAddress");
+    auto *name = field("sectionName");
+    auto *function = field("sectionFunction");
+    QVERIFY(form && error && permissions && define && address && name &&
+            function);
+    const auto rejects = [&](QWidget *target) {
+      ok->click();
+      QVERIFY(!error->text().isEmpty());
+      QCOMPARE(dialog->focusWidget(), target);
+      QCOMPARE(target->accessibleDescription(), error->text());
+      QCOMPARE(form->labelForField(target)->property("statusTone").toString(),
+               QStringLiteral("error"));
+    };
+    rejects(path);
+    QCOMPARE(error->textFormat(), Qt::PlainText);
+    QVERIFY(error->alignment().testFlag(Qt::AlignTop));
+    path->setText(bytes);
+    QVERIFY(error->text().isEmpty());
+    QVERIFY(path->accessibleDescription().isEmpty());
+    name->clear();
+    rejects(name);
+    name->setText(QStringLiteral(".from_dialog"));
+    address->setText(QStringLiteral("0x0"));
+    rejects(address);
+    const auto addressNote = error->text();
+    address->setText(QStringLiteral("0x400078"));
+    QVERIFY(error->text().isEmpty());
+    permissions->setCurrentText(QStringLiteral("r"));
+    rejects(permissions);
+    QVERIFY(error->text() != addressNote);
+    define->setChecked(false);
+    QVERIFY(error->text().isEmpty());
+    QVERIFY(!form->labelForField(function)->isEnabled());
+    QVERIFY(!function->isEnabled());
+    QVERIFY(!function->text().isEmpty());
+    define->setChecked(true);
+    permissions->setCurrentText(QStringLiteral("rx"));
+    function->clear();
+    rejects(function);
+    function->setText(QStringLiteral("dialog_returns_42"));
+    // Reject overlap and keep the same dialog editable for correction.
+    ok->click();
     QTRY_VERIFY(!error->text().isEmpty());
     QVERIFY(dialog->isVisible());
-    QTRY_VERIFY(buttons->button(QDialogButtonBox::Ok)->isEnabled());
-    field("sectionAddress")->setText(QStringLiteral("0x500000"));
+    QTRY_VERIFY(ok->isEnabled());
+    QVERIFY(function->accessibleDescription().isEmpty());
+    address->setText(QStringLiteral("0x500000"));
+    QVERIFY(error->text().isEmpty());
     QPointer<QDialog> guard(dialog);
-    buttons->button(QDialogButtonBox::Ok)->click();
+    ok->click();
     QTRY_VERIFY(!guard);
     QTRY_COMPARE(window.disassembly()->currentFunction(),
                  std::optional<Address>(0x500000));

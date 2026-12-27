@@ -15,6 +15,7 @@
 #include "CodeView.h"
 #include "CommandInput.h"
 #include "ComparisonDialog.h"
+#include "ConnectionsDialog.h"
 #include "DevicePixels.h"
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
@@ -51,6 +52,8 @@
 #include "TitleBar.h"
 #include "WindowFrame.h"
 #include "WorkbenchStyle.h"
+#include "mcp/GuiSessionBroker.h"
+#include "mcp/McpConnectionManager.h"
 
 #include <QAbstractButton>
 #include <QAbstractFileIconProvider>
@@ -115,6 +118,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QToolTip>
+#include <QTranslator>
 #include <QTreeView>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -461,6 +465,7 @@ private slots:
     check(ScriptRecoveryDialog(QString{}, nullptr, ScriptLanguage::Python),
           ActionId::FilePythonRecovery);
     Session session(QStringLiteral("unused-worker"));
+    check(ExportDataDialog(session, 0, 0), ActionId::EditExportData);
     check(RewriteFunctionDialog(session, 0, nullptr),
           ActionId::EditPatchRewriteFunction);
     const InterpreterRecoveryDialog options({});
@@ -1659,6 +1664,9 @@ private slots:
     QCOMPARE(dialog.focusWidget(), base);
     auto *mark = dialog.findChild<QLabel *>("loadNoteIcon");
     QVERIFY(mark && mark->isVisible());
+    QVERIFY(note->alignment().testFlag(Qt::AlignTop));
+    QCOMPARE(note->y(), mark->y());
+    QVERIFY(qAbs(mark->height() - note->heightForWidth(QWIDGETSIZE_MAX)) <= 1);
     QLabel *label = nullptr;
     for (auto *candidate : dialog.findChildren<QLabel *>())
       if (candidate->buddy() == base)
@@ -3864,6 +3872,219 @@ private slots:
     QVERIFY(!save->property("mainAction").toBool());
     for (auto *button : dialog.findChildren<QPushButton *>())
       QVERIFY(!button->isDefault() && !button->autoDefault());
+  }
+
+  void connectionCatalogDistinguishesHoverFromSelection_data() {
+    subviewsShareOneQuietSelection_data();
+  }
+
+  void connectionCatalogDistinguishesHoverFromSelection() {
+    QFETCH(bool, dark);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    McpConnectionManager client;
+    GuiSessionBroker broker;
+    ConnectionsDialog dialog(session, client, broker);
+    auto *list = dialog.findChild<QListWidget *>("mcpCatalog");
+    auto *hint = dialog.findChild<QLabel *>("mcpCatalogHint");
+    QVERIFY(list && hint);
+    dialog.resize(800, 550);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    hint->hide();
+    list->addItems({"one", "two", "three"});
+    list->setCurrentRow(1);
+    list->setFocus(Qt::TabFocusReason);
+    const auto center = [&](int i) {
+      return list->visualItemRect(list->item(i)).center();
+    };
+    QTRY_VERIFY(list->viewport()->rect().contains(center(2)));
+    const QPoint target = center(2);
+    QHoverEvent hover(QEvent::HoverMove, target,
+                      list->viewport()->mapToGlobal(target), target);
+    QApplication::sendEvent(list->viewport(), &hover);
+    const auto image = list->grab().toImage();
+    const auto fill = [&](int i) {
+      return image.pixelColor(list->viewport()->mapTo(list, center(i)) *
+                              image.devicePixelRatio());
+    };
+    QVERIFY(fill(0) != fill(2));
+    QCOMPARE(list->currentRow(), 1);
+    QCOMPARE(fill(0), theme.chrome("ReadPanel"));
+    // Preserve the workbench's separation between the hovered row and
+    // the chosen tool even though this panel is lighter than a dock.
+    QVERIFY(contrast(fill(1), fill(2)) >=
+            contrast(theme.chrome("ListSelection"), theme.chrome("Hover")));
+    QVERIFY(contrast(theme.chrome("ListSelectionText"), fill(1)) >= 7);
+  }
+
+  void exportPreviewKeepsItsPlaceOnKeyboardFocus_data() { addControlThemes(); }
+
+  void exportPreviewKeepsItsPlaceOnKeyboardFocus() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    Session session(QStringLiteral("unused-worker"));
+    ExportDataDialog dialog(session, 1, 0);
+    auto *start = dialog.findChild<QLineEdit *>("exportStart");
+    auto *preview = dialog.findChild<QPlainTextEdit *>("exportPreview");
+    QVERIFY(start && preview && preview->isReadOnly());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    start->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(start->hasFocus());
+    const auto viewport = preview->viewport()->geometry();
+    const auto rest = preview->grab().toImage();
+    const auto edge = [](const QImage &image) {
+      return image.pixelColor(image.width() / 2, 0);
+    };
+    const auto paper = rest.pixelColor(rest.rect().center());
+    if (theme.highContrast()) {
+      QCOMPARE(paper, theme.chrome("Base"));
+      QVERIFY(contrast(edge(rest), paper) >= 3.0);
+    } else {
+      // A small preview sits above the dialog, not below it like a code view.
+      QVERIFY(paper.lightness() > theme.chrome("Window").lightness());
+      if (theme.dark())
+        QVERIFY(paper.lightness() < theme.chrome("TextField").lightness());
+    }
+    QVERIFY(contrast(theme.chrome("Text"), paper) >= 4.5);
+
+    preview->setFocus(Qt::MouseFocusReason);
+    QTRY_VERIFY(preview->hasFocus());
+    const auto clicked = preview->grab().toImage();
+    QCOMPARE(preview->viewport()->geometry(), viewport);
+    QCOMPARE(clicked.pixelColor(clicked.rect().center()), paper);
+    if (!theme.highContrast()) {
+      QVERIFY(edge(clicked) != edge(rest));
+      QVERIFY(contrast(edge(clicked), paper) < 2.0);
+    }
+
+    start->setFocus(Qt::TabFocusReason);
+    preview->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(preview->hasFocus());
+    const auto focused = preview->grab().toImage();
+    QCOMPARE(preview->viewport()->geometry(), viewport);
+    QCOMPARE(focused.pixelColor(focused.rect().center()), paper);
+    QVERIFY(edge(focused) != edge(rest));
+    QVERIFY(contrast(edge(focused), paper) >= 3.0);
+  }
+
+  void exportRangeFeedbackFollowsTheInvalidBound() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    Session session(QStringLiteral("unused-worker"));
+    ExportDataDialog dialog(session, 0x401000, 0x4010ff);
+    auto *start = dialog.findChild<QLineEdit *>("exportStart");
+    auto *end = dialog.findChild<QLineEdit *>("exportEnd");
+    auto *format = dialog.findChild<QComboBox *>("exportFormat");
+    auto *status = dialog.findChild<QLabel *>("exportStatus");
+    QVERIFY(start && end && format && status);
+    QLabel *first = nullptr, *last = nullptr;
+    for (auto *label : dialog.findChildren<QLabel *>()) {
+      if (label->buddy() == start)
+        first = label;
+      if (label->buddy() == end)
+        last = label;
+    }
+    QVERIFY(first && last);
+    end->setText("0x4010G0");
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    end->setFocus();
+    QTRY_VERIFY(status->text().contains("valid address range"));
+    QVERIFY(status->text().contains(last->text()));
+    QCOMPARE(end->accessibleDescription(), status->text());
+    QVERIFY(start->accessibleDescription().isEmpty());
+    format->setCurrentIndex(format->count() - 1);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    for (auto choice :
+         {Theme::Choice::Light, Theme::Choice::Dark,
+          Theme::Choice::HighContrastLight, Theme::Choice::HighContrastDark,
+          Theme::Choice::System}) {
+      theme.setChoice(choice);
+      QCOMPARE(first->palette().color(QPalette::WindowText),
+               theme.chrome("WindowText"));
+      QCOMPARE(last->palette().color(QPalette::WindowText),
+               theme.chrome("IconError"));
+      QCOMPARE(end->accessibleDescription(), status->text());
+      QCOMPARE(dialog.focusWidget(), end);
+      if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        QVERIFY(dialog.grab().save(captures + "/export-bound-" +
+                                   Theme::choiceName(choice) + ".png"));
+      }
+    }
+    // Editing retires the old error immediately. A range limit applies to
+    // the pair, not to the spelling of one of the addresses.
+    end->setText("0xffffffffffffffff");
+    QVERIFY(end->accessibleDescription().isEmpty());
+    QCOMPARE(last->palette().color(QPalette::WindowText),
+             theme.chrome("WindowText"));
+    QTRY_VERIFY(status->text().contains("at most"));
+    QCOMPARE(start->accessibleDescription(), status->text());
+    QCOMPARE(end->accessibleDescription(), status->text());
+    const int width = dialog.width();
+    start->setText(QString(512, 'f'));
+    QTRY_VERIFY(status->text().contains("valid address range"));
+    QVERIFY(status->text().contains(first->text()));
+    QVERIFY(end->accessibleDescription().isEmpty());
+    QCOMPARE(dialog.width(), width);
+  }
+
+  void exportRetranslatesWithoutRestartingTheRead() {
+    Session session(QStringLiteral("unused-worker"));
+    ExportDataDialog dialog(session, 0x1000, 0);
+    auto *start = dialog.findChild<QLineEdit *>("exportStart");
+    auto *format = dialog.findChild<QComboBox *>("exportFormat");
+    auto *save = dialog.findChild<QPushButton *>("exportSave");
+    auto *status = dialog.findChild<QLabel *>("exportStatus");
+    QVERIFY(start && format && save && status);
+    const int raw = format->count() - 1;
+    format->setCurrentIndex(raw);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTRY_VERIFY(status->text().contains("valid address range"));
+    const QString error = status->text();
+    QSignalSpy formats(format, &QComboBox::currentIndexChanged);
+    // This target does not embed catalogs. Lengthen the live translations
+    // and mirror the form while the user still has an invalid range.
+    class Longer final : public QTranslator {
+    public:
+      bool isEmpty() const override { return false; }
+      QString translate(const char *context, const char *source, const char *,
+                        int) const override {
+        if (qstrcmp(context, "neverd::gui::ExportDataDialog") == 0)
+          return QStringLiteral("Translated: ") + QString::fromUtf8(source);
+        return {};
+      }
+    } longer;
+    dialog.setLayoutDirection(Qt::RightToLeft);
+    QCoreApplication::installTranslator(&longer);
+    const auto restore =
+        qScopeGuard([&] { QCoreApplication::removeTranslator(&longer); });
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LanguageChange);
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Translated: Export data"));
+    QCOMPARE(status->text(), QStringLiteral("Translated: ") + error);
+    QCOMPARE(start->accessibleDescription(), status->text());
+    QCOMPARE(start->layoutDirection(), Qt::LeftToRight);
+    QCOMPARE(start->text(), QStringLiteral("0x1000"));
+    QCOMPARE(format->currentText(),
+             QStringLiteral("Translated: Raw bytes (file only)"));
+    QCOMPARE(format->currentIndex(), raw);
+    QVERIFY(formats.isEmpty());
+    QCOMPARE(save->text(), QStringLiteral("Translated: Save as..."));
+    QVERIFY(!save->isEnabled() && save->property("mainAction").toBool());
+    dialog.resize(1, 1);
+    QTRY_VERIFY(format->width() >= format->sizeHint().width());
+    QVERIFY(save->width() >= save->sizeHint().width());
+    QVERIFY(status->height() >= status->heightForWidth(status->width()));
   }
 
   void editFunctionStartsItsFieldsAndItsFlagsLevel() {

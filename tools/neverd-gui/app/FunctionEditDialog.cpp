@@ -12,9 +12,12 @@
 #include "FunctionEditDialog.h"
 
 #include "../Config.h"
+#include "DevicePixels.h"
 #include "IconLabel.h"
 #include "Icons.h"
+#include "Theme.h"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
@@ -27,6 +30,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -60,6 +64,13 @@ QLineEdit *shownField(QWidget *parent, const QString &text,
   return field;
 }
 
+/// Keep the measured value at full strength, and its caption quieter than
+/// the labels of the fields the user can change.
+void addFact(QFormLayout &form, const QString &caption, QLineEdit *field) {
+  form.addRow(caption, field);
+  form.labelForField(field)->setProperty("statusLine", true);
+}
+
 /// A flag the user can state: checked when the user or analysis says so.
 QCheckBox *flag(QWidget *parent, const QString &text, const QJsonValue &value) {
   auto *box = new QCheckBox(text, parent);
@@ -72,6 +83,7 @@ QCheckBox *unmodeled(QWidget *parent, const QString &text, const QString &why) {
   auto *box = new QCheckBox(text, parent);
   box->setEnabled(false);
   box->setToolTip(why);
+  box->setAccessibleDescription(why);
   return box;
 }
 } // namespace
@@ -98,10 +110,10 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   const QString boundsWhy = tr("Analysis decides where the function ends");
   auto *startField = shownField(this, start, boundsWhy);
   startField->setObjectName(QStringLiteral("start"));
-  fields->addRow(tr("&Start address"), startField);
+  addFact(*fields, tr("&Start address"), startField);
   auto *endField = shownField(this, end, boundsWhy);
   endField->setObjectName(QStringLiteral("end"));
-  fields->addRow(tr("&End address"), endField);
+  addFact(*fields, tr("&End address"), endField);
   color_ = new QPushButton(this);
   color_->setObjectName(QStringLiteral("color"));
   if (const auto stated = attributes.value(ColorKey).toString();
@@ -119,12 +131,15 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
         colorChanged_ = true;
         showColor();
       });
-  colors->addAction(icon(QStringLiteral("undo")), tr("&Default"), this, [this] {
-    colorChanged_ = colorChanged_ || chosen_.has_value();
-    chosen_.reset();
-    showColor();
-  });
+  resetColor_ = colors->addAction(
+      icon(QStringLiteral("undo")), tr("&Default"), this, [this] {
+        colorChanged_ = colorChanged_ || chosen_.has_value();
+        chosen_.reset();
+        showColor();
+      });
   color_->setMenu(colors);
+  connect(&Theme::instance(), &Theme::changed, this,
+          &FunctionEditDialog::showColor);
   showColor();
   fields->addRow(tr("&Color"), color_);
 
@@ -143,8 +158,8 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   heading->addWidget(title);
   heading->addStretch();
   sizes->addRow(heading);
-  sizes->addRow(tr("Local &variables area"), shownField(this, {}, frameWhy));
-  sizes->addRow(tr("Saved &registers"), shownField(this, {}, frameWhy));
+  addFact(*sizes, tr("Local &variables area"), shownField(this, {}, frameWhy));
+  addFact(*sizes, tr("Saved &registers"), shownField(this, {}, frameWhy));
   const QJsonValue purged = attributes.value("purged_bytes");
   auto *purgedField =
       purged.isDouble()
@@ -153,8 +168,8 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
                            QString::number(purged.toInteger(), 16).toUpper())
           : shownField(this, {}, tr("Only x86 functions pop their arguments"));
   purgedField->setObjectName(QStringLiteral("purged"));
-  sizes->addRow(tr("&Purged bytes"), purgedField);
-  sizes->addRow(tr("Frame pointer &delta"), shownField(this, {}, frameWhy));
+  addFact(*sizes, tr("&Purged bytes"), purgedField);
+  addFact(*sizes, tr("Frame pointer &delta"), shownField(this, {}, frameWhy));
 
   // Two forms, each with a label column of its own width, started the frame
   // sizes' fields to the right of the name's: both take the wider column.
@@ -191,6 +206,7 @@ FunctionEditDialog::FunctionEditDialog(const QJsonObject &attributes,
   noReturn_->setObjectName(QLatin1String(NoReturnKey));
   noReturn_->setToolTip(
       tr("Analysis stops control flow at every call to the function"));
+  noReturn_->setAccessibleDescription(noReturn_->toolTip());
   flagRows->addWidget(noReturn_);
   library_ = flag(flags, tr("&Library func"), attributes.value(LibraryKey));
   library_->setObjectName(QLatin1String(LibraryKey));
@@ -253,13 +269,26 @@ QJsonObject FunctionEditDialog::changedAttributes() const {
 }
 
 void FunctionEditDialog::showColor() {
+  resetColor_->setEnabled(chosen_.has_value());
   if (!chosen_) {
     color_->setText(tr("Default"));
     color_->setIcon(icon(QStringLiteral("colors")));
     return;
   }
-  QPixmap swatch(12, 12);
-  swatch.fill(*chosen_);
+  // A swatch can match the button at rest or on press. Keep the sample
+  // intact and use a quiet ink visible on both, or the high-contrast edge.
+  namespace config = ::neverd::limits::gui_config;
+  constexpr int side = config::kWorkbenchStyleSmallIconSize;
+  const auto &theme = Theme::instance();
+  DeviceBox box{*chosen_, theme.chrome(theme.highContrast() ? "ButtonBorder"
+                                                            : "SecondaryText")};
+  box.radius = config::kWorkbenchStyleControlRadius;
+  QPixmap swatch(2 * side, 2 * side);
+  swatch.setDevicePixelRatio(2);
+  swatch.fill(Qt::transparent);
+  QPainter painter(&swatch);
+  paintDeviceBox(painter, QRect(1, 1, side - 2, side - 2), box);
+  painter.end();
   color_->setIcon(QIcon(swatch));
   color_->setText(chosen_->name().toUpper());
 }

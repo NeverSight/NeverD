@@ -112,6 +112,14 @@ QDialog QPlainTextEdit[readOnly="false"] { padding: 8px; }
 QLineEdit#chooserFilter { padding: 4px; }
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; placeholder-text-color: ${PlaceholderText}; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base}; border: none; }
+/* WorkbenchStyle paints these small read-only panels on device pixels. */
+QAbstractScrollArea[readPanel="true"] { background: transparent; border: 1px solid transparent; }
+QPlainTextEdit[readPanel="true"] { padding: 6px 7px; }
+/* The catalog is lighter than a docked list. Keep hover distinct from the panel. */
+QListWidget#mcpCatalog { padding: 3px; }
+QListWidget#mcpCatalog::item { padding: 3px 5px; margin: 1px 0; border-radius: 3px; }
+QListWidget#mcpCatalog::item:hover:!selected { background: ${ReadPanelHover}; }
+QListWidget#mcpCatalog::item:selected { background: ${ReadPanelSelection}; }
 /* Leave the command row breathing room without reducing the visible log. */
 QPlainTextEdit#outputLog { padding: 1px 4px; border-radius: 0; }
 QLineEdit, QAbstractSpinBox, QPlainTextEdit[readOnly="false"], QTextEdit[readOnly="false"] { font: ${CodeFont}; }

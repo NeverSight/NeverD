@@ -121,11 +121,14 @@ ListView {
         property bool thread: false
         property var preview: ({})
         parent: Overlay.overlay
-        moveHandle: branchTitle
-        width: Math.min(460, parent ? parent.width - 48 : 460)
+        implicitWidth: Math.max(460, Math.ceil(Theme.baseMetrics.height * 20))
+        width: Math.min(implicitWidth, parent ? parent.width - 48 : implicitWidth)
+        height: Math.min(implicitHeight, parent ? parent.height - 48 : implicitHeight)
         modal: true
         focus: true
-        padding: Theme.dialogPadding
+        horizontalPadding: 0
+        topPadding: Theme.spaceSmall
+        bottomPadding: Theme.spaceMedium
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         onAccepted: {
@@ -133,60 +136,79 @@ ListView {
             else if (thread) messageList.backend.forkThread(selector, messageList.sideContext, preview.revision)
             else messageList.backend.branchFromMessage(selector, messageList.sideContext, preview.revision)
         }
-        contentItem: ColumnLayout {
-            spacing: Theme.spaceMedium
-            SheetHeading {
-                id: branchTitle
-                readonly property MessageCommand sourceCommand: branch.rewinding ? rewindCommand
-                                                               : branch.thread ? threadCommand : branchCommand
-                glyph: sourceCommand.glyph
-                ink: sourceCommand.ink
-                padding: 0
-                Layout.fillWidth: true
-                text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
-                     : branch.thread ? qsTr("Fork into a new chat")
-                     : branch.selector ? qsTr("Branch from this message")
-                                      : qsTr("Branch before last compaction")
+        onOpened: branchBody.scrollToStart()
+        header: SheetHeading {
+            readonly property MessageCommand sourceCommand: branch.rewinding ? rewindCommand
+                                                           : branch.thread ? threadCommand : branchCommand
+            glyph: sourceCommand.glyph
+            ink: sourceCommand.ink
+            text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
+                 : branch.thread ? qsTr("Fork into a new chat")
+                 : branch.selector ? qsTr("Branch from this message")
+                                  : qsTr("Branch before last compaction")
+        }
+        contentItem: FormScrollView {
+            id: branchBody
+            ColumnLayout {
+                width: branchBody.availableWidth
+                spacing: Theme.spaceMedium
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    visible: !!text
+                    color: Theme.text; wrapMode: Text.Wrap
+                    maximumLineCount: 3; elide: Text.ElideRight
+                    text: branch.preview.excerpt || ""
+                    padding: Theme.spaceSmall + Theme.spaceTiny
+                    background: Rectangle {
+                        radius: Theme.controlRadius
+                        color: Theme.toolPaper
+                        border.width: Theme.highContrast ? 1 : 0
+                        border.color: Theme.borderStrong
+                    }
+                }
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    color: Theme.text; wrapMode: Text.Wrap
+                    text: branch.rewinding ? qsTr("Earlier messages: %1 · Later messages: %2")
+                        .arg((branch.preview.kept || 1) - 1).arg(branch.preview.later || 0)
+                        : branch.thread ? qsTr("Completed turns: %1 · Messages not copied: %2")
+                        .arg(branch.preview.turns || 0).arg(branch.preview.omitted || 0)
+                        : qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
+                        .arg(branch.preview.kept || 0).arg(branch.preview.summarized || 0).arg(branch.preview.omitted || 0)
+                        .arg(branch.preview.later || 0)
+                }
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    color: Theme.secondary; wrapMode: Text.Wrap
+                    text: branch.rewinding
+                          ? qsTr("Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.")
+                          : branch.thread ? qsTr("Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.")
+                          : qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
+                }
             }
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                color: Theme.secondary; wrapMode: Text.Wrap
-                maximumLineCount: 3; elide: Text.ElideRight
-                text: branch.preview.excerpt || ""
-            }
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                color: Theme.text; wrapMode: Text.Wrap
-                text: branch.rewinding ? qsTr("Earlier messages: %1 · Later messages: %2")
-                    .arg((branch.preview.kept || 1) - 1).arg(branch.preview.later || 0)
-                    : branch.thread ? qsTr("Completed turns: %1 · Messages not copied: %2")
-                    .arg(branch.preview.turns || 0).arg(branch.preview.omitted || 0)
-                    : qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
-                    .arg(branch.preview.kept || 0).arg(branch.preview.summarized || 0).arg(branch.preview.omitted || 0)
-                    .arg(branch.preview.later || 0)
-            }
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                color: Theme.secondary; wrapMode: Text.Wrap
-                text: branch.rewinding
-                      ? qsTr("Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.")
-                      : branch.thread ? qsTr("Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.")
-                      : qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
-            }
+        }
+        footer: ColumnLayout {
             GridLayout {
+                Layout.fillWidth: false
                 Layout.alignment: Qt.AlignRight
-                columns: rejectButton.implicitWidth + acceptButton.implicitWidth + columnSpacing <= branch.availableWidth ? 2 : 1
+                Layout.rightMargin: Theme.dialogPadding
+                Layout.bottomMargin: Theme.dialogPadding - Theme.spaceTiny
+                columnSpacing: Theme.spaceSmall
+                rowSpacing: Theme.spaceTiny
+                columns: rejectButton.implicitWidth + acceptButton.implicitWidth + columnSpacing <= branchBody.availableWidth ? 2 : 1
                 ActionButton {
                     id: rejectButton
+                    compactFace: true
                     Layout.alignment: Qt.AlignRight
                     text: qsTranslate("Main", "Cancel")
                     onClicked: branch.reject()
                 }
                 ActionButton {
                     id: acceptButton
+                    compactFace: true
                     objectName: "confirmBranch"
                     text: branch.rewinding ? qsTr("Rewind") : branch.thread ? qsTr("Fork chat") : qsTr("Create branch")
                     primary: true

@@ -986,7 +986,9 @@ To look up a keyboard shortcut, press **Ctrl+/** (**⌘/** on macOS) in the
 main or side chat, or click the keyboard icon next to settings in the sidebar.
 In an empty composer, **/help** and **/shortcuts** open the same guide.
 Search for an action, group or key combination. Both the displayed keys and
-text such as **Ctrl+Shift+P** work. Use **↑/↓** or **Page Up/Down** to scroll.
+text such as **Ctrl+Shift+P** work. Combine a group with a shortcut, for
+example **Reading Ctrl + F** in English, to narrow the results to that
+group. Use **↑/↓** or **Page Up/Down** to scroll.
 Hover over a row to see which keys go with the action. Two keycaps on
 one row are alternatives: use either shortcut, not both in sequence.
 Searching by key marks the matching shortcut, not its alternative.
@@ -1096,9 +1098,12 @@ are desktop actions, not shell commands or requests to the model.
   non-reducing summary leaves the prior context in place.
   - In the confirmation dialog, enter an optional **Summary focus** or
     select an earlier user message and choose **Keep message** or
-    **Keep selection**. Pick one passage per message. **Undo** removes
-    that choice. The indicator estimates only the selected JSON text,
-    not the whole next request, the summary output or the eventual bill.
+    **Keep selection**. Press **Tab** from the selected passage to reach
+    that button without losing the selection. Dismissing the dialog and
+    reopening it starts with no passage selected. Pick one passage per
+    message. **Undo** removes that choice. The indicator estimates only
+    the selected JSON text, not the whole next request, the summary output
+    or the eventual bill.
     The selector describes the *current* source: original, partial,
     covered by a summary range (not proof of a fact), transcript only,
     or unknown. Inspect **Next message context** again after compaction.

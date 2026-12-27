@@ -26,6 +26,7 @@
 #include "Docking.h"
 #include "Expression.h"
 #include "FlowLayout.h"
+#include "FunctionEditDialog.h"
 #include "HighlightLocks.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -75,11 +76,14 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QPalette>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSet>
@@ -629,6 +633,89 @@ private slots:
     Theme::instance().apply();
     // Docking chrome is fixed before the first dock exists.
     configureDocking();
+  }
+
+  void functionFactsKeepTheirValuesAheadOfTheirCaptions() {
+    FunctionEditDialog dialog({{"name", "sample"}, {"purged_bytes", 0}},
+                              QStringLiteral(".text:0000000000401000"),
+                              QStringLiteral(".text:0000000000401040"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    int facts = 0;
+    const auto &theme = Theme::instance();
+    for (const auto *label : dialog.findChildren<QLabel *>()) {
+      const auto *field = qobject_cast<QLineEdit *>(label->buddy());
+      if (!field)
+        continue;
+      QCOMPARE(
+          label->palette().color(QPalette::WindowText),
+          theme.chrome(field->isReadOnly() ? "SecondaryText" : "WindowText"));
+      if (field->isReadOnly()) {
+        ++facts;
+        if (field->isEnabled())
+          QCOMPARE(field->palette().color(QPalette::Text),
+                   theme.chrome("Text"));
+      }
+    }
+    QCOMPARE(facts, 6);
+    for (const auto *box : dialog.findChildren<QCheckBox *>())
+      if (!box->isEnabled() || box->objectName() == "noreturn") {
+        QVERIFY(!box->toolTip().isEmpty());
+        QCOMPARE(box->accessibleDescription(), box->toolTip());
+      }
+  }
+
+  void functionColorSwatchFollowsTheDesktopWithoutChangingTheNote() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice::System);
+    using Scheme = Qt::ColorScheme;
+    using Contrast = platform::DesktopContrast;
+    theme.followDesktop(Scheme::Dark, Contrast::Normal);
+    // A color identical to the button surface must still have a visible edge.
+    const auto picked = theme.chrome("Window");
+    FunctionEditDialog dialog({{"color", picked.name()}}, {}, {});
+    auto *color = dialog.findChild<QPushButton *>("color");
+    QVERIFY(color);
+    QSet<QRgb> previousInk;
+    for (const auto &[scheme, contrast] :
+         {std::pair{Scheme::Dark, Contrast::Normal},
+          std::pair{Scheme::Light, Contrast::HighLight},
+          std::pair{Scheme::Dark, Contrast::HighDark},
+          std::pair{Scheme::Light, Contrast::Normal}}) {
+      theme.followDesktop(scheme, contrast);
+      const auto ink = solidColors(color->icon().pixmap(QSize(16, 16), 2.0));
+      QVERIFY(ink.contains(picked.rgb()));
+      QVERIFY(ink.size() > 1);
+      QVERIFY(ink != previousInk);
+      previousInk = ink;
+      QCOMPARE(color->text(), picked.name().toUpper());
+      QVERIFY(dialog.changedAttributes().isEmpty());
+    }
+  }
+
+  void functionColorResetOnlyAppliesToAChosenColor() {
+    for (bool stated : {false, true}) {
+      QJsonObject attributes;
+      if (stated)
+        attributes.insert("color", "#20A0FF");
+      FunctionEditDialog dialog(attributes, {}, {});
+      auto *color = dialog.findChild<QPushButton *>("color");
+      QVERIFY(color && color->menu());
+      QVERIFY(!color->menu()->actions().isEmpty());
+      auto *reset = color->menu()->actions().constLast();
+      QCOMPARE(reset->text(), QStringLiteral("&Default"));
+      QCOMPARE(reset->isEnabled(), stated);
+      if (stated) {
+        reset->trigger();
+        QVERIFY(dialog.changedAttributes().value("color").isNull());
+      } else {
+        QVERIFY(dialog.changedAttributes().isEmpty());
+      }
+      QVERIFY(!reset->isEnabled());
+      QCOMPARE(color->text(), QStringLiteral("Default"));
+    }
   }
 
   void typeSourceColorsJavaScriptsComments() {

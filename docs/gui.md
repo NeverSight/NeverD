@@ -1595,6 +1595,9 @@ literal or C byte arrays. **Copy** is highlighted for text formats. For raw
 bytes, **Save as...** is highlighted instead and Copy is unavailable. Return
 in an address field triggers neither action. The status above the preview
 shows progress, the number of bytes ready or why the range cannot be read.
+Check the marked address label if a bound is invalid. Changing the format
+does not dismiss a range error. Changing the interface language keeps the
+current read and preview.
 Export reads the whole range at one project revision before enabling either
 action; unreadable bytes reject the export. A range is limited to 1 MiB and
 the preview to 4 KiB; copying and saving use the complete range.
@@ -2166,7 +2169,8 @@ shows it checked for that caller. **Library func**, **Static
 func** and the color are notes the dialog and the command line keep;
 analysis does not read them, and the listing does not paint the color yet.
 You can select and copy the bounds and any known frame sizes, but cannot
-edit them here. A dash means the size is unavailable, not zero. NeverD
+edit them here. A dash means the size is unavailable, not zero. **Default**
+clears a custom color and is disabled when none is set. NeverD
 shows the bytes x86's `ret imm` purges; the other sizes and the flags
 **Far function**, **BP based frame**, **BP equals to SP**, **Fuzzy SP** and
 **Outlined code** describe IDA's frame model, which NeverD does not keep,

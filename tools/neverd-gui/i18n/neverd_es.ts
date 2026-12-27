@@ -4892,6 +4892,26 @@
         <translation>action debe ser "code", "data", "string" o "undefine".</translation>
     </message>
     <message>
+        <source>analysis section address range overflows</source>
+        <translation>El intervalo de direcciones de la sección de análisis se desborda.</translation>
+    </message>
+    <message>
+        <source>analysis section exceeds the image address width</source>
+        <translation>La sección de análisis supera el espacio direccionable de la imagen.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a mapped segment</source>
+        <translation>El nombre o el intervalo de direcciones entra en conflicto con un segmento asignado.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a section</source>
+        <translation>El nombre o el intervalo de direcciones entra en conflicto con una sección existente.</translation>
+    </message>
+    <message>
+        <source>analysis section names must be nonempty bounded strings</source>
+        <translation>El nombre de la sección de análisis no puede estar vacío ni superar la longitud permitida.</translation>
+    </message>
+    <message>
         <source>analyzer must be both, audit or hunt</source>
         <translation>analyzer debe ser both, audit o hunt.</translation>
     </message>
@@ -7027,8 +7047,24 @@ Después:
         <translation>Dirección virtual:</translation>
     </message>
     <message>
-        <source>Choose a file of 1 byte to %1, a hexadecimal address and a section name. A function needs a name and executable permissions.</source>
-        <translation>Elija un archivo de 1 byte a %1, una dirección hexadecimal y un nombre de sección. Una función necesita un nombre y permisos de ejecución.</translation>
+        <source>File size must be between 1 byte and %1.</source>
+        <translation>El tamaño del archivo debe estar entre 1 byte y %1.</translation>
+    </message>
+    <message>
+        <source>Enter a section name.</source>
+        <translation>Introduzca un nombre de sección.</translation>
+    </message>
+    <message>
+        <source>Enter a nonzero hexadecimal address starting with 0x.</source>
+        <translation>Introduzca una dirección hexadecimal distinta de cero que empiece por 0x.</translation>
+    </message>
+    <message>
+        <source>To define a function, select rx or rwx.</source>
+        <translation>Para definir una función, seleccione rx o rwx.</translation>
+    </message>
+    <message>
+        <source>Enter a function name.</source>
+        <translation>Introduzca un nombre de función.</translation>
     </message>
     <message>
         <source>Plugin tasks</source>

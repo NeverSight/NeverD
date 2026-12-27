@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <optional>
 
+class QAction;
 class QCheckBox;
 class QLineEdit;
 class QPushButton;
@@ -44,6 +45,7 @@ private:
   QJsonObject attributes_;
   QLineEdit *name_;
   QPushButton *color_;
+  QAction *resetColor_;
   QCheckBox *noReturn_, *library_, *static_;
   /// The color the user picked; none for the default.
   std::optional<QColor> chosen_;

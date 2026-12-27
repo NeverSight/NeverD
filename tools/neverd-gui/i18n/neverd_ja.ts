@@ -4892,6 +4892,26 @@
         <translation>action は "code"、"data"、"string"、"undefine" のいずれかを指定してください。</translation>
     </message>
     <message>
+        <source>analysis section address range overflows</source>
+        <translation>解析セクションのアドレス範囲が上限を超えています。</translation>
+    </message>
+    <message>
+        <source>analysis section exceeds the image address width</source>
+        <translation>解析セクションがイメージのアドレス幅に収まりません。</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a mapped segment</source>
+        <translation>マップ済みのセグメントと名前またはアドレス範囲が重複しています。</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a section</source>
+        <translation>既存のセクションと名前またはアドレス範囲が重複しています。</translation>
+    </message>
+    <message>
+        <source>analysis section names must be nonempty bounded strings</source>
+        <translation>解析セクション名は空にせず、長さの上限を超えないようにしてください。</translation>
+    </message>
+    <message>
         <source>analyzer must be both, audit or hunt</source>
         <translation>analyzer には both、audit、hunt のいずれかを指定してください。</translation>
     </message>
@@ -7021,8 +7041,24 @@ After:
         <translation>仮想アドレス:</translation>
     </message>
     <message>
-        <source>Choose a file of 1 byte to %1, a hexadecimal address and a section name. A function needs a name and executable permissions.</source>
-        <translation>1 バイトから %1 までのファイル、16 進数のアドレス、セクション名を指定してください。関数には名前と実行権限が必要です。</translation>
+        <source>File size must be between 1 byte and %1.</source>
+        <translation>ファイルサイズは 1 バイト以上 %1 以下にしてください。</translation>
+    </message>
+    <message>
+        <source>Enter a section name.</source>
+        <translation>セクション名を入力してください。</translation>
+    </message>
+    <message>
+        <source>Enter a nonzero hexadecimal address starting with 0x.</source>
+        <translation>0x で始まるゼロ以外の 16 進アドレスを入力してください。</translation>
+    </message>
+    <message>
+        <source>To define a function, select rx or rwx.</source>
+        <translation>関数を定義するには、権限で rx または rwx を選択してください。</translation>
+    </message>
+    <message>
+        <source>Enter a function name.</source>
+        <translation>関数名を入力してください。</translation>
     </message>
     <message>
         <source>Plugin tasks</source>

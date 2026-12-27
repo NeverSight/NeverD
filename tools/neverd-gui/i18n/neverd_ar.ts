@@ -4892,6 +4892,26 @@
         <translation>يجب أن تكون action هي "code" أو "data" أو "string" أو "undefine".</translation>
     </message>
     <message>
+        <source>analysis section address range overflows</source>
+        <translation>تجاوز نطاق عناوين قسم التحليل الحد الأقصى المسموح به.</translation>
+    </message>
+    <message>
+        <source>analysis section exceeds the image address width</source>
+        <translation>يتجاوز قسم التحليل نطاق العناوين الذي تدعمه الصورة.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a mapped segment</source>
+        <translation>يتطابق اسم القسم مع اسم مقطع مُعيّن أو يتداخل نطاق العناوين معه.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a section</source>
+        <translation>يتطابق اسم القسم مع اسم قسم موجود أو يتداخل نطاق العناوين معه.</translation>
+    </message>
+    <message>
+        <source>analysis section names must be nonempty bounded strings</source>
+        <translation>يجب ألا يكون اسم قسم التحليل فارغًا أو يتجاوز الطول المسموح به.</translation>
+    </message>
+    <message>
         <source>analyzer must be both, audit or hunt</source>
         <translation>يجب أن تكون قيمة analyzer هي both أو audit أو hunt.</translation>
     </message>
@@ -7051,8 +7071,24 @@ After:
         <translation>العنوان الظاهري:</translation>
     </message>
     <message>
-        <source>Choose a file of 1 byte to %1, a hexadecimal address and a section name. A function needs a name and executable permissions.</source>
-        <translation>اختر ملفًا بحجم من بايت واحد إلى ‎%1، وعنوانًا ست عشريًا، واسم قسم. تحتاج الدالة إلى اسم وأذونات تنفيذ.</translation>
+        <source>File size must be between 1 byte and %1.</source>
+        <translation>يجب أن يتراوح حجم الملف بين بايت واحد و%1.</translation>
+    </message>
+    <message>
+        <source>Enter a section name.</source>
+        <translation>أدخل اسم القسم.</translation>
+    </message>
+    <message>
+        <source>Enter a nonzero hexadecimal address starting with 0x.</source>
+        <translation>أدخل عنوانًا سداسيًا عشريًا غير صفري يبدأ بـ 0x.</translation>
+    </message>
+    <message>
+        <source>To define a function, select rx or rwx.</source>
+        <translation>لتعريف دالة، اختر rx أو rwx للأذونات.</translation>
+    </message>
+    <message>
+        <source>Enter a function name.</source>
+        <translation>أدخل اسم الدالة.</translation>
     </message>
     <message>
         <source>Plugin tasks</source>

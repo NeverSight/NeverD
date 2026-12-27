@@ -212,6 +212,13 @@ NEVERD_CHROME_COLOR(ChatInput, "#FFFFFF", "#3C3C3C", "#FFFFFF", "#000000")
 // themes. In high contrast only the chevron and outline distinguish them.
 NEVERD_CHROME_COLOR(ChoiceField, "#ECEDEF", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TextField, "#FFFFFF", "#353536", "#FFFFFF", "#000000")
+// A read-only panel in a small dialog sits above Window but below the
+// writing surface. Docked code and output still use Base.
+NEVERD_CHROME_COLOR(ReadPanel, "#FFFFFF", "#2C2C2E", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(ReadPanelHover, "#EDEDEE", "#343436", "#1A0F4A85",
+                    "#1AFFFFFF")
+NEVERD_CHROME_COLOR(ReadPanelSelection, "#DFE1E4", "#414144", "#1A0F4A85",
+                    "#00000000")
 // Multiline editors lift to TextField on focus, without lighting the rim.
 NEVERD_CHROME_COLOR(EditorRest, "#F9F9FA", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#414143", "#0F4A85", "#6FC3DF")

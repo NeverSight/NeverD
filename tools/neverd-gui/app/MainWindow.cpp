@@ -582,6 +582,54 @@ CorrectionButtons correctionButtons(QDialog &dialog) {
   return {box, apply, reset};
 }
 
+// The file is checked on submit, never on each keystroke. An edit retires
+// the hint for that field, or the engine's answer for the previous form.
+class SectionFeedback final : public QHBoxLayout {
+public:
+  SectionFeedback(QFormLayout *form, QWidget *parent)
+      : form_(form),
+        mark_(new IconLabel(icon(QStringLiteral("message_critical")), parent)),
+        note_(new QLabel(parent)) {
+    note_->setObjectName(QStringLiteral("sectionError"));
+    note_->setTextFormat(Qt::PlainText);
+    note_->setWordWrap(true);
+    note_->setProperty("statusLine", true);
+    mark_->hide();
+    addWidget(mark_, 0, Qt::AlignTop);
+    addWidget(note_, 1);
+  }
+
+  void report(const QString &text, QWidget *field = nullptr) {
+    if (invalid_ && invalid_ != field)
+      describe(invalid_, {});
+    invalid_ = field;
+    mark_->setVisible(!text.isEmpty());
+    setStatusMessage(*note_, *mark_, text);
+    if (field) {
+      describe(field, text);
+      field->setFocus(Qt::OtherFocusReason);
+    }
+  }
+
+  void edited(QWidget *field) {
+    if (!invalid_ || invalid_ == field)
+      report({});
+  }
+
+private:
+  void describe(QWidget *field, const QString &text) {
+    auto *caption = static_cast<QLabel *>(form_->labelForField(field));
+    setStatusTone(*caption,
+                  text.isEmpty() ? QString() : QStringLiteral("error"));
+    field->setAccessibleDescription(text);
+  }
+
+  QFormLayout *form_;
+  IconLabel *mark_;
+  QLabel *note_;
+  QWidget *invalid_ = nullptr;
+};
+
 // A narrow form needs more height when the summary or a field wraps.
 // QDialog otherwise lets the rows squeeze below the height of their text.
 class DataPresentationDialog final : public QDialog {
@@ -3456,10 +3504,12 @@ void MainWindow::connectActions() {
 
 void MainWindow::addAnalysisSection() {
   const auto epoch = session_.epoch();
-  auto *dialog = new QDialog(commandWindow());
+  auto *dialog = new WrappingDialog(commandWindow());
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setWindowModality(Qt::WindowModal);
   dialog->setWindowTitle(tr("Add analysis section"));
+  dialog->setWindowIcon(
+      actions_.action(ActionId::EditAddAnalysisSection)->icon());
   dialog->setObjectName(QStringLiteral("addAnalysisSection"));
   auto *layout = new QVBoxLayout(dialog);
   auto *explanation = new QLabel(
@@ -3470,6 +3520,8 @@ void MainWindow::addAnalysisSection() {
   explanation->setProperty("statusLine", true);
   layout->addWidget(explanation);
   auto *form = new QFormLayout;
+  form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   const auto prompt = tr("Select binary bytes");
   auto *path = new FilePathEdit(tr("Browse…"), prompt, dialog);
   path->setObjectName(QStringLiteral("sectionFile"));
@@ -3479,6 +3531,8 @@ void MainWindow::addAnalysisSection() {
   form->addRow(tr("Section name:"), name);
   auto *address = new QLineEdit(dialog);
   address->setObjectName(QStringLiteral("sectionAddress"));
+  address->setLayoutDirection(Qt::LeftToRight);
+  address->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   address->setPlaceholderText(QStringLiteral("0x…"));
   form->addRow(tr("Virtual address:"), address);
   auto *permissions = new QComboBox(dialog);
@@ -3489,15 +3543,13 @@ void MainWindow::addAnalysisSection() {
   auto *define =
       new QCheckBox(tr("Define a function covering these bytes"), dialog);
   define->setChecked(true);
-  form->addRow(define);
+  form->setWidget(form->rowCount(), QFormLayout::FieldRole, define);
   auto *function = new QLineEdit(QStringLiteral("recovered_function"), dialog);
   function->setObjectName(QStringLiteral("sectionFunction"));
   form->addRow(tr("Function name:"), function);
   layout->addLayout(form);
-  auto *error = new QLabel(dialog);
-  error->setObjectName(QStringLiteral("sectionError"));
-  error->setWordWrap(true);
-  layout->addWidget(error);
+  auto *feedback = new SectionFeedback(form, dialog);
+  layout->addLayout(feedback);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
   layout->addWidget(buttons);
@@ -3506,34 +3558,54 @@ void MainWindow::addAnalysisSection() {
     if (!file.isEmpty())
       path->setText(file);
   });
-  connect(define, &QCheckBox::toggled, function, &QLineEdit::setEnabled);
+  for (auto *field : {static_cast<QLineEdit *>(path), name, address, function})
+    connect(field, &QLineEdit::textChanged, feedback,
+            [feedback, field] { feedback->edited(field); });
+  connect(permissions, &QComboBox::currentIndexChanged, feedback,
+          [feedback, permissions] { feedback->edited(permissions); });
+  connect(define, &QCheckBox::toggled, feedback,
+          [form, function, permissions, feedback](bool on) {
+            function->setEnabled(on);
+            form->labelForField(function)->setEnabled(on);
+            feedback->edited(function);
+            feedback->edited(permissions);
+          });
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
   connect(
       buttons, &QDialogButtonBox::accepted, dialog,
       [this, dialog, epoch, path, name, address, permissions, define, function,
-       error, buttons] {
+       feedback, buttons] {
         if (session_.epoch() != epoch || !session_.loaded()) {
-          error->setText(tr("The project changed. Open this dialog again."));
+          feedback->report(tr("The project changed. Open this dialog again."));
           return;
         }
         const QFileInfo file(path->text());
+        if (!file.isFile())
+          return feedback->report(
+              Session::tr("Select an existing binary file."), path);
+        if (file.size() <= 0 ||
+            file.size() > ::neverd::sdk::kMaxAnalysisSectionBytes)
+          return feedback->report(
+              tr("File size must be between 1 byte and %1.")
+                  .arg(leftToRight(locale().formattedDataSize(
+                      qint64(::neverd::sdk::kMaxAnalysisSectionBytes), 0))),
+              path);
+        if (name->text().trimmed().isEmpty())
+          return feedback->report(tr("Enter a section name."), name);
         const QString addressText = address->text().trimmed();
         bool validAddress = false;
         const auto va = addressText.mid(2).toULongLong(&validAddress, 16);
-        if (!file.isFile() || file.size() <= 0 ||
-            file.size() > ::neverd::sdk::kMaxAnalysisSectionBytes ||
-            !addressText.startsWith(QLatin1String("0x")) || !validAddress ||
-            va == 0 || name->text().trimmed().isEmpty() ||
-            (define->isChecked() &&
-             (function->text().trimmed().isEmpty() ||
-              !permissions->currentText().contains(QLatin1Char('x'))))) {
-          error->setText(
-              tr("Choose a file of 1 byte to %1, a hexadecimal address and a "
-                 "section name. A function needs a name and executable "
-                 "permissions.")
-                  .arg(locale().formattedDataSize(
-                      qint64(::neverd::sdk::kMaxAnalysisSectionBytes), 0)));
-          return;
+        if (!addressText.startsWith(QLatin1String("0x")) || !validAddress ||
+            va == 0)
+          return feedback->report(
+              tr("Enter a nonzero hexadecimal address starting with 0x."),
+              address);
+        if (define->isChecked()) {
+          if (!permissions->currentText().contains(QLatin1Char('x')))
+            return feedback->report(
+                tr("To define a function, select rx or rwx."), permissions);
+          if (function->text().trimmed().isEmpty())
+            return feedback->report(tr("Enter a function name."), function);
         }
         QJsonObject payload{
             {"schema", "neverd.analysis-section.v1"},
@@ -3555,9 +3627,9 @@ void MainWindow::addAnalysisSection() {
                 guard->accept();
               navigate(va);
             },
-            [guard, error, buttons](const QString &, const QString &text) {
+            [guard, feedback, buttons](const QString &, const QString &text) {
               if (guard) {
-                error->setText(text);
+                feedback->report(workerDiagnostic(text));
                 buttons->button(QDialogButtonBox::Ok)->setEnabled(true);
               }
             });

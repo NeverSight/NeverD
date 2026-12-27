@@ -35,6 +35,9 @@ QSize keyHintSize(const QFontMetrics &metrics, const QString &keys);
 void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
                   const QColor &ink);
 
+/// Align a wrapping message and its leading glyph on the first line.
+void setStatusMessage(QLabel &label, QLabel &glyph, const QString &text);
+
 /// Change a status line's ink only when its role changes. The theme sheet
 /// supplies the match, miss and error colors; an empty tone restores the hint.
 void setStatusTone(QLabel &label, const QString &tone);

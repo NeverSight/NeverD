@@ -399,8 +399,8 @@ template <typename Ancestor> bool inside(const QWidget &widget) {
 }
 
 /// Whether \p widget is a field: a line edit other than a combo box's or spin
-/// box's own editor, a combo box, a spin box, or a text edit that takes
-/// typing.  A text edit that only shows text has no box.
+/// box's own editor, a combo box, a spin box, a text edit that takes
+/// typing or a dialog panel marked for keyboard inspection.
 bool isField(const QWidget &widget) {
   if (qobject_cast<const QComboBox *>(&widget) ||
       qobject_cast<const QAbstractSpinBox *>(&widget))
@@ -408,6 +408,10 @@ bool isField(const QWidget &widget) {
   if (qobject_cast<const QLineEdit *>(&widget))
     return !inside<QComboBox>(widget) &&
            !qobject_cast<const QAbstractSpinBox *>(widget.parentWidget());
+  if (!qobject_cast<const QAbstractScrollArea *>(&widget))
+    return false;
+  if (widget.property("readPanel").toBool())
+    return true;
   if (const auto *plain = qobject_cast<const QPlainTextEdit *>(&widget))
     return !plain->isReadOnly();
   if (const auto *rich = qobject_cast<const QTextEdit *>(&widget))
@@ -471,7 +475,19 @@ DeviceBox fieldFace(const QWidget &field) {
     return face;
   }
   const bool focus = field.hasFocus();
+  const auto focusEdge = [&field](const char *pointer) {
+    const bool ring = Theme::instance().highContrast() ||
+                      field.property(KeyboardEntry).toBool();
+    return chrome(ring ? "FieldFocus" : pointer);
+  };
   if (editor) {
+    // Read-only panels keep the same paper when copying. A click needn't
+    // draw a bright box around the whole result; Tab must be easy to see.
+    if (field.property("readPanel").toBool()) {
+      face.fill = chrome("ReadPanel");
+      face.border = focus ? focusEdge("InputBorder") : chrome("Border");
+      return face;
+    }
     // A form's keyboard ring overwhelms a whole page of text. Lift the
     // paper instead and keep the white page's hairline still. In high
     // contrast the outline identifies the editor even before entry.
@@ -508,13 +524,10 @@ DeviceBox fieldFace(const QWidget &field) {
   // Paint the outer box once, including for spin boxes and editable combos.
   const bool choice = combo && !combo->isEditable();
   face.fill = chrome(choice ? "ChoiceField" : "TextField");
-  if (focus) {
-    const bool ring = Theme::instance().highContrast() ||
-                      field.property(KeyboardEntry).toBool();
-    face.border = chrome(ring ? "FieldFocus" : "FieldHover");
-  } else {
+  if (focus)
+    face.border = focusEdge("FieldHover");
+  else
     face.border = chrome(field.underMouse() ? "FieldHover" : "InputBorder");
-  }
   return face;
 }
 
@@ -903,6 +916,16 @@ void TableTextWidths::fit(QHeaderView &header, int viewportWidth) {
     space -= fitted;
     --left;
   }
+}
+
+void setStatusMessage(QLabel &label, QLabel &glyph, const QString &text) {
+  // A shorter correction can inherit the previous message's extra height.
+  // Measure the line with its actual fallback fonts (notably Arabic).
+  label.setAlignment(Qt::AlignLeading | Qt::AlignTop);
+  label.setText(text);
+  glyph.setMinimumHeight(label.fontMetrics()
+                             .boundingRect(QRect(), Qt::TextSingleLine, text)
+                             .height());
 }
 
 void setStatusTone(QLabel &label, const QString &tone) {

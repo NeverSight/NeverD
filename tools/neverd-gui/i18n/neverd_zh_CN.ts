@@ -4892,6 +4892,26 @@
         <translation>action 必须为 "code"、"data"、"string" 或 "undefine"。</translation>
     </message>
     <message>
+        <source>analysis section address range overflows</source>
+        <translation>分析段的地址范围超出了可表示的上限。</translation>
+    </message>
+    <message>
+        <source>analysis section exceeds the image address width</source>
+        <translation>分析段超出了当前映像的寻址范围。</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a mapped segment</source>
+        <translation>段名与已映射的段相同，或地址范围与其重叠。</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a section</source>
+        <translation>段名与已有段相同，或地址范围与其重叠。</translation>
+    </message>
+    <message>
+        <source>analysis section names must be nonempty bounded strings</source>
+        <translation>分析段名称不能为空，也不能超过长度限制。</translation>
+    </message>
+    <message>
         <source>analyzer must be both, audit or hunt</source>
         <translation>analyzer 必须为 both、audit 或 hunt。</translation>
     </message>
@@ -7021,8 +7041,24 @@ After:
         <translation>虚拟地址：</translation>
     </message>
     <message>
-        <source>Choose a file of 1 byte to %1, a hexadecimal address and a section name. A function needs a name and executable permissions.</source>
-        <translation>请选择大小为 1 字节到 %1 的文件、十六进制地址和段名称。函数需要名称和可执行权限。</translation>
+        <source>File size must be between 1 byte and %1.</source>
+        <translation>文件大小应在 1 字节到 %1 之间。</translation>
+    </message>
+    <message>
+        <source>Enter a section name.</source>
+        <translation>请输入段名称。</translation>
+    </message>
+    <message>
+        <source>Enter a nonzero hexadecimal address starting with 0x.</source>
+        <translation>请输入以 0x 开头的非零十六进制地址。</translation>
+    </message>
+    <message>
+        <source>To define a function, select rx or rwx.</source>
+        <translation>要定义函数，请将权限设为 rx 或 rwx。</translation>
+    </message>
+    <message>
+        <source>Enter a function name.</source>
+        <translation>请输入函数名。</translation>
     </message>
     <message>
         <source>Plugin tasks</source>

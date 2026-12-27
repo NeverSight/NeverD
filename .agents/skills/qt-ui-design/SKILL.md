@@ -5,7 +5,7 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.142"
+  version: "1.143"
   qt-version: "6.x"
   category: conceptual
   changelog: "Separate tool lists from the reading surface. Distinguish focus from a choice and keep explanations readable when translated or wrapped."
@@ -40,6 +40,10 @@ at the same scale.
 Check the darkest inset in a sheet against the sheet itself, not just
 the full window. Tab through a row with a shortened name. Can you tell
 which item an action affects without guessing or using the mouse?
+Break one bound of a range, change an unrelated control, then fix the
+bound. Does the error stay with the right field? At large type, measure
+the actual action buttons, not just the dialog. Select an excerpt, Tab
+to the action, then dismiss and reopen. What should survive each step?
 In the workbench chat, use **⋯** to detach, return, find, change text size
 and reopen the menu. Compare a long conversation and an empty card. Does
 the same draft survive? Try the chat's shortcut with focus inside, then

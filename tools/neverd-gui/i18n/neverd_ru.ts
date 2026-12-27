@@ -4892,6 +4892,26 @@
         <translation>Для action укажите "code", "data", "string" или "undefine".</translation>
     </message>
     <message>
+        <source>analysis section address range overflows</source>
+        <translation>Переполнение диапазона адресов секции анализа.</translation>
+    </message>
+    <message>
+        <source>analysis section exceeds the image address width</source>
+        <translation>Секция анализа выходит за пределы адресного пространства образа.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a mapped segment</source>
+        <translation>Имя или диапазон адресов конфликтует с отображённым сегментом.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a section</source>
+        <translation>Имя или диапазон адресов конфликтует с существующей секцией.</translation>
+    </message>
+    <message>
+        <source>analysis section names must be nonempty bounded strings</source>
+        <translation>Имя секции анализа не должно быть пустым или превышать допустимую длину.</translation>
+    </message>
+    <message>
         <source>analyzer must be both, audit or hunt</source>
         <translation>analyzer должен иметь значение both, audit или hunt.</translation>
     </message>
@@ -7033,8 +7053,24 @@ After:
         <translation>Виртуальный адрес:</translation>
     </message>
     <message>
-        <source>Choose a file of 1 byte to %1, a hexadecimal address and a section name. A function needs a name and executable permissions.</source>
-        <translation>Выберите файл размером от 1 байта до %1, шестнадцатеричный адрес и имя секции. Функции нужны имя и права на выполнение.</translation>
+        <source>File size must be between 1 byte and %1.</source>
+        <translation>Размер файла должен быть от 1 байта до %1.</translation>
+    </message>
+    <message>
+        <source>Enter a section name.</source>
+        <translation>Введите имя секции.</translation>
+    </message>
+    <message>
+        <source>Enter a nonzero hexadecimal address starting with 0x.</source>
+        <translation>Введите ненулевой шестнадцатеричный адрес с префиксом 0x.</translation>
+    </message>
+    <message>
+        <source>To define a function, select rx or rwx.</source>
+        <translation>Чтобы определить функцию, выберите rx или rwx.</translation>
+    </message>
+    <message>
+        <source>Enter a function name.</source>
+        <translation>Введите имя функции.</translation>
     </message>
     <message>
         <source>Plugin tasks</source>

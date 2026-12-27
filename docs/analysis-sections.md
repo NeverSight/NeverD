@@ -22,8 +22,13 @@ permissions (`r`, `rw`, `rx`, or `rwx`). Optionally declare one function coverin
 the supplied bytes. On success the workbench navigates there; use the normal
 function list, disassembly, Space/CFG and F5/native pseudocode views.
 
-The dialog stays open with the engine diagnostic when validation fails. A
-matching engine with this additive API is required; older engines disable the
+Use a nonzero address beginning with `0x`. A function requires `rx` or `rwx`.
+If a field needs attention, the dialog focuses it and explains what to change.
+Editing that field clears the message; submit again to check the values.
+If the engine rejects the section, for example because its range overlaps
+another section, the dialog stays open with the diagnostic and your entries.
+
+A matching engine with this additive API is required; older engines disable the
 action. Read-only projects cannot add or remove sections.
 
 **Save** stores the bytes and declarations beside the input in

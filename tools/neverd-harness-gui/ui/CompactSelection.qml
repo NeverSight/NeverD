@@ -8,6 +8,7 @@ ColumnLayout {
     property var snapshot: ({})
     property var pins: ({})
     property var transcript: null
+    property WheelScroll outerWheel: null
     readonly property var sources: (snapshot.sources || []).filter(s => s.role === "user")
     readonly property var current: sources[choice.currentIndex] || null
     readonly property string key: current?.pinKey || ""
@@ -23,7 +24,16 @@ ColumnLayout {
         focusField.clear()
         snapshot = view || {}
         choice.currentIndex = sources.length - 1
+        // Reopening the same source need not change the index. Keep must
+        // never pick up a selection from a dismissed preview.
+        resetPassage()
     }
+    function resetPassage() {
+        passage.deselect()
+        passage.cursorPosition = 0
+        scroller.scrollToStart()
+    }
+    function focusSummary() { focusField.forceActiveFocus(Qt.ShortcutFocusReason) }
     function options(confirm) {
         return {revision: snapshot.revision, session: snapshot.session, confirm: confirm,
                 focus: focusField.text.trim(), pins: pins}
@@ -83,38 +93,47 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: picker.sources.length > 0
         model: picker.sources.map(s => picker.describe(s))
-        onCurrentIndexChanged: {
-            passage.deselect()
-            scroller.contentItem.contentY = 0
-        }
+        onCurrentIndexChanged: picker.resetPassage()
     }
-    ScrollView {
+    ScrollPane {
         id: scroller
+        objectName: "compactPassageView"
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(116, Math.max(56, passage.implicitHeight))
+        // Fit whole lines of the actual passage: a fallback font can be
+        // taller than the interface font. Leave room to select two lines.
+        Layout.preferredHeight: {
+            const inset = passage.topPadding + passage.bottomPadding
+            const line = Math.max(1, passage.contentHeight / Math.max(1, passage.lineCount))
+            const rows = Math.max(2, Math.floor((116 - inset) / line))
+            return Math.min(Math.ceil(inset + rows * line), Math.max(56, passage.implicitHeight))
+        }
         visible: !!picker.original
-        clip: true
+        wheelInput.outerWheel: picker.outerWheel
         contentWidth: availableWidth
-        TextArea {
+        NoteField {
             id: passage
             objectName: "compactPassage"
-            ContextMenu.menu: EditMenu { editor: passage }
-            textFormat: TextEdit.PlainText
+            Accessible.name: choice.displayText
             text: picker.protectedText || picker.pins[picker.key] || picker.original
             readOnly: true
-            selectByMouse: true
             persistentSelection: true
-            wrapMode: TextEdit.Wrap
-            color: Theme.text
-            selectedTextColor: Theme.selectionText
-            selectionColor: Theme.selection
-            background: Rectangle { color: Theme.raised; radius: Theme.controlRadius }
+            background: InputSurface {
+                focused: passage.activeFocus
+                paper: Theme.toolPaper
+                outline: Theme.highContrast ? Theme.borderStrong : paper
+            }
         }
     }
-    RowLayout {
+    GridLayout {
         Layout.fillWidth: true
+        columnSpacing: Theme.spaceSmall
+        rowSpacing: Theme.spaceTiny
+        columns: keep.visible && keep.implicitWidth + estimateLabel.implicitWidth + columnSpacing > picker.width ? 1 : 2
         ActionButton {
+            id: keep
             objectName: "keepPassage"
+            Layout.maximumWidth: picker.width
+            wrapLabel: true
             visible: !!picker.original && !picker.protectedText
             enabled: !!picker.pins[picker.key] || !!(passage.selectedText || picker.original).trim()
             text: picker.pins[picker.key] ? qsTranslate("EditMenu", "Undo")
@@ -122,6 +141,7 @@ ColumnLayout {
             onClicked: picker.toggle()
         }
         Label {
+            id: estimateLabel
             Layout.fillWidth: true
             textFormat: Text.PlainText
             text: qsTr("Selected for this summary: %1 · ≈%2 tokens").arg(Object.keys(picker.pins).length).arg(picker.estimate())
@@ -132,6 +152,8 @@ ColumnLayout {
     }
     ActionButton {
         objectName: "protectPassage"
+        Layout.maximumWidth: picker.width
+        wrapLabel: true
         visible: !!picker.original && !picker.pins[picker.key]
             && typeof picker.transcript?.backend?.setContextProtection === "function"
         enabled: !!picker.protectedText || !!(passage.selectedText || picker.original).trim()
@@ -146,7 +168,7 @@ ColumnLayout {
         visible: false
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        color: Theme.text
+        color: Theme.error
         text: qsTranslate("neverd::harness::HarnessController", "Check the selection and reopen the compaction preview.")
     }
 }

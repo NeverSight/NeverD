@@ -100,6 +100,7 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
 
   notes_ = new QTextBrowser(this);
   notes_->setObjectName(QStringLiteral("updateNotes"));
+  notes_->setProperty("readPanel", true);
   notes_->setFrameStyle(QFrame::NoFrame);
   notes_->document()->setDocumentMargin(config::kPdbPromptDialogGroupSpacing);
   layout->addWidget(notes_, 1);

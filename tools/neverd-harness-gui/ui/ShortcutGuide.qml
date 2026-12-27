@@ -59,7 +59,8 @@ SheetDialog {
         if (group === "Git") return "git"
         if (group === files) return "folder"
         if (group === composer) return "edit"
-        if (group === reading || group === emptyComposer) return "outline"
+        if (group === emptyComposer) return "clock"
+        if (group === reading) return "outline"
         if (group === main) return "comment"
         return "options"
     }
@@ -144,31 +145,46 @@ SheetDialog {
         binding(workspace, qsTranslate("WorkspaceSettings", "Workspace settings"), "Ctrl+,"),
         binding(workspace, qsTr("Keyboard shortcuts"), "Ctrl+/")
     ]
-    readonly property string needle: query.text.trim().toLowerCase()
-    readonly property string chord: {
+    function keyMatches(row, index, key, exact) {
+        if (!row.keys[index]) return false
+        const portable = (index ? row.alternate : row.sequence).toLowerCase()
+        const nativeKey = row.keys[index].toLowerCase().replace(/\s/g, "")
+        return exact ? portable === key || nativeKey === key
+                     : portable.includes(key) || nativeKey.includes(key)
+    }
+    function searchTerm(word) {
         // Match both the physical keycap and Qt's portable Return spelling.
-        let key = needle.replace(/\s/g, "").replace("enter", "return").replace("↩", "↵")
+        let key = word.replace(/\s/g, "").replace("enter", "return").replace("↩", "↵")
         if (Qt.platform.os === "osx")
             key = key.replace(/^(?:cmd|command)\+/, "ctrl+")
-        return key
+        // Even in a scoped search Ctrl+S must not match Ctrl+Shift.
+        const exact = bindings.some(row => keyMatches(row, 0, key, true) || keyMatches(row, 1, key, true))
+        return {word, key, exact}
     }
-    function keyMatches(row, index, exact) {
-        if (!chord || !row.keys[index]) return false
-        const portable = (index ? row.alternate : row.sequence).toLowerCase()
-        const nativeKey = row.keys[index].toLowerCase()
-        return exact ? portable === chord || nativeKey === chord
-                     : portable.includes(chord) || nativeKey.includes(chord)
+    readonly property var terms: {
+        const needle = query.text.trim().toLowerCase()
+        if (!needle) return []
+        const whole = searchTerm(needle)
+        if (whole.exact || !/\s/.test(needle)) return [whole]
+        // Keep the spaces around + inside one chord, including a literal Ctrl++.
+        return needle.replace(/\s+\+/g, "+").replace(/([^+])\+\s+/g, "$1+")
+                     .split(/\s+/).map(word => searchTerm(word))
     }
-    // Keep both meanings of the same chord, but not longer chords:
-    // ⌘↵ also occurs inside ⇧⌘↵ and Ctrl+S is a prefix of Ctrl+Shift.
-    readonly property var exactKeys: chord
-        ? bindings.filter(row => keyMatches(row, 0, true) || keyMatches(row, 1, true)) : []
+    function textMatches(text, term) {
+        // "Up" alone is a key, but "scroll up" is an action.
+        return (!term.exact || terms.length > 1) && text.toLowerCase().includes(term.word)
+    }
+    function marksText(text) {
+        return terms.some(term => textMatches(text, term))
+    }
+    function marksKey(row, index) {
+        return terms.some(term => keyMatches(row, index, term.key, term.exact))
+    }
     readonly property var matches: {
-        if (!needle) return bindings
-        if (exactKeys.length) return exactKeys
-        return bindings.filter(row => row.label.toLowerCase().includes(needle)
-            || row.group.toLowerCase().includes(needle)
-            || keyMatches(row, 0, false) || keyMatches(row, 1, false))
+        if (!terms.length) return bindings
+        return bindings.filter(row => terms.every(term =>
+            textMatches(row.label, term) || textMatches(row.group, term)
+            || keyMatches(row, 0, term.key, term.exact) || keyMatches(row, 1, term.key, term.exact)))
     }
     component Keycap: Label {
         id: cap
@@ -189,8 +205,9 @@ SheetDialog {
             radius: Theme.checkRadius
             color: Theme.highContrast ? Theme.content
                  : cap.matched ? Theme.tint(Theme.activityInk, 0.14) : Theme.hover
-            border.width: !Theme.highContrast ? 0 : cap.matched ? 2 : 1
-            border.color: cap.matched ? Theme.filterMatch : Theme.softLine
+            border.width: (Theme.highContrast ? 1 : 0) + (cap.matched ? 1 : 0)
+            border.color: !cap.matched ? Theme.softLine
+                        : Theme.highContrast ? Theme.filterMatch : Theme.tint(Theme.filterMatch, 0.28)
         }
     }
     header: SheetBar {
@@ -254,20 +271,29 @@ SheetDialog {
                         layer.enabled: Theme.clipsGlyph(this, rows)
                         color: Theme.highContrast ? Theme.text
                              : name === "git" ? Theme.resultInk
+                             : name === "clock" ? Theme.draftInk
                              : name === "code" ? Theme.activityInk : Theme.workspaceInk(name)
                     }
                     Label {
-                        Layout.fillWidth: true
+                        objectName: "shortcutGroup"
                         Layout.minimumWidth: 0
-                        topPadding: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
-                        bottomPadding: Theme.spaceTiny
-                        Layout.rightMargin: Theme.spaceSmall
+                        Layout.topMargin: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
+                        Layout.bottomMargin: Theme.spaceTiny
                         text: row.modelData.group
+                        horizontalAlignment: Text.AlignLeft
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         font.pointSize: Theme.smallPointSize
                         font.weight: Font.DemiBold
-                        color: Theme.secondary
+                        color: guide.marksText(text) ? Theme.filterMatch : Theme.secondary
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.topMargin: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
+                        Layout.bottomMargin: Theme.spaceTiny
+                        Layout.rightMargin: Theme.spaceSmall
+                        implicitHeight: 1
+                        color: Theme.sectionLine
                     }
                 }
                 Control {
@@ -294,11 +320,13 @@ SheetDialog {
                     contentItem: RowLayout {
                         spacing: Theme.spaceMedium
                         Label {
+                            objectName: "shortcutAction"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             textFormat: Text.PlainText
                             text: row.modelData.label
-                            color: Theme.text
+                            horizontalAlignment: Text.AlignLeft
+                            color: guide.marksText(text) ? Theme.filterMatch : Theme.text
                             wrapMode: Text.Wrap
                         }
                         // Keep each binding together. Stack alternatives before
@@ -316,7 +344,7 @@ SheetDialog {
                                 id: first
                                 objectName: "shortcutPrimary"
                                 text: row.modelData.keys[0]
-                                matched: guide.keyMatches(row.modelData, 0, guide.exactKeys.length > 0)
+                                matched: guide.marksKey(row.modelData, 0)
                             }
                             Label {
                                 id: slash
@@ -329,7 +357,7 @@ SheetDialog {
                                 id: other
                                 objectName: "shortcutAlternate"
                                 text: row.modelData.keys[1] ?? ""
-                                matched: guide.keyMatches(row.modelData, 1, guide.exactKeys.length > 0)
+                                matched: guide.marksKey(row.modelData, 1)
                                 visible: text.length > 0
                             }
                         }

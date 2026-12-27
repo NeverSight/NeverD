@@ -808,6 +808,19 @@ constexpr const char *kWorkerMessages[] = {
         "QueryDiagnostic",
         "action is \"code\", \"data\", \"string\" or \"undefine\""),
     QT_TRANSLATE_NOOP("QueryDiagnostic",
+                      "analysis section address range overflows"),
+    QT_TRANSLATE_NOOP("QueryDiagnostic",
+                      "analysis section exceeds the image address width"),
+    QT_TRANSLATE_NOOP(
+        "QueryDiagnostic",
+        "analysis section name or range conflicts with a mapped segment"),
+    QT_TRANSLATE_NOOP(
+        "QueryDiagnostic",
+        "analysis section name or range conflicts with a section"),
+    QT_TRANSLATE_NOOP(
+        "QueryDiagnostic",
+        "analysis section names must be nonempty bounded strings"),
+    QT_TRANSLATE_NOOP("QueryDiagnostic",
                       "analyzer must be both, audit or hunt"),
     QT_TRANSLATE_NOOP("QueryDiagnostic",
                       "archive_member is a member's name, id or position"),

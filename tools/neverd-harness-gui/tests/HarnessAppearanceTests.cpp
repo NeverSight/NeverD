@@ -5605,12 +5605,21 @@ private:
         auto *list = find("shortcutList");
         QVERIFY(list && search->hasActiveFocus());
         QVERIFY(search->property("text").toString().isEmpty());
+        const auto allRows = list->property("count").toInt();
         QTest::keyClick(window, Qt::Key_PageDown);
         QTRY_VERIFY(list->property("contentY").toReal() >
                     list->property("originY").toReal());
         search->setProperty("text", "no such shortcut");
         QTRY_COMPARE(list->property("count").toInt(), 0);
         QVERIFY(find("shortcutEmpty"));
+        auto *clear = visibleItem(search, "clearSearch");
+        QVERIFY(clear && waitForFrame(*window));
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            clear->mapToScene(clear->boundingRect().center()).toPoint());
+        QTRY_COMPARE(list->property("count").toInt(), allRows);
+        QVERIFY(search->hasActiveFocus() && !find("shortcutEmpty"));
+        QTRY_COMPARE(list->property("contentY"), list->property("originY"));
         search->setProperty("text", "commands");
         QTRY_COMPARE(list->property("count").toInt(), 1);
         QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
@@ -5670,6 +5679,32 @@ private:
         QVERIFY(primary && other);
         QCOMPARE(primary->property("color"), quietInk);
         QCOMPARE(other->property("color"), hitInk);
+        // Narrow a shared binding by context. A key still has to match
+        // as a chord: Ctrl+S is not a prefix search for Ctrl+Shift.
+        search->setProperty("text", "reading Ctrl + F");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(find("shortcut:Ctrl+F"));
+        QVERIFY(find("shortcutGroup") && find("shortcutAction") &&
+                find("shortcutPrimary"));
+        QCOMPARE(find("shortcutGroup")->property("color"), hitInk);
+        QCOMPARE(find("shortcutAction")->property("color"), quietInk);
+        QCOMPARE(find("shortcutPrimary")->property("color"), hitInk);
+        search->setProperty("text", "Ctrl+S composer");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(find("shortcut:Ctrl+S"));
+        search->setProperty("text", "commands composer");
+        QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        QVERIFY(find("shortcutAction") && find("shortcutPrimary"));
+        QCOMPARE(find("shortcutAction")->property("color"), hitInk);
+        QCOMPARE(find("shortcutPrimary")->property("color"), quietInk);
+        // A literal plus can end a chord before another word. A lone
+        // key name embedded in an action is still searchable as prose.
+        search->setProperty("text", "Ctrl++ reading");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(find("shortcut:Ctrl++"));
+        search->setProperty("text", "scroll up");
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTRY_VERIFY(find("shortcut:PgUp"));
         search->setProperty("text", workspace.shortcutText("Ctrl+Shift+P"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         search->setProperty("text", "ctrl + shift + p");
@@ -10808,6 +10843,165 @@ ChatTranscript {
     QVERIFY(QMetaObject::invokeMethod(find("removeReference:1"), "click"));
     QCOMPARE(removed.size(), 1);
     QCOMPARE(removed[0][0].toInt(), 1);
+  }
+
+  void conversationPreviewsFitAtLargeType_data() {
+    QTest::addColumn<bool>("compact");
+    QTest::newRow("rewind") << false;
+    QTest::newRow("compact") << true;
+  }
+
+  void conversationPreviewsFitAtLargeType() {
+    QFETCH(bool, compact);
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    auto prefs = appearance.preferences();
+    prefs["language"] = "de";
+    prefs["interfacePx"] = appearance.sizes().last();
+    QCOMPARE(appearance.save(prefs), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    // Main.qml's minimum window and the largest size offered in Appearance.
+    // A retained question enables the passage controls without a model call.
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow {
+    width: 800; height: 560
+    font: appearance.interfaceFont
+    function preview(compact) {
+        if (compact) input.showCompaction()
+        else thread.previewBranch("q", true)
+    }
+    ChatTranscript {
+        id: thread
+        width: parent.width; height: parent.height - input.height
+        readonly property string question: "Was ist in dieser Version anders? ".repeat(12)
+        messages: [{id:"q",role:"user",status:"saved",text:question}]
+        backend: QtObject {
+            property bool running: false
+            property bool reviewBusy: false
+            property var progress: []
+            property var contextUsage: ({tokens:12500, trigger:16000, backgroundSummary:"failed"})
+            function previewBranch(id, side) {
+                return {revision:"saved", canRewind:true, kept:1, later:2, excerpt:thread.question}
+            }
+            function previewNextContext(side) {
+                return {revision:"saved", session:"main", focusLimit:100,
+                    sources:[{id:"q",role:"user",number:1,kind:"full",pinKey:"turn",excerpt:thread.question}]}
+            }
+            function compactSelected() { return false }
+            function setContextProtection() { return false }
+        }
+    }
+    ChatComposer {
+        id: input
+        anchors.bottom: parent.bottom
+        width: parent.width; height: 80
+        transcript: thread
+        contextUsage: thread.backend.contextUsage
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/ChatComposer.qml"))
+            .resolved(QUrl("ConversationPreviewTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *sheet = window->findChild<QObject *>(
+        compact ? "compactConversationDialog" : "branchPreview");
+    QVERIFY(sheet);
+    QVERIFY(
+        QMetaObject::invokeMethod(window, "preview", Q_ARG(QVariant, compact)));
+    QTRY_VERIFY(sheet->property("opened").toBool());
+    QVERIFY(waitForFrame(*window));
+    const QRectF bounds(
+        sheet->property("x").toReal(), sheet->property("y").toReal(),
+        sheet->property("width").toReal(), sheet->property("height").toReal());
+    // The popup itself can fit while Qt leaves its action below the window.
+    QQuickItem *accept = nullptr;
+    for (auto *item : sheet->findChildren<QQuickItem *>()) {
+      if (item->isVisible() && item->property("primary").toBool()) {
+        QVERIFY(!accept);
+        accept = item;
+      }
+    }
+    QVERIFY(accept);
+    const auto button = accept->mapRectToScene(accept->boundingRect());
+    QVERIFY2(bounds.contains(button),
+             qPrintable(QString("Action bottom: %1, sheet bottom: %2")
+                            .arg(button.bottom())
+                            .arg(bounds.bottom())));
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    const auto gap = theme->property("spaceSmall").toReal();
+    const QRectF host(QPointF(), window->size());
+    QVERIFY2(host.adjusted(gap, gap, -gap, -gap).contains(bounds),
+             qPrintable(QString("Sheet: %1 x %2")
+                            .arg(bounds.width())
+                            .arg(bounds.height())));
+    if (compact) {
+      auto *field = visibleItem(window->contentItem(), "compactFocus");
+      auto *source = visibleItem(window->contentItem(), "compactSource");
+      auto *preview = visibleItem(window->contentItem(), "compactPassageView");
+      auto *passage = visibleItem(window->contentItem(), "compactPassage");
+      auto *keep = visibleItem(window->contentItem(), "keepPassage");
+      auto *bar = visibleItem(window->contentItem(), "formScrollBar");
+      QVERIFY(field && source && preview && passage && keep && bar);
+      // The selectable viewport should end between lines, not mid-glyph.
+      const auto lines = passage->property("lineCount").toInt();
+      QVERIFY(lines > 2);
+      const auto line = passage->property("contentHeight").toReal() / lines;
+      const auto room = preview->height() -
+                        passage->property("topPadding").toReal() -
+                        passage->property("bottomPadding").toReal();
+      QVERIFY(line > 0 && room >= 2 * line &&
+              qAbs(room - qRound(room / line) * line) <= 1);
+      // Measure against the choice above the passage, so scrolling the
+      // surrounding form doesn't count as moving inside the message.
+      const auto passageTop = [&] {
+        return passage->mapToItem(source, QPointF()).y();
+      };
+      const auto top = passageTop();
+      passage->forceActiveFocus(Qt::TabFocusReason);
+      QVERIFY(QMetaObject::invokeMethod(passage, "select", Q_ARG(int, 0),
+                                        Q_ARG(int, 9)));
+      QTest::keyClick(window, Qt::Key_Tab);
+      QTRY_VERIFY(keep->hasActiveFocus());
+      QTRY_VERIFY(keep->mapToItem(bar, QPointF()).y() >= -1 &&
+                  keep->mapToItem(bar, QPointF()).y() + keep->height() <=
+                      bar->height() + 1);
+      QCOMPARE(accept->mapRectToScene(accept->boundingRect()), button);
+      const auto point = passage->mapToScene({24, 24}).toPoint();
+      QWheelEvent scroll(point, window->mapToGlobal(point), {0, -32}, {},
+                         Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+      QCoreApplication::sendEvent(window, &scroll);
+      QTRY_VERIFY(passageTop() < top);
+      QCOMPARE(passage->property("selectedText").toString().size(), 9);
+
+      // Escape discarded the preview. The same source is still at index
+      // zero, but Keep must no longer target the old, off-screen selection.
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!sheet->property("visible").toBool());
+      QVERIFY(QMetaObject::invokeMethod(window, "preview",
+                                        Q_ARG(QVariant, compact)));
+      QTRY_VERIFY(sheet->property("opened").toBool());
+      QVERIFY(waitForFrame(*window));
+      QVERIFY(passage->property("selectedText").toString().isEmpty());
+      QCOMPARE(passageTop(), top);
+      QCOMPARE(bar->property("position").toReal(), 0.);
+      QVERIFY(field->hasActiveFocus());
+    }
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!sheet->property("visible").toBool());
   }
 
   void branchOnlyAfterPreview() {

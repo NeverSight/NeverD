@@ -11,12 +11,15 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "BidiText.h"
 #include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "IconLabel.h"
 #include "Icons.h"
+#include "KeepTranslated.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -33,6 +36,7 @@
 #include <QSizePolicy>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::gui {
 namespace {
@@ -43,7 +47,6 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
                                    Address last, QWidget *parent)
     : WrappingDialog(parent), SessionRef(session) {
   setObjectName(QStringLiteral("exportDataDialog"));
-  setWindowTitle(tr("Export data"));
   setWindowIcon(icon(QStringLiteral("file_produce")));
   resize(::neverd::limits::gui_config::kExportDataDialogSize);
   setSizeGripEnabled(true);
@@ -63,15 +66,21 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   End->setLayoutDirection(Qt::LeftToRight);
   Format = new QComboBox(this);
   Format->setObjectName(QStringLiteral("exportFormat"));
-  Format->addItems({tr("Hex string"), tr("Spaced hex string"),
-                    tr("C string literal"), tr("C byte array (hex)"),
-                    tr("C byte array (decimal)"), tr("Raw bytes (file only)")});
+  Format->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+  for (int i = Hex; i <= Raw; ++i)
+    Format->addItem(QString());
   Start->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   End->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   Format->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
-  form->addRow(tr("Start address:"), Start);
-  form->addRow(tr("End address (inclusive):"), End);
-  form->addRow(tr("Format:"), Format);
+  const auto addField = [this, form](QWidget *field) {
+    auto *label = new QLabel(this);
+    label->setBuddy(field);
+    form->addRow(label, field);
+    return label;
+  };
+  StartLabel = addField(Start);
+  EndLabel = addField(End);
+  auto *formatLabel = addField(Format);
   layout->addLayout(form);
 
   auto *summary = new QHBoxLayout;
@@ -84,20 +93,25 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   Status->setWordWrap(true);
   Status->setProperty("statusLine", true);
   StatusIcon = new IconLabel({}, this);
-  StatusIcon->setMinimumHeight(Status->fontMetrics().height());
   summary->addWidget(StatusIcon, 0, Qt::AlignTop);
   summary->addWidget(Status, 1);
   layout->addLayout(summary);
   Preview = new QPlainTextEdit(this);
   Preview->setObjectName(QStringLiteral("exportPreview"));
   Preview->setReadOnly(true);
+  Preview->setProperty("readPanel", true);
+  Preview->setTabChangesFocus(true);
   Preview->setLayoutDirection(Qt::LeftToRight);
   Preview->setFont(Theme::instance().codeFont());
+  connect(&Theme::instance(), &Theme::changed, Preview,
+          [this] { Preview->setFont(Theme::instance().codeFont()); });
+  connect(Format, &QComboBox::currentTextChanged, Preview,
+          &QWidget::setAccessibleName);
   layout->addWidget(Preview, 1);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-  Copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+  Copy = buttons->addButton(QString(), QDialogButtonBox::ActionRole);
   Copy->setObjectName(QStringLiteral("exportCopy"));
-  Save = buttons->addButton(tr("Save as..."), QDialogButtonBox::ActionRole);
+  Save = buttons->addButton(QString(), QDialogButtonBox::ActionRole);
   Save->setObjectName(QStringLiteral("exportSave"));
   layout->addWidget(buttons);
   leaveWithoutDefaultButton(*this);
@@ -127,11 +141,47 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   connect(&session, &Session::revisionChanged, this,
           &ExportDataDialog::scheduleRead);
   scheduleRead();
+  // Rename the existing choices in place. Replacing the selection would
+  // discard a save result or reset the reader's position in the preview.
+  keepTranslated(*this, [this, formatLabel] {
+    setWindowTitle(tr("Export data"));
+    StartLabel->setText(tr("Start address:"));
+    EndLabel->setText(tr("End address (inclusive):"));
+    formatLabel->setText(tr("Format:"));
+    Format->setItemText(Hex, tr("Hex string"));
+    Format->setItemText(SpacedHex, tr("Spaced hex string"));
+    Format->setItemText(String, tr("C string literal"));
+    Format->setItemText(HexArray, tr("C byte array (hex)"));
+    Format->setItemText(DecimalArray, tr("C byte array (decimal)"));
+    Format->setItemText(Raw, tr("Raw bytes (file only)"));
+    Copy->setText(tr("Copy"));
+    Save->setText(tr("Save as..."));
+    updateStatusText();
+  });
 }
 
-void ExportDataDialog::setStatus(const QString &text, const QString &glyph) {
+void ExportDataDialog::setStatus(std::function<QString()> text,
+                                 const QString &glyph, const QString &tone) {
+  StatusText = std::move(text);
   StatusIcon->setIcon(icon(glyph));
-  Status->setText(text);
+  setStatusTone(*Status, tone);
+  updateStatusText();
+}
+
+void ExportDataDialog::updateStatusText() {
+  QString text = StatusText();
+  if (Invalid == RangeError::First || Invalid == RangeError::Last) {
+    const auto *label = Invalid == RangeError::First ? StartLabel : EndLabel;
+    text.prepend(label->text() + u' ');
+  }
+  const auto mark = [&](QLineEdit *field, QLabel *label, RangeError bound) {
+    const bool invalid = Invalid == bound || Invalid == RangeError::Both;
+    setStatusTone(*label, invalid ? QStringLiteral("error") : QString());
+    field->setAccessibleDescription(invalid ? text : QString());
+  };
+  mark(Start, StartLabel, RangeError::First);
+  mark(End, EndLabel, RangeError::Last);
+  setStatusMessage(*Status, *StatusIcon, text);
 }
 
 void ExportDataDialog::scheduleRead() {
@@ -142,29 +192,46 @@ void ExportDataDialog::scheduleRead() {
   Copy->setEnabled(false);
   Save->setEnabled(false);
   Preview->clear();
-  setStatus(tr("Reading bytes..."), QStringLiteral("refresh"));
+  Invalid = RangeError::None;
+  setStatus(
+      [this] {
+        return Data.isEmpty()
+                   ? tr("Reading bytes...")
+                   : tr("Reading bytes: %1 / %2").arg(Data.size()).arg(Size);
+      },
+      QStringLiteral("refresh"));
   Debounce.start();
 }
 
-void ExportDataDialog::fail(const QString &message) {
+void ExportDataDialog::fail(std::function<QString()> message,
+                            RangeError error) {
   Ready = false;
   Data.clear();
   Preview->clear();
   Copy->setEnabled(false);
   Save->setEnabled(false);
-  setStatus(message, QStringLiteral("message_warning"));
+  Invalid = error;
+  setStatus(std::move(message), QStringLiteral("message_critical"),
+            error == RangeError::None ? QStringLiteral("error") : QString());
 }
 
 void ExportDataDialog::readRange() {
   const auto first = parseAddress(Start->text());
   const auto last = parseAddress(End->text());
   if (!first || !last || *last < *first) {
-    fail(tr("Enter a valid address range."));
+    fail([] { return tr("Enter a valid address range."); },
+         !first && last   ? RangeError::First
+         : first && !last ? RangeError::Last
+                          : RangeError::Both);
     return;
   }
   if (*last - *first >= ::neverd::limits::gui::kExportDataMaxBytes) {
-    fail(tr("Export takes at most %1 bytes; select a smaller range.")
-             .arg(::neverd::limits::gui::kExportDataMaxBytes));
+    fail(
+        [] {
+          return tr("Export takes at most %1 bytes; select a smaller range.")
+              .arg(::neverd::limits::gui::kExportDataMaxBytes);
+        },
+        RangeError::Both);
     return;
   }
   First = *first;
@@ -197,14 +264,16 @@ void ExportDataDialog::readNext() {
             result.value("encoding").toString() != QLatin1String("hex") ||
             result.value("mapping_status").toString() !=
                 QLatin1String("mapped")) {
-          fail(tr("Cannot read the complete range at %1. Nothing was exported.")
-                   .arg(hexAddress(address)));
+          fail([address] {
+            return tr("Cannot read the complete range at %1. Nothing was "
+                      "exported.")
+                .arg(leftToRight(hexAddress(address)));
+          });
           return;
         }
         Data.append(QByteArray::fromHex(hex));
         if (Data.size() < Size) {
-          Status->setText(
-              tr("Reading bytes: %1 / %2").arg(Data.size()).arg(Size));
+          setStatusMessage(*Status, *StatusIcon, StatusText());
           readNext();
         } else {
           Ready = true;
@@ -213,7 +282,7 @@ void ExportDataDialog::readNext() {
       },
       [this, serial](const QString &, const QString &message) {
         if (serial == Serial)
-          fail(workerDiagnostic(message));
+          fail([message] { return workerDiagnostic(message); });
       });
 }
 
@@ -260,12 +329,15 @@ void ExportDataDialog::updatePreview() {
       std::min(Data.size(), ::neverd::limits::gui::kExportDataPreviewBytes));
   Preview->setPlainText(
       QString::fromLatin1(raw ? shown.toHex(' ').toUpper() : formatted(shown)));
-  setStatus(Data.size() > shown.size()
-                ? tr("%1 bytes ready. Preview shows the first %2.")
-                      .arg(Data.size())
-                      .arg(shown.size())
-                : tr("%1 bytes ready.").arg(Data.size()),
-            QStringLiteral("bytes"));
+  setStatus(
+      [this, count = shown.size()] {
+        return Data.size() > count
+                   ? tr("%1 bytes ready. Preview shows the first %2.")
+                         .arg(Data.size())
+                         .arg(count)
+                   : tr("%1 bytes ready.").arg(Data.size());
+      },
+      QStringLiteral("bytes"), QStringLiteral("match"));
   Copy->setEnabled(!raw);
   Save->setEnabled(true);
 }
@@ -278,12 +350,20 @@ bool ExportDataDialog::saveToFile(const QString &path) {
   const QByteArray output = formatted(Data);
   if (!file.open(QIODevice::WriteOnly) || file.write(output) != output.size() ||
       !file.commit()) {
-    setStatus(tr("Could not save %1: %2").arg(path, file.errorString()),
-              QStringLiteral("message_critical"));
+    setStatus(
+        [path, error = file.errorString()] {
+          return tr("Could not save %1: %2").arg(leftToRight(path), error);
+        },
+        QStringLiteral("message_critical"), QStringLiteral("error"));
     return false;
   }
-  setStatus(tr("Saved %1 bytes to %2").arg(Data.size()).arg(path),
-            QStringLiteral("signatures"));
+  setStatus(
+      [this, path] {
+        return tr("Saved %1 bytes to %2")
+            .arg(Data.size())
+            .arg(leftToRight(path));
+      },
+      QStringLiteral("signatures"));
   return true;
 }
 } // namespace neverd::gui

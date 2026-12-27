@@ -4892,6 +4892,26 @@
         <translation>action 必須為 "code"、"data"、"string" 或 "undefine"。</translation>
     </message>
     <message>
+        <source>analysis section address range overflows</source>
+        <translation>分析區段的位址範圍溢位。</translation>
+    </message>
+    <message>
+        <source>analysis section exceeds the image address width</source>
+        <translation>分析區段超出映像檔的定址範圍。</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a mapped segment</source>
+        <translation>區段名稱與已對應的區段重複，或位址範圍與其重疊。</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a section</source>
+        <translation>區段名稱與現有區段重複，或位址範圍與其重疊。</translation>
+    </message>
+    <message>
+        <source>analysis section names must be nonempty bounded strings</source>
+        <translation>分析區段名稱不可空白，也不可超過長度限制。</translation>
+    </message>
+    <message>
         <source>analyzer must be both, audit or hunt</source>
         <translation>analyzer 必須為 both、audit 或 hunt。</translation>
     </message>
@@ -7021,8 +7041,24 @@ After:
         <translation>虛擬位址：</translation>
     </message>
     <message>
-        <source>Choose a file of 1 byte to %1, a hexadecimal address and a section name. A function needs a name and executable permissions.</source>
-        <translation>請選擇大小為 1 位元組到 %1 的檔案、十六進位位址和區段名稱。函式需要名稱和可執行權限。</translation>
+        <source>File size must be between 1 byte and %1.</source>
+        <translation>檔案大小須介於 1 位元組與 %1 之間。</translation>
+    </message>
+    <message>
+        <source>Enter a section name.</source>
+        <translation>請輸入區段名稱。</translation>
+    </message>
+    <message>
+        <source>Enter a nonzero hexadecimal address starting with 0x.</source>
+        <translation>請輸入以 0x 開頭的非零十六進位位址。</translation>
+    </message>
+    <message>
+        <source>To define a function, select rx or rwx.</source>
+        <translation>若要定義函式，請將權限設為 rx 或 rwx。</translation>
+    </message>
+    <message>
+        <source>Enter a function name.</source>
+        <translation>請輸入函式名稱。</translation>
     </message>
     <message>
         <source>Plugin tasks</source>

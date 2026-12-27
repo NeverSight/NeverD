@@ -4892,6 +4892,26 @@
         <translation>action은 "code", "data", "string" 또는 "undefine"이어야 합니다.</translation>
     </message>
     <message>
+        <source>analysis section address range overflows</source>
+        <translation>분석 섹션의 주소 범위에서 오버플로가 발생했습니다.</translation>
+    </message>
+    <message>
+        <source>analysis section exceeds the image address width</source>
+        <translation>분석 섹션이 이미지의 주소 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a mapped segment</source>
+        <translation>매핑된 세그먼트와 이름이 같거나 주소 범위가 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>analysis section name or range conflicts with a section</source>
+        <translation>기존 섹션과 이름이 같거나 주소 범위가 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>analysis section names must be nonempty bounded strings</source>
+        <translation>분석 섹션 이름은 비워 둘 수 없으며 길이 제한을 초과할 수 없습니다.</translation>
+    </message>
+    <message>
         <source>analyzer must be both, audit or hunt</source>
         <translation>analyzer는 both, audit 또는 hunt여야 합니다.</translation>
     </message>
@@ -7021,8 +7041,24 @@ After:
         <translation>가상 주소:</translation>
     </message>
     <message>
-        <source>Choose a file of 1 byte to %1, a hexadecimal address and a section name. A function needs a name and executable permissions.</source>
-        <translation>1바이트에서 %1 사이의 파일, 16진수 주소와 섹션 이름을 지정하세요. 함수에는 이름과 실행 권한이 필요합니다.</translation>
+        <source>File size must be between 1 byte and %1.</source>
+        <translation>파일 크기는 1바이트 이상 %1 이하여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Enter a section name.</source>
+        <translation>섹션 이름을 입력하세요.</translation>
+    </message>
+    <message>
+        <source>Enter a nonzero hexadecimal address starting with 0x.</source>
+        <translation>0x로 시작하고 0이 아닌 16진수 주소를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>To define a function, select rx or rwx.</source>
+        <translation>함수를 정의하려면 권한을 rx 또는 rwx로 설정하세요.</translation>
+    </message>
+    <message>
+        <source>Enter a function name.</source>
+        <translation>함수 이름을 입력하세요.</translation>
     </message>
     <message>
         <source>Plugin tasks</source>

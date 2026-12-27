@@ -367,7 +367,8 @@ NEVERD_ACTION(EditAddAnalysisSection,
 
 NEVERD_VIEW_ACTION(
     EditExportData, QT_TRANSLATE_NOOP("Actions", "Export data..."), "Shift+E",
-    "save", QT_TRANSLATE_NOOP("Actions", "Copy or save the selected bytes"))
+    "file_produce",
+    QT_TRANSLATE_NOOP("Actions", "Copy or save the selected bytes"))
 
 // Jump.
 NEVERD_VIEW_ACTION(

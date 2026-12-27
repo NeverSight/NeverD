@@ -250,10 +250,14 @@ TextArea {
         objectName: "compactConversationDialog"
         parent: Overlay.overlay
         moveHandle: compactHeading
-        width: Math.min(550, parent ? parent.width - 48 : 550)
+        implicitWidth: Math.max(550, Math.ceil(Theme.baseMetrics.height * 22))
+        width: Math.min(implicitWidth, parent ? parent.width - 48 : implicitWidth)
+        height: Math.min(implicitHeight, parent ? parent.height - 2 * Theme.spaceMedium : implicitHeight)
         modal: true
         focus: true
-        padding: Theme.dialogPadding
+        horizontalPadding: 0
+        topPadding: Theme.spaceSmall
+        bottomPadding: Theme.spaceMedium
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         onAccepted: {
@@ -264,80 +268,110 @@ TextArea {
             else composer.compactRequested()
         }
         onRejected: if (stage === "confirm") composer.compactionAction(run, "cancel")
-        contentItem: ColumnLayout {
-            spacing: Theme.spaceMedium
-            RowLayout {
+        onOpened: {
+            compactBody.scrollToStart()
+            if (compactSelection.visible) compactSelection.focusSummary()
+        }
+        header: RowLayout {
+            spacing: 0
+            SheetHeading {
+                id: compactHeading
+                glyph: composer.compactCommand.icon
+                ink: Theme.workspaceInk(glyph)
+                text: composer.compactCommand.label
                 Layout.fillWidth: true
-                spacing: Theme.spaceSmall
-                SheetHeading {
-                    id: compactHeading
-                    glyph: composer.compactCommand.icon
-                    ink: Theme.workspaceInk(glyph)
-                    text: composer.compactCommand.label
-                    padding: 0
+            }
+            Label {
+                textFormat: Text.PlainText
+                visible: composer.contextUsage.tokens !== undefined
+                text: qsTranslate("ContextMeter", "%1 / %2 tokens").arg(composer.contextUsage.tokens || 0).arg(composer.contextUsage.trigger || 0)
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
+                Layout.maximumWidth: compactBody.availableWidth / 2
+                Layout.rightMargin: Theme.dialogPadding
+                Layout.topMargin: Theme.spaceMedium
+                Layout.bottomMargin: Theme.spaceSmall
+                wrapMode: Text.Wrap
+            }
+        }
+        contentItem: FormScrollView {
+            id: compactBody
+            ColumnLayout {
+                width: compactBody.availableWidth
+                spacing: Theme.spaceMedium
+                Label {
+                    textFormat: Text.PlainText
+                    text: compactDialog.stage === "waiting" ? composer.pendingHint
+                        : qsTr("Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.")
+                    wrapMode: Text.Wrap
                     Layout.fillWidth: true
+                    color: Theme.text
                 }
                 Label {
                     textFormat: Text.PlainText
-                    visible: composer.contextUsage.tokens !== undefined
-                    text: qsTranslate("ContextMeter", "%1 / %2 tokens").arg(composer.contextUsage.tokens || 0).arg(composer.contextUsage.trigger || 0)
-                    color: Theme.secondary
-                    font.pointSize: Theme.smallPointSize
-                    Layout.maximumWidth: compactDialog.availableWidth / 2
+                    visible: !!composer.preview
+                    text: composer.previewStatus
                     wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    color: Theme.secondary
                 }
-            }
-            Label {
-                textFormat: Text.PlainText
-                text: compactDialog.stage === "waiting" ? composer.pendingHint
-                    : qsTr("Summarize earlier messages with the model? This uses tokens. The original conversation stays intact.")
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-                color: Theme.text
-            }
-            Label {
-                textFormat: Text.PlainText
-                visible: !!composer.preview
-                text: composer.previewStatus
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-                color: Theme.secondary
-            }
-            CompactSelection {
-                id: compactSelection
-                Layout.fillWidth: true
-                transcript: composer.transcript
-            }
-            ActionButton {
-                objectName: "branchBeforeCompaction"
-                visible: !!composer.contextUsage.beforeTurnId && !composer.intent
-                text: qsTranslate("ChatTranscript", "Branch before last compaction")
-                glyph: "graph"
-                glyphColor: Theme.resultInk
-                onClicked: {
-                    compactDialog.close()
-                    composer.branchBeforeRequested()
+                CompactSelection {
+                    id: compactSelection
+                    Layout.fillWidth: true
+                    transcript: composer.transcript
+                    outerWheel: compactBody.wheelInput
                 }
-            }
-            ActionButton {
-                visible: !compactSelection.customized && !!composer.contextUsage.canPrepare && !composer.intent
-                    && (!composer.preview || composer.preview === "failed")
-                text: qsTr("Prepare in background (experimental)")
-                onClicked: {
-                    compactDialog.close()
-                    composer.compactionAction(compactDialog.run, "prepare")
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Item { Layout.fillWidth: true }
                 ActionButton {
+                    Layout.maximumWidth: compactBody.availableWidth
+                    wrapLabel: true
+                    objectName: "branchBeforeCompaction"
+                    visible: !!composer.contextUsage.beforeTurnId && !composer.intent
+                    text: qsTranslate("ChatTranscript", "Branch before last compaction")
+                    glyph: "graph"
+                    glyphColor: Theme.resultInk
+                    onClicked: {
+                        compactDialog.close()
+                        composer.branchBeforeRequested()
+                    }
+                }
+                ActionButton {
+                    Layout.maximumWidth: compactBody.availableWidth
+                    wrapLabel: true
+                    visible: !compactSelection.customized && !!composer.contextUsage.canPrepare && !composer.intent
+                        && (!composer.preview || composer.preview === "failed")
+                    text: qsTr("Prepare in background (experimental)")
+                    onClicked: {
+                        compactDialog.close()
+                        composer.compactionAction(compactDialog.run, "prepare")
+                    }
+                }
+            }
+        }
+        footer: ColumnLayout {
+            GridLayout {
+                Layout.fillWidth: false
+                Layout.alignment: Qt.AlignRight
+                Layout.rightMargin: Theme.dialogPadding
+                Layout.bottomMargin: Theme.dialogPadding - Theme.spaceTiny
+                columnSpacing: Theme.spaceSmall
+                rowSpacing: Theme.spaceTiny
+                columns: (dismiss.visible ? dismiss.implicitWidth : 0)
+                         + (cancelRequest.visible ? cancelRequest.implicitWidth : 0)
+                         + (confirm.visible ? confirm.implicitWidth : 0)
+                         + columnSpacing <= compactBody.availableWidth ? 2 : 1
+                ActionButton {
+                    id: dismiss
+                    Layout.alignment: Qt.AlignRight
+                    compactFace: true
                     visible: compactSelection.customized || composer.preview !== "ready"
                     text: compactDialog.stage === "waiting" || composer.preview === "preparing"
                         ? qsTranslate("WindowControl", "Close") : qsTranslate("Main", "Cancel")
                     onClicked: compactDialog.reject()
                 }
                 ActionButton {
+                    id: cancelRequest
+                    Layout.alignment: Qt.AlignRight
+                    compactFace: true
                     visible: compactDialog.stage === "waiting" || composer.preview === "preparing" || (!compactSelection.customized && composer.preview === "ready")
                     text: qsTr("Cancel request")
                     onClicked: {
@@ -346,6 +380,9 @@ TextArea {
                     }
                 }
                 ActionButton {
+                    id: confirm
+                    Layout.alignment: Qt.AlignRight
+                    compactFace: true
                     visible: compactDialog.stage !== "waiting" && composer.preview !== "preparing"
                     text: composer.compactCommand.label; primary: true; onClicked: compactDialog.accept()
                 }

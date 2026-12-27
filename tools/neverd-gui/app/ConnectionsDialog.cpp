@@ -169,6 +169,7 @@ ConnectionsDialog::ConnectionsDialog(Session &session,
   tabs_->setTabIcon(HistoryTab, icon("palette_repeat"));
   catalog_ = new QListWidget(left);
   catalog_->setObjectName("mcpCatalog");
+  catalog_->setProperty("readPanel", true);
   catalog_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   catalog_->setTextElideMode(Qt::ElideMiddle);
   catalogHint_ = emptyStateLabel(*catalog_, {}, rowIcon("mcp"));
@@ -201,6 +202,7 @@ ConnectionsDialog::ConnectionsDialog(Session &session,
   result_ = new QPlainTextEdit(right);
   result_->setObjectName("mcpResult");
   result_->setReadOnly(true);
+  result_->setProperty("readPanel", true);
   result_->setFont(Theme::instance().codeFont());
   rightLayout->addWidget(result_, 1);
   // Keep instructions out of the selectable response and in the UI font.
@@ -509,6 +511,7 @@ void ConnectionsDialog::showSchema() {
     text->setAccessibleName(dialog->windowTitle());
   });
   text->setReadOnly(true);
+  text->setProperty("readPanel", true);
   text->setFont(Theme::instance().codeFont());
   text->setPlainText(
       QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(

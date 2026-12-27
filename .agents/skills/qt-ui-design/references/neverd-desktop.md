@@ -129,6 +129,11 @@ In logical pixels, which Qt scales for the screen.
   widths, use `QFormLayout::WrapLongRows` with fields that keep their
   size hints. Check the full format in every language: the Russian end
   address label once crowded “file only” out of the field.
+- Check a read-only preview at rest, after a click and after Tab. In
+  Export data, update notes and MCP results use the dialog's `readPanel`
+  face, not a code canvas. The viewport must not cover the rounded edge.
+  Keep the quiet click edge and the stronger keyboard or high-contrast
+  outline on the same pixels. Don't retint the main views.
 - Quiet states: a disabled command in a strip dims its icon and label without
   adding a face. Standalone buttons and fields keep a faint plate; a main
   button keeps a faint accent. Commands that cannot apply in the window's
@@ -1336,7 +1341,18 @@ Commands and forms:
   on the form surface, selectable and copyable; focus and high contrast
   retain an outline. Use a disabled dash placeholder with the reason for
   an unknown size, not an empty input or a fabricated zero. Put editable
-  flags together before unsupported ones.
+  flags together before unsupported ones. Check a custom swatch that
+  matches the form itself; edge contrast must not change the stored hue.
+  Disable Default until there is a color to clear.
+- Add analysis section: submit one bad value at a time. Check focus, the
+  accessible reason and the field's label, then edit a different field.
+  Clear the old reason on a relevant change, not on the next keystroke
+  anywhere. Untick Define function and check its label and draft. Try a
+  real overlap too; an engine rejection isn't a missing field.
+- Place the feedback glyph on the first line with `setStatusMessage`.
+  Follow a two-line error with a short one without shrinking the dialog.
+  Check Arabic as well: the font used to draw the actual letters can be
+  taller than the interface font's default metrics.
 - `QFormLayout` centers a label on the first lines of a tall field. String
   literals held every encoding's box in one field, and "Encodings:" stood 7
   pixels below "ASCII". Make each box a row.
@@ -1992,7 +2008,10 @@ replacement and deletion with Cancel as the default.
   longer Save caption and immediately dragging to the minimum. A pending
   status update can hide a stale width. Constrain the horizontal layout,
   not the dialog's width or the height of the wrapping form. Check LTR
-  and RTL with a long format name.
+  and RTL with a long format name. Break each bound separately, then
+  reverse them. Changing format should keep the error and the disabled
+  commands. Change language mid-read and with a selection in the preview;
+  check the same request, selected bytes and scroll position.
 - Filter Shortcuts to zero results and keep the count and Close fully inside
   the footer. In the plugin manager check every command row and its
   status. In plugin menu settings check Restore Defaults, Cancel and OK.
@@ -2144,6 +2163,11 @@ a different hue for each position and a gray row of unrelated commands.
   usage in one row. Use the command's label and glyph. Let the title
   drag the sheet, not the passage or choices. Check a narrow host and
   double-click to recenter. Dismiss without starting a summary.
+- At 800 × 560 with 28 px German text, check the buttons in /compact
+  and /rewind against the host and the sheet. Scroll only the body.
+  Show whole lines in the excerpt, then select text and Tab to Keep.
+  The selection survives focus transfer, not dismissal. Reopen the same
+  message after scrolling both views. Check both offsets and focus.
 - Follow a branch from repository setup through history and remotes.
   Keep the branch sea green. Use blue for working changes and a jade
   check for staged ones, with selection carried by the surface. In
@@ -3471,7 +3495,9 @@ the workbench.
 - Keep shortcut lookup read-only and distinct from command search. Open
   it with **Ctrl+/** (**⌘/** on macOS) from either draft, or **/help** in
   an empty composer. Search by translated action, group, native key glyphs
-  or portable key text. Page through results without moving the transcript.
+  or portable key text. Combine a localized group with a spaced chord
+  (e.g. Reading Ctrl + F). Page through results without moving the
+  transcript or the footer.
   Enter must not run an action. Escape returns to the original selection.
   Use one mark per group, not per binding. Keep a literal slash in
   Ctrl+/; separate native alternatives into adjacent keycaps of the same

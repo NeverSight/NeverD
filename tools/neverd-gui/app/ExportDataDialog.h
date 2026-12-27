@@ -15,6 +15,7 @@
 
 #include <QByteArray>
 #include <QTimer>
+#include <functional>
 
 class QComboBox;
 class QLabel;
@@ -35,20 +36,27 @@ public:
   bool saveToFile(const QString &path);
 
 private:
+  enum class RangeError { None, First, Last, Both };
   void scheduleRead();
   void readRange();
   void readNext();
-  void fail(const QString &message);
+  void fail(std::function<QString()> message,
+            RangeError error = RangeError::None);
   void updatePreview();
-  void setStatus(const QString &text, const QString &glyph);
+  void setStatus(std::function<QString()> text, const QString &glyph,
+                 const QString &tone = {});
+  void updateStatusText();
   QByteArray formatted(const QByteArray &data) const;
 
   Session &SessionRef;
   QLineEdit *Start, *End;
+  QLabel *StartLabel, *EndLabel;
   QComboBox *Format;
   QPlainTextEdit *Preview;
   IconLabel *StatusIcon;
   QLabel *Status;
+  std::function<QString()> StatusText;
+  RangeError Invalid = RangeError::None;
   QPushButton *Copy, *Save;
   QTimer Debounce;
   QByteArray Data;
