@@ -1416,6 +1416,89 @@ int main(void) {
   }
 }
 
+TEST_F(PDBCallTest, ParametersKeepTheirPlaces) {
+  // Each of the first four places is one register, an integer one or a vector
+  // one, and what comes after them is in memory whichever they are.  A record
+  // the code never reads has its place too, and what a last jump through a
+  // pointer leaves in the registers its type does not state is no parameter.
+  const std::string Functions = R"(
+typedef struct Item { int Kind; float Weight; } Item;
+typedef struct Pair { int A, B; } Pair;
+typedef int Handler(Item *, int, long long);
+API float mix(Item *I, float A, float B, int C, int D, float E) {
+  return I->Weight * A + B * (float)C + (float)D - E;
+}
+API float after(float A, Item *I, double B, float C, Item *J, int D) {
+  J->Kind = D;
+  return (float)(I->Weight + A + B) * C;
+}
+API int ignores(Item *I, int A, int B, int C, Pair Unused) {
+  return I->Kind + A * B + C;
+}
+API int hands(Handler *const *H, Item *I, float W, int N) {
+  if (I->Weight == W)
+    return N;
+  return (*H)(I, N, (long long)N * N);
+}
+API int uses(Item *I, Handler *const *H, int N, float F) {
+  Pair P = {N, 3};
+  I->Weight = mix(I, F, F + 1, N, 5, F * 2);
+  I->Weight += after(F, I, F + 2, 3, I, N + 1);
+  return ignores(I, N, 2, 3, P) + hands(H, I, F, N);
+}
+)";
+  build("extern \"C\" {\nint _fltused = 1;\n"
+        "#define API __declspec(dllexport) __declspec(noinline)\n" +
+        Functions + "}\n");
+  if (HasFailure())
+    return;
+  const std::vector<std::string> Names = {"mix", "after", "ignores", "hands",
+                                          "uses"};
+  std::string Main;
+  for (const std::string &Name : Names)
+    Main += "#define " + Name + " original_" + Name + "\n";
+  Main += "#define API static __attribute__((noinline))\n" + Functions;
+  for (const std::string &Name : Names)
+    Main += "#undef " + Name + "\n";
+  Main += R"(
+int uses(Item *, Handler *const *, int, float);
+static int handled(Item *I, int N, long long Square) {
+  return I->Kind * 1000 + N * 10 + (int)Square;
+}
+int main(void) {
+  Handler *const Handlers[] = {handled};
+  for (int N = -9; N < 12; N += 4) {
+    const float F = (float)N * 0.75f;
+    Item A = {N, F + 0.5f}, B = A;
+    if (uses(&A, Handlers, N, F) != original_uses(&B, Handlers, N, F) ||
+        A.Kind != B.Kind || A.Weight != B.Weight)
+      return 1;
+  }
+  return 0;
+}
+)";
+  runViews(Names, Main, "");
+  const std::pair<const char *, const char *> Headings[] = {
+      {"mix", "float mix(Item* I, float A, float B, int32_t C, int32_t D, "
+              "float E) {"},
+      {"after", "float after(float A, Item* I, double B, float C, Item* J, "
+                "int32_t D) {"},
+      {"ignores", "int32_t ignores(Item* I, int32_t A, int32_t B, int32_t C, "
+                  "uint64_t unread4) {"},
+      {"hands", "int32_t hands(int32_t (**H)(Item*, int32_t, int64_t), Item* "
+                "I, float W, int32_t N) {"}};
+  for (const auto &[Name, Heading] : Headings) {
+    const std::string Text = body(view(Name));
+    EXPECT_EQ(Text.substr(0, Text.find('\n')), Heading) << Text;
+    // The other route has them too, but for the one nobody reads.
+    const std::string LLVM = body(view(Name, "--llvm"));
+    EXPECT_EQ(std::count(LLVM.begin(), LLVM.begin() + LLVM.find('\n'), ',') +
+                  (Name == std::string("ignores")),
+              std::count(Heading, Heading + std::strlen(Heading), ','))
+        << LLVM;
+  }
+}
+
 TEST_F(PDBCallTest, AVariadicFunctionTakesItsNamedParametersAndTheRest) {
   // Such a function stores the registers of its variable arguments, which it
   // then reads in memory.  Neither the guard in one's frame nor the probe that

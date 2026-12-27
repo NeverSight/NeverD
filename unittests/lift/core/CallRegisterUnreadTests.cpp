@@ -753,6 +753,38 @@ TEST(CallRegisterUnread, AStatedParameterNobodyReadsIsNoReadOfTheCaller) {
   }
 }
 
+TEST(CallRegisterUnread, AStatedTypeSaysWhatALastJumpHandsOn) {
+  // The callee reads one register and leaves through a pointer.  Its code does
+  // not tell what the routine there reads, so nothing is known of its other
+  // registers but by its type: that names a second one, and no third.
+  constexpr va_t Caller = 0x1000, Callee = 0x2000;
+  constexpr unsigned First = x86reg::RCX / 8, Second = x86reg::RDX / 8,
+                     Third = x86reg::R8 / 8;
+  constexpr auto Arguments = (GPRFamilyMask{1} << First) |
+                             (GPRFamilyMask{1} << Second) |
+                             (GPRFamilyMask{1} << Third);
+  RegisterStep Read, Jump, Call;
+  Read.Reads[First] = 8;
+  Jump.UnknownTailCall = true;
+  Call.Callee = Callee;
+  auto Leaves = body({Read, Jump});
+  Leaves.UnknownEntryReads = true;
+  const auto Passes = body({Call});
+  const LocalRegisterEffectRefs Bodies{{Caller, &Passes}, {Callee, &Leaves}};
+
+  const auto Alone = solveCallRegisterEffects(Bodies, Arguments, Arguments);
+  EXPECT_FALSE(Alone.EntryReads.count(Callee));
+
+  StatedCallRegisters Stated;
+  Stated.Parameters[First] = 8;
+  Stated.Parameters[Second] = 4;
+  const auto Known = solveCallRegisterEffects(Bodies, Arguments, Arguments, {},
+                                              {}, {}, {}, {{Callee, Stated}});
+  ASSERT_TRUE(Known.EntryReads.count(Callee));
+  EXPECT_EQ(Known.EntryReads.at(Callee), Stated.Parameters);
+  EXPECT_EQ(Known.EntryReads.at(Caller), Stated.Parameters);
+}
+
 TEST(CallRegisterUnread, AStatedVariadicFunctionNamesItsFixedParameters) {
   // The callee's code looks as if it took three arguments and variable ones
   // after them, and its type names two.  What it reads past those is what a

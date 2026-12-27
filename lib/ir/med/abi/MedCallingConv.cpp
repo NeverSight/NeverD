@@ -1115,10 +1115,20 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // Count the leading integer parameter registers already recovered. The
   // position of a stack word accounts for the preceding register slots,
   // but does not by itself prove that the function reads those registers.
+  // A positional convention's slot can hold a floating argument in its vector
+  // register instead. O32 numbers those registers by argument, not by slot.
+  const bool Positional = Convention && Convention->PositionalArgumentSlots &&
+                          !isMIPSO32(TargetArch) && !GoRegisters &&
+                          !Func.StackArgumentsOnly;
+  const auto HoldsSlot = [&](const MedVar &P, int I) {
+    return P.RegOff == ParamRegs[I] ||
+           (Positional && static_cast<size_t>(I) < TRI.FPParamRegs.size() &&
+            P.RegOff == TRI.FPParamRegs[I]);
+  };
   int Leading = 0;
   for (int I = 0; I < MaxRegArgs && I < static_cast<int>(Func.Params.size());
        ++I) {
-    if (Func.Params[I].RegOff != ParamRegs[I])
+    if (!HoldsSlot(Func.Params[I], I))
       break;
     ++Leading;
   }
@@ -1573,17 +1583,25 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
     // just a stack word and a MEMORY-class aggregate passed on the stack
     // while some integer registers are still free.
     const bool MayForward = !HasRegParam && containsCall(Func);
-    std::vector<MedVar> Pad;
-    for (int I = Leading; I < MaxRegArgs; ++I) {
+    for (int I = Leading, At = Leading; I < MaxRegArgs; ++I, ++At) {
+      // A slot whose vector register brings the argument has its parameter.
+      const auto Held =
+          Positional
+              ? std::find_if(Func.Params.begin() + At, Func.Params.end(),
+                             [&](const MedVar &P) { return HoldsSlot(P, I); })
+              : Func.Params.end();
+      if (Held != Func.Params.end()) {
+        std::rotate(Func.Params.begin() + At, Held, Held + 1);
+        continue;
+      }
       MedVar P;
       P.Kind = MedVar::Param;
       P.Id = MayForward ? I : -1;
       P.RegOff = ParamRegs[I];
       P.Size = TRI.FullRegWidth;
       P.TheArch = TargetArch;
-      Pad.push_back(P);
+      Func.Params.insert(Func.Params.begin() + At, P);
     }
-    Func.Params.insert(Func.Params.begin() + Leading, Pad.begin(), Pad.end());
   }
 
   const int StackParamBegin = static_cast<int>(Func.Params.size());

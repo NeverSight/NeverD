@@ -6528,12 +6528,17 @@ HighCWriter::unreadDeclaredParams(const HighFunc &Func) const {
             (Type->Kind == NdTypeKind::Float &&
              (Type->Size == sizeof(float) || Type->Size == sizeof(double))));
   };
+  // Win64 passes any argument in one position, a record as its bytes or as
+  // the address of a copy.
+  const bool OnePosition =
+      Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   int Last = -1;
   for (const size_t PI : emittedParamIndices(Func)) {
     const DebugParamBinding &B = ParamBindings[PI];
     if (B.Result)
       continue;
-    if (B.Index < 0 || !B.Whole || !Scalar(Func.Params[PI].Type))
+    if (B.Index < 0 ||
+        (!OnePosition && (!B.Whole || !Scalar(Func.Params[PI].Type))))
       return {};
     Last = std::max(Last, B.Index);
   }
@@ -6542,7 +6547,9 @@ HighCWriter::unreadDeclaredParams(const HighFunc &Func) const {
        Index < DebugFn->Params.size(); ++Index) {
     // Placement already accounts for independent integer and FP banks. An
     // unread floating suffix is still part of the declared interface.
-    if (!Scalar(DebugFn->Params[Index].second))
+    const TypeRef &Declared = DebugFn->Params[Index].second;
+    if (!Scalar(Declared) && !(OnePosition && Declared && Declared->Size &&
+                               Declared->Kind == NdTypeKind::Struct))
       return {};
     Unread.push_back(Index);
   }
@@ -6555,6 +6562,15 @@ TypeRef HighCWriter::unreadDeclaredParamType(const HighFunc &Func,
   if (!DebugFn || Index >= DebugFn->Params.size())
     return nullptr;
   const TypeRef &Declared = DebugFn->Params[Index].second;
+  // A record's position holds its bytes, or the address of its copy.
+  if (Declared && Declared->Kind == NdTypeKind::Struct && !Declared->IsEnum) {
+    const uint16_t Word = pointerBytes(Opts.TheArch);
+    return NdType::makeInt(Declared->Size < Word &&
+                                   llvm::isPowerOf2_32(Declared->Size)
+                               ? Declared->Size
+                               : Word,
+                           false);
+  }
   if (Declared)
     Dbg->completeType(Declared);
   if (TypeRef Display = Declared; Display && hasCValueLayout(Display))

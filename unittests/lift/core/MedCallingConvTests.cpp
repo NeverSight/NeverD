@@ -1176,6 +1176,11 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
     const bool StackFollowsUsedRegisters = Architecture == Arch::X86;
     const int64_t StackBase =
         StackFollowsUsedRegisters ? 4 : Layout.EntryStackBase;
+    // MIPS N32 and N64 give an argument one slot, which its register in
+    // either file holds.
+    const bool SharedSlots =
+        Architecture == Arch::MIPS64 || Architecture == Arch::MIPS64EL ||
+        Architecture == Arch::MIPS64N32 || Architecture == Arch::MIPS64N32EL;
     for (const unsigned FPCount : {0u, 1u, unsigned(FPRegisters.size())})
       for (const bool PartialIntegerPrefix : {false, true}) {
         // cdecl/fastcall pass floating arguments on the stack.
@@ -1197,7 +1202,10 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
           P.Kind = MedVar::Param;
           F.Params.push_back(P);
         }
-        for (unsigned I = 0; I < FPCount; ++I) {
+        const unsigned FirstFP = SharedSlots && PartialIntegerPrefix ? 1 : 0;
+        const unsigned EndFP =
+            std::min(FirstFP + FPCount, unsigned(FPRegisters.size()));
+        for (unsigned I = FirstFP; I < EndFP; ++I) {
           auto P = reg(200 + I, 0, 8, FPRegisters[I], Architecture);
           P.Kind = MedVar::Param;
           F.Params.push_back(P);
@@ -1216,8 +1224,13 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
         const int RegisterSlots = StackFollowsUsedRegisters
                                       ? int(PartialIntegerPrefix)
                                       : int(Layout.Registers.size());
-        const int StackPosition = RegisterSlots + int(FPCount);
+        const int StackPosition =
+            RegisterSlots + (SharedSlots ? 0 : int(FPCount));
         ASSERT_EQ(F.Params.size(), unsigned(StackPosition + 1));
+        for (unsigned I = 0; SharedSlots && I < Layout.Registers.size(); ++I)
+          EXPECT_EQ(F.Params[I].RegOff, I >= FirstFP && I < EndFP
+                                            ? FPRegisters[I]
+                                            : Layout.Registers[I]);
         ASSERT_EQ(F.MutableStackParamHomes.size(), 1u);
         EXPECT_EQ(F.MutableStackParamHomes[0].first, StackPosition);
         EXPECT_EQ(F.MutableStackParamHomes[0].second, StackBase);
@@ -1227,6 +1240,45 @@ TEST(MedCallingConvStackParams, MutableHomesFollowEveryRegisterParameter) {
         EXPECT_EQ(F.Params.back().Id, RegisterSlots);
         EXPECT_EQ(B.Ops[B.Ops.size() - 2].Opcode, NdOp::LOAD);
       }
+  }
+}
+
+TEST(MedCallingConvStackParams, ASlotIsHeldByOneRegisterOfEitherFile) {
+  // Floating arguments in the second and the last slot, found before the
+  // integer ones, and a stack argument after them: the slots between them are
+  // the only ones an integer register can hold.
+  for (const auto &[Architecture, Format] :
+       {std::pair{Arch::X64, BinaryFormat::COFF},
+        std::pair{Arch::MIPS64EL, BinaryFormat::ELF}}) {
+    SCOPED_TRACE(int(Architecture));
+    const auto &TRI = getTargetRegInfo(Architecture);
+    const auto Layout = TRI.integerArgumentLayout(Format);
+    const auto FPRegisters = TRI.floatingParamRegs(Format);
+    const unsigned Slots = Layout.Registers.size(), Last = Slots - 1;
+    ASSERT_GE(FPRegisters.size(), Slots);
+    const auto AddressBytes = TRI.addressRegisterBytes();
+    MedFunc F;
+    F.Blocks.resize(1);
+    auto &B = F.Blocks[0];
+    const auto SP = reg(1, 0, AddressBytes, TRI.StackPointer, Architecture);
+    addLiveIn(B, SP);
+    for (const unsigned I : {1u, Last}) {
+      auto P = reg(200 + I, 0, 8, FPRegisters[I], Architecture);
+      P.Kind = MedVar::Param;
+      F.Params.push_back(P);
+    }
+    const auto Address = temp(2, 0, AddressBytes, Architecture);
+    B.Ops.push_back(
+        binary(NdOp::INT_ADD, Address, SP,
+               MedVar::makeConst(Layout.EntryStackBase, AddressBytes)));
+    B.Ops.push_back(unary(NdOp::LOAD, temp(3, 0, 8, Architecture), Address));
+    med_calling_conv_detail::detectStackParams(F, Architecture, Format);
+    ASSERT_EQ(F.Params.size(), Slots + 1);
+    for (unsigned I = 0; I < Slots; ++I)
+      EXPECT_EQ(F.Params[I].RegOff,
+                I == 1 || I == Last ? FPRegisters[I] : Layout.Registers[I]);
+    EXPECT_EQ(F.Params.back().RegOff, kNoParamReg);
+    EXPECT_EQ(F.Params.back().Id, int(Slots));
   }
 }
 

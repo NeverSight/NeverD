@@ -3393,7 +3393,8 @@ CallRegisterSummaries solveCallRegisterEffects(
   // Entry reads, also a least fixed point: a callee's reads only grow a
   // caller's.  A body we do not fully know has none, and neither does one
   // that tail-calls code whose reads are unknown: that code receives this
-  // function's incoming registers.
+  // function's incoming registers.  Where the source states the parameters,
+  // they are all those registers hold.
   std::set<va_t> UnknownReads;
   auto TailCallsUnknownImport = [&](const LocalRegisterEffect &Effect) {
     return llvm::any_of(Effect.Blocks, [&](const RegisterBlock &Block) {
@@ -3408,14 +3409,15 @@ CallRegisterSummaries solveCallRegisterEffects(
     });
   };
   for (const auto &[Entry, Effect] : Funcs)
-    if (!FixedEntryReads.count(Entry) &&
+    if (!FixedEntryReads.count(Entry) && !Stated.count(Entry) &&
         (Effect->Incomplete || Effect->UnknownEntryReads ||
          TailCallsUnknownImport(*Effect)))
       UnknownReads.insert(Entry);
   for (bool Changed = true; Changed;) {
     Changed = false;
     for (const auto &[Entry, Effect] : Funcs) {
-      if (UnknownReads.count(Entry) || FixedEntryReads.count(Entry))
+      if (UnknownReads.count(Entry) || FixedEntryReads.count(Entry) ||
+          Stated.count(Entry))
         continue;
       const bool ForwardsToUnknown =
           llvm::any_of(Effect->Blocks, [&](const RegisterBlock &Block) {
@@ -3534,11 +3536,12 @@ CallRegisterSummaries solveCallRegisterEffects(
         Unknown != CertainReads.end() ? Unknown->second : Reads[Solved[I]];
     GPRReadWidths Next = Widths;
     const auto Known = Stated.find(Solved[I]);
-    joinReads(Next, entryLiveWidths(*Funcs.at(Solved[I]), Writes, Reads,
-                                    VolatileFamilies, ArgumentFamilies,
-                                    DispatchThunks, VectorArgumentCallees,
-                                    CertainReads, Unknown != CertainReads.end(),
-                                    Result.EntryStackArgs, VariadicImports));
+    joinReads(Next, entryLiveWidths(
+                        *Funcs.at(Solved[I]), Writes, Reads, VolatileFamilies,
+                        ArgumentFamilies, DispatchThunks, VectorArgumentCallees,
+                        CertainReads,
+                        Unknown != CertainReads.end() || Known != Stated.end(),
+                        Result.EntryStackArgs, VariadicImports));
     if (Known != Stated.end())
       for (unsigned Family = 0; Family < Next.size(); ++Family)
         if ((Known->second.Variable >> Family) & 1)
