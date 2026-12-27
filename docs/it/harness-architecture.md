@@ -120,6 +120,10 @@ In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valu
 
 **Nuovi compiti, 4 cicli (lettura sequenziale → riferimento precompilato).** Su 128 coppie, le risposte corrette passano da 109 a 111, con 106 esiti positivi al controllo rigoroso per gruppo. Il P90 sale da 9,726 a 10,013 s e il consumo da 355.694 a 361.934 token. Nelle 32 ricerche dirette i controlli superati scendono da 26 a 25. Due risposte corrette citano il numero di record sbagliato. Non sono stati ripetuti i cinque casi precedenti.
 
+**Identificativi comuni alle due colonne (disattivato per impostazione predefinita).** Se un identificativo compare in entrambe le colonne, [`--role-read-study`](../../tools/neverd-harness/README.md#separating-overlapping-lookup-roles) indica, nell’ordine del file, dove cercare la chiave e dove leggere il valore sulla stessa riga. Il riferimento va sempre dalla chiave al valore. Spetta al modello trovare il numero del record e il valore. Un riferimento non valido non supera il controllo rigoroso. Solo una contraddizione dimostrata giustifica il riesame.
+
+**Nuovi compiti, 4 cicli (lettura sequenziale → indicazioni sulle colonne).** Su 256 turni: risposte esatte 106/128 → 115/128, controlli rigorosi superati 101/128 → 108/128, P90 12,311 → 11,209 s e consumo di 373.016 → 384.383 token su 126 coppie confrontabili. Con identificativi comuni: controlli rigorosi superati 14/20 → 18/20. In sei coppie solo la versione di controllo ha superato la verifica rigorosa. È aumentato anche il consumo di token. L’opzione resta disattivata per impostazione predefinita.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Condividere gli strumenti non significa condividere il progetto
