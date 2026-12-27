@@ -156,6 +156,12 @@ The default channel is nightly. Pin a channel or a published tag with `NEVERD_CH
 
 The macOS CLI package is currently unsigned. If Gatekeeper blocks `neverd`, clear the quarantine attribute with `xattr -dr com.apple.quarantine ~/.neverd`, or use the extracted directory path. `install.sh` also runs that `xattr` command on macOS when `xattr` is available.
 
+**Using an AI assistant:** Paste the path printed after `AI skill:` into a prompt like this:
+
+> Read `<path-to-SKILL.md>` and show me how to identify a binary’s format and architecture with NeverD.
+
+If you unpacked the archive manually, use `bin/skills/neverd-cli/SKILL.md` under the extracted directory. Keep `references/` next to the file. The installer does not register the skill or change your assistant’s settings.
+
 <!-- i18n-section: building -->
 
 ## Building

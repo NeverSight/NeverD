@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local HTTP fixture tests for install.sh."""
+"""Local release fixture tests for install.sh."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def host_asset(release_id: str) -> str:
     return f"neverd-{release_id}-cli-linux-{arch}.tar.xz"
 
 
-def make_cli_archive(path: Path, release_id: str) -> None:
+def make_cli_archive(path: Path, release_id: str, *, include_skill: bool = True) -> None:
     root = f"neverd-{release_id}-cli-fixture"
     with tarfile.open(path, "w:xz") as archive:
         payload = b"#!/bin/sh\necho neverd-cli\n"
@@ -52,6 +52,8 @@ def make_cli_archive(path: Path, release_id: str) -> None:
         archive.addfile(info, io.BytesIO(payload))
         content = release_id.encode()
         for name in ("README.md", *cli_companions()):
+            if not include_skill and name.startswith("bin/skills/"):
+                continue
             member = tarfile.TarInfo(f"{root}/{name}")
             member.size = len(content)
             archive.addfile(member, io.BytesIO(content))
@@ -70,7 +72,7 @@ class InstallShTests(unittest.TestCase):
         release_id = "3389.9.9-nightly.20261225"
         asset = host_asset(release_id)
         with tempfile.TemporaryDirectory(prefix="neverd-install-sh-") as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             archive = root / asset
             make_cli_archive(archive, release_id)
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -106,18 +108,20 @@ class InstallShTests(unittest.TestCase):
 
             origin = self.serve(Handler)
             Handler.origin = origin
-            install_dir = root / "prefix"
+            install_dir = root / "NeverD CLI"
             make_previous_install(install_dir)
             (install_dir / "plugins").mkdir(parents=True)
             (install_dir / "plugins" / "keep.txt").write_text("keep\n", encoding="utf-8")
             env = os.environ.copy()
             env["HOME"] = str(root / "home")
             Path(env["HOME"]).mkdir()
-            env["NEVERD_INSTALL_DIR"] = str(install_dir)
+            env["CODEX_HOME"] = str(root / "home/.codex")
+            env["NEVERD_INSTALL_DIR"] = install_dir.name
+            env.pop("NEVERD_VERSION", None)
             env["NEVERD_CHANNEL"] = "nightly"
             env["NEVERD_NO_MODIFY_PATH"] = "1"
             env["NEVERD_UPDATE_MANIFEST_URL"] = f"{origin}/update-manifest.json"
-            result = subprocess.run(["sh", str(INSTALLER)], env=env,
+            result = subprocess.run(["sh", str(INSTALLER)], cwd=root, env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -128,6 +132,28 @@ class InstallShTests(unittest.TestCase):
             self.assertEqual((install_dir / "plugins" / "keep.txt").read_text(encoding="utf-8"),
                              "keep\n")
             self.assertIn("Checksum verified.", result.stdout)
+            skill = install_dir / "bin/skills/neverd-cli/SKILL.md"
+            self.assertIn(f"AI skill: {skill}", result.stdout.splitlines())
+            self.assertFalse((root / "home/.agents").exists())
+            self.assertFalse((root / "home/.codex").exists())
+
+    def test_pinned_release_without_skill_omits_hint(self):
+        release_id = "3389.0.1"
+        with tempfile.TemporaryDirectory(prefix="neverd-install-legacy-") as directory:
+            root = Path(directory)
+            release = root / f"v{release_id}"
+            release.mkdir()
+            archive = release / host_asset(release_id)
+            make_cli_archive(archive, release_id, include_skill=False)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            (release / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+            env = dict(os.environ, HOME=str(root), NEVERD_VERSION=release_id, NEVERD_CHANNEL="stable",
+                       NEVERD_DOWNLOAD_BASE=root.as_uri(), NEVERD_NO_MODIFY_PATH="1")
+            env.pop("NEVERD_INSTALL_DIR", None)
+            result = subprocess.run(["sh", str(INSTALLER)], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((root / ".neverd/bin/neverd").is_file())
+            self.assertNotIn("AI skill:", result.stdout)
 
     def test_rejects_checksum_mismatch(self):
         release_id = "3389.9.8-nightly.20261225"
@@ -173,6 +199,7 @@ class InstallShTests(unittest.TestCase):
             install_dir = root / "prefix"
             make_previous_install(install_dir)
             env["NEVERD_INSTALL_DIR"] = str(install_dir)
+            env.pop("NEVERD_VERSION", None)
             env["NEVERD_NO_MODIFY_PATH"] = "1"
             env["NEVERD_UPDATE_MANIFEST_URL"] = f"{origin}/update-manifest.json"
             result = subprocess.run(["sh", str(INSTALLER)], env=env,
@@ -180,6 +207,7 @@ class InstallShTests(unittest.TestCase):
                                     text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("checksum verification failed", result.stderr)
+            self.assertNotIn("AI skill:", result.stdout)
             for name in ("bin/neverd", "bin/neverd-cil", *cli_companions()):
                 self.assertEqual((install_dir / name).read_bytes(), b"old", name)
 

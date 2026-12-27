@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
+<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
 
 <div align="center">
 
@@ -157,6 +157,12 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 Канал по умолчанию — nightly. Закрепите канал или опубликованный тег через `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`. После установки `neverd update` загружает CLI-архив для этой установки.
 
 Пакет CLI для macOS сейчас не подписан. Если Gatekeeper блокирует `neverd`, снимите атрибут карантина командой `xattr -dr com.apple.quarantine ~/.neverd` или укажите путь к распакованному каталогу. `install.sh` также выполняет эту команду `xattr` в macOS, если доступна `xattr`.
+
+**Работа с ИИ-ассистентом:** скопируйте путь, указанный после `AI skill:`, и вставьте его в запрос, например:
+
+> Прочитай `<path-to-SKILL.md>` и покажи, как с помощью NeverD определить формат и архитектуру двоичного файла.
+
+Если вы распаковали архив вручную, используйте `bin/skills/neverd-cli/SKILL.md` в каталоге распаковки. Оставьте папку `references/` рядом с этим файлом. Установщик не регистрирует навык и не меняет настройки ассистента.
 
 <!-- i18n-section: building -->
 

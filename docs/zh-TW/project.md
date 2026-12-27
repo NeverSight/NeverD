@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
+<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
 
 <div align="center">
 
@@ -157,6 +157,12 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 預設通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已發佈標籤。安裝後，`neverd update` 會下載適用於此安裝的 CLI 封存。
 
 macOS CLI 套件目前未簽署。如果 Gatekeeper 阻止執行 `neverd`，請用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔離屬性，或改用解壓目錄路徑。當系統提供 `xattr` 時，`install.sh` 也會在 macOS 上執行該 `xattr` 命令。
+
+**使用 AI 助理：** 安裝成功後，請用 `AI skill:` 這一行顯示的路徑取代下方的預留位置：
+
+> 請閱讀 `<path-to-SKILL.md>`，告訴我如何用 NeverD 查看二進位檔案的格式和架構。
+
+若是手動解壓縮，請使用解壓縮目錄下的 `bin/skills/neverd-cli/SKILL.md`，並保留同一層的 `references/` 目錄。安裝指令碼不會自動註冊 Skill，也不會變更 AI 助理的設定。
 
 <!-- i18n-section: building -->
 

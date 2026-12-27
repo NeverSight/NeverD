@@ -269,6 +269,10 @@ public static class NeverDInstallerEnvironment {
             $env:PATH = Get-NeverDPath $env:PATH $binDir
         }
         Write-Host "Installed NeverD $($resolved.Tag) CLI. Run: neverd --version"
+        $skillPath = Join-Path $binDir 'skills/neverd-cli/SKILL.md'
+        if (Test-Path -LiteralPath $skillPath -PathType Leaf) {
+            Write-Host "AI skill: $skillPath"
+        }
         Write-Host "Update later with the same installer, or run: neverd update"
         if ($NoModifyPath) { Write-Host "PATH was not modified. Executable: $(Join-Path $binDir 'neverd.exe')" }
         else { Write-Host 'PATH is ready in this session. New applications will inherit the updated user PATH.' }
