@@ -37,8 +37,10 @@ from ChatEffortTasks import (  # noqa: E402
     READ_CHAIN_TASKS,
     READ_REVIEW_TASKS,
     RELATIONAL_READ_TASKS,
+    ROLE_READ_TASKS,
     SELECTIVE_TASKS,
     SEMANTIC_READ_TASKS,
+    SHARED_ROLE_TASKS,
     TASKS,
     TRIAL_TASKS,
     Task,
@@ -669,6 +671,15 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             instructions = offer["request"]["instructions"]
             live.check("[[cite:<record>|" in instructions and "|<value>]]" in instructions)
             evidence["citationAnchored"] = True
+            if c.effort_budget.get("readRoles") is True:
+                shared = offer["effort"].get("readRoles")
+                live.check(type(shared) is bool)
+                if shared:
+                    source, target = dimensions["sourceColumn"], dimensions["targetColumn"]
+                    live.check(f"Match only C{source}." in instructions)
+                    live.check(f"Reply with C{target} verbatim." in instructions)
+                    live.check(instructions.endswith("|<value>]]"))
+                evidence["roleCue"] = shared
     menus = [v for v in events if v["kind"] == "read_choice_set"]
     if menus:
         live.check(len(menus) == 1 and checks and checks[0]["clauses"] > 1)
@@ -1046,7 +1057,7 @@ def serial_read_policy(model, route):
 
 def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False, graph=False, binding=False, citation=False, anchor=False):
+                       choice=False, graph=False, binding=False, citation=False, anchor=False, roles=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -1060,6 +1071,7 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if local:
         policy["localRead"] = True
     prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    anchor = anchor or roles
     citation = citation or anchor
     binding = binding or citation
     graph = graph or binding
@@ -1102,6 +1114,9 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if anchor:
         policy["readAnchor"] = True
         prior = CITATION_READ_TASKS
+    if roles:
+        policy["readRoles"] = True
+        prior = ANCHOR_READ_TASKS
     observed = 0
     for task in prior:
         if not task.turns[0].reads:
@@ -1167,12 +1182,13 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
 
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False, graph=False, binding=False, citation=False, anchor=False):
+                       choice=False, graph=False, binding=False, citation=False, anchor=False, roles=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
     if relations:
         tasks, local = RELATIONAL_READ_TASKS, True
+    anchor = anchor or roles
     citation = citation or anchor
     binding = binding or citation
     graph = graph or binding
@@ -1191,6 +1207,8 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     tasks = BINDING_READ_TASKS if binding else GRAPH_READ_TASKS
                     if citation:
                         tasks = ANCHOR_READ_TASKS if anchor else CITATION_READ_TASKS
+                    if roles:
+                        tasks = ROLE_READ_TASKS
         local = True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
@@ -1207,14 +1225,18 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
     files = [r for r in matched if r["workspace"]]
     bound = {(r["repeat"], r["case"]) for r in files
              if binding and r.get("localForm") in ("inverse_slot", "field_claim", "cited_claim")}
-    for mode, group in report.items():
-        arm = [r for r in rows if r["mode"] == mode]
-        group["allAttempts"] = dict(
+
+    def attempts(arm, missing):
+        return dict(
             cases=len(arm), answersCorrect=sum(r["answerCorrect"] for r in arm),
             correct=sum(r["correct"] is True for r in arm),
             p90Ms=sorted(r["elapsedMs"] for r in arm)[ceil(len(arm) * .9) - 1],
-            requests=sum(r["requests"] for r in arm), excludedPairs=len(excluded),
+            requests=sum(r["requests"] for r in arm), excludedPairs=missing,
         )
+
+    for mode, group in report.items():
+        arm = [r for r in rows if r["mode"] == mode]
+        group["allAttempts"] = attempts(arm, len(excluded))
         reads = [r for r in files if r["mode"] == mode]
         section = group["byWorkload"]["files"]
         section["forwarded"] = sum(r["forwarded"] for r in reads)
@@ -1327,6 +1349,25 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     and (not citation or r.get("localForm") == "cited_claim")}
         if not any(r["mode"] == "baseline" and not r["answerCorrect"]
                    and (r["repeat"], r["case"]) in repaired for r in files):
+            report["auto"]["minimumChecksPassed"] = False
+    if roles:
+        # Fix the slice from the fixtures, never from successful reads,
+        # actual hints or verdicts. Keep failures in the denominator.
+        shared = {task.name for task in SHARED_ROLE_TASKS}
+        pairs = [r for r in matched if r["case"] in shared]
+        for mode, group in report.items():
+            arm = [r for r in rows if r["mode"] == mode and r["case"] in shared]
+            comparable = [r for r in pairs if r["mode"] == mode]
+            group["sharedRoles"] = dict(
+                allAttempts=attempts(arm, len(arm) - len(comparable)),
+                comparable=distribution(comparable) if comparable else None,
+                prompted=sum(bool(r.get("roleCue")) for r in arm),
+            )
+        delta = paired_changes(pairs)
+        report["auto"]["sharedRoles"]["vsBaseline"] = delta
+        if (not delta["gainedCorrect"] or delta["lostCorrect"] or delta["lostAnswers"]
+                or any(bool(r.get("roleCue")) != (r["case"] in shared)
+                       for r in files if r["mode"] == "auto")):
             report["auto"]["minimumChecksPassed"] = False
     return report
 
@@ -1570,7 +1611,8 @@ def check_linked_claims(play, probe, policy, lookup, number, ordered):
 
 
 def check_read_judge(cli, model, server, route, *, candidate_study=False, locator_study=False,
-                     choice_study=False, graph_study=False, binding_study=False, citation_study=False):
+                     choice_study=False, graph_study=False, binding_study=False, citation_study=False,
+                     role_study=False):
     """An independent reader can identify a statement, never authorize a value."""
     policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
                   readConclusion=True, readDiscourse=True, readSemantic=True)
@@ -1598,7 +1640,8 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
 
     def probe(turn, draft, selection=None, status="unknown", *, correction=None,
               mode="auto", enabled=True, missing=False, candidate=False, locator=False,
-              choice=False, refs=None, graph=False, binding=False, citation=False, anchor=False, public=None):
+              choice=False, refs=None, graph=False, binding=False, citation=False, anchor=False, roles=False,
+              public=None):
         server.requests, server.times = [], []
         server.plan = [
             mock_call(f"read{i}", "read_project_file", path=path)
@@ -1615,7 +1658,8 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
         (row,) = trial(cli, model, Task("witness", (turn,)), mode, server,
                        policy=dict(policy, readSemantic=enabled, readCandidate=candidate,
                                    readLocator=locator, readChoice=choice, readGraph=graph,
-                                   readBinding=binding, readCitation=citation, readAnchor=anchor),
+                                   readBinding=binding, readCitation=citation, readAnchor=anchor,
+                                   readRoles=roles),
                        keep_incomplete=missing)
         wire = server.requests
         live.check(row["verified"] and row["requests"] == len(wire) == len(server.plan))
@@ -1733,14 +1777,16 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
 
         # Only query tokens are fixed. Never replace a wrong record, infer
         # a missing value, or grant strict credit just for an exact reply.
-        def anchored(text, reference, status="unknown", correction=None):
+        def anchored(text, reference, status="unknown", correction=None, *, roles=False):
             draft = text + "\n[[cite:" + reference + "]]"
             row = probe(overlap, draft, status=status, correction=correction, candidate=True,
                         locator=True, choice=True, graph=True, binding=True, citation=True,
-                        anchor=True, public=text)
+                        anchor=True, roles=roles, public=text)
             body = server.requests[len(overlap.reads)]["instructions"]
             live.check("[[cite:<record>|港口|海湾|下一站|<value>]]" in body)
             live.check("蓝山" not in body and "沙洲" not in body and row["citationAnchored"])
+            if roles:
+                live.check(row["roleCue"] and 'C1(港口)="海湾", C2(下一站)=answer' in body)
             return row
 
         live.check(anchored("蓝山", right, "match")["correct"])
@@ -1754,6 +1800,22 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
         mismatch = anchored("沙洲", right)
         live.check(mismatch["localForm"] == "unproved_citation" and not mismatch["correct"])
         anchored("沙洲", "2|港口|海湾|下一站|沙洲", "conflict", "蓝山")
+        if role_study:
+            # No overlap: preserve the entire old request, including its
+            # anchor. Recording that the cue was absent is not an offer.
+            flags = dict(candidate=True, locator=True, choice=True, graph=True,
+                         binding=True, citation=True, anchor=True)
+            probe(lookup, lookup.answer, status="match", **flags)
+            original = server.requests
+            plain = probe(lookup, lookup.answer, status="match", roles=True, **flags)
+            live.check(not plain["roleCue"] and server.requests == original)
+            live.check(anchored("蓝山", right, "match", roles=True)["correct"])
+            for text in ("蓝山", "沙洲"):
+                wrong_row = anchored(text, f"4|港口|海湾|下一站|{text}", roles=True)
+                live.check(wrong_row["citationIssue"] == "record" and not wrong_row["correct"])
+            anchored("沙洲", "2|港口|海湾|下一站|沙洲", "conflict", "蓝山", roles=True)
+            live.check("[[cite:" not in server.requests[-1]["instructions"])
+            live.check("Match only C1." not in server.requests[-1]["instructions"])
         # The new hint, like the old one, cannot reach a following turn.
         # A provider may attach private fields even if its output_text
         # is plain. They must not ride along in the audit or next prompt.
@@ -2349,7 +2411,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
                     serial_read=False, review=False, local=False, relations=False,
                     conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                    choice=False, graph=False, binding=False, citation=False, anchor=False):
+                    choice=False, graph=False, binding=False, citation=False, anchor=False, roles=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -2368,6 +2430,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
+                anchor = anchor or roles
                 citation = citation or anchor
                 binding = binding or citation
                 graph = graph or binding
@@ -2388,12 +2451,12 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                 if semantic:
                     check_read_judge(cli, model, server, route, candidate_study=candidate,
                                      locator_study=locator, choice_study=choice, graph_study=graph,
-                                     binding_study=binding, citation_study=citation)
+                                     binding_study=binding, citation_study=citation, role_study=roles)
                 return check_serial_reads(
                     cli, model, server, route, review=review, local=local, relations=relations,
                     conclusions=conclusions, discourse=discourse, semantic=semantic, candidate=candidate,
                     locator=locator, choice=choice, graph=graph, binding=binding, citation=citation,
-                    anchor=anchor,
+                    anchor=anchor, roles=roles,
                 )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
@@ -3683,7 +3746,7 @@ def self_test(cli):
             check_read_conclusions(cli, model, server, policy["route"], discourse=True)
             check_read_judge(cli, model, server, policy["route"], candidate_study=True,
                              locator_study=True, choice_study=True, graph_study=True,
-                             binding_study=True, citation_study=True)
+                             binding_study=True, citation_study=True, role_study=True)
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -4047,6 +4110,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--role-read-study", action="store_true",
+        help="billable serial reads vs column-bound citations for overlapping lookup roles",
+    )
+    comparison.add_argument(
         "--anchor-read-study", action="store_true",
         help="billable serial reads vs query-anchored private citations",
     )
@@ -4185,7 +4252,8 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    use_citation = args.citation_read_study or args.anchor_read_study
+    use_anchor = args.anchor_read_study or args.role_read_study
+    use_citation = args.citation_read_study or use_anchor
     use_binding = args.binding_read_study or use_citation
     use_graph = args.graph_read_study or use_binding
     use_choice = args.choice_read_study or use_graph
@@ -4285,7 +4353,8 @@ def main():
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
-            graph=use_graph, binding=use_binding, citation=use_citation, anchor=args.anchor_read_study,
+            graph=use_graph, binding=use_binding, citation=use_citation, anchor=use_anchor,
+            roles=args.role_read_study,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
@@ -4318,9 +4387,12 @@ def main():
             if use_citation:
                 policy["readCitation"] = True
                 tasks = CITATION_READ_TASKS
-            if args.anchor_read_study:
+            if use_anchor:
                 policy["readAnchor"] = True
                 tasks = ANCHOR_READ_TASKS
+            if args.role_read_study:
+                policy["readRoles"] = True
+                tasks = ROLE_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -4441,7 +4513,8 @@ def main():
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
-            graph=use_graph, binding=use_binding, citation=use_citation, anchor=args.anchor_read_study,
+            graph=use_graph, binding=use_binding, citation=use_citation, anchor=use_anchor,
+            roles=args.role_read_study,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:

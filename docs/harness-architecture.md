@@ -181,6 +181,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **New tasks, 4 rounds (serial reads → template).** Across 128 pairs, exact answers rose from 109 to 111, strict passes stayed at 106, P90 rose from 9.726 to 10.013 s and tokens from 355,694 to 361,934. On 32 direct lookups, strict passes fell from 26 to 25. Two correct answers cited the wrong record. This is not a replay of the five historical failures.
 
+**Lookups with shared IDs (off by default).** When the same ID occurs in both lookup columns, [`--role-read-study`](../tools/neverd-harness/README.md#separating-overlapping-lookup-roles) shows the columns in file order and identifies where to match the key and where to read the answer on the same row. The citation still runs from key to value. The model supplies the record number and value. A bad citation still fails strict scoring, and only a proven contradiction allows a recheck.
+
+**New tasks, 4 rounds (serial reads → column cues).** Over 256 turns: exact answers 106/128 → 115/128; strict passes 101/128 → 108/128; P90 12.311 → 11.209 s; 373,016 → 384,383 tokens across 126 comparable pairs. On shared IDs, strict passes 14/20 → 18/20. The experiment stays off: six paired strict losses and higher token use.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

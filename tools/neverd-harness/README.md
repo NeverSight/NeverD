@@ -8587,6 +8587,97 @@ passes fell from 16 to 13 out of 20. No contradiction was proved and
 no recheck ran. The previous five losses came from a different panel,
 not a paired control. The experiment remains off by default.
 
+### Separating overlapping lookup roles
+
+`--role-read-study` compares **serial reads alone** with the evidence
+checks and a directional citation hint. It is off by default. It does not
+change ordinary Auto, manual levels, the GUI or `--anchor-read-study`.
+
+Consider a CSV with columns `destination,area,origin` in that order.
+The same station code can occur in both `origin` and `destination`.
+As the graph records the directed edges, it checks for an exact ID
+shared by the two requested columns. The optional `readRoles: true`
+policy only applies on top of the query anchor. For a lookup of the
+destination from origin `Z03`, the example becomes:
+
+- **Read in file order:** `C1(destination)=answer, C3(origin)="Z03"`.
+  Match column 3 only. Use column 1 of that record, not the reverse
+  link or another hop. Count all records, including the header as 1.
+- **Cite in query order:** `[[cite:<record>|origin|Z03|destination|<value>]]`.
+  The model still supplies the record number and its own answer. The
+  instructions contain no selected row, other file values or answer key.
+
+The cue depends on both columns as a whole, not on the selected edge.
+A match in `area` alone does not count. Disjoint columns keep the old
+anchor unchanged. There is no extra request to generate the hint.
+The five-field check, public answer binding, reverse evidence requirement
+and exact grading stay in force. An invalid or unproved citation is a
+strict failure, even with a correct answer. Only a proved contradiction
+allows one tool-free recheck without the cue.
+
+```sh
+# Billable: 32 turns per arm × two arms × four rounds. Use a new file.
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --role-read-study --paired-rounds 4 \
+  --samples role-read.jsonl
+```
+
+**Offline checks.** In the preceding study the overlapping cases fell
+from 16 to 13 strict passes out of 20. Correcting just the record numbers
+on otherwise correct replies could have recovered at most two passes.
+On the five old inputs, both builds accepted all five scripted valid
+references and rejected 30 corrupt or unproved ones without a recheck.
+This tests enforcement, not historical model behavior. In a separate
+loopback check covering all six column orders, both languages, shared
+and disjoint IDs and two CSV encodings, 48 valid references passed and
+384 corrupted or unsupported ones failed. On the old file panel, only
+five terminal instructions changed relative to the previous anchor.
+
+**Reading the report.** `sharedRoles` counts the five predeclared
+first turns in every round, including any failures before the hint.
+`prompted` counts actual cues. `allAttempts` retains every turn;
+`comparable` and `vsBaseline` require metered pairs. The new gate also
+requires a strict gain without a paired loss on shared roles and correct
+cue coverage. The original quality, evidence, P90 and token gates still
+apply.
+
+**Four live rounds on new tasks.** We ran the same 32 new turns per
+arm four times with `morph-dsv41flash-1214` over Responses. Each arm
+went first 16 times per round. All 256 attempts count toward exact
+answers, strict passes and nearest-rank end-to-end P90. None was
+replaced. One text control issued two answer requests in round 2
+(serial) and round 4 (candidate). Neither attempt earned strict credit.
+Token totals include all assessments and answers in the 126 comparable
+pairs; both affected pairs are omitted from the token comparison only.
+
+| Serial reads → column cues | Exact | Strict | P90 (s) | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: |
+| All turns | 106/128 → 115/128 | 101/128 → 108/128 | 12.311 → 11.209 | 373,016 → 384,383 (126 pairs) |
+| File turns | 75/96 → 84/96 | 70/96 → 77/96 | 7.209 → 7.238 | 319,354 → 327,616 |
+| Explicit lookups | 22/32 → 29/32 | 22/32 → 27/32 | 7.209 → 6.384 | 97,487 → 101,862 |
+| Shared IDs | 14/20 → 18/20 | 14/20 → 18/20 | 5.678 → 6.067 | 62,623 → 65,245 |
+| Disjoint IDs | 8/12 → 11/12 | 8/12 → 9/12 | 7.713 → 8.875 | 34,864 → 36,617 |
+
+The new cue appeared on exactly the 20 shared-ID turns. Strict passes
+rose by one in every round with no paired losses there. Two of the five
+tasks accounted for the four gains. Both remaining misses were unproved
+references on the same task. Each arm made 76 requests in this slice;
+the candidate used 2,014 more input and 608 more output tokens. The
+same four-file lookup set both shared-ID P90s. It passed all four rounds
+on both arms but used 663 more output tokens across the candidate runs.
+
+Among disjoint IDs, two correct replies lost strict credit for a wrong
+record number and one citation was malformed. No semantic reader or
+recheck ran. All 32 direct lookups in each arm had verified chains.
+
+**Keep disabled.** Across all attempts there were 13 strict gains but
+six losses. Both overall P90 observations came from the same text control
+without the cue. On the 126 comparable pairs alone, strict passes were
+100 → 107 and P90 was 11.376 → 10.719 s, but tokens rose 3.05%. File
+P90 and shared-ID P90 also rose, and only 91 of 96 file chains per arm
+passed. This compares the full candidate with serial reads on a new
+panel, not the hint alone with the earlier 16/20 → 13/20 panel.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

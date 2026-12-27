@@ -81,6 +81,7 @@ public:
     QList<Receipt> Chain;
     Field From, To;
     qsizetype Rows = 0;
+    bool SharedRoles = false;
     QHash<QString, Edge> Outgoing;
   };
   const EvidenceGraph *graph() const {
@@ -95,9 +96,9 @@ public:
   /// Only an explicit single-key lookup can identify a receipt without
   /// trusting a reference supplied by the model.
   bool canCite() const { return ExplicitKey && graph(); }
-  /// Only the three literal query terms and table dimensions. The
-  /// model must still locate the record and supply the claimed value.
-  QString citationAnchor() const;
+  /// Only query terms and table structure, not a selected row or value.
+  /// Optionally distinguish shared IDs by physical column.
+  QString citationAnchor(bool separateRoles = false) const;
   Comparison citedConclusion(const QString &answer,
                              const QString &citation) const;
   static QString previousValue(const QString &answer);
