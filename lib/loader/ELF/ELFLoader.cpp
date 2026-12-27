@@ -155,10 +155,24 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   if (!SectionsOr)
     return SectionsOr.takeError();
 
-  auto ShStrTabOr = ELF.getSectionStringTable(*SectionsOr);
-  if (!ShStrTabOr)
-    return ShStrTabOr.takeError();
-  llvm::StringRef ShStrTab = *ShStrTabOr;
+  llvm::StringRef ShStrTab;
+  std::vector<uint8_t> ShStrTabBuf;
+  {
+    const auto &Hdr = ELF.getHeader();
+    if (Hdr.e_shstrndx != llvm::ELF::SHN_UNDEF && Hdr.e_shstrndx < SectionsOr->size()) {
+      const auto &StrSec = (*SectionsOr)[Hdr.e_shstrndx];
+      if (StrSec.sh_flags & elf_loader::SHF_RPL_ZLIB) {
+        auto Bytes = elf_loader::detail::readSectionBytes(Data, Size, StrSec);
+        if (!Bytes) return Bytes.takeError();
+        ShStrTabBuf = std::move(*Bytes);
+        ShStrTab = llvm::StringRef(reinterpret_cast<const char*>(ShStrTabBuf.data()), ShStrTabBuf.size());
+      } else {
+        auto ShStrTabOr = ELF.getSectionStringTable(*SectionsOr);
+        if (!ShStrTabOr) return ShStrTabOr.takeError();
+        ShStrTab = *ShStrTabOr;
+      }
+    }
+  }
 
   // Relocatable .o files often use sh_addr==0 for every SHF_ALLOC section.
   // sh_offset is a file position, not a VMA — map each section to a unique

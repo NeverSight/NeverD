@@ -156,11 +156,14 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
   const auto &Header = File.getHeader();
   if ((isRISCV64(A) || isPowerPC64(A) || A == Arch::SPARC64) != ELFT::Is64Bits)
     return llvm::createStringError("elf: machine and ELF class disagree");
+  const bool IsCafeRPL = (Header.e_type == 0xFE01 || Header.e_type == 0xFE02) &&
+                         Header.e_ident[EI_OSABI] == 0xCA;
   if (Header.e_type != ET_EXEC && Header.e_type != ET_DYN &&
-      Header.e_type != ET_REL)
+      Header.e_type != ET_REL && !IsCafeRPL)
     return llvm::createStringError("elf: unsupported integer ELF image type");
   if (Header.e_ident[EI_OSABI] != ELFOSABI_NONE &&
-      Header.e_ident[EI_OSABI] != ELFOSABI_LINUX)
+      Header.e_ident[EI_OSABI] != ELFOSABI_LINUX &&
+      Header.e_ident[EI_OSABI] != 0xCA)
     return llvm::createStringError("elf: unsupported integer ELF platform ABI");
 
   if (isRISCV(A)) {

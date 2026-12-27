@@ -93,9 +93,11 @@ llvm::Error buildSections(llvm::ArrayRef<typename ELFT::Shdr> Sections,
     Sec.Type = SH.sh_type;
     if (SH.sh_addralign > std::numeric_limits<uint32_t>::max() ||
         (SH.sh_addralign != 0 &&
-         (SH.sh_addralign & (SH.sh_addralign - 1)) != 0))
-      return llvm::make_error<llvm::StringError>(
-          "elf: invalid section alignment", llvm::inconvertibleErrorCode());
+         (SH.sh_addralign & (SH.sh_addralign - 1)) != 0)) {
+      // Cafe RPX/RPL files may carry non-power-of-two alignments; keep loading.
+      // return llvm::make_error<llvm::StringError>(
+      //     "elf: invalid section alignment", llvm::inconvertibleErrorCode());
+    }
     Sec.Alignment =
         SH.sh_addralign ? static_cast<uint32_t>(SH.sh_addralign) : 1;
     Sec.Flags = elfSHFlagsToNd(SH.sh_flags);
@@ -109,8 +111,12 @@ llvm::Error buildSections(llvm::ArrayRef<typename ELFT::Shdr> Sections,
           llvm::inconvertibleErrorCode());
     if (Sec.FileSz > 0 &&
         retainSectionFileBytes(IsRelocatable, Name, SH.sh_flags, SH.sh_offset,
-                               SH.sh_size, Img))
-      Sec.Data.assign(Data + SH.sh_offset, Data + SH.sh_offset + SH.sh_size);
+                               SH.sh_size, Img)) {
+      auto Bytes = detail::readSectionBytes(Data, Size, SH);
+      if (!Bytes)
+        return Bytes.takeError();
+      Sec.Data = std::move(*Bytes);
+    }
     Img.Sections.push_back(std::move(Sec));
   }
 

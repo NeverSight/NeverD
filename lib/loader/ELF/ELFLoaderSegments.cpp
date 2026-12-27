@@ -211,9 +211,12 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
         return llvm::make_error<llvm::StringError>(
             "elf: allocatable section file range is out of bounds",
             llvm::inconvertibleErrorCode());
-      if (Seg.FileSz > 0)
-        Seg.Data.assign(Data + SH.sh_offset, Data + SH.sh_offset + SH.sh_size);
-      else if (Seg.Size <= limits::kMaxSegmentZeroFill)
+      if (Seg.FileSz > 0) {
+        auto Bytes = detail::readSectionBytes(Data, Size, SH);
+        if (!Bytes)
+          return Bytes.takeError();
+        Seg.Data = std::move(*Bytes);
+      } else if (Seg.Size <= limits::kMaxSegmentZeroFill)
         Seg.Data.resize(static_cast<size_t>(Seg.Size), 0);
       Img.Segments.push_back(std::move(Seg));
     }

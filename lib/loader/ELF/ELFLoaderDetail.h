@@ -28,6 +28,8 @@
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Error.h"
 
+#include <zlib.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -40,7 +42,40 @@
 
 namespace neverd {
 namespace elf_loader {
+
+/// Wii U / Cafe OS RPX-RPL compressed section flag.
+constexpr uint32_t SHF_RPL_ZLIB = 0x08000000;
+
 namespace LLVM_LIBRARY_VISIBILITY_NAMESPACE detail {
+
+/// Read section bytes from file \p Data/\p Size, decompressing RPX/RPL
+/// SHF_RPL_ZLIB sections (4-byte big-endian uncompressed size + zlib stream).
+template <typename Elf_Shdr>
+inline llvm::Expected<std::vector<uint8_t>>
+readSectionBytes(const uint8_t *Data, size_t Size, const Elf_Shdr &SH) {
+  if (SH.sh_type == llvm::ELF::SHT_NOBITS || SH.sh_size == 0)
+    return std::vector<uint8_t>{};
+  if (SH.sh_offset > Size || SH.sh_size > Size - SH.sh_offset)
+    return llvm::createStringError("elf: section extends past end of file");
+  const uint8_t *Raw = Data + SH.sh_offset;
+  const size_t RawSize = static_cast<size_t>(SH.sh_size);
+  if (!(SH.sh_flags & SHF_RPL_ZLIB))
+    return std::vector<uint8_t>(Raw, Raw + RawSize);
+  if (RawSize < 4)
+    return llvm::createStringError("elf: truncated RPL compressed section");
+  const uint32_t OutSize = (static_cast<uint32_t>(Raw[0]) << 24) |
+                           (static_cast<uint32_t>(Raw[1]) << 16) |
+                           (static_cast<uint32_t>(Raw[2]) << 8) |
+                           static_cast<uint32_t>(Raw[3]);
+  std::vector<uint8_t> Out(OutSize);
+  uLongf DestLen = OutSize;
+  const int Z = uncompress(Out.data(), &DestLen, Raw + 4,
+                           static_cast<uLong>(RawSize - 4));
+  if (Z != Z_OK)
+    return llvm::createStringError("elf: failed to decompress RPL section");
+  Out.resize(static_cast<size_t>(DestLen));
+  return Out;
+}
 
 /// Name of \p SH, read out of the section header string table \p ShStrTab.
 /// Empty when the header's `sh_name` does not index into that table.
@@ -73,8 +108,20 @@ getLinkedStringTable(const llvm::object::ELFFile<ELFT> &ELF,
                      const typename ELFT::Shdr &SH) {
   const auto *Strings = getShdr<ELFT>(Sections, SH.sh_link);
   if (!Strings || Strings->sh_type != llvm::ELF::SHT_STRTAB ||
-      Strings->sh_size == 0 ||
-      !rangeInBounds(Strings->sh_offset, Strings->sh_size, ELF.getBufSize()))
+      Strings->sh_size == 0)
+    return {};
+  static thread_local std::vector<std::vector<uint8_t>> Cache;
+  if (Strings->sh_flags & SHF_RPL_ZLIB) {
+    const uint8_t *Base = reinterpret_cast<const uint8_t *>(ELF.base());
+    auto Bytes = readSectionBytes(Base, static_cast<size_t>(ELF.getBufSize()), *Strings);
+    if (!Bytes)
+      return {};
+    Cache.push_back(std::move(*Bytes));
+    auto &B = Cache.back();
+    if (B.empty() || B.back() != '\0') return {};
+    return llvm::StringRef(reinterpret_cast<const char *>(B.data()), B.size());
+  }
+  if (!rangeInBounds(Strings->sh_offset, Strings->sh_size, ELF.getBufSize()))
     return {};
   const llvm::StringRef Text(
       reinterpret_cast<const char *>(ELF.base() + Strings->sh_offset),
