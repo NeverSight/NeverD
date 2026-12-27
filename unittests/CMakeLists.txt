@@ -734,6 +734,7 @@ add_test(
   NAME NeverDCliPackageScripts
   COMMAND "${Python3_EXECUTABLE}" -m unittest
           scripts.tests.test_package_cli
+          scripts.tests.test_package_cli_windows
           scripts.tests.test_generate_update_manifest
           scripts.tests.test_install_sh -v
 )
