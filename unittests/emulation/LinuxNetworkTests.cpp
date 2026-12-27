@@ -599,11 +599,18 @@ TEST_P(LinuxNetwork, TCPConnectFailuresPreserveAdmissionAndBoundedOwnership) {
 }
 
 TEST_P(LinuxNetwork, TCPConnectFailuresCanPrecedeTheFirstExactPeer) {
+  Options.LinuxNetwork->Connections.resize(1);
   Options.LinuxNetwork->TCPConnectFailures = LinuxTCPConnectFailures{13, 1, 0};
   const auto FD = open();
   ASSERT_EQ(call(ServiceKind::Connect, FD, Base, 16), uint64_t(-13));
+  const auto Alias = call(ServiceKind::Dup, FD).value();
   ASSERT_EQ(call(ServiceKind::Close, FD), 0u);
-  EXPECT_EQ(call(ServiceKind::Connect, open(), Base, 16), 0u);
+  const auto Reused = open();
+  ASSERT_EQ(Reused, FD);
+  // Only the fresh description may consume the one remaining exact peer.
+  EXPECT_FALSE(call(ServiceKind::Connect, Alias, Base, 16));
+  EXPECT_EQ(Report.Diagnostic, "a failed socket must be closed before reuse");
+  EXPECT_EQ(call(ServiceKind::Connect, Reused, Base, 16), 0u);
 }
 
 TEST_P(LinuxNetwork, TCPConnectFailuresResumeAtTheNextExactPeer) {
