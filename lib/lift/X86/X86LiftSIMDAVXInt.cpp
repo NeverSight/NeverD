@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "X86LiftDetail.h"
+#include "X86TernaryLogic.h"
 
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/X86/X86Lifter.h"
@@ -2751,34 +2752,8 @@ bool liftSIMDAVXInt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
         Second.Size != Dst.Size)
       return false;
 
-    NdVar Negated[3] = {S.makeTemp(Dst.Size), S.makeTemp(Dst.Size),
-                        S.makeTemp(Dst.Size)};
-    const NdVar Inputs[3] = {OldDst, First, Second};
-    for (unsigned Input = 0; Input < 3; ++Input)
-      S.emit(NdOp::INT_NOT, Negated[Input], {Inputs[Input]});
-
-    const uint8_t TruthTable = static_cast<uint8_t>(ImmediateOperand.imm);
-    NdVar Raw = NdVar::cst(0, Dst.Size);
-    bool HasTerm = false;
-    for (unsigned Index = 0; Index < 8; ++Index) {
-      if ((TruthTable & (1u << Index)) == 0)
-        continue;
-      const NdVar &A = (Index & 4) != 0 ? Inputs[0] : Negated[0];
-      const NdVar &B = (Index & 2) != 0 ? Inputs[1] : Negated[1];
-      const NdVar &C = (Index & 1) != 0 ? Inputs[2] : Negated[2];
-      NdVar Pair = S.makeTemp(Dst.Size);
-      S.emit(NdOp::INT_AND, Pair, {A, B});
-      NdVar Term = S.makeTemp(Dst.Size);
-      S.emit(NdOp::INT_AND, Term, {Pair, C});
-      if (!HasTerm) {
-        Raw = Term;
-        HasTerm = true;
-      } else {
-        NdVar Combined = S.makeTemp(Dst.Size);
-        S.emit(NdOp::INT_OR, Combined, {Raw, Term});
-        Raw = Combined;
-      }
-    }
+    const NdVar Raw = emitX86TernaryLogic(
+        S, {OldDst, First, Second}, static_cast<uint8_t>(ImmediateOperand.imm));
 
     if (HasWriteMask) {
       if (!emitMaskedVectorResult(L, S, DestinationOperand, X86.operands[1],

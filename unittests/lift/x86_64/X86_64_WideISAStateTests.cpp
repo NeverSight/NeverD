@@ -2104,13 +2104,11 @@ TEST(X86WideISAState, EvexTernaryLogicUsesOldDestinationAndWriteMask) {
   const RegInfo Destination = mapCapstoneReg(X86_REG_ZMM0);
   const RegInfo Mask = mapCapstoneReg(X86_REG_K1);
   constexpr uint64_t MaskValue = UINT64_C(0x5555555555555555);
-  constexpr uint8_t TruthTables[] = {0x00, 0xff, 0x96, 0xca, 0xe8};
   for (Case Current : Cases) {
-    for (uint8_t TruthTable : TruthTables) {
-      Current.Bytes.back() = TruthTable;
-      SCOPED_TRACE(testing::Message()
-                   << "lane-size=" << Current.LaneSize
-                   << " truth-table=" << static_cast<unsigned>(TruthTable));
+    for (unsigned TruthTable = 0; TruthTable < 256; ++TruthTable) {
+      Current.Bytes.back() = static_cast<uint8_t>(TruthTable);
+      SCOPED_TRACE(testing::Message() << "lane-size=" << Current.LaneSize
+                                      << " truth-table=" << TruthTable);
       const std::vector<LowOp> Ops = liftX64(Current.Bytes);
       ASSERT_FALSE(Ops.empty());
       ASSERT_TRUE(hasOnlyMappedRegisters(Ops));
@@ -2161,6 +2159,56 @@ TEST(X86WideISAState, EvexTernaryLogicUsesOldDestinationAndWriteMask) {
         EXPECT_EQ(getIntegerLane(*Result, Lane, Current.LaneSize), Expected);
       }
     }
+  }
+}
+
+TEST(X86WideISAState, EvexTernaryLogicTakesTheFewestOperations) {
+  // Old is the destination's own value, A the first source, B the second.
+  struct Case {
+    uint8_t TruthTable;
+    unsigned Not, And, Or, Xor;
+    bool ReadsOld, ReadsA, ReadsB;
+  };
+  constexpr Case Cases[] = {
+      {0x96, 0, 0, 0, 2, true, true, true},   // Old ^ A ^ B
+      {0x66, 0, 0, 0, 1, false, true, true},  // A ^ B
+      {0xca, 1, 2, 1, 0, true, true, true},   // Old ? A : B
+      {0xe8, 0, 2, 2, 0, true, true, true},   // what two of them agree on
+      {0xfe, 0, 0, 2, 0, true, true, true},   // Old | A | B
+      {0x55, 1, 0, 0, 0, false, false, true}, // ~B
+      {0xf0, 0, 0, 0, 0, true, false, false}, // Old
+      {0xff, 0, 0, 0, 0, false, false, false},
+      {0x00, 0, 0, 0, 0, false, false, false},
+  };
+  const uint64_t Old = mapCapstoneReg(X86_REG_ZMM0).Offset;
+  const uint64_t A = mapCapstoneReg(X86_REG_ZMM2).Offset;
+  const uint64_t B = mapCapstoneReg(X86_REG_ZMM3).Offset;
+  for (const Case &Current : Cases) {
+    SCOPED_TRACE(static_cast<unsigned>(Current.TruthTable));
+    // vpternlogq zmm0, zmm2, zmm3, the truth table
+    const std::vector<LowOp> Ops =
+        liftX64({0x62, 0xf3, 0xed, 0x48, 0x25, 0xc3, Current.TruthTable});
+    ASSERT_FALSE(Ops.empty());
+    const auto Count = [&](NdOp Opcode) {
+      return std::count_if(Ops.begin(), Ops.end(), [&](const LowOp &Op) {
+        return Op.Opcode == Opcode;
+      });
+    };
+    EXPECT_EQ(Count(NdOp::INT_NOT), Current.Not);
+    EXPECT_EQ(Count(NdOp::INT_AND), Current.And);
+    EXPECT_EQ(Count(NdOp::INT_OR), Current.Or);
+    EXPECT_EQ(Count(NdOp::INT_XOR), Current.Xor);
+    const auto Reads = [&](uint64_t Register) {
+      return std::any_of(Ops.begin(), Ops.end(), [&](const LowOp &Op) {
+        for (unsigned Input = 0; Input < Op.NumInputs; ++Input)
+          if (Op.Inputs[Input].isReg() && Op.Inputs[Input].Offset == Register)
+            return true;
+        return false;
+      });
+    };
+    EXPECT_EQ(Reads(Old), Current.ReadsOld);
+    EXPECT_EQ(Reads(A), Current.ReadsA);
+    EXPECT_EQ(Reads(B), Current.ReadsB);
   }
 }
 
