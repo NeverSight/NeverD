@@ -678,6 +678,23 @@ SymRef completeComplementarySums(SymContext &Ctx, SymRef Root,
 bool isDirectComplement(const SymContext &Ctx, SymRef A, SymRef B);
 bool isBitwiseComplement(const SymContext &Ctx, SymRef A, SymRef B);
 
+/// All columns use the same free-variable order. A successful comparison
+/// covers every bit of each literal-free bitwise operand.
+bool readBooleanColumns(const SymContext &Ctx, llvm::ArrayRef<SymRef> Values,
+                        llvm::MutableArrayRef<uint64_t> Columns,
+                        llvm::SmallVectorImpl<SymRef> &Inputs,
+                        const MBAOptions &Opts, WorkBudget &Budget);
+
+/// Validate an elementary word view and project observed count bits.
+/// Leave any other boundary to the ordinary deep walk.
+SymRef refineWordInput(SymContext &Ctx, SymRef Word, WorkBudget &Budget,
+                       size_t &Storage);
+
+/// Compress a repeated Boolean word over variables and bounded views.
+/// Recheck all columns against the proven bindings before acceptance.
+SymRef foldBooleanWord(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                       WorkBudget &Budget, unsigned *NumAtoms = nullptr);
+
 /// Reassemble homogeneous products in two masked words as powers
 /// of their sum. A shared source replaces only complementary masks.
 SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,

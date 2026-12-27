@@ -1562,6 +1562,46 @@ SymRef tryFastComplementarySum(SymContext &Ctx, SymRef E,
 
 } // namespace
 
+SymRef detail::refineWordInput(SymContext &Ctx, SymRef Word, WorkBudget &Budget,
+                               size_t &Storage) {
+  // Restrict the boundary itself, not just the number of columns: a
+  // builder can contract two extensions and flatten their narrow inputs.
+  size_t Left = limits::kMaxBooleanBoundaryNodes;
+  auto Visit = [&](auto &Self, SymRef X) -> SymRef {
+    if (!Left || !Budget.canConsume(1))
+      return {};
+    --Left;
+    Budget.consume();
+    if (Ctx.isConst(X) || Ctx.isVar(X))
+      return X;
+    auto Op = Ctx.op(X);
+    if (Op == SymOp::Extract || Op == SymOp::ZExt || Op == SymOp::SExt)
+      return Ctx.isVar(Ctx.operand(X, 0)) ? X : SymRef{};
+    const bool Mask = Op == SymOp::And && Ctx.numOperands(X) == 2 &&
+                      Ctx.isConst(Ctx.operand(X, 0));
+    if (!Mask && Op != SymOp::Shl && Op != SymOp::LShr && Op != SymOp::AShr)
+      return {};
+    auto A = Ctx.operand(X, 0), B = Ctx.operand(X, 1);
+    auto P = Self(Self, A);
+    if (!P)
+      return {};
+    auto Q = Self(Self, B);
+    if (!Q)
+      return {};
+    if (P != A || Q != B)
+      X = Ctx.rebuild(X, {P, Q});
+    // The ordinary boundary rules also combine consecutive literal
+    // right shifts and prove logical self shifts constant. Do not
+    // reintroduce such a constant as a free word.
+    if (isLogicalSelfShift(Ctx, X))
+      return {};
+    if (!Mask && Op != SymOp::LShr && Op != SymOp::AShr)
+      return X;
+    return foldObservedWindow(Ctx, X, Budget, Storage);
+  };
+  return Visit(Visit, Word);
+}
+
 SymRef detail::completeComplementarySums(SymContext &Ctx, SymRef Root,
                                          const MBAOptions &Opts,
                                          WorkBudget &Budget) {
@@ -2112,17 +2152,27 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     }
     return agreeOnSamples(Ctx, E, Answer, Opts.VerifySamples);
   };
-  if (!Budget.unlimited() && Ctx.op(E) == SymOp::Add &&
-      (Ctx.width(E) > 64 ||
-       (Ctx.numOperands(E) > 3 && Carrier && Ctx.isVar(Carrier)))) {
-    const auto Factored = Carrier && Ctx.isVar(Carrier)
+  const auto Body = Ctx.op(E) == SymOp::Not ? Ctx.operand(E, 0) : E;
+  unsigned Inputs = 1;
+  const bool Word = !WorkStart && !Budget.unlimited() && Ctx.numVars() >= 4 &&
+                    Ctx.op(Body) == SymOp::Xor && Ctx.numOperands(Body) > 2 &&
+                    Ctx.numOperands(Body) <= limits::kMaxBooleanBoundaryNodes &&
+                    llvm::count_if(Ctx.operands(Body), [&](SymRef T) {
+                      return Ctx.op(T) == SymOp::And;
+                    }) >= 2;
+  if (!Budget.unlimited() &&
+      (Word || (Ctx.op(E) == SymOp::Add &&
+                (Ctx.width(E) > 64 ||
+                 (Ctx.numOperands(E) > 3 && Carrier && Ctx.isVar(Carrier)))))) {
+    const auto Factored = Word ? foldBooleanWord(Ctx, E, Opts, Budget, &Inputs)
+                          : Carrier && Ctx.isVar(Carrier)
                               ? Balanced
                               : factorShiftedMaskDifference(
                                     Ctx, E, Budget, Opts.MaxTableBytes, true);
     if (Factored != E && agreesWithRoot(Factored)) {
       Result.Expr = Factored;
       Result.SizeAfter = readingCost(Ctx, Factored);
-      Result.NumAtoms = 1;
+      Result.NumAtoms = Inputs;
       Result.Changed = true;
       Result.Outcome = MBAOutcome::Rewritten;
       Result.Evidence = MBAEvidence::Derivation;

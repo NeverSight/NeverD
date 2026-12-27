@@ -131,6 +131,7 @@ public:
       : Recipes(Prepared.begin(), Prepared.end()) {}
 
   const Recipe &recipe(uint32_t Packed) const { return Recipes[Packed]; }
+  llvm::ArrayRef<Recipe> recipes() const { return Recipes; }
 
 private:
   void relax(uint32_t T, unsigned Cost, unsigned OpCount, Recipe R) {
@@ -208,14 +209,14 @@ const SynthTable &synthTable(unsigned NumVars) {
 // inline; the optional four-input search can still grow it when needed.
 using RecipeMemo = llvm::SmallDenseMap<uint32_t, SymRef, 16>;
 
-SymRef buildRecipe(SymContext &Ctx, const SynthTable &Table, uint32_t Packed,
-                   llvm::ArrayRef<SymRef> Atoms, uint32_t Width,
-                   RecipeMemo &Memo) {
+SymRef buildRecipe(SymContext &Ctx, llvm::ArrayRef<Recipe> Table,
+                   uint32_t Packed, llvm::ArrayRef<SymRef> Atoms,
+                   uint32_t Width, RecipeMemo &Memo) {
   auto It = Memo.find(Packed);
   if (It != Memo.end())
     return It->second;
 
-  const Recipe &R = Table.recipe(Packed);
+  const Recipe &R = Table[Packed];
   SymRef Result;
   switch (R.K) {
   case Recipe::Zero:
@@ -245,6 +246,248 @@ SymRef buildRecipe(SymContext &Ctx, const SynthTable &Table, uint32_t Packed,
   }
   Memo[Packed] = Result;
   return Result;
+}
+
+// A fixed split order keeps the same low three inputs in every leaf.
+// The terminal table minimizes printed nodes, then operations. Eight leaves
+// of at most ten nodes and seven joins of at most six fit under 256 nodes.
+constexpr unsigned WordLeaf = 256, WordOp = WordLeaf + 1;
+
+constexpr unsigned ternaryReading(unsigned T) {
+  const auto &R = SmallRecipes3[T];
+  switch (R.K) {
+  case Recipe::Zero:
+  case Recipe::Ones:
+  case Recipe::Atom:
+    return WordLeaf;
+  case Recipe::Not:
+    return WordOp + ternaryReading(R.A);
+  case Recipe::And:
+  case Recipe::Or:
+  case Recipe::Xor:
+    return WordOp + ternaryReading(R.A) + ternaryReading(R.B);
+  case Recipe::Unreached:
+    break;
+  }
+  return 0;
+}
+
+constexpr auto TernaryReadings = [] {
+  std::array<unsigned, std::size(SmallRecipes3)> Cost{};
+  for (unsigned I = 0; I != Cost.size(); ++I)
+    Cost[I] = ternaryReading(I);
+  return Cost;
+}();
+
+// Entries 2*i and 2*i+1 are a column and its complement. Each split
+// prices its low, high and difference columns once, in both polarities.
+// The largest tree has 1+3+9+27 states; only the winning joins are built.
+struct WordPlan {
+  enum Form : uint8_t {
+    Terminal,
+    Pass,
+    Parity,
+    And,
+    AndNot,
+    Or,
+    OrNot,
+    Positive,
+    Negative,
+    DualPositive,
+    DualNegative,
+    Rising,
+    Falling,
+    Shannon
+  };
+  struct Step {
+    unsigned Cost, Work;
+    Form Kind;
+    unsigned A, B;
+  };
+  std::array<Step, 80> Steps;
+
+  static unsigned planningWork(unsigned N, bool Direct = false) {
+    // The two ternary lookups, or a split with two or three child
+    // columns. Only the unrestricted search prices all fourteen joins.
+    unsigned Work = 2;
+    for (unsigned I = 3; I < N; ++I)
+      Work = Direct ? 6 + 2 * Work : 16 + 3 * Work;
+    return Work;
+  }
+
+  void plan(uint64_t F, unsigned N, unsigned I = 0, bool Direct = false) {
+    if (N == 3) {
+      for (unsigned S = 0; S != 2; ++S) {
+        const unsigned T = (F & 255) ^ (S ? 255 : 0);
+        // The column already is the recipe index. No atom packing or
+        // dynamic table preparation: visit each node and incoming edge.
+        unsigned Cost = TernaryReadings[T];
+        Steps[I + S] = {Cost, 2 * (Cost / WordLeaf) - 1, Terminal, T, 0};
+      }
+      return;
+    }
+    const unsigned Half = 1u << (N - 1);
+    const uint64_t All = (uint64_t{1} << Half) - 1;
+    const uint64_t Lo = F & All, Hi = (F >> Half) & All, Diff = Lo ^ Hi;
+    const unsigned L = 3 * I + 2, H = L + 2, D = L + 4;
+    // A tight budget can skip an entire subtree. Constant low
+    // halves use the high child; otherwise L and D suffice for
+    // the direct XOR expansion, including the degenerate cases.
+    plan(Lo, N - 1, L, Direct);
+    const bool Constant = !Lo || Lo == All;
+    if (!Direct || Constant)
+      plan(Hi, N - 1, H, Direct);
+    if (!Direct || !Constant)
+      plan(Diff, N - 1, D, Direct);
+    for (unsigned S = 0; S != 2; ++S) {
+      const uint64_t X = Lo ^ (S ? All : 0), Y = Hi ^ (S ? All : 0);
+      const unsigned A = L + S, B = H + S;
+      Step &Best = Steps[I + S];
+      Best = {~0u, 0, Pass, 0, 0};
+      auto Offer = [&](Form K, unsigned Extra, unsigned P, unsigned Q = 0) {
+        const unsigned Cost = Extra + Steps[P].Cost + (Q ? Steps[Q].Cost : 0);
+        if (Cost < Best.Cost)
+          Best = {Cost,
+                  Extra / WordLeaf + Steps[P].Work + (Q ? Steps[Q].Work : 0), K,
+                  P, Q};
+      };
+      if (!Diff)
+        Offer(Pass, 0, A);
+      else if (Diff == All)
+        Offer(Parity, WordLeaf + WordOp, A);
+      else if (!X)
+        Offer(And, WordLeaf + WordOp, B);
+      else if (!Y)
+        Offer(AndNot, WordLeaf + 2 * WordOp, A);
+      else if (X == All)
+        Offer(OrNot, WordLeaf + 2 * WordOp, B);
+      else if (Y == All)
+        Offer(Or, WordLeaf + WordOp, A);
+      else {
+        // F = L ^ (x & D) = H ^ (~x & D). Complementing both XOR
+        // arguments exposes the OR duals without negating the result.
+        Offer(Positive, WordLeaf + 2 * WordOp, A, D);
+        if (Direct)
+          continue;
+        Offer(Negative, WordLeaf + 3 * WordOp, B, D);
+        Offer(DualPositive, WordLeaf + 3 * WordOp, A ^ 1, D + 1);
+        Offer(DualNegative, WordLeaf + 2 * WordOp, B ^ 1, D + 1);
+        if ((X & Y) == X)
+          Offer(Rising, WordLeaf + 2 * WordOp, A, B);
+        if ((X & Y) == Y)
+          Offer(Falling, WordLeaf + 3 * WordOp, B, A);
+        Offer(Shannon, 2 * WordLeaf + 4 * WordOp, A, B);
+      }
+    }
+  }
+
+  SymRef build(SymContext &Ctx, llvm::ArrayRef<SymRef> Atoms, uint32_t Width,
+               unsigned I = 0) const {
+    const Step &P = Steps[I];
+    if (P.Kind == Terminal) {
+      RecipeMemo Memo;
+      return buildRecipe(Ctx, SmallRecipes3, P.A, Atoms, Width, Memo);
+    }
+    const SymRef X = Atoms.back();
+    Atoms = Atoms.drop_back();
+    const SymRef A = build(Ctx, Atoms, Width, P.A);
+    auto B = [&] { return build(Ctx, Atoms, Width, P.B); };
+    switch (P.Kind) {
+    case Pass:
+      return A;
+    case Parity:
+      return Ctx.mkXor(A, X);
+    case And:
+      return Ctx.mkAnd(X, A);
+    case AndNot:
+      return Ctx.mkAnd(Ctx.mkNot(X), A);
+    case Or:
+      return Ctx.mkOr(X, A);
+    case OrNot:
+      return Ctx.mkOr(Ctx.mkNot(X), A);
+    case Positive:
+      return Ctx.mkXor(A, Ctx.mkAnd(X, B()));
+    case Negative:
+      return Ctx.mkXor(A, Ctx.mkAnd(Ctx.mkNot(X), B()));
+    case DualPositive:
+      return Ctx.mkXor(A, Ctx.mkOr(Ctx.mkNot(X), B()));
+    case DualNegative:
+      return Ctx.mkXor(A, Ctx.mkOr(X, B()));
+    case Rising:
+      return Ctx.mkOr(A, Ctx.mkAnd(X, B()));
+    case Falling:
+      return Ctx.mkOr(A, Ctx.mkAnd(Ctx.mkNot(X), B()));
+    case Shannon: {
+      const auto Left = Ctx.mkAnd(Ctx.mkNot(X), A);
+      return Ctx.mkOr(Left, Ctx.mkAnd(X, B()));
+    }
+    case Terminal:
+      llvm_unreachable("terminal already built");
+    }
+    llvm_unreachable("unknown decomposition");
+  }
+};
+
+// The same Boolean function governs every bit position. A shifted or
+// resized word is an independent whole input: no commuting through the
+// shift, truncation or extension is needed. WordColumns covers every
+// joint assignment even when real inputs happen to be correlated.
+// Limit the number of distinct gates including those active in recursion.
+using WordMemo =
+    llvm::SmallDenseMap<uint32_t, uint64_t,
+                        2 * detail::limits::kMaxBooleanBoundaryNodes>;
+using WordAtoms = llvm::SmallVector<SymRef, WordColumns.size()>;
+
+std::optional<uint64_t> readWord(const SymContext &Ctx, SymRef Root,
+                                 WordAtoms &Atoms, unsigned Limit,
+                                 detail::WorkBudget &Budget, WordMemo &Seen) {
+  size_t Slots = detail::limits::kMaxBooleanBoundaryNodes - Seen.size();
+  auto Visit = [&](auto &Self, SymRef V) -> std::optional<uint64_t> {
+    if (auto It = Seen.find(V.index()); It != Seen.end())
+      return It->second;
+    const size_t Work = size_t(1) + Ctx.numOperands(V);
+    if (!Slots || !Budget.canConsume(Work))
+      return std::nullopt;
+    --Slots;
+    Budget.consume(Work);
+    if (Ctx.width(V) != Ctx.width(Root))
+      return std::nullopt;
+    uint64_t F = 0;
+    const auto Op = Ctx.op(V);
+    if (Op == SymOp::Var || Op == SymOp::AShr || Op == SymOp::LShr ||
+        Op == SymOp::Shl || Op == SymOp::Extract || Op == SymOp::SExt ||
+        Op == SymOp::ZExt) {
+      const size_t I = std::find(Atoms.begin(), Atoms.end(), V) - Atoms.begin();
+      if (I == Atoms.size()) {
+        if (I == Limit)
+          return std::nullopt;
+        Atoms.push_back(V);
+      }
+      F = WordColumns[I];
+    } else {
+      if (Op != SymOp::And && Op != SymOp::Or && Op != SymOp::Xor &&
+          Op != SymOp::Not)
+        return std::nullopt;
+      if (Op == SymOp::And)
+        F = ~uint64_t{0};
+      for (auto Operand : Ctx.operands(V)) {
+        auto T = Self(Self, Operand);
+        if (!T)
+          return std::nullopt;
+        if (Op == SymOp::And)
+          F &= *T;
+        else if (Op == SymOp::Or)
+          F |= *T;
+        else if (Op == SymOp::Xor)
+          F ^= *T;
+        else
+          F = ~*T;
+      }
+    }
+    Seen[V.index()] = F;
+    return F;
+  };
+  return Visit(Visit, Root);
 }
 
 /// Independent free inputs need one leaf each and binary joins connecting
@@ -850,8 +1093,8 @@ SymRef buildParityKernel(SymContext &Ctx, const ParityKernel &Kernel,
     Core.push_back(Atoms[I]);
   RecipeMemo Memo;
   llvm::SmallVector<SymRef, 8> Parts;
-  Parts.push_back(buildRecipe(Ctx, synthTable(Core.size()), Kernel.Packed, Core,
-                              Width, Memo));
+  Parts.push_back(buildRecipe(Ctx, synthTable(Core.size()).recipes(),
+                              Kernel.Packed, Core, Width, Memo));
   for (unsigned I = 0; I < Atoms.size(); ++I)
     if (Kernel.Peeled & (1u << I))
       Parts.push_back(Atoms[I]);
@@ -895,7 +1138,9 @@ TruthTable atomTruthTable(unsigned Index, unsigned NumVars) {
   constexpr unsigned WordBits = std::numeric_limits<uint64_t>::digits;
   if (Index < WordColumns.size()) {
     if (Entries <= WordBits)
-      return TruthTable(llvm::APInt(Entries, WordColumns[Index]));
+      return TruthTable(llvm::APInt(Entries, WordColumns[Index],
+                                    /*isSigned=*/false,
+                                    /*implicitTrunc=*/true));
     return TruthTable(llvm::APInt::getSplat(
         Entries, llvm::APInt(WordBits, WordColumns[Index])));
   }
@@ -930,6 +1175,155 @@ uint32_t truthTableSupport(const TruthTable &Table) {
     }
   }
   return Support;
+}
+
+bool detail::readBooleanColumns(const SymContext &Ctx,
+                                llvm::ArrayRef<SymRef> Values,
+                                llvm::MutableArrayRef<uint64_t> Columns,
+                                llvm::SmallVectorImpl<SymRef> &Inputs,
+                                const MBAOptions &Opts, WorkBudget &Budget) {
+  assert(Values.size() == Columns.size());
+  const auto Limits = resolveLimits(Opts);
+  const unsigned Max =
+      std::min<unsigned>(Limits.MaxSynthesisAtoms, WordColumns.size());
+  if (Opts.MaxTableBytes < sizeof(WordMemo) + sizeof(WordAtoms))
+    return false;
+  WorkBudget Work(std::min(Budget.available(), Limits.SynthesisWork));
+  WordAtoms Atoms;
+  WordMemo Seen;
+  for (auto [I, V] : llvm::enumerate(Values)) {
+    auto Bits = readWord(Ctx, V, Atoms, Max, Work, Seen);
+    if (!Bits) {
+      Budget.consume(Work.used());
+      return false;
+    }
+    Columns[I] = *Bits;
+  }
+  Inputs.assign(Atoms.begin(), Atoms.end());
+  Budget.consume(Work.used());
+  return true;
+}
+
+SymRef detail::foldBooleanWord(SymContext &Ctx, SymRef E,
+                               const MBAOptions &Opts, WorkBudget &Budget,
+                               unsigned *NumAtoms) {
+  const auto Limits = resolveLimits(Opts);
+  const unsigned Max =
+      std::min<unsigned>(Limits.MaxSynthesisAtoms, WordColumns.size());
+  const size_t Limbs = llvm::APInt::getNumWords(Ctx.width(E));
+  constexpr size_t Scratch = sizeof(WordAtoms) + sizeof(WordMemo) +
+                             sizeof(WordPlan) + sizeof(RecipeMemo);
+  if (Max < 4 || Limits.MaxOptimalSynthesisAtoms < 3 ||
+      Opts.MaxTableBytes < Scratch + 4 * Limbs * sizeof(uint64_t))
+    return E;
+  WorkBudget Work(std::min(Budget.available(), Limits.SynthesisWork));
+  // Keep a root's small allowances for local rewrites. Access to
+  // unrelated variables in the context must not change its split order.
+  if (NumAtoms && (!Work.canConsume(3 * optimalTableWork(3)) ||
+                   readingCost(Ctx, E) > Work.available() / 3))
+    return E;
+  if (!Work.canConsume(WordPlan::planningWork(4) + optimalTableWork(3)))
+    return E;
+  auto Finish = [&](SymRef Out) {
+    Budget.consume(Work.used());
+    return Out;
+  };
+  WordAtoms Atoms;
+  WordMemo Memo;
+  const auto F = readWord(Ctx, E, Atoms, Max, Work, Memo);
+  const unsigned N = Atoms.size();
+  if (!F || !*F || *F == ~uint64_t{0} || N < 4 ||
+      !Work.canConsume(WordPlan::planningWork(N, true) + optimalTableWork(3)))
+    return Finish(E);
+  size_t Storage = Opts.MaxTableBytes - Scratch - 4 * Limbs * sizeof(uint64_t);
+  for (auto &T : Atoms)
+    if (!Ctx.isVar(T)) {
+      T = refineWordInput(Ctx, T, Work, Storage);
+      if (!T || Ctx.isConst(T) || Work.exhausted())
+        return Finish(E);
+    }
+  // A plan that uses every input needs at least N-1 joins. Preserve
+  // their width-dependent cost before expanding the third subtree.
+  const size_t ExtraBlocks = (Limbs - 1) / limits::kSynthesisMaskBlockLimbs;
+  const bool Direct =
+      N > 4 && !Work.canConsume(WordPlan::planningWork(N) +
+                                (1u << (N - 3)) * optimalTableWork(3) +
+                                (N - 1) * ExtraBlocks);
+  const auto Price = WordPlan::planningWork(N, Direct);
+  if (!Work.canConsume(Price))
+    return Finish(E);
+  Work.consume(Price);
+  WordPlan Plan;
+  Plan.plan(*F, N, 0, Direct);
+  // All four choices for the last variable lead straight into
+  // the exact ternary table. Swap the two assignment axes by moving
+  // only bits where their input values differ.
+  unsigned Pivot = N - 1, Inv = 0;
+  auto Pick = [&]() {
+    return unsigned(Plan.Steps[1].Cost + WordOp < Plan.Steps[0].Cost);
+  };
+  auto Score = [&](unsigned Sign) {
+    return Plan.Steps[Sign].Cost + Sign * WordOp;
+  };
+  Inv = Pick();
+  const unsigned Retry =
+      3 * (WordPlan::planningWork(4) + 6) + WordPlan::planningWork(4);
+  auto Emit = [&](unsigned Sign) {
+    return Plan.Steps[Sign].Work + Sign +
+           (Score(Sign) % WordLeaf) * ExtraBlocks;
+  };
+  auto Affordable = [&](unsigned Sign) {
+    return Work.canConsume(Retry +
+                           std::max(Emit(Sign), 2 * optimalTableWork(3)) +
+                           6 * (Score(Sign) / WordLeaf));
+  };
+  if (N == 4 && Affordable(Inv)) {
+    unsigned Cost = Score(Inv);
+    uint64_t Winner = *F;
+    for (unsigned I = 0; I != 3; ++I) {
+      const unsigned Shift = 8 - (1u << I);
+      const uint64_t Flip =
+          (*F ^ (*F >> Shift)) & WordColumns[I] & ~WordColumns[3];
+      const uint64_t G = *F ^ Flip ^ (Flip << Shift);
+      Plan.plan(G, N);
+      auto Sign = Pick();
+      if (Score(Sign) < Cost && Affordable(Sign)) {
+        Cost = Score(Sign);
+        Inv = Sign;
+        Pivot = I;
+        Winner = G;
+      }
+    }
+    Work.consume(Retry);
+    Plan.plan(Winner, N);
+  }
+  if (!Work.canConsume(Emit(Inv)))
+    return Finish(E);
+  Work.consume(Emit(Inv));
+  std::swap(Atoms.back(), Atoms[Pivot]);
+  auto Out = Plan.build(Ctx, Atoms, Ctx.width(E), Inv);
+  std::swap(Atoms.back(), Atoms[Pivot]);
+  if (Inv)
+    Out = Ctx.mkNot(Out);
+  if (NumAtoms)
+    *NumAtoms = N;
+  // Start from the actual rebuilt DAG, with a fresh memo and frozen bindings.
+  Memo.clear();
+  if (Out == E || Ctx.width(Out) != Ctx.width(E) ||
+      readWord(Ctx, Out, Atoms, N, Work, Memo) != F)
+    return Finish(E);
+  // Reading the new score extends the complete uncached prefix.
+  const size_t First = Ctx.numCachedReadabilityNodes();
+  if (!Work.canConsume(2 + Ctx.numNodes() - First))
+    return Finish(E);
+  Work.consume(2 + Ctx.numNodes() - First);
+  for (size_t I = First; I < Ctx.numNodes(); ++I) {
+    const auto N = Ctx.numOperands(SymRef(I));
+    if (!Work.canConsume(N))
+      return Finish(E);
+    Work.consume(N);
+  }
+  return Finish(readingScore(Ctx, Out) < readingScore(Ctx, E) ? Out : E);
 }
 
 size_t detail::bitwiseSynthesisWork(unsigned NumVars) {
@@ -980,7 +1374,8 @@ std::optional<SymRef> synthesizeBitwise(SymContext &Ctx,
     const SynthTable &Table = synthTable(NumVars);
     const auto Packed = static_cast<uint32_t>(Projected.packed());
     RecipeMemo Memo;
-    SymRef Result = buildRecipe(Ctx, Table, Packed, KeptAtoms, Width, Memo);
+    SymRef Result =
+        buildRecipe(Ctx, Table.recipes(), Packed, KeptAtoms, Width, Memo);
     if (Ctx.readabilityCost(Result) > Limits.MaxCost)
       return std::nullopt;
     return Result;

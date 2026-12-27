@@ -671,6 +671,299 @@ TEST(SymMBAHigherProduct, OptionalBasisIsPricedForBothBranches) {
   }
 }
 
+TEST(SymMBAHigherProduct, CompressesSharedBooleanSwitchesWithinLimits) {
+  SymContext C;
+  std::array<SymRef, 6> Vars;
+  std::array<uint64_t, 6> Values{};
+  for (unsigned I = 0; I != Vars.size(); ++I) {
+    Vars[I] = C.mkVar("x" + std::to_string(I), 64);
+    // Bit J supplies assignment J of all six inputs in a single evaluation.
+    for (unsigned J = 0; J != 64; ++J)
+      Values[I] |= uint64_t((J >> I) & 1) << J;
+  }
+  auto Refuse = [&](SymRef Root, MBAOptions Opts = {}, size_t Work = 65536) {
+    detail::WorkBudget Budget(Work);
+    EXPECT_EQ(detail::foldBooleanWord(C, Root, Opts, Budget), Root);
+    EXPECT_LE(Budget.used(), Work);
+  };
+
+  // Each control swaps the two words. Only the parity of the controls
+  // selects which of the original XOR and AND appears at the first output.
+  auto A = C.mkXor(Vars[0], Vars[1]), B = C.mkAnd(Vars[0], Vars[1]);
+  uint64_t Odd = 0;
+  for (unsigned I = 2; I != Vars.size(); ++I) {
+    SCOPED_TRACE(I + 1);
+    auto Select = [&](SymRef L, SymRef R) {
+      return C.mkOr(C.mkAnd(C.mkNot(Vars[I]), L), C.mkAnd(Vars[I], R));
+    };
+    auto Next = Select(A, B);
+    B = Select(B, A);
+    A = Next;
+    Odd ^= Values[I];
+    if (I == 2) {
+      Refuse(C.mkXor(A, B));
+      continue;
+    }
+    const auto Want = (Values[0] ^ Values[1]) ^ (Odd & (Values[0] | Values[1]));
+    detail::WorkBudget Budget(65536);
+    auto Out = detail::foldBooleanWord(C, A, {}, Budget);
+    ASSERT_NE(Out, A);
+    EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(A));
+    EXPECT_GT(Budget.used(), 0u);
+    EXPECT_FALSE(Budget.exhausted());
+    EXPECT_EQ(C.evalU64(A, Values), Want);
+    EXPECT_EQ(C.evalU64(Out, Values), Want);
+  }
+
+  Refuse(A, {}, 1);
+  Refuse(A, {.MaxAtoms = 5});
+  Refuse(A, {.MaxSynthesisAtoms = 5});
+  Refuse(A, {.MaxOptimalSynthesisAtoms = 2});
+  Refuse(A, {.MaxTableBytes = 0});
+  Refuse(C.mkOr(A, C.mkAdd(Vars[0], Vars[1])));
+  Refuse(C.mkAnd(A, C.mkConst(64, 0x55)));
+  Refuse(C.mkXor(A, C.mkVar("extra", 64)));
+}
+
+TEST(SymMBAHigherProduct, ProvesTheChosenSplitWithOriginalColumns) {
+  for (bool Complement : {true, false}) {
+    SCOPED_TRACE(Complement);
+    SymContext C;
+    auto X = C.mkVar("x", 64);
+    auto Y = C.mkVar("y", 64);
+    auto Z = C.mkVar("z", 64);
+    auto U = C.mkVar("u", 64);
+    auto A = C.mkNot(X), B = C.mkNot(Y), D = C.mkNot(U);
+    auto T = C.mkAnd(C.mkNot(Z), D);
+    auto Root = Complement ? C.mkNot(C.mkXor({B, D, C.mkAnd(A, D), T}))
+                           : C.mkXor({A, B, C.mkAnd(B, D), T});
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxWork = 10000;
+    auto Result = simplifyMBADeep(C, Root, Opts);
+    ASSERT_TRUE(Result.Changed);
+    EXPECT_LT(Result.SizeAfter, Result.SizeBefore);
+    EXPECT_EQ(Result.NumAtoms, 4u);
+    EXPECT_EQ(Result.Evidence, MBAEvidence::Derivation);
+    EXPECT_LT(Result.Work, Opts.MaxWork);
+    for (unsigned I = 0; I < 16; ++I) {
+      std::array<uint64_t, 4> Values{};
+      for (unsigned J = 0; J != 4; ++J)
+        Values[J] = 0 - uint64_t((I >> J) & 1);
+      const auto [x, y, z, u] = Values;
+      const uint64_t Expected =
+          Complement ? y ^ ~u ^ ((x ^ z) & ~u) : x ^ z ^ ((y ^ z) & u);
+      EXPECT_EQ(C.evalU64(Root, Values), Expected);
+      EXPECT_EQ(C.evalU64(Result.Expr, Values), Expected);
+    }
+  }
+}
+
+TEST(SymMBAHigherProduct, ReusesAShiftOnlyAsAWholeWord) {
+  SymContext C;
+  auto X = C.mkVar("x", 64), Y = C.mkVar("y", 64), Z = C.mkVar("z", 64),
+       U = C.mkVar("u", 64);
+  auto S = C.mkShl(C.mkLShr(X, C.mkOne(64)), C.mkAnd(Y, C.mkConst(64, 3)));
+  auto P = C.mkXor(S, Y), Q = C.mkAnd(S, Y);
+  for (auto V : {Z, U}) {
+    auto Select = [&](SymRef L, SymRef R) {
+      return C.mkOr(C.mkAnd(C.mkNot(V), L), C.mkAnd(V, R));
+    };
+    const auto Next = Select(P, Q);
+    Q = Select(Q, P);
+    P = Next;
+  }
+  detail::WorkBudget Work(10000);
+  auto Shorter = detail::foldBooleanWord(C, P, {}, Work);
+  EXPECT_LT(C.readabilityCost(Shorter), C.readabilityCost(P));
+  EXPECT_LT(Work.used(), 10000u);
+  std::mt19937_64 Random(0x92ec);
+  for (unsigned I = 0; I < 256; ++I) {
+    std::array<uint64_t, 4> Values{Random(), Random(), Random(), Random()};
+    const auto [x, y, z, u] = Values;
+    auto v = (x >> 1) << (y & 3);
+    const auto Want = (v ^ y) ^ ((z ^ u) & (v | y));
+    EXPECT_EQ(C.evalU64(P, Values), Want);
+    EXPECT_EQ(C.evalU64(Shorter, Values), Want);
+  }
+}
+
+TEST(SymMBAHigherProduct, ProtectsAnAffordableWideWordFromAlternateSplits) {
+  // The first split already reconstructs (A&B)^(D&F). Comparing other
+  // pivots cannot displace its full-width emission and verification.
+  for (bool Extra : {false, true}) {
+    SCOPED_TRACE(Extra);
+    SymContext C;
+    constexpr unsigned W = 65537;
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W), D = C.mkVar("d", W),
+         F = C.mkVar("f", W);
+    if (Extra) {
+      C.mkVar("unused", W);
+      C.mkVar("unrelated", W);
+    }
+    auto Input = C.mkXor(
+        {C.mkAnd(A, D), C.mkAnd(B, F), C.mkAnd(C.mkXor(A, F), C.mkXor(B, D))});
+    C.readabilityCost(Input);
+    detail::WorkBudget Work(512);
+    unsigned Atoms = 0;
+    auto Direct = detail::foldBooleanWord(C, Input, {}, Work, &Atoms);
+    EXPECT_EQ(Atoms, 4u);
+    EXPECT_LT(Work.used(), 512u);
+    MBAOptions Options;
+    Options.MaxWork = 512;
+    Options.VerifySamples = 0;
+    auto R = simplifyMBADeep(C, Input, Options);
+    auto Ref = C.mkXor(C.mkAnd(A, B), C.mkAnd(D, F));
+    EXPECT_EQ(Direct, Ref);
+    EXPECT_EQ(R.Expr, Ref);
+    EXPECT_EQ(R.NumAtoms, 4u);
+    EXPECT_LT(R.Work, Options.MaxWork);
+  }
+}
+
+TEST(SymMBAHigherProduct, BoundsNarrowInputsBeforeReconstructingColumns) {
+  SymContext C;
+  auto Wide = [&](unsigned K) {
+    llvm::SmallVector<SymRef, 8> Values;
+    for (unsigned I = 0; I != 256; ++I)
+      Values.push_back(C.mkVar("v" + std::to_string(K + I), 32));
+    return C.mkZExt(C.mkAnd(Values), 64);
+  };
+  auto A = Wide(0), B = Wide(256), D = C.mkVar("d", 64), F = C.mkVar("f", 64);
+  // A free-word proof can pick A&B. The constructor may then move
+  // the AND below both extensions, exposing all 512 narrow operands.
+  auto Input = C.mkXor(
+      {C.mkAnd(A, D), C.mkAnd(B, F), C.mkAnd(C.mkXor(A, F), C.mkXor(B, D))});
+  auto First = C.numNodes();
+  detail::WorkBudget Budget(10000);
+  EXPECT_EQ(detail::foldBooleanWord(C, Input, {}, Budget), Input);
+  for (size_t I = First; I < C.numNodes(); ++I)
+    EXPECT_LT(C.numOperands(SymRef(I)), 256u);
+}
+
+TEST(SymMBAHigherProduct, ProjectsShiftCountsWithoutOpeningCompositeViews) {
+  for (unsigned W : {65u, 129u})
+    for (unsigned N : {4u, 5u, 6u}) {
+      SCOPED_TRACE(W);
+      SCOPED_TRACE(N);
+      SymContext C;
+      const std::array<unsigned, 6> Width{W, W, W + 1, W - 1, W - 2, W};
+      std::array<SymRef, 6> V;
+      for (unsigned I = 0; I < N; ++I)
+        V[I] = C.mkVar("v" + std::to_string(I), Width[I]);
+      auto Right = C.mkLShr(V[0], C.mkAnd(V[1], C.mkConst(W, 7)));
+      auto Count = C.mkAnd(C.mkConst(W, 3), C.mkLShr(V[1], C.mkOne(W)));
+      auto Shift = C.mkShl(Right, Count);
+      detail::WorkBudget Views(10000);
+      size_t Empty = 0, Storage = 65536;
+      EXPECT_EQ(detail::refineWordInput(C, Shift, Views, Empty), Shift);
+      auto Window = detail::refineWordInput(C, Shift, Views, Storage);
+      ASSERT_TRUE(Window);
+      EXPECT_NE(Window, Shift);
+      EXPECT_EQ(Window, C.mkShl(Right, C.mkZExt(C.mkExtract(V[1], 1, 2), W)));
+      EXPECT_LT(Storage, 65536u);
+
+      // Each mask exchanges the XOR and AND. The odd-mask columns select
+      // the AND; the other columns retain the XOR.
+      auto A = C.mkXor(Shift, V[1]), B = C.mkAnd(Shift, V[1]);
+      for (unsigned I = 2; I < N; ++I) {
+        auto M = I == 2   ? C.mkExtract(V[I], 1, W)
+                 : I == 3 ? C.mkZExt(V[I], W)
+                 : I == 4 ? C.mkSExt(V[I], W)
+                          : V[I];
+        auto Select = [&](SymRef L, SymRef R) {
+          return C.mkOr(C.mkAnd(C.mkNot(M), L), C.mkAnd(M, R));
+        };
+        auto Next = Select(A, B);
+        B = Select(B, A);
+        A = Next;
+      }
+      MBAOptions Small;
+      Small.MaxTableBytes = 1;
+      detail::WorkBudget Denied(10000), Work(10000);
+      EXPECT_EQ(detail::foldBooleanWord(C, A, Small, Denied), A);
+      EXPECT_EQ(Denied.used(), 0u);
+      unsigned Atoms = 0;
+      auto Out = detail::foldBooleanWord(C, A, {}, Work, &Atoms);
+      EXPECT_EQ(Atoms, N);
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(A));
+      EXPECT_LT(Work.used(), 10000u);
+
+      std::mt19937_64 Random(0x163);
+      for (unsigned I = 0; I < 32; ++I) {
+        llvm::SmallVector<llvm::APInt, 6> Args;
+        for (unsigned J = 0; J < N; ++J) {
+          llvm::APInt X(Width[J], 0);
+          for (unsigned Bit = 0; Bit < Width[J]; Bit += 64)
+            X |= llvm::APInt(Width[J], Random(), false, true).shl(Bit);
+          Args.push_back(X);
+        }
+        Args[1].clearLowBits(3);
+        Args[1] |= llvm::APInt(W, I & 7);
+        auto S = Args[0].lshr(I & 7).shl((I >> 1) & 3);
+        auto Mask = Args[2].extractBits(W, 1) ^ Args[3].zext(W);
+        if (N >= 5)
+          Mask ^= Args[4].sext(W);
+        if (N == 6)
+          Mask ^= Args[5];
+        auto Want = (S ^ Args[1]) ^ (Mask & (S | Args[1]));
+        EXPECT_EQ(C.eval(Window, Args), S);
+        EXPECT_EQ(C.eval(A, Args), Want);
+        EXPECT_EQ(C.eval(Out, Args), Want);
+      }
+
+      auto Sum = C.mkAdd(V[0], V[1]);
+      auto Narrow = C.mkAdd(V[3], C.mkOne(W - 1));
+      for (auto Bad :
+           {C.mkShl(Sum, Count), C.mkShl(V[0], Sum), C.mkExtract(Sum, 1, W - 1),
+            C.mkZExt(Narrow, W), C.mkSExt(Narrow, W)})
+        EXPECT_FALSE(detail::refineWordInput(C, Bad, Views, Storage));
+      EXPECT_FALSE(Views.exhausted());
+    }
+}
+
+TEST(SymMBAHigherProduct, PricesTheWideEmissionBeforeChoosingTheFullSplit) {
+  for (size_t Allowance : {302u, 303u, 512u}) {
+    SCOPED_TRACE(Allowance);
+    SymContext C;
+    constexpr unsigned W = 24577;
+    auto A = C.mkVar("a", W), B = C.mkVar("b", W), D = C.mkVar("d", W),
+         F = C.mkVar("f", W);
+    auto L = C.mkAnd(A, D), R = C.mkAnd(B, F);
+    auto T = C.mkAnd(C.mkXor(A, F), C.mkXor(B, D));
+    auto G = C.mkVar("g", W);
+    auto Input = C.mkXor({L, R, T, G});
+    C.readabilityCost(Input);
+    detail::WorkBudget Work(Allowance);
+    auto Out = detail::foldBooleanWord(C, Input, {}, Work);
+    auto Want = C.mkXor({C.mkAnd(A, B), C.mkAnd(D, F), G});
+    EXPECT_EQ(Out, Want);
+    EXPECT_LT(Work.used(), Allowance);
+  }
+}
+
+TEST(SymMBAHigherProduct, ChecksRemainingWorkAfterReadingAView) {
+  SymContext C;
+  auto X = C.mkVar("x", 64), Y = C.mkVar("y", 64), B = C.mkVar("b", 64);
+  auto D = C.mkVar("d", 64), F = C.mkVar("f", 64);
+  auto S = X;
+  for (unsigned I = 0; I != 30; ++I)
+    S = C.mkShl(S, Y);
+  auto E = C.mkXor(
+      {C.mkAnd(S, D), C.mkAnd(B, F), C.mkAnd(C.mkXor(S, F), C.mkXor(B, D))});
+  detail::WorkBudget Work(95);
+  EXPECT_EQ(detail::foldBooleanWord(C, E, {}, Work), E);
+  EXPECT_LT(Work.used(), 95u);
+  EXPECT_FALSE(Work.exhausted());
+  detail::WorkBudget OneLeft(10000);
+  ASSERT_TRUE(OneLeft.consume(9999));
+  EXPECT_EQ(detail::foldBooleanWord(C, E, {}, OneLeft), E);
+  EXPECT_EQ(OneLeft.used(), 9999u);
+  size_t Storage = 65536;
+  EXPECT_FALSE(detail::refineWordInput(C, S, OneLeft, Storage));
+  EXPECT_EQ(OneLeft.used(), 10000u);
+}
+
 TEST(SymMBAHigherProduct, CommonFactorsExposeAnAffordableQuarticQuotient) {
   std::mt19937_64 Random(0x71756f74);
   for (unsigned Width : {8u, 32u, 64u}) {
