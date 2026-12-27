@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
+#include <utility>
 
 using namespace neverd::harness;
 namespace {
@@ -295,6 +296,150 @@ private slots:
     QCOMPARE(added, 0);
     QVERIFY(MemoryStore::read(workspace.Value, {}, records, error));
     QVERIFY(records.isEmpty());
+  }
+  void lateExtractionCannotDisplaceAConfirmedPreference() {
+    Workspace workspace;
+    const auto &project = workspace.Value;
+    auto source = sourceFor(project);
+    auto note = preference("Use npm for Atlas.");
+    note["key"] = "atlas-package-manager";
+    note["title"] = "Atlas package manager";
+    source["request"] = "Use npm for Atlas.";
+    note["quote"] = source["request"];
+    int added = 0;
+    QString error;
+    QVERIFY(MemoryStore::consolidate(project, source, {note}, added, error));
+    QJsonArray rows;
+    QVERIFY(MemoryStore::read(project, {}, rows, error));
+    QCOMPARE(rows.size(), 1);
+    const auto id = rows.first().toObject()["id"].toString();
+    QVERIFY(MemoryStore::edit(project, {}, id, "Use pnpm for Atlas.", error));
+    QVERIFY(MemoryStore::read(project, {}, rows, error));
+    const auto confirmed = QDateTime::fromString(
+        rows.first().toObject()["editedAt"].toString(), Qt::ISODateWithMs);
+    QVERIFY(confirmed.isValid());
+
+    // Cancelling a request is insufficient: its pending packet may be
+    // retried after reopening the project. User confirmation wins a tie.
+    for (auto time : {confirmed.addMSecs(-1), confirmed}) {
+      source["agentId"] = uid();
+      source["createdAt"] = time.toString(Qt::ISODateWithMs);
+      QVERIFY(MemoryStore::consolidate(project, source, {note}, added, error));
+      QCOMPARE(added, 0);
+      bool applied = false;
+      QVERIFY(MemoryStore::sourceApplied(project, source, applied, error));
+      QVERIFY(applied);
+      QVERIFY(MemoryStore::read(project, {}, rows, error));
+      QCOMPARE(rows.size(), 1);
+      QCOMPARE(rows.first().toObject()["text"], "Use pnpm for Atlas.");
+    }
+    // A genuinely newer contradictory request still needs review.
+    source["agentId"] = uid();
+    source["createdAt"] = confirmed.addMSecs(1).toString(Qt::ISODateWithMs);
+    QVERIFY(MemoryStore::consolidate(project, source, {note}, added, error));
+    QCOMPARE(added, 1);
+    QVERIFY(MemoryStore::read(project, {}, rows, error));
+    QVERIFY(rows.isEmpty());
+    QVERIFY(MemoryStore::read(project, {}, rows, error, true));
+    QCOMPARE(rows.size(), 2);
+    for (const auto &row : std::as_const(rows))
+      QCOMPARE(row.toObject()["state"], "needs_review");
+  }
+  void forgottenObjectNotesStayOutOfSharedRecall() {
+    Workspace workspace;
+    QVERIFY2(workspace.Error.isEmpty(), qPrintable(workspace.Error));
+    const auto &project = workspace.Value;
+    const auto &object = project.Objects[0];
+    const auto source = sourceFor(project, true);
+    int added = 0;
+    QString error;
+    QVERIFY(MemoryStore::consolidate(project, source, {finding(source)}, added,
+                                     error));
+    QJsonArray rows;
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error));
+    QCOMPARE(rows.size(), 1);
+    auto original = rows.first().toObject();
+    original["sha256"] = object.Sha256;
+    original["sourceProject"] = "peer";
+    auto sameKey = original;
+    sameKey["id"] = uid();
+    sameKey["text"] = "An older version of this finding.";
+    auto sameText = original;
+    sameText["id"] = uid();
+    sameText["key"] = "different-topic";
+    auto unrelated = sameText;
+    unrelated["id"] = uid();
+    unrelated["text"] = "A different finding.";
+    auto otherVersion = unrelated;
+    otherVersion["id"] = uid();
+    otherVersion["sha256"] = QString(64, 'f');
+    auto pending = unrelated;
+    pending["id"] = uid();
+    pending["state"] = "needs_review";
+    QJsonArray shared{original, sameKey,   sameText, otherVersion,
+                      pending,  unrelated, unrelated};
+    QVERIFY(MemoryStore::forget(project, object.Id, original["id"].toString(),
+                                error));
+    QVERIFY(MemoryStore::collect(project, object.Id, shared, rows, error));
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().toObject()["id"], unrelated["id"]);
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error, false, &shared));
+    QVERIFY(rows.isEmpty());
+    QCOMPARE(shared, QJsonArray{unrelated});
+  }
+  void forgettingAnEditedNoteAlsoExcludesItsPortableId() {
+    Workspace workspace;
+    QVERIFY2(workspace.Error.isEmpty(), qPrintable(workspace.Error));
+    const auto &project = workspace.Value;
+    const auto &object = project.Objects[0];
+    const auto path = workspace.Directory.filePath("before-edit.json");
+    QString error;
+    QVERIFY(MemoryStore::append(project, object.Id, "Old wording", error));
+    QVERIFY(MemoryStore::exportFile(project, object.Id, path, error));
+    QJsonArray rows;
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error));
+    auto copy = rows.first().toObject();
+    const auto id = copy["id"].toString();
+    copy["sha256"] = object.Sha256;
+    QVERIFY(MemoryStore::edit(project, object.Id, id, "Corrected", error));
+    QVERIFY(MemoryStore::forget(project, object.Id, id, error));
+
+    // An old copy need not have the same topic or text as the forgotten one.
+    QJsonArray shared{copy};
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error, false, &shared));
+    QVERIFY(rows.isEmpty());
+    QVERIFY(shared.isEmpty());
+    QVERIFY(MemoryStore::importFile(project, object.Id, path, error));
+    QVERIFY(MemoryStore::read(project, object.Id, rows, error));
+    QVERIFY(rows.isEmpty());
+  }
+  void forgettingIsLocalEvenWithSharedMemoryEnabled() {
+    Workspace local, peer;
+    QVERIFY2(local.Error.isEmpty(), qPrintable(local.Error));
+    QVERIFY2(peer.Error.isEmpty(), qPrintable(peer.Error));
+    const auto &id = local.Value.Objects[0].Id;
+    const auto &other = peer.Value.Objects[0].Id;
+    QString error;
+    QVERIFY(MemoryStore::append(peer.Value, other, "Codec entry", error));
+    QVERIFY(MemoryStore::append(peer.Value, other, "Keep this", error));
+    HarnessController controller(local.Directory.filePath("global"));
+    QVERIFY(controller.initialize(error));
+    QVERIFY(controller.openProject(peer.Value.Directory));
+    QVERIFY(controller.openProject(local.Value.Directory));
+    controller.selectObject(id);
+    QVERIFY(controller.updateSettings(true, false, ""));
+    QCOMPARE(controller.sharedMemory().size(), 2);
+    QVERIFY(controller.addMemory(id, "CODEC  entry"));
+    QCOMPARE(controller.memory().size(), 1);
+    const auto note = controller.memory().first().toMap()["id"].toString();
+    QVERIFY(controller.forgetMemory(id, note));
+    QVERIFY(controller.memory().isEmpty());
+    QCOMPARE(controller.sharedMemory().size(), 1);
+    QCOMPARE(controller.sharedMemory().first().toMap()["text"].toString(),
+             "Keep this");
+    QJsonArray original;
+    QVERIFY(MemoryStore::read(peer.Value, other, original, error));
+    QCOMPARE(original.size(), 2);
   }
   void automaticRecordsRemainPortableAndBoundToExactBytes() {
     Workspace workspace;

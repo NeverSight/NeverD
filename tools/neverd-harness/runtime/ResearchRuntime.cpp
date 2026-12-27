@@ -1807,14 +1807,12 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         }
         QJsonArray records;
         QString error;
-        if (!MemoryStore::read(ProjectValue, target.Id, records, error)) {
+        auto shared = SharedMemory;
+        if (!MemoryStore::read(ProjectValue, target.Id, records, error, false,
+                               &shared)) {
           reply(call, {{"error", error}});
           return;
         }
-        QJsonArray shared;
-        for (const auto &entry : SharedMemory)
-          if (entry.toObject()["sha256"] == target.Sha256)
-            shared.append(entry);
         reply(call, {{"local", records}, {"shared", shared}});
       });
   if (!McpPath.isEmpty()) {

@@ -2987,7 +2987,9 @@ an incorrect inference from real evidence. All automatic discoveries remain
 historical leads requiring current ND verification. Exact duplicates are
 ignored; different text under the same topic key is marked **Conflict needs confirmation** and
 excluded from automatic recall until the user edits/confirms a version. The
-other versions remain visible as superseded notes.
+other versions remain visible as superseded notes. A queued exchange dated
+at or before that confirmation cannot reopen the same conflict. A newer
+contradictory exchange still goes to review.
 
 Harness searches the **whole note** before choosing a short excerpt. For example,
 asking about `GetMessageW` can surface a call site at the end of a long note,
@@ -3016,8 +3018,10 @@ automatic contradiction checks across different topic keys.
 Open the **Memory** sidebar to inspect project/object notes, view source quotes and
 ND evidence, add/edit/confirm or forget notes, import/export object notes and
 run maintenance immediately. Forgetting removes the record and stores local
-topic/text exclusion keys, preventing an in-flight extraction or later import
-from silently reinstating that same note. Existing raw run logs and completed
+ID, topic and text exclusion keys. They block a late extraction or import and hide
+matching notes from other projects sharing the same binary, both in the
+sidebar and during analysis. The source project keeps its own notes.
+Existing raw run logs and completed
 source packets are diagnostic history, not deleted by forgetting a note.
 Credentials are redacted before completed exchanges enter memory storage; never
 intentionally put secrets into notes or exports. Review an export before sharing.

@@ -20,6 +20,7 @@
 #include <QStringView>
 #include <QUuid>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <limits>
 #include <utility>
@@ -71,6 +72,40 @@ QString topic(const QJsonObject &record) {
 }
 bool active(const QJsonObject &record) {
   return record["state"].toString("active") == "active";
+}
+std::array<QString, 3> exclusionKeys(const QJsonObject &record) {
+  return {"id:" + record["id"].toString(), topic(record),
+          textKey(record["text"].toString())};
+}
+bool excluded(const QJsonArray &forgotten, const QJsonObject &record) {
+  if (forgotten.isEmpty())
+    return false;
+  for (const auto &key : exclusionKeys(record))
+    if (forgotten.contains(key))
+      return true;
+  return false;
+}
+// A shared notebook is read-only. Respect decisions in the destination
+// without deleting anything in the other project or copying it locally.
+QJsonArray visibleShared(const QJsonObject &doc, const QJsonArray &candidates) {
+  const auto hash = doc["sha256"].toString();
+  if (hash.isEmpty() || candidates.isEmpty())
+    return {};
+  const auto forgotten = doc["forgotten"].toArray();
+  QSet<QString> seen;
+  for (const auto &entry : doc["records"].toArray())
+    seen.insert(entry.toObject()["id"].toString());
+  QJsonArray visible;
+  for (const auto &entry : candidates) {
+    const auto record = entry.toObject();
+    const auto id = record["id"].toString();
+    if (record["sha256"] != hash || !active(record) || seen.contains(id) ||
+        excluded(forgotten, record))
+      continue;
+    visible.append(record);
+    seen.insert(id);
+  }
+  return visible;
 }
 QString revision(const QJsonObject &record) {
   return record["editedAt"].toString() + textKey(record["text"].toString());
@@ -208,7 +243,7 @@ QJsonObject recordFor(const Project &project, const QString &id,
 
 bool MemoryStore::read(const Project &project, const QString &id,
                        QJsonArray &records, QString &error,
-                       bool includeInactive) {
+                       bool includeInactive, QJsonArray *shared) {
   QJsonObject doc;
   if (!load(project, id, doc, error))
     return false;
@@ -216,6 +251,8 @@ bool MemoryStore::read(const Project &project, const QString &id,
   for (const auto &entry : doc["records"].toArray())
     if (includeInactive || active(entry.toObject()))
       records.append(entry);
+  if (shared)
+    *shared = visibleShared(doc, *shared);
   return true;
 }
 bool MemoryStore::append(const Project &project, const QString &id,
@@ -277,7 +314,7 @@ bool MemoryStore::forget(const Project &project, const QString &id,
     const auto record = records[i].toObject();
     if (record["id"] != recordId)
       continue;
-    for (const auto &key : {topic(record), textKey(record["text"].toString())})
+    for (const auto &key : exclusionKeys(record))
       if (!forgotten.contains(key))
         forgotten.append(key);
     records.removeAt(i);
@@ -321,9 +358,7 @@ bool MemoryStore::importFile(const Project &project, const QString &id,
             "The same memory ID has conflicting contents; nothing imported.");
         return false;
       }
-    } else if (!doc["forgotten"].toArray().contains(topic(record)) &&
-               !doc["forgotten"].toArray().contains(
-                   textKey(record["text"].toString()))) {
+    } else if (!excluded(doc["forgotten"].toArray(), record)) {
       records.append(record);
       known.insert(recordId, record);
     }
@@ -352,6 +387,8 @@ bool MemoryStore::consolidate(const Project &project, const QJsonObject &source,
   added = 0;
   if (applied.contains(source["agentId"]))
     return true;
+  const auto sourceTime =
+      QDateTime::fromString(source["createdAt"].toString(), Qt::ISODateWithMs);
   for (const auto &value : candidates) {
     const auto candidate = value.toObject();
     const auto basis = candidate["basis"].toString();
@@ -405,22 +442,32 @@ bool MemoryStore::consolidate(const Project &project, const QJsonObject &source,
                                    {"quote", redact(quote)},
                                    {"evidence", evidence}};
     record["state"] = "active";
-    if (forgotten.contains(topic(record)) ||
-        forgotten.contains(textKey(record["text"].toString())))
+    if (excluded(forgotten, record))
       continue;
-    bool duplicate = false, conflict = false;
+    const auto text = normalized(record["text"].toString());
+    const auto key = topic(record);
+    bool skip = false;
     for (const auto &entry : records) {
       const auto other = entry.toObject();
-      duplicate |= normalized(other["text"].toString()) ==
-                   normalized(record["text"].toString());
+      // The source may have waited in the idle queue across a user edit.
+      // Compare the exchange time, not the time the model finally replied.
+      if (normalized(other["text"].toString()) == text ||
+          (other["userConfirmed"].toBool() && active(other) &&
+           topic(other) == key &&
+           QDateTime::fromString(other["editedAt"].toString(),
+                                 Qt::ISODateWithMs) >= sourceTime)) {
+        skip = true;
+        break;
+      }
     }
-    if (duplicate)
+    if (skip)
       continue;
     // Contradictory versions stay visible for review and leave automatic
     // recall. Never overwrite a user decision with a model's newer guess.
+    bool conflict = false;
     for (qsizetype i = 0; i < records.size(); ++i) {
       auto other = records[i].toObject();
-      if (topic(other) == topic(record) && other["state"] != "superseded") {
+      if (topic(other) == key && other["state"] != "superseded") {
         other["state"] = "needs_review";
         records[i] = other;
         conflict = true;
@@ -557,11 +604,7 @@ bool MemoryStore::collect(const Project &project, const QString &id,
       return false;
     add(doc["records"].toArray(), object.Id, object.Name, object.Sha256,
         doc["readUsage"].toObject());
-    QJsonArray matching;
-    for (const auto &item : shared)
-      if (item.toObject()["sha256"] == object.Sha256)
-        matching.append(item);
-    add(matching, object.Id, object.Name, object.Sha256, {});
+    add(visibleShared(doc, shared), object.Id, object.Name, object.Sha256, {});
   }
   // The stable relevance sort below only consults this order for ties.
   // Keep local usage out of the model's records and portable attribution.

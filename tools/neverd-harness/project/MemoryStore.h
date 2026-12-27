@@ -15,9 +15,11 @@ namespace neverd::harness {
 class MemoryStore {
 public:
   // Empty objectId addresses the project's memory, never another project.
+  // If supplied, filter shared object candidates in place against this
+  // notebook's identity, local records and exclusions.
   static bool read(const Project &project, const QString &objectId,
                    QJsonArray &records, QString &error,
-                   bool includeInactive = false);
+                   bool includeInactive = false, QJsonArray *shared = nullptr);
   static bool append(const Project &project, const QString &objectId,
                      const QString &text, QString &error);
   static bool edit(const Project &project, const QString &objectId,
