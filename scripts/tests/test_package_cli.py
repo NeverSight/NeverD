@@ -155,6 +155,17 @@ class PackageCliTests(unittest.TestCase):
         self.assertEqual(set(links), {p.relative_to(bundle).as_posix()
                                       for p in (bundle / "references").glob("*.md")})
 
+    def test_skill_is_self_contained(self):
+        bundle = Path(pack.__file__).resolve().parents[1] / "resources/skills/neverd-cli"
+        for document in bundle.rglob("*.md"):
+            with self.subTest(document=document.relative_to(bundle)):
+                content = document.read_text(encoding="utf-8")
+                self.assertNotRegex(content, r"https?://|github\.com")
+                for target in re.findall(r"\]\(([^)]+)\)", content):
+                    local = (document.parent / target.split("#", 1)[0]).resolve()
+                    self.assertTrue(local.is_relative_to(bundle.resolve()), target)
+                    self.assertTrue(local.is_file(), target)
+
     def test_all_cli_archives_contain_the_skill(self):
         relative = Path("skills/neverd-cli")
         canonical = Path(pack.__file__).resolve().parents[1] / "resources" / relative
