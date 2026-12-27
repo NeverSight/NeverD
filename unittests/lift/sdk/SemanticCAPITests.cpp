@@ -7,6 +7,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/sdk/NeverDCAPI.h"
+#include "neverd/support/FilePath.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/Error.h"
@@ -172,6 +173,55 @@ TEST(NeverDSemanticCAPI, ConstraintResultsKeepWidthsAndIncompleteness) {
     EXPECT_TRUE(Invalid.getString("error"));
     EXPECT_TRUE(Invalid.getInteger("offset"));
     EXPECT_EQ(Invalid.get("status"), nullptr);
+  }
+}
+
+TEST(NeverDSemanticCAPI, CILRecoveryReportsMissingAndResolvedReferences) {
+  const auto Directory = neverd::pathFromUTF8(__FILE__).parent_path() /
+                         "../../Inputs/cil/references";
+  const auto Input = neverd::pathToUTF8(Directory / "Uses.dll");
+  auto Recover = [&](const char *Options) {
+    const char *JSON = neverd_cil_recover_json_v1(Input.c_str(), Options);
+    auto Report = parseObject(JSON);
+    neverd_free_string(JSON);
+    return Report;
+  };
+  auto Partial = Recover(nullptr);
+  ASSERT_EQ(Partial.getBoolean("ok"), true);
+  ASSERT_NE(Partial.getArray("methods"), nullptr);
+  bool Found = false;
+  for (const auto &Value : *Partial.getArray("methods")) {
+    const auto *Method = Value.getAsObject();
+    ASSERT_NE(Method, nullptr);
+    if (Method->getString("full_name") != "U::Up")
+      continue;
+    Found = true;
+    EXPECT_EQ(Method->getString("name"), "U__Up");
+    EXPECT_EQ(Method->getBoolean("has_body"), true);
+    EXPECT_TRUE(Method->getString("token").value_or("").starts_with("0x06"));
+    EXPECT_TRUE(Method->getString("entry").value_or("").starts_with("0x"));
+    EXPECT_TRUE(Method->getString("refusal").value_or("").contains(
+        "another assembly's value type"));
+  }
+  EXPECT_TRUE(Found);
+  std::string Options;
+  llvm::raw_string_ostream(Options) << llvm::json::Value(llvm::json::Object{
+      {"references",
+       llvm::json::Array{neverd::pathToUTF8(Directory.parent_path()),
+                         neverd::pathToUTF8(Directory)}}});
+  auto Resolved = Recover(Options.c_str());
+  ASSERT_EQ(Resolved.getBoolean("ok"), true);
+  EXPECT_TRUE(Resolved.getString("source").value_or("").contains(
+      "uint8_t U__Up(uint8_t a0)"));
+  for (const char *Bad :
+       {"[", "[]", R"({"unknown":true})", R"({"references":"here"})",
+        R"({"references":[0]})", R"({"references":[""]})",
+        R"({"references":["a\u0000b"]})"}) {
+    SCOPED_TRACE(Bad);
+    auto Failed = Recover(Bad);
+    EXPECT_EQ(Failed.getBoolean("ok"), false);
+    EXPECT_TRUE(Failed.getString("error"));
+    EXPECT_FALSE(Failed.get("source"));
   }
 }
 

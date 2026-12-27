@@ -42,10 +42,6 @@ CLI_NAMES = {
     "neverd-mcp.exe",
     "neverd-worker",
     "neverd-worker.exe",
-    "neverd-bench",
-    "neverd-bench.exe",
-    "neverd-sigmaker",
-    "neverd-sigmaker.exe",
     "neverd-plugin-host",
     "neverd-plugin-host.exe",
     "neverd-web-mcp",
@@ -551,23 +547,19 @@ def resolve_pe_dependency(raw: str, search: list[Path], machine: int | None,
 
 
 def resolve_dependency(raw: str, owner: Path, search: list[Path]) -> Path | None:
+    # Preserve the basename from the Mach-O load command. copy2 follows the
+    # final link, but dyld must still find e.g. libicuuc.77.dylib, not .77.1.
     if raw.startswith("@loader_path/"):
-        candidate = (owner.parent / raw[len("@loader_path/") :]).resolve()
-        return candidate if candidate.exists() else None
-    if raw.startswith("@rpath/"):
-        rest = raw[len("@rpath/") :]
-        for root in [owner.parent, *search]:
-            candidate = (root / rest).resolve()
-            if candidate.exists():
-                return candidate
-        return None
-    candidate = Path(raw)
-    if candidate.exists():
-        return candidate.resolve()
-    for root in search:
-        nested = (root / Path(raw).name)
-        if nested.exists():
-            return nested.resolve()
+        candidates = [owner.parent / raw.removeprefix("@loader_path/")]
+    elif raw.startswith("@rpath/"):
+        relative = raw.removeprefix("@rpath/")
+        candidates = [root / relative for root in (owner.parent, *search)]
+    else:
+        path = Path(raw)
+        candidates = [path, *(root / path.name for root in search)]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.parent.resolve() / candidate.name
     return None
 
 
@@ -741,7 +733,10 @@ def bundled_loader_path(binary: Path, dep: str, payload_bin: Path) -> str | None
             if binary.parent.resolve() == payload_bin.resolve():
                 return f"@loader_path/{framework.name}/{relative.as_posix()}"
             return f"@rpath/{framework.name}/{relative.as_posix()}"
-    if (payload_bin / name).exists() and not dep.startswith("@loader_path/"):
+    # An installed desktop command can point into its sibling NeverD.app.
+    # The standalone hosts and their dylibs now share a flat bin directory.
+    if (payload_bin / name).is_file() and (
+            binary.parent == payload_bin or not dep.startswith("@loader_path/")):
         return f"@loader_path/{name}"
     return None
 
@@ -767,6 +762,11 @@ def rewrite_macos(binary: Path, payload_bin: Path) -> None:
             ["install_name_tool", "-id", ident, str(binary)],
             check=False, capture_output=True)
     rpaths = macho_rpaths(binary)
+    for search in rpaths:
+        if ((search.startswith("/") and not search.startswith(SYSTEM_PREFIXES))
+                or "NeverD.app" in Path(search).parts):
+            subprocess.run(["install_name_tool", "-delete_rpath", search, str(binary)],
+                           check=True, capture_output=True)
     if "@loader_path" not in rpaths:
         subprocess.run(["install_name_tool", "-add_rpath", "@loader_path", str(binary)],
                        check=False, capture_output=True)
@@ -775,8 +775,15 @@ def rewrite_macos(binary: Path, payload_bin: Path) -> None:
 def sign_macos(path: Path) -> None:
     if not is_macho(path) or not shutil.which("codesign"):
         return
-    subprocess.run(["codesign", "--force", "--sign", "-", str(path)],
-                   check=False, capture_output=True)
+    # Repairing load commands invalidates the original signature. Keep the
+    # engine host's existing entitlements (e.g. HVF), never add them to a
+    # build without them or to a runtime library.
+    command = ["codesign", "--force", "--sign", "-"]
+    if path.name in {"neverd", "neverd-worker", "neverd-mcp"}:
+        command.append("--preserve-metadata=entitlements")
+    result = subprocess.run([*command, str(path)], capture_output=True, text=True)
+    if result.returncode:
+        raise SystemExit(f"cannot sign {path}: {result.stderr.strip()}")
 
 
 def rewrite_linux(binary: Path) -> None:
@@ -871,6 +878,10 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
     if windows_machine is not None:
         runtime = collect_runtime(staged, search, msvc_runtime_dirs=msvc_runtime_dirs,
                                   windows_machine=windows_machine, discover_msvc=True)
+    elif platform_id.startswith("macos-"):
+        # Resolve @loader_path against the source layout, before the desktop
+        # frameworks have been relocated into the CLI payload.
+        runtime = collect_runtime([source_bin / path.name for path in staged], search)
     else:
         runtime = collect_runtime(staged, search)
     bundled_names = {path.name.lower() if windows_machine is not None else path.name

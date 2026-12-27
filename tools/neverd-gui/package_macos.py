@@ -155,6 +155,7 @@ def repair_dependencies(bundle: Path, qt: Path, origins: set[Path], executables=
     brew_formula = homebrew_prefix(qt)
     brew_lib = brew_formula.parents[2] / "lib" if brew_formula else qt_libs
     inspected: set[Path] = set()
+    copied_libraries: dict[Path, Path] = {}
     while True:
         candidates = [path for path in itertools.chain(executables, bundle.rglob("*"))
                       if path not in inspected and macho(path)]
@@ -170,6 +171,8 @@ def repair_dependencies(bundle: Path, qt: Path, origins: set[Path], executables=
                                                  (bundle / "Contents/Resources/qml", qt_qml)):
                 if image.is_relative_to(directory):
                     source_candidates.insert(0, origin_directory / image.relative_to(directory))
+            if image in copied_libraries:
+                source_candidates.insert(0, copied_libraries[image])
             for candidate in source_candidates:
                 if candidate.is_file():
                     origins.add(candidate.resolve()); break
@@ -196,11 +199,24 @@ def repair_dependencies(bundle: Path, qt: Path, origins: set[Path], executables=
                     origin = qt_libs / relative
                     if not origin.exists():
                         origin = qt / "lib" / relative
+                elif dependency.startswith("@loader_path/") and image in copied_libraries:
+                    # A copied dylib can import a sibling from its own provider
+                    # (e.g. ICU data). Never guess it from the Qt installation.
+                    name = dependency.removeprefix("@loader_path/")
+                    relative = Path(name)
+                    directory = copied_libraries[image].parent
+                    origin = directory / relative
+                    if relative.name != name or origin.resolve().parent != directory:
+                        raise RuntimeError(f"Escaping loader dependency {dependency} in {image}")
                 else:
                     raise RuntimeError(f"Unresolved or escaping relative dependency {dependency} in {image}")
                 if not origin.is_file():
                     raise RuntimeError(f"Unresolved dependency {dependency} in {image}")
                 copy_dependency(origin, relative, frameworks, origins)
+                if relative.parent == Path(".") and relative.suffix == ".dylib":
+                    copied_libraries[frameworks / relative] = origin.resolve()
+                if dependency.startswith("@loader_path/"):
+                    continue
                 replacement = "@rpath/" + str(relative)
                 if replacement != dependency:
                     run("install_name_tool", "-change", dependency, replacement, image)

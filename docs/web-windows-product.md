@@ -1,6 +1,7 @@
 # Windows Web product
 
-This product contains the NeverD command line, public C ABI DLL and headers,
+This product contains the NeverD command line, its offline skill under
+`bin/skills/neverd-cli/`, public C ABI DLL and headers,
 analysis worker and offline MCP server for Windows x64. The named analysis-host
 profile is `windows-ntfs-handle-v1`, with private
 `windows-private-unlinked-spool-v1` storage. Local fixed NTFS volumes are the

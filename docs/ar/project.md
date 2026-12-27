@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
 
 <div align="center" dir="rtl">
 
@@ -173,8 +173,7 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 | `build/bin/sdk/` | جذر ملفات C SDK الرأسية المعتمد؛ أبقِ التسلسل الهرمي `neverd/sdk/` كما في `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | حزمة إضافات Python المنمّطة وأمثلتها |
 | `build/bin/signature/` | مكتبات التواقيع المرفقة |
-| `build/bin/neverd-bench` | أداة قياس الأداء (أزمنة بصيغة JSON) |
-| `build/bin/neverd-sigmaker` | مولّد `.pat` من المكتبات الثابتة |
+| `build/bin/skills/neverd-cli/SKILL.md` | مهارة سطر الأوامر دون اتصال ومراجع محلية |
 
 شغّل الاختبارات بالأوامر التالية:
 
@@ -227,6 +226,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
+| `wasm` | `.c` / JSON | [وحدات WebAssembly الثنائية](../wasm.md) |
+| `cil` | `.c` / JSON | [تجميعات ‎.NET المُدارة](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [ملفات تعريف خارجية لفك الترميز وملاحظات محدودة النطاق](../bytecode-profiles.md) |
+| `web` | JSON | [تحليل JavaScript وخرائط المصدر والأرشيفات والحزم دون اتصال](web-analysis.md) |
 | `java` | Java / IR لـJVM / بايت كود / JSON | [ملفات class وأرشيفات JAR متعددة الإصدارات](jvm-recovery.md) |
 | `python` | `.py` / JSON / مكوّنات أصلية | [استعادة مخرجات CPython وPyInstaller](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau](lua-recovery.md) |
@@ -290,6 +293,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | الجداول |
 | `segments` / `sections` / `entrypoints` | التخطيط |
 | `diff` | مقارنة ثنائيين (`-a` / `-b`) |
+| `bench` | أداة قياس الأداء (أزمنة بصيغة JSON) |
+| `sigmaker` / `sigmaker --verify` | مولّد `.pat` من المكتبات الثابتة |
+| `emulate` | [محاكاة عمليات الضيف](process-emulation.md) |
 | `sigs` | أنماط التواقيع (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | تعليقات الجلسة وعلاماتها |
 | `export` | تصدير النتائج |

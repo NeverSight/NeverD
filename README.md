@@ -171,8 +171,7 @@ The first configure builds the LLVM fork locally, which often takes 30–60 minu
 | `build/bin/sdk/` | Canonical C SDK include root; keep the `neverd/sdk/` hierarchy, as in `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Typed Python plugin package and examples |
 | `build/bin/signature/` | Bundled signature libraries |
-| `build/bin/neverd-bench` | Benchmark harness (JSON timings) |
-| `build/bin/neverd-sigmaker` | `.pat` generator from static libraries |
+| `build/bin/skills/neverd-cli/SKILL.md` | Offline CLI skill and local references |
 
 Run the tests with:
 
@@ -226,6 +225,10 @@ available. `neverd update` downloads and verifies that release for this install.
 | `decompile --llvm` | `.c` | Via LLVM IR and the optimizer |
 | `decompile --devirtualize` | `.c` + optional JSON | Experimental x64 interpreter recovery; needs `--func`; see the [contract and examples](docs/interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Fast pseudocode for reading; not recompilable |
+| `wasm` | `.c` / JSON | [WebAssembly binary modules](docs/wasm.md) |
+| `cil` | `.c` / JSON | [Managed .NET assemblies](docs/cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [External decoder profiles and bounded observations](docs/bytecode-profiles.md) |
+| `web` | JSON | [Offline JavaScript, source maps, archives and packages](docs/web-analysis.md) |
 | `java` | Java / JVM IR / bytecode / JSON | [Class files and multi-release JARs](docs/jvm-recovery.md) |
 | `python` | `.py` / JSON / native components | [CPython and PyInstaller artifact recovery](docs/python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT and Luau source recovery](docs/lua-recovery.md) |
@@ -294,6 +297,9 @@ An assertion that conflicts with verified binary metadata fails loading; a valid
 | `imports` / `exports` / `symbols` / `relocs` | Tables |
 | `segments` / `sections` / `entrypoints` | Layout |
 | `diff` | Compare two binaries (`-a` / `-b`) |
+| `bench` | Benchmark harness (JSON timings) |
+| `sigmaker` / `sigmaker --verify` | `.pat` generator from static libraries |
+| `emulate` | [Guest process emulation](docs/process-emulation.md) |
 | `sigs` | Signature patterns (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Session markup |
 | `export` | Export results |

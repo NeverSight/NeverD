@@ -203,6 +203,43 @@ class HarnessBundleInputsTests(unittest.TestCase):
 
 
 class FrameworkDeploymentTests(unittest.TestCase):
+    def test_copied_dylib_uses_its_original_loader_sibling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            app = root / "NeverD.app"
+            frameworks = app / "Contents/Frameworks"
+            frameworks.mkdir(parents=True)
+            provider = root / "icu/lib"
+            provider.mkdir(parents=True)
+            qt_libs = root / "qt/lib"
+            qt_libs.mkdir(parents=True)
+            engine = frameworks / "libneverd.dylib"
+            uc = provider / "libicuuc.77.dylib"
+            data = provider / "libicudata.77.dylib"
+            for file in (engine, uc, data):
+                file.write_bytes(bytes.fromhex("cffaedfe") + file.name.encode())
+            (qt_libs / data.name).write_bytes(b"not the engine's provider")
+            deps = {engine.name: [str(uc)], uc.name: ["@loader_path/" + data.name]}
+            origins = set()
+            with mock.patch.object(PACKAGE, "output", return_value=str(qt_libs)), \
+                    mock.patch.object(PACKAGE, "install_id", return_value=None), \
+                    mock.patch.object(PACKAGE, "dependencies", side_effect=lambda p: deps.get(p.name, [])), \
+                    mock.patch.object(PACKAGE, "rpaths", return_value=[]), mock.patch.object(PACKAGE, "run"):
+                PACKAGE.repair_dependencies(app, root / "qt", origins)
+                self.assertEqual((frameworks / data.name).read_bytes(), data.read_bytes())
+                self.assertIn(data, origins)
+                self.assertNotIn(qt_libs / data.name, origins)
+                # A missing sibling must not be satisfied from an unrelated Qt installation.
+                (frameworks / data.name).unlink()
+                data.unlink()
+                with self.assertRaisesRegex(RuntimeError, "libicudata"):
+                    PACKAGE.repair_dependencies(app, root / "qt", origins)
+                (frameworks / uc.name).unlink()
+                data.symlink_to(qt_libs / data.name)
+                with self.assertRaisesRegex(RuntimeError, "Escaping loader dependency"):
+                    PACKAGE.repair_dependencies(app, root / "qt", origins)
+                self.assertFalse((frameworks / data.name).exists())
+
     def test_public_command_and_gui_resolve_from_their_own_executable_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             prefix = Path(directory).resolve()

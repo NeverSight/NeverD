@@ -10,7 +10,10 @@ import json
 from pathlib import Path
 import struct
 
-from test_android_dex_runtime import run
+if __package__:
+    from .test_android_dex_runtime import neverd_cli, run, run_android, sdk_library
+else:
+    from test_android_dex_runtime import neverd_cli, run, run_android, sdk_library
 
 
 def main():
@@ -37,7 +40,7 @@ def main():
     fixtures = list(args.build.rglob('jni-O2-relr.so'))
     if len(fixtures) != 1:
         raise RuntimeError(f'expected one compiled JNI fixture: {fixtures}')
-    probe = args.build / 'bin/neverd-process-probe'
+    cli = neverd_cli(args.build)
     records = []
     compared = 0
 
@@ -58,8 +61,7 @@ def main():
         request = args.output / f'{label}.request.json'
         report_path = args.output / f'{label}.report.json'
         request.write_text(json.dumps(options))
-        run([probe, fixtures[0], 'android-aarch64-api28-v1', request, report_path])
-        report = json.loads(report_path.read_text())
+        report = run_android(cli, fixtures[0], request, report_path, stop)
         if report['stop_reason'] != stop:
             raise AssertionError((label, report['stop_reason'], report.get('diagnostic')))
         if stop == 'returned':
@@ -94,7 +96,7 @@ def main():
                               ('EndlessInitializer', 'instruction_limit', 2000)]:
         execute(name, [(f'runtime/state/{name}', 0, 0, 0)], 0, stop, limit)
     identities = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in
-                  [*sorted(source.glob('*.java')), dex_dir / 'classes.dex', fixtures[0], probe,
+                  [*sorted(source.glob('*.java')), dex_dir / 'classes.dex', fixtures[0], cli, sdk_library(cli),
                    Path(__file__)]}
     summary = {'backend': args.backend, 'runs': len(records), 'compared_steps': compared,
                'inputs_sha256': identities, 'records': records}

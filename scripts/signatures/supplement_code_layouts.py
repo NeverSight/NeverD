@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish source-owned code contributions without function-pattern folding.
 
-Read all declarations from neverd-sigmaker --code-layout-evidence. Keep complete
+Read all declarations from neverd sigmaker --code-layout-evidence. Keep complete
 layouts as separate claims, including different nominal claims for the same
 bytes. Native verification is mandatory before replacing an output file.
 No evaluation image, linker map or desired-name list is an input.
@@ -96,7 +96,7 @@ def publish(selection: Selection, output: Path, producer: Path) -> dict:
     with tempfile.TemporaryDirectory(prefix="neverd-code-layout-", dir=output.parent) as temporary:
         candidate = Path(temporary) / output.name
         candidate.write_text(text, encoding="utf-8")
-        subprocess.run([str(producer.resolve()), "--verify", str(candidate)], check=True,
+        subprocess.run([str(producer.resolve()), "sigmaker", "--verify", str(candidate)], check=True,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         # Verification cannot silently rewrite the proposed artifact.
         if candidate.read_text(encoding="utf-8") != text:
@@ -114,7 +114,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, action="append", required=True)
     parser.add_argument("--existing", type=Path, action="append", default=[])
-    parser.add_argument("--producer", type=Path, required=True)
+    parser.add_argument("--producer", type=Path, required=True,
+                        help="path to neverd for sigmaker --verify")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()

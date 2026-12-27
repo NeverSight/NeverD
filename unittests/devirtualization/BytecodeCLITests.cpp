@@ -63,13 +63,13 @@ TEST_F(BytecodeCLI, JoinedLoopBackEdgesKeepLabelsAndStateUpdates) {
   for (unsigned Route : {0u, 1u, 2u}) {
     SCOPED_TRACE(Route);
     std::vector<std::string> Args{
-        Code.string(),      "--profile", Profile.string(), "--functions",
-        Functions.string(), "-o",        Output.string()};
+        "bytecode",    Code.string(),      "--profile", Profile.string(),
+        "--functions", Functions.string(), "-o",        Output.string()};
     if (Route)
       Args.push_back("--llvm");
     if (Route == 2)
       Args.push_back("--optimize");
-    const auto Ran = exec(NEVERD_BYTECODE_BINARY, Args);
+    const auto Ran = exec(NEVERD_BINARY, Args);
     ASSERT_TRUE(Ran.ok()) << Ran.err;
     if (!hasCrossTargetClang())
       continue;
@@ -126,8 +126,8 @@ TEST_F(BytecodeCLI, EmitsBothRoutesAndPreservesOutputOnRejectedInput) {
   std::ofstream(Profile) << Specification;
   std::ofstream(Functions) << R"([{"entry":0,"end":4,"name":"example"}])";
   const std::vector<std::string> Arguments{
-      Code.string(),      "--profile", Profile.string(), "--functions",
-      Functions.string(), "-o",        Output.string()};
+      "bytecode",    Code.string(),      "--profile", Profile.string(),
+      "--functions", Functions.string(), "-o",        Output.string()};
   auto Bytes = [&]() {
     std::ofstream Stream(Code, std::ios::binary);
     const char Program[] = {char(0xb4), 0x34, 0x12, char(0xe7)};
@@ -152,7 +152,7 @@ TEST_F(BytecodeCLI, EmitsBothRoutesAndPreservesOutputOnRejectedInput) {
       Args.push_back("--llvm");
     if (Route == 2)
       Args.push_back("--optimize");
-    auto Ran = exec(NEVERD_BYTECODE_BINARY, Args);
+    auto Ran = exec(NEVERD_BINARY, Args);
     ASSERT_TRUE(Ran.ok()) << Ran.err;
     const auto Source = Read();
     if (Unaligned)
@@ -209,7 +209,7 @@ int main(void) {
       if (Case >= 8)
         Args.insert(Args.end(), {"--llvm", "--optimize"});
     }
-    const auto Ran = exec(NEVERD_BYTECODE_BINARY, Args);
+    const auto Ran = exec(NEVERD_BINARY, Args);
     EXPECT_FALSE(Ran.ok());
     EXPECT_EQ(Read(), "retain this artifact\n");
   }

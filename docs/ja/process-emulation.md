@@ -17,13 +17,16 @@
 ```bash
 neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
+neverd emulate guest.elf --profile=linux-elf64-v1 --options-file request.json -o report.json
 ```
+
+`--options` の代わりに `--options-file` を使うと、ファイルから JSON リクエストを 1 件読み取ります。`-o` を指定すると、ゲストが失敗した場合や実行が未完了の場合も、標準出力ではなく指定ファイルにレポートを書き込みます。リクエストまたは書き込みのエラーでは 1 を返します。
 
 対応する Linux host では KVM、Windows host では WHP を選びます。その他の host/guest ISA 組み合わせは Unicorn を使用します。`auto` ではホストのハードウェア仮想化を優先します。ホストがそれを提供できない場合（デバイスへのアクセス不可、古い API、能力の不足、ビルドに含まれない）は同じ要求を Unicorn で実行し、`backend_selection_reason` に利用できなかった仮想化 backend とその理由を記録します。明示的に指定した backend は置き換えず、利用不可ならその error となります。Windows 上で実行しても ELF は Linux process model を使用します。命令範囲と制限は[CPU 実行](cpu-execution.md)を参照してください。
 
 Linux プロファイルはイメージの命令セットに対応する checked user 契約で実行します。別の契約を指定する `execution_contract` は、ゲストコードが実行される前に拒否されます。ゲストの `CPUID`、`RDTSC`、`RDSSP` は [checked user プロセッサ](cpu-execution.md)を読むため、C ライブラリはどのバックエンドでもベースラインの SSE2 経路を選びます。
 
-CLI は JSON report を一つ出力します。exit code は guest status が 0 なら 0、その他なら 2、未完了（fault/limit 含む）なら 3、setup/API error なら 1 です。実際の guest status は `exit_status` にあります。追加 C entry [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は session、空でない input path、明示 profile、任意の options JSON を受け取ります。結果を `neverd_free_string` で解放します。NULL は setup error で、`neverd_last_error` に詳細があります。guest fault や resource stop も report を返します。session の分析用ロード済み image は不要で、変更もしません。
+CLI は JSON report を一つ出力します。終了コードはゲストがリターンするか終了ステータス 0 で終了した場合は 0、終了ステータスが 0 以外なら 2、未完了（fault/limit 含む）なら 3、setup/API error なら 1 です。実際の guest status は `exit_status` にあります。追加 C entry [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は session、空でない input path、明示 profile、任意の options JSON を受け取ります。結果を `neverd_free_string` で解放します。NULL は setup error で、`neverd_last_error` に詳細があります。guest fault や resource stop も report を返します。session の分析用ロード済み image は不要で、変更もしません。
 
 [`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) は、ELF ファイルを読み込みも実行もせずに、その Linux 動的リンクが求めるものを報告します。アーキテクチャ、`PT_INTERP` のパス（なければ null）、ファイル順の `DT_NEEDED` 名です。呼び出し側はそれらの名前を自分の方針で解決し、`linux_files` でファイルを渡します。エンジンは他のファイルを読みません。interpreter は名前をバイト単位で開くため、有効な UTF-8 でない名前は失敗します。Python では `Session.elf_dependencies` です。
 

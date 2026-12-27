@@ -717,13 +717,24 @@ TEST(UpdatePortableApply, SwapsDirectoriesAndRollsBackOnFailure) {
   EXPECT_EQ(Text, "new");
   EXPECT_FALSE(std::filesystem::exists(Backup));
 
-  writeFile(Install / "marker.txt", "current");
+  const char *Bundle[] = {"bin/neverd.exe",
+                          "bin/neverd.dll",
+                          "bin/neverd-worker.exe",
+                          "bin/neverd-mcp.exe",
+                          "bin/neverd-web-mcp.exe",
+                          "bin/neverd-plugin-host.exe",
+                          "bin/skills/neverd-cli/SKILL.md",
+                          "bin/skills/neverd-cli/references/offline-web.md"};
+  for (const char *Path : Bundle)
+    writeFile(Install / Path, "current");
   EXPECT_FALSE(swapPortableDirectories(Install.string(),
                                        (Root / "missing-payload").string(),
                                        Backup.string(), &Error));
-  std::ifstream Restored(Install / "marker.txt");
-  Restored >> Text;
-  EXPECT_EQ(Text, "current");
+  for (const char *Path : Bundle) {
+    std::ifstream Restored(Install / Path);
+    ASSERT_TRUE(Restored >> Text) << Path;
+    EXPECT_EQ(Text, "current") << Path;
+  }
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -781,8 +792,25 @@ TEST(UpdatePortableApply, CliSwapPreservesUserDataAndUsesCliMode) {
   const auto Payload = Root / "payload" / "neverd-cli";
   const auto Archive = Root / "update.tar.xz";
   writeFile(Install / "bin" / "neverd", "old-cli");
+  writeFile(Install / "bin" / "neverd-bytecode", "retired");
   writeFile(Install / "plugins" / "keep.txt", "user-plugin");
   writeFile(Payload / "bin" / "neverd", "new-cli");
+  const char *Companions[] = {
+#ifdef __APPLE__
+      "bin/libneverd.dylib",
+#else
+      "bin/libneverd.so",
+#endif
+      "bin/neverd-worker",
+      "bin/neverd-mcp",
+      "bin/neverd-web-mcp",
+      "bin/neverd-plugin-host",
+      "bin/skills/neverd-cli/SKILL.md",
+      "bin/skills/neverd-cli/references/language-recovery.md"};
+  for (const char *Path : Companions) {
+    writeFile(Install / Path, "old");
+    writeFile(Payload / Path, "new");
+  }
   const auto Tar = std::string("tar -cJf ") + Archive.string() + " -C " +
                    (Root / "payload").string() + " neverd-cli";
   ASSERT_EQ(std::system(Tar.c_str()), 0);
@@ -803,6 +831,12 @@ TEST(UpdatePortableApply, CliSwapPreservesUserDataAndUsesCliMode) {
   std::string Text;
   In >> Text;
   EXPECT_EQ(Text, "new-cli");
+  EXPECT_FALSE(std::filesystem::exists(Install / "bin" / "neverd-bytecode"));
+  for (const char *Path : Companions) {
+    std::ifstream Companion(Install / Path);
+    ASSERT_TRUE(Companion >> Text) << Path;
+    EXPECT_EQ(Text, "new") << Path;
+  }
   std::ifstream Plugin(Install / "plugins" / "keep.txt");
   Plugin >> Text;
   EXPECT_EQ(Text, "user-plugin");

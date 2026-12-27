@@ -467,6 +467,8 @@ FAKE_SIGMAKER = textwrap.dedent(
     from pathlib import Path
 
     args = sys.argv[1:]
+    if args.pop(0) != "sigmaker":
+        sys.exit("expected neverd sigmaker")
     if args[0] == "--verify":
         text = Path(args[1]).read_text()
         sys.exit(0 if text.strip() else 1)
@@ -490,7 +492,7 @@ class BuildTests(unittest.TestCase):
     def setUp(self) -> None:
         self._temporary = tempfile.TemporaryDirectory()
         self.root = Path(self._temporary.name)
-        self.sigmaker = self.root / "neverd-sigmaker"
+        self.sigmaker = self.root / "neverd"
         self.sigmaker.write_text(FAKE_SIGMAKER.format(python=sys.executable))
         self.sigmaker.chmod(0o755)
         self.assets = self.root / "assets"

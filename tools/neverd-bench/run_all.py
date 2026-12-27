@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Iterate bin_examples/, run neverd-bench and ref_dump per binary, write report.
+"""Iterate bin_examples/, run neverd bench and ref_dump per binary, write report.
 
 Resumable: maintains a `progress.json` in the output directory so we don't
 re-run binaries that have already been processed. Pass --force to ignore it.
@@ -70,14 +70,14 @@ def main():
     ap.add_argument("--bin-dir", default=str(REPO / "bin_examples"))
     ap.add_argument("--out-dir", default=str(REPO / "build/bench_out"))
     ap.add_argument("--build-dir", default=str(DEFAULT_BUILD_DIR),
-                    help="CMake build directory containing bin/neverd-bench")
+                    help="CMake build directory containing bin/neverd")
     ap.add_argument("--bench", default=None,
-                    help="explicit neverd-bench executable (overrides --build-dir)")
-    ap.add_argument("--nd-timeout", type=int, default=600, help="seconds per neverd-bench run")
+                    help="explicit neverd executable (overrides --build-dir)")
+    ap.add_argument("--nd-timeout", type=int, default=600, help="seconds per neverd bench run")
     ap.add_argument("--ref-timeout", type=int, default=1800, help="seconds per ref_dump run")
     ap.add_argument("--limit", type=int, default=0, help="process at most N binaries (0=all)")
     ap.add_argument("--max-size-mb", type=float, default=0.0, help="skip binaries above this size (0=no limit)")
-    ap.add_argument("--skip-ref", action="store_true", help="only run neverd-bench")
+    ap.add_argument("--skip-ref", action="store_true", help="only run neverd bench")
     ap.add_argument("--include", default="", help="comma-sep list of stems to include (default: all)")
     ap.add_argument("--exclude", default="", help="comma-sep list of stems to skip")
     ap.add_argument("--force", action="store_true", help="ignore progress.json and re-run all")
@@ -85,7 +85,7 @@ def main():
 
     bin_dir = Path(args.bin_dir).resolve()
     out_dir = Path(args.out_dir).resolve()
-    bench_name = "neverd-bench.exe" if sys.platform == "win32" else "neverd-bench"
+    bench_name = "neverd.exe" if sys.platform == "win32" else "neverd"
     ndbench = (Path(args.bench).resolve() if args.bench else
                Path(args.build_dir).resolve() / "bin" / bench_name)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -130,10 +130,10 @@ def main():
         progress[stem] = entry
         save_progress(progress_path, progress)
 
-        # neverd-bench
+        # neverd bench
         remove_stem_outputs(out_dir, stem, ND_OUTPUT_SUFFIXES)
         nd_t0 = time.monotonic()
-        rc, nd_out, nd_err = run([str(ndbench), "--out-dir", str(out_dir), "-q", str(b)],
+        rc, nd_out, nd_err = run([str(ndbench), "bench", "--out-dir", str(out_dir), "-q", str(b)],
                                   timeout=args.nd_timeout)
         nd_elapsed = int((time.monotonic() - nd_t0) * 1000)
         if rc != 0:
@@ -142,7 +142,7 @@ def main():
             entry["error"] = nd_err[-2000:] if nd_err else nd_out[-2000:]
             entry["nd_elapsed_ms"] = nd_elapsed
             save_progress(progress_path, progress)
-            print(f"[{i}/{len(bins)}] FAIL neverd-bench {stem}: rc={rc}")
+            print(f"[{i}/{len(bins)}] FAIL neverd bench {stem}: rc={rc}")
             continue
         entry["nd_elapsed_ms"] = nd_elapsed
         entry["nd_summary"] = nd_out.strip().splitlines()[-1] if nd_out.strip() else ""

@@ -103,6 +103,16 @@ static int realMain(int Argc, char *Argv[]) {
     return runModelScan();
   if (PluginsCmd)
     return runPlugins(Argv[0]);
+  if (WasmCmd || CILCmd)
+    return runModuleRecovery();
+  if (BytecodeCmd)
+    return runBytecodeRecovery();
+  if (BytecodeObserveCmd)
+    return runBytecodeObserve();
+  if (SigmakerCmd)
+    return runSigmaker();
+  if (BenchCmd)
+    return runBench();
   if (JavaCmd)
     return runJavaRecovery();
   if (LuaCmd || PythonCmd)

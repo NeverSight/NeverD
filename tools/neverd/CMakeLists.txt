@@ -51,6 +51,7 @@ endif()
 add_neverd_tool(neverd
   neverd.cpp
   NeverDCLIOptions.cpp
+  NeverDCLIOutput.cpp
   NeverDCLIFunctions.cpp
   NeverDSymbolDownload.cpp
   NeverDSignatureFetch.cpp
@@ -60,6 +61,11 @@ add_neverd_tool(neverd
   ${CMAKE_SOURCE_DIR}/lib/sigs/SignatureInstall.cpp
   NeverDTranslateOutput.cpp
   ExportTable.cpp
+  cmd/NeverDCmdBench.cpp
+  cmd/NeverDCmdBytecode.cpp
+  cmd/NeverDCmdBytecodeObserve.cpp
+  cmd/NeverDCmdModuleRecovery.cpp
+  cmd/NeverDCmdSigmaker.cpp
   cmd/NeverDCmdJavaRecovery.cpp
   cmd/NeverDCmdScriptRecovery.cpp
   cmd/NeverDCmdInfo.cpp
@@ -136,15 +142,20 @@ add_neverd_tool(neverd
 )
 neverd_stage_json_notice(neverd)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDCliSkill.cmake")
-neverd_stage_cli_skill(neverd)
+neverd_stage_cli_skill(neverd "$<TARGET_FILE_DIR:neverd>")
 
 if(APPLE)
   target_link_libraries(neverd PRIVATE "-framework Security" "-framework CoreFoundation")
-  # The SDK does not request NECode.cpp, but the CLI needs its code listing.
-  # Extract the missing loader members without linking a second LLVM registry
-  # through the loader target's transitive dependencies.
-  target_link_libraries(neverd PRIVATE "$<TARGET_FILE:NeverDLoader>")
-  add_dependencies(neverd NeverDLoader)
+  # Extract only the archive members missing from the SDK (e.g. NE code
+  # listings and signature generation). Transitive LLVM libraries would
+  # register a second copy of the command-line options.
+  foreach(_component IN ITEMS NeverDLoader NeverDSigs NeverDBytecodeAnalysis NeverDSymbolic NeverDSolver)
+    target_link_libraries(neverd PRIVATE "$<TARGET_FILE:${_component}>")
+    add_dependencies(neverd ${_component})
+  endforeach()
+else()
+  target_link_libraries(neverd PRIVATE NeverDSigs NeverDBytecodeAnalysis
+    NeverDSymbolic NeverDSolver)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -221,6 +232,10 @@ endif()
 if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME NeverDUnifiedCLI
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unified_cli_test.py"
+              "$<TARGET_FILE:neverd>")
+    set_tests_properties(NeverDUnifiedCLI PROPERTIES TIMEOUT 180 LABELS "CLI;NeverDUnifiedCLI")
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SKIP_RPATH AND NOT CMAKE_SKIP_BUILD_RPATH)
       add_test(NAME NeverDRelocatedScanCLI
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_relocated_scan.py"

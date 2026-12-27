@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The architectures a signature file is made for: the name neverd-sigmaker's
+/// The architectures a signature file is made for: the name neverd sigmaker's
 /// `--machine` gives each, and the objects that hold its code -- COFF objects
 /// of the COFF machine, ELF objects of the ELF machine whose addresses are
 /// AddressBytes long, and Mach-O objects of the Mach-O CPU type.  A consumer

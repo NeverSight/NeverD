@@ -247,7 +247,7 @@ class RunAllCLITests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn("no input binaries selected", completed.stderr)
 
-    def test_build_dir_selects_its_bin_neverd_bench(self) -> None:
+    def test_build_dir_selects_its_main_cli_bench_command(self) -> None:
         run_all = load_script("neverd_bench_run_all_build_dir", RUN_ALL_PATH)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -279,8 +279,9 @@ class RunAllCLITests(unittest.TestCase):
                 run_all.main()
 
             self.assertGreaterEqual(len(commands), 1)
+            self.assertEqual(commands[0][1], "bench")
             bench_name = (
-                "neverd-bench.exe" if sys.platform == "win32" else "neverd-bench"
+                "neverd.exe" if sys.platform == "win32" else "neverd"
             )
             self.assertEqual(
                 Path(commands[0][0]),
@@ -321,7 +322,7 @@ class RunAllCLITests(unittest.TestCase):
                 run_all.main()
 
             self.assertGreaterEqual(len(commands), 1)
-            self.assertEqual(Path(commands[0][0]), explicit_bench.resolve())
+            self.assertEqual(commands[0][:2], [str(explicit_bench.resolve()), "bench"])
 
     def test_compare_failure_makes_run_all_fail(self) -> None:
         run_all = load_script("neverd_bench_run_all_compare_failure", RUN_ALL_PATH)

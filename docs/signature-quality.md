@@ -80,7 +80,7 @@ matches, even when that prior set is empty. They cannot confirm each other,
 restart incoming inference, or establish data anchors. Thus table metadata
 cannot bootstrap an unrooted call cycle. The pass reads indexed relocation
 slots only, and is skipped when no table records are loaded.
-`neverd-sigmaker --vtable-evidence` emits JSONL declarations from x64 COFF
+`neverd sigmaker --vtable-evidence` emits JSONL declarations from x64 COFF
 objects, including incomplete counterclaims. Source tables need dedicated
 read-only COMDAT storage, zero-addend ADDR64 relocations and exact locator/type
 agreement. Unsupported weak chains or ownership remain incomplete. The offline
@@ -98,7 +98,7 @@ explicit table metadata. Published
 constraint packs use `.npat`, which older directory readers ignore while
 retaining the ordinary `.pat` packs. New readers apply the same profile and
 toolset selection to both extensions.
-`neverd-sigmaker --contextual` emits this form for referenced functions,
+`neverd sigmaker --contextual` emits this form for referenced functions,
 including those below the ordinary fixed-byte floor, and covers their entire
 body. Unreferenced functions retain the ordinary floor. This changes candidate
 eligibility, not the independent identity gate.
@@ -160,7 +160,7 @@ recursive confirmation through guessed names. The ordinary floor, rooted
 caller-chain rules and candidate-only identity policy remain in force.
 Source templates stay in the name index; no extra global byte scan is needed.
 
-`neverd-sigmaker --caller-context` emits these records, including short bodies.
+`neverd sigmaker --caller-context` emits these records, including short bodies.
 Generation and matching share the canonical x64 LEA field check. When the
 preceding byte could be an instruction prefix, a bounded Capstone walk from
 the declared function entry must reach that complete LEA without overlapping
@@ -226,7 +226,7 @@ data bindings, change its parent or initiate another retry. This also works when
 the loaded pack has data-bearing `!caller` records without global `!refs` hits.
 
 The `&offset name` extension explicitly describes an external-data operand in
-a complete `!refs` or `!caller` record. `neverd-sigmaker --data-references`
+a complete `!refs` or `!caller` record. `neverd sigmaker --data-references`
 opts into its generation alongside `--contextual`, `--caller-context` or
 `--collision-evidence`. Generation requires canonical x64 COFF RIP-relative
 MOV/LEA or immediate CMP/MOV operands, zero addends, the exact REL32_N bias,
@@ -237,7 +237,7 @@ existing kinds. A reference site cannot mix data and function kinds.
 For source-local data, `%offset anchor_offset:anchor_name` states an exact
 same-object relation. The anchor offset is eight uppercase hexadecimal digits;
 for example, `%0003 00000013:anchor` refers to the data operand at offset `0x13`
-in `anchor`. `neverd-sigmaker --data-references --local-data-anchor NAME`
+in `anchor`. `neverd sigmaker --data-references --local-data-anchor NAME`
 emits these relations only when the object uniquely defines that typed
 external or static function and both canonical, zero-addend operands refer to
 the same defined static data address. Source bounds, opcode overlaps, symbol
@@ -309,7 +309,7 @@ byte scan. A name-length filter avoids hashing unrelated long spellings. Their
 single final pass reads frozen candidates only; new rows cannot create roots,
 confirm callers, establish data bindings or trigger another layout query.
 Individual candidate extents stop at the next source member. The independent
-identity gate is unchanged. `neverd-sigmaker --code-layout-evidence` records
+identity gate is unchanged. `neverd sigmaker --code-layout-evidence` records
 complete declarations and explicit refusals from source objects; COMDAT and
 unsupported contributions never become layouts.
 `supplement_code_layouts.py` preserves distinct claims, removes exact existing
@@ -355,7 +355,7 @@ only if its own references distinguish it from every raw counterclaim.
 Missing common fields, overlapping alias uncertainty and ordinary optional
 references do not acquire this exception. Pack publication also requires
 held-out image checks and index/reference cost measurements.
-`neverd-sigmaker --collision-evidence` generates that offline evidence with
+`neverd sigmaker --collision-evidence` generates that offline evidence with
 complete bodies and without size/fixed-byte floors. Its `!evidence` records
 are accepted only as supplement `--evidence` inputs: the matching parser
 rejects them, so an unfiltered audit cannot accidentally become a pack.
