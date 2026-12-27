@@ -2066,6 +2066,51 @@ TEST(SymExpr, WideScaledFieldsRespectEveryConsumerAndPartialProductLimb) {
   }
 }
 
+TEST(SymExpr, ReusedWidePlansOverwriteShiftedAndWrappedLimbs) {
+  for (unsigned W : {13u, 63u, 64u, 65u, 127u, 128u, 129u, 193u}) {
+    for (unsigned CW : {8u, 193u}) {
+      SCOPED_TRACE(::testing::Message() << W << ':' << CW);
+      SymContext C;
+      auto X = C.mkVar("x", W);
+      // Keep all the results live in a wide plan, including native-width
+      // lanes and a separate use of the unmodified source.
+      auto Pack = [&](SymRef N) {
+        return C.mkConcat({C.mkNot(X), C.mkShl(X, N), C.mkLShr(X, N),
+                           C.mkAShr(X, N), C.mkRol(X, N), C.mkRor(X, N), X});
+      };
+      SymEvalPlan Dynamic(C, Pack(C.mkVar("count", CW)));
+      SymEvalPlan Aliased(C, Pack(X));
+      const auto Pattern =
+          llvm::APInt::getSignMask(W) | llvm::APInt::getLowBitsSet(W, W / 2);
+      for (const auto &Count :
+           {llvm::APInt(CW, 0), llvm::APInt(CW, 1), llvm::APInt(CW, 63),
+            llvm::APInt(CW, 64), llvm::APInt(CW, 65), llvm::APInt(CW, W - 1),
+            llvm::APInt(CW, W), llvm::APInt(CW, W + 1),
+            llvm::APInt::getSignMask(CW) + 3}) {
+        SymEvalPlan Fixed(C, Pack(C.mkConst(Count)));
+        auto Same = Count.zextOrTrunc(W);
+        EXPECT_EQ(Aliased.eval({Same}),
+                  Dynamic.eval({Same, Same.zextOrTrunc(CW)}));
+        const unsigned Shift =
+            Count.uge(W) ? W : unsigned(Count.getZExtValue());
+        const unsigned Turn = Count.urem(W);
+        SCOPED_TRACE(::testing::Message() << Shift << ':' << Turn);
+        for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                              Pattern, ~Pattern}) {
+          auto Expected = (~V).concat(V.shl(Shift))
+                              .concat(V.lshr(Shift))
+                              .concat(V.ashr(std::min(Shift, W - 1)))
+                              .concat(V.rotl(Turn))
+                              .concat(V.rotr(Turn))
+                              .concat(V);
+          EXPECT_EQ(Fixed.eval({V}), Expected);
+          EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
+        }
+      }
+    }
+  }
+}
+
 TEST(SymExpr, WideConstantRotationCountsIncludeEveryActiveLimb) {
   SymContext C;
   for (unsigned W : {65u, 128u, 257u, 1024u}) {

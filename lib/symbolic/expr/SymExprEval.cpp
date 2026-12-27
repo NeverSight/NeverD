@@ -1120,23 +1120,20 @@ void evalNodeAPImpl(const SymContext &Ctx, SymRef R, size_t NumArgs,
     return;
   }
   case SymOp::Not:
-    Result = ~Arg(0);
+    Result = Arg(0);
+    Result.flipAllBits();
     return;
   case SymOp::Shl:
-    Result =
-        Arg(1).uge(W) ? llvm::APInt(W, 0) : Arg(0).shl(Arg(1).getZExtValue());
+    Result = Arg(0);
+    Result <<= unsigned(Arg(1).getLimitedValue(W));
     return;
   case SymOp::LShr:
-    Result =
-        Arg(1).uge(W) ? llvm::APInt(W, 0) : Arg(0).lshr(Arg(1).getZExtValue());
+    Result = Arg(0);
+    Result.lshrInPlace(unsigned(Arg(1).getLimitedValue(W)));
     return;
   case SymOp::AShr:
-    if (Arg(1).uge(W)) {
-      Result =
-          Arg(0).isNegative() ? llvm::APInt::getAllOnes(W) : llvm::APInt(W, 0);
-      return;
-    }
-    Result = Arg(0).ashr(Arg(1).getZExtValue());
+    Result = Arg(0);
+    Result.ashrInPlace(unsigned(Arg(1).getLimitedValue(W)));
     return;
   case SymOp::UDiv:
     Result = Arg(1).isZero() ? llvm::APInt::getAllOnes(W) : Arg(0).udiv(Arg(1));
@@ -1462,6 +1459,27 @@ llvm::APInt SymEvalPlan::evalWith(
         ScratchAP[I] = *V;
       else
         ScratchAP[I] = V ? V->zextOrTrunc(St.Width) : llvm::APInt(St.Width, 0);
+      continue;
+    }
+
+    // A nonzero rotation payload is already the exact right displacement,
+    // including every limb of the original amount. Reuse the destination
+    // when the wrapped lane fits in one word.
+    if ((St.Op == SymOp::Ror || St.Op == SymOp::Rol) && St.Aux) {
+      const auto &X = ScratchAP[A[0]];
+      const unsigned Right = unsigned(St.Aux), Left = St.Width - Right;
+      auto &Out = ScratchAP[I];
+      if (Right <= 64) {
+        Out = X;
+        Out.lshrInPlace(Right);
+        Out.insertBits(X.getRawData()[0], Left, Right);
+      } else if (Left <= 64) {
+        Out = X;
+        Out <<= Left;
+        Out.insertBits(X.extractBitsAsZExtValue(Left, Right), 0, Left);
+      } else {
+        Out = X.rotr(Right);
+      }
       continue;
     }
 
