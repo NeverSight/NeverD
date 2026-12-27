@@ -671,7 +671,8 @@ TEST(FastAArch64, ReadsAnAddressOfTwoRegistersAsMemory) {
   // stored to.
   EXPECT_NE(Function.find("*(uint8_t *)(x0 + (uint32_t)x1)"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("uint64_t v1 = x0 + (x1 << 2);"), std::string::npos)
+  EXPECT_NE(Function.find("uint64_t v1 = (uint64_t)x0 + (x1 << 2);"),
+            std::string::npos)
       << Function;
   EXPECT_NE(Function.find("*(uint32_t *)v1 = x2;"), std::string::npos)
       << Function;

@@ -173,7 +173,7 @@ TEST(FastFrameRoom, APushForTheRoomIsNoArgumentAndItsPopNoResult) {
 // counts for nothing.
 TEST(FastFrameRoom, AVariableMayLiveInTheRoom) {
   expectHas("lives_in_room",
-            {"uint32_t lives_in_room(void *rdi)\n", "= *(uint32_t *)rdi;"});
+            {"uint32_t lives_in_room(uint32_t *rdi)\n", "= *rdi;"});
 }
 
 // A store of an argument that is no push keeps it, though nothing reads the

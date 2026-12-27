@@ -124,7 +124,8 @@ struct ParameterFact {
     /// An imported routine of the C library takes it as a string, by its
     /// declaration or by the format of the call.
     IsString = 4,
-    /// Memory is reached at it itself or a number of bytes from it.
+    /// Memory is reached at it itself or as many bytes from it as some number
+    /// says.
     IsBase = 8,
     /// It is added to an address of the image: an index into what lies
     /// there.

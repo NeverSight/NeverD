@@ -467,49 +467,99 @@ private:
   /// The parameters the function printed keeps in frame slots, each with
   /// its slot's offset: the text names such a parameter as the slot.
   llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
-  /// The integer argument registers the heading declares pointers to
-  /// bytes: every access through one is of one byte, or the function
-  /// passes it where a routine of the C library takes a string.
-  llvm::SmallVector<uint32_t, 8> BytePointers;
-  /// The integer argument registers the heading declares pointers to
-  /// nothing told, `void *`: the function reads or writes memory at one
-  /// itself or a number of bytes from it, and not only by the byte, so it
-  /// is the address of a record of which nothing else is known.
-  llvm::SmallVector<uint32_t, 8> RecordPointers;
+  /// What a variable the text declares a pointer points to.
+  enum class Pointee : uint8_t {
+    /// It is no pointer.
+    None,
+    /// Nothing told, `void *`: memory is read or written at it itself or a
+    /// number of bytes from it, and not only by the byte, so it is the
+    /// address of a record of which nothing else is known.
+    Nothing,
+    /// Bytes: every access through it is of one, or the function passes it
+    /// where a routine of the C library takes a string.
+    Byte,
+    /// Numbers of one width, every access through it being of one, at what it
+    /// points to or a number of them on that the function counts.
+    Integer2,
+    Integer4,
+    Integer8,
+    Float4,
+    Float8,
+    /// Pointers to bytes, and pointers of which nothing is told.
+    Strings,
+    Pointers,
+  };
+  /// How the text declares a pointer to \p To, up to its name.
+  static const char *pointerType(Pointee To);
+  /// What a word read through a pointer to \p Of points to.
+  static Pointee wordPointee(Pointee Of);
+  /// How many bytes one of what \p To names takes, zero where nothing is told.
+  unsigned elementBytes(Pointee To) const;
+  /// Whether an access of \p Size bytes, floating or not, reads one of what
+  /// \p To names.
+  bool isElement(Pointee To, unsigned Size, bool Float) const;
+  /// The integer argument registers the heading declares pointers.
+  llvm::SmallVector<std::pair<uint32_t, Pointee>, 8> RegisterPointers;
+  Pointee registerPointee(uint32_t Cell) const {
+    for (const auto &[Pointer, To] : RegisterPointers)
+      if (Pointer == Cell)
+        return To;
+    return Pointee::None;
+  }
   /// Of those, the registers the heading itself declares a pointer, not a
   /// slot it keeps one in: what the text assigns them it assigns as the
   /// pointer they are.
   llvm::SmallVector<uint32_t, 8> PointerRegisters;
-  /// Whether a slot of the function's own holds a pointer to bytes
-  /// (SlotUse::Pointer), as a parameter's slot may.
+  /// Whether a slot of the frame is declared a pointer (SlotUse::Points), as
+  /// a parameter's slot may be.
   bool SlotPointers = false;
-  /// Whether a slot of the frame is declared a pointer to a record.
-  bool SlotRecords = false;
+  /// Whether a variable is declared a pointer to pointers.
+  bool PointersToPointers = false;
+  /// How wide the elements are of what the variables declared pointers point
+  /// to, and of what the words read through them do, each width a bit of its
+  /// own.
+  unsigned ElementWidths = 0;
   /// The statements that store a value as wide as an address in a slot of
   /// the frame.
   std::vector<uint32_t> SlotStores;
   /// What the function reads and writes through an address that is no
-  /// frame slot's: each address with the bytes of the access.
-  std::vector<std::pair<Value, uint8_t>> Dereferences;
+  /// frame slot's.
+  std::vector<MemoryAccess> Dereferences;
   /// The import \p S calls by name; empty for any other transfer.
   llvm::StringRef importCalled(const Statement &S) const;
-  /// Finds BytePointers among the integer argument registers the heading
-  /// lists, which \p Listed has a bit for by position.
-  void findBytePointers(uint32_t Listed);
-  /// Whether the text of \p V is the name of a variable the text declares
-  /// a pointer to bytes.
-  bool pointerVariable(Value V) const;
-  /// Whether the text of \p V is the name of a parameter the text declares
-  /// a pointer to a record of which nothing is known.
-  bool recordPointer(Value V) const;
-  /// Writes \p V as what such a variable is given: a pointer, cast to one
-  /// where its text is a number, to bytes or, with \p Record, to nothing
-  /// told.
-  void pointerValue(Value V, bool Record = false);
+  /// Finds the variables the text declares pointers, RegisterPointers among
+  /// the integer argument registers the heading lists, which \p Listed has a
+  /// bit for by position, and the slots of the frame.
+  void findPointers(uint32_t Listed);
+  /// Tells pointers to pointers among \p Candidates, those findPointers()
+  /// looked at, each with what it points to so far.
+  void
+  findPointersToPointers(llvm::ArrayRef<ParameterReads::Candidate> Candidates,
+                         llvm::ArrayRef<Pointee> Points);
+  /// Has the text declare the variable \p W stands for a pointer to \p To.
+  void declarePointer(const ParameterReads::Candidate &W, Pointee To);
+  /// What the text of \p V points to, where it is the name of a variable the
+  /// text declares a pointer, or an element that is one read through such a
+  /// variable.
+  Pointee pointee(Value V) const;
+  /// What the word \p Address names points to, where such a variable points to
+  /// pointers and that is one of them.
+  Pointee pointeeAt(Value Address) const;
+  /// \p Address as that of an element of \p Size bytes, floating or not,
+  /// that a variable the text declares a pointer points to.
+  std::optional<ElementAddress> elementAt(Value Address, unsigned Size,
+                                          bool Float) const;
+  /// Whether the text names \p V by a name given to it.
+  bool isNamed(Value V) const {
+    return TempOf[V] != 0 || (UseAssigned && Assigned.count(V) != 0);
+  }
+  /// Writes \p V as what a variable declared a pointer to \p To is given: a
+  /// pointer, cast to one where its text is a number.
+  void pointerValue(Value V, Pointee To);
   /// Writes \p V, where it is a read of a pointer from memory that nothing
-  /// else names, as that read through \p Read, `*(void **)`, and says
+  /// else names, as a read of a pointer to \p To, `*(void **)`, and says
   /// whether it did.
-  bool pointerLoad(Value V, const char *Read);
+  bool pointerLoad(Value V, Pointee To);
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put
@@ -650,6 +700,8 @@ private:
       case NdOp::INT_SEXT:
       case NdOp::SUBBYTES:
       case NdOp::INT_ADD:
+      case NdOp::INT_MULT:
+      case NdOp::INT_LEFT:
         return isCheapOperation(V, Slots);
       default:
         return false;
@@ -889,11 +941,8 @@ private:
     bool SignedRead = false;
     /// The first value read from the slot whole or stored in it whole.
     Value FirstValue = UINT32_MAX;
-    /// The slot is a parameter the text declares a pointer to bytes.
-    bool Pointer = false;
-    /// The slot is a variable the text declares a pointer to a record of
-    /// which nothing is told, `void *`.
-    bool Record = false;
+    /// What it points to, where the text declares it a pointer.
+    Pointee Points = Pointee::None;
   };
   /// Counts the reads of each slot as a signed and as an unsigned number
   /// that the text can show (SlotUse::SignedReads).

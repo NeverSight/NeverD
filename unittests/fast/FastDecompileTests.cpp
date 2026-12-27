@@ -3198,7 +3198,7 @@ TEST(FastDecompile, ALoopThatOpensWithItsTestLeadsOnToWhereTheTestLeavesIt) {
   // of the loop returns: that return stays where it is, and what the test
   // leaves the loop for follows the loop.
   EXPECT_TRUE(Has("found", "while ((uint32_t)rcx != 8) {\n"
-                           "        if (*(uint32_t *)(rdi + rcx * 4) != 0) {\n"
+                           "        if (rdi[(int64_t)rcx] != 0) {\n"
                            "            return (uint32_t)rcx;\n"
                            "        }\n"
                            "        rcx = (uint32_t)rcx + 1;\n"
@@ -3218,7 +3218,7 @@ TEST(FastDecompile, ALoopThatOpensWithItsTestLeadsOnToWhereTheTestLeavesIt) {
   EXPECT_TRUE(Has("forced", "{\n    uint64_t rcx;\n"
                             "    rcx = 0;\n"
                             "    while ((uint32_t)rcx != rdi) {\n"
-                            "        if (*(uint32_t *)(rsi + rcx * 4) != 0) {\n"
+                            "        if (rsi[(int64_t)rcx] != 0) {\n"
                             "            return (uint32_t)rcx;\n"
                             "        }\n"
                             "        rcx = (uint32_t)rcx + 1;\n"
@@ -3428,10 +3428,10 @@ TEST(FastDecompile, WhatAFrameSlotWasJustGivenIsReadAsTheSlot) {
   // What the slot held is read between the call and the store, and used
   // after both: the text reads it before it writes the store, so the call
   // is no assignment to the slot.
-  EXPECT_TRUE(Has("old", "    local_10 = (void *)(rdi + 5);\n"
+  EXPECT_TRUE(Has("old", "    local_10 = (uint32_t *)(rdi + 5);\n"
                          "    uint64_t v1 = unused();\n"
                          "    uint64_t v2 = local_10;\n"
-                         "    local_10 = (void *)v1;\n"))
+                         "    local_10 = (uint32_t *)v1;\n"))
       << Text;
   // Nor is it where the function made a value of an address of its frame
   // and something is read through a pointer between the two: the pointer
@@ -3470,7 +3470,7 @@ TEST(FastDecompile, WhatAFrameSlotWasJustGivenIsReadAsTheSlot) {
   EXPECT_TRUE(Has("changed", "    local_14 = (uint32_t)(rdi + 5);\n"
                              "    local_14 = 3;\n"
                              "    local_10 = (uint32_t)(rdi + 9);\n"
-                             "    *(uint32_t *)rsi = 0;\n"
+                             "    *rsi = 0;\n"
                              "    return (uint32_t)(rdi + 5) + 3 + "
                              "(local_10 + local_10);\n"))
       << Text;
@@ -5090,17 +5090,16 @@ TEST(FastDecompile, WhatAProtectorCheckLeavesIsNoResult) {
       Image,
       {{0x401000, "checked"}, {0x401040, "valued"}, {0x401080, "entry"}});
   const std::string Checked = functionText(Whole, "checked");
-  EXPECT_NE(Checked.find("void checked(void *rdi)\n"), std::string::npos)
+  EXPECT_NE(Checked.find("void checked(uint32_t *rdi)\n"), std::string::npos)
       << Checked;
-  EXPECT_NE(Checked.find("*(uint32_t *)rdi = 1;"), std::string::npos)
-      << Checked;
+  EXPECT_NE(Checked.find("    *rdi = 1;\n"), std::string::npos) << Checked;
   EXPECT_EQ(Checked.find("return 0"), std::string::npos) << Checked;
   EXPECT_EQ(Checked.find("return;"), std::string::npos) << Checked;
   EXPECT_NE(Checked.find("// Its stack protector is left out"),
             std::string::npos)
       << Checked;
   const std::string Valued = functionText(Whole, "valued");
-  EXPECT_NE(Valued.find("uint32_t valued(void *rdi)\n"), std::string::npos)
+  EXPECT_NE(Valued.find("uint32_t valued(uint32_t *rdi)\n"), std::string::npos)
       << Valued;
   EXPECT_NE(Valued.find("return 7;"), std::string::npos) << Valued;
 }
@@ -5485,8 +5484,7 @@ TEST(FastDecompile, ReturnsNothingWhereNoCallerReadsWhatItLeaves) {
   const std::string Text = decompileVoid();
   const std::string Setflag = functionText(Text, "setflag");
   EXPECT_FALSE(returnsAValue(Setflag)) << Setflag;
-  EXPECT_NE(Setflag.find("*(uint32_t *)rsi = 1;"), std::string::npos)
-      << Setflag;
+  EXPECT_NE(Setflag.find("        *rsi = 1;\n"), std::string::npos) << Setflag;
   EXPECT_EQ(Setflag.find("return"), std::string::npos) << Setflag;
   const std::string Forward = functionText(Text, "forward");
   EXPECT_FALSE(returnsAValue(Forward)) << Forward;
@@ -5657,10 +5655,11 @@ TEST(FastDecompile, ANarrowParameterIsNoNameForAWiderValueItIsAssigned) {
                           0x74, 0x03, 0x89, 0xf8, 0xc3, 0x31, 0xc0, 0xc3};
   const std::string Text = decompileCode(Code, {{0x401000, "f"}});
   const std::string F = functionText(Text, "f");
-  EXPECT_NE(F.find("f(uint32_t rdi, uint64_t rsi, void *rdx, uint64_t rcx)"),
-            std::string::npos)
+  EXPECT_NE(
+      F.find("f(uint32_t rdi, uint64_t rsi, uint32_t *rdx, uint64_t rcx)"),
+      std::string::npos)
       << Text;
-  EXPECT_NE(F.find("    *(uint32_t *)rdx = rdi;\n    rdi = rsi + 8;\n"
+  EXPECT_NE(F.find("    *rdx = rdi;\n    rdi = rsi + 8;\n"
                    "    if (rsi + 8 == rcx) {"),
             std::string::npos)
       << Text;
@@ -6289,7 +6288,7 @@ TEST(FastDecompile, ALoopWhoseHeadOnlyTestsOpensWithTheTest) {
   // What the head writes before its test is written each time round: the
   // test stays after it.
   EXPECT_TRUE(Has("wrote", "    while (1) {\n"
-                           "        *(uint32_t *)rdx = 0;\n"
+                           "        *rdx = 0;\n"
                            "        if (rsi <= rdi) break;\n"))
       << Text;
   // Tests joined into one condition open the loop together, and so does a
@@ -6434,8 +6433,9 @@ TEST(FastDecompile, AFrameVariableIsReadWhereItIsUsedInTheOrderTheCodeReadIt) {
   // round, is one value: it stands as it was first made.
   EXPECT_TRUE(Has("same", "        uint8_t v1 = local_8 < local_c;\n")) << Text;
   // An address keeps its base first, in each of the sums it is made of.
-  EXPECT_TRUE(Has("element", "    return *(uint32_t *)(local_8 + "
-                             "local_10 * 4);\n"))
+  // Counted to from there it is an element; one that lies further on is of
+  // an array a record holds.
+  EXPECT_TRUE(Has("element", "    return local_8[(int64_t)local_10];\n"))
       << Text;
   EXPECT_TRUE(Has("member", "    return *(uint32_t *)(local_8 + "
                             "local_10 * 4 + 8);\n"))
@@ -6972,8 +6972,8 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
   Has("hh", "hh(uint8_t *rdi)\n{\n    return hbytes(rdi); // jumps there");
   Has("over", "over(uint32_t rdi)\n{\n    return moves(rdi); // jumps there");
   // A destination that takes no argument there reads nothing of it.
-  Has("lowp", "lowp(uint32_t rdi, void *rsi)\n{\n"
-              "    *(uint32_t *)rsi = rdi;\n"
+  Has("lowp", "lowp(uint32_t rdi, uint32_t *rsi)\n{\n"
+              "    *rsi = rdi;\n"
               "    return none(); // jumps there");
   Has("lowc", "lowc(uint32_t rdi, void *rsi)\n{\n"
               "    return lowp(rdi, rsi); // jumps there");
@@ -7297,10 +7297,10 @@ TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
                 "    return memcpy(rdi, rsi, rdx); // jumps there");
   // A string to one routine and a pointer to anything to another is a
   // pointer to bytes; read four bytes wide by the function itself, it is a
-  // pointer to nothing told.
+  // pointer to numbers of that width.
   Has("both", "both(uint8_t *rdi)\n{\n    strlen(rdi);\n"
               "    return free(rdi); // jumps there");
-  Has("mixed", "mixed(void *rdi)\n{\n    return free(rdi); // jumps there");
+  Has("mixed", "mixed(uint32_t *rdi)\n{\n    return free(rdi); // jumps there");
   // A floating argument goes in a register of its own, and takes no
   // integer position.
   Has("lde", "lde(uint32_t rdi, uint64_t xmm0_0)\n{\n"
@@ -7828,7 +7828,7 @@ TEST(FastDecompile, ALibraryPointerParameterIsPassedAPointerRead) {
   const std::string Text = fasttest::decompile(
       Image, {{0x401000, "cmpname"}, {0x401030, "counted"}});
   EXPECT_NE(fasttest::functionText(Text, "cmpname")
-                .find("    return strcmp(var_8, *(void **)var_10);\n"),
+                .find("    return strcmp(var_8, *var_10);\n"),
             std::string::npos)
       << Text;
   EXPECT_NE(fasttest::functionText(Text, "counted")
@@ -8239,8 +8239,7 @@ TEST(FastDecompile, TheLinesOfStatementsFollowTheTypeInTheHeading) {
   ASSERT_LT(F.Lines[2].first, Lines.size()) << F.Text;
   EXPECT_TRUE(Lines[1].starts_with("uint32_t f(")) << F.Text;
   EXPECT_TRUE(Lines[F.Lines[0].first].trim().starts_with("if (")) << F.Text;
-  EXPECT_TRUE(Lines[F.Lines[1].first].contains("*(uint32_t *)rdi = "))
-      << F.Text;
+  EXPECT_TRUE(Lines[F.Lines[1].first].trim().starts_with("*rdi = ")) << F.Text;
   EXPECT_TRUE(Lines[F.Lines[2].first].trim().starts_with("return")) << F.Text;
 }
 
@@ -8313,7 +8312,7 @@ TEST(FastDecompile, ARegisterClearedWithTheArgumentRegistersReturnsNothing) {
       Code, {{0x401000, "scrub"}, {0x401020, "zero"}, {0x401030, "caller"}},
       /*Entry=*/0x401030);
   const std::string Scrub = functionText(Text, "scrub");
-  EXPECT_NE(Scrub.find("*(uint32_t *)rdi = 1;"), std::string::npos) << Scrub;
+  EXPECT_NE(Scrub.find("    *rdi = 1;\n"), std::string::npos) << Scrub;
   EXPECT_EQ(Scrub.find("return"), std::string::npos) << Scrub;
   EXPECT_NE(functionText(Text, "zero").find("return 0;"), std::string::npos)
       << Text;
@@ -8471,10 +8470,10 @@ TEST(FastDecompile, AValueAFunctionWroteToReadItselfIsNoResult) {
   const std::string Watch = functionText(Text, "watch");
   EXPECT_NE(Watch.find("void watch("), std::string::npos) << Watch;
   EXPECT_EQ(Watch.find("return"), std::string::npos) << Watch;
-  EXPECT_NE(Watch.find("*(uint32_t *)rdx = 1;"), std::string::npos) << Watch;
+  EXPECT_NE(Watch.find("        *rdx = 1;\n"), std::string::npos) << Watch;
   const std::string Keeps = functionText(Text, "keeps");
   EXPECT_NE(Keeps.find("uint32_t keeps("), std::string::npos) << Keeps;
-  EXPECT_NE(Keeps.find("return *(uint32_t *)rdx;"), std::string::npos) << Keeps;
+  EXPECT_NE(Keeps.find("    return *rdx;\n"), std::string::npos) << Keeps;
 }
 
 // The return a branch and the path around it both run on to is where they
@@ -8499,7 +8498,7 @@ TEST(FastDecompile, AReturnItsPathsShareIsWrittenOnceWhereTheyJoin) {
   const std::string Shared = functionText(
       fasttest::decompile(Image, {{0x401000, "shared"}, {0x401010, "reader"}}),
       "shared");
-  EXPECT_NE(Shared.find("*(uint32_t *)rsi = 1;"), std::string::npos) << Shared;
+  EXPECT_NE(Shared.find("        *rsi = 1;\n"), std::string::npos) << Shared;
   EXPECT_EQ(timesWritten(Shared, "return 0;"), 1u) << Shared;
   EXPECT_EQ(Shared.find("goto"), std::string::npos) << Shared;
   // The return follows the branch's closing brace, outside it.
@@ -8559,8 +8558,7 @@ TEST(FastDecompile, ATestThatRepeatsItsLoopIsNotJoinedToTheOneBefore) {
   EXPECT_EQ(Poll.find("&&"), std::string::npos) << Poll;
   EXPECT_EQ(Poll.find("goto"), std::string::npos) << Poll;
   EXPECT_NE(Poll.find("if (rsi < v1) break;\n"), std::string::npos) << Poll;
-  EXPECT_NE(Poll.find("if ((*(uint32_t *)rdi & 0x10) == 0) break;\n"),
-            std::string::npos)
+  EXPECT_NE(Poll.find("if ((*rdi & 0x10) == 0) break;\n"), std::string::npos)
       << Poll;
 }
 
@@ -8637,7 +8635,7 @@ TEST(FastDecompile, AChoiceOfTwoValuesForARegisterIsOneExpression) {
       << Pick;
   EXPECT_EQ(Pick.find("if ("), std::string::npos) << Pick;
   EXPECT_EQ(Pick.find("else"), std::string::npos) << Pick;
-  EXPECT_NE(Pick.find("*(uint32_t *)rsi = "), std::string::npos) << Pick;
+  EXPECT_NE(Pick.find("    *rsi = "), std::string::npos) << Pick;
 }
 
 // What a test reads through the result of the call before it is read
@@ -8689,8 +8687,7 @@ TEST(FastDecompile, WhereTheTestsOfAConditionLeadIsAnArmOfItsIf) {
   const std::string Text =
       decompileCode(Code, {{0x401000, "both"}, {0x401020, "guard"}});
   const std::string Both = functionText(Text, "both");
-  EXPECT_NE(Both.find("rax = rdi != 0 && *(uint32_t *)rsi != 0;\n"),
-            std::string::npos)
+  EXPECT_NE(Both.find("rax = rdi != 0 && *rsi != 0;\n"), std::string::npos)
       << Both;
   EXPECT_EQ(Both.find("if ("), std::string::npos) << Both;
   EXPECT_EQ(Both.find("goto"), std::string::npos) << Both;
@@ -8711,7 +8708,7 @@ TEST(FastDecompile, ALoopOfTestsOnlyHasOneCondition) {
                           0x3e, 0x00, 0x74, 0xf7, 0xc3};
   const std::string Wait =
       functionText(decompileCode(Code, {{0x401000, "wait"}}), "wait");
-  EXPECT_NE(Wait.find("    while (rdi != 0 && *(uint32_t *)rsi == 0);\n"),
+  EXPECT_NE(Wait.find("    while (rdi != 0 && *rsi == 0);\n"),
             std::string::npos)
       << Wait;
   EXPECT_EQ(Wait.find("break;"), std::string::npos) << Wait;
@@ -8745,9 +8742,7 @@ TEST(FastDecompile, ALoopThatOnlyTestsIsAWhileWithNoBody) {
                                                 {0x40101c, "ready"},
                                                 {0x401020, "square"}});
   const std::string Spin = functionText(Text, "spin");
-  EXPECT_NE(Spin.find("    while (*(uint32_t *)rdi == 0);\n"),
-            std::string::npos)
-      << Spin;
+  EXPECT_NE(Spin.find("    while (*rdi == 0);\n"), std::string::npos) << Spin;
   EXPECT_EQ(Spin.find("break;"), std::string::npos) << Spin;
   const std::string Poll = functionText(Text, "poll");
   EXPECT_NE(Poll.find("    while ((uint32_t)ready(rbx) == 0);\n"),
@@ -8882,8 +8877,7 @@ TEST(FastDecompile, BothCopiesOfASharedReturnKeepItsInstruction) {
   ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
   ASSERT_EQ(Out.Functions.size(), 1u);
   const auto &F = Out.Functions.front();
-  EXPECT_NE(F.Text.find("*(uint32_t *)rdi = rsi;"), std::string::npos)
-      << F.Text;
+  EXPECT_NE(F.Text.find("    *rdi = rsi;\n"), std::string::npos) << F.Text;
   llvm::SmallVector<llvm::StringRef, 16> Lines;
   llvm::StringRef(F.Text).split(Lines, '\n');
   std::map<std::string, va_t> Anchor;
@@ -10966,7 +10960,7 @@ TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
   for (const char *Heading :
        {"int_double(uint32_t rcx, double xmm1_0)\n",
         "double_int(double xmm0_0, uint32_t rdx)\n",
-        "forwards(uint32_t rcx, uint64_t xmm1_0, uint64_t r8, void *r9)\n"})
+        "forwards(uint32_t rcx, uint64_t xmm1_0, uint64_t r8, uint32_t *r9)\n"})
     EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
   const std::string Calls = functionText(Text, "calls_it");
   EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
@@ -11025,7 +11019,7 @@ TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
   for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t xmm1_0, "
                               "uint64_t r8, void *r9)\n",
                               "nd_fixture_358(uint32_t rcx, uint64_t xmm1_0, "
-                              "uint64_t r8, void *r9)\n",
+                              "uint64_t r8, uint32_t *r9)\n",
                               "return nd_fixture_358(r8, xmm1_0, r8, r9);"})
     EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
 }

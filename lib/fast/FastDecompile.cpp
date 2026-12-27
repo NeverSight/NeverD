@@ -732,7 +732,7 @@ private:
   /// destinations are not all known, which may read anything.
   ParameterReads ParameterReader;
   std::vector<uint8_t> ParameterBytes;
-  std::vector<std::pair<Value, uint8_t>> ParameterAccesses;
+  std::vector<MemoryAccess> ParameterAccesses;
   std::vector<uint32_t> NamedTransfers;
   bool OpaqueBody = false;
   /// Finds NamedTransfers and OpaqueBody for the body last analyzed.
