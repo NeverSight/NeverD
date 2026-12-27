@@ -4427,6 +4427,14 @@ llvm::Error run(const BinaryImage &Image,
   const auto StatesResultOf = [&](va_t Entry, const Summary &S) {
     return StatedResultOf(Entry, S) != StatedFunction::Result::Unknown;
   };
+  // What the processor calls itself reads no result.
+  llvm::DenseSet<va_t> Handlers;
+  for (const auto &[Begin, End] : Registers.HandlerTables)
+    if (const uint8_t *Words = Image.readVA(Begin, End - Begin))
+      for (va_t At = 0; At < End - Begin; At += Image.getPointerSize())
+        Handlers.insert(wordAt(Words + At, Image.getPointerSize(),
+                               archLittleEndian(Image.Arch)) &
+                        ~Registers.JumpClears);
   const auto Exported = [&](va_t Entry) {
     return llvm::any_of(Image.Exports, [&](const Export &E) {
       return !E.StaticOnly && E.Addr == Entry;
@@ -4454,6 +4462,8 @@ llvm::Error run(const BinaryImage &Image,
       return StatedResultOf(Entry, S) != StatedFunction::Result::Nothing;
     if (Entry == Image.Entry)
       return !Registers.EntryResultUnread;
+    if (Handlers.contains(Entry))
+      return false;
     if (!S.Read || S.ResultFloats)
       return true;
     const bool Known = !Exported(Entry);
@@ -5898,8 +5908,9 @@ llvm::Error run(const BinaryImage &Image,
     };
     // Functions that code calls one after the other out of a table, reading
     // no result of any, as a C runtime goes through the initializers of a
-    // program, and a platform's loader through those its format lists: the
-    // table is no place another caller takes them from.
+    // program, a platform's loader through those its format lists, and a
+    // processor through the handlers of its interrupts: the table is no
+    // place another caller takes them from.
     std::vector<std::pair<va_t, va_t>> Walked;
     const auto GoThrough = [&](va_t Begin, va_t End) {
       const Segment *Seg = Image.getSegmentFor(Begin);
@@ -5920,6 +5931,8 @@ llvm::Error run(const BinaryImage &Image,
             Summaries[By].CallsPointer && !Summaries[By].PointerResultRead &&
             !(ReadBy[By] && Summaries[By].ResultUnknown))
           GoThrough(T.Begin, T.End);
+    for (const auto &[Begin, End] : Registers.HandlerTables)
+      GoThrough(Begin, End);
     if (Image.Format == BinaryFormat::ELF) {
       for (const Section &Sec : Image.Sections)
         if (elf_loader::runtimeArrayOf(Sec) != elf_loader::RuntimeArray::None)
@@ -6108,12 +6121,14 @@ llvm::Error run(const BinaryImage &Image,
     const auto Unset = [&](size_t I) {
       return Summaries[I].ResultUnset || llvm::any_of(From[I], StatedNothing);
     };
-    // The image's entry where the processor reads nothing it hands back:
-    // a result of it is one a call of it in the image reads.
+    // The image's entry where the processor reads nothing it hands back,
+    // and a handler nothing but the processor and calls of it take the
+    // address of: a result of one is what a call of it in the image reads.
     const auto Unread = [&](size_t I) {
       return ResultOf(I) == StatedFunction::Result::Nothing ||
-             (Registers.EntryResultUnread && Entries[I] == Image.Entry &&
-              !StatesResult(I));
+             (!StatesResult(I) &&
+              ((Registers.EntryResultUnread && Entries[I] == Image.Entry) ||
+               (Handlers.contains(Entries[I]) && Closed(I))));
     };
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];

@@ -18986,7 +18986,11 @@ function is a dispatcher of the image itself, and the text names the slot.
 An M-profile processor leaves reset for the image's entry with a return
 address that faults, and reads nothing the entry leaves in the result
 registers (`RegisterModel::EntryResultUnread`): the entry returns nothing
-unless a call of it in the image reads its result.
+unless a call of it in the image reads its result. It calls the handlers its
+vector table names itself (`cortexMVectorTables`,
+`RegisterModel::HandlerTables`) and restores r0 to r3 when one returns: a
+handler returns nothing either, unless a call of it reads its result or
+something other than the table holds its address.
 
 An x86 ELF image whose GNU property note says its code was built with
 indirect branch tracking (`elfX86FeatureAnd`, GNU_PROPERTY_X86_FEATURE_1_IBT)

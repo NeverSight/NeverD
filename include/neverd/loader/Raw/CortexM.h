@@ -22,9 +22,12 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd {
+
+struct BinaryImage;
 
 /// A handler a Cortex-M vector table names.
 struct CortexMVector {
@@ -69,6 +72,13 @@ placeCortexMImage(llvm::ArrayRef<uint8_t> Bytes);
 /// the image.
 std::vector<CortexMVector> readCortexMVectors(llvm::ArrayRef<uint8_t> Bytes,
                                               va_t Base);
+
+/// The vector tables a section or a segment of the loaded \p Image starts
+/// with, each from the word of the stack pointer to the end of the last
+/// handler's. The handlers may lie in other memory than the table, as where a
+/// firmware keeps it in RAM. None for a processor of another profile.
+std::vector<std::pair<va_t, va_t>>
+cortexMVectorTables(const BinaryImage &Image);
 
 /// Thumb code the image mapped at \p Base takes the address of: the targets
 /// of aligned words that hold a Thumb address in the image and that its
