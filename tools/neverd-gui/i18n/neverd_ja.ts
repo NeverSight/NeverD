@@ -14977,7 +14977,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>コンテキストメニューに直接表示するコマンドを選択します。他のコマンドは Plugins → プラグイン名にまとめられます。アイコンには builtin:name またはローカルの PNG、ICO、SVG ファイルを指定できます。</translation>
+        <translation>コンテキストメニューに直接表示するコマンドを選択します。他のコマンドは「プラグイン → プラグイン名」にまとめられます。アイコンには builtin:name またはローカルの PNG、ICO、SVG ファイルを指定できます。</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15077,7 +15077,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>Plugins サブメニュー</translation>
+        <translation>プラグインのサブメニュー</translation>
     </message>
     <message>
         <source>Position</source>

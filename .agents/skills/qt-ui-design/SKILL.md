@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.144"
+  version: "1.145"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Mark keyboard entry without outlining entire panes. Keep high-contrast focus explicit and distinguish the Ask Agent action from the NeverD Harness product."
+  changelog: "Keep drafts visible under pickers, errors next to the right target and the sample instruction legible at maximum zoom."
 ---
 # Qt UI Design
 

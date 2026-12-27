@@ -129,6 +129,15 @@ In logical pixels, which Qt scales for the screen.
   widths, use `QFormLayout::WrapLongRows` with fields that keep their
   size hints. Check the full format in every language: the Russian end
   address label once crowded “file only” out of the field.
+- On a version comparison diagram compare long titles against Qt's
+  middle elision on the whole name, not a count of letters. Check combining
+  marks, a zero-width run and the full tooltip. Profile the page change
+  with many labels, not just one visible node.
+- For a numeric limit, measure the longest accepted value with text
+  insets. A size policy alone can still leave the editor short at a
+  wrap boundary. In Version graph resource settings check the opening
+  width, the minimum and a width between them. Reject two fields in
+  sequence; the caption and accessible error should move to the second.
 - Check a read-only preview at rest, after a click and after Tab. In
   Export data, update notes, MCP results and type diagnostics use the
   dialog's `readPanel` face, not a code canvas. Keep the quiet side edges.
@@ -598,7 +607,16 @@ its type without displacing the type column.
 Open Plugin context menus with no contributed commands, then with several.
 An empty list needs a short next step and Close, not an editable table
 with nothing to restore. Check the command placement and icon controls
-again with actual rows.
+again with actual rows. In each locale the placement hint and menu option
+should name the actual submenu. Measure the placement choices before
+sharing the remaining width. Tab through placement, path and Browse in
+both directions with several rows offscreen. The row containing keyboard
+focus, not just a moving table selection, must scroll into view. Try a
+long invalid icon path in the last offscreen row: after the error takes
+its line, the selected text should be in view and the dialog no wider.
+Edit a different row, then correct the path and try Restore Defaults.
+Only the relevant change clears the message. Compare the draft icon with
+the live command after Cancel.
 
 In Object Inspector, show Previous and Next together only for a table
 with more than one page. Keep both in place but disabled while paging,
@@ -1341,7 +1359,9 @@ Commands and forms:
   product and a narrow translated form.
 - Two `QFormLayout`s in one column size two label columns: Edit function's
   frame sizes started 17 pixels right of its name. Give every label of both
-  the wider width.
+  the wider width. When the sections share a parent, as in General
+  options, use one form with headings spanning both columns. Compare
+  leading edges, not left edges, in mirrored windows.
 - Edit function keeps the same columns for editable names and read-only
   facts. A frameless read-only `QLineEdit` shows a known address or size
   on the form surface, selectable and copyable; focus and high contrast
@@ -1602,7 +1622,9 @@ replacement and deletion with Cancel as the default.
   the style and the end of each address should still be legible.
   Keep the listing left to right in mirrored dialogs. At large sizes, keep
   the actual font size and show fewer complete rows rather than resizing
-  the dialog.
+  the dialog. Reserve the mnemonic and operands before fitting whole
+  bytes or an address suffix. Check the last comma and descenders against
+  the current-line edge in both high-contrast themes.
 - In Local Types, keep the filtered count, range and skipped imports visible.
   Program-wide sources and the data model belong behind an accessible info
   button. Test it with Space, a page change, a single result, an empty
@@ -3634,6 +3656,10 @@ the workbench.
   Never defer the Enter target or move the type. Check key repeat,
   filtering, Home/End, paging, high contrast and reduced motion without
   a glide. Keep selection distinct from the saved choice.
+- Keep the model ID in view while searching. Fit whole rows above or
+  below the field, including the filter and margins in the calculation.
+  When opening upwards, narrow the search to one result and then none:
+  the filter should not move. Check Escape, then resize with the list open.
 - Try two similar file names and a long conversation or model ID without
   a pointer. If the current label elides and there is space below the
   list, show the clipped text there, not in front of other choices.

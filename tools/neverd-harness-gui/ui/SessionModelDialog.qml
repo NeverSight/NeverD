@@ -107,6 +107,24 @@ SheetDialog {
                 dialog.close()
         }
     }
+    // The two controls share a caption. Mark the whole keyboard target
+    // and let the check alone say whether this field follows the profile.
+    component FollowCheck: CheckField {
+        id: option
+        required property string fieldName
+        text: qsTr("Follow global")
+        Accessible.name: fieldName + " · " + text
+        font.pointSize: Theme.smallPointSize
+        padding: Theme.spaceTiny
+        horizontalPadding: Theme.spaceSmall
+        Layout.maximumWidth: form.availableWidth * 0.64
+        background: Rectangle {
+            radius: Theme.toolRadius
+            color: option.down ? Theme.pressed : option.hovered ? Theme.hover : "transparent"
+            border.width: option.visualFocus || (Theme.highContrast && option.hovered) ? 1 : 0
+            border.color: option.visualFocus ? Theme.quietFocus : Theme.toolHoverBorder
+        }
+    }
     contentItem: FormScrollView {
         id: form
         ColumnLayout {
@@ -123,13 +141,16 @@ SheetDialog {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.spaceMedium
-                FormLabel { id: modelLabel; text: qsTranslate("ModelSettings", "Model name") }
-                CheckField {
+                spacing: Theme.spaceSmall
+                FormLabel {
+                    id: modelLabel
+                    text: qsTranslate("ModelSettings", "Model name")
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                FollowCheck {
                     id: followModel
                     objectName: "sessionFollowModel"
-                    text: qsTr("Follow global")
-                    Accessible.name: modelLabel.text + " · " + text
-                    Layout.maximumWidth: form.availableWidth * 0.64
+                    fieldName: modelLabel.text
                     onToggled: {
                         dialog.issue = ""
                         if (checked) modelId.text = dialog.global.model
@@ -171,7 +192,7 @@ SheetDialog {
                     parent: modelId
                     currentId: dialog.selectedModel
                     fetching: dialog.fetching
-                    maximumRows: 5
+                    rowLimit: 5
                     onClosed: dialog.cancelList()
                     onSelected: model => {
                         modelId.text = model
@@ -192,13 +213,16 @@ SheetDialog {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: Theme.spaceSmall
-                FormLabel { id: effortLabel; text: qsTranslate("ModelSettings", "Reasoning effort") }
-                CheckField {
+                spacing: Theme.spaceSmall
+                FormLabel {
+                    id: effortLabel
+                    text: qsTranslate("ModelSettings", "Reasoning effort")
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                FollowCheck {
                     id: followEffort
                     objectName: "sessionFollowEffort"
-                    text: qsTr("Follow global")
-                    Accessible.name: effortLabel.text + " · " + text
-                    Layout.maximumWidth: form.availableWidth * 0.64
+                    fieldName: effortLabel.text
                     onToggled: if (checked) dialog.effort = dialog.target.globalEffort
                 }
             }
@@ -222,9 +246,14 @@ SheetDialog {
         }
     }
     footer: RowLayout {
+        id: actions
+        readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
         spacing: Theme.spaceSmall
         ActionButton {
             quiet: true
+            glyph: "settings"
+            glyphColor: Theme.workspaceInk(glyph)
+            wrapLabel: true
             text: qsTr("Global model settings…")
             objectName: "sessionGlobalSettings"
             font.pointSize: Theme.smallPointSize
@@ -238,6 +267,10 @@ SheetDialog {
         }
         Item { Layout.fillWidth: true }
         ActionButton {
+            id: cancelButton
+            objectName: "cancelSessionModel"
+            compactFace: true
+            Layout.preferredWidth: actions.buttonWidth
             text: qsTranslate("ModelSettings", "Cancel")
             font.pointSize: Theme.smallPointSize
             Layout.topMargin: Theme.spaceMedium
@@ -246,6 +279,8 @@ SheetDialog {
         }
         ActionButton {
             id: saveButton
+            compactFace: true
+            Layout.preferredWidth: actions.buttonWidth
             text: qsTranslate("ModelSettings", "Save")
             objectName: "saveSessionModel"
             primary: true

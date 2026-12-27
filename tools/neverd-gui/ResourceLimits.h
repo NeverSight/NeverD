@@ -107,6 +107,9 @@ inline constexpr int kTabPageControlsTop = 6;
 inline constexpr int kComparisonMinimumHeight = 640;
 /// Digest display prefix; full identities remain in row evidence and tooltips.
 inline constexpr int kLineageDigestDisplayCharacters = 12;
+/// UTF-16 units per end for the first layout of a middle-elided graph or
+/// table label. A shaping budget, never a limit on the underlying value.
+inline constexpr qsizetype kLineageTextEdgeUnits = 256;
 inline constexpr int kLineageInitialWidth = 1180;
 inline constexpr int kLineageInitialHeight = 780;
 inline constexpr int kLineageMinimumWidth = 760;

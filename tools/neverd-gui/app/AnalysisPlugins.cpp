@@ -13,10 +13,12 @@
 
 #include "../ResourceLimits.h"
 #include "ActionRegistry.h"
+#include "ElidedLabel.h"
 #include "EmptyState.h"
 #include "FilePathEdit.h"
 #include "FlowLayout.h"
 #include "GuiPluginUiHost.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
 #include "PluginServices.h"
@@ -42,6 +44,7 @@
 #include <QGraphicsScene>
 #include <QGraphicsTextItem>
 #include <QGraphicsView>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -58,8 +61,10 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -523,16 +528,55 @@ void AnalysisPlugins::configureMenus() {
          "builtin:name or a local PNG, ICO or SVG file."),
       &dialog);
   description->setWordWrap(true);
+  description->setProperty("statusLine", true);
   layout->addWidget(description);
   auto *table = new QTableWidget(&dialog);
   table->setObjectName(QStringLiteral("pluginMenuSettingsTable"));
   table->setColumnCount(4);
   table->setHorizontalHeaderLabels(
       {tr("Plugin"), tr("Command"), tr("Position"), tr("Icon")});
+  table->setProperty("readPanel", true);
+  table->setShowGrid(false);
+  table->setWordWrap(false);
+  table->setTextElideMode(Qt::ElideMiddle);
+  table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+  table->setSelectionMode(QAbstractItemView::SingleSelection);
+  table->setSelectionBehavior(QAbstractItemView::SelectRows);
+  // These are persistent controls. Tabbing by cell would move the
+  // selection behind the editor without moving keyboard focus.
+  table->setTabKeyNavigation(false);
+  connect(qApp, &QApplication::focusChanged, table,
+          [table](QWidget *, QWidget *now) {
+            auto *viewport = table->viewport();
+            if (!now || !viewport->isAncestorOf(now))
+              return;
+            const auto index =
+                table->indexAt(now->mapTo(viewport, now->rect().center()));
+            if (index.isValid()) {
+              table->setCurrentIndex(index);
+              table->scrollTo(index);
+            }
+          });
   table->verticalHeader()->hide();
-  table->horizontalHeader()->setSectionResizeMode(
-      QHeaderView::ResizeToContents);
-  table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+  table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+  // Reserve the translated placement choices first. A long command should
+  // elide rather than push the icon field out of the dialog.
+  auto *header = table->horizontalHeader();
+  header->setMinimumSectionSize(header->defaultSectionSize());
+  header->setSectionResizeMode(QHeaderView::Stretch);
+  header->setSectionResizeMode(0, QHeaderView::Interactive);
+  header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+  const int side = table->style()->pixelMetric(QStyle::PM_SmallIconSize);
+  table->setIconSize({side, side});
+  auto addEditor = [table, inset = layout->spacing() / 2](int row, int column,
+                                                          QWidget *editor) {
+    auto *cell = new QWidget(table);
+    auto *box = new QHBoxLayout(cell);
+    box->setContentsMargins(inset, inset, inset, inset);
+    box->addWidget(editor);
+    cell->setFocusProxy(editor);
+    table->setCellWidget(row, column, cell);
+  };
   layout->addWidget(table, 1);
   struct Row {
     QString prefix, manifest, defaultIcon;
@@ -552,7 +596,10 @@ void AnalysisPlugins::configureMenus() {
           column == 0 ? action->property("pluginName").toString()
                       : action->text());
       item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-      item->setToolTip(plugin + QLatin1Char('/') + id);
+      if (column == 1)
+        item->setIcon(action->icon());
+      item->setToolTip(Qt::convertFromPlainText(
+          item->text() + QLatin1Char('\n') + plugin + QLatin1Char('/') + id));
       table->setItem(index, column, item);
     }
     auto *placement = new QComboBox(table);
@@ -566,7 +613,7 @@ void AnalysisPlugins::configureMenus() {
             ? 1
             : 0);
     placement->setAccessibleName(action->text() + tr(" position"));
-    table->setCellWidget(index, 2, placement);
+    addEditor(index, 2, placement);
     const auto defaultIcon = action->property("pluginDefaultIcon").toString();
     const auto prompt = tr("Choose command icon");
     auto *image = new FilePathEdit(tr("Browse…"), prompt, table);
@@ -579,24 +626,58 @@ void AnalysisPlugins::configureMenus() {
     image->Browse->setAccessibleName(prompt + QStringLiteral(": ") +
                                      action->property("pluginName").toString() +
                                      QStringLiteral(" / ") + action->text());
+    // Preview bundled icons and explicit choices. Don't open arbitrary
+    // paths on each keystroke, or change the live action before OK.
+    auto *command = table->item(index, 1);
+    const auto manifest = action->property("pluginManifest").toString();
+    connect(image, &QLineEdit::textChanged, &dialog,
+            [command, original = image->text(), saved = action->icon(),
+             manifest, defaultIcon](const QString &value) {
+              if (value == original)
+                command->setIcon(saved);
+              else if (value == defaultIcon ||
+                       value.startsWith(QLatin1String("builtin:")))
+                command->setIcon(presentationIcon(value, manifest));
+              else
+                command->setIcon({});
+            });
     connect(image->Browse, &QToolButton::clicked, &dialog,
-            [&dialog, image, prompt] {
+            [&dialog, image, prompt, command] {
               const auto path = QFileDialog::getOpenFileName(
                   &dialog, prompt, {}, tr("Icons (*.png *.ico *.svg)"));
-              if (!path.isEmpty())
+              if (!path.isEmpty()) {
                 image->setText(path);
+                command->setIcon(iconFromFile(path));
+              }
             });
-    table->setCellWidget(index, 3, image);
-    rows.append({prefix, action->property("pluginManifest").toString(),
-                 defaultIcon, placement, image});
+    addEditor(index, 3, image);
+    rows.append({prefix, manifest, defaultIcon, placement, image});
   }
-  auto *error = new QLabel(&dialog);
+  auto *notice = new QHBoxLayout;
+  auto *mark = new IconLabel(icon("message_critical"), &dialog);
+  mark->hide();
+  auto *error = new ElidedLabel(&dialog);
   error->setObjectName(QStringLiteral("pluginMenuSettingsError"));
-  error->setTextFormat(Qt::PlainText);
-  error->setWordWrap(true);
-  layout->addWidget(error);
+  error->setProperty("statusTone", QStringLiteral("error"));
+  error->hide();
+  notice->addWidget(mark);
+  notice->addWidget(error, 1);
+  layout->addLayout(notice);
+  QLineEdit *invalid = nullptr;
+  auto clearError = [&] {
+    if (invalid)
+      invalid->setAccessibleDescription({});
+    invalid = nullptr;
+    error->setFullText({});
+    error->hide();
+    mark->hide();
+  };
   for (const auto &row : rows)
-    connect(row.image, &QLineEdit::textChanged, error, &QLabel::clear);
+    connect(row.image, &QLineEdit::textChanged, &dialog,
+            [&, field = row.image] {
+              if (field == invalid)
+                clearError();
+            });
   auto *buttons =
       new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
                                QDialogButtonBox::RestoreDefaults,
@@ -605,21 +686,36 @@ void AnalysisPlugins::configureMenus() {
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   auto *restore = buttons->button(QDialogButtonBox::RestoreDefaults);
   styleCommandButton(*restore, QStringLiteral("undo"));
-  connect(restore, &QPushButton::clicked, &dialog, [&rows, error] {
+  connect(restore, &QPushButton::clicked, &dialog, [&rows] {
     for (const auto &row : rows) {
       row.placement->setCurrentIndex(0);
       row.image->setText(row.defaultIcon);
     }
-    error->clear();
   });
   connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-    for (const auto &row : rows)
-      if (row.image->text() != row.defaultIcon &&
-          !row.image->text().isEmpty() &&
-          presentationIcon(row.image->text(), row.manifest).isNull()) {
-        error->setText(tr("Icon is unavailable: %1").arg(row.image->text()));
-        return;
-      }
+    for (int i = 0; i < rows.size(); ++i) {
+      const auto &row = rows.at(i);
+      const auto value = row.image->text();
+      if (value == row.defaultIcon || value.isEmpty() ||
+          !presentationIcon(value, row.manifest).isNull())
+        continue;
+      clearError();
+      const auto message = tr("Icon is unavailable: %1").arg(value);
+      error->setFullText(message);
+      if (Qt::mightBeRichText(message))
+        error->setToolTip(Qt::convertFromPlainText(message));
+      error->show();
+      mark->show();
+      // Scroll against the space left after the notice takes its line.
+      layout->activate();
+      invalid = row.image;
+      invalid->setAccessibleDescription(message);
+      table->setCurrentCell(i, 3);
+      table->scrollTo(table->currentIndex());
+      invalid->setFocus();
+      invalid->selectAll();
+      return;
+    }
     dialog.accept();
   });
   if (dialog.exec() != QDialog::Accepted)

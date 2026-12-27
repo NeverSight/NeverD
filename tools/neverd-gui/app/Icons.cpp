@@ -213,8 +213,9 @@ QIcon bundledIcon(const QString &name, bool row) {
     const auto roles = toneRoles(name);
     result = QIcon(new SvgIconEngine(row ? QStringLiteral("row:") + name : name,
                                      path, row ? roles.row : roles.command));
+    // Partial names typed in an icon field aren't reusable resources.
+    cache.insert(name, result);
   }
-  cache.insert(name, result);
   return result;
 }
 } // namespace

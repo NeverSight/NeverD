@@ -1624,6 +1624,95 @@ raise SystemExit(run(handler))
     QVERIFY(closeOnly);
   }
 
+  void menuSettingsKeepInvalidIconsInReach() {
+    Theme::instance().apply();
+    QTemporaryDir directory;
+    Session session(QStringLiteral(TEST_WORKER));
+    ActionRegistry registry;
+    AnalysisPlugins pane(session, registry);
+    QString error;
+    const auto path = prepare(directory.filePath("plugin"), false);
+    QVERIFY2(pane.jobs().install(path, error), qPrintable(error));
+    auto *open = pane.findChild<QPushButton *>("pluginMenuSettings");
+    QVERIFY(open);
+    bool inspected = false;
+    QTimer::singleShot(0, &pane, [&] {
+      auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      QVERIFY(dialog);
+      auto close = qScopeGuard([&] { dialog->reject(); });
+      auto *table =
+          dialog->findChild<QTableWidget *>("pluginMenuSettingsTable");
+      auto *buttons = dialog->findChild<QDialogButtonBox *>();
+      auto *hint = dialog->findChild<QLabel *>("pluginMenuSettingsError");
+      auto *other = dialog->findChild<QLineEdit *>(
+          "pluginMenuIcon.workbench-explorer:report");
+      auto *field = dialog->findChild<QLineEdit *>(
+          "pluginMenuIcon.workbench-explorer:graph");
+      QVERIFY(table && buttons && hint && other && field);
+      auto *command = table->item(table->rowCount() - 1, 1);
+      QVERIFY(command);
+      const auto original = icon("graph").cacheKey();
+      QCOMPARE(command->icon().cacheKey(), original);
+      // Keep only the first row in view, as in a long command list.
+      table->setFixedHeight(table->horizontalHeader()->height() +
+                            table->rowHeight(0) + 2 * table->frameWidth());
+      table->scrollToTop();
+      const auto inView = [&] {
+        return table->viewport()->rect().contains(
+            field->mapTo(table->viewport(), field->rect().center()));
+      };
+      dialog->activateWindow();
+      QVERIFY(QTest::qWaitForWindowActive(dialog));
+      QTRY_VERIFY(!inView());
+      // Tab through real editors, not the read-only cells behind them.
+      auto *position = dialog->findChild<QComboBox *>(
+          "pluginMenuPlacement.workbench-explorer:graph");
+      QVERIFY(position);
+      position->setFocus(Qt::TabFocusReason);
+      QCOMPARE(QApplication::focusWidget(), position);
+      QTest::keyClick(position, Qt::Key_Tab);
+      QCOMPARE(dialog->focusWidget(), field);
+      QCOMPARE(table->currentRow(), command->row());
+      QVERIFY(inView());
+      other->setFocus(Qt::BacktabFocusReason);
+      QTRY_VERIFY(!inView());
+
+      const int width = dialog->width();
+      const auto missing = QString(400, QLatin1Char('m')) + ".svg";
+      field->setText(missing);
+      QVERIFY(command->icon().isNull());
+      buttons->button(QDialogButtonBox::Ok)->click();
+      QVERIFY(dialog->isVisible());
+      QCoreApplication::processEvents();
+      QCOMPARE(dialog->focusWidget(), field);
+      QVERIFY(inView());
+      QCOMPARE(field->selectedText(), missing);
+      QCOMPARE(dialog->width(), width);
+      QVERIFY(hint->isVisible());
+      QVERIFY(hint->toolTip().contains(missing));
+      QCOMPARE(field->accessibleDescription(), hint->toolTip());
+
+      other->setText("builtin:open");
+      QVERIFY(!hint->text().isEmpty());
+      field->setText("builtin:bytes");
+      QCOMPARE(command->icon().cacheKey(), icon("bytes").cacheKey());
+      QVERIFY(hint->text().isEmpty());
+      QVERIFY(field->accessibleDescription().isEmpty());
+
+      field->setText("missing.svg");
+      buttons->button(QDialogButtonBox::Ok)->click();
+      QVERIFY(!hint->text().isEmpty());
+      buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+      QCOMPARE(field->text(), QStringLiteral("builtin:graph"));
+      QCOMPARE(command->icon().cacheKey(), original);
+      QVERIFY(hint->text().isEmpty());
+      QVERIFY(field->accessibleDescription().isEmpty());
+      inspected = true;
+    });
+    open->click();
+    QVERIFY(inspected);
+  }
+
   void contextMenuGroupsOverridesAndPersistence() {
     Theme::instance().apply();
     QTemporaryDir directory;

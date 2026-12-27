@@ -177,9 +177,12 @@ void LineageGraph::rebuild() {
     Text->document()->setDocumentMargin(0);
     Text->setDefaultTextColor(Theme.chrome("Text"));
     const auto Inset = Metrics.height() * 0.65;
+    const auto TitleWidth = Width - 2 * Inset;
+    const auto Name = singleLineDisplayText(Names.value(It.key(), It.key()));
     const auto Label = Metrics.elidedText(
-        singleLineDisplayText(Names.value(It.key(), It.key())), Qt::ElideMiddle,
-        Width - 2 * Inset);
+        middleElisionSource(Name, Metrics, TitleWidth,
+                            ::neverd::limits::gui::kLineageTextEdgeUnits),
+        Qt::ElideMiddle, TitleWidth);
     QTextCursor Cursor(Text->document());
     QTextCharFormat Title;
     Title.setFont(TitleFont);

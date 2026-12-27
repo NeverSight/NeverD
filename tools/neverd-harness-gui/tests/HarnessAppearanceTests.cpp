@@ -14136,6 +14136,108 @@ FormScrollView {
     QCOMPARE(y(view), bottom - 10);
   }
 
+  void sessionModelSearchKeepsTheDraftVisible() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    auto prefs = appearance.preferences();
+    prefs["language"] = "de";
+    prefs["interfacePx"] = appearance.sizes().last();
+    QCOMPARE(appearance.save(prefs), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    // The smallest main window, with the largest offered type size. Use a
+    // local list, not a connection or a profile on disk.
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow {
+    id: host
+    visible: true; width: 800; height: 560
+    font: appearance.interfaceFont
+    property int writes: 0
+    SessionModelDialog {
+        id: sheet
+        parent: Overlay.overlay
+        backend: QtObject {
+            property bool modelConfigured: true
+            property bool credentialBusy: false
+            property var modelSettings: ({model:"studio"})
+            property var sessionModel: ({projectId:"p", sessionId:"s", model:"studio",
+                                          effort:"high", globalEffort:"high", overrides:{}})
+            signal modelListResolved(int requestId, var models, string error)
+            function requestModelList(ticket) {
+                const ids = ["studio", "canvas", "cobalt", "film", "sky", "ink", "winter"]
+                modelListResolved(ticket, ids.map(id => ({id:id})), "")
+            }
+            function updateSessionModel(value) { ++host.writes; return true }
+        }
+    }
+    Component.onCompleted: sheet.showFor(false)
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/SessionModelDialog.qml"))
+            .resolved(QUrl("SessionSearch.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && QTest::qWaitForWindowActive(window));
+    const auto item = [&](const QString &name) {
+      return visibleItem(window->contentItem(), name);
+    };
+    auto *model = item("sessionModelName");
+    auto *follow = item("sessionFollowModel");
+    QVERIFY(model && follow);
+    QTRY_VERIFY(model->hasActiveFocus());
+    QVERIFY(waitForFrame(*window));
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_VERIFY(item("modelFilter") && item("modelFilter")->hasActiveFocus());
+    auto *filter = item("modelFilter");
+    auto *rows = item("modelChoices");
+    QVERIFY(rows);
+    QTRY_COMPARE(rows->property("count").toInt(), 7);
+    QVERIFY(waitForFrame(*window));
+    // TextInput's boundingRect covers the text, not the whole field.
+    const auto box = [](QQuickItem *field) {
+      return field->mapRectToScene(QRectF(QPointF(), field->size()));
+    };
+    const auto menu = box(filter).united(box(rows));
+    QVERIFY(QRectF(QPointF(), window->size()).contains(menu));
+    QVERIFY(!menu.intersects(box(model)));
+    const auto above = menu.bottom() < box(model).top();
+    QTest::keyClick(window, Qt::Key_C);
+    QTRY_COMPARE(rows->property("count").toInt(), 2);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_COMPARE(rows->property("currentIndex").toInt(), 1);
+    QVERIFY(waitForFrame(*window));
+    QVERIFY(above ? box(rows).bottom() < box(model).top()
+                  : box(filter).top() > box(model).bottom());
+    QCOMPARE(model->property("text").toString(), "studio");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(model->hasActiveFocus());
+    QVERIFY(follow->property("checked").toBool());
+    QCOMPARE(model->property("text").toString(), "studio");
+
+    // Enter stages a choice. Only the sheet's Save can apply it.
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_VERIFY(filter->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_C);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_VERIFY(model->hasActiveFocus());
+    QCOMPARE(model->property("text").toString(), "cobalt");
+    QVERIFY(!follow->property("checked").toBool());
+    follow->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Space);
+    QCOMPARE(model->property("text").toString(), "studio");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!item("sessionModelName"));
+    QCOMPARE(root->property("writes").toInt(), 0);
+  }
+
   void modelPickerWheelAndTrackpad() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

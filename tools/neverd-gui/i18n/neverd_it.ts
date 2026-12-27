@@ -15014,7 +15014,7 @@ Il grafo precedente è ancora disponibile.</translation>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>Scegli i comandi da mostrare direttamente nel menu contestuale. Gli altri sono raggruppati sotto Plugins → nome del plugin. Le icone accettano builtin:name o file locali PNG, ICO o SVG.</translation>
+        <translation>Scegli i comandi da mostrare direttamente nel menu contestuale. Gli altri sono raggruppati sotto Plugin → nome del plugin. Le icone accettano builtin:name o file locali PNG, ICO o SVG.</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15114,7 +15114,7 @@ Il grafo precedente è ancora disponibile.</translation>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>Sottomenu Plugins</translation>
+        <translation>Sottomenu Plugin</translation>
     </message>
     <message>
         <source>Position</source>

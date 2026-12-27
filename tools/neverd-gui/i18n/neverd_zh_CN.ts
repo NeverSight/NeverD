@@ -14977,7 +14977,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>选择直接显示在右键菜单中的命令。其他命令按“Plugins → 插件名称”分组。图标支持 builtin:name 或本地 PNG、ICO、SVG 文件。</translation>
+        <translation>选择要直接显示在右键菜单中的命令。其余命令按“插件 → 插件名称”分组。图标可用 builtin:name 或本地 PNG、ICO、SVG 文件。</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15077,7 +15077,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>Plugins 子菜单</translation>
+        <translation>插件子菜单</translation>
     </message>
     <message>
         <source>Position</source>

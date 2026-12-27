@@ -17310,6 +17310,76 @@ private slots:
     }
   }
 
+  void generalOptionsAlignFieldsAcrossSections() {
+    Workbench bench;
+    bool inspected = false;
+    QTimer::singleShot(0, this, [&] {
+      auto *dialog = visibleDialog();
+      QVERIFY(dialog);
+      const auto close = qScopeGuard([&] { dialog->reject(); });
+      auto *theme = dialog->findChild<QComboBox *>("appearanceTheme");
+      auto *bytes = dialog->findChild<QSpinBox *>();
+      auto *prefix = dialog->findChild<QCheckBox *>("optionsShowPrefixes");
+      auto *assembly = dialog->findChild<QComboBox *>("optionsInlineAssembly");
+      auto *channel = dialog->findChild<QComboBox *>("optionsUpdateChannel");
+      QVERIFY(theme && bytes && prefix && assembly && channel);
+      for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+        dialog->setLayoutDirection(direction);
+        dialog->resize(1, 1);
+        dialog->layout()->activate();
+        const auto leading = [dialog](QWidget *field) {
+          const auto corner = dialog->isRightToLeft() ? field->rect().topRight()
+                                                      : field->rect().topLeft();
+          return field->mapTo(dialog, corner).x();
+        };
+        QCOMPARE(leading(bytes), leading(theme));
+        QCOMPARE(leading(assembly), leading(theme));
+        QCOMPARE(leading(channel), leading(theme));
+        QVERIFY(prefix->width() >= prefix->minimumSizeHint().width());
+        QVERIFY(!prefix->geometry().intersects(bytes->geometry()));
+      }
+      inspected = true;
+    });
+    bench.action(ActionId::OptionsGeneral)->trigger();
+    QVERIFY(inspected);
+  }
+
+  void appearancePreviewKeepsTheInstructionAtLargeType() {
+    Workbench bench;
+    auto *listing = bench.window->disassembly()->listing();
+    listing->setShowPrefixes(true);
+    listing->setOpcodeBytes(3);
+    bool inspected = false;
+    QTimer::singleShot(0, this, [&] {
+      auto *dialog = visibleDialog();
+      QVERIFY(dialog);
+      const auto close = qScopeGuard([&] { dialog->reject(); });
+      auto *picker = qobject_cast<QFontDialog *>(dialog);
+      auto *sample = dialog->findChild<QWidget *>("appearancePreview");
+      QVERIFY(picker && sample);
+      auto font = Theme::instance().codeFont();
+      font.setPointSize(
+          ::neverd::limits::gui_config::kThemeMaximumCodePointSize);
+      picker->setCurrentFont(font);
+      dialog->resize(dialog->minimumSizeHint());
+      // At the largest zoom the entire preview used to read "0F AF C6".
+      const auto image = sample->grab().toImage();
+      const auto shows = [&](ColorRole role) {
+        const auto ink = Theme::instance().color(role).rgb();
+        for (int y = 0; y < image.height(); ++y)
+          for (int x = 0; x < image.width(); ++x)
+            if (image.pixel(x, y) == ink)
+              return true;
+        return false;
+      };
+      QVERIFY(shows(ColorRole::ListingMnemonic));
+      QVERIFY(shows(ColorRole::ListingRegister));
+      inspected = true;
+    });
+    bench.action(ActionId::OptionsFont)->trigger();
+    QVERIFY(inspected);
+  }
+
   void appearanceChoicesPreviewOnlyUntilAccepted_data() {
     QTest::addColumn<int>("command");
     QTest::newRow("colors") << int(ActionId::OptionsColors);

@@ -3065,6 +3065,10 @@ level turns off **Follow global** for that field. Save to keep the choice;
 turn **Follow global** back on and save to reset it. New chats follow both
 defaults, even when their parent has a local choice.
 
+The model list opens above or below the field so you can compare the results
+with the current ID. In a short window, scroll to see more choices. Press
+Escape to close the list without replacing the draft.
+
 A turn keeps the model it started with. Queued questions use the settings
 of their own conversation when their turn starts. The runtime stores each
 choice in its local `session-models` directory, not in project files or chat

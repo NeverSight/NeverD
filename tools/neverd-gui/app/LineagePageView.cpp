@@ -34,6 +34,8 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardItemModel>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
 #include <QTableView>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -41,6 +43,27 @@
 
 namespace neverd::gui {
 namespace {
+class EvidenceCell final : public QStyledItemDelegate {
+public:
+  explicit EvidenceCell(QTableView *View)
+      : QStyledItemDelegate(View), View(View) {}
+
+private:
+  QTableView *View;
+
+  void initStyleOption(QStyleOptionViewItem *Option,
+                       const QModelIndex &Index) const override {
+    QStyledItemDelegate::initStyleOption(Option, Index);
+    // Only the style copy is shortened. Model data, tooltips and copy keep
+    // the whole field; the style still measures the actual scripts and font.
+    constexpr auto Edge = ::neverd::limits::gui::kLineageTextEdgeUnits;
+    if (Option->text.size() > 2 * Edge)
+      Option->text =
+          middleElisionSource(Option->text, Option->fontMetrics,
+                              View->columnWidth(Index.column()), Edge);
+  }
+};
+
 class EvidenceTable final : public QTableView {
 public:
   EvidenceTable(QWidget *Parent, std::initializer_list<int> Columns)
@@ -152,6 +175,7 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   Model->setHorizontalHeaderLabels(Headers);
   Table = new EvidenceTable(this, TextColumns);
   Table->setModel(Model);
+  Table->setItemDelegate(new EvidenceCell(Table));
   Table->setSelectionBehavior(QAbstractItemView::SelectRows);
   Table->setSelectionMode(QAbstractItemView::SingleSelection);
   Table->setEditTriggers(QAbstractItemView::NoEditTriggers);
