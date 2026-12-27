@@ -163,6 +163,17 @@ ExecutableCodeOwnerIndex::ExecutableCodeOwnerIndex(const BinaryImage &Image)
         CodeRanges.emplace_back(Start, Start + Sym.Size);
     }
   }
+  // Of the ranges that begin at one address the first one says whether any
+  // code is there, as it does in a live lookup.
+  va_t Covered = 0;
+  const auto &Known = Image.KnownCodeRanges;
+  for (auto It = Known.begin(); It != Known.end();) {
+    const va_t Start = It->first;
+    if (It->second > Start && Covered <= Start)
+      KnownRangeStarts.push_back(Start);
+    for (; It != Known.end() && It->first == Start; ++It)
+      Covered = std::max(Covered, It->second);
+  }
   sortUnique(ImportStubs);
   sortUnique(FunctionStarts);
   NonGuessedFunctionStarts.reserve(FunctionStarts.size());
@@ -313,6 +324,25 @@ bool ExecutableCodeOwnerIndex::hasKnownOrTypedOwnerAt(va_t Addr) const {
   return sorted::contains64(FunctionStarts.data(), FunctionStarts.size(),
                             Addr) ||
          contains(CodeRanges, Addr);
+}
+
+bool ExecutableCodeOwnerIndex::startsKnownCodeRange(va_t Addr) const {
+  return sorted::contains64(KnownRangeStarts.data(), KnownRangeStarts.size(),
+                            Addr);
+}
+
+bool BinaryImage::startsKnownCodeRange(
+    va_t Addr, const ExecutableCodeOwnerIndex *Index) const {
+  if (Index && Index->Image == this)
+    return Index->startsKnownCodeRange(Addr);
+  const auto It = std::lower_bound(
+      KnownCodeRanges.begin(), KnownCodeRanges.end(), Addr,
+      [](const auto &Range, va_t Address) { return Range.first < Address; });
+  if (It == KnownCodeRanges.end() || It->first != Addr || It->second <= Addr)
+    return false;
+  // A range that contains it is most often the one just before.
+  return std::none_of(std::make_reverse_iterator(It), KnownCodeRanges.rend(),
+                      [&](const auto &Range) { return Range.second > Addr; });
 }
 
 bool BinaryImage::hasExecutableCodeOwnerAt(

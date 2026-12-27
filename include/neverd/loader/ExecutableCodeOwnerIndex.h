@@ -40,6 +40,7 @@ private:
   bool isImportStubAt(va_t Addr) const;
   bool hasFunctionSymbolAt(va_t Addr, bool IncludeBoundaryGuesses) const;
   bool hasKnownOrTypedOwnerAt(va_t Addr) const;
+  bool startsKnownCodeRange(va_t Addr) const;
   va_t getFunctionMetadataEnd(va_t Entry) const;
   bool ownsFunctionFragment(va_t Entry, va_t Target) const;
 
@@ -49,6 +50,8 @@ private:
   std::vector<va_t> FunctionStarts;
   std::vector<va_t> NonGuessedFunctionStarts;
   std::vector<std::pair<va_t, va_t>> CodeRanges;
+  // Where a known range begins that no range beginning earlier contains.
+  std::vector<va_t> KnownRangeStarts;
   // Exact raw entries and their smallest finite end, without normalization
   // or merging overlapping functions into one owner.
   std::vector<std::pair<va_t, va_t>> FunctionMetadataEnds;

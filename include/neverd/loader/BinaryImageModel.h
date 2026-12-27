@@ -2345,7 +2345,7 @@ struct BinaryImage {
     for (const auto &[Start, End] : ImportStubRanges)
       if (Start < End && Start == Normalized)
         return true;
-    if (hasKnownFunctionEntryAt(Addr))
+    if (hasKnownFunctionEntryAt(Addr, Index))
       return true;
     if (hasFunctionSymbolAt(Normalized, Index))
       return true;
@@ -2476,9 +2476,10 @@ struct BinaryImage {
   /// start so `jmp` to an unmaterialized callee stays a tail call.  A range
   /// beginning inside an earlier range can also describe an interior code
   /// chunk, so its start alone is not independent function-entry evidence.
-  bool hasKnownFunctionEntryAt(va_t Addr) const {
+  bool hasKnownFunctionEntryAt(
+      va_t Addr, const ExecutableCodeOwnerIndex *Index = nullptr) const {
     const va_t Normalized = normalizeCodeAddress(Addr, Arch, Mode);
-    if (!isFunctionEntryCandidateAt(Addr))
+    if (!isFunctionEntryCandidateAt(Addr, Index))
       return false;
     if (isRuntimeFunctionAt(Addr))
       return true;
@@ -2486,23 +2487,15 @@ struct BinaryImage {
       return true;
     if (hasPdataFunctionEntryAt(Addr) || hasPdataFunctionEntryAt(Normalized))
       return true;
-    if (KnownCodeRanges.empty())
-      return false;
-    const auto It = std::lower_bound(
-        KnownCodeRanges.begin(), KnownCodeRanges.end(), Normalized,
-        [](const std::pair<va_t, va_t> &Range, va_t Needle) {
-          return Range.first < Needle;
-        });
-    if (It == KnownCodeRanges.end() || It->first != Normalized ||
-        It->second <= Normalized)
-      return false;
-    for (auto Prev = It; Prev != KnownCodeRanges.begin();) {
-      --Prev;
-      if (Prev->first < Normalized && Prev->second > Normalized)
-        return false;
-    }
-    return true;
+    return startsKnownCodeRange(Normalized, Index);
   }
+
+  /// True when a range of KnownCodeRanges begins at exactly Addr and no range
+  /// that begins earlier contains it. Without an index of this image the
+  /// lookup passes every earlier range, so repeated ones need one.
+  bool
+  startsKnownCodeRange(va_t Addr,
+                       const ExecutableCodeOwnerIndex *Index = nullptr) const;
 
   /// Smallest function start strictly after Addr from the same metadata used
   /// by hasKnownFunctionEntryAt.  InvalidVA means this is the last start.
