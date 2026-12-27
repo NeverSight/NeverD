@@ -26776,7 +26776,26 @@ mask is removable only when it cannot carry into the multiple and no
 selected bit of it remains. Projected binary operations retain both
 extract offsets, sharing a right shift only when the offsets agree.
 If the extension is still observable, zero extension needs an explicit
-mask and sign extension stays intact.
+mask and sign extension stays intact. Keep a short digit intact when
+expanding it would introduce both a mask and a shift. Conversely, if
+the mask observes only the known low zeros of the multiple, it selects
+only the literal, even when a higher bit can carry.
+
+At sign-mask precision a product is a conjunction of the low bits of
+its factors. Rebuild binary digits on one-bit extracts at their own
+source offsets and compare the result with a word-sized conjunction.
+An odd factor contributes one. Repeated parity factors are idempotent,
+but a mask supplying low zeros must supply them once per occurrence.
+A factor that folds to a constant is not a duplicate of the scale.
+
+For two adjacent digits of `X` with coefficients `K` and `Q`, let `D`
+be the high digit displaced right by `p` places. Replace the low prefix
+by the covered word and retain the correction `(Q - (K << p)) * D`.
+A one-bit signed `D` is the negative of its unsigned bit, so the
+correction uses addition instead. For longer signed digits the moved
+weight must erase the sign fill; the residual still uses the original
+signed digit. Two different masks on a companion factor can be shared
+only if they agree wherever the transferred row can observe them.
 
 A provisional whole row must agree with the coordinates used to
 compute its residual. If projection falls back to the row itself, it

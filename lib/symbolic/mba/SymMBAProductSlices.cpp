@@ -1455,7 +1455,8 @@ struct SliceSum {
   // companion has low bit one. A binary sum and XOR have identical
   // parity: require both input variables to be odd and it vanishes.
   SymRef conditionedBit(SymRef X, llvm::ArrayRef<SymRef> Others) {
-    if ((Ctx.op(X) != SymOp::Xor && Ctx.op(X) != SymOp::Add) ||
+    if ((Ctx.op(X) != SymOp::Xor && Ctx.op(X) != SymOp::Add &&
+         (Width > 64 || Ctx.op(X) != SymOp::Or)) ||
         Ctx.numOperands(X) != 2)
       return X;
     auto A = Ctx.operand(X, 0), B = Ctx.operand(X, 1);
@@ -1463,6 +1464,8 @@ struct SliceSum {
       return X;
     const bool OddA = llvm::is_contained(Others, A),
                OddB = llvm::is_contained(Others, B);
+    if (Ctx.op(X) == SymOp::Or)
+      return OddA || OddB ? Ctx.mkOne(Width) : X;
     if (OddA && OddB)
       return Ctx.mkZero(Width);
     return OddA || OddB ? Ctx.mkNot(OddA ? B : A) : X;
@@ -1890,6 +1893,14 @@ struct SliceSum {
     }
     trimWeight(C, Width - Remaining);
     Terms[0] = Ctx.mkConst(C);
+    if (Width <= 64 && C.isSignMask() && Terms.size() > 3)
+      for (auto &F : Terms)
+        if ((Ctx.op(F) == SymOp::Xor || Ctx.op(F) == SymOp::Add ||
+             Ctx.op(F) == SymOp::Or) &&
+            Budget.canConsume(1)) {
+          Budget.consume(1);
+          F = conditionedBit(F, Terms);
+        }
     auto T = Ctx.mkMul(Terms);
     return readingScore(Ctx, T) < readingScore(Ctx, B.Term) ? T : B.Term;
   }
@@ -3067,6 +3078,104 @@ struct SliceSum {
     return readingScore(Ctx, R) < readingScore(Ctx, E) ? R : E;
   }
 
+  // Reassemble A*lo(X,p)*Y + B*hi(X,p)*Y even if Y is masked
+  // differently in the two terms. A single signed bit is minus the
+  // same unsigned bit. For a longer signed digit only the
+  // contribution moved into the low row must hide its sign padding.
+  SymRef joinDigits(SymRef L, SymRef H) {
+    auto Low = unscaled(L), High = unscaled(H);
+    if (Low.size() != 2 || High.size() != 2 || Bytes < 3 * sizeof(SymRef))
+      return {};
+    auto Slice = [&](SymRef F) {
+      return shifted(F) ||
+             ((Ctx.op(F) == SymOp::SExt || Ctx.op(F) == SymOp::ZExt) &&
+              Ctx.op(Ctx.operand(F, 0)) == SymOp::Extract);
+    };
+    const auto Bits = llvm::maskTrailingOnes<uint64_t>(Width);
+    auto J = Slice(High[0]) ? 0u : 1u;
+    const bool Aligned = !Slice(High[J]);
+    if (Aligned) {
+      // Multiplication can put the digit back in place before
+      // the product solver sees it. Accept a complete suffix only.
+      auto Suffix = [&](SymRef F) {
+        return masked(F) && std::has_single_bit((-nativeUnits(F)) & Bits);
+      };
+      J = Suffix(High[0]) ? 0u : 1u;
+      if (!Suffix(High[J]))
+        return {};
+    }
+    auto D = High[J];
+    auto View = Ctx.operand(D, 0);
+    const bool Shift = shifted(D);
+    const auto X = Aligned ? Ctx.operand(D, 1)
+                   : Shift ? View
+                           : Ctx.operand(View, 0);
+    const uint64_t Position = Aligned ? std::countr_zero(nativeUnits(D))
+                              : Shift
+                                  ? Ctx.constWords(Ctx.operand(D, 1)).front()
+                                  : Ctx.node(View).Aux;
+    if (!Position || Position >= Width || Ctx.width(X) != Width)
+      return {};
+    const unsigned P = Position;
+    const unsigned N = Shift || Aligned ? Width - P : Ctx.width(View);
+    auto Mask = llvm::maskTrailingOnes<uint64_t>(P);
+    const auto Prefix = [&](SymRef F) {
+      if (masked(F))
+        return Ctx.operand(F, 1) == X && nativeUnits(F) == Mask;
+      if (Ctx.op(F) != SymOp::ZExt && !(P == 1 && Ctx.op(F) == SymOp::SExt))
+        return false;
+      auto Digit = Ctx.operand(F, 0);
+      return Ctx.op(Digit) == SymOp::Extract && !Ctx.node(Digit).Aux &&
+             Ctx.width(Digit) == P && Ctx.operand(Digit, 0) == X;
+    };
+    unsigned I = Prefix(Low[0]) ? 0 : 1;
+    if (!Prefix(Low[I]))
+      return {};
+    auto A = Low[1 - I], B = High[1 - J];
+    auto Word = [&](SymRef F) { return masked(F) ? Ctx.operand(F, 1) : F; };
+    auto Y = Word(A);
+    auto Degree = [&](SymRef V) {
+      return Ctx.op(V) == SymOp::Mul ? Ctx.numOperands(V) : 1u;
+    };
+    if (Y != Word(B) || !maskable(X) || Degree(X) + Degree(Y) > Band::Degree)
+      return {};
+    const auto Q = nativeUnits(H);
+    auto K = nativeUnits(L);
+    const unsigned Live =
+        Width -
+        std::min<unsigned>(Width, std::countr_zero(Q) + (Aligned ? P : 0));
+    if (Ctx.op(Low[I]) == SymOp::SExt)
+      K = -K & Bits;
+    const auto M = masked(A) ? nativeUnits(A) : Bits;
+    const auto R = masked(B) ? nativeUnits(B) : Bits;
+    if (((M ^ R) & llvm::maskTrailingOnes<uint64_t>(Live)) != 0)
+      return {};
+    const bool Negate = N == 1 && Ctx.op(D) == SymOp::SExt;
+    const unsigned End = P + N;
+    const unsigned Needed = Width - std::countr_zero(K);
+    const bool Whole = End + std::countr_zero(M) >= Needed;
+    if (!Whole && !Negate && Ctx.op(D) == SymOp::SExt)
+      return {};
+    auto Delta = (Q - ((Negate ? -K : K) << (Aligned ? 0 : P))) &
+                 llvm::maskTrailingOnes<uint64_t>(Width - (Aligned ? P : 0));
+    if ((Aligned && Delta) || !Budget.canConsume(6))
+      return {};
+    Budget.consume(6);
+    // The low prefix is X minus the displaced digit. Only this
+    // subtraction has to hide sign padding: the original high weight
+    // still multiplies the actual, possibly signed, digit.
+    auto Keep = llvm::maskTrailingOnes<uint64_t>(End);
+    if (!Delta && X == Y && Keep == M && End + 1 >= Needed)
+      return Ctx.mkMul({Ctx.mkConst(Width, K), X, X});
+    auto V = Whole ? X : Ctx.mkAnd(X, Ctx.mkConst(Width, Keep));
+    if (unsigned(std::countr_one(M)) >= std::max(Needed, Live))
+      A = Y;
+    auto Full = Ctx.mkMul(Ctx.mkConst(Width, K), V);
+    if (Delta)
+      Full = Ctx.mkAdd(Full, Ctx.mkMul(Ctx.mkConst(Width, Delta), D));
+    return Ctx.mkMul(A, Full);
+  }
+
   // A split sign-bit product can use the same word several times
   // at different offsets. Project the two weights separately before
   // looking for common factors: only bit zero is idempotent.
@@ -3087,7 +3196,8 @@ struct SliceSum {
     // column solver, which has the complete coefficient basis.
     for (auto T : Terms)
       if (llvm::count_if(unscaled(T), [&](SymRef X) { return Ctx.isVar(X); }) >
-          1)
+              1 &&
+          !Narrow(T))
         return {};
     const size_t Edges =
         Ctx.numOperands(Terms.front()) + Ctx.numOperands(Terms.back());
@@ -3098,12 +3208,25 @@ struct SliceSum {
     llvm::SmallVector<SymRef, 2> Rows(Terms);
     for (auto &T : Rows) {
       auto K = nativeUnits(T);
-      const unsigned Live = Width - std::countr_zero(K);
+      unsigned Padding = 0;
+      for (auto F : unscaled(T))
+        if (masked(F))
+          Padding += std::countr_zero(nativeUnits(F));
+      if (Padding + std::countr_zero(K) >= Width) {
+        T = Ctx.mkZero(Width);
+        continue;
+      }
+      const unsigned Live = Width - std::countr_zero(K) - Padding;
       llvm::SmallVector<SymRef, 1 + Band::Degree> Factors;
       size_t Degree = 0;
       const auto Count = Ctx.numOperands(T);
       for (size_t I = 0; I < Count; ++I) {
         auto F = Ctx.operand(T, I);
+        if (!I && Padding && Ctx.isConst(F)) {
+          auto Scale = llvm::APInt(Width, K);
+          trimWeight(Scale, Width - Padding);
+          F = Ctx.mkConst(Scale);
+        }
         // A single bit is idempotent and equals the original word
         // squared modulo four. Reserve space for the rest of the row
         // and don't duplicate a compound expression to expose a square.
@@ -3142,7 +3265,11 @@ struct SliceSum {
             Ctx.isConst(Ctx.operand(F, 1)) &&
             Ctx.constWords(Ctx.operand(F, 1)).front() < Width)
           F = Ctx.mkLShr(Ctx.operand(F, 0), Ctx.operand(F, 1));
-        if (Live == 1 && llvm::is_contained(Factors, F))
+        // Only parity factors are idempotent. A newly folded
+        // constant may match the scale; a padded operand carries
+        // its low zeros once per occurrence.
+        if (Live == 1 && !Ctx.isConst(F) && llvm::is_contained(Factors, F) &&
+            (!masked(F) || (nativeUnits(F) & 1)))
           continue;
         // Removing a mask can expose an entire nested product.
         if (!Ctx.isConst(F)) {
@@ -3890,6 +4017,63 @@ SymRef sharedColumn(const SymContext &Ctx, SymRef Term) {
   return Group;
 }
 
+bool directProduct(const SymContext &Ctx, SymRef R, bool Digits = false,
+                   bool Projected = false) {
+  auto Simple = [&](SymRef V) { return Ctx.isConst(V) || Ctx.isVar(V); };
+  auto Word = [&](SymRef V) {
+    if (Ctx.op(V) == SymOp::ZExt || Ctx.op(V) == SymOp::SExt) {
+      auto Low = Ctx.operand(V, 0);
+      if (Projected && isBitwise(Ctx.op(Low))) {
+        std::array<unsigned, 2> Starts;
+        if (projectedVariables(Ctx, Low, Ctx.width(V), &Starts)[0])
+          return true;
+      }
+      auto Digit = [&](SymRef F) {
+        if (Digits && Ctx.op(F) == SymOp::ZExt)
+          F = Ctx.operand(F, 0);
+        return Ctx.op(F) == SymOp::Extract && Simple(Ctx.operand(F, 0));
+      };
+      auto Product = [&](SymRef M) {
+        return Ctx.op(M) == SymOp::Mul &&
+               Ctx.numOperands(M) <= limits::kMaxSliceProductFactors &&
+               llvm::all_of(Ctx.operands(M), Digit);
+      };
+      return Product(Low) || ((Projected || Digits) && Digit(Low)) ||
+             (Digits && Ctx.op(Low) == SymOp::Add &&
+              Ctx.numOperands(Low) <= limits::kMaxPolynomialCofactorTerms &&
+              llvm::all_of(Ctx.operands(Low), Product));
+    }
+    if (Projected) {
+      auto Scaled = [&](SymRef F) {
+        return scaledAtom(Ctx, F) && Ctx.isVar(Ctx.operand(F, 1));
+      };
+      if (Ctx.op(V) == SymOp::And && Ctx.numOperands(V) == 2 &&
+          Ctx.isConst(Ctx.operand(V, 0)) && Scaled(Ctx.operand(V, 1)))
+        return true;
+      const auto Shift = [&](SymRef F) {
+        return (Ctx.op(F) == SymOp::LShr || Ctx.op(F) == SymOp::AShr) &&
+               Ctx.isVar(Ctx.operand(F, 0)) && Ctx.isConst(Ctx.operand(F, 1));
+      };
+      if (Ctx.op(V) == SymOp::LShr || Ctx.op(V) == SymOp::AShr) {
+        auto Source = Ctx.operand(V, 0);
+        return Ctx.isConst(Ctx.operand(V, 1)) &&
+               (Ctx.isVar(Source) || Scaled(Source) ||
+                (isBitwise(Ctx.op(Source)) && simpleWord(Ctx, Source)));
+      }
+      if (isBitwise(Ctx.op(V)) && Ctx.numOperands(V) == 2)
+        return llvm::all_of(Ctx.operands(V), [&](SymRef F) {
+          return Simple(F) || Shift(F) ||
+                 (isBitwise(Ctx.op(F)) && simpleWord(Ctx, F));
+        });
+    }
+    return Simple(V) || simpleWord(Ctx, V);
+  };
+  return Ctx.op(R) == SymOp::Mul
+             ? Ctx.numOperands(R) <= 1 + limits::kMaxSliceProductFactors &&
+                   llvm::all_of(Ctx.operands(R), Word)
+             : Word(R);
+}
+
 // Project a native masked multiple at its actual precision. In
 // ((C*X) >> p) & M, a right shift within C's trailing zeros is exact
 // below the sign fill. Move the other low zeros to the outer product.
@@ -3920,6 +4104,10 @@ SymRef projectMultiple(SymContext &Ctx, SymRef V, unsigned Live, uint64_t Mask,
     return {};
   auto C = Ctx.constWords(Ctx.operand(V, 0)).front();
   const unsigned Z = std::countr_zero(C);
+  if (!P && std::bit_width(Mask) <= Z && Budget.canConsume(1)) {
+    Budget.consume(1);
+    return Ctx.mkConst(Width, Extra & Mask);
+  }
   if (P > Z || std::bit_width(Extra) > Z || (Extra & Mask))
     return {};
   const unsigned Shift = Z - P;
@@ -3944,6 +4132,73 @@ SymRef projectMultiple(SymContext &Ctx, SymRef V, unsigned Live, uint64_t Mask,
   return Ctx.mkAnd(Ctx.mkConst(Width, Keep), Product);
 }
 
+// A sign-mask product observes exactly one bit. Putting all
+// projections in that same domain exposes common coordinates, even
+// across sign extensions, different shifts and unequal digit sizes.
+SymRef packParity(SymContext &Ctx, SymRef Root, WorkBudget &Budget) {
+  const unsigned Width = Ctx.width(Root);
+  const size_t N = Ctx.numOperands(Root);
+  if (!Budget.canConsume(N * 4))
+    return {};
+  llvm::SmallVector<SymRef, limits::kMaxSliceProductFactors> Bits;
+  SymRef Other;
+  for (size_t I = 1; I < N; ++I) {
+    auto F = Ctx.operand(Root, I);
+    Budget.consume(1);
+    if (Ctx.isVar(F)) {
+      Bits.push_back(Ctx.mkExtract(F, 0, 1));
+      continue;
+    }
+    if (Ctx.op(F) == SymOp::Or && Ctx.isConst(Ctx.operand(F, 0)) &&
+        (Ctx.constWords(Ctx.operand(F, 0)).front() & 1))
+      continue;
+    if (!Other && simpleWord(Ctx, F)) {
+      Other = F;
+      continue;
+    }
+    if (Ctx.op(F) != SymOp::SExt && Ctx.op(F) != SymOp::ZExt)
+      return {};
+    auto Low = Ctx.operand(F, 0);
+    if (!isBitwise(Ctx.op(Low)))
+      return {};
+    std::array<unsigned, 2> Starts;
+    auto Vars = projectedVariables(Ctx, Low, Width, &Starts);
+    if (!Vars[0])
+      return {};
+    Budget.consume(2);
+    for (unsigned J = 0; J < 2; ++J)
+      Vars[J] = Ctx.mkExtract(Vars[J], Starts[J], 1);
+    Bits.push_back(Ctx.rebuild(Low, Vars));
+  }
+  // The caller projected at least one binary digit.
+  Budget.consume(N + 3);
+  auto V = Ctx.mkAnd(Bits);
+  if (Ctx.op(V) == SymOp::And && Ctx.numOperands(V) == 2) {
+    auto A = Ctx.operand(V, 0), B = Ctx.operand(V, 1);
+    if (Ctx.op(B) == SymOp::Or)
+      std::swap(A, B);
+    if (Ctx.op(A) == SymOp::Or && Ctx.numOperands(A) == 2 &&
+        Ctx.numOperands(B) == 2) {
+      // (a|b)&(a^b) = a^b, (a|b)&(a|c) = a|(b&c).
+      if (Ctx.op(B) == SymOp::Xor && Ctx.operands(A) == Ctx.operands(B))
+        V = B;
+      else if (Ctx.op(B) == SymOp::Or) {
+        for (unsigned I = 0; I < 2; ++I) {
+          auto X = Ctx.operand(A, I);
+          unsigned J = Ctx.operand(B, 0) == X ? 0 : 1;
+          if (Ctx.operand(B, J) == X) {
+            V = Ctx.mkOr(
+                X, Ctx.mkAnd(Ctx.operand(A, 1 - I), Ctx.operand(B, 1 - J)));
+            break;
+          }
+        }
+      }
+    }
+  }
+  V = Ctx.mkZExt(V, Width);
+  return Ctx.mkMul(Ctx.operand(Root, 0), Other ? Ctx.mkAnd(Other, V) : V);
+}
+
 // An outer scale makes a low extract and its extension redundant if
 // every discarded bit is shifted out. Reuse the original coefficient
 // and the other factors directly; no polynomial is needed for one term.
@@ -3955,6 +4210,7 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     return Root;
   const auto Width = Ctx.width(Root);
   llvm::SmallVector<SymRef, 1 + limits::kMaxSliceProductFactors> Args;
+  bool Binary = false;
   const auto Limb = Ctx.constWords(Ops.front()).front();
   if (Limb & 1)
     return Root;
@@ -3999,17 +4255,36 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         continue;
       if (!ReadLive())
         continue;
-      if (!(Shift || Digit || Scaled) ||
-          unsigned(std::countr_one(Keep)) < Live) {
+      const bool Covered =
+          (Shift || Digit || Scaled) && unsigned(std::countr_one(Keep)) >= Live;
+      if (Width <= 64 && (Mask & llvm::maskTrailingOnes<uint64_t>(Live)) == 0 &&
+          Budget.canConsume(1)) {
+        Budget.consume(1);
+        return Ctx.mkZero(Width);
+      }
+      if (!Covered ||
+          (Width <= 64 && Shift && scaledAtom(Ctx, Ctx.operand(Word, 0)))) {
         if (Width > 64)
           continue;
-        Word = projectMultiple(Ctx, Word, Live, Mask, Budget, Lift);
-        if (!Word)
+        if (auto Reduced =
+                projectMultiple(Ctx, Word, Live, Mask, Budget, Lift)) {
+          if (Ctx.isConstZero(Reduced))
+            return Reduced;
+          Word = Reduced;
+          Ops = Ctx.operands(Root);
+        } else if (!Covered)
           continue;
-        if (Ctx.isConstZero(Word))
-          return Word;
-        Ops = Ctx.operands(Root);
       }
+    } else if (Width <= 64 &&
+               (Ctx.op(V) == SymOp::Add || Ctx.op(V) == SymOp::Xor ||
+                Ctx.op(V) == SymOp::Or) &&
+               Ctx.numOperands(V) == 2 && Ctx.isConst(Ctx.operand(V, 0))) {
+      Word = projectMultiple(Ctx, V, Live, ~uint64_t{0}, Budget, Lift);
+      if (!Word)
+        continue;
+      if (Ctx.isConstZero(Word))
+        return Word;
+      Ops = Ctx.operands(Root);
     } else {
       if (Ctx.op(V) != SymOp::SExt && Ctx.op(V) != SymOp::ZExt)
         continue;
@@ -4035,7 +4310,7 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         const unsigned Common = Starts[0] == Starts[1] ? Starts[0] : 0;
         const unsigned Shifts =
             Common ? 1u : unsigned(Starts[0] != 0) + unsigned(Starts[1] != 0);
-        if (Width > 64 && Shifts)
+        if (Shifts && (Width > 64 || Short))
           continue;
         auto Work = 3 + 2 * Shifts + unsigned(Short);
         if (!Budget.canConsume(Work))
@@ -4046,6 +4321,7 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
             if (Starts[J])
               Pair[J] = Ctx.mkLShr(Pair[J], Ctx.mkConst(Width, Starts[J]));
         Word = Ctx.rebuild(Low, Pair);
+        Binary = true;
         if (Common)
           Word = Ctx.mkLShr(Word, Ctx.mkConst(Width, Common));
         if (Short)
@@ -4063,6 +4339,7 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     if (Lift) {
       auto Scale = Ctx.constWords(Args.front()).front();
       Args.front() = Ctx.mkConst(Width, Scale << Lift);
+      Live -= Lift;
       if (Ctx.isConstZero(Args.front()))
         return Args.front();
       Ops = Ctx.operands(Root);
@@ -4073,11 +4350,11 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
     return Root;
   // With just the sign bit live the product is a conjunction. The
   // Boolean builder can absorb repeated or implied packed operands.
-  if (Live == 1 && Args.size() > 3) {
+  if (Live == 1 && (Args.size() > 3 || Binary)) {
     auto Factors = llvm::ArrayRef(Args).drop_front();
     size_t Count = 0;
     for (auto F : Factors) {
-      if (!Ctx.isVar(F) && !simpleWord(Ctx, F))
+      if (!directProduct(Ctx, F, false, true))
         return Ctx.mkMul(Args);
       Count += std::max<size_t>(Ctx.numOperands(F), 1);
     }
@@ -4085,56 +4362,17 @@ SymRef stripProductExtensions(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         Count * sizeof(SymRef) <= Bytes && Budget.canConsume(Count)) {
       Budget.consume(Count);
       Collapsed = true;
-      return Ctx.mkMul(Args.front(), Ctx.mkAnd(Factors));
+      auto Combined = Ctx.mkMul(Args.front(), Ctx.mkAnd(Factors));
+      if (Binary && Args.front() == Ctx.operand(Root, 0) && Width <= 64 &&
+          Bytes >= 2 * Args.size() * sizeof(SymRef)) {
+        auto Packed = packParity(Ctx, Root, Budget);
+        if (Packed && readingScore(Ctx, Packed) < readingScore(Ctx, Combined))
+          return Packed;
+      }
+      return Combined;
     }
   }
   return Ctx.mkMul(Args);
-}
-
-bool directProduct(const SymContext &Ctx, SymRef R, bool Digits = false,
-                   bool Projected = false) {
-  auto Simple = [&](SymRef V) { return Ctx.isConst(V) || Ctx.isVar(V); };
-  auto Word = [&](SymRef V) {
-    if (Ctx.op(V) == SymOp::ZExt || Ctx.op(V) == SymOp::SExt) {
-      auto Low = Ctx.operand(V, 0);
-      auto Digit = [&](SymRef F) {
-        if (Digits && Ctx.op(F) == SymOp::ZExt)
-          F = Ctx.operand(F, 0);
-        return Ctx.op(F) == SymOp::Extract && Simple(Ctx.operand(F, 0));
-      };
-      auto Product = [&](SymRef M) {
-        return Ctx.op(M) == SymOp::Mul &&
-               Ctx.numOperands(M) <= limits::kMaxSliceProductFactors &&
-               llvm::all_of(Ctx.operands(M), Digit);
-      };
-      return Product(Low) || ((Projected || Digits) && Digit(Low)) ||
-             (Digits && Ctx.op(Low) == SymOp::Add &&
-              Ctx.numOperands(Low) <= limits::kMaxPolynomialCofactorTerms &&
-              llvm::all_of(Ctx.operands(Low), Product));
-    }
-    if (Projected) {
-      const auto Shift = [&](SymRef F) {
-        return (Ctx.op(F) == SymOp::LShr || Ctx.op(F) == SymOp::AShr) &&
-               Ctx.isVar(Ctx.operand(F, 0)) && Ctx.isConst(Ctx.operand(F, 1));
-      };
-      if (Ctx.op(V) == SymOp::LShr || Ctx.op(V) == SymOp::AShr) {
-        auto Source = Ctx.operand(V, 0);
-        return Ctx.isConst(Ctx.operand(V, 1)) &&
-               (Ctx.isVar(Source) ||
-                (isBitwise(Ctx.op(Source)) && simpleWord(Ctx, Source)));
-      }
-      if (isBitwise(Ctx.op(V)) && Ctx.numOperands(V) == 2)
-        return llvm::all_of(Ctx.operands(V), [&](SymRef F) {
-          return Simple(F) || Shift(F) ||
-                 (isBitwise(Ctx.op(F)) && simpleWord(Ctx, F));
-        });
-    }
-    return Simple(V) || simpleWord(Ctx, V);
-  };
-  return Ctx.op(R) == SymOp::Mul
-             ? Ctx.numOperands(R) <= 1 + limits::kMaxSliceProductFactors &&
-                   llvm::all_of(Ctx.operands(R), Word)
-             : Word(R);
 }
 
 // An interior signed digit exposing several sign bits needs an extra
@@ -4393,7 +4631,12 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
     const bool IsWrap =
         (Ctx.op(V) == SymOp::SExt || Ctx.op(V) == SymOp::ZExt) &&
         Ctx.op(Ctx.operand(V, 0)) == SymOp::Mul;
-    if (mayHaveSlices(Ctx, T)) {
+    if (mayHaveSlices(Ctx, T) ||
+        (Terms.size() == 2 && Ctx.width(T) <= 64 && Ctx.op(T) == SymOp::Mul &&
+         Ctx.isConst(Ctx.operand(T, 0)) && Ctx.numOperands(T) >= 4 &&
+         Ctx.numOperands(T) <= limits::kMaxSliceProductFactors + 1 &&
+         Ctx.constWords(Ctx.operand(T, 0)).front() ==
+             (uint64_t{1} << (Ctx.width(T) - 1)))) {
       Partial.set(I);
       Wrapped |= IsWrap;
       continue;
@@ -4510,6 +4753,18 @@ SymRef foldProductSlices(SymContext &Ctx, SymRef Root, const MBAOptions &Opts,
         const auto K = Ctx.operand(Originals.front(), 0);
         if (Ctx.isConst(K) && K == Ctx.operand(Originals.back(), 0))
           Product = Sum.factor(Root, 0, true);
+      }
+      if (Originals.size() == 2 && Width <= 64 &&
+          Ctx.op(Originals[0]) == SymOp::Mul &&
+          Ctx.op(Originals[1]) == SymOp::Mul) {
+        auto F = Sum.joinDigits(Originals.front(), Originals.back());
+        if (!F)
+          F = Sum.joinDigits(Originals.back(), Originals.front());
+        if (F && Better(F, Root) && (!Product || Better(F, Product))) {
+          if (Direct)
+            return Finish(F);
+          Product = F;
+        }
       }
       if (Originals.size() == 2 && !Direct) {
         auto Pair = Sum.projectPair(Originals);
