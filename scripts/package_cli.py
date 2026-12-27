@@ -6,14 +6,16 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 if __package__:
     from .release_digest import sha256_file
@@ -164,6 +166,9 @@ def is_python_runtime_library(path: str) -> bool:
 
 
 def is_system_library(path: str) -> bool:
+    # The Visual C++ runtime is redistributable and is not a Windows component.
+    if is_msvc_runtime_library(path):
+        return False
     # Distributions ship libpython under /usr/lib, but it is not part of the
     # base system (Debian 13 has no Python 3.12), so it must be bundled.
     if is_python_runtime_library(path):
@@ -347,17 +352,202 @@ def resolve_elf_dependency(soname: str, owner: Path, search: list[Path],
     return None
 
 
+WINDOWS_PE_MACHINES = {"windows-x64": 0x8664, "windows-arm64": 0xAA64}
+MSVC_RUNTIME_DLL = re.compile(
+    r"(?:msvcp|vcruntime|msvcr|concrt|vcomp|vcamp)\d+(?:_[a-z0-9_]+)?\.dll",
+    re.IGNORECASE)
+
+
+def is_msvc_runtime_library(path: str) -> bool:
+    return bool(MSVC_RUNTIME_DLL.fullmatch(PureWindowsPath(path).name))
+
+
+def pe_machine(path: Path) -> int | None:
+    """Return the COFF Machine field, or None for a non-PE file."""
+    try:
+        with path.open("rb") as stream:
+            dos = stream.read(64)
+            if len(dos) < 64 or dos[:2] != b"MZ":
+                return None
+            stream.seek(struct.unpack_from("<I", dos, 0x3C)[0])
+            header = stream.read(6)
+    except OSError:
+        return None
+    if len(header) != 6 or header[:4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<H", header, 4)[0]
+
+
 def pe_dependencies(path: Path) -> list[str]:
-    dump = shutil.which("llvm-objdump") or shutil.which("objdump")
-    if dump:
-        output = run_text([dump, "-p", str(path)])
-        deps = []
-        for line in output.splitlines():
-            if "DLL Name:" in line:
-                deps.append(line.split(":", 1)[1].strip())
-        if deps:
+    """Read normal and delay-loaded DLL imports without external tools."""
+    try:
+        with path.open("rb") as stream:
+            def read_at(offset: int, size: int) -> bytes:
+                stream.seek(offset)
+                data = stream.read(size)
+                if len(data) != size:
+                    raise ValueError(f"truncated PE file: {path}")
+                return data
+
+            dos = stream.read(64)
+            if len(dos) < 64 or dos[:2] != b"MZ":
+                return []
+            pe = struct.unpack_from("<I", dos, 0x3C)[0]
+            header = read_at(pe, 24)
+            if header[:4] != b"PE\0\0":
+                return []
+            section_count = struct.unpack_from("<H", header, 6)[0]
+            optional_size = struct.unpack_from("<H", header, 20)[0]
+            optional = read_at(pe + 24, optional_size)
+            if len(optional) < 2:
+                raise ValueError(f"PE file has no optional header: {path}")
+            optional_magic = struct.unpack_from("<H", optional)[0]
+            if optional_magic == 0x20B:
+                directory_offset = 112
+                image_base = struct.unpack_from("<Q", optional, 24)[0]
+            elif optional_magic == 0x10B:
+                directory_offset = 96
+                image_base = struct.unpack_from("<I", optional, 28)[0]
+            else:
+                raise ValueError(f"unsupported PE optional header: {path}")
+            if len(optional) < directory_offset:
+                raise ValueError(f"truncated PE optional header: {path}")
+            directory_count = struct.unpack_from("<I", optional, directory_offset - 4)[0]
+            header_size = struct.unpack_from("<I", optional, 60)[0]
+            sections = read_at(pe + 24 + optional_size, section_count * 40)
+
+            def file_offset(rva: int) -> int:
+                for index in range(section_count):
+                    virtual_size, address, raw_size, raw_offset = struct.unpack_from(
+                        "<IIII", sections, index * 40 + 8)
+                    if address <= rva < address + max(virtual_size, raw_size):
+                        if rva - address >= raw_size:
+                            break
+                        return raw_offset + rva - address
+                if rva < header_size:
+                    return rva
+                raise ValueError(f"PE import RVA 0x{rva:x} is outside file data: {path}")
+
+            deps: list[str] = []
+            for index, descriptor_size, name_offset in ((1, 20, 12), (13, 32, 4)):
+                if directory_count <= index:
+                    continue
+                entry = directory_offset + index * 8
+                if entry + 8 > len(optional):
+                    raise ValueError(f"truncated PE data directories: {path}")
+                rva, size = struct.unpack_from("<II", optional, entry)
+                if not rva or not size:
+                    continue
+                for position in range(0, size - descriptor_size + 1, descriptor_size):
+                    descriptor = read_at(file_offset(rva + position), descriptor_size)
+                    if not any(descriptor):
+                        break
+                    name_rva = struct.unpack_from("<I", descriptor, name_offset)[0]
+                    if index == 13 and not (struct.unpack_from("<I", descriptor)[0] & 1):
+                        name_rva -= image_base
+                    stream.seek(file_offset(name_rva))
+                    name = bytearray()
+                    while True:
+                        byte = stream.read(1)
+                        if not byte:
+                            raise ValueError(f"truncated PE import name: {path}")
+                        if byte == b"\0":
+                            break
+                        name.extend(byte)
+                    decoded = name.decode("ascii")
+                    if decoded not in deps:
+                        deps.append(decoded)
             return deps
-    return []
+    except (struct.error, UnicodeDecodeError) as error:
+        raise ValueError(f"invalid PE imports in {path}: {error}") from error
+
+
+def msvc_redist_directories(roots: list[Path], machine: int) -> list[Path]:
+    """Return release CRT and OpenMP directories for one PE architecture."""
+    arch = {0x8664: "x64", 0xAA64: "arm64"}.get(machine)
+    if arch is None:
+        return []
+    result: list[Path] = []
+    for root in roots:
+        directory = root / arch
+        if not directory.is_dir():
+            continue
+        for child in sorted(directory.iterdir()):
+            name = child.name.lower()
+            if (child.is_dir() and name.startswith("microsoft.vc")
+                    and name.endswith((".crt", ".openmp")) and child not in result):
+                result.append(child)
+    return result
+
+
+def installed_msvc_runtime_dirs(machine: int) -> list[Path]:
+    """Locate Visual Studio redistributables when packaging directly on Windows."""
+    versions: list[Path] = []
+    redist = os.environ.get("VCToolsRedistDir")
+    if redist:
+        versions.append(Path(redist))
+    if platform.system().lower() != "windows":
+        return msvc_redist_directories(versions, machine)
+
+    installations: list[Path] = []
+    for variable in ("VCINSTALLDIR",):
+        value = os.environ.get(variable)
+        if value:
+            installations.append(Path(value))
+    vs = os.environ.get("VSINSTALLDIR")
+    if vs:
+        installations.append(Path(vs) / "VC")
+
+    program_dirs = []
+    for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+        value = os.environ.get(variable)
+        if value and Path(value) not in program_dirs:
+            program_dirs.append(Path(value))
+    for base in program_dirs:
+        vswhere = base / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+        if vswhere.is_file():
+            output = run_text([str(vswhere), "-products", "*", "-sort",
+                               "-property", "installationPath"])
+            installations.extend(Path(line.strip()) / "VC"
+                                 for line in output.splitlines() if line.strip())
+            break
+    for base in program_dirs:
+        installations.extend(sorted((base / "Microsoft Visual Studio").glob("*/*/VC"),
+                                    reverse=True))
+
+    for installation in dict.fromkeys(installations):
+        root = installation / "Redist" / "MSVC"
+        if not root.is_dir():
+            continue
+        numeric = [path for path in root.iterdir()
+                   if path.is_dir() and re.fullmatch(r"\d+(?:\.\d+)*", path.name)]
+        numeric.sort(key=lambda path: tuple(int(part) for part in path.name.split(".")),
+                     reverse=True)
+        versions.extend(numeric)
+    return msvc_redist_directories(list(dict.fromkeys(versions)), machine)
+
+
+def resolve_pe_dependency(raw: str, search: list[Path], machine: int | None,
+                          listings: dict[Path, dict[str, Path]]) -> Path | None:
+    if machine is None:
+        return None
+    name = PureWindowsPath(raw).name
+    lower = name.lower()
+    for directory in search:
+        if directory not in listings:
+            entries: dict[str, Path] = {}
+            try:
+                with os.scandir(directory) as iterator:
+                    for entry in iterator:
+                        if entry.name.lower().endswith(".dll"):
+                            entries[entry.name.lower()] = directory / entry.name
+            except (FileNotFoundError, NotADirectoryError):
+                pass
+            listings[directory] = entries
+        candidate = listings[directory].get(lower)
+        if candidate is not None and candidate.is_file() and pe_machine(candidate) == machine:
+            return candidate.resolve()
+    return None
 
 
 def resolve_dependency(raw: str, owner: Path, search: list[Path]) -> Path | None:
@@ -381,10 +571,16 @@ def resolve_dependency(raw: str, owner: Path, search: list[Path]) -> Path | None
     return None
 
 
-def collect_runtime(binaries: list[Path], search: list[Path]) -> list[Path]:
+def collect_runtime(binaries: list[Path], search: list[Path], *,
+                    msvc_runtime_dirs: list[Path] | None = None,
+                    windows_machine: int | None = None,
+                    discover_msvc: bool = False) -> list[Path]:
     found: dict[Path, Path] = {}
     queue = list(binaries)
     seen: set[Path] = set()
+    pe_listings: dict[Path, dict[str, Path]] = {}
+    discovered_msvc: dict[int, list[Path]] = {}
+    missing_msvc: set[str] = set()
     while queue:
         current = queue.pop()
         # Keep symlink names (SONAMEs such as libfoo.so.1 -> libfoo.so.1.2).
@@ -417,7 +613,35 @@ def collect_runtime(binaries: list[Path], search: list[Path]) -> list[Path]:
                 queue.append(located)
             continue
         elif is_pe(resolved):
-            deps = pe_dependencies(resolved)
+            machine = windows_machine if windows_machine is not None else pe_machine(resolved)
+            if machine is None:
+                continue
+            for raw in pe_dependencies(resolved):
+                name = PureWindowsPath(raw).name
+                lower = name.lower()
+                if (is_system_library(raw) or is_qt_name(name)
+                        or lower.startswith(("api-ms-", "ext-ms-"))):
+                    continue
+                msvc = is_msvc_runtime_library(name)
+                directories = [resolved.parent, *search]
+                if msvc and msvc_runtime_dirs:
+                    directories.extend(msvc_runtime_dirs)
+                located = resolve_pe_dependency(name, list(dict.fromkeys(directories)),
+                                                machine, pe_listings)
+                if located is None and msvc and discover_msvc:
+                    if machine not in discovered_msvc:
+                        discovered_msvc[machine] = installed_msvc_runtime_dirs(machine)
+                    located = resolve_pe_dependency(name, discovered_msvc[machine],
+                                                    machine, pe_listings)
+                if located is None:
+                    if msvc and discover_msvc:
+                        missing_msvc.add(name)
+                    continue
+                if is_system_library(str(located)) or is_qt_name(located.name):
+                    continue
+                found[located] = located
+                queue.append(located)
+            continue
         for raw in deps:
             if is_system_library(raw) or is_qt_name(Path(raw).name):
                 continue
@@ -428,6 +652,11 @@ def collect_runtime(binaries: list[Path], search: list[Path]) -> list[Path]:
                 continue
             found[located] = located
             queue.append(located)
+    if missing_msvc:
+        raise SystemExit(
+            "cannot find matching-architecture MSVC runtime DLLs: "
+            + ", ".join(sorted(missing_msvc, key=str.lower))
+            + "; pass --msvc-runtime-dir with the target architecture's redistributable directory")
     return sorted(found.values())
 
 
@@ -600,7 +829,8 @@ def verify_standalone(payload: Path, platform_id: str) -> None:
                 + result.stdout + result.stderr)
 
 
-def stage_payload(prefix: Path, payload: Path, platform_id: str) -> None:
+def stage_payload(prefix: Path, payload: Path, platform_id: str,
+                  msvc_runtime_dirs: list[Path] | None = None) -> None:
     source_bin = bin_dir(prefix)
     dest_bin = payload / "bin"
     dest_bin.mkdir(parents=True)
@@ -624,17 +854,35 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str) -> None:
             else:
                 shutil.copy2(entry, target)
 
-    runtime = collect_runtime(
-        [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()],
-        search)
-    bundled_names = {path.name for path in dest_bin.iterdir()}
+    windows_machine = WINDOWS_PE_MACHINES.get(platform_id)
+    if windows_machine is not None:
+        main_binary = dest_bin / "neverd.exe"
+        main_machine = pe_machine(main_binary)
+        if main_machine is not None and main_machine != windows_machine:
+            raise SystemExit(
+                f"{main_binary.name} has PE machine 0x{main_machine:04x}, "
+                f"expected 0x{windows_machine:04x} for {platform_id}")
+        for path in list(dest_bin.iterdir()):
+            if path.is_file() and is_msvc_runtime_library(path.name):
+                if pe_machine(path) != windows_machine:
+                    path.unlink()
+
+    staged = [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()]
+    if windows_machine is not None:
+        runtime = collect_runtime(staged, search, msvc_runtime_dirs=msvc_runtime_dirs,
+                                  windows_machine=windows_machine, discover_msvc=True)
+    else:
+        runtime = collect_runtime(staged, search)
+    bundled_names = {path.name.lower() if windows_machine is not None else path.name
+                     for path in dest_bin.iterdir()}
     for library in runtime:
-        if library.parent == dest_bin or library.name in bundled_names:
+        name = library.name.lower() if windows_machine is not None else library.name
+        if library.parent == dest_bin or name in bundled_names:
             continue
         if is_qt_name(library.name) or python_framework_for(library):
             continue
         shutil.copy2(library, dest_bin / library.name)
-        bundled_names.add(library.name)
+        bundled_names.add(name)
 
     if platform_id.startswith("linux-"):
         prune_unreachable_linux_libraries(dest_bin, search)
@@ -683,14 +931,18 @@ def write_archive(payload: Path, archive: Path, platform_id: str) -> None:
 
 
 def package_cli(*, source: Path, release_id: str, output: Path,
-                platform_id: str | None = None, verify: bool = True) -> Path:
+                platform_id: str | None = None, verify: bool = True,
+                msvc_runtime_dirs: list[Path] | None = None) -> Path:
     platform_id = platform_id or host_platform()
     prefix = find_prefix(source)
     root_name = payload_root_name(release_id, platform_id)
     with tempfile.TemporaryDirectory(prefix="neverd-cli-package-") as directory:
         payload = Path(directory) / root_name
         payload.mkdir()
-        stage_payload(prefix, payload, platform_id)
+        if msvc_runtime_dirs:
+            stage_payload(prefix, payload, platform_id, msvc_runtime_dirs)
+        else:
+            stage_payload(prefix, payload, platform_id)
         if verify:
             verify_standalone(payload, platform_id)
         archive = output / archive_name(release_id, platform_id) if output.is_dir() or not output.suffix else output
@@ -716,11 +968,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", dest="platform_id",
                         choices=("linux-x86_64", "linux-arm64", "macos-arm64",
                                  "windows-x64", "windows-arm64"))
+    parser.add_argument("--msvc-runtime-dir", type=Path, action="append", default=[],
+                        help="Directory containing target-architecture MSVC runtime DLLs (repeatable)")
     parser.add_argument("--no-verify", action="store_true")
     args = parser.parse_args(argv)
     try:
         package_cli(source=args.source, release_id=args.release_id, output=args.output,
-                    platform_id=args.platform_id, verify=not args.no_verify)
+                    platform_id=args.platform_id, verify=not args.no_verify,
+                    msvc_runtime_dirs=args.msvc_runtime_dir)
     except (OSError, SystemExit, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

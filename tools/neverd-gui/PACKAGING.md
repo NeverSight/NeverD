@@ -136,6 +136,13 @@ A standalone CLI archive without Qt, Harness GUI or `signature/` is
 `python3 scripts/package_cli.py --source build-release --release-id <version> --output dist`,
 or the `neverd-cli-archive` target. Those archives are named
 `neverd-<release_id>-cli-<platform>.tar.xz` or `.zip`.
+Windows CLI archives include the MSVC runtime DLLs imported by their binaries,
+matched to the target x64 or ARM64 architecture. The CMake target passes the
+compiler's redistributable directories to the packager. Direct invocation on
+Windows discovers the installed Visual Studio redistributables; repeat
+`--msvc-runtime-dir <directory>` to supply directories explicitly, for example
+the `bin` directory of a matching desktop package. Packaging fails if a required
+matching MSVC runtime DLL cannot be found.
 Windows executables have the `.exe` extension. Harness entries are included when
 Harness is enabled. The archive includes the deployed runtime, file icons and
 the dependency audit. To inspect just that payload before compression, run
