@@ -90,6 +90,8 @@ struct PortableApplyRequest {
   std::int64_t GuiPid = 0;
   std::int64_t WorkerPid = 0;
   bool Relaunch = true;
+  /// Only the interactive CLI opts into a post-swap message on stderr.
+  bool ShowCliSkillHint = false;
 };
 
 struct PortableApplyPlan {
@@ -198,6 +200,11 @@ bool macPackageSignatureAccepted(std::string_view CheckSignatureOutput,
 
 /// User cache for verified downloads. Honors `NEVERD_UPDATE_CACHE_DIR`.
 std::string defaultUpdateCacheDirectory();
+
+/// Per-install acknowledgement in the update cache, shared by the CLI and
+/// the portable helper. Claim it atomically by creating the directory.
+std::string cliSkillHintReceipt(std::string_view Cache,
+                                std::string_view InstallRoot);
 
 /// Portable tree that owns \p ExecutablePath / \p BundlePath.
 std::string portableInstallRoot(std::string_view ExecutablePath,

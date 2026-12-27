@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ macOS の CLI パッケージは現在署名されていません。Gatekeeper �
 > `<path-to-SKILL.md>` を読んで、NeverD でバイナリの形式とアーキテクチャを確認する方法を教えてください。
 
 手動で展開した場合は、展開先の `bin/skills/neverd-cli/SKILL.md` を指定します。`references/` はこのファイルと同じディレクトリに置いたままにしてください。インストーラーはスキルの自動登録や AI アシスタントの設定変更を行いません。
+
+対話端末で `neverd update` を実行すると、ポータブル版の置き換えに成功した後に同じパスが標準エラー出力に表示されます。旧版の CLI で更新した場合は、対応する CLI アーカイブが更新キャッシュに残っていれば、最初の対話式テキストコマンドで一度だけパスを表示します。JSON 出力、入出力のリダイレクト、CI、無人更新（`--yes` または `--apply`）では通知を表示せず、表示済みにもしません。
 
 <!-- i18n-section: building -->
 

@@ -75,10 +75,12 @@ std::string defaultRun(const std::vector<std::string> &Command) {
 
 std::string currentExecutable() {
 #ifdef _WIN32
-  std::string Path(MAX_PATH, '\0');
-  const DWORD Size = GetModuleFileNameA(nullptr, Path.data(), MAX_PATH);
+  std::wstring Path(MAX_PATH, L'\0');
+  const DWORD Size = GetModuleFileNameW(nullptr, Path.data(), MAX_PATH);
+  if (!Size || Size == MAX_PATH)
+    return {};
   Path.resize(Size);
-  return Path;
+  return pathToUTF8(Path);
 #elif defined(__APPLE__)
   char Buffer[PATH_MAX];
   uint32_t Size = sizeof(Buffer);

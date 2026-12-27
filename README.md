@@ -162,6 +162,8 @@ The macOS CLI package is currently unsigned. If Gatekeeper blocks `neverd`, clea
 
 If you unpacked the archive manually, use `bin/skills/neverd-cli/SKILL.md` under the extracted directory. Keep `references/` next to the file. The installer does not register the skill or change your assistant’s settings.
 
+An interactive `neverd update` prints the same path to stderr after the portable install is replaced. If an older CLI performed the update, the first interactive text command shows the path once, provided the matching CLI archive is still in the update cache. JSON output, redirected streams, CI and unattended updates (`--yes` or `--apply`) neither show nor consume this reminder.
+
 <!-- i18n-section: building -->
 
 ## Building

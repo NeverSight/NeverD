@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ Le paquet CLI macOS n’est pas encore signé. Si Gatekeeper bloque `neverd`, re
 > Lis `<path-to-SKILL.md>` et explique-moi comment déterminer le format et l’architecture d’un binaire avec NeverD.
 
 Si vous avez décompressé l’archive vous-même, utilisez `bin/skills/neverd-cli/SKILL.md` dans le dossier d’extraction. Laissez `references/` à côté de ce fichier. Le programme d’installation n’enregistre pas la compétence et ne modifie pas les paramètres de l’assistant.
+
+En mode interactif, `neverd update` affiche le même chemin sur la sortie d’erreur après le remplacement de la version portable. Si une ancienne CLI a effectué la mise à jour, la première commande interactive en mode texte affiche ce rappel une seule fois, à condition que l’archive CLI correspondante soit encore en cache. Les sorties JSON, les redirections, la CI et les mises à jour sans intervention (`--yes` ou `--apply`) n’affichent pas ce rappel et ne le marquent pas comme lu.
 
 <!-- i18n-section: building -->
 

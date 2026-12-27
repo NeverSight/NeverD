@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1201b30a7e20f1383001c6c74b232b8c5e202db64a277c5cbb073b24c8365fb0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -163,6 +163,8 @@ El paquete CLI de macOS aún no está firmado. Si Gatekeeper bloquea `neverd`, q
 > Lee `<path-to-SKILL.md>` y muéstrame cómo identificar el formato y la arquitectura de un binario con NeverD.
 
 Si descomprimió el archivo manualmente, use `bin/skills/neverd-cli/SKILL.md` en el directorio de extracción. Mantenga `references/` junto a ese archivo. El instalador no registra la habilidad ni cambia la configuración del asistente.
+
+En modo interactivo, `neverd update` muestra la misma ruta en la salida de error tras sustituir la instalación portátil. Si se actualizó con una versión anterior de la CLI, el primer comando de texto interactivo muestra la ruta una sola vez, siempre que el archivo de la CLI correspondiente siga en la caché de actualizaciones. La salida JSON, las redirecciones, la CI y las actualizaciones desatendidas (`--yes` o `--apply`) no muestran el aviso ni lo marcan como visto.
 
 <!-- i18n-section: building -->
 
