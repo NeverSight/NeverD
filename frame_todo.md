@@ -1,5 +1,70 @@
 # 栈帧与调用恢复：临时交接
 
+## 本轮交接：C 输出的局部栈边界（2026-12-27）
+
+分支 `codex/frame-storage-bounds`，起点是本轮抓取的 `origin/dev`（`1dc1ec0206`）。**本轮未合并到主线**。下方旧交接里的“已合入”只指上一轮。工作台和原始输入没有改动。
+
+### 已完成，接手时先看这里
+
+- 两条输出路径不再把整个物理活动记录照搬成 C 局部对象。`sourceFrameStorage` 使用入口 SP 坐标检查固定分配、每个调用的 SP、目标 ABI 以及实际访问。若调用者自己使用了参数保留区，仍要保留相应字节。只有完整的展开信息和实际隐藏的保存指令都确认，才能把紧邻入口 SP 的连续保存区排除；有可见读写就不能排除。
+- HighC 和 LLVMC 各自复核最终成员、原始读写、取址与传输长度。**仍是一整块连续对象**，不拆散跨成员的缓冲区，不删除槽内的局部写入。保留地址低位和相对偏移。索引只证明下界就只收下界；不能证明时沿用原布局。物理 LLVM 栈、Fast 和栈信息不靠这个结果改写。
+- 指定 x64 PE：47 个入口分别导出、分别编译。修复前后各 192 次 Clang 22 对象编译（47 × 两种输出 × 两档优化，再加 4 次整文件），`.su`、COFF 展开信息和单独 `-S` 计数的函数序言逐项一致。两条路径在 `-O0`、`-O2` 下均为 12 个变小、35 个不变、0 个增大。整文件另有两个调用者因内联受益，关内联后这两个不再变化。
+- 12 个对象的新首字节均有实际引用。HighC 无多余首部；LLVMC 仍有 6 个 `gap0`，第 0 字节就是原始访存的目标，不能按字段名再删。原例的字符串结构和 256 字节缓冲区完整保留：记录 328 → 272 字节，Clang 回编栈 392 → 328 字节。在 `-O2` 下，原始和回编的固定分配同为 304 字节；保存寄存器各需 8 和 24 字节，所以原机器栈为 312 字节，回编为 328 字节。不要用 `sizeof` 推算回编栈。
+- 选定 28 个测试目标，CTest 合计 1,530 通过、21 跳过、0 失败，包括 8 个新增用例。23 个目标组合的 1,116 项合成检查通过；macOS 和 Linux 各 120 组 × 1,024 个输入通过（arm64 原生、x86-64 转译）。另用 14 个 ABI 布局验证对齐与读写；x86-64 ELF 和 Mach-O 的 16 字节空前缀缩到 0，20 字节仅留 4 字节。480 个异常语料入口 × 两种输出与基线逐字节一致。
+
+### 代码从哪里接手
+
+1. [MedIR 的边界证明](lib/ir/med/pass/MedPrologueSaves.cpp)：查 `sourceFrameStorage`。索引递推见 [MedStackRecurrence.cpp](lib/ir/med/pass/MedStackRecurrence.cpp)。
+2. [共同的区间与对齐](lib/backend/c/CFrameMemory.h)：查 `frameStorageBounds`。坐标仍以入口 SP 为准；LLVM 元数据必须属于同一入口、同一分配大小和同一基准偏移。
+3. [HighC](lib/backend/c/HighC/HighCExprWriter.cpp) 的 `collectFrameRecordMembers` 和 [LLVMC](lib/backend/c/LLVMC/LLVMCFuncWriter.cpp) 的 `privateFrameRecordBounds`：最后复核实际访问，再决定能否改变起点。
+
+### 本轮复验入口
+
+使用 [Release 测试构建](CONTRIBUTING.md#choose-a-build-profile)，在同一平台、同一编译器版本对比同一输入。macOS 测试夹具遵循编译器的符号前缀；该改动与产品改动分开提交。
+
+```sh
+python3 scripts/build.py build-release --parallel 4 --target neverd_shared neverd neverd-worker \
+  NeverDMedPrologueSavesTests NeverDCDisplayFrameRecordTests \
+  NeverDWin64CallContractTests NeverDSysVCallContractTests
+ctest --test-dir build-release -C Release --output-on-failure --no-tests=error \
+  -R '^(MedSourceStackAccesses\.OnlyUnobservedMatchingSaves|CDisplayFrameRecord\.(FrameStorage|OnlyBoundedUses)|Win64CallContract\.FrameStorage|SysVCallContract\.FrameStorage)'
+```
+
+对同一输入，在两个独立的空目录分别运行以下脚本（`sh`）。`N` 为对应版本的 CLI，`IMAGE` 为输入，`MINGW_INCLUDE` 为 x64 MinGW 头文件目录。对 `funcs` 列出的**全部**入口逐一验证，不以整文件是否保留跳板为准。按符号匹配 `.su` 与 `.unwind`：取这个函数的 `ALLOC` 字节数加上每条 `PUSH_NONVOL` 的 8 字节。不要累计整个对象文件，同一文件可能含有独立的编译辅助函数。叶函数可以是 `.su` 为 0 且没有展开记录。下列脚本只回编单个入口、保留 C 和报告，不链接或运行驱动。整文件对照则去掉 `--func`，在相同参数下各回编两次。
+
+```sh
+set -eu
+"$N" funcs --no-debug "$IMAGE" > funcs.txt
+awk '$1 ~ /^0x[[:xdigit:]]+$/ { print $1 }' funcs.txt > entries.txt
+test -s entries.txt
+while read -r ea; do
+  "$N" decompile --no-debug --func="$ea" "$IMAGE" -o "$ea-high.c"
+  "$N" decompile --no-debug --llvm --func="$ea" "$IMAGE" -o "$ea-llvm.c"
+  for mode in high llvm; do
+    for opt in 0 2; do
+      base="$ea-$mode-O$opt"
+      clang --target=x86_64-w64-windows-gnu -isystem "$MINGW_INCLUDE" \
+        -std=c17 -ffreestanding -fno-strict-aliasing -funwind-tables -Werror \
+        -O"$opt" -fstack-usage -c "$ea-$mode.c" -o "$base.obj"
+      llvm-readobj --unwind "$base.obj" > "$base.unwind"
+      test -s "$base.su"
+      rm "$base.obj"
+    done
+  done
+done < entries.txt
+```
+
+### 未做和下一步
+
+1. 这是离线代码生成和回编验证，不是 Windows 内核执行证明。需要运行级验收时另用可运行的自有源码夹具；不要从反编译 C 的编译成功推断功能等价。
+2. 非默认 LLVM 优化配置另有两处原有的原始数组和四个原有的显式保护输出，本轮没有把这些当成默认路径的 12 处，也没有消掉诊断。下一步先查这些数组的读取来源，再决定是否能收缩。
+3. 异常语料在 Clang 23 下有 29 份原有输出未通过语法检查：24 份 ARM64 仍缺 Microsoft C++ 异常分发桥接，5 份 Thumb 为匿名 `volatile` 结构赋值。Clang 22 还不支持其中 80 份的 `__try`。不能把输出未变算成回编通过。CTest 的跳过项中，20 个受宿主系统或架构限制，另一个需要用真实 MSVC 库生成的 PE32 夹具。
+4. 若要集成，先比较本分支与届时的 `dev`。保留两边新增的用例再跑上面的检查和完整回归。本文件只作临时交接，长期规则见[架构说明](docs/architecture.md)和[测试指南](docs/testing.md)。
+
+---
+
+## 上一轮交接记录（以下为当时状态）
+
 分支：`codex/frame-recovery-handoff`，交接基线为指定的 `origin/dev` 快照 `874b06243f`。**2026-12-24 已按要求合入 `dev`，后面列出的未完成项直接在 `dev` 上继续。** 这份文件单独提交，全部做完后删除。长期的判定规则与回归入口见 [架构说明](docs/architecture.md) 和 [测试指南](docs/testing.md)。
 
 ## 当前在做什么
