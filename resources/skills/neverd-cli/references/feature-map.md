@@ -7,13 +7,13 @@ by product build, platform, input and architecture.
 
 | Family | What it covers |
 | --- | --- |
-| Native executable objects | PE/COFF, ELF, Mach-O, libraries, embedded objects, headers, sections and structured metadata. |
+| Native executable objects | PE/COFF, ELF, Mach-O, libraries, embedded objects, headers, sections and structured metadata. The `identify`, `info` and `objdump` interfaces respectively describe loader candidates, loaded-object summary and stored structure. |
 | Native architectures | x86-64, i386, AArch64 and ARM32; additional MIPS, RISC-V, PowerPC, SPARC, Xtensa and AVR profiles have differing coverage. |
 | Native intermediate representations | LowIR, MedIR, HighIR and LLVM IR are distinct representations; the fast pseudocode view is for reading, not a guarantee of compilable source. |
 | Language and runtime artifacts | JVM, CPython, Lua, CIL, WebAssembly and other bytecode; mobile Android and iOS artifacts. Source recovery is not equivalent to the original source. |
 | Contract and embedded programs | EVM and Solana SBF; firmware and embedded image formats, mobile packages and selected console/disc formats. |
 | Web and model artifacts | Web and desktop application archives, package metadata and model-file structure, including GGUF. Model metadata alone cannot establish model safety. |
-| Engineering and analysis | Instruction and IR references, symbolic reasoning and equivalence, comparison and reporting, translation, rewriting, emulation and debugging. Availability is not authorization; some paths are experimental or unsupported. |
+| Engineering and analysis | Built-in `isa` and `ir` instructional references (no input artifact or external model required), symbolic reasoning and equivalence, comparison and reporting, translation, rewriting, emulation and debugging. Availability is not authorization; some paths are experimental or unsupported. |
 | Integration | CLI, GUI, SDK, plugins and separate components such as Harness and MCP. A standalone CLI archive need not contain the separate GUI or Harness applications. |
 
 ## Offline web and desktop application artifacts
@@ -63,7 +63,7 @@ Never label generated source as the original authoring file.
 
 The `web`, `java`, `python`, `lua` and `mobile` entries belong to the unified
 `neverd` CLI. The companion `neverd-wasm`, `neverd-cil` and `neverd-bytecode`
-executables are separate build targets; the standard standalone CLI archive
+executables are separate developer/qualification build targets, not product CLI entrypoints; the standard standalone CLI archive
 does not currently include them by default, and the complete desktop install
 does not independently guarantee them. Do not invent matching subcommands or
 pretend a missing executable is installed.

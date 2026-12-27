@@ -1,6 +1,6 @@
 ---
 name: neverd-cli
-description: Use the installed NeverD CLI to diagnose startup issues, identify available features and supported file formats, inspect authorized local build-artifact metadata, and report reproducible results.
+description: Use the installed NeverD CLI to diagnose startup issues, identify available features and supported file formats, inspect authorized local build-artifact metadata, explain standalone instructions or IR operations, and report reproducible results.
 ---
 
 # NeverD CLI
@@ -15,7 +15,7 @@ execute software or access targets.
   architecture, formats, feature families, and support-status vocabulary.
 - [Local CLI workflows](references/local-workflows.md): locate the matching
   executable, confirm its syntax and availability, inspect headers and sections,
-  interpret results, and troubleshoot startup.
+  interpret results, consult built-in instructional references, and troubleshoot startup.
 
 Read only the reference needed for the user's request. Start with the installed
 CLI's help, not flags remembered from a different release. Do not infer support

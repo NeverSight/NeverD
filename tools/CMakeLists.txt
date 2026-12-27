@@ -6,10 +6,19 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../lib/tools" tools-layer)
 add_subdirectory(neverd-plugin-host)
 add_subdirectory(neverd)
 add_subdirectory(neverd-sigmaker)
-add_subdirectory(neverd-bytecode)
-add_subdirectory(neverd-wasm)
-add_subdirectory(neverd-cil)
-add_subdirectory(neverd-sbf-corpus)
+# These companion tools are development/qualification entrypoints rather than
+# installed CLI commands. Keep explicit targets available and preserve the
+# full test build. Product builds need not compile them unless a target
+# explicitly depends on them.
+set(_neverd_developer_exclusion EXCLUDE_FROM_ALL)
+if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
+  set(_neverd_developer_exclusion)
+endif()
+foreach(_tool IN ITEMS neverd-bytecode neverd-wasm neverd-cil neverd-sbf-corpus)
+  add_subdirectory(${_tool} ${_neverd_developer_exclusion})
+endforeach()
+unset(_neverd_developer_exclusion)
+unset(_tool)
 
 if(NEVERD_BUILD_GUI OR NEVERD_BUILD_WORKER OR NEVERD_BUILD_WEB_MCP)
   if(NOT NEVERD_BUILD_SHARED)
