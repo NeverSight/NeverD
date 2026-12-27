@@ -6232,8 +6232,9 @@ them.
 
 ## Acceleration libraries
 
-The bounded byte/Unicode, ordered integer search, JSON and scheduler contracts
-can be checked without LLVM. This includes the default oneTBB scheduler and mimalloc:
+The bounded byte/Unicode, ordered integer search, item packing, JSON and
+scheduler contracts can be checked without LLVM. This includes the default
+oneTBB scheduler and mimalloc:
 
 ```bash
 cmake -S unittests/acceleration -B build-acceleration -G Ninja \
@@ -6257,6 +6258,11 @@ including unsigned high-bit addresses and duplicate keys. Test XML records the
 targets and, on Linux ARM64 with SVE, the actual vector length. For example,
 QEMU's `-cpu max,sve-max-vq=3` exercises 384-bit SVE, whose lane count does not
 divide the fixed tail. Emulation checks correctness, not native speed.
+
+`ItemPacking.*` packs arrays of every small length and item size, checks that
+each target writes the same bytes, and puts what is read before an inaccessible
+page in both directions. See the
+[item packing evaluation](item-packing-evaluation.md).
 
 The optional `neverd-sorted-search-bench` target accepts `std`/`simd` for lower
 bounds, `std-contains`/`contains` for membership, or, in the full build, `owner`,
