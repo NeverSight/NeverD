@@ -49018,6 +49018,42 @@ TEST(HighCPointerAddresses, GroupSwitchCasesSharesBodiesAndDropsDefaultCopies) {
   EXPECT_EQ(countGotos(Body), 2u);
 }
 
+TEST(HighCPointerAddresses, GroupSwitchCasesSharesTheCopiesOfADispatch) {
+  // A dispatch in a large loop sets many values for the block it goes to, the
+  // same ones in every case that goes there.
+  MedVar Sel;
+  Sel.Kind = MedVar::Temp;
+  Sel.Id = 9;
+  Sel.Size = 4;
+  HighStmt Sw;
+  Sw.Kind = StmtKind::Switch;
+  Sw.Addr = 0x1000;
+  Sw.SwitchExpr = HighExpr::makeVar(Sel);
+  for (uint64_t Value : {1u, 2u, 3u}) {
+    SwitchCase C;
+    C.Value = Value;
+    for (uint32_t Copy = 0; Copy < 20; ++Copy)
+      C.Body.push_back(assignConst(0x1000, 10 + Copy, Value == 2 ? 7 : Copy));
+    C.Body.push_back(gotoAt(0, 0x1040));
+    Sw.Cases.push_back(std::move(C));
+  }
+  std::vector<HighStmt> Body = {Sw, assignConst(0x1030, 1, 0), returnAt(0x1038),
+                                assignConst(0x1040, 1, 1), returnAt(0x1048)};
+  ASSERT_TRUE(groupSwitchCases(Body));
+  const auto &Cases = Body[0].Cases;
+  ASSERT_EQ(Cases.size(), 3u);
+  EXPECT_EQ(Cases[0].Value, 1u);
+  EXPECT_TRUE(Cases[0].FallsThrough);
+  EXPECT_TRUE(Cases[0].Body.empty());
+  EXPECT_EQ(Cases[1].Value, 3u);
+  EXPECT_FALSE(Cases[1].FallsThrough);
+  EXPECT_EQ(Cases[1].Body.size(), 21u);
+  // The second case sets other values and keeps its own body.
+  EXPECT_EQ(Cases[2].Value, 2u);
+  EXPECT_FALSE(Cases[2].FallsThrough);
+  EXPECT_EQ(Cases[2].Body.size(), 21u);
+}
+
 TEST(HighCPointerAddresses, GroupSwitchCasesKeepsLabeledCaseBodies) {
   // A case whose goto is itself a label target keeps its own body.
   MedVar Sel;

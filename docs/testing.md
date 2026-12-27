@@ -14532,6 +14532,9 @@ delay slot, tables and addresses of own code, tables of functions, the stubs of
 a linkage table, an import's stub behind `bx pc`, and a callee address in the
 wrong register. Each jump must stay a branch or become `INDIR_CALL + RETURN`.
 
+`HighCPointerAddresses.GroupSwitchCasesSharesTheCopiesOfADispatch` gives many
+cases the same long body and one a different statement.
+
 `ResolverGraphCache.*` in `NeverDJumpTableTests` compares hot and cold answers
 and remaining budgets at every small-fixture budget boundary. Equal-size
 instruction, edge, root and ownership changes must replace the graph; rolled

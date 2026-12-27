@@ -261,6 +261,10 @@ inline constexpr unsigned kHighCFSimplifyMaxRounds = 64;
 inline constexpr size_t kHighCFSimplifyMaxTreeVisits = 4096;
 inline constexpr unsigned kHighCFSimplifyMaxTreeDepth = 128;
 inline constexpr size_t kHighCFSimplifyMaxRegionStmts = 256;
+// Equal case bodies up to this many statements become one body. Every pair of
+// cases may be compared, so the bound keeps a large switch cheap; the values a
+// dispatch block sets for its successors stay well below it.
+inline constexpr size_t kHighCFSimplifyMaxSharedCaseStmts = 64;
 
 // lib/ir/high/structure/HighLoopRecovery.cpp
 inline constexpr size_t kHighLoopRecoveryBudget = 1000000;

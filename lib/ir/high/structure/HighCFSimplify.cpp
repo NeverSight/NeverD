@@ -2136,7 +2136,9 @@ static bool sameStraightLineBody(const std::vector<HighStmt> &A,
                                  const std::vector<HighStmt> &B) {
   if (A.size() != B.size())
     return false;
-  for (size_t I = 0; I < A.size(); ++I) {
+  // Where two lists leave for different places, their last statements differ,
+  // however long the values they set before that are the same.
+  for (size_t I = A.size(); I-- > 0;) {
     const HighStmt &X = A[I], &Y = B[I];
     if (X.Kind != Y.Kind)
       return false;
@@ -3985,13 +3987,15 @@ bool groupSwitchCases(std::vector<HighStmt> &Body) {
           if (!Cur.empty())
             Units.push_back(std::move(Cur));
           // Two case bodies are interchangeable when they leave for the
-          // same place or are the same short label-free statement list.
+          // same place or are the same label-free statement list.
           auto sameBody = [&](const std::vector<HighStmt> &A,
                               const std::vector<HighStmt> &B) {
             const std::optional<va_t> EA = exitOf(A), EB = exitOf(B);
             if (EA || EB)
               return EA == EB;
-            if (A.size() > 8 || !sameStraightLineBody(A, B))
+            if (A.size() >
+                    ::neverd::limits::ir::kHighCFSimplifyMaxSharedCaseStmts ||
+                !sameStraightLineBody(A, B))
               return false;
             for (const HighStmt &X : A)
               if (labeled(X))
