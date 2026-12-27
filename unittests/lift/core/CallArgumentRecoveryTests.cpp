@@ -253,6 +253,35 @@ TEST(CallArgumentRecovery, VariadicPointersDoNotTurnAnOpenArityIntoInputs) {
       }
 }
 
+TEST(CallArgumentRecovery,
+     BoundRegisterOperandsDoNotWidenAVariadicDeclaration) {
+  constexpr auto A = Arch::X64;
+  auto Image = image(A);
+  const auto Layout = getTargetRegInfo(A).integerArgumentLayout(Image.Format);
+  auto Function = callWithSetup(A, 0, true, false);
+  auto &Site = Function.Blocks.front().Ops.back();
+  Site.CalleeRegisterArgs = Layout.Registers.size();
+  Site.CalleeStackArgs = 0;
+  Site.CalleeVectorArgs = 0;
+  for (unsigned I = 0; I != Layout.Registers.size(); ++I)
+    Site.addInput(MedVar::makeConst(41 + I, Layout.SlotBytes));
+  std::map<va_t, int> Registers{{Callee, 2}};
+  std::map<va_t, int> Total{{Callee, limits::kMaxCallArgs}};
+  std::map<va_t, bool> Variadic{{Callee, true}};
+  const std::map<va_t, PointerVariableCallee> Pointers{{Slot, {"", Callee}}};
+  recoverCallAbi(Function, A, {}, &Image, &Registers, &Total, nullptr, nullptr,
+                 nullptr, nullptr, &Variadic, nullptr, nullptr, nullptr,
+                 nullptr, &Pointers);
+  ASSERT_EQ(Function.CallInfos.size(), 1u);
+  const auto &Call = Function.CallInfos.front();
+  EXPECT_TRUE(Call.IsIndirect);
+  EXPECT_FALSE(Call.ArgumentsFromPrototype);
+  EXPECT_EQ(Call.VarArgFixedCount, 2);
+  ASSERT_EQ(Call.Args.size(), Layout.Registers.size());
+  for (unsigned I = 0; I < Call.Args.size(); ++I)
+    EXPECT_EQ(Call.Args[I], MedVar::makeConst(41 + I, Layout.SlotBytes));
+}
+
 TEST(CallArgumentRecovery, WideIndirectStackValuesSkipOnlyTheirCoveredSlots) {
   for (const Arch A : Architectures) {
     SCOPED_TRACE(static_cast<unsigned>(A));

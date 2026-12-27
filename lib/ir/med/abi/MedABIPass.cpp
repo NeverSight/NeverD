@@ -3517,6 +3517,10 @@ void recoverCallAbi(
           CalleeArgs = AIt->second;
       const bool UseVariableArity =
           VariableEntry != InvalidVA && CalleeRegArgs >= 0 && CalleeArgs >= 0;
+      // A writable function pointer can require more operands at a given
+      // call than its initial target reads. Widening the transport below
+      // cannot add named parameters to that target's variadic declaration.
+      const int InitialRegArgs = CalleeRegArgs;
       const auto PassesAtLeast = [&](int Registers) {
         CalleeRegArgs = std::max(CalleeRegArgs, Registers);
         CalleeArgs = std::max(CalleeArgs, CalleeRegArgs);
@@ -7396,6 +7400,8 @@ void recoverCallAbi(
           CallbackWords = bpfPrinterArity(*Img, Func, Blk, Op, CI.Args, 0,
                                           StackDeltas, RelocationSymbols);
       }
+      const int NamedRegArgs =
+          UseVariableArity && MayCallAnother ? InitialRegArgs : CalleeRegArgs;
       if (CallbackWords) {
         // cb_print(void *private_data, const char *format, ...).
         CI.SourceCalleeType = NdType::makeFunc(
@@ -7435,11 +7441,11 @@ void recoverCallAbi(
       // declaration of it where it is not emitted keeps: one made from a
       // call's own arguments would cut another call's.  Every register of a
       // routine that takes its vector ones (System V) is a parameter.
-      else if (OpenVariadicArity && CalleeRegArgs > 0 &&
-               CalleeRegArgs < NumIntParamRegs &&
+      else if (OpenVariadicArity && NamedRegArgs > 0 &&
+               NamedRegArgs < NumIntParamRegs &&
                !(VectorArgumentCallees &&
                  VectorArgumentCallees->count(VariadicEntry)))
-        CI.VarArgFixedCount = CalleeRegArgs;
+        CI.VarArgFixedCount = NamedRegArgs;
       // The named prefix is a call contract on every platform, even where
       // unnamed values continue in independent register banks. Retain it for
       // the source emitters; it does not determine the tail's types or arity.
