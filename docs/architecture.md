@@ -19211,9 +19211,11 @@ size of the instruction records and the existing walk bitmap span.
 Sparse walks use comparison sort. Ordered walks skip sorting. Every
 extension discards the previous index before ordering the new list.
 
-A `WalkOp` stores the first two inputs inline and takes space for any further
-inputs from the walk's arena. All active operands keep their width, provenance
-and owning address. The register stack pass can rename registers in either
+A `WalkOp` takes one cache line. It stores the first two inputs inline and
+takes space for any further inputs from the walk's arena. All active operands
+keep their width and provenance. Its address is its instruction's, or that of
+the one in the instruction's delay slot, which a bit says, and its number its
+place there. The register stack pass can rename registers in either
 part. The evaluator uses the same intrinsic result binding rule as LowIR.
 Extending the walk keeps earlier operands valid. Starting a new function
 resets the arena and keeps up to `kRetainedWalkChunks` chunks per worker.

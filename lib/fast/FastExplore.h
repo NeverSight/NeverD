@@ -179,27 +179,28 @@ public:
         .slice(Insn.First, Insn.Count);
   }
   /// Bind only the operand validated at publication.
-  static NdVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
+  static WalkVar boundInput(const ExploredInstruction &Insn, const WalkOp &Op) {
     assert(Insn.Template && Op.Bind != WalkOp::Binding::None);
     if (Op.Bind == WalkOp::Binding::Immediate32)
       return NdVar::cst(static_cast<uint32_t>(Insn.Displacement), 4);
     if (Op.Bind == WalkOp::Binding::Target)
       return NdVar::cst(Insn.Target, Op.Inputs[0].Size);
     const bool PC = Op.Bind == WalkOp::Binding::NextPC;
-    NdVar V = Op.Inputs[PC ? 0 : 1];
+    WalkVar V = Op.Inputs[PC ? 0 : 1];
     V.Offset = PC ? Insn.Address + Insn.Size
                   : static_cast<uint64_t>(Insn.Displacement);
     return V;
   }
-  /// Restore the occurrence PC and operands when replaying as LowIR.
+  /// The operation \p Op of \p Insn as LowIR, with its address, its number
+  /// and the operands that belong to the occurrence, as the emulator in
+  /// neverd-fast-check replays it.
   LowOp expand(const ExploredInstruction &Insn, const WalkOp &Op) const {
     LowOp Copy = Op.expand();
-    if (Insn.Template) {
-      Copy.Addr = Insn.Address;
-      if (Op.Bind != WalkOp::Binding::None)
-        Copy.Inputs[Op.Bind == WalkOp::Binding::Displacement ? 1 : 0] =
-            boundInput(Insn, Op);
-    }
+    Copy.Addr = Insn.Address + (Op.InDelaySlot ? Insn.SlotAt : 0);
+    Copy.Seq = static_cast<int>(&Op - (*this)[Insn].begin());
+    if (Insn.Template && Op.Bind != WalkOp::Binding::None)
+      Copy.Inputs[Op.Bind == WalkOp::Binding::Displacement ? 1 : 0] =
+          boundInput(Insn, Op).expand();
     return Copy;
   }
   llvm::MutableArrayRef<WalkOp> edit(const ExploredInstruction &Insn) {
@@ -215,7 +216,10 @@ public:
             llvm::ArrayRef<LowOp> Ops);
   /// A later instruction can change where a guarded part leads.
   void replaceLast(const ExploredInstruction &Insn, const LowOp &Op) {
-    edit(Insn).back() = WalkOp(Op, extraInputs(Op));
+    WalkOp &Last = edit(Insn).back();
+    const bool InDelaySlot = Last.InDelaySlot;
+    Last = WalkOp(Op, extraInputs(Op));
+    Last.InDelaySlot = InDelaySlot;
   }
   /// Give every occurrence its own evaluation bits, even where two
   /// instructions refer to the same lift. The evaluator assigns these
@@ -247,7 +251,7 @@ private:
                           : Chunks[Current].Base + Chunks[Current].Ops.size();
   }
   std::vector<WalkOp> &start(ExploredInstruction &Insn, size_t Count);
-  NdVar *extraInputs(const LowOp &Op);
+  WalkVar *extraInputs(const LowOp &Op);
   llvm::BumpPtrAllocator Extra;
   struct Chunk {
     size_t Base = 0;

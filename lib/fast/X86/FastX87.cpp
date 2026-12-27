@@ -67,7 +67,7 @@ std::string values(int Count) {
 }
 
 /// The register of the stack \p Var names, or -1 where it names none.
-int stackRegister(const NdVar &Var) {
+int stackRegister(const WalkVar &Var) {
   if (!Var.isReg() || Var.Offset < x86reg::ST0 ||
       Var.Offset >= x86reg::ST0 + StackRegisters * x86reg::FPURegStride)
     return -1;
@@ -75,7 +75,7 @@ int stackRegister(const NdVar &Var) {
 }
 
 /// Moves the register stack's names in \p Var by \p By slots.
-void shift(NdVar &Var, unsigned By) {
+void shift(WalkVar &Var, unsigned By) {
   const int Slot = stackRegister(Var);
   if (Slot < 0)
     return;
@@ -114,7 +114,7 @@ StackUse stackUse(const ExploredFunction &Function,
       ((Insn.StackOut - Insn.StackIn + Half) & (StackRegisters - 1)) - Half;
   // The places it wrote, of which a read is of its own value.
   unsigned Written = 0;
-  const auto Place = [&](const NdVar &Var) {
+  const auto Place = [&](const WalkVar &Var) {
     const int Slot = stackRegister(Var);
     if (Slot < 0)
       return -1;
@@ -302,7 +302,7 @@ bool neverd::fast::listUnplacedX87(ExploredFunction &Function,
     }
     for (const WalkOp &Op : Ops) {
       HasFloatingStore |= Op.Opcode == NdOp::STORE;
-      const NdVar &Out = Op.Output;
+      const WalkVar &Out = Op.Output;
       if (!Out.isReg() || stackRegister(Out) >= 0)
         continue;
       // A status transfer can write part of an integer register. Lose

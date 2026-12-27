@@ -714,12 +714,12 @@ private:
   /// function.
   uint64_t flagsOut(uint32_t Id) const;
 
-  Value read(const NdVar &Var);
-  Value readRegister(const NdVar &Var);
+  Value read(const WalkVar &Var);
+  Value readRegister(const WalkVar &Var);
   /// The address \p V is of the machine's width, where a lifter widened it.
   Value address(Value V) const;
-  bool write(const NdVar &Var, Value V);
-  bool writeRegister(const NdVar &Var, Value V);
+  bool write(const WalkVar &Var, Value V);
+  bool writeRegister(const WalkVar &Var, Value V);
   /// The whole of \p Cell, as a value of the cell's width.
   Value cell(uint32_t Cell);
   /// Brings \p Cell's value up to date: its entry value before the block

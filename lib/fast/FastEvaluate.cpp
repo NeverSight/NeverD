@@ -85,7 +85,7 @@ bool isPure(NdOp Opcode) {
 
 /// Cells covered by a register output. A partial write touches its
 /// whole cell, and a wide one can extend over the cells that follow.
-uint64_t outputCells(const RegisterModel &Registers, const NdVar &Out,
+uint64_t outputCells(const RegisterModel &Registers, const WalkVar &Out,
                      uint32_t &First) {
   unsigned Within = 0;
   if (!Registers.locate(Out.Offset, First, Within) || First >= 64)
@@ -610,7 +610,7 @@ bool BlockEvaluator::onlyTests() {
   return OnlyTests;
 }
 
-LLVM_ATTRIBUTE_ALWAYS_INLINE Value BlockEvaluator::read(const NdVar &Var) {
+LLVM_ATTRIBUTE_ALWAYS_INLINE Value BlockEvaluator::read(const WalkVar &Var) {
   if (Var.isConst())
     return Values.constant(Var.Offset, Var.Size,
                            isAddressProvenance(Var.Provenance) ? 1 : 0);
@@ -629,7 +629,7 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE Value BlockEvaluator::read(const NdVar &Var) {
   return readRegister(Var);
 }
 
-Value BlockEvaluator::readRegister(const NdVar &Var) {
+Value BlockEvaluator::readRegister(const WalkVar &Var) {
   if (!Var.isReg()) {
     fail("an operand names memory directly");
     return NoValue;
@@ -690,7 +690,7 @@ Value BlockEvaluator::readRegister(const NdVar &Var) {
   return Joined;
 }
 
-LLVM_ATTRIBUTE_ALWAYS_INLINE bool BlockEvaluator::write(const NdVar &Var,
+LLVM_ATTRIBUTE_ALWAYS_INLINE bool BlockEvaluator::write(const WalkVar &Var,
                                                         Value V) {
   if (V == NoValue)
     return false;
@@ -703,7 +703,7 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE bool BlockEvaluator::write(const NdVar &Var,
   return writeRegister(Var, V);
 }
 
-bool BlockEvaluator::writeRegister(const NdVar &Var, Value V) {
+bool BlockEvaluator::writeRegister(const WalkVar &Var, Value V) {
   if (!Var.isReg())
     return fail("an operation writes something other than a register");
   uint32_t Cell = 0;
@@ -796,7 +796,7 @@ bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
   if (Next >= Function->Instructions.data() + Function->Instructions.size() ||
       Next->Address != Insn.Address + Insn.Size)
     return false;
-  const auto IsStackPointer = [&](const NdVar &Var) {
+  const auto IsStackPointer = [&](const WalkVar &Var) {
     uint32_t Cell = 0;
     unsigned Within = 0;
     return Var.isReg() && Var.Size == Registers.AddressBytes &&
@@ -818,7 +818,7 @@ bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
 bool BlockEvaluator::replacesStackBeforeUse() {
   const uint64_t SP = Registers.cellOffset(Registers.StackPointer);
   const unsigned Width = Registers.AddressBytes;
-  const auto Touches = [&](const NdVar &V) {
+  const auto Touches = [&](const WalkVar &V) {
     return V.isReg() && V.Size && V.Offset < SP + Width &&
            V.Offset + V.Size > SP;
   };
@@ -1861,7 +1861,7 @@ uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
       Dead = 0;
       ++SeenOperations;
       for (uint8_t J = 0; J < Op.NumInputs; ++J) {
-        const NdVar &In = Op.Inputs[J];
+        const WalkVar &In = Op.Inputs[J];
         if (In.isTemp()) {
           if (const uint64_t Bit = TempBit(In.Offset))
             LiveSlots |= Bit;
@@ -2643,13 +2643,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       // The results its following transports carry, in their order; its
       // own output, when none of them names it, comes after them.
       const llvm::ArrayRef<WalkOp> After = Ops.drop_front(Index + 1);
-      const std::vector<NdVar> Carried = collectLowIntrinsicOutputBindings(
+      const std::vector<WalkVar> Carried = collectLowIntrinsicOutputBindings(
           Op, After, intrinsicOutputCount(Which));
       // One after the first is numbered by the cell it is left in, which is
       // what the text calls it by, and by its place past the cells where it
       // is left in none of its own.
       llvm::SmallVector<uint32_t, 4> Numbers;
-      const auto NumberOf = [&](const NdVar &Left) {
+      const auto NumberOf = [&](const WalkVar &Left) {
         const uint32_t K = static_cast<uint32_t>(Numbers.size());
         uint32_t Cell = 0;
         unsigned Within = 0;

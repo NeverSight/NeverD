@@ -22,9 +22,37 @@
 
 namespace neverd::fast {
 
+/// An operand of a kept operation: an NdVar without the section an address
+/// belongs to, which only code that is linked again has to be told.
+struct WalkVar {
+  uint64_t Offset = 0;
+  uint16_t Size = 0;
+  VnodeSpace Space = VnodeSpace::CONST;
+  ConstantAddressProvenance Provenance = ConstantAddressProvenance::Unknown;
+
+  WalkVar() = default;
+  WalkVar(const NdVar &Var)
+      : Offset(Var.Offset), Size(Var.Size), Space(Var.Space),
+        Provenance(Var.Provenance) {}
+  static WalkVar reg(uint64_t Offset, uint16_t Size) {
+    return NdVar::reg(Offset, Size);
+  }
+
+  bool isConst() const { return Space == VnodeSpace::CONST; }
+  bool isReg() const { return Space == VnodeSpace::REG; }
+  bool isTemp() const { return Space == VnodeSpace::TEMP; }
+  bool isRam() const { return Space == VnodeSpace::RAM; }
+  bool operator==(const WalkVar &Other) const = default;
+
+  NdVar expand() const { return {Space, Offset, Size, Provenance}; }
+};
+
 /// Most operations are unary or binary. Wider operations keep their
 /// remaining inputs in the walk's arena, including their address provenance.
-/// The register stack pass can rename a register in either part.
+/// The register stack pass can rename a register in either part. An
+/// evaluation reads every one of a function, so it takes one cache line:
+/// WalkOperations::expand() has its address from the instruction it belongs
+/// to and its number from its place there.
 struct WalkOp {
   NdOp Opcode;
   NdMemoryOrdering MemoryOrdering;
@@ -39,53 +67,60 @@ struct WalkOp {
     Immediate32
   };
   Binding Bind = Binding::None;
-  va_t Addr;
-  int Seq;
-  bool ConsumesX87Argument;
+  /// The instruction it belongs to runs in the delay slot of the one the
+  /// walk names, ExploredInstruction::SlotAt bytes after it.
+  bool InDelaySlot : 1 = false;
+  bool ConsumesX87Argument : 1;
   uint8_t X87ScratchSlots;
   uint8_t X87ImportArguments;
-  NdVar Output;
+  WalkVar Output;
   struct Operands {
     static constexpr unsigned Inline = 2;
-    NdVar First[Inline];
-    NdVar *More;
+    WalkVar First[Inline];
+    WalkVar *More;
 
-    const NdVar &operator[](unsigned I) const {
+    const WalkVar &operator[](unsigned I) const {
       return I < Inline ? First[I] : More[I - Inline];
     }
-    NdVar &operator[](unsigned I) {
+    WalkVar &operator[](unsigned I) {
       return I < Inline ? First[I] : More[I - Inline];
     }
   } Inputs;
 
   /// More points to the inputs after the first two, owned by the walk.
-  WalkOp(const LowOp &Op, NdVar *More)
+  WalkOp(const LowOp &Op, WalkVar *More)
       : Opcode(Op.Opcode), MemoryOrdering(Op.MemoryOrdering),
         MemoryAddressSpace(Op.MemoryAddressSpace), NumInputs(Op.NumInputs),
-        Addr(Op.Addr), Seq(Op.Seq), ConsumesX87Argument(Op.ConsumesX87Argument),
+        ConsumesX87Argument(Op.ConsumesX87Argument),
         X87ScratchSlots(Op.X87ScratchSlots),
         X87ImportArguments(Op.X87ImportArguments), Output(Op.Output),
         Inputs{{Op.Inputs[0], Op.Inputs[1]}, More} {
     assert((NumInputs > Operands::Inline) == (More != nullptr));
   }
 
-  /// Reconstruct the original operation for the emulator in neverd-fast-check.
+  /// The operation as it was lifted, but for its address and number.
   LowOp expand() const {
     LowOp Op;
     Op.Opcode = Opcode;
     Op.MemoryOrdering = MemoryOrdering;
     Op.MemoryAddressSpace = MemoryAddressSpace;
-    Op.Addr = Addr;
-    Op.Seq = Seq;
     Op.ConsumesX87Argument = ConsumesX87Argument;
     Op.X87ScratchSlots = X87ScratchSlots;
     Op.X87ImportArguments = X87ImportArguments;
-    Op.Output = Output;
+    Op.Output = Output.expand();
     for (uint8_t I = 0; I < NumInputs; ++I)
-      Op.addInput(Inputs[I]);
+      Op.addInput(Inputs[I].expand());
     return Op;
   }
 };
+static_assert(sizeof(void *) != 8 || sizeof(WalkOp) == 64,
+              "a kept operation grew past a cache line");
+
+/// Whether two operations the walk keeps for one instruction, which may have
+/// another in its delay slot, are of the same one.
+inline bool ofOneInstruction(const WalkOp &A, const WalkOp &B) {
+  return A.InDelaySlot == B.InDelaySlot;
+}
 
 } // namespace neverd::fast
 

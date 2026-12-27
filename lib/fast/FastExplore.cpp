@@ -693,14 +693,14 @@ void FunctionExplorer::splitLeavingJump(ExploredFunction &Function,
   Function.Instructions.push_back(Rest);
 }
 
-NdVar *WalkOperations::extraInputs(const LowOp &Op) {
+WalkVar *WalkOperations::extraInputs(const LowOp &Op) {
   constexpr unsigned Inline = WalkOp::Operands::Inline;
   if (Op.NumInputs <= Inline)
     return nullptr;
   // Resetting the walk releases all extra operands without destructors.
-  static_assert(std::is_trivially_destructible_v<NdVar>);
+  static_assert(std::is_trivially_destructible_v<WalkVar>);
   const size_t Count = Op.NumInputs - Inline;
-  NdVar *More = Extra.Allocate<NdVar>(Count);
+  WalkVar *More = Extra.Allocate<WalkVar>(Count);
   std::uninitialized_copy_n(Op.Inputs + Inline, Count, More);
   return More;
 }
@@ -735,6 +735,10 @@ void WalkOperations::append(ExploredInstruction &Insn,
   auto &Stored = start(Insn, Part.size());
   for (const LowOp &Op : Part)
     Stored.emplace_back(Op, extraInputs(Op));
+  if (Insn.SlotAt)
+    for (auto [Op, Kept] : llvm::zip_equal(
+             Part, llvm::MutableArrayRef(Stored).take_back(Part.size())))
+      Kept.InDelaySlot = Op.Addr == Insn.Address + Insn.SlotAt;
 }
 
 bool WalkOperations::fuse(llvm::MutableArrayRef<ExploredInstruction> Run,
@@ -766,15 +770,13 @@ void WalkOperations::appendTemplate(ExploredInstruction &Insn,
   Insn.Count = static_cast<uint32_t>(Ops.size());
   auto &Stored = start(Insn, Ops.size());
   Stored.insert(Stored.end(), Ops.begin(), Ops.end());
-  for (WalkOp &Op : llvm::MutableArrayRef(Stored).take_back(Ops.size())) {
-    Op.Addr = Insn.Address;
+  for (WalkOp &Op : llvm::MutableArrayRef(Stored).take_back(Ops.size()))
     if (Op.Inputs.More) {
       const size_t Count = Op.NumInputs - WalkOp::Operands::Inline;
-      NdVar *Inputs = Extra.Allocate<NdVar>(Count);
+      WalkVar *Inputs = Extra.Allocate<WalkVar>(Count);
       std::uninitialized_copy_n(Op.Inputs.More, Count, Inputs);
       Op.Inputs.More = Inputs;
     }
-  }
 }
 
 void ExploredFunction::orderInstructions(size_t Span) {
@@ -1895,13 +1897,21 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const bool Continues = Follow(Insn);
       if (Refused)
         return;
+      // An operation written in place of a lifted one has no address, and
+      // belongs to this instruction alone.
+      const auto AsLifted = [&, Lifted = llvm::ArrayRef<LowOp>(Ops).slice(
+                                    Insn.First, Insn.Count)] {
+        return llvm::all_of(
+            Lifted, [&](const LowOp &Op) { return Op.Addr == DI.Addr; });
+      };
       Function.Ops.append(Insn, Ops);
       if (Control.Slot && !Insn.Intrinsic && Relocations.Addresses.empty() &&
-          Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size))
+          Relocations.Scalars.empty() && Unrelocated(Cur, Insn.Size) &&
+          AsLifted())
         Control.remember(Templates, DI, Function.Ops[Insn]);
       if (Vacant && Insn.Size <= Available && Insn.Leaves == Transfer::None &&
           Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
-          Unrelocated(Cur, Insn.Size))
+          Unrelocated(Cur, Insn.Size) && AsLifted())
         Templates.remember(*Vacant, Word, BytesHere, DI, Function.Ops[Insn],
                            Floating, Insn.Calls, Insn.Intrinsic);
       Instructions.push_back(Insn);

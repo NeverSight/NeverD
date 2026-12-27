@@ -419,7 +419,7 @@ void BlockCheck::findFlagsLiveOut() {
   const size_t Blocks = Graph.Blocks.size();
   std::vector<uint64_t> Reads(Blocks, 0), Writes(Blocks, 0), LiveIn(Blocks, 0);
   FlagsLiveOut.assign(Blocks, ~uint64_t(0));
-  const auto flagOf = [&](const NdVar &Var, uint32_t &Cell) {
+  const auto flagOf = [&](const WalkVar &Var, uint32_t &Cell) {
     unsigned Within = 0;
     return Var.isReg() && Registers.locate(Var.Offset, Cell, Within) &&
            Cell < 64 && Registers.TruthValued[Cell];
@@ -1004,12 +1004,8 @@ bool BlockCheck::checkTransfer(const LowOp &Op, const ExploredInstruction &Insn,
     return false;
   const bool Backward = (*Status >> X86RepDirectionShift) & 1;
   std::vector<LowOp> Code;
-  size_t Position = 0;
-  for (const WalkOp &Part : Function.Ops[Insn]) {
-    if (Part.Seq == Op.Seq && Part.Output == Op.Output)
-      Position = Code.size();
+  for (const WalkOp &Part : Function.Ops[Insn])
     Code.push_back(Function.Ops.expand(Insn, Part));
-  }
   auto Steps = analysis::detail::lowerStringTransfer(
       Op, *Count, Backward, Code, UINT64_MAX, kCheckTransferOperations);
   if (!Steps) {
@@ -1053,7 +1049,7 @@ bool BlockCheck::checkTransfer(const LowOp &Op, const ExploredInstruction &Insn,
 
   const auto Which = static_cast<Intrinsic>(Op.Inputs[0].Offset);
   const auto Outputs = collectLowIntrinsicOutputBindings(
-      Op, llvm::ArrayRef(Code).drop_front(Position + 1),
+      Op, llvm::ArrayRef(Code).drop_front(Op.Seq + 1),
       intrinsicOutputCount(Which));
   if (Outputs.size() != intrinsicOutputCount(Which))
     return false;
@@ -1397,7 +1393,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   for (uint32_t I = G.First; I != G.First + G.Count; ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
     for (const WalkOp &Op : Function.Ops[Insn]) {
-      auto Seen = [&](const NdVar &Var) {
+      auto Seen = [&](const WalkVar &Var) {
         if (!Var.isReg())
           return true;
         uint32_t Cell = 0;
@@ -1841,7 +1837,7 @@ int run() {
     if (Why.empty() && Function.Unread != InvalidVA)
       Why = Function.UnreadWhy;
     if (ShowOps && !Only.empty()) {
-      const auto Operand = [](const NdVar &Var) {
+      const auto Operand = [](const WalkVar &Var) {
         return (Var.isConst() ? "cst:0x"
                 : Var.isReg() ? "reg:0x"
                               : "tmp:0x") +

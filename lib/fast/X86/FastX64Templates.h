@@ -254,8 +254,7 @@ public:
         return;
       }
       for (const WalkOp &Op : Lifted)
-        if (Op.Inputs.More || Op.Addr != DI.Addr ||
-            (&Op != &Last && !Op.Output.isTemp()))
+        if (Op.Inputs.More || (&Op != &Last && !Op.Output.isTemp()))
           return;
       Entry::State Expected = Entry::Empty;
       if (!Slot->Status.compare_exchange_strong(Expected, Entry::Filling,
@@ -569,8 +568,7 @@ public:
       return;
     size_t Extra = 0;
     for (const WalkOp &Op : Ops) {
-      if (Op.Addr != DI.Addr ||
-          (Op.Output.Size > 8 && DI.Id != X86_INS_IMUL && !Extended))
+      if (Op.Output.Size > 8 && DI.Id != X86_INS_IMUL && !Extended)
         return;
       if (Op.Inputs.More) {
         if (!Extended)
@@ -719,7 +717,7 @@ private:
                                      size_t Extra = 0) const {
     static_assert(limits::kMaxX64TemplateOps <= UINT8_MAX);
     static_assert(std::is_trivially_destructible_v<WalkOp> &&
-                  std::is_trivially_destructible_v<NdVar>);
+                  std::is_trivially_destructible_v<WalkVar>);
     if (!LiftArena) {
       std::lock_guard Hold(Cache->Lock);
       LiftArena = &Cache->Arenas.emplace_back();
@@ -728,7 +726,7 @@ private:
     std::uninitialized_copy_n(Ops.begin(), Ops.size(), Data);
     llvm::MutableArrayRef<WalkOp> Copy(Data, Ops.size());
     if (Extra) {
-      NdVar *Next = LiftArena->Allocate<NdVar>(Extra);
+      WalkVar *Next = LiftArena->Allocate<WalkVar>(Extra);
       for (WalkOp &Op : Copy) {
         if (!Op.Inputs.More)
           continue;

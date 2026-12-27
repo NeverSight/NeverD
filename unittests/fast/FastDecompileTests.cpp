@@ -26,6 +26,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/OperationLimits.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -505,7 +506,8 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
     const auto Expected = B.Ops[B.Instructions.front()];
     ASSERT_EQ(Actual.size(), Expected.size());
     for (size_t I = 0; I < Actual.size(); ++I) {
-      EXPECT_EQ(Actual[I].Addr, Entries[K]);
+      EXPECT_EQ(A.Ops.expand(A.Instructions.front(), Actual[I]).Addr,
+                Entries[K]);
       EXPECT_EQ(Actual[I].expand(), Expected[I].expand());
     }
   }
@@ -557,7 +559,8 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
     const auto Expected = B.Ops[B.Instructions.front()];
     ASSERT_EQ(Actual.size(), Expected.size());
     for (size_t I = 0; I < Actual.size(); ++I)
-      EXPECT_EQ(A.Ops.expand(Insn, Actual[I]), Expected[I].expand());
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[I]),
+                B.Ops.expand(B.Instructions.front(), Expected[I]));
   };
   Check(Ways, false);
   for (size_t K = 0; K < Ways; ++K) {
@@ -618,7 +621,8 @@ TEST(FastDecompile, SharesX86LiftsWithLocalDisplacementsAndChecksRelocations) {
       const auto Expected = B.Ops[B.Instructions[I]];
       ASSERT_EQ(Actual.size(), Expected.size());
       for (size_t J = 0; J < Actual.size(); ++J)
-        EXPECT_EQ(A.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+        EXPECT_EQ(A.Ops.expand(Insn, Actual[J]),
+                  B.Ops.expand(B.Instructions[I], Expected[J]));
     }
   }
 }
@@ -688,7 +692,8 @@ TEST(FastDecompile, SharedMemoryLiftsBindTheLocalPCAndKeepFixedAddresses) {
       auto Actual = X.Ops[Insn], Expected = Y.Ops[Y.Instructions[I]];
       ASSERT_EQ(Actual.size(), Expected.size());
       for (size_t J = 0; J < Actual.size(); ++J)
-        EXPECT_EQ(X.Ops.expand(Insn, Actual[J]), Expected[J].expand());
+        EXPECT_EQ(X.Ops.expand(Insn, Actual[J]),
+                  Y.Ops.expand(Y.Instructions[I], Expected[J]));
     }
     if (ExpectSharedLift && X.Instructions[1].Calls) {
       const va_t Site = X.Instructions[1].Address;
@@ -1202,7 +1207,7 @@ void checkDirectTransfers(Arch Machine, va_t Entry) {
         const auto Expected = B.Ops[Y];
         ASSERT_EQ(Ops.size(), Expected.size());
         for (size_t J = 0; J < Ops.size(); ++J)
-          EXPECT_EQ(A.Ops.expand(X, Ops[J]), Expected[J].expand());
+          EXPECT_EQ(A.Ops.expand(X, Ops[J]), B.Ops.expand(Y, Expected[J]));
       }
     }
   }
@@ -1321,7 +1326,7 @@ TEST(FastDecompile, ReusedMemoryOperandsMatchEveryDecodedOccurrence) {
         ASSERT_EQ(Actual.size(), Expected.size());
         for (size_t K = 0; K < Actual.size(); ++K)
           EXPECT_EQ(A.Ops.expand(A.Instructions[J], Actual[K]),
-                    Expected[K].expand());
+                    B.Ops.expand(B.Instructions[J], Expected[K]));
       }
     }
   }
@@ -4441,19 +4446,15 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   fast::WalkOperations Ops;
   LowOp Wide;
   Wide.Opcode = NdOp::INTRINSIC;
-  Wide.Addr = 0x401020;
-  Wide.Seq = 7;
   Wide.Output = NdVar::tmp(4, 8);
   Wide.addInput(NdVar::cst(17, 4));
   Wide.addInput(NdVar::reg(8, 8));
   while (Wide.NumInputs < kLowOperationInputs)
-    Wide.addInput(NdVar::dataAddress(0x500000 + Wide.NumInputs, 8, 0x500000));
+    Wide.addInput(NdVar::dataAddress(0x500000 + Wide.NumInputs, 8));
   LowOp Atomic;
   Atomic.Opcode = NdOp::ATOMIC_CMPXCHG;
   Atomic.MemoryOrdering = NdMemoryOrdering::AcquireRelease;
   Atomic.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
-  Atomic.Addr = Wide.Addr;
-  Atomic.Seq = Wide.Seq + 1;
   Atomic.Output = NdVar::tmp(12, 8);
   Atomic.addInput(NdVar::reg(16, 8));
   Atomic.addInput(NdVar::tmp(4, 8));
@@ -4512,6 +4513,51 @@ TEST(FastDecompile, RetainsWideOperandsAcrossWalkChunksAndReuse) {
   EXPECT_EQ(Ops.size(), 1u);
   EXPECT_EQ(Ops.offset(Reused), 0u);
   EXPECT_EQ(Ops[Reused].front().expand(), Atomic);
+}
+
+// A branch and the instruction in its delay slot are read as one, whose
+// operations are of two addresses: the results an intrinsic in the slot
+// leaves are gathered from its own operations, not from the branch's.
+TEST(FastDecompile, KeepsWhichOperationsBelongToTheDelaySlot) {
+  fast::ExploredInstruction Branch;
+  Branch.Address = 0x401000;
+  Branch.Size = 8;
+  Branch.SlotAt = 4;
+  std::vector<LowOp> Lifted(4);
+  Lifted[0].Opcode = NdOp::COPY;
+  Lifted[0].Output = NdVar::tmp(0, 4);
+  Lifted[0].addInput(NdVar::reg(8, 4));
+  Lifted[1].Opcode = NdOp::INTRINSIC;
+  Lifted[1].Output = NdVar::tmp(16, 4);
+  Lifted[1].addInput(NdVar::cst(17, 4));
+  Lifted[2].Opcode = NdOp::COPY;
+  Lifted[2].Output = NdVar::reg(12, 4);
+  Lifted[2].addInput(NdVar::tmp(16, 4));
+  Lifted[3].Opcode = NdOp::COPY;
+  Lifted[3].Output = NdVar::reg(16, 4);
+  Lifted[3].addInput(NdVar::tmp(0, 4));
+  for (size_t I = 0; I < Lifted.size(); ++I) {
+    const bool InSlot = I == 1 || I == 2;
+    Lifted[I].Addr = Branch.Address + (InSlot ? Branch.SlotAt : 0);
+    Lifted[I].Seq = static_cast<int>(I);
+  }
+  Branch.Count = static_cast<uint32_t>(Lifted.size());
+
+  fast::WalkOperations Ops;
+  Ops.append(Branch, Lifted);
+  const auto Kept = Ops[Branch];
+  ASSERT_EQ(Kept.size(), Lifted.size());
+  for (size_t I = 0; I < Lifted.size(); ++I) {
+    EXPECT_EQ(Kept[I].InDelaySlot, I == 1 || I == 2);
+    EXPECT_EQ(Ops.expand(Branch, Kept[I]), Lifted[I]);
+  }
+  const auto Results =
+      collectLowIntrinsicOutputBindings(Kept[1], Kept.drop_front(2), 2);
+  ASSERT_EQ(Results.size(), 1u);
+  EXPECT_EQ(Results.front(), fast::WalkVar(NdVar::tmp(16, 4)));
+
+  Ops.replaceLast(Branch, LowOp());
+  EXPECT_FALSE(Ops[Branch].back().InDelaySlot);
 }
 
 // A store straddling two saved values invalidates both, including the one
@@ -10190,7 +10236,8 @@ TEST(FastDecompile, SharedScalarOccurrencesKeepTheirOwnAddressesAndLiveness) {
       ASSERT_LT(At, Seen.size());
       EXPECT_FALSE(Seen[At]);
       Seen[At] = true;
-      EXPECT_EQ(A.Ops.expand(Insn, Actual[K]), Expected[K].expand());
+      EXPECT_EQ(A.Ops.expand(Insn, Actual[K]),
+                B.Ops.expand(B.Instructions[I], Expected[K]));
     }
   }
 }
