@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tarfile
@@ -109,7 +110,9 @@ class PackageCliTests(unittest.TestCase):
                      for p in (payload / "bin").rglob("*") if p.is_file()}
             self.assertEqual(files, {"neverd.exe", "libsample.dll", "libsample.so",
                                      "libsample.dylib", "sdk/marker", "licenses/marker",
-                                     "skills/neverd-cli/SKILL.md"})
+                                     "skills/neverd-cli/SKILL.md",
+                                     "skills/neverd-cli/references/feature-map.md",
+                                     "skills/neverd-cli/references/local-workflows.md"})
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
@@ -142,35 +145,58 @@ class PackageCliTests(unittest.TestCase):
                 with mock.patch.object(pack.os, "access", return_value=False):
                     pack.verify_standalone(payload, platform_id)
 
+    def test_skill_local_references_exist(self):
+        bundle = Path(pack.__file__).resolve().parents[1] / "resources/skills/neverd-cli"
+        entry = (bundle / "SKILL.md").read_text(encoding="utf-8")
+        links = re.findall(r"\]\((references/[^)]+)\)", entry)
+        self.assertTrue(links)
+        for link in links:
+            self.assertTrue((bundle / link).is_file(), link)
+        self.assertEqual(set(links), {p.relative_to(bundle).as_posix()
+                                      for p in (bundle / "references").glob("*.md")})
+
     def test_all_cli_archives_contain_the_skill(self):
-        relative = Path("skills/neverd-cli/SKILL.md")
+        relative = Path("skills/neverd-cli")
         canonical = Path(pack.__file__).resolve().parents[1] / "resources" / relative
-        expected = canonical.read_bytes()
+        expected = {p.relative_to(canonical): p.read_bytes()
+                    for p in canonical.rglob("*.md")}
+        self.assertIn(Path("SKILL.md"), expected)
+        self.assertIn(Path("references/feature-map.md"), expected)
+        self.assertIn(Path("references/local-workflows.md"), expected)
         for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
                             "windows-x64", "windows-arm64"):
-            for staged in (False, True):
+            for staged in ("none", "complete", "legacy"):
                 with self.subTest(platform=platform_id, staged=staged), \
                         tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     prefix = root / "stage"
                     cli = "neverd.exe" if platform_id.startswith("windows-") else "neverd"
                     write_exe(prefix / "bin" / cli)
-                    content = expected
-                    if staged:
+                    content = expected.copy()
+                    if staged != "none":
                         skill = prefix / "bin" / relative
-                        skill.parent.mkdir(parents=True)
-                        content += b"\n<!-- staged version -->\n"
-                        skill.write_bytes(content)
+                        skill.mkdir(parents=True)
+                        if staged == "complete":
+                            content = {p: data + b"\n<!-- staged version -->\n"
+                                       for p, data in expected.items()}
+                            for path, data in content.items():
+                                destination = skill / path
+                                destination.parent.mkdir(parents=True, exist_ok=True)
+                                destination.write_bytes(data)
+                        else:
+                            (skill / "SKILL.md").write_bytes(b"legacy entrypoint")
                     archive = pack.package_cli(source=prefix, release_id="test",
                                                output=root / "dist", platform_id=platform_id,
                                                verify=False)
                     member = f"{pack.payload_root_name('test', platform_id)}/bin/{relative.as_posix()}"
                     if platform_id.startswith("windows-"):
                         with zipfile.ZipFile(archive) as zipped:
-                            self.assertEqual(zipped.read(member), content)
+                            for path, data in content.items():
+                                self.assertEqual(zipped.read(f"{member}/{path.as_posix()}"), data)
                     else:
                         with tarfile.open(archive) as tar:
-                            self.assertEqual(tar.extractfile(member).read(), content)
+                            for path, data in content.items():
+                                self.assertEqual(tar.extractfile(f"{member}/{path.as_posix()}").read(), data)
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja")
                          and (shutil.which("cc") or shutil.which("cl")),
@@ -185,8 +211,9 @@ class PackageCliTests(unittest.TestCase):
             module.parent.mkdir()
             shutil.copy2(repo / "cmake/NeverDCliSkill.cmake", module)
             skill = root / "resources" / relative
-            skill.parent.mkdir(parents=True)
-            skill.write_bytes(expected)
+            shutil.copytree((repo / "resources" / relative).parent, skill.parent)
+            reference = skill.parent / "references/feature-map.md"
+            expected_reference = reference.read_bytes()
             (root / "main.c").write_text("int main(void) { return 0; }\n")
             (root / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
@@ -208,19 +235,27 @@ class PackageCliTests(unittest.TestCase):
                     build = root / ("build-" + generator.replace(" ", "-"))
                     install = root / ("install-" + generator.replace(" ", "-"))
                     skill.write_bytes(expected)
+                    reference.write_bytes(expected_reference)
                     cmake("-S", root, "-B", build, "-G", generator)
                     cmake("--build", build, "--config", "Release", "--target", "neverd")
                     staged = build / "bin" / config_dir / relative
                     self.assertEqual(staged.read_bytes(), expected)
+                    staged_reference = staged.parent / "references/feature-map.md"
+                    self.assertEqual(staged_reference.read_bytes(), expected_reference)
                     changed = expected + b"\n<!-- updated -->\n"
                     skill.write_bytes(changed)
+                    reference.write_bytes(changed)
                     cmake("--build", build, "--config", "Release", "--target", "neverd")
                     self.assertEqual(staged.read_bytes(), changed)
+                    self.assertEqual(staged_reference.read_bytes(), changed)
                     staged.unlink()
+                    staged_reference.unlink()
                     cmake("--build", build, "--config", "Release", "--target", "neverd")
                     self.assertEqual(staged.read_bytes(), changed)
                     cmake("--install", build, "--config", "Release", "--prefix", install)
                     self.assertEqual((install / "bin" / relative).read_bytes(), changed)
+                    self.assertEqual(staged_reference.read_bytes(), changed)
+                    self.assertEqual((install / "bin" / relative.parent / "references/feature-map.md").read_bytes(), changed)
 
     def test_verify_rejects_harness_aliases_and_qt_network(self):
         with tempfile.TemporaryDirectory() as directory:

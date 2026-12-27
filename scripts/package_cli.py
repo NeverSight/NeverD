@@ -918,15 +918,21 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         for path in macho_files:
             sign_macos(path)
 
-    # Prefer the skill staged with the input executable. Older staged layouts
-    # can be packaged using the current source tree's portable guide.
-    relative_skill = Path("skills/neverd-cli/SKILL.md")
+    # Keep the entrypoint and its references from one complete skill bundle.
+    # Never mix a legacy staged entrypoint with a newer tree's references.
+    relative_skill = Path("skills/neverd-cli")
+    canonical = repo / "resources" / relative_skill
+    documents = sorted(path.relative_to(canonical) for path in canonical.rglob("*.md")
+                       if path.is_file())
+    if Path("SKILL.md") not in documents:
+        raise FileNotFoundError(f"missing CLI skill in {canonical}")
     skill = source_bin / relative_skill
-    if not skill.is_file():
-        skill = repo / "resources" / relative_skill
-    destination = dest_bin / relative_skill
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(skill, destination)
+    if not all((skill / path).is_file() for path in documents):
+        skill = canonical
+    for path in documents:
+        destination = dest_bin / relative_skill / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(skill / path, destination)
 
 
 def write_archive(payload: Path, archive: Path, platform_id: str) -> None:
