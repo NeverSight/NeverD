@@ -28082,8 +28082,11 @@ This offline check extends the [counted TCP input](linux-network-contracts.md#co
 one peer at a time. It checks the complete native and raw call prefixes and
 guarded guest results, including a negative control that moves the failure
 run by omitting `after_connections`. A second case checks that successful
-retries preserve `errno` after a refusal. It keeps one socket alive via
-`dup` while reusing its FD for the same peer. Both `send` and `syscall`
+retries preserve `errno` after a refusal. It reads X0 and the thread's
+`errno` at the import thunk's return instruction, before the caller resumes.
+Only completed calls may produce these observations. Removing them must
+leave the entire original report unchanged. The caller keeps one socket
+alive via `dup` while reusing its FD for the same peer. Both `send` and `syscall`
 must stay pending with bytes supplied only to the other socket, then return
 the byte count once the selected stream has its own input.
 

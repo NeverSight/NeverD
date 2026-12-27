@@ -60,8 +60,9 @@ def replay(probe, fixture, backend, directory):
     report = directory / "report.json"
     buffer = 0x20000000
     size = 9 * 8
+    tls_read = {"register": "tpidr_el0", "offset": 16, "size": 4}
 
-    def run(entry, mode, network, words, diagnostic, *, errno, returned, clock=None):
+    def run(entry, mode, network, words, diagnostic, *, errno, returned, clock=None, observe=None):
         options = {
             "backend": backend, "linux_files": {"files": []},
             "linux_network": network,
@@ -70,12 +71,14 @@ def replay(probe, fixture, backend, directory):
                 "initialize": False, "libraries": {"libc.so": ["connect"]},
                 "memory": [{"address": buffer, "size": 4096, "bytes_hex": "a5" * size}],
                 "read_memory": [{"address": buffer, "size": size}],
-                "read_register_memory": [{"register": "tpidr_el0", "offset": 16, "size": 4}],
+                "read_register_memory": [tls_read],
                 "observe_memory_on_failure": True,
             },
         }
         if clock is not None:
             options["linux_time"] = clock
+        if observe is not None:
+            options["android"]["observe_execution"] = observe
         request.write_text(json.dumps(options), encoding="utf-8")
         proc = subprocess.run([probe, fixture, "android-aarch64-api28-v1", request, report],
                               stderr=subprocess.PIPE, text=True)
@@ -122,7 +125,7 @@ def replay(probe, fixture, backend, directory):
         check_prefix(before, after, operation, result)
         before = after
 
-    def stream(mode, connections, diagnostic):
+    def stream(mode, connections, diagnostic, *, observe=None):
         network = {
             "connections": connections,
             "tcp_connect_failures": {"errno": 111, "count": 1, "after_connections": 0},
@@ -130,7 +133,8 @@ def replay(probe, fixture, backend, directory):
         # Both successful connects reuse the refused FD. The fixture records
         # that reuse only after the second success and returns 5 after sending.
         words = [1, 1] if len(connections) == 2 else []
-        return run("network_stream_identity", mode, network, words, diagnostic, errno=111, returned=5)
+        return run("network_stream_identity", mode, network, words, diagnostic,
+                   errno=111, returned=5, observe=observe)
 
     for mode in range(4):
         # A dup keeps the first stream alive when its FD is recycled. Even
@@ -139,8 +143,26 @@ def replay(probe, fixture, backend, directory):
         connections = [dict(peers[0]), dict(peers[0])]
         connections[1 - selected]["expected_send_hex"] = "00ff"
         retry = stream(mode, [], exhausted(2, peers[0]))
-        reuse = stream(mode, connections[:1], missing_peer(3, 1, peers[0]))
+        missing = missing_peer(3, 1, peers[0])
+        reuse = stream(mode, connections[:1], missing)
         check_prefix(retry, reuse, "connect", 0)
+
+        # The import thunk executes RET immediately after SVC. Read X0 and
+        # errno before the caller can change them. The third call is pending.
+        pc = int(retry["android"]["native_calls"][-1]["pc"], 16) + 4
+        watched = stream(mode, connections[:1], missing, observe={
+            "pcs": [pc], "limit": 2, "read_register_memory": [dict(tls_read, pc=pc)],
+        })
+        android = watched["android"]
+        records = android.pop("execution_observations")
+        actual = [(int(r["pc"], 16), r["registers"][0], r["memory"]) for r in records]
+        tls = android["memory"][1:]
+        expected = [(pc, "ffffffffffffffff", tls), (pc, "0", tls)]
+        if android.pop("execution_observations_truncated") or actual != expected:
+            raise AssertionError(f"{fixture.name}: expected connect returns {expected}, got {actual}")
+        if watched != reuse:
+            raise AssertionError(f"{fixture.name}: observing connect returns changed the replay")
+
         pending = stream(mode, connections, insufficient_send(0, 2, 0, selected))
         check_prefix(reuse, pending, "connect", 0)
         connections[selected]["expected_send_hex"] = "00ff"
