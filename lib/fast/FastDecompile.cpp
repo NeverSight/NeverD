@@ -4892,8 +4892,14 @@ llvm::Error run(const BinaryImage &Image,
             !S.ResultUnknown && S.ResultFrom.empty() &&
             S.SlotResultFrom.empty());
   };
+  uint64_t CodeBytes = 0;
+  for (const Segment *S : Image.getExecutableSegments())
+    CodeBytes += S->Data.size();
   const unsigned Threads =
-      CalledFunctions ? 1 : std::numeric_limits<unsigned>::max();
+      CalledFunctions ? 1
+                      : static_cast<unsigned>(std::min<uint64_t>(
+                            CodeBytes / fast::limits::kCodeBytesPerWorker + 1,
+                            workerThreadCount()));
 
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
@@ -4938,6 +4944,7 @@ llvm::Error run(const BinaryImage &Image,
   size_t SingleWalkCount = Count;
   const auto Schedule = [&](auto Work) {
     if (Todo.size() != Count || CalledFunctions ||
+        Threads < workerThreadCount() ||
         Count < neverd::limits::kMinParallelIRWorkItems) {
       // A full visit always uses entry order. Only a subset needs a
       // separate array of weights.
@@ -4979,9 +4986,6 @@ llvm::Error run(const BinaryImage &Image,
   bool Independent = false;
   // What a pass read that the next can start from. A bounded view reads few
   // functions, and the walk is of operations.
-  uint64_t CodeBytes = 0;
-  for (const Segment *S : Image.getExecutableSegments())
-    CodeBytes += S->Data.size();
   KeptReadings Readings(Only || Walk ? 0 : Count, keptBound(CodeBytes));
   // The register cells below 64 each function or what it calls may write.
   std::vector<uint64_t> Writes(Count);

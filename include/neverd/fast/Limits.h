@@ -95,6 +95,10 @@ inline constexpr size_t kMostPackedTimes = 5;
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 
+/// Code for each worker of a small image. One more costs what reading a few
+/// functions does: a stack and tables of its own.
+inline constexpr uint64_t kCodeBytesPerWorker = 4096;
+
 /// Amortize dispatching independent index builds on large inventories.
 inline constexpr size_t kMinParallelIndexFunctions = 256;
 
