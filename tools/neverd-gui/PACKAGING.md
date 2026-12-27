@@ -145,6 +145,13 @@ references. The `wasm`, `cil`, `bytecode`, `bytecode-observe`, `sigmaker` and
 `bench` commands are part of `neverd`. Use `emulate --options-file` for a
 file-based process request. Keep the matching runtime libraries and the skill
 tree when moving or updating an installation.
+On macOS, pass the whole build or installation prefix, not an isolated copy
+of `bin/`. The packager resolves dependencies in the original layout, including
+the engine under `NeverD.app/Contents/Frameworks/` and the matching ICU data
+library for the Web archive reader. Standalone commands use their local
+libraries without keeping search paths into the app or build machine.
+Re-signing preserves existing engine-host entitlements; it does not enable
+a missing virtualization backend.
 Windows CLI archives include the MSVC runtime DLLs imported by their binaries,
 matched to the target x64 or ARM64 architecture. The CMake target passes the
 compiler's redistributable directories to the packager. Direct invocation on

@@ -407,6 +407,96 @@ class PackageCliTests(unittest.TestCase):
                         pack.verify_standalone(payload, "linux-x86_64")
                     path.unlink()
 
+    def test_macos_repair_preserves_existing_engine_host_entitlements_only(self):
+        with mock.patch.object(pack, "is_macho", return_value=True), \
+                mock.patch.object(pack.shutil, "which", return_value="/usr/bin/codesign"), \
+                mock.patch.object(pack.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as codesign:
+            for name in ("neverd", "neverd-worker", "neverd-mcp", "neverd-web-mcp",
+                         "neverd-plugin-host", "libneverd.dylib"):
+                with self.subTest(name=name):
+                    pack.sign_macos(Path(name))
+                    command = codesign.call_args.args[0]
+                    self.assertEqual("--preserve-metadata=entitlements" in command,
+                                     name in {"neverd", "neverd-worker", "neverd-mcp"})
+                    self.assertNotIn("--entitlements", command)
+            codesign.return_value = subprocess.CompletedProcess([], 1, stderr="signing refused")
+            with self.assertRaisesRegex(SystemExit, "signing refused"):
+                pack.sign_macos(Path("neverd"))
+
+    @unittest.skipIf(sys.platform == "win32", "requires ordinary POSIX symbolic links")
+    def test_macos_keeps_dylib_names_used_by_the_web_archive_reader(self):
+        # The loader asks for .77, even when the build machine's ICU symlinks
+        # point to .77.1. An archive must work without that installation.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prefix = root / "build"
+            libs = root / "icu" / "lib"
+            libs.mkdir(parents=True)
+            write_exe(prefix / "bin" / "neverd")
+            write_exe(prefix / "bin" / "libneverd.dylib")
+            for stem in ("libicuuc", "libicudata"):
+                real = libs / f"{stem}.77.1.dylib"
+                real.write_bytes(stem.encode())
+                (libs / f"{stem}.77.dylib").symlink_to(real.name)
+            uc = str(libs / "libicuuc.77.dylib")
+            deps = {"neverd": ["@rpath/libneverd.dylib"],
+                    "libneverd.dylib": [uc],
+                    "libicuuc.77.1.dylib": ["@loader_path/libicudata.77.dylib"]}
+            payload = root / "payload"
+            with mock.patch.object(pack, "is_macho", return_value=True), \
+                    mock.patch.object(pack, "macho_rpaths", return_value=[]), \
+                    mock.patch.object(pack, "macho_dependencies", side_effect=lambda p: deps.get(p.name, [])), \
+                    mock.patch.object(pack, "rewrite_macos"), mock.patch.object(pack, "sign_macos"):
+                pack.stage_payload(prefix, payload, "macos-arm64")
+            output = payload / "bin"
+            for stem in ("libicuuc", "libicudata"):
+                library = output / f"{stem}.77.dylib"
+                self.assertTrue(library.is_file(), library)
+                self.assertFalse(library.is_symlink())
+                self.assertEqual(library.read_bytes(), stem.encode())
+            self.assertEqual(pack.bundled_loader_path(output / "libneverd.dylib", uc, output),
+                             "@loader_path/libicuuc.77.dylib")
+
+    def test_macos_desktop_engine_is_rebased_for_cli_and_services(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            desktop = root / "installed desktop"
+            frameworks = desktop / "NeverD.app/Contents/Frameworks"
+            engine = "libneverd.dylib"
+            relative = "@loader_path/../NeverD.app/Contents/Frameworks/" + engine
+            hosts = ("neverd", "neverd-worker", "neverd-mcp")
+            for host in hosts:
+                write_exe(desktop / "bin" / host)
+            write_exe(frameworks / engine, b"engine")
+            write_exe(frameworks / "libicuuc.77.dylib", b"icu")
+            write_exe(frameworks / "unrelated.dylib")
+            deps = {name: [relative] for name in hosts}
+            deps[engine] = ["@rpath/libicuuc.77.dylib"]
+            payload = root / "payload"
+            with mock.patch.object(pack, "is_macho", return_value=True), \
+                    mock.patch.object(pack, "macho_rpaths", return_value=[]), \
+                    mock.patch.object(pack, "macho_dependencies", side_effect=lambda p: deps.get(p.name, [])), \
+                    mock.patch.object(pack, "rewrite_macos"), mock.patch.object(pack, "sign_macos"):
+                pack.stage_payload(desktop, payload, "macos-arm64")
+            output = payload / "bin"
+            self.assertEqual({p.name for p in output.iterdir()},
+                             {*hosts, engine, "libicuuc.77.dylib", "skills"})
+            for host in hosts:
+                self.assertEqual(pack.bundled_loader_path(output / host, relative, output),
+                                 "@loader_path/" + engine)
+
+    def test_macos_standalone_drops_build_and_desktop_search_paths(self):
+        binary = Path("bin/neverd-mcp")
+        stale = ["/Users/builder/project/build/bin",
+                 "@loader_path/../NeverD.app/Contents/Frameworks"]
+        with mock.patch.object(pack, "is_macho", return_value=True), \
+                mock.patch.object(pack, "macho_dependencies", return_value=[]), \
+                mock.patch.object(pack, "macho_rpaths", return_value=[*stale, "@loader_path"]), \
+                mock.patch.object(pack.subprocess, "run") as run:
+            pack.rewrite_macos(binary, binary.parent)
+        self.assertCountEqual([call.args[0] for call in run.call_args_list],
+                              [["install_name_tool", "-delete_rpath", item, str(binary)] for item in stale])
+
     def test_verify_rejects_macos_qt_network_dependency(self):
         with tempfile.TemporaryDirectory() as directory:
             payload = Path(directory) / "payload"
