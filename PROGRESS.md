@@ -1,5 +1,13 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-27T01:05:00Z
+
+- Static review sampled the merged [CLI packaging maintenance #3248](https://github.com/NeverSight/NeverD/pull/3248) and its test registration. The regression test now runs from both module and direct invocation, and the package script avoids repeatedly resolving the same dependency paths. The earlier isolated packaging tests and microbenchmarks are not current native product or runtime acceptance.
+- Dev [a1b2219c](https://github.com/NeverSight/NeverD/commit/a1b2219c88a2b50a7922bf251eb17fea8391b0ca) has no listed exact-head Actions run. Comparison with the prior source snapshot returned 180 commits and the first 300 changed paths; this is a bounded review, not a whole-repository scan.
+- GitHub search indexed 61 open issues and one open draft PR [#3242](https://github.com/NeverSight/NeverD/pull/3242). Since the previous snapshot, 32 non-snapshot PR openings, 31 non-snapshot merges, no closed-unmerged PRs, and no issue openings/closures were indexed. Documentation-only #3216 is excluded; direct commits are separate.
+- Suggested priorities: (1) restore a native build/test environment and reconcile discovered versus executed tests per configuration; (2) validate CLI packaging on each supported native host; (3) retain separate evidence for end-to-end application performance and ordinary packaging microbenchmarks.
+- No new product patch, build, test, benchmark or manual CI in this static review.
+
 ## Current snapshot — 2026-12-26T01:00:00Z
 
 - Reviewed the current updater metadata parser and shared checksum header at dev `12352944`. The release fallback selects the direct asset download URL, while malformed metadata types are handled through the existing error boundary. The checksum helper is shared. Existing [#3210](https://github.com/NeverSight/NeverD/pull/3210), [#3211](https://github.com/NeverSight/NeverD/pull/3211), [#3212](https://github.com/NeverSight/NeverD/pull/3212), [#3214](https://github.com/NeverSight/NeverD/pull/3214), and [#3215](https://github.com/NeverSight/NeverD/pull/3215) are merged maintenance changes; no new product patch was prepared in this static review.
@@ -3138,3 +3146,7 @@ See the 2026-12-06T01:03:10Z static review and existing CI snapshot above. No pr
 ## 2026-12-26 — static review
 
 - See the current snapshot above for the scoped findings, existing CI, and pending validation.
+
+## 2026-12-27 — static review
+
+- See the current snapshot for the bounded review, existing CI and pending validation.
