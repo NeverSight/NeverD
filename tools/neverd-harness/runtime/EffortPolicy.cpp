@@ -502,6 +502,7 @@ void HarnessLoop::configureReadTrial() {
         LocalRead->trackDiscourse(graph);
         ReadBinding = graph && policy["readBinding"] == true;
         ReadCitation = ReadBinding && policy["readCitation"] == true;
+        ReadAnchor = ReadCitation && policy["readAnchor"] == true;
       }
     }
   }

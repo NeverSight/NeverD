@@ -138,6 +138,10 @@ def terminal(tui, root, columns=125, language="en", rows=40, *, project="book"):
             finally:
                 if process.poll() is None:
                     process.kill()
+            if sys.platform == "darwin":
+                # Restoring ICANON sets PENDIN on Darwin. A readiness poll
+                # lets the kernel process it without reading or flushing input.
+                select.select([slave], [], [], 0)
             assert termios.tcgetattr(slave) == previous, "The TUI left its terminal in raw mode"
     finally:
         os.close(slave)
@@ -206,9 +210,11 @@ def exercise(tui, cli, root, server):
         view.expect("COPPER noted.")
         print(f"Restored prior assistant reply from saved session {session_id}.", flush=True)
         if os.name == "nt":
+            from windows_terminal import encode_text
+
             # ConPTY hosts the console and negotiates VT mode itself. Ctrl-N
             # and F5 work with either answer to the bracketed-paste query.
-            view.write(question.encode().replace(b"\n", b"\x0e") + F5)
+            view.write(encode_text(question.replace("\n", "\x0e")) + F5)
         else:
             assert view.paste_query, "The TUI did not query bracketed-paste support"
             view.write(b"\x1b[?2004;1$y")

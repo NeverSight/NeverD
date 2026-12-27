@@ -272,6 +272,32 @@ private slots:
     QCOMPARE(read->conclusion("C", true).Status, V::Unknown);
   }
 
+  void citationAnchorUsesTheQuestionNotTheSelectedRow() {
+    using V = ReadCheck::Verdict;
+    const auto question = u"Use read_project_file on chart. Give only dye "
+                          u"where id = \"00.7\".";
+    auto read = ReadCheck::parseRelation(question, {});
+    QVERIFY(read);
+    read->trackDiscourse(true);
+    QVERIFY(read->citationAnchor().isEmpty());
+    QVERIFY(read->observe("one", "chart",
+                          "dye,n,id\r\nMint,6,7\r\nGold,1,\"00.7\""));
+    const auto anchor = read->citationAnchor();
+    QVERIFY(anchor.contains("[[cite:<record>|id|00.7|dye|<value>]]"));
+    QVERIFY(!anchor.contains("Mint") && !anchor.contains("Gold"));
+    auto other = ReadCheck::parseRelation(question, {});
+    QVERIFY(other);
+    other->trackDiscourse(true);
+    QVERIFY(other->observe("two", "chart", "dye,n,id\nAqua,6,00.7\nRose,1,7"));
+    QCOMPARE(other->citationAnchor(), anchor);
+    QCOMPARE(read->citedConclusion("Gold", "3|id|00.7|dye|Gold").Status,
+             V::Match);
+    for (const auto &bad :
+         {"2|id|00.7|dye|Gold", "3|id|0.7|dye|Gold", "3|dye|00.7|id|Gold",
+          "3|id|00.7|dye|Mint", "03|id|00.7|dye|Gold"})
+      QCOMPARE(read->citedConclusion("Gold", bad).Status, V::Unknown);
+  }
+
   void citationBindsThePublicAnswerToTheSelectedRecord() {
     using V = ReadCheck::Verdict;
     auto read = ReadCheck::parseRelation(

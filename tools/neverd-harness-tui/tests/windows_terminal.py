@@ -10,6 +10,7 @@ from ctypes import wintypes as w
 import msvcrt
 import os
 import queue
+import struct
 import subprocess
 import threading
 
@@ -124,6 +125,10 @@ def launch(command, cwd, console):
                                  ctypes.sizeof(w.HANDLE), None, None))
         startup = StartupInfoEx()
         startup.startup.cb = ctypes.sizeof(startup)
+        # Without explicit null handles, Windows can duplicate CTest's
+        # redirected streams even when handle inheritance is disabled.
+        # Let ConPTY populate all three (microsoft/terminal#11276).
+        startup.startup.flags = subprocess.STARTF_USESTDHANDLES
         startup.attributes = ctypes.cast(attributes, w.LPVOID)
         info = ProcessInfo()
         argv = [os.fspath(value) for value in command]
@@ -138,6 +143,21 @@ def launch(command, cwd, console):
         yield process
     finally:
         process.close()
+
+
+def encode_text(text):
+    # Some ConPTY hosts turn non-BMP UTF-8 input into Alt+numpad keys
+    # with no UnicodeChar. Send those scalars as Win32 input events, one
+    # press and release per UTF-16 unit (CSI Vk;Sc;Uc;Kd;Cs;Rc _).
+    data = bytearray()
+    for char in text:
+        if ord(char) <= 0xffff:
+            data.extend(char.encode())
+            continue
+        for unit in struct.unpack("<HH", char.encode("utf-16-le")):
+            for down in (1, 0):
+                data.extend(f"\x1b[0;0;{unit};{down};0;1_".encode("ascii"))
+    return bytes(data)
 
 
 class WindowsTerminal:
@@ -209,8 +229,7 @@ def windows_terminal(command, cwd, columns, rows):
             check_hresult(create_console(Coord(columns, rows), msvcrt.get_osfhandle(input_r),
                                          msvcrt.get_osfhandle(output_w), 0, ctypes.byref(console)))
             with launch(command, cwd, console) as process:
-                # conhost owns its ends now. STARTF_USESTDHANDLES and process
-                # handle inheritance stay disabled so the child sees the console.
+                # conhost owns its ends now.
                 input_read.close()
                 output_write.close()
                 writer.start()
