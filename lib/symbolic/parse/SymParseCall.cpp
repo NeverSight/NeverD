@@ -52,6 +52,18 @@ uint64_t readHexWord(const char *Digits) {
          readEightHexDigits(Digits + 8);
 }
 
+// The lexer has validated these digits. Reduce adjacent digits to
+// pairs and then quads. Neither sum can carry into the next byte or
+// halfword: the maximum values are 99 and 9999 respectively.
+uint32_t readEightDecimalDigits(const char *Digits) {
+  const uint64_t V =
+      llvm::support::endian::read64be(Digits) & UINT64_C(0x0f0f0f0f0f0f0f0f);
+  const uint64_t Pairs = (10 * (V >> 8) + V) & UINT64_C(0x00ff00ff00ff00ff);
+  const uint64_t Quads =
+      (100 * (Pairs >> 16) + Pairs) & UINT64_C(0x0000ffff0000ffff);
+  return uint32_t(Quads >> 32) * 10000 + uint32_t(Quads);
+}
+
 SymRef literalValue(SymContext &Ctx, const Token &N, uint32_t W) {
   if (N.Radix == 10) {
     // The lexer already established every digit. A group of up to 19
@@ -59,9 +71,15 @@ SymRef literalValue(SymContext &Ctx, const Token &N, uint32_t W) {
     // including when a #width suffix narrows a much larger number.
     constexpr size_t ChunkDigits = 19;
     constexpr uint64_t ChunkRadix = 10000000000000000000ULL;
-    auto Digits = N.Digits;
+    // Each omitted decimal place carries a factor 10^W, divisible by 2^W.
+    auto Digits = N.Digits.take_back(W);
     auto Take = [&](size_t Count) {
       uint64_t Chunk = 0;
+      while (Count >= 8) {
+        Chunk = Chunk * 100000000 + readEightDecimalDigits(Digits.data());
+        Digits = Digits.drop_front(8);
+        Count -= 8;
+      }
       for (char Digit : Digits.take_front(Count))
         Chunk = Chunk * 10 + (Digit - '0');
       Digits = Digits.drop_front(Count);
@@ -75,12 +93,22 @@ SymRef literalValue(SymContext &Ctx, const Token &N, uint32_t W) {
         First = First * ChunkRadix + Take(ChunkDigits);
       return Ctx.mkConst(W, First);
     }
-    llvm::APInt V(W, First);
+    // Each radix step grows the accumulator by at most one limb.
+    // Fuse the multiply and add, retaining only limbs that can reach W.
+    // APInt discards any unused bits of the final limb.
+    const unsigned Limit = llvm::APInt::getNumWords(W);
+    llvm::SmallVector<uint64_t, 8> Words;
+    Words.resize_for_overwrite(
+        std::min<size_t>(Limit, 1 + Digits.size() / ChunkDigits));
+    Words.front() = First;
+    unsigned Used = 1;
     while (!Digits.empty()) {
-      V *= ChunkRadix;
-      V += Take(ChunkDigits);
+      const unsigned Next = std::min(Used + 1, Limit);
+      llvm::APInt::tcMultiplyPart(Words.data(), Words.data(), ChunkRadix,
+                                  Take(ChunkDigits), Used, Next, false);
+      Used = Next;
     }
-    return Ctx.mkConst(V);
+    return Ctx.mkConst(llvm::APInt(W, Words));
   }
 
   // Binary and hexadecimal digits occupy fixed bit positions. The lexer has

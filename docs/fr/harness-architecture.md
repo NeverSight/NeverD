@@ -120,6 +120,10 @@ Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation d
 
 **Nouveaux cas, 4 séries (lecture séquentielle → référence préremplie).** Sur 128 paires, les réponses exactes passent de 109 à 111, avec 106 réussites au contrôle strict dans chaque groupe. Le P90 passe de 9,726 à 10,013 s et la consommation de 355 694 à 361 934 jetons. Sur 32 recherches directes, les réussites au contrôle strict passent de 26 à 25. Deux réponses justes citent le mauvais numéro d’enregistrement. Il ne s’agit pas d’une répétition des cinq échecs précédents.
 
+**Identifiants communs aux deux colonnes (désactivé par défaut).** Si un identifiant figure dans les deux colonnes, [`--role-read-study`](../../tools/neverd-harness/README.md#separating-overlapping-lookup-roles) indique, dans l’ordre du fichier, où chercher la clé et où lire la valeur sur la même ligne. La référence va toujours de la clé à la valeur. Le modèle trouve le numéro d’enregistrement et la valeur. Une référence invalide échoue toujours au contrôle strict. Seule une contradiction établie justifie un réexamen.
+
+**Nouveaux cas, 4 séries (lecture séquentielle → indication des colonnes).** Sur 256 tours : réponses exactes 106/128 → 115/128, contrôles stricts réussis 101/128 → 108/128, P90 12,311 → 11,209 s, consommation de 373 016 → 384 383 jetons sur 126 paires comparables. Avec des identifiants communs : contrôles stricts réussis 14/20 → 18/20. Dans six paires, seul le témoin a réussi le contrôle strict. La consommation de jetons a aussi augmenté. L’option reste désactivée par défaut.
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet

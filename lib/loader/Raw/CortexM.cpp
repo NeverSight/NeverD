@@ -6,6 +6,8 @@
 
 #include "neverd/loader/Raw/CortexM.h"
 
+#include "neverd/loader/BinaryImage.h"
+
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
@@ -277,6 +279,51 @@ std::vector<CortexMVector> readCortexMVectors(llvm::ArrayRef<uint8_t> Bytes,
     Vectors.push_back({Exception, Handler});
   }
   return Vectors;
+}
+
+std::vector<std::pair<va_t, va_t>>
+cortexMVectorTables(const BinaryImage &Image) {
+  std::vector<std::pair<va_t, va_t>> Tables;
+  if (Image.Arch != Arch::ARM || !Image.ARMMicrocontrollerProfile)
+    return Tables;
+  std::vector<va_t> Starts;
+  for (const Segment &Seg : Image.Segments)
+    Starts.push_back(Seg.VA);
+  for (const Section &Sec : Image.Sections)
+    Starts.push_back(Sec.VA);
+  llvm::sort(Starts);
+  Starts.erase(std::unique(Starts.begin(), Starts.end()), Starts.end());
+  for (const va_t At : Starts) {
+    const Segment *Seg = Image.getSegmentFor(At);
+    if (!Seg || At - Seg->VA >= Seg->Data.size())
+      continue;
+    const llvm::ArrayRef<uint8_t> Bytes =
+        llvm::ArrayRef(Seg->Data).drop_front(At - Seg->VA);
+    if (!isCortexMVectorTable(Bytes))
+      continue;
+    // It ends before the first code a handler starts, and before an
+    // interrupt's word that is neither a handler nor unused.
+    uint64_t End =
+        std::min<uint64_t>(kCortexMMaxWords * sizeof(uint32_t), Bytes.size());
+    va_t Last = At;
+    for (uint64_t Offset = ResetVector * sizeof(uint32_t);
+         Offset + sizeof(uint32_t) <= End; Offset += sizeof(uint32_t)) {
+      const uint32_t Word = wordAt(Bytes, Offset);
+      if (Word == 0)
+        continue;
+      const va_t Handler = Word & ~uint32_t(1);
+      if ((Word & 1) && Image.isCodeRange(Handler, sizeof(uint16_t))) {
+        Last = At + Offset + sizeof(uint32_t);
+        if (Handler > At)
+          End = std::min<uint64_t>(End, Handler - At);
+      } else if (Offset >= kCortexMArchitecturalWords * sizeof(uint32_t)) {
+        break;
+      }
+    }
+    if (Last != At)
+      Tables.emplace_back(At, Last);
+  }
+  return Tables;
 }
 
 std::vector<va_t> readCortexMCodePointers(llvm::ArrayRef<uint8_t> Bytes,

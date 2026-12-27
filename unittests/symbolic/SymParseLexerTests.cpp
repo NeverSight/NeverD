@@ -44,6 +44,33 @@ TEST(SymParseLexer, RepeatedLongCallsCheckTheFullTextAndItsNesting) {
   }
 }
 
+TEST(SymParseLexer, NestedProductOperandsRespectSpellingAndDepth) {
+  // The calls share a long prefix but only the innermost (a+b*c) repeats.
+  const auto Call = "ror(" + std::string(72, ' ');
+  const auto Prefix =
+      "x*y*z*" + Call + "((a+b*c)^d),1)*" + Call + "((a+b*d)^e),2)*" + Call;
+  const auto Valid = Prefix + "((a+b*c)^f),3)";
+  const auto Deeper = Prefix + "(((a+b*c)^f)|g),3)";
+  const auto Invalid = Prefix + "((a+b*c])^f),3)";
+  SymParseOptions Options;
+  Options.MaxNesting = 3;
+  for (const auto &Text : {Valid, Deeper, Invalid}) {
+    SymContext Plain, Reused;
+    const auto Expected = detail::Parser(Plain, Text, 16, Options, false).run();
+    const auto Actual = detail::Parser(Reused, Text, 16, Options).run();
+    ASSERT_EQ(Actual.ok(), Text == Valid);
+    ASSERT_EQ(Expected.ok(), Actual.ok());
+    if (Actual.ok()) {
+      EXPECT_EQ(Plain.toString(Expected.Root), Reused.toString(Actual.Root));
+    } else {
+      EXPECT_EQ(Expected.Error, Actual.Error);
+      EXPECT_EQ(Expected.ErrorOffset, Actual.ErrorOffset);
+      EXPECT_EQ(Actual.ErrorOffset,
+                Text == Deeper ? Text.rfind("(a+b*c)") : Text.find(']'));
+    }
+  }
+}
+
 TEST(SymParseLexer, EveryPunctuationPairKeepsMaximalMunchAndOffsets) {
   const std::string Punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~";
   const std::string_view Pairs[] = {

@@ -22,9 +22,11 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIconEngine>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLayoutItem>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -35,6 +37,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScreen>
+#include <QShortcut>
 #include <QSplitter>
 #include <QSplitterHandle>
 #include <QStatusBar>
@@ -834,6 +837,54 @@ void insetSpinBoxText(QLineEdit &editor, const QAbstractSpinBox &box) {
     editor.setTextMargins(margins);
 }
 
+/// Fusion puts a button's icon and caption closer together than a dialog
+/// heading. Keep the themed artwork square, reserving the rest of the slot
+/// for the gap. Do not pad the translated text or change its mnemonic.
+class ResetGlyph final : public QIconEngine {
+public:
+  explicit ResetGlyph(const QPushButton &button)
+      : glyph_(button.icon()), direction_(button.layoutDirection()) {}
+  QIconEngine *clone() const override { return new ResetGlyph(*this); }
+
+  QPixmap pixmap(const QSize &size, QIcon::Mode mode,
+                 QIcon::State state) override {
+    QPixmap result(size);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    paint(&painter, result.rect(), mode, state);
+    return result;
+  }
+
+  void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode,
+             QIcon::State state) override {
+    QRect square = rect;
+    square.setWidth(rect.height());
+    glyph_.paint(painter, QStyle::visualRect(direction_, rect, square),
+                 Qt::AlignCenter, mode, state);
+  }
+
+private:
+  QIcon glyph_;
+  Qt::LayoutDirection direction_;
+};
+
+/// Extend only the leading hit area into the margin. The standard box
+/// still owns the button order, focus, and the trailing edge.
+class ResetRow final : public QWidgetItem {
+public:
+  ResetRow(QDialogButtonBox &box, int inset)
+      : QWidgetItem(&box), inset_(inset) {}
+
+  void setGeometry(const QRect &bounds) override {
+    QWidgetItem::setGeometry(
+        QStyle::visualRect(widget()->layoutDirection(), bounds,
+                           bounds.adjusted(-inset_, 0, 0, 0)));
+  }
+
+private:
+  int inset_;
+};
+
 class FilterEdit final : public QLineEdit {
 public:
   explicit FilterEdit(QWidget *parent) : QLineEdit(parent) {
@@ -979,6 +1030,38 @@ void styleCommandButton(QPushButton &button, const QString &iconName) {
   if (copy)
     button.setProperty("copyCommand", true);
   button.setFlat(true);
+}
+
+QLayoutItem *resetCommandRow(QDialogButtonBox &box, QPushButton &reset) {
+  const bool defaults =
+      box.standardButton(&reset) == QDialogButtonBox::RestoreDefaults;
+  styleCommandButton(reset, defaults ? QStringLiteral("refresh")
+                                     : QStringLiteral("undo"));
+  // Keep the primary accent on OK or Apply. Return still belongs to the
+  // reset command itself when focused, not to the dialog behind it.
+  reset.setAutoDefault(false);
+  auto *activate = new QShortcut(&reset);
+  activate->setKeys({Qt::Key_Return, Qt::Key_Enter});
+  activate->setContext(Qt::WidgetShortcut);
+  QObject::connect(activate, &QShortcut::activated, &reset,
+                   &QPushButton::click);
+  // The box can measure a standard button before it becomes flat.
+  if (reset.testAttribute(Qt::WA_WState_Polished)) {
+    reset.style()->unpolish(&reset);
+    reset.style()->polish(&reset);
+  }
+  if (defaults) {
+    namespace config = ::neverd::limits::gui_config;
+    constexpr int side = config::kWorkbenchStyleSmallIconSize;
+    constexpr int extra = config::kWorkbenchStyleDialogSpacing - 2;
+    reset.setIconSize(QSize(side + extra, side));
+    reset.setIcon(QIcon(new ResetGlyph(reset)));
+  }
+  QStyleOptionButton option;
+  option.initFrom(&reset);
+  const auto contents = reset.style()->subElementRect(
+      QStyle::SE_PushButtonContents, &option, &reset);
+  return new ResetRow(box, contents.left());
 }
 
 WorkbenchStyle::WorkbenchStyle()

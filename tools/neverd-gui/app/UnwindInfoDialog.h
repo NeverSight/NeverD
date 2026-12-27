@@ -51,7 +51,7 @@ private:
   QPlainTextEdit *Dwarf;
   QPlainTextEdit *Compact;
   QPlainTextEdit *Instruction;
-  QLabel *InstructionLabel;
+  QWidget *InstructionHeading;
   QPushButton *Reload;
 };
 } // namespace neverd::gui

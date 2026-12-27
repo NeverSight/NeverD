@@ -17,6 +17,7 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/FastViewPages.h"
 #include "neverd/fast/Limits.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -847,6 +848,92 @@ TEST(FastARM, AnMProfileEntryReturnsNothing) {
   EXPECT_NE(Other.find("return value();"), std::string::npos) << Other;
   const std::string Read = Reset(true, true);
   EXPECT_NE(Read.find("return value();"), std::string::npos) << Read;
+}
+
+// The processor calls what its vector table names, and puts r0 back when
+// the handler returns: that one returns nothing, unless code of the image
+// reads what it leaves or something else holds its address.
+//
+//   0x00 reset:   push {r3, lr}; bl again; pop {r3, pc}
+//   0x10 adds:    adds r0, #1; bx lr
+//   0x20 handler: ldr r3, =0x20001000; ldr r0, [r3]; b adds
+//   0x30 counts:  ldr r3, =0x20001000; ldr r0, [r3]; adds r0, #1; bx lr
+//   0x40 again:   push {r3, lr}; bl counts; ldr.w r3, =0x20001004;
+//                 str r0, [r3]; pop {r3, pc}
+TEST(FastARM, WhatAVectorTableNamesReturnsNothing) {
+  const uint8_t Text[] = {
+      0x08, 0xb5, 0x00, 0xf0, 0x1d, 0xf8, 0x08, 0xbd, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x01, 0x30, 0x70, 0x47, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x4b, 0x18, 0x68,
+      0xf4, 0xe7, 0x00, 0xbf, 0x00, 0x10, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
+      0x01, 0x4b, 0x18, 0x68, 0x01, 0x30, 0x70, 0x47, 0x00, 0x10, 0x00, 0x20,
+      0x00, 0x00, 0x00, 0x00, 0x08, 0xb5, 0xff, 0xf7, 0xf5, 0xff, 0xdf, 0xf8,
+      0x08, 0x30, 0x18, 0x60, 0x08, 0xbd, 0x00, 0xbf, 0x04, 0x10, 0x00, 0x20};
+  constexpr va_t Base = 0x08008000, Handler = Base + 0x20, Counts = Base + 0x30;
+  // The stack pointer, the exceptions of the architecture and two
+  // interrupts, all but the first at `handler`.
+  std::vector<uint32_t> Vectors(18);
+  Vectors[0] = 0x20002000;
+  Vectors[1] = Base + 1;
+  Vectors[2] = Vectors[3] = Vectors[16] = Handler + 1;
+  Vectors[17] = Counts + 1;
+  const std::vector<std::pair<va_t, std::string>> Called = {
+      {Base, "reset"},
+      {Base + 0x10, "adds"},
+      {Handler, "handler"},
+      {Counts, "counts"},
+      {Base + 0x40, "again"}};
+  std::vector<std::pair<va_t, std::string>> Alone = Called;
+  Alone.pop_back();
+  // Its text, where every page read alone agrees.
+  const auto Read = [&](llvm::ArrayRef<uint32_t> Words,
+                        const std::vector<std::pair<va_t, std::string>> &Listed,
+                        bool Microcontroller = true) {
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Mode = InstructionMode::Thumb;
+    Image.ARMMicrocontrollerProfile = Microcontroller;
+    Image.Base = Base;
+    Image.Entry = Base;
+    std::vector<uint8_t> Bytes;
+    for (const uint32_t Word : Words)
+      for (unsigned K = 0; K < 4; ++K)
+        Bytes.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+    fasttest::mapBytes(Image, ".text", Base,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Text), std::end(Text));
+    fasttest::mapBytes(Image, ".isr_vector", 0x20000000, SegmentFlags::Readable,
+                       Bytes.data(), Bytes.data() + Bytes.size());
+    fasttest::setFormat(Image, BinaryFormat::ELF);
+    const std::string Whole = fasttest::decompile(Image, Listed);
+    const fast::FastViewReader Reader(Image, Listed);
+    for (const auto &[Entry, Name] : Listed) {
+      auto Page = Reader.read(Entry);
+      if (!Page)
+        ADD_FAILURE() << Name << ": " << llvm::toString(Page.takeError());
+      else if (*Page)
+        EXPECT_EQ(functionText((*Page)->Text, Name), functionText(Whole, Name));
+    }
+    return Whole;
+  };
+  const auto Heads = [](const std::string &Whole, const char *Heading) {
+    EXPECT_NE(Whole.find(Heading), std::string::npos) << Whole;
+  };
+  const std::string Whole = Read(Vectors, Alone);
+  Heads(Whole, "void handler()");
+  Heads(Whole, "void counts()");
+  Heads(Whole, "uint32_t adds(uint32_t r0)");
+  // `again` stores what `counts` leaves.
+  const std::string Stored = Read(Vectors, Called);
+  Heads(Stored, "void handler()");
+  Heads(Stored, "uint32_t counts()");
+  // A word behind the table is one some other code may call.
+  std::vector<uint32_t> Longer = Vectors;
+  Longer.insert(Longer.end(), {5, Handler + 1});
+  Heads(Read(Longer, Alone), "uint32_t handler()");
+  // Another processor enters code through no such table.
+  Heads(Read(Vectors, Alone, /*Microcontroller=*/false), "uint32_t handler()");
 }
 
 // An instruction between a call and the word is no filler: the call comes

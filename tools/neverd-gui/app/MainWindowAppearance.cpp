@@ -118,31 +118,49 @@ protected:
     painter.setLayoutDirection(Qt::LeftToRight);
     const QFontMetricsF metrics(codeFont_);
     const int rowHeight = int(std::ceil(metrics.lineSpacing()));
-    const int ascent = int(std::ceil(metrics.ascent()));
     const int inset = config::kWorkbenchStyleDialogSpacing;
-    DeviceBox surface{color(Role::ListingBackground), QColor()};
-    surface.radius = config::kWorkbenchStyleControlRadius;
+    // The sample and its host can be the same paper in high contrast.
+    DeviceBox surface{color(Role::ListingBackground),
+                      Theme::instance().chrome("Border")};
+    surface.radius = config::kWorkbenchStyleCardRadius;
     paintDeviceBox(painter, rect(), surface);
 
     // A wider font shows fewer rows at its true size; center the current
     // line and prefer the operands to an address cut off mid-column.
-    const int visible = std::clamp(height() / rowHeight, 1, 4);
+    const int edge = inset / 2;
+    const auto lines = rect().adjusted(edge, edge, -edge, -edge);
+    const int visible = std::clamp(lines.height() / rowHeight, 1, 4);
     const int first = 2 - visible / 2;
     const int y = (height() - visible * rowHeight) / 2;
     const int top = y - first * rowHeight;
-    painter.setClipRect(0, y, width(), visible * rowHeight);
-    const QRect current(0, top + 2 * rowHeight, width(), rowHeight);
+    painter.setClipRect(
+        lines.intersected(QRect(0, y, width(), visible * rowHeight)));
+    const auto current =
+        lines.intersected(QRect(0, top + 2 * rowHeight, width(), rowHeight));
     paintDeviceBox(painter, current,
                    DeviceBox{color(Role::ListingCurrentLine),
                              color(Role::ListingCurrentLineBorder)});
-    const int byteColumns = std::min(bytes_, 3);
-    // Keep the changing end of the address when a narrow desktop
-    // cannot fit the full prefix. Reserve the two column gaps as well.
+    // Give the instruction first claim on the row. Keep as many whole
+    // bytes as fit, then the changing end of the address and its gap.
+    const auto instruction = QStringLiteral("  imul  eax, esi");
+    const int available = width() - 2 * inset;
+    const qreal room = available - metrics.horizontalAdvance(instruction);
+    const qreal space = metrics.horizontalAdvance(QLatin1Char(' '));
+    int byteColumns = std::min(bytes_, 3);
+    while (byteColumns && (3 * byteColumns + 1) * space > room)
+      --byteColumns;
     const int byteWidth = byteColumns ? 3 * byteColumns + 1 : 0;
-    const qreal prefixWidth =
-        width() - 2 * inset -
-        metrics.horizontalAdvance(QString(byteWidth, QLatin1Char(' ')) +
-                                  QStringLiteral("    imul  eax, esi"));
+    const qreal prefixWidth = room - (byteWidth + 2) * space;
+    const bool compact = room < 0;
+    int ascent = int(std::ceil(metrics.ascent()));
+    if (rowHeight > lines.height()) {
+      // Center the visible glyphs, not the oversized line box. The comma
+      // otherwise meets the current-line outline at the largest zoom.
+      const auto shown = metrics.elidedText(instruction.simplified(),
+                                            Qt::ElideRight, available);
+      ascent = qRound(rowHeight / 2.0 -
+                      metrics.tightBoundingRect(shown).center().y());
+    }
     qreal x = 0;
     int baseline = 0;
     const auto write = [&](const QString &text, Role role,
@@ -174,20 +192,35 @@ protected:
         write(bytes.left(byteColumns * 3).leftJustified(byteWidth),
               Role::ListingOpcodeBytes);
     };
+    const auto operands = [&](const QString &source, bool selected) {
+      // At the largest sizes even the instruction alone can be too wide.
+      // Elide the operands together rather than cutting a glyph in half.
+      if (compact) {
+        const auto text = QStringLiteral("eax, ") + source;
+        const auto shown =
+            metrics.elidedText(text, Qt::ElideRight, width() - inset - x);
+        if (shown != text) {
+          write(shown, Role::ListingRegister, selected);
+          return;
+        }
+      }
+      write(QStringLiteral("eax"), Role::ListingRegister, selected);
+      write(QStringLiteral(", "), Role::ListingPunctuation);
+      write(source, Role::ListingRegister);
+    };
     row(0, QStringLiteral(".text:00401000"), {});
     write(QStringLiteral("area:"), Role::ListingCodeName);
     row(1, QStringLiteral(".text:00401000"), QStringLiteral("89 F8"));
-    write(QStringLiteral("  mov   "), Role::ListingMnemonic);
-    write(QStringLiteral("eax"), Role::ListingRegister, true);
-    write(QStringLiteral(", "), Role::ListingPunctuation);
-    write(QStringLiteral("edi"), Role::ListingRegister);
+    write(compact ? QStringLiteral("mov  ") : QStringLiteral("  mov   "),
+          Role::ListingMnemonic);
+    operands(QStringLiteral("edi"), true);
     row(2, QStringLiteral(".text:00401002"), QStringLiteral("0F AF C6"));
-    write(QStringLiteral("  imul  "), Role::ListingMnemonic);
-    write(QStringLiteral("eax"), Role::ListingRegister);
-    write(QStringLiteral(", "), Role::ListingPunctuation);
-    write(QStringLiteral("esi"), Role::ListingRegister);
+    write(compact ? QStringLiteral("imul ") : QStringLiteral("  imul  "),
+          Role::ListingMnemonic);
+    operands(QStringLiteral("esi"), false);
     row(3, QStringLiteral(".text:00401005"), QStringLiteral("C3"));
-    write(QStringLiteral("  ret"), Role::ListingFlowMnemonic);
+    write(compact ? QStringLiteral("ret") : QStringLiteral("  ret"),
+          Role::ListingFlowMnemonic);
   }
 
 private:
@@ -287,6 +320,9 @@ void MainWindow::chooseFont() {
   QFontDialog dialog(commandWindow());
   dialog.setOptions(QFontDialog::MonospacedFonts |
                     QFontDialog::DontUseNativeDialog);
+  for (auto *list :
+       dialog.findChildren<QAbstractItemView *>(Qt::FindDirectChildrenOnly))
+    list->setProperty("readPanel", true);
   // The initial font populates the list. Filter it before that happens.
   dialog.setCurrentFont(Theme::instance().codeFont());
   dialog.setWindowTitle(tr("Code font"));
@@ -296,7 +332,6 @@ void MainWindow::chooseFont() {
   auto *buttons = dialog.findChild<QDialogButtonBox *>();
   if (grid && buttons && grid->indexOf(buttons) >= 0) {
     auto *restore = buttons->addButton(QDialogButtonBox::RestoreDefaults);
-    styleCommandButton(*restore, QStringLiteral("undo"));
     connect(restore, &QPushButton::clicked, &dialog,
             [&dialog] { dialog.setCurrentFont(Theme::defaultCodeFont()); });
     const int originalHeight = grid->sizeHint().height();
@@ -313,7 +348,7 @@ void MainWindow::chooseFont() {
     preview->addWidget(sample);
     grid->addLayout(preview, row, 0, 1, -1);
     grid->setRowMinimumHeight(row + 1, config::kWorkbenchStyleDialogSpacing);
-    grid->addWidget(buttons, row + 2, 0, 1, -1);
+    grid->addItem(resetCommandRow(*buttons, *restore), row + 2, 0, 1, -1);
     // Grow by the actual extra height so the lists keep their visible rows.
     const int extraHeight = grid->sizeHint().height() - originalHeight;
     dialog.resize(config::kWorkbenchStyleFontDialogSize +
@@ -351,13 +386,21 @@ void MainWindow::showOptions() {
   // The dialog frame sets its own minimum for the title. Keep enough room
   // for the translated checkboxes when a small screen limits the opening size.
   layout->setSizeConstraint(QLayout::SetMinimumSize);
-  auto *appearance =
-      optionSection(dialog, QStringLiteral("options"), tr("Appearance"));
-  layout->addLayout(appearance);
-  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
-  appearance->addWidget(sample);
+  // Share the label column across sections, including after a font or
+  // layout-direction change. Section headings span the whole form.
   auto *form = new QFormLayout;
-  appearance->addLayout(form);
+  form->setSpacing(config::kWorkbenchStyleDialogSpacing);
+  layout->addLayout(form);
+  const auto section = [&](const QString &glyph, const QString &title) {
+    auto *heading = optionSection(dialog, glyph, title);
+    if (form->rowCount())
+      heading->setContentsMargins(
+          0, layout->spacing() - form->verticalSpacing(), 0, 0);
+    form->addRow(heading);
+  };
+  section(QStringLiteral("options"), tr("Appearance"));
+  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+  form->addRow(sample);
   auto *theme = themeSelector(*form, *sample);
 
   auto *bytes = new QSpinBox(&dialog);
@@ -380,11 +423,7 @@ void MainWindow::showOptions() {
   connect(prefixes, &QCheckBox::toggled, sample, updateSample);
   connect(bytes, &QSpinBox::valueChanged, sample, updateSample);
 
-  auto *pseudocode =
-      optionSection(dialog, QStringLiteral("pseudocode"), tr("Pseudocode"));
-  layout->addLayout(pseudocode);
-  auto *assemblyForm = new QFormLayout;
-  pseudocode->addLayout(assemblyForm);
+  section(QStringLiteral("pseudocode"), tr("Pseudocode"));
   auto *assembly = new QComboBox(&dialog);
   assembly->setObjectName(QStringLiteral("optionsInlineAssembly"));
   assembly->addItem(tr("Auto"), QStringLiteral("auto"));
@@ -395,12 +434,12 @@ void MainWindow::showOptions() {
   assembly->setToolTip(tr("F5 pseudocode only. Auto uses Intel for PE/COFF and "
                           "raw images, AT&T for ELF and Mach-O. Disassembly "
                           "and patch assembly are unchanged."));
-  assemblyForm->addRow(tr("x86/x64 inline assembly:"), assembly);
+  form->addRow(tr("x86/x64 inline assembly:"), assembly);
   auto *symbolic =
       new QCheckBox(tr("Symbolic simplification for every function"), &dialog);
   symbolic->setObjectName(QStringLiteral("optionsSymbolicEvery"));
   symbolic->setChecked(SourceDefaults::instance().symbolic());
-  pseudocode->addWidget(symbolic);
+  form->addRow(symbolic);
   // What each start begins with; the pseudocode windows' Fast toggle changes
   // the mode for the session.
   auto *fast = new QCheckBox(tr("Start in fast pseudocode"), &dialog);
@@ -409,11 +448,9 @@ void MainWindow::showOptions() {
                       "the pseudocode windows; their Fast button changes it "
                       "until the workbench closes"));
   fast->setChecked(SourceDefaults::startsFast());
-  pseudocode->addWidget(fast);
+  form->addRow(fast);
 
-  auto *opening =
-      optionSection(dialog, QStringLiteral("open"), tr("Opening files"));
-  layout->addLayout(opening);
+  section(QStringLiteral("open"), tr("Opening files"));
   auto *signatures = new QCheckBox(
       tr("Automatically apply bundled signatures when opening a file"),
       &dialog);
@@ -421,7 +458,7 @@ void MainWindow::showOptions() {
   signatures->setToolTip(
       tr("Match signatures from the signature folder beside the executable."));
   signatures->setChecked(QSettings().value(settings::AutoSignatures).toBool());
-  opening->addWidget(signatures);
+  form->addRow(signatures);
   auto *newInstance =
       new QCheckBox(tr("Open other files in a new instance"), &dialog);
   newInstance->setObjectName(QStringLiteral("optionsOpenInNewInstance"));
@@ -430,25 +467,22 @@ void MainWindow::showOptions() {
                              "replacing it"));
   newInstance->setChecked(
       QSettings().value(settings::OpenInNewInstance, true).toBool());
-  opening->addWidget(newInstance);
+  form->addRow(newInstance);
 
-  auto *updates = optionSection(dialog, QStringLiteral("sync"), tr("Updates"));
-  layout->addLayout(updates);
+  section(QStringLiteral("sync"), tr("Updates"));
   auto *autoCheck = new QCheckBox(tr("Check for updates on startup"), &dialog);
   autoCheck->setObjectName(QStringLiteral("optionsAutoCheckUpdates"));
   autoCheck->setToolTip(
       tr("Check only; NeverD never downloads an update in the background."));
   autoCheck->setChecked(autoCheckUpdates());
-  updates->addWidget(autoCheck);
-  auto *channelForm = new QFormLayout;
-  updates->addLayout(channelForm);
+  form->addRow(autoCheck);
   auto *channel = new QComboBox(&dialog);
   channel->setObjectName(QStringLiteral("optionsUpdateChannel"));
   channel->addItem(tr("Stable"), QStringLiteral("stable"));
   channel->addItem(tr("Nightly"), QStringLiteral("nightly"));
   channel->setCurrentIndex(channel->findData(QString::fromLatin1(
       neverd::update::channelName(updateChannel()).data())));
-  channelForm->addRow(tr("Update channel:"), channel);
+  form->addRow(tr("Update channel:"), channel);
 
   if (!accepted(dialog, *layout))
     return;

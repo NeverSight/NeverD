@@ -10,6 +10,8 @@
 
 #include "SymbolTablePromptDialog.h"
 
+#include "BidiText.h"
+
 #include <QJsonArray>
 #include <QStringList>
 
@@ -30,11 +32,10 @@ SymbolTablePromptDialog::textFor(const QJsonObject &reference) {
   for (const auto &name : reference.value("names").toArray())
     names << name.toString();
   const QString table = reference.value("table").toString();
-  // A table of data names alone still says which table it is.
-  text.detail =
-      names.isEmpty()
-          ? tr("(%1)").arg(table)
-          : tr("(%1: %2)").arg(table, names.join(QStringLiteral(", ")));
+  // Keep the complete table name with the question. Only the samples can
+  // run out of room; their ellipsis should not lose a closing parenthesis.
+  text.question += QLatin1Char(' ') + tr("(%1)").arg(leftToRight(table));
+  text.detail = names.join(QStringLiteral(", "));
   text.detailName = QStringLiteral("names");
   text.elide = Qt::ElideRight;
   if (!names.isEmpty())

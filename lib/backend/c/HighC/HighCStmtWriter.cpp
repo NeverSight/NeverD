@@ -1236,9 +1236,11 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       const std::string Printed = printedForwardedVar(DestRaw, 0);
       // FieldForward dests print as `t1->m_pNext` / `bins[i]`.  Hiding any
       // Printed!=raw name also dropped `recordName = Get*(...)` after the temp
-      // was renamed (`t2` → `recordName`).
-      if (Printed.find("->") != std::string::npos ||
-          Printed.find('[') != std::string::npos)
+      // was renamed (`t2` → `recordName`).  A constructor's result prints as
+      // its object, `&bins[i]`, and the call is still to be made.
+      if ((Printed.find("->") != std::string::npos ||
+           Printed.find('[') != std::string::npos) &&
+          !highCExpressionHasEffect(*Stmt.Val))
         return;
       if (Printed.find('.') != std::string::npos &&
           Printed == exprStr(*Stmt.Val))

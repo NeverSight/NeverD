@@ -15,9 +15,11 @@
 #include "LineageDialog.h"
 #include "LineageGraph.h"
 #include "LineagePageView.h"
+#include "LineageSession.h"
 #include "Theme.h"
 #include "WindowFrame.h"
 
+#include <QAbstractItemDelegate>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -28,6 +30,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFontInfo>
+#include <QFontMetricsF>
+#include <QFormLayout>
 #include <QGraphicsItem>
 #include <QGraphicsPathItem>
 #include <QGraphicsRectItem>
@@ -40,6 +44,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -47,6 +52,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStyleOptionViewItem>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -55,6 +61,7 @@
 #include <QToolButton>
 #include <QTranslator>
 #include <QVBoxLayout>
+#include <limits>
 #include <tuple>
 
 using namespace neverd::gui;
@@ -1332,6 +1339,70 @@ private slots:
       QVERIFY(View.grab().save(Output + "/large-page-recovered.png"));
   }
 
+  void evidenceRowsMeasureVisibleEndsWithoutChangingMetadata() {
+    LineageSession Session(TEST_LINEAGE_WORKER);
+    LineagePageView Page(Session, {"Version"}, {"label"});
+    auto *Table = Page.table();
+    Table->setColumnWidth(0, 240);
+    auto *Model = Table->model();
+    QVERIFY(Model->insertRows(0, 2));
+    QStyleOptionViewItem Option;
+    Option.initFrom(Table);
+    Option.widget = Table;
+    QSize First;
+    for (int Row = 0; Row < 2; ++Row) {
+      const auto Index = Model->index(Row, 0);
+      const auto Name = QStringLiteral("Snapshot ") +
+                        QString(1024 << Row, 'W') + QStringLiteral(" v1.7");
+      QVERIFY(Model->setData(Index, Name));
+      const auto Hint =
+          Table->itemDelegateForIndex(Index)->sizeHint(Option, Index);
+      QVERIFY(Hint.height() >= Option.fontMetrics.height());
+      // Laying out a row should not grow with its invisible middle.
+      if (Row == 0)
+        First = Hint;
+      else
+        QCOMPARE(Hint, First);
+      QCOMPARE(Index.data().toString(), Name);
+    }
+  }
+
+  void longGraphTitlesKeepBothEndsAndFullTooltips() {
+    LineageGraph Graph;
+    const QMap<QString, QString> Names{
+        {"release", QStringLiteral("Review-") +
+                        QStringLiteral("A\u0301\U0001F4E6").repeated(277) +
+                        QStringLiteral("-10.1")},
+        // A long string can still fit. Never hide its middle on length alone.
+        {"snapshot", QStringLiteral("A") + QString(1024, QChar(0x200b)) +
+                         QStringLiteral("Z")}};
+    Graph.setLabels(Names);
+    Graph.setReports({QJsonObject{{"id", "pair"},
+                                  {"primary_version", "release"},
+                                  {"secondary_version", "snapshot"}}});
+    auto Font = Graph.font();
+    Font.setWeight(QFont::Medium);
+    const QFontMetricsF Metrics(Font);
+    int Checked = 0;
+    for (auto *Item : Graph.scene()->items()) {
+      auto *Title = qgraphicsitem_cast<QGraphicsTextItem *>(Item);
+      if (!Title)
+        continue;
+      auto *Node = Title->parentItem();
+      const auto ID = Node->data(1).toString();
+      const auto Name = Names.value(ID);
+      QVERIFY(!Name.isEmpty());
+      QCOMPARE(Node->toolTip(), Name + '\n' + ID);
+      const auto Caption = Title->toPlainText().section('\n', 0, 0);
+      QVERIFY(Caption.isValidUtf16());
+      // The text starts one inset inside the left edge of a centered node.
+      QCOMPARE(Caption,
+               Metrics.elidedText(Name, Qt::ElideMiddle, -2 * Title->x()));
+      ++Checked;
+    }
+    QCOMPARE(Checked, 2);
+  }
+
   void fitKeepsNamesApartAndReportLinesVisible() {
     LineageGraph Graph;
     Graph.resize(840, 260);
@@ -2060,29 +2131,96 @@ private slots:
     QCOMPARE(Errors.size(), 0);
   }
 
+  void assessmentNotesFollowTheSelectedRow() {
+    LineageDialog View(TEST_LINEAGE_WORKER);
+    View.setAttribute(Qt::WA_DeleteOnClose, false);
+    View.show();
+    auto *Tabs = View.findChild<QTabWidget *>("lineageTabs");
+    auto *Reviews = View.findChild<LineagePageView *>("lineageReviews");
+    QVERIFY(Tabs && Reviews);
+    Tabs->setCurrentWidget(Reviews->parentWidget());
+    auto *Details = Tabs->currentWidget()->findChild<QPlainTextEdit *>();
+    QVERIFY(Details && !Details->isVisible());
+
+    // Exercise the same selection signal a page sends on row changes.
+    const QString Note = QStringLiteral("Review <draft> %2\nKeep this line.");
+    Reviews->selectionChanged({{"note", Note}, {"reference", "ST-101"}});
+    QVERIFY(Details->isVisible() && Details->isReadOnly());
+    QVERIFY(Details->toPlainText().contains(Note));
+    QVERIFY(Details->toPlainText().contains("ST-101"));
+    Details->setFocus(Qt::TabFocusReason);
+    QCOMPARE(View.focusWidget(), Details);
+    QTest::keyClick(Details, Qt::Key_Tab);
+    QVERIFY(View.focusWidget() != Details);
+
+    Reviews->selectionChanged({});
+    QVERIFY(Details->toPlainText().isEmpty());
+    QVERIFY(!Details->isVisible());
+  }
+
+  void invalidResourceSettingsKeepTheDialogAndInput_data() {
+    QTest::addColumn<QString>("Locale");
+    QTest::newRow("English") << QString("en");
+    QTest::newRow("French") << QString("fr");
+  }
+
   void invalidResourceSettingsKeepTheDialogAndInput() {
+    QFETCH(QString, Locale);
+    applyLanguage(Locale);
+    const auto RestoreLanguage = qScopeGuard([] { applyLanguage("en"); });
     LineageDialog View(TEST_LINEAGE_WORKER);
     View.setAttribute(Qt::WA_DeleteOnClose, false);
     View.show();
     QTRY_VERIFY_WITH_TIMEOUT(View.session().ready(), Timeout);
     bool Checked = false;
-    QTimer::singleShot(0, this, [&] {
+    QTimer::singleShot(0, &View, [&] {
       auto *D = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-      if (!D)
-        return;
+      QVERIFY(D);
+      const auto Cleanup = qScopeGuard([&] { D->reject(); });
       auto *Nodes = D->findChild<QLineEdit *>("lineageOption_max_nodes");
+      auto *Work = D->findChild<QLineEdit *>("lineageOption_max_work");
+      auto *Form = D->findChild<QFormLayout *>();
+      auto *Error = D->findChild<QLabel *>("lineageOptionsError");
       auto *Buttons = D->findChild<QDialogButtonBox *>();
-      if (!Nodes || !Buttons) {
-        D->reject();
-        return;
-      }
+      QVERIFY(Nodes && Work && Form && Error && Buttons);
+      auto *Save = Buttons->button(QDialogButtonBox::Save);
+      QVERIFY(Save);
       Nodes->setText("0");
-      QTest::mouseClick(Buttons->button(QDialogButtonBox::Save),
-                        Qt::LeftButton);
-      Checked =
-          D->isVisible() && Nodes->text() == "0" &&
-          !D->findChild<QLabel *>("lineageOptionsError")->text().isEmpty();
-      D->reject();
+      QTest::mouseClick(Save, Qt::LeftButton);
+      QVERIFY(D->isVisible() && !Error->text().isEmpty());
+      QCOMPARE(D->focusWidget(), Nodes);
+      QCOMPARE(Nodes->selectedText(), QString("0"));
+      QCOMPARE(Nodes->accessibleDescription(), Error->text());
+      auto *Caption = qobject_cast<QLabel *>(Form->labelForField(Nodes));
+      QVERIFY(Caption);
+      QVERIFY(Error->text().contains(Caption->text()));
+      QCOMPARE(Caption->property("statusTone").toString(), QString("error"));
+
+      // The first correction belongs to its field, not to keyboard focus.
+      const auto Message = Error->text();
+      Work->setFocus(Qt::TabFocusReason);
+      Work->setText("0");
+      QCOMPARE(Error->text(), Message);
+      QCOMPARE(Nodes->accessibleDescription(), Message);
+      Nodes->setText("200000");
+      QVERIFY(Error->text().isEmpty());
+      QVERIFY(Nodes->accessibleDescription().isEmpty());
+      QVERIFY(Caption->property("statusTone").toString().isEmpty());
+
+      Save->click();
+      QCOMPARE(D->focusWidget(), Work);
+      QVERIFY(!Error->text().isEmpty());
+      QCOMPARE(Work->accessibleDescription(), Error->text());
+      // In French, narrowing the form used to leave only three digits.
+      D->resize(D->minimumSize());
+      QTRY_VERIFY(Nodes->width() >= Nodes->sizeHint().width());
+      QVERIFY(D->contentsRect().contains(Nodes->geometry()));
+      QVERIFY(Work->width() >
+              Work->fontMetrics().horizontalAdvance(
+                  QString::number(std::numeric_limits<qint64>::max())));
+      QTRY_VERIFY(Error->height() >= Error->heightForWidth(Error->width()));
+      QVERIFY(D->contentsRect().contains(Buttons->geometry()));
+      Checked = true;
     });
     QTest::mouseClick(View.findChild<QPushButton *>("lineageOptions"),
                       Qt::LeftButton);

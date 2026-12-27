@@ -275,7 +275,11 @@ private:
   /// also writes the blocks that way only passes.
   void passTo(Arm Kind, uint32_t From, uint32_t To);
   void jump(Arm Kind, uint32_t To, const Statement *End);
-  const Statement *endOf(uint32_t Id) const;
+  /// The branch or computed jump that ends block \p Id, if any and if the
+  /// text writes it, as findEnds() found it.
+  const Statement *endOf(uint32_t Id) const { return Ends[Id]; }
+  void findEnds();
+  static const Statement *endStatement(llvm::ArrayRef<Statement> Statements);
   void condition(Value V, bool Negated, unsigned Parent);
   Shown comparison(Value V, bool Negated, unsigned Parent);
   /// The block's statements and the registers it assigns where it ends.
@@ -289,12 +293,23 @@ private:
   /// written, that lie between.
   uint32_t sameOrder(uint32_t Order) const;
   void revisit(Value V, uint32_t Order);
+  /// Counts how deep each value the block refers to nests and finds those
+  /// that need a name.
+  void settleMarked();
   /// Names every value inside \p V that needs a name and has none yet.
   void prepare(Value V);
+  void prepareInside(Value V);
   void define(Value V);
   /// Each prints a value and says what C makes of the text.
-  Shown value(Value V, unsigned Parent);
-  Shown body(Value V, unsigned Parent);
+  /// How many low bytes C computes, at least, for a value of \p Size bytes:
+  /// no type it computes in is narrower than an int.
+  static unsigned lowWanted(unsigned Size) {
+    return Size <= 2 ? 4 : Size == 4 || Size == 8 ? Size : 0;
+  }
+  /// \p Low, where it is not zero, is how many low bytes of the value are
+  /// wanted: what C computes above them is nothing to anyone.
+  Shown value(Value V, unsigned Parent, unsigned Low = 0);
+  Shown body(Value V, unsigned Parent, unsigned Low = 0);
   /// \p Whole: the constant is all of an operand, where the address of a
   /// string is written as the string.
   Shown constant(const ValueNode &N, bool Whole);
@@ -319,7 +334,7 @@ private:
   bool pointerText(Value V) const;
   /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
   /// number as wide as an address.
-  Shown numberOperand(Value V, unsigned Prec);
+  Shown numberOperand(Value V, unsigned Prec, unsigned Low = 0);
   /// \p Bare, where it is one of the operands, is a pointer the sum moves
   /// by a number of bytes and is written as itself, not as a number.
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
@@ -362,7 +377,16 @@ private:
   /// gives the sign; \p Parts gets the operations the change is made of
   /// besides \p V.
   SignIdiom signIdiom(Value V, Value &X, Value &Y,
-                      llvm::SmallVectorImpl<Value> *Parts = nullptr) const;
+                      llvm::SmallVectorImpl<Value> *Parts = nullptr) const {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Operation || (N.Size != 4 && N.Size != 8) ||
+        (N.Opcode != NdOp::INT_AND && N.Opcode != NdOp::INT_OR &&
+         N.Opcode != NdOp::INT_XOR))
+      return NoSignIdiom;
+    return signIdiomOf(V, X, Y, Parts);
+  }
+  SignIdiom signIdiomOf(Value V, Value &X, Value &Y,
+                        llvm::SmallVectorImpl<Value> *Parts) const;
   /// By cell: whether the text names it, and whether the heading takes it;
   /// and the floating cells declared at the top of the body.
   std::vector<uint8_t> CellNamed;
@@ -450,49 +474,106 @@ private:
   /// The parameters the function printed keeps in frame slots, each with
   /// its slot's offset: the text names such a parameter as the slot.
   llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
-  /// The integer argument registers the heading declares pointers to
-  /// bytes: every access through one is of one byte, or the function
-  /// passes it where a routine of the C library takes a string.
-  llvm::SmallVector<uint32_t, 8> BytePointers;
-  /// The integer argument registers the heading declares pointers to
-  /// nothing told, `void *`: the function reads or writes memory at one
-  /// itself or a number of bytes from it, and not only by the byte, so it
-  /// is the address of a record of which nothing else is known.
-  llvm::SmallVector<uint32_t, 8> RecordPointers;
+  /// What a variable the text declares a pointer points to.
+  enum class Pointee : uint8_t {
+    /// It is no pointer.
+    None,
+    /// Nothing told, `void *`: memory is read or written at it itself or a
+    /// number of bytes from it, and not only by the byte, so it is the
+    /// address of a record of which nothing else is known.
+    Nothing,
+    /// Bytes: every access through it is of one, or the function passes it
+    /// where a routine of the C library takes a string.
+    Byte,
+    /// Numbers of one width, every access through it being of one, at what it
+    /// points to or a number of them on that the function counts.
+    Integer2,
+    Integer4,
+    Integer8,
+    Float4,
+    Float8,
+    /// Pointers to bytes, and pointers of which nothing is told.
+    Strings,
+    Pointers,
+  };
+  /// How the text declares a pointer to \p To, up to its name.
+  static const char *pointerType(Pointee To);
+  /// What a word read through a pointer to \p Of points to.
+  static Pointee wordPointee(Pointee Of);
+  /// How many bytes one of what \p To names takes, zero where nothing is told.
+  unsigned elementBytes(Pointee To) const;
+  /// Whether an access of \p Size bytes, floating or not, reads one of what
+  /// \p To names.
+  bool isElement(Pointee To, unsigned Size, bool Float) const;
+  /// The integer argument registers the heading declares pointers.
+  llvm::SmallVector<std::pair<uint32_t, Pointee>, 8> RegisterPointers;
+  Pointee registerPointee(uint32_t Cell) const {
+    for (const auto &[Pointer, To] : RegisterPointers)
+      if (Pointer == Cell)
+        return To;
+    return Pointee::None;
+  }
   /// Of those, the registers the heading itself declares a pointer, not a
   /// slot it keeps one in: what the text assigns them it assigns as the
   /// pointer they are.
   llvm::SmallVector<uint32_t, 8> PointerRegisters;
-  /// Whether a slot of the function's own holds a pointer to bytes
-  /// (SlotUse::Pointer), as a parameter's slot may.
+  /// Whether a slot of the frame is declared a pointer (SlotUse::Points), as
+  /// a parameter's slot may be.
   bool SlotPointers = false;
-  /// Whether a slot of the frame is declared a pointer to a record.
-  bool SlotRecords = false;
+  /// Whether a variable is declared a pointer to pointers.
+  bool PointersToPointers = false;
+  /// How wide the elements are of what the variables declared pointers point
+  /// to, and of what the words read through them do, each width a bit of its
+  /// own.
+  unsigned ElementWidths = 0;
   /// The statements that store a value as wide as an address in a slot of
   /// the frame.
   std::vector<uint32_t> SlotStores;
   /// What the function reads and writes through an address that is no
-  /// frame slot's: each address with the bytes of the access.
-  std::vector<std::pair<Value, uint8_t>> Dereferences;
+  /// frame slot's.
+  std::vector<MemoryAccess> Dereferences;
   /// The import \p S calls by name; empty for any other transfer.
   llvm::StringRef importCalled(const Statement &S) const;
-  /// Finds BytePointers among the integer argument registers the heading
-  /// lists, which \p Listed has a bit for by position.
-  void findBytePointers(uint32_t Listed);
-  /// Whether the text of \p V is the name of a variable the text declares
-  /// a pointer to bytes.
-  bool pointerVariable(Value V) const;
-  /// Whether the text of \p V is the name of a parameter the text declares
-  /// a pointer to a record of which nothing is known.
-  bool recordPointer(Value V) const;
-  /// Writes \p V as what such a variable is given: a pointer, cast to one
-  /// where its text is a number, to bytes or, with \p Record, to nothing
-  /// told.
-  void pointerValue(Value V, bool Record = false);
+  /// Finds the variables the text declares pointers, RegisterPointers among
+  /// the integer argument registers the heading lists, which \p Listed has a
+  /// bit for by position, and the slots of the frame.
+  void findPointers(uint32_t Listed);
+  /// Tells pointers to pointers among \p Candidates, those findPointers()
+  /// looked at, each with what it points to so far.
+  void
+  findPointersToPointers(llvm::ArrayRef<ParameterReads::Candidate> Candidates,
+                         llvm::ArrayRef<Pointee> Points);
+  /// Tells those of \p Slots, slots of the function's own frame, that nothing
+  /// done with them says what they point to, from what the function stores in
+  /// them.
+  void findGivenPointers(llvm::ArrayRef<ParameterReads::Candidate> Slots);
+  /// Has the text declare the variable \p W stands for a pointer to \p To.
+  void declarePointer(const ParameterReads::Candidate &W, Pointee To);
+  /// What the text of \p V points to, where it is the name of a variable the
+  /// text declares a pointer, or an element that is one read through such a
+  /// variable.
+  Pointee pointee(Value V) const;
+  /// The same of what \p V is a read of, whatever the text calls the value
+  /// once it is read.
+  Pointee readPointee(Value V) const;
+  /// What the word \p Address names points to, where such a variable points to
+  /// pointers and that is one of them.
+  Pointee pointeeAt(Value Address) const;
+  /// \p Address as that of an element of \p Size bytes, floating or not,
+  /// that a variable the text declares a pointer points to.
+  std::optional<ElementAddress> elementAt(Value Address, unsigned Size,
+                                          bool Float) const;
+  /// Whether the text names \p V by a name given to it.
+  bool isNamed(Value V) const {
+    return TempOf[V] != 0 || (UseAssigned && Assigned.count(V) != 0);
+  }
+  /// Writes \p V as what a variable declared a pointer to \p To is given: a
+  /// pointer, cast to one where its text is a number.
+  void pointerValue(Value V, Pointee To);
   /// Writes \p V, where it is a read of a pointer from memory that nothing
-  /// else names, as that read through \p Read, `*(void **)`, and says
+  /// else names, as a read of a pointer to \p To, `*(void **)`, and says
   /// whether it did.
-  bool pointerLoad(Value V, const char *Read);
+  bool pointerLoad(Value V, Pointee To);
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put
@@ -615,7 +696,37 @@ private:
   /// Whether \p V is written where it is used however often that is: a
   /// register, a number, a result, and with \p Slots a frame variable,
   /// or one of these widened, narrowed or moved by a number.
-  bool isCheap(Value V, bool Slots = true) const;
+  bool isCheap(Value V, bool Slots = true) const {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Constant:
+    case ValueKind::Stack:
+    case ValueKind::Entry:
+    case ValueKind::Result:
+    case ValueKind::Clobbered:
+      return true;
+    case ValueKind::Load:
+      return Slots && isPlainSlot(V);
+    case ValueKind::Operation:
+      // The operations isCheapOperation() finds cheap ones among.
+      switch (N.Opcode) {
+      case NdOp::INT_ZEXT:
+      case NdOp::INT_SEXT:
+      case NdOp::SUBBYTES:
+      case NdOp::INT_ADD:
+      case NdOp::INT_MULT:
+      case NdOp::INT_LEFT:
+        return isCheapOperation(V, Slots);
+      default:
+        return false;
+      }
+    default:
+      return false;
+    }
+  }
+  /// isCheap() of a read of memory, and of an operation that may be cheap.
+  bool isPlainSlot(Value V) const;
+  bool isCheapOperation(Value V, bool Slots) const;
   uint32_t newTemp() { return ++Temps; }
 
   const BinaryImage &Image;
@@ -794,9 +905,17 @@ private:
   /// isCheap() keeps there what it found of a frame slot.
   mutable std::vector<uint8_t> Reads;
   std::vector<uint8_t> Depth;
+  /// A value of the block was found to need a name once values made of it
+  /// were settled: what those say of the names inside them leaves it out.
+  bool NamedLate = false;
   std::vector<uint32_t> PreparedIn;
-  /// The values the block being printed refers to.
+  /// What endOf() answers, by block.
+  std::vector<const Statement *> Ends;
+  /// The values the block being printed refers to, of the kinds whose uses
+  /// say whether they need a name.
   std::vector<Value> Marked;
+  /// Those of the other kinds that a block named where it ends.
+  std::vector<Value> NamedAtEnd;
   std::vector<Value> Named;
   std::vector<uint64_t> Queue;
   std::vector<uint8_t> DoneScratch;
@@ -836,11 +955,8 @@ private:
     bool SignedRead = false;
     /// The first value read from the slot whole or stored in it whole.
     Value FirstValue = UINT32_MAX;
-    /// The slot is a parameter the text declares a pointer to bytes.
-    bool Pointer = false;
-    /// The slot is a variable the text declares a pointer to a record of
-    /// which nothing is told, `void *`.
-    bool Record = false;
+    /// What it points to, where the text declares it a pointer.
+    Pointee Points = Pointee::None;
   };
   /// Counts the reads of each slot as a signed and as an unsigned number
   /// that the text can show (SlotUse::SignedReads).

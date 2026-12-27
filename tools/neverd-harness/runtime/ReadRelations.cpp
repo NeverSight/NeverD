@@ -324,6 +324,11 @@ bool ReadCheck::observeTable(const QString &text) {
           return false;
         Alternatives.insert(value);
         if (Discourse) {
+          // The two projected domains intersect if a key is also a
+          // destination, in either arrival order (including a self-loop).
+          if (GraphTrial && !Graph.SharedRoles)
+            Graph.SharedRoles =
+                Alternatives.contains(field) || Graph.Outgoing.contains(value);
           // Other rows may be cited as context. A duplicate source cannot
           // establish such a fact, even when both outputs are identical.
           const EvidenceGraph::Edge edge{value, i + 1};

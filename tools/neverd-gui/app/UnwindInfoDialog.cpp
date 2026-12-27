@@ -11,6 +11,7 @@
 
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "LoadHeading.h"
 #include "QueryService.h"
 #include "UnwindInfoWords.h"
 #include "WorkbenchStyle.h"
@@ -22,6 +23,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QStringList>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 namespace neverd::gui {
@@ -83,6 +85,7 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
   resize(fontMetrics().averageCharWidth() * kWidthCharacters,
          fontMetrics().height() * kStatusHeightLines);
   auto *Layout = new QVBoxLayout(this);
+  Intro->setProperty("statusLine", true);
   Intro->setTextFormat(Qt::PlainText);
   Intro->setWordWrap(true);
   Layout->addWidget(Intro);
@@ -95,26 +98,42 @@ UnwindInfoDialog::UnwindInfoDialog(QueryService &Service, Address PC,
   Layout->addWidget(Status);
   auto *Sections = new QVBoxLayout(Sources);
   Sections->setContentsMargins(0, 0, 0, 0);
+  Sections->setSpacing(Layout->spacing() / 2);
   const auto AddSource = [&](QPlainTextEdit *View, const char *Title,
-                             const char *Object) {
-    auto *Label = new QLabel(translated(Title), Sources);
+                             const char *Object, const QString &Glyph) {
+    auto *Heading = new QWidget(Sources);
+    auto *Row = new QVBoxLayout(Heading);
+    Row->setContentsMargins(0, Sections->count() ? Sections->spacing() : 0, 0,
+                            0);
+    auto *Label = new QLabel(translated(Title), Heading);
     Label->setTextFormat(Qt::PlainText);
     Label->setWordWrap(true);
     Label->setBuddy(View);
     View->setObjectName(Object);
     View->setAccessibleName(translated(Title));
     View->setReadOnly(true);
+    View->setProperty("readPanel", true);
+    View->document()->setDocumentMargin(0);
     View->setTabChangesFocus(true);
-    Sections->addWidget(Label);
-    Sections->addWidget(View);
-    return Label;
+    addLoadHeading(*Row, *Label, Glyph);
+    Sections->addWidget(Heading);
+    // Share the height by report lines, leaving room for each panel's
+    // insets. A short status shouldn't push a longer recipe out of view.
+    Sections->addWidget(View, View->blockCount() + 1);
+    connect(View, &QPlainTextEdit::blockCountChanged, Sections,
+            [Sections, View](int Lines) {
+              Sections->setStretchFactor(View, Lines + 1);
+            });
+    return Heading;
   };
-  AddSource(Dwarf, kDwarfTitle, kDwarfObject);
-  InstructionLabel =
-      AddSource(Instruction, kInstructionTitle, kInstructionObject);
+  AddSource(Dwarf, kDwarfTitle, kDwarfObject, QStringLiteral("dwarf_file"));
+  InstructionHeading =
+      AddSource(Instruction, kInstructionTitle, kInstructionObject,
+                QStringLiteral("jump_disassembly"));
   Instruction->hide();
-  InstructionLabel->hide();
-  AddSource(Compact, kCompactTitle, kCompactObject);
+  InstructionHeading->hide();
+  AddSource(Compact, kCompactTitle, kCompactObject,
+            QStringLiteral("view_details"));
   Layout->addWidget(Sources, 1);
   setReportVisible(false);
   auto *Buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -166,7 +185,7 @@ void UnwindInfoDialog::clear() {
   setReportVisible(false);
   Instruction->clear();
   Instruction->hide();
-  InstructionLabel->hide();
+  InstructionHeading->hide();
   Dwarf->clear();
   Compact->clear();
 }
@@ -259,9 +278,14 @@ void UnwindInfoDialog::present(const QJsonValue &Value) {
   if (Report.contains(kInstructionState)) {
     Instruction->setPlainText(sourceText(Report.value(kInstructionState)));
     Instruction->show();
-    InstructionLabel->show();
+    InstructionHeading->show();
   }
   Compact->setPlainText(sourceText(Report.value(kCompactRecipe)));
   setReportVisible(true);
+  // While hidden, a panel can scroll past its first line if a fallback
+  // font needs more height than the initial viewport. Reveal the status
+  // once per new report, never on a resize or a change of focus.
+  for (auto *View : {Dwarf, Instruction, Compact})
+    View->ensureCursorVisible();
 }
 } // namespace neverd::gui

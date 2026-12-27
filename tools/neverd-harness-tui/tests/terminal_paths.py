@@ -1,6 +1,7 @@
 """Browse local paths, return to the original field and confirm writes explicitly."""
 
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -63,9 +64,12 @@ def exercise(tui, cli, root, server):
         view.write(b"\r")
         files = view.expect("a-long.txt", "z-short.txt", "文件.txt")
         assert ".private" not in files and files.index("a-long.txt") < files.index("z-short.txt")
-        view.write(F6 + b"size\r")
-        ordered = view.expect("a-long.txt", "z-short.txt", "2 B", "F6 Locations")
-        assert ordered.index("z-short.txt") < ordered.index("a-long.txt")
+        # ConPTY can deliver the old listing a row at a time. The original
+        # alphabetical frame contains all the same labels and sizes.
+        view.write(F6 + b"size")
+        view.expect("Locations", "size▎", "Size")
+        view.write(b"\r")
+        view.expect(re.compile(r"z-short\.txt[^\n]*2 B.*a-long\.txt", re.S), "F6 Locations")
         view.write(F6 + b"show hidden\r")
         view.expect(".private", "文件.txt")
         view.write("文件".encode() + b"\r")

@@ -98,6 +98,7 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
 
   parameters_ = new QTreeWidget(this);
   parameters_->setObjectName(QStringLiteral("setTypeParameters"));
+  parameters_->setProperty("readPanel", true);
   parameters_->setRootIsDecorated(false);
   parameters_->setUniformRowHeights(true);
   parameters_->setSelectionMode(QAbstractItemView::NoSelection);
@@ -120,7 +121,6 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
   reset_button_ = buttons->addButton(tr("Use the &analysis' type"),
                                      QDialogButtonBox::ResetRole);
   reset_button_->setObjectName(QStringLiteral("setTypeReset"));
-  styleCommandButton(*reset_button_, QStringLiteral("undo"));
   reset_button_->setToolTip(tr("Hand the function's declaration back to its "
                                "debug information and analysis"));
   if (!variable_.isEmpty())
@@ -132,7 +132,7 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
   apply_->setDefault(true);
   apply_->setEnabled(false);
   buttons->addButton(QDialogButtonBox::Cancel);
-  layout->addWidget(buttons);
+  layout->addItem(resetCommandRow(*buttons, *reset_button_));
   connect(buttons, &QDialogButtonBox::accepted, this, &SetTypeDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect(reset_button_, &QPushButton::clicked, this, [this] {

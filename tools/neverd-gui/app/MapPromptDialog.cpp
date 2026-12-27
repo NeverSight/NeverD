@@ -12,6 +12,8 @@
 
 #include "MapPromptDialog.h"
 
+#include "BidiText.h"
+
 #include <QDir>
 #include <QJsonArray>
 #include <QStringList>
@@ -107,7 +109,7 @@ MapPromptDialog::textFor(const QJsonObject &reference) {
   // The file, its middle elided to fit and the whole of it in the tooltip.
   const QString shown =
       QDir::toNativeSeparators(reference.value("path").toString());
-  text.detail = tr("(%1)").arg(shown);
+  text.detail = leftToRight(shown);
   text.detailName = QStringLiteral("path");
   text.elide = Qt::ElideMiddle;
   text.detailToolTip = shown;

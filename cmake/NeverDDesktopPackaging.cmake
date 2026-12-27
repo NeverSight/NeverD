@@ -84,6 +84,8 @@ else()
 endif()
 if(TARGET neverd OR NEVERD_DESKTOP_CLI)
   neverd_install_alias(neverd nd)
+  include("${CMAKE_CURRENT_LIST_DIR}/NeverDCliSkill.cmake")
+  neverd_install_cli_skill()
 endif()
 set(NEVERD_DESKTOP_PYTHON_RUNTIME "" CACHE PATH
   "Matching Windows CPython embeddable runtime for a Python-enabled engine")

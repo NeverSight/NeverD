@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import re
+import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -106,14 +109,22 @@ class PackageCliTests(unittest.TestCase):
             files = {p.relative_to(payload / "bin").as_posix()
                      for p in (payload / "bin").rglob("*") if p.is_file()}
             self.assertEqual(files, {"neverd.exe", "libsample.dll", "libsample.so",
-                                     "libsample.dylib", "sdk/marker", "licenses/marker"})
+                                     "libsample.dylib", "sdk/marker", "licenses/marker",
+                                     "skills/neverd-cli/SKILL.md",
+                                     "skills/neverd-cli/references/feature-map.md",
+                                     "skills/neverd-cli/references/local-workflows.md"})
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
     def test_all_cli_targets_exclude_harness_and_qt_network(self):
         excluded = ("neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe",
                     "ndh.cmd", "QtNetwork.framework", "QtNetwork",
-                    "libQt6Network.so", "Qt6Network.dll")
+                    "libQt6Network.so", "Qt6Network.dll",
+                    "neverd-wasm", "neverd-cil", "neverd-bytecode",
+                    "neverd-bytecode-observe", "neverd-process-probe",
+                    "neverd-sbf-corpus", "neverd-wasm.exe", "neverd-cil.exe",
+                    "neverd-bytecode.exe", "neverd-bytecode-observe.exe",
+                    "neverd-process-probe.exe", "neverd-sbf-corpus.exe")
         for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
                             "windows-x64", "windows-arm64"):
             with self.subTest(platform_id=platform_id), tempfile.TemporaryDirectory() as directory:
@@ -138,6 +149,178 @@ class PackageCliTests(unittest.TestCase):
                 # Verify package contents without executing a foreign-target fixture.
                 with mock.patch.object(pack.os, "access", return_value=False):
                     pack.verify_standalone(payload, platform_id)
+
+    def test_skill_local_references_exist(self):
+        bundle = Path(pack.__file__).resolve().parents[1] / "resources/skills/neverd-cli"
+        entry = (bundle / "SKILL.md").read_text(encoding="utf-8")
+        links = re.findall(r"\]\((references/[^)]+)\)", entry)
+        self.assertTrue(links)
+        for link in links:
+            self.assertTrue((bundle / link).is_file(), link)
+        self.assertEqual(set(links), {p.relative_to(bundle).as_posix()
+                                      for p in (bundle / "references").glob("*.md")})
+
+    def test_skill_is_self_contained(self):
+        bundle = Path(pack.__file__).resolve().parents[1] / "resources/skills/neverd-cli"
+        for document in bundle.rglob("*.md"):
+            with self.subTest(document=document.relative_to(bundle)):
+                content = document.read_text(encoding="utf-8")
+                self.assertNotRegex(content, r"https?://|github\.com")
+                for target in re.findall(r"\]\(([^)]+)\)", content):
+                    local = (document.parent / target.split("#", 1)[0]).resolve()
+                    self.assertTrue(local.is_relative_to(bundle.resolve()), target)
+                    self.assertTrue(local.is_file(), target)
+
+    def test_all_cli_archives_contain_the_skill(self):
+        relative = Path("skills/neverd-cli")
+        canonical = Path(pack.__file__).resolve().parents[1] / "resources" / relative
+        expected = {p.relative_to(canonical): p.read_bytes()
+                    for p in canonical.rglob("*.md")}
+        self.assertIn(Path("SKILL.md"), expected)
+        self.assertIn(Path("references/feature-map.md"), expected)
+        self.assertIn(Path("references/local-workflows.md"), expected)
+        for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
+                            "windows-x64", "windows-arm64"):
+            for staged in ("none", "complete", "legacy"):
+                with self.subTest(platform=platform_id, staged=staged), \
+                        tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    prefix = root / "stage"
+                    cli = "neverd.exe" if platform_id.startswith("windows-") else "neverd"
+                    write_exe(prefix / "bin" / cli)
+                    content = expected.copy()
+                    if staged != "none":
+                        skill = prefix / "bin" / relative
+                        skill.mkdir(parents=True)
+                        if staged == "complete":
+                            content = {p: data + b"\n<!-- staged version -->\n"
+                                       for p, data in expected.items()}
+                            for path, data in content.items():
+                                destination = skill / path
+                                destination.parent.mkdir(parents=True, exist_ok=True)
+                                destination.write_bytes(data)
+                        else:
+                            (skill / "SKILL.md").write_bytes(b"legacy entrypoint")
+                    archive = pack.package_cli(source=prefix, release_id="test",
+                                               output=root / "dist", platform_id=platform_id,
+                                               verify=False)
+                    member = f"{pack.payload_root_name('test', platform_id)}/bin/{relative.as_posix()}"
+                    if platform_id.startswith("windows-"):
+                        with zipfile.ZipFile(archive) as zipped:
+                            for path, data in content.items():
+                                self.assertEqual(zipped.read(f"{member}/{path.as_posix()}"), data)
+                    else:
+                        with tarfile.open(archive) as tar:
+                            for path, data in content.items():
+                                self.assertEqual(tar.extractfile(f"{member}/{path.as_posix()}").read(), data)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja")
+                         and (shutil.which("cc") or shutil.which("cl")),
+                         "CMake, Ninja and a C compiler are required")
+    def test_cmake_build_and_install_skill(self):
+        repo = Path(pack.__file__).resolve().parents[1]
+        relative = Path("skills/neverd-cli/SKILL.md")
+        expected = (repo / "resources" / relative).read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module = root / "cmake/NeverDCliSkill.cmake"
+            module.parent.mkdir()
+            shutil.copy2(repo / "cmake/NeverDCliSkill.cmake", module)
+            skill = root / "resources" / relative
+            shutil.copytree((repo / "resources" / relative).parent, skill.parent)
+            reference = skill.parent / "references/feature-map.md"
+            expected_reference = reference.read_bytes()
+            (root / "main.c").write_text("int main(void) { return 0; }\n")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(SkillFixture C)\n"
+                'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n'
+                "add_executable(neverd main.c)\n"
+                "include(cmake/NeverDCliSkill.cmake)\n"
+                "neverd_stage_cli_skill(neverd)\n"
+                "install(TARGETS neverd RUNTIME DESTINATION bin)\n"
+                "neverd_install_cli_skill()\n")
+
+            def cmake(*args):
+                result = subprocess.run(["cmake", *map(str, args)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            for generator, config_dir in (("Ninja", ""), ("Ninja Multi-Config", "Release")):
+                with self.subTest(generator=generator):
+                    build = root / ("build-" + generator.replace(" ", "-"))
+                    install = root / ("install-" + generator.replace(" ", "-"))
+                    skill.write_bytes(expected)
+                    reference.write_bytes(expected_reference)
+                    cmake("-S", root, "-B", build, "-G", generator)
+                    cmake("--build", build, "--config", "Release", "--target", "neverd")
+                    staged = build / "bin" / config_dir / relative
+                    self.assertEqual(staged.read_bytes(), expected)
+                    staged_reference = staged.parent / "references/feature-map.md"
+                    self.assertEqual(staged_reference.read_bytes(), expected_reference)
+                    changed = expected + b"\n<!-- updated -->\n"
+                    skill.write_bytes(changed)
+                    reference.write_bytes(changed)
+                    cmake("--build", build, "--config", "Release", "--target", "neverd")
+                    self.assertEqual(staged.read_bytes(), changed)
+                    self.assertEqual(staged_reference.read_bytes(), changed)
+                    staged.unlink()
+                    staged_reference.unlink()
+                    cmake("--build", build, "--config", "Release", "--target", "neverd")
+                    self.assertEqual(staged.read_bytes(), changed)
+                    cmake("--install", build, "--config", "Release", "--prefix", install)
+                    self.assertEqual((install / "bin" / relative).read_bytes(), changed)
+                    self.assertEqual(staged_reference.read_bytes(), changed)
+                    self.assertEqual((install / "bin" / relative.parent / "references/feature-map.md").read_bytes(), changed)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"),
+                         "CMake and Ninja are required")
+    def test_developer_tools_excluded_only_from_default_product_build(self):
+        repo = Path(pack.__file__).resolve().parents[1]
+        dev_tools = ("neverd-bytecode", "neverd-wasm", "neverd-cil", "neverd-sbf-corpus")
+        regular_tools = ("neverd-bench", "neverd-plugin-host", "neverd", "neverd-sigmaker")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").mkdir()
+            shutil.copy2(repo / "tools/CMakeLists.txt", root / "tools/CMakeLists.txt")
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(ToolScope NONE)\n"
+                "add_subdirectory(tools)\n")
+            for tool in (*regular_tools, *dev_tools):
+                subdir = root / "tools" / tool
+                subdir.mkdir()
+                (subdir / "CMakeLists.txt").write_text(
+                    f'add_custom_target({tool} ALL COMMAND "${{CMAKE_COMMAND}}" '
+                    f'-E touch "${{CMAKE_BINARY_DIR}}/{tool}.built")\n')
+            for relative in ("tools/common/transport", "tools/common/reading",
+                             "lib/plugin", "lib/tools"):
+                subdir = root / relative
+                subdir.mkdir(parents=True)
+                (subdir / "CMakeLists.txt").write_text("")
+
+            def cmake(*args):
+                result = subprocess.run(["cmake", *map(str, args)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+            for name, options, expect_dev in (
+                ("product", ["-DBUILD_TESTING=OFF", "-DNEVERD_BUILD_TESTS=OFF"], False),
+                ("ctest", ["-DBUILD_TESTING=ON"], True),
+                ("legacy-tests", ["-DNEVERD_BUILD_TESTS=ON"], True),
+            ):
+                with self.subTest(configuration=name):
+                    build = root / name
+                    cmake("-S", root, "-B", build, "-G", "Ninja", *options)
+                    cmake("--build", build)
+                    self.assertTrue(all((build / f"{tool}.built").is_file()
+                                        for tool in regular_tools))
+                    self.assertEqual({tool for tool in dev_tools
+                                      if (build / f"{tool}.built").is_file()},
+                                     set(dev_tools) if expect_dev else set())
+                    for tool in dev_tools:
+                        cmake("--build", build, "--target", tool)
+                        self.assertTrue((build / f"{tool}.built").is_file())
 
     def test_verify_rejects_harness_aliases_and_qt_network(self):
         with tempfile.TemporaryDirectory() as directory:

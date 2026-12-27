@@ -6238,11 +6238,11 @@ Signed: %4</source>
     </message>
     <message>
         <source>Dark (Visual Studio Code Dark+)</source>
-        <translation>داكنة (Visual Studio Code Dark+)</translation>
+        <translation>داكنة (Visual Studio Code Dark+&#x200E;)</translation>
     </message>
     <message>
         <source>Light (Visual Studio Code Light+)</source>
-        <translation>فاتحة (Visual Studio Code Light+)</translation>
+        <translation>فاتحة (Visual Studio Code Light+&#x200E;)</translation>
     </message>
     <message>
         <source>Dark High Contrast (Visual Studio Code)</source>
@@ -8756,10 +8756,6 @@ Target %1</source>
         <source>Load DWARF debug information?</source>
         <translation>هل تريد تحميل معلومات تصحيح DWARF؟</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8770,10 +8766,6 @@ Target %1</source>
     <message>
         <source>Load the symbol table?</source>
         <translation>هل تريد تحميل جدول الرموز؟</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1: %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9582,10 +9574,6 @@ Target %1</source>
     <message>
         <source>Load the MAP file?</source>
         <translation>هل تريد تحميل ملف MAP؟</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>
@@ -15162,7 +15150,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Choose which commands appear directly in the context menu. Other commands are grouped under Plugins → plugin name. Icons accept builtin:name or a local PNG, ICO or SVG file.</source>
-        <translation>اختر الأوامر التي تظهر مباشرة في القائمة السياقية. تُجمع الأوامر الأخرى ضمن Plugins → اسم الإضافة. تقبل الأيقونات builtin:name أو ملف PNG أو ICO أو SVG محليًا.</translation>
+        <translation>اختر الأوامر التي تظهر مباشرة في القائمة السياقية. تُجمع الأوامر الأخرى ضمن «الإضافات ← اسم الإضافة». تقبل الأيقونات builtin:name أو ملف PNG أو ICO أو SVG محليًا.</translation>
     </message>
     <message>
         <source>Command</source>
@@ -15262,7 +15250,7 @@ Your previous graph is still available.</source>
     </message>
     <message>
         <source>Plugins submenu</source>
-        <translation>القائمة الفرعية Plugins</translation>
+        <translation>قائمة «الإضافات» الفرعية</translation>
     </message>
     <message>
         <source>Position</source>

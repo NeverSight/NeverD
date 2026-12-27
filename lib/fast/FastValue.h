@@ -23,6 +23,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -106,6 +107,8 @@ public:
   enum : uint8_t { NotAddress = 0, IsAddress = 1, NegatedAddress = 2 };
 
   const ValueNode &node(Value V) const { return Nodes[V]; }
+  /// Every node by its value, for a scan of many.
+  llvm::ArrayRef<ValueNode> nodes() const { return Nodes; }
   size_t size() const { return Nodes.size(); }
   /// Where the image's functions lie, from \p First to \p Last: the
   /// constants made inside it are kept apart, in the order they were made.
@@ -118,6 +121,29 @@ public:
   /// its low bytes were first read at: a cell no such value names is read
   /// whole wherever it is read.
   llvm::ArrayRef<Value> lowEntryReads() const { return LowEntryReads; }
+  /// The arithmetic wider than an int something took the low bytes of, each
+  /// once for every width they were first taken at: those come of as many low
+  /// bytes of what it is made of.
+  llvm::ArrayRef<Value> lowArithmetic() const { return LowArithmetic; }
+  /// Whether the low bytes of what \p Opcode makes come of the low bytes of
+  /// its operands alone, as those of a sum do. A shift's count is read whole.
+  static bool lowOfLow(NdOp Opcode) {
+    switch (Opcode) {
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_MULT:
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+    case NdOp::INT_LEFT:
+    case NdOp::INT_NOT:
+    case NdOp::INT_NEGATE:
+    case NdOp::INT_NEG2:
+      return true;
+    default:
+      return false;
+    }
+  }
   /// The reads of memory, in the order they were made.
   llvm::ArrayRef<Value> loads() const { return Loads; }
 
@@ -327,6 +353,7 @@ private:
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
   std::vector<Value> LowEntryReads;
+  std::vector<Value> LowArithmetic;
   std::vector<Value> Loads;
   std::vector<Value> Pieces;
   /// Each named operation, in the order they were made, with its lanes.
@@ -338,6 +365,21 @@ private:
   /// stay out until a general lookup. NoValue marks an empty slot.
   std::vector<Value> Index;
 };
+
+/// What an operation says of the numbers it works on, by its opcode: a set of
+/// the values below.
+extern const std::array<uint8_t, 256> OperationNumbers;
+enum : uint8_t { ProducesFloat = 1, ReadsFloat = 2, ReadsInteger = 4 };
+inline uint8_t numbersOf(NdOp Op) {
+  return OperationNumbers[static_cast<uint8_t>(Op)];
+}
+/// Whether operation \p Op computes a floating value of its own width.
+inline bool producesFloat(NdOp Op) { return numbersOf(Op) & ProducesFloat; }
+/// Whether operation \p Op reads its operands as floating values.
+inline bool readsFloat(NdOp Op) { return numbersOf(Op) & ReadsFloat; }
+/// Whether operation \p Op reads its operands as integers, as one that only
+/// moves, masks or shifts bits does not say.
+inline bool readsInteger(NdOp Op) { return numbersOf(Op) & ReadsInteger; }
 
 } // namespace neverd::fast
 

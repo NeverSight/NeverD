@@ -348,8 +348,7 @@ TEST(FastX86Vector, ReadsOneLaneAsTheOperationOnOneNumber) {
 // gives them.
 TEST(FastX86Vector, WritesAFusedMultiplyAdd) {
   const std::string Text = text();
-  expectHas(Text, "fused",
-            {"return __builtin_fma(xmm1_0, xmm0_0, *(double *)r8);"});
+  expectHas(Text, "fused", {"return __builtin_fma(xmm1_0, xmm0_0, *r8);"});
   expectHas(Text, "fused_less",
             {"return __builtin_fma(-xmm2_0, xmm1_0, xmm0_0);"});
 }

@@ -298,14 +298,27 @@ SymRef Parser::parsePrimary() {
   case Token::Punct: {
     if (T.Text == "(") {
       size_t Offset = T.Offset;
-      if (Reuse == CallReuse::SumFactor) {
-        llvm::SaveAndRestore Scope(Reuse, CallReuse::Factor);
+      switch (Reuse) {
+      case CallReuse::Disabled:
+      case CallReuse::OutsideProduct:
+      case CallReuse::Factor:
+        return parseGroup(Offset);
+      case CallReuse::InsideGroup: {
+        const auto Spelling = Lex.simpleSpelling(Offset);
+        if (Spelling.empty())
+          return parseGroup(Offset);
+        return reuseSpelling(Spelling, [&] { return parseGroup(Offset); });
+      }
+      case CallReuse::SumFactor:
+      case CallReuse::InsideCall: {
+        const auto Inner = Reuse == CallReuse::SumFactor
+                               ? CallReuse::Factor
+                               : CallReuse::InsideGroup;
+        llvm::SaveAndRestore Scope(Reuse, Inner);
         return reuseProductTerm(Offset, [&] { return parseGroup(Offset); });
       }
-      if (Reuse != CallReuse::InsideCall)
-        return parseGroup(Offset);
-      llvm::SaveAndRestore Scope(Reuse, CallReuse::InsideGroup);
-      return reuseProductTerm(Offset, [&] { return parseGroup(Offset); });
+      }
+      llvm_unreachable("unknown parser reuse mode");
     }
     fail(T.Offset, "unexpected '" + T.Text + "'");
     return {};

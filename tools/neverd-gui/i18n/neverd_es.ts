@@ -8724,10 +8724,6 @@ Destino %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>¿Cargar la información de depuración DWARF?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8738,10 +8734,6 @@ Destino %1</translation>
     <message>
         <source>Load the symbol table?</source>
         <translation>¿Cargar la tabla de símbolos?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1: %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9506,10 +9498,6 @@ Destino %1</translation>
     <message>
         <source>Load the MAP file?</source>
         <translation>¿Cargar el archivo MAP?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>

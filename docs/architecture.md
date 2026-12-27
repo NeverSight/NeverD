@@ -9706,7 +9706,11 @@ an all-ones offset still permits the cheaper complement spelling.
 General operators retain the shared APInt semantics in a separate call, keeping
 their operand construction and cleanup out of the native evaluator's hot frame.
 Prepared arbitrary-width evaluation reuses each output slot's allocation for
-associative arithmetic and bitwise operations, starting from the first operand.
+associative arithmetic, bitwise operations and shifts, starting from the
+first operand. A fixed rotation records the source position of bit zero.
+When the wrapped part fits in one limb, the evaluator shifts the other
+part in place and inserts that limb from the unmodified input. Variable
+counts still use the full count at each assignment.
 A product stops multiplying after its complete word becomes zero; all input
 steps have already been evaluated. Standalone and prepared evaluation use the
 same general operator implementation. Wide plans propagate the largest observed
@@ -10295,7 +10299,9 @@ first padding or wrapped bit.
 Repeated long factor calls share a parse result after their complete spelling
 and the applicable nesting depth have been checked. Calls with the same short
 prefix keep separate complete spellings. A lookup stops at the longest spelling
-already parsed for that prefix.
+already parsed for that prefix. Inside a grouped operand, the same
+depth check applies to short, flat groups beginning with an identifier.
+The spelling scan stops at a nested opening parenthesis.
 A scaled product can also contain several weighted fields per factor. If
 the outer scale leaves `p` bits and every weight is divisible by
 `2^ceil(p/2)`, products of two perturbations vanish. Recovery groups the
@@ -18980,7 +18986,11 @@ function is a dispatcher of the image itself, and the text names the slot.
 An M-profile processor leaves reset for the image's entry with a return
 address that faults, and reads nothing the entry leaves in the result
 registers (`RegisterModel::EntryResultUnread`): the entry returns nothing
-unless a call of it in the image reads its result.
+unless a call of it in the image reads its result. It calls the handlers its
+vector table names itself (`cortexMVectorTables`,
+`RegisterModel::HandlerTables`) and restores r0 to r3 when one returns: a
+handler returns nothing either, unless a call of it reads its result or
+something other than the table holds its address.
 
 An x86 ELF image whose GNU property note says its code was built with
 indirect branch tracking (`elfX86FeatureAnd`, GNU_PROPERTY_X86_FEATURE_1_IBT)
@@ -19459,7 +19469,12 @@ gives that text and whether C reads it as the value zero-extended,
 sign-extended or only in its low bytes. It inserts a cast only where C would
 otherwise compute something else: a 64-bit operation on two narrower texts, a
 comparison that needs the other signedness, or a value narrower than `int`
-whose carry C would keep. Registers are variables under their own names and
+whose carry C would keep. Of a sum, a product or a bitwise operation only the
+low bytes of which are taken (`ValueGraph::lowOfLow`), C computes no more than
+those, in a type no narrower than `int`: `lea 0x20(%rdi), %eax` is `x + 0x20`
+for a 32-bit `x`, not `(uint32_t)((uint64_t)x + 0x20)`. A shift stays as wide
+as the machine's where its count is no constant below that type's width.
+Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
 is read and written at. A register the text assigns is declared at the top
 of the body too, with the other registers of its width on one line, unless
@@ -19492,7 +19507,11 @@ cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
 text may assign such a register, since everything after reads only those
 bytes of it; a test that ends the block and reads the whole value just
 assigned is written with the value, where it would otherwise name the
-register that now holds it. A read of the whole register, as in an address
+register that now holds it. Arithmetic on the whole register of which only
+low bytes are taken reads as many of it, but no fewer than the four an `int`
+has: a compiler adds and multiplies narrower numbers with the instruction
+that forms addresses, `lea (%rdi,%rdi,8), %eax`, whose operands are whole
+registers whatever they hold. A read of the whole register, as in an address
 or a copy another block reads, or a read of other bytes of it
 keeps the register's width; so does a register the function is not
 entered with a value in, which the heading lists only for its position.
@@ -19583,6 +19602,18 @@ own parameters on to it, taking it for as narrow, is written again, like a
 function whose text takes more arguments than its callers were told. How a
 function reaches memory through a register only decides how a caller's own
 parameter is declared and is not checked again.
+
+A compiler that sees a function and what it calls keeps values across the
+call in registers the convention lets any function change, and code may then
+jump through one: `mov %rdx, %r10; call compare; jmp *%r10`. For the first
+pass the call loses the register, so where the jump goes is not known and the
+function is left out. One left out for that alone
+(`ResolvedJump::LeftByCall`) is read once more when what each function writes
+is known: a call then loses only what its callee, and whatever that calls,
+writes (`CallFacts::LaterWrites`). That reading is taken where it says of the
+function what its callers were read with: that it returns, what it takes off
+the stack, and whether it takes or leaves anything there. No other round
+follows.
 
 The search costs little where it finds nothing. The value graph records
 each first read of the low bytes of what a block was entered with, so a
@@ -19737,6 +19768,62 @@ routine of the C library takes a pointer to anything, as `free` and
 `memcpy` do, is declared `void *` too; one that is also a string to
 another routine, with nothing but bytes read through it, stays a pointer
 to bytes.
+
+Where all a function reads and writes through such a variable, a register
+parameter or a slot of the frame, is of one width, each time at what it
+points to or a number of whole elements of that width on, the variable
+points to such numbers. It is declared `uint16_t *`, `uint32_t *` or
+`uint64_t *`, and `float *` or `double *` where one of them is read or
+written as a floating number. What it points to is `*p` and an element
+`p[i]`, `p[i + 1]`, written out wherever its address is used, with the index
+as wide as an address where a number is added to it, and the variable moves
+by elements, `p = p + 1`, or as the number it is where it moves by no whole
+one. `elementAddress` reads an address so for the analysis and the text
+alike: one pointer, a count multiplied by the width, and a number of bytes
+the width divides. What tells of a record keeps the variable a `void *`, or
+a number in 32-bit code: another width, a field, which is a number of
+elements on that nothing counts, unless others are counted, a count that is
+itself a multiple, as `i * 3` words of a record of three, and elements that
+only start further on, those of an array the record holds: `p[i + 8]` where
+the 8 is added to the address, or to an index already as wide as one. A field
+may be read there, written, or passed to a function by its address. A routine
+that takes the variable as a string, or a function that reads bytes through
+it, keeps it one too. A number the code itself writes there tells its width,
+and no more for being one the function computes with elsewhere. A word as
+wide as an address at the pointer itself lies there as the first field of a
+record does too: only elements counted from it make an array of them.
+
+Such words may be pointers in turn. Those a function reads there are judged
+as the variables of slots are, by what it reads through them and where it
+passes them, and those it writes there by what it writes. The variable is
+declared `uint8_t **` where they are strings or bytes are read through them,
+and `void **` where they are other pointers and the function counts to them.
+A word read through it is a pointer as a variable declared one is:
+`strlen(p[i])`, `**p`, `*p = *p + 1`.
+
+Code compiled without optimization keeps each variable in a slot of its own,
+and may do no more with one than set it and pass it on. Such a slot points to
+what it is given (`findGivenPointers`). Every value the function stores in it
+has to be the null pointer, what the slot itself held, moved, or a pointer of
+one type, itself or whole elements of that type on: a variable declared as
+one, a word read through a pointer to pointers, a string literal, or what a
+routine of the C library returns. A pointer to anything speaks against no
+other type. Any other value, as a number or one the function was passed and
+says nothing of, keeps the slot a number, and so do pointers to different
+things, and an index made of it. A slot declared so says the same of one its
+value is stored in, `kMaxPointerMoves` slots on at most.
+
+A function tells its callers what it reads and writes where a parameter
+points (`ElementFact`) beside what it does with the parameter: how wide the
+numbers there are, whether it counts to any, whether one is a floating
+number, and what it does with words as wide as an address. A variable passed
+on to it is then what the parameter is there, by the same rules and through
+any number of functions, together with what the caller itself reads through
+it: where two of them read different widths it points to a record. A string,
+and what the caller's own code reads as an array of bytes, stays that. The
+first pass, which finds these facts, does not follow floating values. In a
+function that computes with such, it tells of numbers four or eight bytes
+wide only where a floating operation reads or makes one of them.
 
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
@@ -26366,9 +26453,13 @@ Affine prefix inference stores completed value/known-mask facts by exact node
 and queried precision in a dense cache. Facts are copied before recursion;
 bucket growth is fully charged before allocation, and incomplete queries are
 never cached. Partial known bits still cannot stand in for constant prefixes.
-Decimal literals are read in groups of up to 19 digits. Longer literals
-accumulate modulo the declared width, using a native limb for widths up to
-64 bits. Binary and hexadecimal literals use a native parse when they fit
+Decimal literals are validated in full. Only the last `W` decimal digits
+can affect a `W`-bit value because `10^W` is divisible by `2^W`.
+Each group of up to 19 digits grows the accumulator by at most one
+limb. A multiply-add reads only the populated limbs and retains at
+most the declared width rounded up to whole limbs. The final partial
+limb is truncated at the declared width.
+Binary and hexadecimal literals use a native parse when they fit
 in one limb and an arbitrary-width parse for larger values. Hexadecimal
 validation uses byte-sized differences from ASCII zero and A. The lexer
 rescans a rejected block one byte at a time to preserve the token boundary.
@@ -26627,6 +26718,12 @@ wrap. Products can share the minimum common power of a factor without
 expanding a digit. When a scale leaves just two observable bits, a
 square reduces to the low bit of its base (`x^2 = x & 1` modulo four).
 
+When building a sum of products, the canonical order is the order of
+the unscaled bases. Each such base predates the sum that contains it.
+A new product whose base was interned later can be appended without
+collecting the earlier coefficients again. A new coefficient on an old
+base still requires collection.
+
 Different words may be split at unrelated cuts, even when later cuts
 depend on the earlier fields in a product. Each aligned product then
 covers a box of bit positions. If the box at the origin has scale `K`,
@@ -26637,20 +26734,42 @@ For example, `(x >> 3) & 0x30` covers bits 7 and 8 while only three
 bits need restoring.
 
 A field can pass through several masks, shifts, extracts and extensions.
-Read it from the product back to the input. Intersect masks in the current
-coordinates, and translate both endpoints for every discarded low bit.
-Zero extension contributes no bits above the narrow input. Arithmetic
-shift at full width loses its sign padding when the shift is restored.
-At a narrower width that padding must be outside the selected interval.
-A full-width extension can itself remain an opaque input when the inner
-expression has no full-width source.
+Read it from the product back to the input. Track both the source
+interval and the position of its first bit in the operand. A power-of-two
+factor moves a field left, even when the source is itself a product.
+A cut through `a*b` applies to the whole product, not to its factors.
+If a low truncation was distributed over the factors, a wider product
+represents only those bits inside the original interval. Conversely, a
+row containing the complete, unscaled factors can use the same product
+coordinate when a different row cuts that product. Only complete words
+can be regrouped this way.
+
+Intersect masks in the current coordinates. Holes outside the selected
+interval or in known zero padding do not split a field. A clipped
+intersection cannot be reused as a property of the mask alone.
+Low zeros in the coefficient and the other factors can make additional
+bits unobservable in just one row. Do not reuse that shorter interval
+for the same operand in another row. An opaque field still supplies the
+low zeros guaranteed by its outer mask.
+Arithmetic right shift at full width can lose its sign padding when
+the shift is restored, but an inner left shift can make that padding
+visible again. At narrower widths sign padding must be outside the
+selected interval. A full-width extension can remain an opaque input.
+
+Let `p` be the sum of the source starts, `d` the sum of their positions
+in the operands and `d0` the latter sum at the origin. For a cell
+with coefficient `C` and multiplicity `m`, check
+`C << d == (K * m) << (d0 + p)` modulo the word width. The restored
+scale is `K << d0`. Cancel a common shift only by reducing the width
+of the remaining comparison by the same amount.
 
 Whole factors cover the full word, so some rows
 can partition a word and others leave it intact. The simplifier keeps
 common factors with their multiplicities and expands just the box corners:
 taking an upper endpoint reverses the sign. Corners vanish once their coordinates
-and the trailing zeros of `K` reach the word width. Only a unit balance
-at the origin and zero everywhere else reconstruct the whole product.
+and the trailing zeros of the restored scale reach the word width. Only
+a unit balance at the origin and zero everywhere else reconstruct the
+whole product.
 
 If a word occurs on several axes, only its own endpoints commute. A cell
 can carry several copies when the corresponding products were combined.
@@ -26671,19 +26790,112 @@ constant identity. A second bounded table stores complete decoded fields
 by operand identity, so a hit there can also reuse the input and shift.
 A collision in either table requires decoding the new entry.
 An uncovered live upper corner or a mismatching low limb on all-ones
-inputs rejects an incomplete grid early. Neither check accepts a result.
+inputs rejects a common-scale reconstruction early. Neither check accepts
+a result.
 
-For this direct reading only, a separate check expands the actual
+Separate interleaved grids by their ordered words, including repeated
+factors. When moved or compound fields do not share one scale, accumulate
+the actual weights of their signed corners. A square is 0 or 1 modulo
+four, so the suffixes starting at bits one and two of that square are
+equal. This does not hold for a product of distinct words. A profile on
+one axis can become one mask when all its nonzero intervals have the
+same weight at their observable precision. Opposite weights on one
+coordinate close a bounded interval. Compare the coefficients only
+through the bits visible at the higher endpoint. A cross term between
+two row starts does not prevent those starts from cancelling. For
+two intervals with weights `K` and `-K`, a high mask `M` gives the
+equivalent single term `K * ((X ^ M) - M)`.
+
+A damaged mask need not invalidate a whole grid. When the other
+fields are unmodified, use the intact row to propose the missing word
+and scale. Verify the proposed grid and subtract the exact difference
+between each proposed and actual row, including all companion factors.
+For an under-scaled term `T`, aligning by `g` bits requires the original
+residual `(1 - 2^g) * T`; form its coefficient by a shift and subtraction.
+Multiple dependent residuals still use the ordinary column transfers.
+
+If the weighted representation would expand, compare it with projecting
+the cells separately. The coefficient and the factors' low zeros may
+not restore every right shift. A remaining gap can be left as logical
+shifts through known zero bits, never through live sign padding. Keep
+unresolved terms intact. Reserve result space for unvisited rows and
+discard a group's unfinished expansion before using its original cells.
+For identical low fields in a power `n`, agreement on `d > 0` low bits
+extends to `d + countr_zero(n)` bits of the power. Each squaring
+adds at least one bit because the sum of the two bases is even.
+
+A complete suffix can absorb a shift in one step. A shorter suffix
+uses its original endpoints, not the entire word. For a right shift
+by `p` masked to `n` low bits, retain at most `width-p` data bits.
+If an arithmetic shift contributes sign fill, extend those data bits
+to `n` before zero extension to the result width.
+
+When the origin of a two-row grid contributes only to the top bit,
+the other row can select a different bit of one coordinate. If it
+also contributes only to the top bit, add the two selected bits by
+parity. An input shared with the remaining factors must be odd for
+the product to contribute. If the second row has more live bits,
+keep its full coefficient and require enough data from every field.
+Idempotence of a bit does not extend to a word, but the square of a
+word agrees with its low bit modulo four.
+For a product with one bit live, a conjunction of all the operands
+has the same low bit and can absorb duplicate operands.
+
+For two adjacent fields of one coordinate, require the other fields
+in each row to cover that row's live precision. Once the weight pays
+for the high shift, write the sum as `K low + Q high` with both fields
+in place. The alternatives `K X + (Q-K) high` and `Q X + (K-Q) low`
+are exact. Only a coefficient attached to the high field may discard
+bits above the field's observable precision. In particular, if the
+weights agree there, keep the full low coefficient for the whole word.
+
+For a masked multiple of a native word, a right shift can consume
+trailing zeros in the multiplier. Require the visible mask to exclude
+the sign fill. Put any remaining low zeros in the outer coefficient
+and adjust the mask by the same shift. A low literal added before the
+mask is removable only when it cannot carry into the multiple and no
+selected bit of it remains. Projected binary operations retain both
+extract offsets, sharing a right shift only when the offsets agree.
+If the extension is still observable, zero extension needs an explicit
+mask and sign extension stays intact. Keep a short digit intact when
+expanding it would introduce both a mask and a shift. Conversely, if
+the mask observes only the known low zeros of the multiple, it selects
+only the literal, even when a higher bit can carry.
+
+At sign-mask precision a product is a conjunction of the low bits of
+its factors. Rebuild binary digits on one-bit extracts at their own
+source offsets and compare the result with a word-sized conjunction.
+An odd factor contributes one. Repeated parity factors are idempotent,
+but a mask supplying low zeros must supply them once per occurrence.
+A factor that folds to a constant is not a duplicate of the scale.
+
+For two adjacent digits of `X` with coefficients `K` and `Q`, let `D`
+be the high digit displaced right by `p` places. Replace the low prefix
+by the covered word and retain the correction `(Q - (K << p)) * D`.
+A one-bit signed `D` is the negative of its unsigned bit, so the
+correction uses addition instead. For longer signed digits the moved
+weight must erase the sign fill; the residual still uses the original
+signed digit. Two different masks on a companion factor can be shared
+only if they agree wherever the transferred row can observe them.
+
+A provisional whole row must agree with the coordinates used to
+compute its residual. If projection falls back to the row itself, it
+must not return the damaged input and subtract the correction again.
+
+For a direct product only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.
 It reconstructs the selection by projecting a bit mask back through the
-operations, independently of the interval reader. After undoing the shifts,
-it groups consecutive identical unsigned intervals with multi-limb weights.
+operations, independently of the interval reader. It combines the
+signed displacements of all fields before restoring the scale and
+flattens a product coordinate only for a suffix starting at zero.
+After undoing the shifts, it groups consecutive identical unsigned
+intervals with multi-limb weights.
 It scales each distinct endpoint choice once without using the proposed
 cell multiplicities. For a suffix product with at least `s` low zero bits,
 the coefficient matters only modulo `2^(width-s)`. The endpoints determine
 `s`, so all contributions to the same key use the same precision. Native
 weights keep at least one limb. This still checks every bit of the result.
-The general suffix solver cannot certify its own answers this way.
+A sum of residuals or a factored sum does not certify itself this way.
 An incomplete check keeps the entire requested assignment stream.
 
 For a split word `Y = L + S`, let `S = 2^a M + 2^b H` with an unsigned
@@ -26696,8 +26908,33 @@ weight zero. Either right shift gives the same aligned high digit.
 A signed middle digit keeps the equal-weight check and its separate
 borrow correction.
 
-The row check reads the weights together, one limb at a time. It checks
-every bit of a reused low mask and carries two independent borrows when
+A separate term in the sum can make factoring the original digits
+cheaper. If the weight of `L H` is precisely `K << b` modulo the word
+width, then `K L^2 + (K << b) L H` is `K L` times the original word
+with its middle bits cleared. Any sign fill from the high shift
+disappears on realignment. An unmatched weight stays in the row.
+Both readings of a signed square reuse the matched factors. A diagonal
+observed through at most two low bits needs just the parity of its digit.
+
+If the low mask overlaps `S` or has a hole, `Y = L + S` no longer
+holds. The low row can still be written as `L (K L + C M + D H)`,
+keeping the original shift for `H` even when its offset differs from the
+upper cut. For example, the isolated sign bit of an even `L` vanishes
+from `L^2` but can still contribute to `L M`. Independently, the upper
+square contributes `J S^2` when its three weights match, including any
+absent terms. In a wide two-product upper row without a matching square,
+factor `M` directly instead of introducing a correction. Its high digit
+can use a different sign extension from the low row.
+
+The square check compares whole blocks of the literals rather than using
+the two borrow chains. A single differing wide coefficient can be
+retained on its original product. In subtracting the weights, equal
+leading and trailing bits cancel; one extra bit above the differing
+interval preserves the sign unless the interval already reaches the
+word boundary. Two mismatches reject that reconstruction.
+
+The full-word route checks every bit of a reused low mask. It reads
+the weights one limb at a time and carries two independent borrows when
 subtracting the contributions of `K Y^2` to `L M` and `L H`. These
 corrections combine into `r L S` only if the first is divisible by
 `2^a` and shifting it by `b-a` gives the second. With `d = J - K`,

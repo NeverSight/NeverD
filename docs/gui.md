@@ -167,9 +167,11 @@ the desktop locale.
 
 A saved code font overrides the default. Start `neverd-gui --default-code-font`
 to try the bundled face for one session without changing your saved choice.
-In **Options → Font**, choose **Restore Defaults** (the undo arrow) to
-preview the default. Choose **OK** to save it or **Cancel** to keep your
-previous font. Text fields follow the chosen family at the normal reading size.
+In **Options → Font**, choose **Restore Defaults** to preview the default.
+Choose **OK** to save it or **Cancel** to keep your previous font.
+At large sizes the preview gives the instruction and its operands priority
+over the bytes and address. Text fields follow the chosen family at the
+normal reading size.
 Reset font size restores the workbench's reading size and keeps the chosen
 family and style. Zoom preserves fractional point sizes and accepts fonts
 specified in logical pixels.
@@ -511,7 +513,8 @@ to see columns beyond the field name, or drag the divider beside the
 structure tree.
 
 **Unwind information** opens with a short status message for the selected
-address. A report expands the window to show its sources. If just one
+address. A report expands the window to show its sources. Use **Tab** to
+move between the read-only sections and scroll each one separately. If just one
 source is absent, its section says so alongside the available information.
 
 **Disassembly** is the whole image as one address-ordered listing in the classic
@@ -1475,7 +1478,12 @@ scroll the table horizontally to see the other side.
 
 In the version comparison graph, selecting a report highlights its line.
 The selected snapshot has a separate outline. Selecting either keeps the
-current zoom. Positions do not indicate release order.
+current zoom. Positions do not indicate release order. A long snapshot name
+shows its beginning and end. Hover over the node for its full name and ID.
+Select an assessment to read its original note and reference. Press Tab to
+leave the note.
+If a resource limit is out of range, the dialog selects its value and
+names the field in the message. Editing another limit keeps that message.
 
 Widen the window to see more of each snapshot, function or release name.
 Drag a column divider to keep a custom width as the window changes size.
@@ -2776,6 +2784,13 @@ setting matches the current state. Any diagnostic follows these fields.
 The full manifest path remains selectable, even when it wraps.
 Commands and task history are grouped by plugin name and stable ID. Context
 menu settings choose direct actions with optional icons or a Plugins submenu.
+Hover over a shortened command to see its name and ID. Use **Tab** and
+**Shift+Tab** to move between the placement, icon path and browse button.
+Enter a built-in icon name or browse for an image to preview it beside the
+command. If the icon is unavailable, pressing **OK** scrolls to the field
+and selects the path. **Restore Defaults** resets the placement and icon
+for every command. Choose **OK** to apply the changes or **Cancel** to
+keep the previous settings.
 The task pane starts hidden and opens on invocation. Providers run outside the
 GUI; their shared task runtime survives closing and recreating that pane.
 

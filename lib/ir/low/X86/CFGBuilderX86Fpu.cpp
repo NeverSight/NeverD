@@ -337,7 +337,6 @@ struct X87CallGraph {
   std::vector<X87CallGraphBlock> Blocks;
   size_t Cost = 0;
   bool Complete = false;
-  bool UsesContext = false;
   // All bits set excludes reuse when a selection adds a new boundary.
   uint64_t EntryPages = UINT64_MAX;
   ProjectionRejection Rejection = ProjectionRejection::None;
@@ -482,22 +481,11 @@ class X87CallGraphCache {
       ::neverd::limits::ir::kCFGBuilderX86FpuMaxRefusalDependencies;
   std::optional<Context> RefusalInputs;
   std::unordered_map<va_t, CallRefusal> Refusals;
-  /// Whether a call to a target reaches a use of the x87 context
-  /// (X87CallEffectIndex::usesContext), with the no-return answers of every
-  /// incomplete lift its walk read.  Kept under ContextUseInputs while those
-  /// answers hold, as refusals are, so each run of a session need not walk
-  /// the same callees again.
-  struct ContextUse {
-    std::optional<bool> Uses;
-    std::vector<X87NoReturnAnswer> Dependencies;
-  };
-  std::optional<Context> ContextUseInputs;
-  std::unordered_map<va_t, ContextUse> ContextUses;
   /// What a call to a target does to the x87 stack
   /// (X87CallEffectIndex::contract), with the no-return answers of every
   /// incomplete lift its proof read.  Kept under ContractInputs while those
-  /// answers hold, as context uses are: the functions of a session call the
-  /// same callees, and each build would prove their call closures again.
+  /// answers hold, as refusals are: the functions of a session call the same
+  /// callees, and each build would prove their call closures again.
   struct KeptContract {
     std::optional<X87CallContract> Contract;
     std::vector<X87NoReturnAnswer> Dependencies;
@@ -745,14 +733,12 @@ private:
     }
     return {};
   }
-  /// Whether validatedSummary refuses a body for its call to \p Target:
-  /// where the image owns the x87 context the callee uses it, or the call
-  /// pops a register.  An answer the queries cannot give refuses nothing.
+  /// Whether validatedSummary refuses a body for its call to \p Target: the
+  /// call pushes, pops or takes a register of the typed stack, or names a CRT
+  /// import of its own convention.  An answer the queries cannot give refuses
+  /// nothing.
   bool refusesCall(const CFGBuilder &B, va_t Target);
-  /// X87CallEffectIndex::usesContext for \p B, kept as refusesCall keeps its
-  /// answers.
-  std::optional<bool> usesContext(const CFGBuilder &B, va_t Target);
-  /// X87CallEffectIndex::contract for \p B, kept as usesContext keeps its
+  /// X87CallEffectIndex::contract for \p B, kept as refusesCall keeps its
   /// answers.  \p Own, the build's index, holds what the build asked or
   /// prepared already, and keeps the answer for the rest of the build.
   std::optional<X87CallContract> contract(const CFGBuilder &B, va_t Target,
@@ -1258,10 +1244,6 @@ class X87CallEffectIndex {
   const BinaryImage &Image;
   std::map<va_t, std::shared_ptr<const Graph>> Graphs;
   std::map<va_t, std::optional<X87CallContract>> Answers;
-  /// usesContext's answer for each entry this index walked.  A walk reads
-  /// only graphs the index keeps from their first read (Graphs) and starts
-  /// with its own allowance, so walking the entry again repeats it.
-  std::unordered_map<va_t, std::optional<bool>> ContextAnswers;
   /// This build's comparisons of its builder's sets with the shared cache's
   /// contexts: the builder borrows the same sets for the whole build.
   X87ContextMatches ContextMatches;
@@ -1467,9 +1449,6 @@ class X87CallEffectIndex {
           S.ChangesControl |=
               Op.Output.isReg() && Op.Output.Offset == x86reg::FPU_CW;
           if (Op.Opcode == NdOp::INTRINSIC) {
-            G.UsesContext |= Op.NumInputs && Op.Inputs[0].isConst() &&
-                             isX87ContextIntrinsic(
-                                 static_cast<Intrinsic>(Op.Inputs[0].Offset));
             S.Unknown |= !modeledIntrinsic(Op, Image.Arch);
             S.ChangesControl |=
                 Op.NumInputs && Op.Inputs[0].isConst() &&
@@ -1892,65 +1871,7 @@ public:
                             G->NoReturnAnswers.end());
     return Dependencies;
   }
-  std::optional<bool> usesContext(va_t Entry) {
-    if (const auto Known = ContextAnswers.find(Entry);
-        Known != ContextAnswers.end())
-      return Known->second;
-    const auto Answer = walkContextUse(Entry);
-    ContextAnswers.emplace(Entry, Answer);
-    return Answer;
-  }
-  std::optional<bool> walkContextUse(va_t Entry) {
-    Query Q;
-    // The callees on the walk's path, innermost last: one met again is a
-    // cycle.  At most kMaxX87CallProofDepth deep.
-    std::vector<va_t> Active;
-    std::unordered_map<va_t, bool> Done;
-    // A call step's graph already knows whether its callee is an import;
-    // only the entry is asked here.
-    std::function<std::optional<bool>(va_t, unsigned, std::optional<bool>)>
-        Visit = [&](va_t Address, unsigned Depth,
-                    std::optional<bool> Import) -> std::optional<bool> {
-      if (!Q.pay(1) || Depth >= limits::kMaxX87CallProofDepth ||
-          Active.size() >= limits::kMaxX87CallProofFunctions)
-        return std::nullopt;
-      if (auto It = Done.find(Address); It != Done.end())
-        return It->second;
-      if (Import ? *Import : !importCalleeName(Image, Address).empty())
-        return false;
-      if (std::find(Active.begin(), Active.end(), Address) != Active.end())
-        return std::nullopt;
-      Active.push_back(Address);
-      llvm::scope_exit Leave([&] { Active.pop_back(); });
-      const Graph &G = graph(Address);
-      if (!G.Complete || !Q.pay(G.Cost))
-        return std::nullopt;
-      if (G.UsesContext) {
-        Done[Address] = true;
-        return true;
-      }
-      bool Unresolved = false;
-      for (const Block &B : G.Blocks)
-        for (const Step &S : B.Steps)
-          if (S.Callee) {
-            const auto Callee = Visit(*S.Callee, Depth + 1, S.CalleeImport);
-            // Ownership needs one definite witness, unlike a net TOP proof
-            // that must understand every call. An unresolved sibling cannot
-            // erase an observed requirement or decide it absent.
-            if (Callee && *Callee) {
-              Done[Address] = true;
-              return true;
-            }
-            Unresolved |= !Callee;
-          }
-      if (Unresolved)
-        return std::nullopt;
-      Done[Address] = false;
-      return false;
-    };
-    return Visit(Entry, 0, std::nullopt);
-  }
-  void prepareCalls(const LowFunc &F, bool ContextOwnership = false) {
+  void prepareCalls(const LowFunc &F) {
     const auto &Cache = Settings.SharedX87CallGraphs;
     if (Settings.X87CallProofThreads <= 1 || workerThreadCount() <= 1 ||
         !Cache || CurrentX87CacheBuild ||
@@ -1985,7 +1906,7 @@ public:
                                   : loadedCallSlot(F, Block, O, Op.Inputs[0]);
           if (!Target || Answers.count(*Target) || !Seen.insert(*Target).second)
             continue;
-          if (!ContextOwnership && X87CallGraphCache::sharesContracts(Settings))
+          if (X87CallGraphCache::sharesContracts(Settings))
             if (const auto Kept = Cache->keptContract(Settings, *Target)) {
               Answers.emplace(*Target, *Kept);
               continue;
@@ -2006,8 +1927,7 @@ public:
       return;
     std::vector<std::optional<X87CallContract>> Values(Targets.size());
     std::vector<std::exception_ptr> Failures(Targets.size());
-    const bool Keep =
-        !ContextOwnership && X87CallGraphCache::sharesContracts(Settings);
+    const bool Keep = X87CallGraphCache::sharesContracts(Settings);
     parallelForEachWeighted(
         Weights,
         [&](auto Claim, size_t N) {
@@ -2015,12 +1935,8 @@ public:
           std::vector<size_t> Proved;
           for (size_t I; (I = Claim()) < N;)
             try {
-              if (ContextOwnership) {
-                Worker.usesContext(Targets[I]);
-              } else {
-                Values[I] = Worker.contract(Targets[I]);
-                Proved.push_back(I);
-              }
+              Values[I] = Worker.contract(Targets[I]);
+              Proved.push_back(I);
             } catch (...) {
               Failures[I] = std::current_exception();
             }
@@ -2039,8 +1955,7 @@ public:
     for (size_t I = 0; I < Targets.size(); ++I) {
       if (Failures[I])
         std::rethrow_exception(Failures[I]);
-      if (!ContextOwnership)
-        Answers.emplace(Targets[I], Values[I]);
+      Answers.emplace(Targets[I], Values[I]);
     }
   }
   std::optional<X87CallContract> contract(va_t Entry) {
@@ -2083,9 +1998,10 @@ X87CallGraphCache::validatedSummary(
   for (const auto &[Target, Answer] : Facts->NoReturnAnswers)
     if (!NoReturnCallees || NoReturnCallees->neverReturns(Target, 0) != Answer)
       return {};
-  // A wrapper without local stack use can still require context lifetime for
-  // its callee. Raw machine bodies must not bypass that normalization. Every
-  // query retains the ordinary depth and its full private allowance.
+  // A wrapper without local stack use can still take or return a typed value
+  // through its callee. Raw machine bodies must not bypass that
+  // normalization. Every query retains the ordinary depth and its full
+  // private allowance.
   for (va_t Target : Facts->Calls)
     if (Cache->refusesCall(Request, Target))
       return {};
@@ -2093,6 +2009,11 @@ X87CallGraphCache::validatedSummary(
 }
 
 bool X87CallGraphCache::refusesCall(const CFGBuilder &B, va_t Target) {
+  // An owned context takes no typed operand or result, and a body without an
+  // x87 instruction of its own keeps none, so its calls change nothing in it
+  // but one the fixup refuses by its import's name.
+  if (ownsX87Context(*B.CurrentImg))
+    return isX87CRTImportName(importCalleeName(*B.CurrentImg, Target));
   std::optional<CallRefusal> Kept;
   {
     std::lock_guard<std::mutex> Lock(Mutex);
@@ -2113,14 +2034,11 @@ bool X87CallGraphCache::refusesCall(const CFGBuilder &B, va_t Target) {
   X87CallEffectIndex Effects(B);
   // Raw cached bodies precede call operand/result binding. A zero net TOP
   // change can still require x87 arguments, so it cannot bypass fixup either.
-  bool Refuses = (ownsX87Context(*B.CurrentImg) &&
-                  Effects.usesContext(Target).value_or(false));
-  if (!Refuses) {
-    const auto Contract = Effects.contract(Target);
-    Refuses = (Contract && (Contract->Delta == -1 || Contract->ConsumesInput ||
-                            Contract->ImportArguments)) ||
-              isX87CRTImportName(importCalleeName(*B.CurrentImg, Target));
-  }
+  const auto Contract = Effects.contract(Target);
+  const bool Refuses =
+      (Contract && (Contract->Delta == -1 || Contract->ConsumesInput ||
+                    Contract->ImportArguments)) ||
+      isX87CRTImportName(importCalleeName(*B.CurrentImg, Target));
   auto Dependencies = Effects.liftDependencies();
   if (!Dependencies || Dependencies->size() > MaxRefusalDependencies)
     return Refuses;
@@ -2142,48 +2060,6 @@ bool X87CallGraphCache::refusesCall(const CFGBuilder &B, va_t Target) {
   return Refuses;
 }
 
-std::optional<bool> X87CallGraphCache::usesContext(const CFGBuilder &B,
-                                                   va_t Target) {
-  std::optional<ContextUse> Kept;
-  {
-    std::lock_guard<std::mutex> Lock(Mutex);
-    if (ContextUseInputs && matches(*ContextUseInputs, B))
-      if (const auto Found = ContextUses.find(Target);
-          Found != ContextUses.end())
-        Kept = Found->second;
-  }
-  // The answer holds while the prover answers as it did for the incomplete
-  // lifts the walk read, as a kept refusal's does.
-  if (Kept && llvm::all_of(Kept->Dependencies, [&](const auto &Answer) {
-        return B.NoReturnCallees &&
-               B.NoReturnCallees->neverReturns(Answer.Target, Answer.Depth) ==
-                   Answer.NeverReturns;
-      }))
-    return Kept->Uses;
-  // The walk runs as the builder's own index would run it.
-  X87CallEffectIndex Effects(B);
-  const std::optional<bool> Uses = Effects.usesContext(Target);
-  auto Dependencies = Effects.liftDependencies();
-  if (!Dependencies || Dependencies->size() > MaxRefusalDependencies)
-    return Uses;
-  try {
-    std::lock_guard<std::mutex> Lock(Mutex);
-    if (!ContextUseInputs || !matches(*ContextUseInputs, B)) {
-      Context Next = freezeContext(B);
-      if (!contextBytes(Next))
-        return Uses;
-      ContextUses.clear();
-      ContextUseInputs = std::move(Next);
-    }
-    if (ContextUses.size() < MaxRefusals || ContextUses.count(Target))
-      ContextUses.insert_or_assign(Target,
-                                   ContextUse{Uses, std::move(*Dependencies)});
-  } catch (const std::bad_alloc &) {
-    // Remembering is optional; the answer itself stands.
-  }
-  return Uses;
-}
-
 std::optional<std::optional<X87CallContract>>
 X87CallGraphCache::keptContract(const CFGBuilder &B, va_t Target) {
   std::optional<KeptContract> Kept;
@@ -2194,7 +2070,7 @@ X87CallGraphCache::keptContract(const CFGBuilder &B, va_t Target) {
         Kept = Found->second;
   }
   // The answer holds while the prover answers as it did for the incomplete
-  // lifts the proof read, as a kept context use's does.
+  // lifts the proof read, as a kept refusal's does.
   if (!Kept || !llvm::all_of(Kept->Dependencies, [&](const auto &Answer) {
         return B.NoReturnCallees &&
                B.NoReturnCallees->neverReturns(Answer.Target, Answer.Depth) ==
@@ -2532,11 +2408,10 @@ LowFunc CFGBuilder::buildIntegerFrameProof(const BinaryImage &Img, Decoder &Dec,
 LowFunc CFGBuilder::buildCallSignatureProof(const BinaryImage &Img,
                                             Decoder &Dec, va_t Entry,
                                             const std::string &Name) {
-  // Win64 carries scalar FP arguments/results in XMM registers. An owned
-  // x87 context transported only by calls changes none of those ABI values,
-  // so a signature read need not prove its entire descendant call graph.
-  // A local x87/MMX observer can expose that state through ordinary values;
-  // keep its full normalization, and retain other ABIs' typed ST0 returns.
+  // Win64 carries scalar FP arguments/results in XMM registers, and the x87
+  // state its calls hand on changes none of those ABI values. A local
+  // x87/MMX observer can expose that state through ordinary values; keep its
+  // full normalization, and retain other ABIs' typed ST0 returns.
   if (Img.abiFormat() != BinaryFormat::COFF || !ownsX87Context(Img))
     return build(Img, Dec, Entry, Name);
   LowFunc Callee = buildIntegerFrameProof(Img, Dec, Entry, Name);
@@ -2684,178 +2559,146 @@ void CFGBuilder::fixupFpuStack(
             ReserveTemporary(Op.Inputs[I].Offset, Op.Inputs[I].Size);
         }
       }
-    // A returning wrapper can transport x87 state without a local floating
-    // instruction. Reuse the bounded raw call graph's ownership question,
-    // never manufacture a scalar FP return from a partial stack projection.
-    if (!HasContext)
-      for (const auto &B : Func.Blocks) {
-        if (HasContext)
-          break;
-        for (size_t I = 0; I < B.Ops.size() && !HasContext; ++I) {
-          const auto &Op = B.Ops[I];
-          if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
-              !Op.NumInputs)
-            continue;
-          const auto Target = Op.Inputs[0].isConst()
-                                  ? std::optional<va_t>(Op.Inputs[0].Offset)
-                                  : loadedCallSlot(Func, B, I, Op.Inputs[0]);
-          if (!Target)
-            continue;
-          if (!X87CallEffects)
-            X87CallEffects = std::make_shared<X87CallEffectIndex>(*this);
-          // A session's runs share what walks of the same callees found.
-          HasContext |= (SharedX87CallGraphs
-                             ? SharedX87CallGraphs->usesContext(*this, *Target)
-                             : X87CallEffects->usesContext(*Target))
-                            .value_or(false);
-        }
-      }
-    if (HasContext) {
-      if (Prepared)
-        return;
-      if (SharedX87CallGraphs && X87CallProofThreads > 1) {
-        if (!X87CallEffects)
-          X87CallEffects = std::make_shared<X87CallEffectIndex>(*this);
-        X87CallEffects->prepareCalls(Func, /*ContextOwnership=*/true);
-      }
-      // Validate complete coverage before rewriting any block. Inconsistent
-      // boundaries cannot silently drop an operation or publish half a graph.
-      for (const auto &B : Func.Blocks) {
-        size_t End = 0;
-        for (const auto &Boundary : B.InstructionBoundaries) {
-          if (Boundary.FirstOp != End || End > B.Ops.size() ||
-              Boundary.OpCount > B.Ops.size() - End) {
-            UnsupportedInstructionAddresses.insert(B.StartAddr);
-            return;
-          }
-          End += Boundary.OpCount;
-        }
-        if (End != B.Ops.size() || B.InstructionBoundaries.empty()) {
+    // Code without an x87 or MMX instruction of its own keeps no x87 state:
+    // what one call leaves in the registers the next one finds, in the
+    // original as in C a compiler builds for x86-64. Its calls carry the
+    // state with no context, and no partial stack projection makes a scalar
+    // FP return of it.
+    if (!HasContext || Prepared)
+      return;
+    // Validate complete coverage before rewriting any block. Inconsistent
+    // boundaries cannot silently drop an operation or publish half a graph.
+    for (const auto &B : Func.Blocks) {
+      size_t End = 0;
+      for (const auto &Boundary : B.InstructionBoundaries) {
+        if (Boundary.FirstOp != End || End > B.Ops.size() ||
+            Boundary.OpCount > B.Ops.size() - End) {
           UnsupportedInstructionAddresses.insert(B.StartAddr);
           return;
         }
+        End += Boundary.OpCount;
       }
-      for (const auto &Range : Func.FunctionTemporaries)
-        ReserveTemporary(Range.Offset, Range.Bytes);
-      if (InvalidTemporary || Next > UINT64_MAX - 8) {
-        UnsupportedInstructionAddresses.insert(Func.Entry);
+      if (End != B.Ops.size() || B.InstructionBoundaries.empty()) {
+        UnsupportedInstructionAddresses.insert(B.StartAddr);
         return;
       }
-      const NdVar Handle = NdVar::tmp(Next, 8);
-      Func.FunctionTemporaries.push_back({Next, 8});
-      std::set<int> RecapturedRoots;
-      for (const auto &B : Func.Blocks)
-        if (B.StartAddr != Func.Entry && IsRoot(B))
-          RecapturedRoots.insert(B.Id);
-      const auto Rewrite = [&](NdVar &V) {
-        if (V.isReg() && V.Offset == x86reg::X87ContextHandle)
-          V = Handle;
-      };
-      for (auto &B : Func.Blocks) {
-        const bool Root = IsRoot(B);
-        const bool PublishEdge =
-            std::any_of(B.Succs.begin(), B.Succs.end(), [&](int Successor) {
-              return RecapturedRoots.count(Successor);
-            });
-        std::vector<LowOp> Ops;
-        const auto emit = [&](Intrinsic Id, va_t Address) {
-          LowOp New;
-          New.Opcode = NdOp::INTRINSIC;
-          New.Addr = Address;
-          New.addInput(NdVar::cst(unsigned(Id), 2));
-          if (Id == Intrinsic::X87ContextBegin)
-            New.Output = Handle;
-          else
-            New.addInput(Handle);
-          Ops.push_back(New);
-        };
-        // Set while the previous operation was a call whose RETURN follows
-        // directly (a tail jump, or a call right before RET).
-        bool ReturnsCallState = false;
-        for (auto &Boundary : B.InstructionBoundaries) {
-          const auto First = Boundary.FirstOp, End = First + Boundary.OpCount;
-          if (First > B.Ops.size() || Boundary.OpCount > B.Ops.size() - First) {
-            UnsupportedInstructionAddresses.insert(Boundary.Address);
-            continue;
-          }
-          Boundary.FirstOp = Ops.size();
-          if (Root && First == 0)
-            emit(Intrinsic::X87ContextBegin, Boundary.Address);
-          std::set<unsigned> MMXReads, MMXWrites;
-          for (size_t I = First; I < End; ++I) {
-            const auto &Op = B.Ops[I];
-            if (auto Slot = MMXSlot(Op.Output))
-              MMXWrites.insert(*Slot);
-            for (unsigned J = 0; J < Op.NumInputs; ++J)
-              if (auto Slot = MMXSlot(Op.Inputs[J]))
-                MMXReads.insert(*Slot);
-          }
-          const bool MMX = !MMXReads.empty() || !MMXWrites.empty();
-          if (MMX) {
-            emit(Intrinsic::X87ContextStep, Boundary.Address);
-            auto &Wait = Ops.back();
-            Wait.addInput(NdVar::cst(0x9b, 4));
-            Wait.addInput(NdVar::cst(0, 8));
-            Wait.addInput(NdVar::cst(0, 8));
-            Wait.addInput(NdVar::cst(Boundary.Address, 8));
-            for (unsigned Slot : MMXReads) {
-              emit(Intrinsic::X87ContextMMXRead, Boundary.Address);
-              Ops.back().addInput(NdVar::cst(Slot, 4));
-              Ops.back().Output = NdVar::reg(x86reg::stReg(Slot), 8);
-            }
-          }
-          for (size_t I = First; I < End; ++I) {
-            LowOp Op = B.Ops[I];
-            Rewrite(Op.Output);
-            for (unsigned J = 0; J < Op.NumInputs; ++J)
-              Rewrite(Op.Inputs[J]);
-            const bool Call =
-                Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
-            const bool ExternalState =
-                x87ContextSynchronizesExternalState(ContextId(Op));
-            // Such a call hands the callee's x87 state straight back to this
-            // function's caller. Nothing reads the context in between, so no
-            // refresh/export pair separates the CALL from its RETURN, whose
-            // adjacency the ABI passes rely on.
-            const bool Returned = Call && I + 1 < B.Ops.size() &&
-                                  B.Ops[I + 1].Opcode == NdOp::RETURN;
-            if (Call || ExternalState ||
-                (Op.Opcode == NdOp::RETURN && !ReturnsCallState) ||
-                Op.Opcode == NdOp::INDIR_BR ||
-                (PublishEdge &&
-                 (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR)))
-              emit(Intrinsic::X87ContextExport, Op.Addr);
-            Ops.push_back(Op);
-            if (ExternalState)
-              emit(Intrinsic::X87ContextRefresh, Op.Addr);
-            if (Call && !Returned &&
-                !hasLowInstructionControlFlag(
-                    Boundary.ControlFlags, LowInstructionControlFlag::NoReturn))
-              emit(Intrinsic::X87ContextRefresh, Op.Addr);
-            ReturnsCallState = Returned;
-          }
-          if (MMX) {
-            emit(Intrinsic::X87ContextMMXEnter, Boundary.Address);
-            for (unsigned Slot : MMXWrites) {
-              emit(Intrinsic::X87ContextMMXWrite, Boundary.Address);
-              Ops.back().addInput(NdVar::cst(Slot, 4));
-              Ops.back().addInput(NdVar::reg(x86reg::stReg(Slot), 8));
-            }
-          }
-          if (PublishEdge && End == B.Ops.size() &&
-              (Ops.empty() || (Ops.back().Opcode != NdOp::BRANCH &&
-                               Ops.back().Opcode != NdOp::COND_BR &&
-                               Ops.back().Opcode != NdOp::INDIR_BR)))
-            emit(Intrinsic::X87ContextExport, Boundary.Address);
-          Boundary.OpCount = Ops.size() - Boundary.FirstOp;
-        }
-        B.Ops = std::move(Ops);
-      }
+    }
+    for (const auto &Range : Func.FunctionTemporaries)
+      ReserveTemporary(Range.Offset, Range.Bytes);
+    if (InvalidTemporary || Next > UINT64_MAX - 8) {
+      UnsupportedInstructionAddresses.insert(Func.Entry);
       return;
     }
-  }
-  if (SkipX87StackFixup) {
-    recordSkippedFpuFixup(Func);
+    const NdVar Handle = NdVar::tmp(Next, 8);
+    Func.FunctionTemporaries.push_back({Next, 8});
+    std::set<int> RecapturedRoots;
+    for (const auto &B : Func.Blocks)
+      if (B.StartAddr != Func.Entry && IsRoot(B))
+        RecapturedRoots.insert(B.Id);
+    const auto Rewrite = [&](NdVar &V) {
+      if (V.isReg() && V.Offset == x86reg::X87ContextHandle)
+        V = Handle;
+    };
+    for (auto &B : Func.Blocks) {
+      const bool Root = IsRoot(B);
+      const bool PublishEdge =
+          std::any_of(B.Succs.begin(), B.Succs.end(), [&](int Successor) {
+            return RecapturedRoots.count(Successor);
+          });
+      std::vector<LowOp> Ops;
+      const auto emit = [&](Intrinsic Id, va_t Address) {
+        LowOp New;
+        New.Opcode = NdOp::INTRINSIC;
+        New.Addr = Address;
+        New.addInput(NdVar::cst(unsigned(Id), 2));
+        if (Id == Intrinsic::X87ContextBegin)
+          New.Output = Handle;
+        else
+          New.addInput(Handle);
+        Ops.push_back(New);
+      };
+      // Set while the previous operation was a call whose RETURN follows
+      // directly (a tail jump, or a call right before RET).
+      bool ReturnsCallState = false;
+      for (auto &Boundary : B.InstructionBoundaries) {
+        const auto First = Boundary.FirstOp, End = First + Boundary.OpCount;
+        if (First > B.Ops.size() || Boundary.OpCount > B.Ops.size() - First) {
+          UnsupportedInstructionAddresses.insert(Boundary.Address);
+          continue;
+        }
+        Boundary.FirstOp = Ops.size();
+        if (Root && First == 0)
+          emit(Intrinsic::X87ContextBegin, Boundary.Address);
+        std::set<unsigned> MMXReads, MMXWrites;
+        for (size_t I = First; I < End; ++I) {
+          const auto &Op = B.Ops[I];
+          if (auto Slot = MMXSlot(Op.Output))
+            MMXWrites.insert(*Slot);
+          for (unsigned J = 0; J < Op.NumInputs; ++J)
+            if (auto Slot = MMXSlot(Op.Inputs[J]))
+              MMXReads.insert(*Slot);
+        }
+        const bool MMX = !MMXReads.empty() || !MMXWrites.empty();
+        if (MMX) {
+          emit(Intrinsic::X87ContextStep, Boundary.Address);
+          auto &Wait = Ops.back();
+          Wait.addInput(NdVar::cst(0x9b, 4));
+          Wait.addInput(NdVar::cst(0, 8));
+          Wait.addInput(NdVar::cst(0, 8));
+          Wait.addInput(NdVar::cst(Boundary.Address, 8));
+          for (unsigned Slot : MMXReads) {
+            emit(Intrinsic::X87ContextMMXRead, Boundary.Address);
+            Ops.back().addInput(NdVar::cst(Slot, 4));
+            Ops.back().Output = NdVar::reg(x86reg::stReg(Slot), 8);
+          }
+        }
+        for (size_t I = First; I < End; ++I) {
+          LowOp Op = B.Ops[I];
+          Rewrite(Op.Output);
+          for (unsigned J = 0; J < Op.NumInputs; ++J)
+            Rewrite(Op.Inputs[J]);
+          const bool Call =
+              Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+          const bool ExternalState =
+              x87ContextSynchronizesExternalState(ContextId(Op));
+          // Such a call hands the callee's x87 state straight back to this
+          // function's caller. Nothing reads the context in between, so no
+          // refresh/export pair separates the CALL from its RETURN, whose
+          // adjacency the ABI passes rely on.
+          const bool Returned = Call && I + 1 < B.Ops.size() &&
+                                B.Ops[I + 1].Opcode == NdOp::RETURN;
+          if (Call || ExternalState ||
+              (Op.Opcode == NdOp::RETURN && !ReturnsCallState) ||
+              Op.Opcode == NdOp::INDIR_BR ||
+              (PublishEdge &&
+               (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR)))
+            emit(Intrinsic::X87ContextExport, Op.Addr);
+          Ops.push_back(Op);
+          if (ExternalState)
+            emit(Intrinsic::X87ContextRefresh, Op.Addr);
+          if (Call && !Returned &&
+              !hasLowInstructionControlFlag(
+                  Boundary.ControlFlags, LowInstructionControlFlag::NoReturn))
+            emit(Intrinsic::X87ContextRefresh, Op.Addr);
+          ReturnsCallState = Returned;
+        }
+        if (MMX) {
+          emit(Intrinsic::X87ContextMMXEnter, Boundary.Address);
+          for (unsigned Slot : MMXWrites) {
+            emit(Intrinsic::X87ContextMMXWrite, Boundary.Address);
+            Ops.back().addInput(NdVar::cst(Slot, 4));
+            Ops.back().addInput(NdVar::reg(x86reg::stReg(Slot), 8));
+          }
+        }
+        if (PublishEdge && End == B.Ops.size() &&
+            (Ops.empty() || (Ops.back().Opcode != NdOp::BRANCH &&
+                             Ops.back().Opcode != NdOp::COND_BR &&
+                             Ops.back().Opcode != NdOp::INDIR_BR)))
+          emit(Intrinsic::X87ContextExport, Boundary.Address);
+        Boundary.OpCount = Ops.size() - Boundary.FirstOp;
+      }
+      B.Ops = std::move(Ops);
+    }
     return;
   }
   if (!CurrentImg)

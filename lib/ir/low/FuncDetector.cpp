@@ -397,6 +397,9 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
   UnsymbolizedX86Entries.clear();
   RelocatedCandidates.clear();
   PaddingGuessStarts = Img.boundaryGuessFunctionStarts();
+  const func_detect_detail::CodeOwners ImageOwners{Img};
+  Owners = &ImageOwners;
+  const auto Release = llvm::scope_exit([&] { Owners = nullptr; });
   std::vector<std::pair<va_t, std::string>> Results;
   std::vector<va_t> VerifiedCandidates;
 
@@ -1588,11 +1591,14 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
   const bool PreviousDetail = Dec.detailEnabled();
   Dec.setDetail(true);
   Dec.resetX86FpuState();
+  const auto IsEntry = [&](va_t Target) {
+    return Img.hasAuthenticatedFunctionEntryAt(Target, Owners ? Owners->get()
+                                                              : nullptr);
+  };
   // A start only padding suggested proves no other owner: the candidate may
   // reach its own code there.
   const auto BelongsElsewhere = [&](va_t Target) {
-    return Img.hasAuthenticatedFunctionEntryAt(Target) &&
-           !PaddingGuessStarts.count(Target);
+    return IsEntry(Target) && !PaddingGuessStarts.count(Target);
   };
   const bool ReachablePathsDecode = [&]() {
     bool SawCallableExit = false;
@@ -1779,8 +1785,7 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
           continue;
         }
         if (BranchTarget != Addr && Entries.count(BranchTarget) > 0) {
-          if (NeedsCallableExit &&
-              !Img.hasAuthenticatedFunctionEntryAt(BranchTarget)) {
+          if (NeedsCallableExit && !IsEntry(BranchTarget)) {
             Worklist.push_back({BranchTarget, BranchMode});
             if (!IsCond)
               break;
