@@ -1,6 +1,38 @@
 # 栈帧与调用恢复：临时交接
 
-## 本轮交接：C 输出的局部栈边界（2026-12-27）
+## 当前交接：栈实参、动态边界与 x86 短调用（2026-12-27）
+
+分支 `codex/frame-storage-bounds`，本轮对照点 `9770243e9d`。**仅交付此分支，未合并。** 下方各阶段是历史记录，其数字与待办以当时为准。
+
+### 现在做到了什么
+
+- [调用恢复](lib/ir/med/abi/MedABIPass.cpp) 区分调用点实际传值与声明中的固定参数。直接导入跳板的实测槽位不变成全局原型；可写函数指针的寄存器传值个数也不改变可变参数的固定前缀。
+- [共享源代码栈分析](lib/ir/med/pass/MedPrologueSaves.cpp) 在实际调用 SP 处核对位置、宽度、值和同块到达的唯一写。逐一检查所有路径上的重叠访问、指针借用、保存槽及调用信息，证明只有传参用途后才抑制重复写。传参和产生实参的副作用仍在。没有依据就保留原写，不能按 `gap` 名字或 ABI 常数裁剪。物理帧不动。
+- HighC 和 LLVMC 在共享边界内各自复核实际访问。动态上界必须包含最后一次访问的**所有字节**；未证明借用范围或有回绕风险就保留上端。取中间地址不等于读取一个指针宽度，展开后的重叠访问也不能拆成不相干的对象。
+- [x86 标量输出](lib/backend/c/render/X86/X86ScalarSystem.h) 在函数体内只写一次 `__inbyte(port)` 这样的短调用，按需生成适配定义；复制回编请用完整导出单元。界面仅在来源唯一且操作和位宽匹配时追加 Intel 或 AT&T 指令注释，保留可编辑实参。汇编方言切换不改变原始 C。REP 的 C 内联汇编也接受两种方言。
+
+### 如何复验
+
+接下方的 Release 构建与逐函数脚本。用同一套 Clang 22、头文件和输入，对照点与待验版本**分别导出**，比较 `-O2` 的独立函数；整模块、关闭内联、其他优化级别分别统计。可另加 `-masm=intel` 和 `-masm=att` 检查两条导出路径。
+
+```sh
+python3 scripts/build.py build-release --parallel 4 --target neverd neverd-worker neverd_shared \
+  NeverDMedPrologueSavesTests NeverDWin64CallContractTests NeverDCallArgumentRecoveryTests \
+  NeverDX86VirtualizationSourceTests NeverDX86PortSourceTests NeverDX86RepStateTests NeverDSessionCAPITests
+ctest --test-dir build-release -C Release --no-tests=error --output-on-failure -LE '^NeverDLiftTests$' \
+  -R 'SourceFrameBorrows\.(OnlyTheActual|AccountForEvery)|OnlyUnobservedMatchingSaves|FrameStorageDoesNotImplement|LastIndexedByte|CallArgumentRecovery\.|X86ScalarSystemSource\.|BothAssemblerDialectsAccept|ConstantWritesDoNotNeedAFrame|ScalarX86Display'
+```
+
+### 结果与下一步
+
+- 该 x64 PE 共 47 个入口，双路 94 份独立回编；相对上述对照点，`-O2` 下 HighC 8 份、LLVMC 7 份栈减小，其余不变。原有 95 对已确认的局部与实参重复写不再出现。重复写对数不是峰值字节数。
+- 不要只用 `-O2` 验收短调用：普通内联可能保留额外的调用区，强制内联也可能让 `-O0` 给形参单独留栈。GNU 回退改为直接绑定操作数后，Clang 22 的 Windows GNU 和 MSVC 目标在两档优化下都没有增栈。双路共 80 处使用短调用，76 处可唯一定位并附加指令注释。另 4 处保留短调用，不猜地址。
+- 最大残差项两路均从 520 降至 504 字节，原始为 392。入口上侧及保存区的 112 字节没有充分证据可删。下一步若能从控制流证明起点与计数的**联合上界**，再连同被调方完整访问范围复核；不能只看单次传输或相邻函数。其他残差先分开看 Clang 保存寄存器、溢出槽和对齐，不拿它们抵扣局部对象。
+- 这里只在离线目标文件上核对驱动；运行级回归用独立合成夹具，不代表在内核运行过。接手时先比对届时的 `dev`、保留双方测试，暂勿直接合并。长期规则见[架构说明](docs/architecture.md)；本文件仅供临时交接。
+
+---
+
+## 上一阶段交接：C 输出的局部栈边界（2026-12-27）
 
 分支 `codex/frame-storage-bounds`，起点是本轮抓取的 `origin/dev`（`1dc1ec0206`）。**本轮未合并到主线**。下方旧交接里的“已合入”只指上一轮。工作台和原始输入没有改动。
 
