@@ -35,6 +35,7 @@ class NoReturnTargetIndex;
 
 namespace func_detect_detail {
 struct Cancellation;
+struct CodeOwners;
 struct AArch64EntryProofs;
 } // namespace func_detect_detail
 
@@ -61,6 +62,8 @@ public:
 private:
   friend class RelocatedFunctionEntryVerifier;
   const func_detect_detail::Cancellation *Cancellation = nullptr;
+  /// Finds the functions the image names while a detection goes over it.
+  const func_detect_detail::CodeOwners *Owners = nullptr;
   std::vector<std::pair<va_t, std::string>>
   detectImpl(const BinaryImage &Img, Decoder &Dec, bool RelocationsOnly);
   void scanCallTargets(const BinaryImage &Img, Decoder &Dec,

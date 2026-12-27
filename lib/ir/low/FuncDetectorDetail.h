@@ -16,6 +16,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -25,6 +26,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <utility>
@@ -59,6 +61,20 @@ inline void checkCancellation(const Cancellation *Control) {
   if (Control)
     Control->check();
 }
+
+/// The index of the code owners of an image that does not change while its
+/// functions are looked for, made when a candidate first asks. Without it each
+/// question goes over every symbol. Scan workers may share it.
+struct CodeOwners {
+  const BinaryImage &Image;
+  mutable std::once_flag Once;
+  mutable std::optional<ExecutableCodeOwnerIndex> Index;
+
+  const ExecutableCodeOwnerIndex *get() const {
+    std::call_once(Once, [&] { Index.emplace(Image); });
+    return &*Index;
+  }
+};
 
 /// One step of the x86 call-target sweep: the instruction (or the byte that
 /// does not decode) at \p Addr, where the sweep goes next, and the direct
