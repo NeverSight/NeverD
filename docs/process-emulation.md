@@ -27,7 +27,10 @@ workloads remain separate work.
 ```bash
 neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
+neverd emulate guest.elf --profile=linux-elf64-v1 --options-file request.json -o report.json
 ```
+
+Use `--options-file` instead of `--options` to read one JSON request from a file. With `-o` the report goes to that file instead of stdout, including on guest failure or an incomplete stop. A request or write error returns 1.
 
 With `auto`, matching Linux hosts prefer KVM, matching Windows hosts WHP and
 matching macOS hosts HVF. Other host/guest ISA combinations use Unicorn. A host
@@ -46,8 +49,8 @@ guest code runs. Guest `CPUID`, `RDTSC` and `RDSSP` read the
 [checked user processor](cpu-execution.md), so a C library selects its
 baseline SSE2 paths on every backend.
 
-The CLI emits one JSON report. Its exit code is 0 for a guest exit status of
-zero, 2 for another guest exit status, 3 for incomplete execution (including
+The CLI emits one JSON report. Its exit code is 0 for a guest return or a guest
+exit status of zero, 2 for another guest exit status, 3 for incomplete execution (including
 faults and limits), and 1 for invalid setup/API failure. The actual guest status
 is in `exit_status`; it is not substituted for the CLI exit code.
 

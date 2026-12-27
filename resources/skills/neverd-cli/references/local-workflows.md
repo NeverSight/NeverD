@@ -14,6 +14,8 @@ Run `neverd --help` to check startup and the installed CLI syntax. For a local
 metadata operation, consult the corresponding entrypoint's help. For a question
 about available object formats, `neverd objdump --capabilities` reports the
 installed inspector's release matrix. This is feature metadata, not a test run.
+Use the NeverD banner from help or the distribution identity when reporting
+versions; a compiler infrastructure version alone does not identify the package.
 
 ## Choose the local metadata entrypoint
 
@@ -35,8 +37,8 @@ neverd objdump "./hello" --headers --sections --json
 ```
 
 The first lists candidate loaders, the second summarizes the loaded object,
-and the last is the stored-structure listing for a header/section request. If the installed help does not list the
-requested entrypoint or JSON option, report that limitation.
+and the last lists stored headers and sections. If the installed help does
+not list the requested entrypoint or JSON option, report that limitation.
 
 The format matrix is broader than PE/ELF/Mach-O: supported inspector profiles
 also include selected archives, model structures, contract artifacts, mobile
@@ -57,6 +59,32 @@ Object Inspector JSON represents coordinates as hexadecimal strings to preserve
 precision. Keep file offsets, virtual addresses and lengths distinct; do not
 convert potentially 64-bit coordinates through floating-point numbers.
 
+## Read one native function
+
+For a local build of the user's own program, distinguish names stored in the
+object (`symbols`) from the functions found by the engine (`funcs`). Select
+the intended function from the latter. For example, if `main` is present:
+
+```sh
+neverd funcs "./hello" --json
+neverd decompile "./hello" --func=main
+```
+
+Use a reported entry address if the name is ambiguous, not a file offset.
+Do not combine `--func` with a positive `--max-func`. Leave out `-o` for
+stdout. Choose the rendering requested rather than trying alternatives until
+the output looks plausible:
+
+| Goal | Entry point | What the result means |
+| --- | --- | --- |
+| Read the default C view | `decompile` | A single-function listing can retain inline assembly at refused sites. Preserve those locations; do not call it complete or recompilable. |
+| Read quick pseudocode | `fast-decompile` | A separate reading view, not equivalent to success on the default route. |
+| Inspect compiler IR or its C rendering | `lift` or `decompile --llvm` | LLVM IR and C produced through LLVM are different outputs. Neither is the original source. |
+| Check whole-input coverage | `decompile --check-all` | Counts, not a source listing. It checks the default C route and discards individual bodies. |
+
+For managed modules and scripts, use the dedicated readers in
+[Language recovery](language-recovery.md), not native fallback guesses.
+
 ## Built-in instructional references
 
 For a request to explain an instruction or IR operation in isolation, the
@@ -72,6 +100,28 @@ The first selects the architecture and language; the second explains a named
 intermediate operation. Consult the installed command help if the interface
 differs. An explanation of one operation does not prove its use or meaning
 in a particular program.
+
+## Distinguish similar commands
+
+- For an existing pattern file, `neverd sigmaker --verify "./library.pat"`
+  parses it and reports a module count. This does not prove matches, origin or
+  quality. `sigmaker` generation takes objects or static libraries and needs
+  `-o`. A machine filter, size limit or unsupported relocations can leave
+  fewer patterns than input functions. Check the summary and warnings.
+  `sigs` is the separate pattern database and matching interface.
+- `bench` writes reports beside the input unless `--out-dir` is supplied.
+  Even `--decode-only` writes a file. For an existing `hello.nd.decode.json`,
+  distinguish executable bytes (`exec_bytes`) from measured bytes
+  (`bench_bytes`). The full run also writes `hello.nd.bench.json`,
+  `hello.nd.imports.json` and `hello.nd.strings.json`. A decode pass may be
+  skipped even if the other reports exist. Check the run's diagnostics;
+  do not combine stale files or compare runs with different `--max-func`.
+- `emulate` is guest execution, not static inspection. Its `--options-file`
+  and `--options` transports are mutually exclusive. For an existing report,
+  read `stop_reason` and, for a guest exit, `exit_status`. Distinguish these
+  from the CLI's own status: returned or zero exit (0), request or output
+  error (1), nonzero guest exit (2), incomplete stop (3). A JSON report alone
+  is not proof of completion. Do not launch a guest with this skill.
 
 ## Troubleshoot and report
 

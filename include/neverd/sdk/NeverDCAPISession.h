@@ -112,7 +112,7 @@ NEVERD_API const char *neverd_jvm_recover_json_v1(const char *Path,
                                                   void *Context);
 
 /// Decompile the functions of the WebAssembly binary module at \p Path to C,
-/// as neverd-wasm does (docs/wasm.md). \p Options is NULL or a JSON object:
+/// as "neverd wasm" does (docs/wasm.md). \p Options is NULL or a JSON object:
 /// "functions", an array of C names and function indices, reads only those
 /// functions; "source": false names the functions without reading code.
 /// The owned report is {"ok":true,"source"?,"functions":[{"index","name",
@@ -131,6 +131,17 @@ NEVERD_API const char *neverd_wasm_recover_json_v1(const char *Path,
                                                    const char *Options,
                                                    neverd_cancel_probe_fn Stop,
                                                    void *Context);
+
+/// Recover C from the CIL methods of a .NET assembly without executing it.
+/// \p Options is NULL or {"references":[directory,...]}. The first directory
+/// containing a referenced Name.dll supplies its types. Returns an owned
+/// {"ok":true,"source","methods":[{"name","full_name","token","entry",
+/// "has_body","refusal"?}]} report. A refusal explains why a method with a
+/// body was omitted. Invalid options, unreadable files and malformed assemblies
+/// give {"ok":false,"error"}. Free with neverd_free_string(); NULL means the
+/// report could not be built.
+NEVERD_API const char *neverd_cil_recover_json_v1(const char *Path,
+                                                  const char *Options);
 
 /// Return a language-recovery-v1 report; release it with neverd_free_string.
 NEVERD_API const char *

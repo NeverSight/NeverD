@@ -27,9 +27,9 @@ where they meet.
 
 Local use, against whatever the host has installed:
 
-    cmake --build build --target neverd-sigmaker
+    python3 scripts/build.py build --target neverd
     python3 scripts/signatures/build_eh_signatures.py \\
-        --sigmaker build/bin/neverd-sigmaker \\
+        --sigmaker build/bin/neverd \\
         --from-toolchain gcc --from-toolchain clang \\
         --output signatures
 
@@ -37,7 +37,7 @@ Or against archives named explicitly, which is what CI does after building the
 unwinder from source:
 
     python3 scripts/signatures/build_eh_signatures.py \\
-        --sigmaker build/bin/neverd-sigmaker \\
+        --sigmaker build/bin/neverd \\
         --archive build-libunwind/lib/libunwind.a \\
         --name llvm-libunwind --output signatures
 """
@@ -333,6 +333,7 @@ def run_sigmaker(sigmaker: Path, archive: Path, leading: int, tail: int) -> list
         output = Path(scratch) / "generated.pat"
         command = [
             str(sigmaker),
+            "sigmaker",
             str(archive),
             "-o",
             str(output),
@@ -411,16 +412,16 @@ def resolve_sigmaker(explicit: str | None) -> Path | None:
     if explicit:
         path = Path(explicit)
         return path if path.is_file() else None
-    found = shutil.which("neverd-sigmaker")
+    found = shutil.which("neverd")
     if found:
         return Path(found)
-    guess = Path.cwd() / "build" / "bin" / "neverd-sigmaker"
+    guess = Path.cwd() / "build" / "bin" / ("neverd.exe" if sys.platform == "win32" else "neverd")
     return guess if guess.is_file() else None
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sigmaker", help="path to neverd-sigmaker")
+    parser.add_argument("--sigmaker", help="path to the neverd executable (runs its sigmaker command)")
     parser.add_argument(
         "--archive",
         action="append",
@@ -465,8 +466,8 @@ def main() -> int:
     sigmaker = resolve_sigmaker(arguments.sigmaker)
     if sigmaker is None:
         print(
-            "error: neverd-sigmaker not found; build it with "
-            "`cmake --build <dir> --target neverd-sigmaker` and pass --sigmaker",
+            "error: neverd not found; build it with "
+            "`python3 scripts/build.py <dir> --target neverd` and pass --sigmaker",
             file=sys.stderr,
         )
         return 1

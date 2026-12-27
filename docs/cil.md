@@ -2,18 +2,26 @@
 
 # .NET (CLI) assembly decompilation
 
-`neverd-cil` decompiles the methods of a CLI assembly (ECMA-335: a .NET
+`neverd cil` decompiles the methods of a CLI assembly (ECMA-335: a .NET
 DLL or EXE) to C. They go through the same pipeline as native code: their
 metadata and CIL are read, lowered to LowIR, then go through MedIR, HighIR
 and HighC.
 
 ```sh
-cmake --build build-release --target neverd-cil
-build-release/bin/neverd-cil Library.dll -o Library.c
-build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
+python3 scripts/build.py build-release --target neverd
+build-release/bin/neverd cil Library.dll --json
+build-release/bin/neverd cil Library.dll -o Library.c
+build-release/bin/neverd cil Library.dll --reference bin/Release/net10.0 \
     --reference /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.0 \
     -o Library.c
 ```
+
+`--json` emits the session-free `neverd_cil_recover_json_v1(path, options)`
+report. Pass `NULL` or `{"references":["dir1","dir2"]}` for options. On
+success, `source` is generated C and `methods` lists `name`, `full_name`,
+`token`, `entry` and `has_body` in metadata row order. A method without a body
+is distinct from an omitted body with a `refusal`. Check for refusals even
+on exit 0. C callers release the report with `neverd_free_string`.
 
 `--reference DIR` (repeatable) names a directory of the assemblies the
 input references, each as `Name.dll`: they say what another assembly's
@@ -240,7 +248,7 @@ are left out, and so are the fields of a class derived from one.
 ## Methods left out
 
 A method the lowering cannot read is left out of the C. The rest of the
-assembly is still decompiled. `neverd-cil` names each method it leaves out
+assembly is still decompiled. `neverd cil` names each method it leaves out
 at the head of the unit, with its name, its token and the reason:
 
 ```c

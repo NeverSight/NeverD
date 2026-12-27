@@ -46,7 +46,7 @@ jobs:
   # package is what keeps this to minutes: a signature run has no reason to
   # rebuild the compiler fork.
   sigmaker:
-    name: Build neverd-sigmaker
+    name: Build CLI with signature maker
     runs-on: ubuntu-24.04
     steps:
       - name: Check out NeverD
@@ -55,31 +55,34 @@ jobs:
           repository: ${{ env.NEVERD_REPO }}
           ref: ${{ env.NEVERD_REF }}
           path: neverd
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes clang cmake lld ninja-build
+          sudo apt-get install --yes clang cmake lld ninja-build patchelf zlib1g-dev
 
       - name: Configure against the prebuilt LLVM package
         working-directory: neverd
         run: |
+          git submodule update --init --depth 1 third_party/capstone
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DBUILD_TESTING=OFF \
+            -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DNEVERD_LLVM_PREBUILT=ON
 
       - name: Build the signature maker
         working-directory: neverd
-        run: cmake --build build --target neverd-sigmaker --parallel 4
+        run: python3 scripts/build.py build --target neverd-cli-archive --parallel 4
 
       - name: Upload the signature maker
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: neverd-sigmaker
-          path: neverd/build/bin/neverd-sigmaker
+          name: neverd-cli
+          path: neverd/build/dist/*-cli-*.tar.xz
           if-no-files-found: error
           retention-days: 7
 
@@ -139,6 +142,7 @@ jobs:
           repository: ${{ env.NEVERD_REPO }}
           ref: ${{ env.NEVERD_REF }}
           path: neverd
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -153,11 +157,13 @@ jobs:
       - name: Download the signature maker
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v4.1.7
         with:
-          name: neverd-sigmaker
-          path: bin
+          name: neverd-cli
+          path: cli-archive
 
-      - name: Make the signature maker executable
-        run: chmod +x bin/neverd-sigmaker
+      - name: Extract the CLI and its matching libraries
+        run: |
+          mkdir cli
+          tar -xJf cli-archive/*-cli-*.tar.xz -C cli --strip-components=1
 
       - name: Report what will be read
         run: |
@@ -173,7 +179,7 @@ jobs:
             args="$args --from-toolchain $driver"
           done
           python3 neverd/scripts/signatures/build_eh_signatures.py \
-            --sigmaker bin/neverd-sigmaker \
+            --sigmaker cli/bin/neverd \
             --no-rust \
             $args \
             --name "${{ matrix.set_name }}" \
@@ -202,6 +208,7 @@ jobs:
           repository: ${{ env.NEVERD_REPO }}
           ref: ${{ env.NEVERD_REF }}
           path: neverd
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -218,14 +225,15 @@ jobs:
       - name: Download the signature maker
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v4.1.7
         with:
-          name: neverd-sigmaker
-          path: bin
+          name: neverd-cli
+          path: cli-archive
 
       - name: Generate signatures
         run: |
-          chmod +x bin/neverd-sigmaker
+          mkdir cli
+          tar -xJf cli-archive/*-cli-*.tar.xz -C cli --strip-components=1
           python3 neverd/scripts/signatures/build_eh_signatures.py \
-            --sigmaker bin/neverd-sigmaker \
+            --sigmaker cli/bin/neverd \
             --from-toolchain rustc \
             --name rust-eh \
             --output staged

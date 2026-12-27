@@ -8,8 +8,7 @@ import tempfile
 import unittest
 import shutil
 
-ENGINE = str(Path(sys.argv.pop(1)).resolve())
-RECOVER = str(Path(ENGINE).with_name('neverd-bytecode'))
+CLI = str(Path(sys.argv.pop(1)).resolve())
 
 
 def operand(space, offset, size=8):
@@ -79,7 +78,7 @@ class Observation(unittest.TestCase):
             (self.root / name).write_text(json.dumps(value))
         out = self.root / 'result'
         out.write_text('retain previous result')
-        proc = subprocess.run([ENGINE, *[str(self.root / name) for name in
+        proc = subprocess.run([CLI, 'bytecode-observe', *[str(self.root / name) for name in
                                         ('code', 'profile', 'functions', 'inputs', 'result')]],
                               capture_output=True, text=True, timeout=15)
         if success:
@@ -161,7 +160,7 @@ class Observation(unittest.TestCase):
                     {'address': 0x10001, 'name': 'invoke_gateway'}]
         (self.root / 'bindings').write_text(json.dumps(bindings))
         output = self.root / 'mapped.c'
-        args = [RECOVER, str(self.root / 'code'), '--profile', str(self.root / 'profile'),
+        args = [CLI, 'bytecode', str(self.root / 'code'), '--profile', str(self.root / 'profile'),
                 '--functions', str(self.root / 'functions'),
                 '--bindings', str(self.root / 'bindings'),
                 '--observations', str(self.root / 'result'), '-o', str(output)]
@@ -313,7 +312,7 @@ int main(void) {
                           b'    return 17;' + endings[1] + b'}' + endings[2])
                 (self.root / 'source.c').write_bytes(source)
                 proc = subprocess.run(
-                    [ENGINE, '--annotate-c', str(self.root / 'source.c'),
+                    [CLI, 'bytecode-observe', '--annotate-c', str(self.root / 'source.c'),
                      str(self.root / 'result'), str(self.root / 'annotated.c')],
                     capture_output=True, text=True, timeout=15)
                 self.assertEqual(proc.returncode, 0, proc.stderr)

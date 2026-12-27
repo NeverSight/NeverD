@@ -97,6 +97,16 @@ def audit_installed(path):
     return value | {"sha256": digest(path)}
 
 
+def audit_cli_skill(files):
+    """Require the entrypoint and matching offline references in the Web component."""
+    source = Path(__file__).resolve().parents[1] / "resources/skills/neverd-cli"
+    members = {row["path"]: row["sha256"] for row in files}
+    for document in [source / "SKILL.md", *(source / "references").rglob("*.md")]:
+        name = "bin/skills/neverd-cli/" + document.relative_to(source).as_posix()
+        if members.get(name) != digest(document):
+            raise ValueError(f"Missing or mismatched CLI skill document: {name}")
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
@@ -128,6 +138,7 @@ def main():
                         value.update(chunk)
                 files.append({"path": member.filename, "bytes": member.file_size,
                               "sha256": value.hexdigest()})
+    audit_cli_skill(files)
     members = {row["path"] for row in files}
     if len(members) != len(files) or not {
         "bin/neverd.exe", "bin/neverd.dll", "bin/neverd-worker.exe",

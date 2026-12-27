@@ -1,6 +1,6 @@
 # External bytecode profiles
 
-`neverd-bytecode` recovers source from a caller-specified instruction language.
+`neverd bytecode` recovers source from a caller-specified instruction language.
 It accepts raw instruction bytes, a JSON encoding profile, and explicit function
 ranges. The decoder lives in `lib/analysis/bytecode`; it lowers to ordinary LowIR
 and uses the existing MedIR, HighC and LLVM-to-C backends. Profiles and input
@@ -13,22 +13,25 @@ encoding and CFG validation; the pipeline owns state lowering and source-route
 selection. Plugins supply their own container reader and rules.
 
 ```sh
-cmake --build build-release --target neverd-bytecode NeverDBytecodeAnalysisTests
-build-release/bin/neverd-bytecode program.bin --profile language.json \
-  --functions functions.json --check
-build-release/bin/neverd-bytecode program.bin --profile language.json \
+python3 scripts/build.py build-release --target neverd NeverDBytecodeAnalysisTests
+build-release/bin/neverd bytecode program.bin --profile language.json \
+  --functions functions.json --check --json
+build-release/bin/neverd bytecode program.bin --profile language.json \
   --functions functions.json --bindings imports.json -o recovered.c
-build-release/bin/neverd-bytecode program.bin --profile language.json \
+build-release/bin/neverd bytecode program.bin --profile language.json \
   --functions functions.json --bindings imports.json --llvm -o recovered-llvm.c
-build-release/bin/neverd-bytecode program.bin --profile language.json \
+build-release/bin/neverd bytecode program.bin --profile language.json \
   --functions functions.json --bindings imports.json --llvm --optimize \
   -o recovered-optimized.c
 ```
 
 `--base` sets the logical address of the first input byte (default zero).
 `--check` validates reachable decoding and control flow; it does not claim
-semantic equivalence or require call implementations. Source output uses an
-atomic replacement after complete conversion. An unknown encoding, malformed
+semantic equivalence or require call implementations. By itself it only
+reports counts on stderr. Add `--json` to get the versioned recovery report
+on stdout or via `-o`, with `scope: "cfg"` and an empty `source` in check mode. Otherwise,
+`--json` includes the generated C. File output uses an atomic replacement
+after complete conversion. An unknown encoding, malformed
 operand, ambiguous match, overlapping instruction, unresolved indirect branch
 or unbound source call is an error. Unsupported behavior never becomes a NOP.
 
@@ -664,13 +667,13 @@ created by this path.
 
 ## Bounded symbolic observations
 
-`neverd-bytecode-observe` runs decoded LowIR through the shared `SymExec` engine
+`neverd bytecode-observe` runs decoded LowIR through the shared `SymExec` engine
 and uses `BitVectorSolver` for branch feasibility. It contains no built-in
 instruction dialect, service registry, library inventory, or string table:
 
 ```sh
-neverd-bytecode-observe code.bin profile.json functions.json inputs.json observations.json
-neverd-bytecode-observe --annotate-c source.c observations.json annotated.c
+neverd bytecode-observe code.bin profile.json functions.json inputs.json observations.json
+neverd bytecode-observe --annotate-c source.c observations.json annotated.c
 ```
 
 The legacy `--annotate-c` mode adds function comments to ordinary `uint64_t` state-function
@@ -683,7 +686,7 @@ To associate evidence with the actual emitted calls and stored resolver
 results, pass a fresh report back into recovery:
 
 ```sh
-neverd-bytecode code.bin --profile profile.json --functions functions.json \
+neverd bytecode code.bin --profile profile.json --functions functions.json \
   --bindings bindings.json --llvm --optimize --observations observations.json \
   -o observed.c
 ```
@@ -786,14 +789,16 @@ printed tree. Callers running untrusted or large workloads should also impose
 an outer wall-clock limit per function. Solver `unknown` retains a possible
 path and records that its constraints were not proved satisfiable.
 
-With CPU emulation enabled, `neverd-process-probe` is a thin command-line entry
-to the existing process SDK:
+With CPU emulation enabled, the same CLI accepts the process SDK's JSON
+request as a file. Unlike an observation, this runs a guest workload:
 
 ```sh
-neverd-process-probe observation.so android-aarch64-api28-v1 options.json runtime.json
+neverd emulate observation.so --profile=android-aarch64-api28-v1 \
+  --options-file options.json -o runtime.json
 ```
 
-See [Android native emulation](android-native-emulation.md) for explicit guest
+Inspect the report even on a nonzero guest exit (2) or an incomplete stop
+(3). Request and output errors return 1. See [Android native emulation](android-native-emulation.md) for explicit guest
 memory, library scopes and supported services. A shared object compiled from
 emitted bytecode C still needs an input-ABI adapter for its external gateways.
 Running it does not establish equivalence to an unavailable original runtime.

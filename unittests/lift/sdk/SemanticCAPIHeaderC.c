@@ -39,6 +39,10 @@ void neverd_semantic_c_api_header_compile_test(void) {
       neverd_simplify_expr_json;
   const char *(*SolveJSON)(const char *, unsigned) =
       neverd_solve_constraints_json_v1;
+  const char *(*WasmJSON)(const char *, const char *, neverd_cancel_probe_fn,
+                          void *) = neverd_wasm_recover_json_v1;
+  const char *(*CILJSON)(const char *, const char *) =
+      neverd_cil_recover_json_v1;
 
   int (*Synthesize)(const char *, const neverd_synthesize_options *,
                     neverd_synthesize_result *) = neverd_synthesize_expr;
@@ -60,6 +64,8 @@ void neverd_semantic_c_api_header_compile_test(void) {
   (void)DisposeSimplification;
   (void)SimplificationJSON;
   (void)SolveJSON;
+  (void)WasmJSON;
+  (void)CILJSON;
   (void)Synthesize;
   (void)DisposeSynthesis;
   (void)SynthesisJSON;

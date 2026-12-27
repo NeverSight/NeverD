@@ -5,6 +5,7 @@ if(NOT NEVERD_BUNDLE_DESKTOP_RUNTIME OR (APPLE AND NOT CMAKE_SYSTEM_NAME STREQUA
 endif()
 include(GNUInstallDirs)
 include("${CMAKE_CURRENT_LIST_DIR}/NeverDCommandAliases.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NeverDCliSkill.cmake")
 option(NEVERD_BUNDLE_MACOS_SIGNATURES
   "Install the signature tree inside the macOS application bundle" OFF)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NEVERD_BUNDLE_MACOS_SIGNATURES)
@@ -48,6 +49,9 @@ if(APPLE)
         "-Ddestination=$<TARGET_FILE_DIR:neverd-worker>"
         -P "${CMAKE_CURRENT_LIST_DIR}/NeverDStageMacEngine.cmake"
       VERBATIM)
+    if(NEVERD_DESKTOP_CLI)
+      neverd_stage_cli_skill(neverd-desktop-build-engine "$<TARGET_FILE_DIR:neverd-worker>")
+    endif()
     if(NEVERD_DESKTOP_CLI AND NEVERD_COMMAND_ALIASES)
       add_custom_command(TARGET neverd-desktop-build-engine POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E create_symlink neverd "$<TARGET_FILE_DIR:neverd-worker>/nd"
@@ -84,7 +88,6 @@ else()
 endif()
 if(TARGET neverd OR NEVERD_DESKTOP_CLI)
   neverd_install_alias(neverd nd)
-  include("${CMAKE_CURRENT_LIST_DIR}/NeverDCliSkill.cmake")
   neverd_install_cli_skill()
 endif()
 set(NEVERD_DESKTOP_PYTHON_RUNTIME "" CACHE PATH

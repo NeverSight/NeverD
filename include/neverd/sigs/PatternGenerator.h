@@ -185,7 +185,7 @@ enum class TargetMachine {
 #include "neverd/sigs/TargetMachine.def"
 };
 
-/// The architecture neverd-sigmaker's `--machine` gives \p Name, or
+/// The architecture neverd sigmaker's `--machine` gives \p Name, or
 /// std::nullopt.
 std::optional<TargetMachine> parseTargetMachine(llvm::StringRef Name);
 

@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
 
 <div align="center">
 
@@ -173,8 +173,7 @@ macOS の CLI パッケージは現在署名されていません。Gatekeeper �
 | `build/bin/sdk/` | 正規の C SDK インクルードルート。`neverd/sdk/` の階層は維持してください（例：`<neverd/sdk/NeverDCAPI.h>`） |
 | `build/bin/sdk/python/` | 型付き Python プラグインパッケージとサンプル |
 | `build/bin/signature/` | 同梱のシグネチャライブラリ |
-| `build/bin/neverd-bench` | ベンチマークハーネス（JSON で計測結果を出力） |
-| `build/bin/neverd-sigmaker` | 静的ライブラリから `.pat` を生成 |
+| `build/bin/skills/neverd-cli/SKILL.md` | オフラインの CLI スキルとローカルリファレンス |
 
 テストの実行：
 
@@ -227,6 +226,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
+| `wasm` | `.c` / JSON | [WebAssembly バイナリモジュール](../wasm.md) |
+| `cil` | `.c` / JSON | [マネージド .NET アセンブリ](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [外部デコーダープロファイルと上限付きの観測](../bytecode-profiles.md) |
+| `web` | JSON | [JavaScript、ソースマップ、アーカイブ、パッケージのオフライン分析](web-analysis.md) |
 | `java` | Java / JVM IR / バイトコード / JSON | [クラスファイルとマルチリリース JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / ネイティブコンポーネント | [CPython と PyInstaller 成果物の復元](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元](lua-recovery.md) |
@@ -290,6 +293,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | 各種テーブル |
 | `segments` / `sections` / `entrypoints` | レイアウト |
 | `diff` | 2 つのバイナリを比較（`-a` / `-b`） |
+| `bench` | ベンチマークハーネス（JSON で計測結果を出力） |
+| `sigmaker` / `sigmaker --verify` | 静的ライブラリから `.pat` を生成 |
+| `emulate` | [ゲストプロセスのエミュレーション](process-emulation.md) |
 | `sigs` | シグネチャパターン（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | セッションの注釈 |
 | `export` | 結果のエクスポート |

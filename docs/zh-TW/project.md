@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
 
 <div align="center">
 
@@ -173,8 +173,7 @@ macOS CLI 套件目前未簽署。如果 Gatekeeper 阻止執行 `neverd`，請�
 | `build/bin/sdk/` | C SDK 的標準 include 根目錄；請保持 `neverd/sdk/` 階層不變，例如 `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | 附型別標註的 Python 外掛套件與範例 |
 | `build/bin/signature/` | 隨附的簽章庫 |
-| `build/bin/neverd-bench` | 基準測試工具（以 JSON 輸出耗時資料） |
-| `build/bin/neverd-sigmaker` | 從靜態函式庫產生 `.pat` 檔 |
+| `build/bin/skills/neverd-cli/SKILL.md` | CLI 離線 Skill 與本機參考資料 |
 
 執行測試：
 
@@ -227,6 +226,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | 經由 LLVM IR 與最佳化器 |
 | `decompile --devirtualize` | `.c` + 選用 JSON | 實驗性的 x64 直譯器還原；需要 `--func`；詳見[約定與範例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供閱讀的快速虛擬碼；無法重新編譯 |
+| `wasm` | `.c` / JSON | [WebAssembly 二進位模組](../wasm.md) |
+| `cil` | `.c` / JSON | [受控 .NET 組件](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [外部解碼設定與有界觀察](../bytecode-profiles.md) |
+| `web` | JSON | [離線分析 JavaScript、來源對應、封存檔及套件](web-analysis.md) |
 | `java` | Java / JVM IR / 位元組碼 / JSON | [Class 檔與多版本 JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / 原生元件 | [CPython 與 PyInstaller 產物還原](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 與 Luau 原始碼還原](lua-recovery.md) |
@@ -290,6 +293,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | 各類資料表 |
 | `segments` / `sections` / `entrypoints` | 配置 |
 | `diff` | 比較兩個二進位檔（`-a` / `-b`） |
+| `bench` | 基準測試工具（以 JSON 輸出耗時資料） |
+| `sigmaker` / `sigmaker --verify` | 從靜態函式庫產生 `.pat` 檔 |
+| `emulate` | [客體行程模擬](process-emulation.md) |
 | `sigs` | 簽章模式（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | 工作階段標註 |
 | `export` | 匯出結果 |

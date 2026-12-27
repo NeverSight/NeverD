@@ -21,6 +21,31 @@ def run(argv, **kwargs):
                           text=True, timeout=90, **kwargs)
 
 
+def neverd_cli(build):
+    return build / 'bin' / ('neverd.exe' if sys.platform == 'win32' else 'neverd')
+
+
+def sdk_library(cli):
+    for name in ('libneverd.dylib', 'libneverd.so', 'neverd.dll'):
+        library = cli.with_name(name)
+        if library.is_file():
+            return library
+    raise FileNotFoundError(f'No NeverD SDK library beside {cli}')
+
+
+def run_android(cli, fixture, request, report, stop='returned', error=None):
+    """A guest stop has a report and a different status from a rejected request."""
+    result = subprocess.run(
+        [cli, 'emulate', fixture, '--profile=android-aarch64-api28-v1',
+         '--options-file', request, '-o', report],
+        text=True, capture_output=True, timeout=45)
+    expected = 1 if error is not None else (0 if stop == 'returned' else 3)
+    if result.returncode != expected or (error is not None and error not in result.stderr):
+        raise AssertionError((fixture.name, request.name, result.returncode, result.stderr))
+    if error is None:
+        return json.loads(report.read_bytes())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
@@ -48,12 +73,12 @@ def main():
     if len(fixtures) != 1:
         raise RuntimeError(f'expected one compiled JNI fixture: {fixtures}')
     records = []
+    cli = neverd_cli(args.build)
     receipts = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in
                 [*sorted(source.glob('*.java')), dex_dir / 'classes.dex', *fixtures,
-                 args.build / 'bin/neverd-process-probe']}
+                 cli, sdk_library(cli)]}
 
     kinds = {'I': 0, 'J': 1, 'Z': 2, 'B': 3, 'C': 4, 'S': 5}
-    probe = args.build / 'bin/neverd-process-probe'
 
     def execute(name, signature, values, form, expected=None, stop='returned',
                 instructions=100000, images=None, jni=True, error=None, kind=None):
@@ -76,33 +101,25 @@ def main():
         request = args.output / f'{label}.request.json'
         report = args.output / f'{label}.report.json'
         request.write_text(json.dumps(options))
-        result = subprocess.run([str(probe), str(fixtures[0]), 'android-aarch64-api28-v1',
-                                 str(request), str(report)], text=True, capture_output=True, timeout=45)
+        observed = run_android(cli, fixtures[0], request, report, stop, error)
         if error is not None:
-            if result.returncode == 0 or error not in result.stderr:
-                raise AssertionError((label, result.returncode, result.stderr))
             records.append({'case': label, 'rejected': error})
             return
-        if result.returncode:
-            raise AssertionError((label, result.stderr))
-        observed = json.loads(report.read_text())
         if observed['stop_reason'] != stop:
             raise AssertionError((label, observed['stop_reason'], observed.get('diagnostic')))
         if expected is not None and int(observed['return_value'], 16) != expected:
             raise AssertionError((label, observed['return_value'], hex(expected)))
         if not records:
-            cli = run([args.build / 'bin/neverd', 'emulate', fixtures[0],
+            inline = run([cli, 'emulate', fixtures[0],
                        '--profile=android-aarch64-api28-v1', '--options=' + json.dumps(options)])
-            cli_result = json.loads(cli.stdout)
+            cli_result = json.loads(inline.stdout)
             if cli_result != observed:
-                raise AssertionError('CLI and direct process API disagree')
+                raise AssertionError('Inline and file-based CLI requests disagree')
             if args.backend == 'unicorn':
                 sys.path.insert(0, str(root / 'pluginsdk/python'))
                 from neverd_plugin import Session
                 from neverd_plugin.ffi import HostAPI
-                libraries = [args.build / 'bin' / name for name in
-                             ('libneverd.dylib', 'libneverd.so', 'neverd.dll')]
-                host = HostAPI(ctypes.CDLL(str(next(p for p in libraries if p.is_file()))))
+                host = HostAPI(ctypes.CDLL(str(sdk_library(cli))))
                 address = int(host.call('neverd_session_create') or 0)
                 if not address:
                     raise AssertionError('SDK session creation failed')
@@ -111,7 +128,7 @@ def main():
                     session = Session(handle, _native=SimpleNamespace(session_address=lambda _: address), _host=host)
                     sdk = session.emulate_process(str(fixtures[0]), 'android-aarch64-api28-v1', json.dumps(options))
                     if sdk != observed:
-                        raise AssertionError('Python/C ABI and process API disagree')
+                        raise AssertionError('Python/C ABI and CLI disagree')
                 finally:
                     host.call('neverd_session_destroy', handle)
         records.append({'case': label, 'stop': stop, 'value': observed.get('return_value')})
