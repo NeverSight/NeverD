@@ -275,7 +275,11 @@ private:
   /// also writes the blocks that way only passes.
   void passTo(Arm Kind, uint32_t From, uint32_t To);
   void jump(Arm Kind, uint32_t To, const Statement *End);
-  const Statement *endOf(uint32_t Id) const;
+  /// The branch or computed jump that ends block \p Id, if any and if the
+  /// text writes it, as findEnds() found it.
+  const Statement *endOf(uint32_t Id) const { return Ends[Id]; }
+  void findEnds();
+  static const Statement *endStatement(llvm::ArrayRef<Statement> Statements);
   void condition(Value V, bool Negated, unsigned Parent);
   Shown comparison(Value V, bool Negated, unsigned Parent);
   /// The block's statements and the registers it assigns where it ends.
@@ -289,8 +293,12 @@ private:
   /// written, that lie between.
   uint32_t sameOrder(uint32_t Order) const;
   void revisit(Value V, uint32_t Order);
+  /// Counts how deep each value the block refers to nests and finds those
+  /// that need a name.
+  void settleMarked();
   /// Names every value inside \p V that needs a name and has none yet.
   void prepare(Value V);
+  void prepareInside(Value V);
   void define(Value V);
   /// Each prints a value and says what C makes of the text.
   Shown value(Value V, unsigned Parent);
@@ -362,7 +370,16 @@ private:
   /// gives the sign; \p Parts gets the operations the change is made of
   /// besides \p V.
   SignIdiom signIdiom(Value V, Value &X, Value &Y,
-                      llvm::SmallVectorImpl<Value> *Parts = nullptr) const;
+                      llvm::SmallVectorImpl<Value> *Parts = nullptr) const {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Operation || (N.Size != 4 && N.Size != 8) ||
+        (N.Opcode != NdOp::INT_AND && N.Opcode != NdOp::INT_OR &&
+         N.Opcode != NdOp::INT_XOR))
+      return NoSignIdiom;
+    return signIdiomOf(V, X, Y, Parts);
+  }
+  SignIdiom signIdiomOf(Value V, Value &X, Value &Y,
+                        llvm::SmallVectorImpl<Value> *Parts) const;
   /// By cell: whether the text names it, and whether the heading takes it;
   /// and the floating cells declared at the top of the body.
   std::vector<uint8_t> CellNamed;
@@ -615,7 +632,35 @@ private:
   /// Whether \p V is written where it is used however often that is: a
   /// register, a number, a result, and with \p Slots a frame variable,
   /// or one of these widened, narrowed or moved by a number.
-  bool isCheap(Value V, bool Slots = true) const;
+  bool isCheap(Value V, bool Slots = true) const {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Constant:
+    case ValueKind::Stack:
+    case ValueKind::Entry:
+    case ValueKind::Result:
+    case ValueKind::Clobbered:
+      return true;
+    case ValueKind::Load:
+      return Slots && isPlainSlot(V);
+    case ValueKind::Operation:
+      // The operations isCheapOperation() finds cheap ones among.
+      switch (N.Opcode) {
+      case NdOp::INT_ZEXT:
+      case NdOp::INT_SEXT:
+      case NdOp::SUBBYTES:
+      case NdOp::INT_ADD:
+        return isCheapOperation(V, Slots);
+      default:
+        return false;
+      }
+    default:
+      return false;
+    }
+  }
+  /// isCheap() of a read of memory, and of an operation that may be cheap.
+  bool isPlainSlot(Value V) const;
+  bool isCheapOperation(Value V, bool Slots) const;
   uint32_t newTemp() { return ++Temps; }
 
   const BinaryImage &Image;
@@ -794,9 +839,17 @@ private:
   /// isCheap() keeps there what it found of a frame slot.
   mutable std::vector<uint8_t> Reads;
   std::vector<uint8_t> Depth;
+  /// A value of the block was found to need a name once values made of it
+  /// were settled: what those say of the names inside them leaves it out.
+  bool NamedLate = false;
   std::vector<uint32_t> PreparedIn;
-  /// The values the block being printed refers to.
+  /// What endOf() answers, by block.
+  std::vector<const Statement *> Ends;
+  /// The values the block being printed refers to, of the kinds whose uses
+  /// say whether they need a name.
   std::vector<Value> Marked;
+  /// Those of the other kinds that a block named where it ends.
+  std::vector<Value> NamedAtEnd;
   std::vector<Value> Named;
   std::vector<uint64_t> Queue;
   std::vector<uint8_t> DoneScratch;

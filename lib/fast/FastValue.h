@@ -106,6 +106,8 @@ public:
   enum : uint8_t { NotAddress = 0, IsAddress = 1, NegatedAddress = 2 };
 
   const ValueNode &node(Value V) const { return Nodes[V]; }
+  /// Every node by its value, for a scan of many.
+  llvm::ArrayRef<ValueNode> nodes() const { return Nodes; }
   size_t size() const { return Nodes.size(); }
   /// Where the image's functions lie, from \p First to \p Last: the
   /// constants made inside it are kept apart, in the order they were made.

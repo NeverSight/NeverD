@@ -846,6 +846,45 @@ TEST(FastAArch64, RetainsAnArgumentOnASeparateUnwrittenExit) {
       << Text;
 }
 
+TEST(FastAArch64, WhatABlockNamesWhereItEndsHasThatNameNoFurther) {
+  // The halves of 32 vector registers are more than the reads of are told
+  // apart: the block that fills them names every value it leaves, with them
+  // the address of the frame one register is given. Past the block, whose
+  // braces end the name, the address is written as what it is.
+  std::vector<uint8_t> Code;
+  const auto Put = [&](uint32_t Word) {
+    for (unsigned Byte = 0; Byte != 4; ++Byte)
+      Code.push_back(static_cast<uint8_t>(Word >> (Byte * 8)));
+  };
+  // ldp or stp of the pair's two registers, 32 bytes on for each pair.
+  const auto Pairs = [&](uint32_t Of, uint32_t Base) {
+    for (uint32_t Pair = 0; Pair != 16; ++Pair)
+      Put(Of | (Pair * 2) << 15 | (Pair * 2 + 1) << 10 | Base << 5 | Pair * 2);
+  };
+  Put(0xd10083ff);      // sub sp, sp, #0x20
+  Put(0xb40004c1);      // cbz x1, done
+  Pairs(0xad400000, 0); // ldp q0, q1, [x0] to q30, q31
+  Put(0x910023e2);      // add x2, sp, #8
+  Pairs(0xad000000, 3); // loop: stp q0, q1, [x3] to q30, q31
+  Put(0xf8008c62);      // str x2, [x3, #8]!
+  Put(0xaa0303e2);      // mov x2, x3
+  Put(0xf1000421);      // subs x1, x1, #1
+  Put(0x54fffda1);      // b.ne loop
+  Put(0x910023e0);      // done: add x0, sp, #8
+  Put(0x910083ff);      // add sp, sp, #0x20
+  Put(0xd65f03c0);      // ret
+  auto Image = fixtureImage();
+  Image.Entry = 0x405000;
+  fasttest::mapBytes(Image, ".fill", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const auto Fill =
+      functionText(fasttest::decompile(Image, {{Image.Entry, "fill"}}), "fill");
+  EXPECT_NE(Fill.find("= local_18;\n"), std::string::npos) << Fill;
+  EXPECT_NE(Fill.find("    return (uint64_t)local_18;\n}"), std::string::npos)
+      << Fill;
+}
+
 TEST(FastAArch64, ReturnsAFloatingResultReadThroughAWorkRegister) {
   // x0 only holds the address the number is read at: the number, which
   // nothing reads after it is loaded, is what the function returns: a

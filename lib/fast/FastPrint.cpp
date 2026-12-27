@@ -112,9 +112,33 @@ bool readsFloat(NdOp Op) {
 
 namespace {
 
-/// Needs bits. The last is set where a block has counted how deep the
-/// value nests and whether it needs a name.
-enum : uint8_t { NeedsName = 1, StaleRead = 2, InStatements = 4, Settled = 8 };
+/// Calls \p Visit with the index of every byte of \p Flags that is set, lowest
+/// first. Few are, of the many cells a machine has: eight are asked at once.
+template <typename Fn>
+void forEachSet(llvm::ArrayRef<uint8_t> Flags, Fn Visit) {
+  constexpr size_t Together = sizeof(uint64_t);
+  const size_t Count = Flags.size();
+  for (size_t First = 0; First < Count; First += Together) {
+    uint64_t Any = 1;
+    if (Count - First >= Together)
+      std::memcpy(&Any, Flags.data() + First, Together);
+    if (Any)
+      for (size_t K = First; K != std::min(Count, First + Together); ++K)
+        if (Flags[K])
+          Visit(static_cast<uint32_t>(K));
+  }
+}
+
+/// Needs bits. Settled is set where a block has counted how deep the value
+/// nests and whether it needs a name, and NamesInside with it where the value
+/// needs one or is made of one that does.
+enum : uint8_t {
+  NeedsName = 1,
+  StaleRead = 2,
+  InStatements = 4,
+  Settled = 8,
+  NamesInside = 16
+};
 /// What Reads says of a value: that it contains a read of memory; that it
 /// is an address of the frame; and of such an address, once a read of the
 /// slot there asked, whether the slot is one variable of one width in the
@@ -441,47 +465,37 @@ void FunctionPrinter::label(uint32_t Block) {
   hex(Function->Instructions[Graph->Blocks[Block].First].Address);
 }
 
-bool FunctionPrinter::isCheap(Value V, bool Slots) const {
+bool FunctionPrinter::isPlainSlot(Value V) const {
+  // A slot of the frame the text writes as one variable is that variable
+  // wherever it is read: its name, as often as the value is used.
   const ValueNode &N = Values.node(V);
-  switch (N.Kind) {
-  case ValueKind::Constant:
-  case ValueKind::Stack:
-  case ValueKind::Entry:
-  case ValueKind::Result:
-  case ValueKind::Clobbered:
-    return true;
-  case ValueKind::Load: {
-    // A slot of the frame the text writes as one variable is that variable
-    // wherever it is read: its name, as often as the value is used.
-    if (!Slots || N.Aux != 0 || N.A >= Reads.size() ||
-        !(Reads[N.A] & IsFrameAddress) || (V < FloatOf.size() && FloatOf[V]))
-      return false;
-    // Found for the address once: every read and write of such a slot has
-    // its width.
-    uint8_t &Slot = Reads[N.A];
-    if (!(Slot & SlotAsked)) {
-      Slot |= SlotAsked;
-      if (Values.isStack(N.A))
-        if (const auto Use = SlotBytes.find(Values.stackOffset(N.A));
-            Use != SlotBytes.end() && Use->second.Bytes != 0 &&
-            !Use->second.Inside && !Use->second.Array)
-          Slot |= PlainSlot;
-    }
-    return (Slot & PlainSlot) != 0;
+  if (N.Aux != 0 || N.A >= Reads.size() || !(Reads[N.A] & IsFrameAddress) ||
+      (V < FloatOf.size() && FloatOf[V]))
+    return false;
+  // Found for the address once: every read and write of such a slot has
+  // its width.
+  uint8_t &Slot = Reads[N.A];
+  if (!(Slot & SlotAsked)) {
+    Slot |= SlotAsked;
+    if (Values.isStack(N.A))
+      if (const auto Use = SlotBytes.find(Values.stackOffset(N.A));
+          Use != SlotBytes.end() && Use->second.Bytes != 0 &&
+          !Use->second.Inside && !Use->second.Array)
+        Slot |= PlainSlot;
   }
-  case ValueKind::Operation:
-    switch (N.Opcode) {
-    case NdOp::INT_ZEXT:
-    case NdOp::INT_SEXT:
-    case NdOp::SUBBYTES:
-      return isCheap(N.A, Slots);
-    case NdOp::INT_ADD:
-      return Values.isConstant(N.B) &&
-             Values.node(N.A).Kind != ValueKind::Operation &&
-             isCheap(N.A, Slots);
-    default:
-      return false;
-    }
+  return (Slot & PlainSlot) != 0;
+}
+
+bool FunctionPrinter::isCheapOperation(Value V, bool Slots) const {
+  const ValueNode &N = Values.node(V);
+  switch (N.Opcode) {
+  case NdOp::INT_ZEXT:
+  case NdOp::INT_SEXT:
+  case NdOp::SUBBYTES:
+    return isCheap(N.A, Slots);
+  case NdOp::INT_ADD:
+    return Values.isConstant(N.B) &&
+           Values.node(N.A).Kind != ValueKind::Operation && isCheap(N.A, Slots);
   default:
     return false;
   }
@@ -1281,13 +1295,15 @@ void FunctionPrinter::slotSignedness(const FunctionGraph &G,
   if (Lowest == UINT32_MAX)
     return;
   const size_t Nodes = Values.size();
+  const ValueNode *const Node = Values.nodes().data();
+  uint8_t *const Seen = SignedSeen.data();
   llvm::sort(StoredIn);
   // What the statements and the cells blocks leave for later ones are made
   // of: every value the text can show. A comparison nothing uses, as the
   // flags each comparison of the machine sets, says nothing.
   const auto Root = [&](Value X) {
     if (X >= Lowest && X < Nodes)
-      SignedSeen[X] |= SeenLive;
+      Seen[X] |= SeenLive;
   };
   for (const Statement &S : B.Statements) {
     Root(S.A);
@@ -1302,9 +1318,9 @@ void FunctionPrinter::slotSignedness(const FunctionGraph &G,
   // Operands predate the values made of them: one scan from the last value
   // back reaches every value the text can show.
   for (Value V = static_cast<Value>(Nodes); V-- > Lowest;) {
-    if (!(SignedSeen[V] & SeenLive))
+    if (!(Seen[V] & SeenLive))
       continue;
-    const ValueNode &N = Values.node(V);
+    const ValueNode &N = Node[V];
     switch (N.Kind) {
     case ValueKind::Load:
       Root(N.A);
@@ -1366,7 +1382,7 @@ void FunctionPrinter::slotSignedness(const FunctionGraph &G,
       if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
           Values.isStack(Read.A))
         Count(Values.stackOffset(Read.A), Read.Size);
-      if (SignedSeen[X] & SeenStored)
+      if (Seen[X] & SeenStored)
         for (auto It = llvm::lower_bound(
                  StoredIn, std::pair<Value, int64_t>(X, INT64_MIN));
              It != StoredIn.end() && It->first == X; ++It)
@@ -2051,11 +2067,9 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
 }
 
 FunctionPrinter::SignIdiom
-FunctionPrinter::signIdiom(Value V, Value &X, Value &Y,
-                           llvm::SmallVectorImpl<Value> *Parts) const {
+FunctionPrinter::signIdiomOf(Value V, Value &X, Value &Y,
+                             llvm::SmallVectorImpl<Value> *Parts) const {
   const ValueNode &N = Values.node(V);
-  if (N.Kind != ValueKind::Operation || (N.Size != 4 && N.Size != 8))
-    return NoSignIdiom;
   const unsigned Bytes = N.Size;
   const uint64_t Sign = uint64_t(1) << (Bytes * 8 - 1);
   const uint64_t Magnitude = Sign - 1;
@@ -2122,20 +2136,14 @@ void FunctionPrinter::floatTypes() {
   bool Any = Flow->returnsOnStack() || Body->FormatsFloats;
   if (!Function->Floating && !Body->ReadIntrinsics && !Any)
     return;
+  const ValueNode *const Node = Values.nodes().data();
   for (Value V = 1; V < Nodes && !Any; ++V) {
-    const ValueNode &N = Values.node(V);
     // A value of ten bytes, x87's, is a long double however it is moved.
-    if (N.Size == 10) {
-      Any = true;
-      break;
-    }
-    if (N.Kind != ValueKind::Operation)
-      continue;
     Value X = NoValue, Y = NoValue;
-    Any = producesFloat(N.Opcode) || readsFloat(N.Opcode) ||
-          ((N.Opcode == NdOp::INT_AND || N.Opcode == NdOp::INT_OR ||
-            N.Opcode == NdOp::INT_XOR) &&
-           signIdiom(V, X, Y) != NoSignIdiom);
+    Any = Node[V].Size == 10 ||
+          (Node[V].Kind == ValueKind::Operation &&
+           (producesFloat(Node[V].Opcode) || readsFloat(Node[V].Opcode) ||
+            signIdiom(V, X, Y) != NoSignIdiom));
   }
   if (!Any)
     return;
@@ -2918,11 +2926,29 @@ bool FunctionPrinter::plainText(Value V) const {
   return (Needs[V] & NeedsName) || TempOf[V] != 0;
 }
 
+/// Whether a value of \p Kind is read, computed or given by a call: the text
+/// may have to name one, by how often and where it is read. A number, an
+/// address of the frame and what a register holds are written as what they
+/// are wherever they stand, unless a block names one where it ends.
+static bool mayNeedName(ValueKind Kind) {
+  switch (Kind) {
+  case ValueKind::Load:
+  case ValueKind::Result:
+  case ValueKind::Operation:
+  case ValueKind::Piece:
+    return true;
+  default:
+    return false;
+  }
+}
+
 void FunctionPrinter::define(Value V) {
   if (TempOf[V] != 0)
     return;
   const ValueNode &N = Values.node(V);
   const uint32_t Name = newTemp();
+  if (!mayNeedName(N.Kind))
+    NamedAtEnd.push_back(V);
   // A value of 3, 5, 6 or 7 bytes is held in the type C computes it in,
   // with nothing above its own bytes.
   const auto Holds = [&](Value Of) {
@@ -2971,6 +2997,12 @@ void FunctionPrinter::define(Value V) {
 }
 
 void FunctionPrinter::prepare(Value Root) {
+  // Most of what a statement reads has no such value inside.
+  if (NamedLate || (Needs[Root] & NamesInside))
+    prepareInside(Root);
+}
+
+void FunctionPrinter::prepareInside(Value Root) {
   // The values inside the root that need a name and have none, lowest
   // first: a value's operands come before it.
   Named.clear();
@@ -2980,6 +3012,7 @@ void FunctionPrinter::prepare(Value Root) {
     const Value V = Work.back();
     Work.pop_back();
     if (PreparedIn[V] == Stamp || TempOf[V] != 0 ||
+        !(NamedLate || (Needs[V] & NamesInside)) ||
         (Protected && Touches[V] == IntactZero))
       continue;
     PreparedIn[V] = Stamp;
@@ -3019,62 +3052,182 @@ uint32_t FunctionPrinter::sameOrder(uint32_t Order) const {
 }
 
 void FunctionPrinter::reference(Value Root, uint32_t Order) {
+  const ValueNode *const Nodes = Values.nodes().data();
+  if (!mayNeedName(Nodes[Root].Kind))
+    return;
+  uint32_t *const In = MarkedIn.data(), *const Count = Uses.data();
+  uint32_t *const Under = LastOrder.data(), *const Temp = TempOf.data();
+  uint8_t *const Need = Needs.data();
+  const uint8_t *const Read = Reads.data();
+  const uint8_t *const Touch = Protected ? Touches.data() : nullptr;
+  const uint32_t Now = Stamp;
   // Entries carry a flag for a visit that only looks for reads made stale:
   // it does not count as a use.
   constexpr uint64_t Again = uint64_t(1) << 32;
   Queue.clear();
-  Queue.push_back(Root);
-  while (!Queue.empty()) {
-    const uint64_t Entry = Queue.back();
-    Queue.pop_back();
+  for (uint64_t Entry = Root;;) {
+    // The operand to go on with, the last one: the others wait.
+    uint64_t Next = NoValue;
     const Value V = static_cast<Value>(Entry);
-    if (Protected && Touches[V] == IntactZero)
-      continue;
-    const bool First = MarkedIn[V] != Stamp;
-    if (First) {
-      MarkedIn[V] = Stamp;
-      Uses[V] = 0;
-      Needs[V] = 0;
-      TempOf[V] = 0;
-      Marked.push_back(V);
-    } else if (TempOf[V] >= HeldBase) {
-      // What a slot of the frame was just given is read as the slot:
-      // nothing of the value is computed for this.
-      continue;
-    }
-    if (!(Entry & Again))
-      ++Uses[V];
-    if (!First && (!(Reads[V] & ReadsMemory) || LastOrder[V] == Order))
-      continue;
-    LastOrder[V] = Order;
-    const uint64_t Flag = First ? 0 : Again;
-    const ValueNode &N = Values.node(V);
-    switch (N.Kind) {
-    case ValueKind::Load:
-      if (const uint32_t Read = sameOrder(N.B);
-          Read != Order && !(Needs[V] & StaleRead)) {
-        Needs[V] |= StaleRead | NeedsName;
-        Stale.emplace_back(Read, V);
+    const bool First = In[V] != Now;
+    // What a slot of the frame was just given is read as the slot: nothing
+    // of the value is computed for this.
+    if (!(Touch && Touch[V] == IntactZero) && (First || Temp[V] < HeldBase)) {
+      if (First) {
+        In[V] = Now;
+        Count[V] = 0;
+        Need[V] = 0;
+        Temp[V] = 0;
+        Marked.push_back(V);
       }
-      Queue.push_back(N.A | Flag);
-      break;
-    case ValueKind::Operation:
-      Queue.push_back(N.A | Flag);
-      if (N.B != NoValue)
-        Queue.push_back(N.B | Flag);
-      if (N.C != NoValue)
-        Queue.push_back(N.C | Flag);
-      break;
-    case ValueKind::Piece:
-      Queue.push_back(N.A | Flag);
-      Queue.push_back(N.B | Flag);
-      break;
-    case ValueKind::Result:
-      if (First)
-        ResultsUsed.emplace_back(N.A, V);
-      break;
-    default:
-      break;
+      Count[V] += !(Entry & Again);
+      if (First || ((Read[V] & ReadsMemory) && Under[V] != Order)) {
+        Under[V] = Order;
+        const uint64_t Flag = First ? 0 : Again;
+        const auto Visit = [&](Value Operand) {
+          if (Operand == NoValue || !mayNeedName(Nodes[Operand].Kind))
+            return;
+          if (Next != NoValue)
+            Queue.push_back(Next);
+          Next = Operand | Flag;
+        };
+        const ValueNode &N = Nodes[V];
+        switch (N.Kind) {
+        case ValueKind::Load:
+          if (const uint32_t Made = sameOrder(N.B);
+              Made != Order && !(Need[V] & StaleRead)) {
+            Need[V] |= StaleRead | NeedsName;
+            Stale.emplace_back(Made, V);
+          }
+          Visit(N.A);
+          break;
+        case ValueKind::Operation:
+          Visit(N.A);
+          Visit(N.B);
+          Visit(N.C);
+          break;
+        case ValueKind::Piece:
+          Visit(N.A);
+          Visit(N.B);
+          break;
+        case ValueKind::Result:
+          if (First)
+            ResultsUsed.emplace_back(N.A, V);
+          break;
+        default:
+          break;
+        }
+      }
+    }
+    if (Next == NoValue) {
+      if (Queue.empty())
+        return;
+      Next = Queue.back();
+      Queue.pop_back();
+    }
+    Entry = Next;
+  }
+}
+
+void FunctionPrinter::settleMarked() {
+  // Name what is used more than once and what nests too deep. A value's
+  // depth is counted from its operands', so each is settled after the
+  // operands the block marked with it. Taken as they were marked, last
+  // first, most values find theirs settled, since a value is marked before
+  // what it is made of; one that shares an operand with a value marked
+  // earlier waits for it.
+  const ValueNode *const Nodes = Values.nodes().data();
+  const uint32_t *const In = MarkedIn.data(), *const Count = Uses.data();
+  uint8_t *const Need = Needs.data(), *const Deep = Depth.data();
+  const uint32_t Now = Stamp;
+  NamedLate = false;
+  llvm::SmallVector<Value, 16> Waiting;
+  for (const Value Root : llvm::reverse(Marked)) {
+    Value V = Root;
+    for (;; V = Waiting.pop_back_val()) {
+      // An operand two values wait for is settled for the first.
+      if (!(Need[V] & Settled)) {
+        const ValueNode &N = Nodes[V];
+        unsigned Deepest = 0;
+        uint8_t Inside = 0;
+        bool Waits = false;
+        const auto Under = [&](Value Operand) {
+          if (Operand == NoValue)
+            return;
+          const uint8_t Of = Need[Operand];
+          if (In[Operand] == Now) {
+            if (!(Of & Settled)) {
+              if (!Waits)
+                Waiting.push_back(V);
+              Waits = true;
+              Waiting.push_back(Operand);
+              return;
+            }
+            Inside |= Of;
+          } else if (Nodes[Operand].Kind == ValueKind::Result) {
+            return;
+          }
+          // A result of a call settles at no depth. What another block left
+          // of a value this one did not mark counts as it is.
+          if (!(Of & NeedsName))
+            Deepest = std::max<unsigned>(Deepest, Deep[Operand]);
+        };
+        switch (N.Kind) {
+        case ValueKind::Load:
+          Under(N.A);
+          break;
+        case ValueKind::Operation:
+          Under(N.A);
+          Under(N.B);
+          Under(N.C);
+          break;
+        case ValueKind::Piece:
+          Under(N.A);
+          Under(N.B);
+          break;
+        default:
+          break;
+        }
+        if (Waits)
+          continue;
+        Need[V] |= Settled;
+        if (N.Kind == ValueKind::Result) {
+          Deep[V] = 0;
+        } else {
+          // What a choice gives, where it is read more than once and is no
+          // plain name, has a name: the bytes of a variable the choice tests
+          // and gives are otherwise written twice, once inside the choice.
+          const bool Choice =
+              N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT;
+          if (Choice)
+            for (const Value Given : {N.B, N.C})
+              if (Given != NoValue && Count[Given] > 1 &&
+                  !(Need[Given] & NeedsName) && !Values.isConstant(Given) &&
+                  !plainText(Given) && !isCheap(Given, /*Slots=*/false)) {
+                Need[Given] |= NeedsName;
+                NamedLate = true;
+              }
+          if (isCheap(V)) {
+            Deep[V] = static_cast<uint8_t>(Deepest);
+          } else {
+            if (Count[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
+              Need[V] |= NeedsName;
+            // A choice that gives a number where its condition fails and a
+            // plain value where it holds is two statements: the number, and
+            // the value under the condition.
+            if (Choice && !(V < FloatOf.size() && FloatOf[V]) &&
+                Values.isConstant(N.C) &&
+                Nodes[N.C].Aux == ValueGraph::NotAddress && plainText(N.B))
+              Need[V] |= NeedsName | InStatements;
+            Deep[V] =
+                (Need[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
+          }
+          if ((Need[V] & NeedsName) || (Inside & NamesInside))
+            Need[V] |= NamesInside;
+        }
+      }
+      if (Waiting.empty())
+        break;
     }
   }
 }
@@ -3640,6 +3793,11 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   Stale.clear();
   ResultsUsed.clear();
   Marked.clear();
+  // A name is its block's. reference() takes back those of the values it
+  // marks, and these it does not mark.
+  for (const Value V : NamedAtEnd)
+    TempOf[V] = 0;
+  NamedAtEnd.clear();
   Pending.clear();
   Assigned.clear();
   releaseHeld();
@@ -3754,95 +3912,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     }
   }
 
-  // Name what is used more than once and what nests too deep. A value's
-  // depth is counted from its operands', so each is settled after the
-  // operands the block marked with it. Taken as they were marked, last
-  // first, most values find theirs settled, since a value is marked before
-  // what it is made of; one that shares an operand with a value marked
-  // earlier waits for it.
-  llvm::SmallVector<Value, 16> Waiting;
-  for (const Value Root : llvm::reverse(Marked)) {
-    if (Needs[Root] & Settled)
-      continue;
-    Waiting.push_back(Root);
-    while (!Waiting.empty()) {
-      const Value V = Waiting.back();
-      // An operand two values wait for is settled for the first.
-      if (Needs[V] & Settled) {
-        Waiting.pop_back();
-        continue;
-      }
-      const ValueNode &N = Values.node(V);
-      unsigned Deepest = 0;
-      bool Waits = false;
-      auto Under = [&](Value Operand) {
-        if (Operand == NoValue)
-          return;
-        const uint8_t Of = Needs[Operand];
-        if (MarkedIn[Operand] == Stamp) {
-          // A result of a call settles at no depth.
-          if (!(Of & Settled)) {
-            Waiting.push_back(Operand);
-            Waits = true;
-          } else if (!(Of & NeedsName)) {
-            Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
-          }
-        } else if (!(Of & NeedsName) &&
-                   Values.node(Operand).Kind != ValueKind::Result) {
-          // What another block left of a value this one did not mark.
-          Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
-        }
-      };
-      switch (N.Kind) {
-      case ValueKind::Load:
-        Under(N.A);
-        break;
-      case ValueKind::Operation:
-        Under(N.A);
-        Under(N.B);
-        Under(N.C);
-        break;
-      case ValueKind::Piece:
-        Under(N.A);
-        Under(N.B);
-        break;
-      default:
-        break;
-      }
-      if (Waits)
-        continue;
-      Waiting.pop_back();
-      Needs[V] |= Settled;
-      if (N.Kind != ValueKind::Load && N.Kind != ValueKind::Operation &&
-          N.Kind != ValueKind::Piece) {
-        Depth[V] = 0;
-        continue;
-      }
-      // What a choice gives, where it is read more than once and is no
-      // plain name, has a name: the bytes of a variable the choice tests
-      // and gives are otherwise written twice, once inside the choice.
-      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT)
-        for (const Value Given : {N.B, N.C})
-          if (Given != NoValue && Uses[Given] > 1 &&
-              !Values.isConstant(Given) && !plainText(Given) &&
-              !isCheap(Given, /*Slots=*/false))
-            Needs[Given] |= NeedsName;
-      if (isCheap(V)) {
-        Depth[V] = static_cast<uint8_t>(Deepest);
-        continue;
-      }
-      if (Uses[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
-        Needs[V] |= NeedsName;
-      // A choice that gives a number where its condition fails and a
-      // plain value where it holds is two statements: the number, and the
-      // value under the condition.
-      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
-          !(V < FloatOf.size() && FloatOf[V]) && Values.isConstant(N.C) &&
-          Values.node(N.C).Aux == ValueGraph::NotAddress && plainText(N.B))
-        Needs[V] |= NeedsName | InStatements;
-      Depth[V] = (Needs[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
-    }
-  }
+  settleMarked();
   llvm::sort(Stale);
 
   // References need not visit results in the order of the calls. Group
@@ -4168,15 +4238,19 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   return false;
 }
 
-const Statement *FunctionPrinter::endOf(uint32_t Id) const {
+void FunctionPrinter::findEnds() {
+  Ends.assign(Graph->Blocks.size(), nullptr);
+  for (uint32_t Id : Graph->Order)
+    // A stack protector comparison is left out: the block goes on to where
+    // an intact guard leads.
+    if (Survivor[Id] == NoBlock)
+      Ends[Id] = endStatement(Body->statements(Body->Blocks[Id]));
+}
+
+const Statement *
+FunctionPrinter::endStatement(llvm::ArrayRef<Statement> Statements) {
   // The branch or computed jump that ends the block; a statement that says
   // the block runs on into the next function may follow it.
-  // A stack protector comparison is left out: the block goes on to where
-  // an intact guard leads.
-  if (Survivor[Id] != NoBlock)
-    return nullptr;
-  const llvm::ArrayRef<Statement> Statements =
-      Body->statements(Body->Blocks[Id]);
   // A symbolic fallthrough keeps the branch as the block terminator.
   if (Statements.size() >= 2 &&
       Statements.back().PrintedCleanup == Statement::Cleanup::Symbolic &&
@@ -6022,30 +6096,33 @@ void FunctionPrinter::findProtector() {
   // kept guard and the guard, which is zero where the guard is intact.
   const size_t Nodes = Values.size();
   Touches.assign(Nodes, NoTouch);
+  const ValueNode *const Node = Values.nodes().data();
+  uint8_t *const Touch = Touches.data();
   for (Value V = 1; V < Nodes; ++V) {
-    const ValueNode &N = Values.node(V);
+    const ValueNode &N = Node[V];
     switch (N.Kind) {
     case ValueKind::Stack:
-      Touches[V] = Overlaps(Values.stackOffset(V), 1);
+      Touch[V] = Overlaps(Values.stackOffset(V), 1);
       break;
     case ValueKind::Load:
       // A read of the guard counts too: where one is compared with
       // anything but the slot read by its own address, the function reads
       // the slot in a way this does not follow.
-      Touches[V] = IsGuard(V) ? uint8_t(TouchesSlot)
-                   : N.Aux == 0 && Values.isStack(N.A)
-                       ? Overlaps(Values.stackOffset(N.A), N.Size)
-                       : Touches[N.A] != NoTouch;
+      Touch[V] = IsGuard(V) ? uint8_t(TouchesSlot)
+                 : N.Aux == 0 && Values.isStack(N.A)
+                     ? Overlaps(Values.stackOffset(N.A), N.Size)
+                     : Touch[N.A] != NoTouch;
       break;
     case ValueKind::Operation:
-      if ((N.Opcode == NdOp::INT_SUB || N.Opcode == NdOp::INT_XOR) &&
+      // The kept guard and the guard touch the slot themselves.
+      Touch[V] = (Touch[N.A] | Touch[N.B] | Touch[N.C]) != NoTouch;
+      if (Touch[V] != NoTouch &&
+          (N.Opcode == NdOp::INT_SUB || N.Opcode == NdOp::INT_XOR) &&
           N.Size == Guard && Compares(N))
-        Touches[V] = IntactZero;
-      else
-        Touches[V] = (Touches[N.A] | Touches[N.B] | Touches[N.C]) != NoTouch;
+        Touch[V] = IntactZero;
       break;
     case ValueKind::Piece:
-      Touches[V] = (Touches[N.A] | Touches[N.B]) != NoTouch;
+      Touch[V] = (Touch[N.A] | Touch[N.B]) != NoTouch;
       break;
     default:
       break;
@@ -7396,6 +7473,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   SignedSeen.assign(Nodes, 0);
   SignedSlotRead = false;
   StoredIn.clear();
+  NamedAtEnd.clear();
   Stamp = 0;
   // Which values contain a read of memory, and how wide each frame slot
   // is read and written.
@@ -7415,11 +7493,14 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Use.Widest = std::max(Use.Widest, static_cast<uint8_t>(Size));
     return &Use;
   };
+  const ValueNode *const Node = Values.nodes().data();
+  uint8_t *const Read = Reads.data();
+  uint8_t Computed = 0;
   for (Value V = 1; V < Nodes; ++V) {
-    const ValueNode &N = Values.node(V);
+    const ValueNode &N = Node[V];
     switch (N.Kind) {
     case ValueKind::Load:
-      Reads[V] = ReadsMemory;
+      Read[V] = ReadsMemory;
       if (N.Aux == 0) {
         if (SlotUse *Use = Slot(N.A, N.Size)) {
           Use->FirstRead = std::min(Use->FirstRead, N.B);
@@ -7430,32 +7511,33 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       }
       break;
     case ValueKind::Stack:
-      Reads[V] = IsFrameAddress;
+      Read[V] = IsFrameAddress;
       break;
     case ValueKind::Operation: {
-      const uint8_t Of = Reads[N.A] | Reads[N.B] | Reads[N.C];
-      Reads[V] = Of & ReadsMemory;
-      FrameComputed |= Of;
+      const uint8_t Of = Read[N.A] | Read[N.B] | Read[N.C];
+      Read[V] = Of & ReadsMemory;
+      Computed |= Of;
       // The values a signed comparison, division, extension or shift reads
       // as a number, for slotSignedness().
-      if (const unsigned Read = signedOperands(N.Opcode);
-          Read && N.A != NoValue) {
+      if (const unsigned Signed = signedOperands(N.Opcode);
+          Signed && N.A != NoValue) {
         signedRead(N.A);
-        if (Read == 2 && N.B != NoValue)
+        if (Signed == 2 && N.B != NoValue)
           signedRead(N.B);
       }
       break;
     }
     case ValueKind::Piece: {
-      const uint8_t Of = Reads[N.A] | Reads[N.B];
-      Reads[V] = Of & ReadsMemory;
-      FrameComputed |= Of;
+      const uint8_t Of = Read[N.A] | Read[N.B];
+      Read[V] = Of & ReadsMemory;
+      Computed |= Of;
       break;
     }
     default:
       break;
     }
   }
+  FrameComputed |= Computed;
   NamedTransfers.clear();
   SlotStores.clear();
   for (const Statement &S : B.Statements)
@@ -7557,6 +7639,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     findArgumentSaves();
   ResultBytes = Flow->resultBytes();
   findProtector();
+  findEnds();
   floatTypes();
   narrowParameters();
   if (Stated)
@@ -7868,16 +7951,17 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // And the registers it names that hold floating values, but those it
   // takes as parameters.
   FloatDeclared.clear();
-  for (uint32_t Cell = 0; Cell < CellFloat.size(); ++Cell)
-    if (CellFloat[Cell] && CellNamed[Cell] && !Parameters[Cell])
+  forEachSet(CellFloat, [&](uint32_t Cell) {
+    if (CellNamed[Cell] && !Parameters[Cell])
       FloatDeclared.push_back(Cell);
+  });
   // And the registers it assigns, which are its variables: all but those
   // its heading takes and the floating ones.
   RegistersDeclared.clear();
-  for (uint32_t Cell = 0; Cell < CellAssigned.size(); ++Cell)
-    if (CellAssigned[Cell] && !CellTaken[Cell] &&
-        !(Cell < CellFloat.size() && CellFloat[Cell]))
+  forEachSet(CellAssigned, [&](uint32_t Cell) {
+    if (!CellTaken[Cell] && !(Cell < CellFloat.size() && CellFloat[Cell]))
       RegistersDeclared.push_back(Cell);
+  });
   if (Declared.empty() && FloatDeclared.empty() && RegistersDeclared.empty())
     return;
   llvm::sort(Declared, [](const DeclaredSlot &L, const DeclaredSlot &R) {
