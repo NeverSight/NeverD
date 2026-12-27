@@ -109,6 +109,34 @@ TEST(SymDispatch, AShiftIsTheSameScaleAsAMultiply) {
   EXPECT_EQ(Shape->EntrySize, 4u);
 }
 
+TEST(SymDispatch, AnAddressIsAsWideAsTheMachineComputesOne) {
+  // `jmp *0x402000(,%eax,4)` in 32-bit code: the address is a 32-bit sum,
+  // widened for the load. Where addresses are wider the same operations are
+  // those of a sum that wraps where an address does not.
+  const std::vector<LowOp> Ops = {
+      op(NdOp::INT_MULT, NdVar::tmp(0, 4),
+         {NdVar::reg(kIndexReg, 4), NdVar::cst(4, 4)}),
+      op(NdOp::INT_ADD, NdVar::tmp(8, 4),
+         {NdVar::tmp(0, 4), NdVar::cst(kTable, 4)}),
+      op(NdOp::INT_ZEXT, NdVar::tmp(16, 8), {NdVar::tmp(8, 4)}),
+      op(NdOp::LOAD, NdVar::tmp(24, 4), {NdVar::tmp(16, 8)}),
+      op(NdOp::INDIR_BR, NdVar{}, {NdVar::tmp(24, 4)})};
+
+  SymContext Narrow;
+  const std::optional<DispatchShape> Shape = analyzeDispatch(
+      Narrow, Ops, kIndexReg, /*IndexRegSize=*/4, /*AddressBytes=*/4);
+  ASSERT_TRUE(Shape.has_value());
+  EXPECT_EQ(Shape->Kind, DispatchKind::Absolute);
+  EXPECT_EQ(Shape->TableBase, kTable);
+  EXPECT_EQ(Shape->EntryStride, 4u);
+  EXPECT_EQ(Shape->EntrySize, 4u);
+
+  SymContext Wide;
+  EXPECT_FALSE(analyzeDispatch(Wide, Ops, kIndexReg, /*IndexRegSize=*/4,
+                               /*AddressBytes=*/8)
+                   .has_value());
+}
+
 TEST(SymDispatch, ReadsARelativeTableAndNoticesTheSign) {
   // Position-independent form: the entry is a signed displacement from a base,
   // so entries can point backwards.

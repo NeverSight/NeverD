@@ -14508,6 +14508,12 @@ same shared preservation table and retained frame-pointer ranges. Run the
 complete jump-table and FP/calling-convention suites, then affected pipeline,
 registration, source-frame and symbolic-call consumers for this shared rule.
 
+`JumpTableFixedAddress.*` in `NeverDJumpTableTests` runs one nine-way switch per
+machine, with the code compilers write for it, in an image at its link address.
+Each row must publish its nine targets, and none where a loader moves the image.
+`SymDispatch.AnAddressIsAsWideAsTheMachineComputesOne` checks the shape alone,
+without an image.
+
 `ResolverGraphCache.*` in `NeverDJumpTableTests` compares hot and cold answers
 and remaining budgets at every small-fixture budget boundary. Equal-size
 instruction, edge, root and ownership changes must replace the graph; rolled

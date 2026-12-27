@@ -14073,6 +14073,11 @@ tracks the reaching write through that clear to the original table load.
 An intervening write to the selected bytes breaks this proof. A distinct
 zero extension still conflicts with a signed interpretation.
 
+The symbolic dispatch (`analyzeDispatch`) computes an address as wide as the
+machine does. On i386 the sum of a memory operand has 32 bits and wraps there,
+and the lifter extends it only for the load, so the shape of a table at a fixed
+address is the same as with 64-bit addresses.
+
 The AArch64 compact table (`tryAArch64CompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,

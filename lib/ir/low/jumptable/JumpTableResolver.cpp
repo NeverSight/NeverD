@@ -2259,7 +2259,8 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     for (const auto &[Reg, Bytes] : Candidates) {
       symbolic::SymContext SymCtx;
       std::optional<symbolic::DispatchShape> Candidate =
-          symbolic::analyzeDispatch(SymCtx, Rec.Ops, Reg, Bytes);
+          symbolic::analyzeDispatch(SymCtx, Rec.Ops, Reg, Bytes,
+                                    Img.getPointerSize());
       if (!Candidate || Candidate->EntryStride == 0 ||
           Candidate->EntryScale > std::numeric_limits<uint32_t>::max())
         continue;
@@ -2298,10 +2299,15 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
           continue;
         const NdVar &LoadAddress = Load.Inputs[Load.NumInputs >= 2 ? 1 : 0];
         int AddIdx = reachingDefIdx(Rec.Ops, I - 1, LoadAddress);
-        for (int Guard = 0;
-             AddIdx >= 0 && Rec.Ops[AddIdx].Opcode == NdOp::COPY &&
-             Rec.Ops[AddIdx].NumInputs >= 1 &&
-             Guard < limits::kMaxQuasiCopyDepth;
+        // The address itself, or one of a 32-bit machine widened for the load.
+        const auto HandsAddressOn = [&](const LowOp &Op) {
+          return Op.NumInputs >= 1 &&
+                 (Op.Opcode == NdOp::COPY ||
+                  (Op.Opcode == NdOp::INT_ZEXT &&
+                   Op.Inputs[0].Size == Img.getPointerSize()));
+        };
+        for (int Guard = 0; AddIdx >= 0 && HandsAddressOn(Rec.Ops[AddIdx]) &&
+                            Guard < limits::kMaxQuasiCopyDepth;
              ++Guard)
           AddIdx =
               reachingDefIdx(Rec.Ops, AddIdx - 1, Rec.Ops[AddIdx].Inputs[0]);
