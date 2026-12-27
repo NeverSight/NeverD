@@ -8194,6 +8194,10 @@ Target %1</translation>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>Choose a format to load this file.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12330,6 +12334,102 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>An analyst paired the two functions</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>The same imported symbol</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>The same name from symbols, debug information or a library signature</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>Byte-identical bodies</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>Identical instructions once addresses are replaced by what they refer to</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>The same mnemonic sequence and flow-graph MD index</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>The same flow-graph MD index for the function, its callers and its callees</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>The same flow-graph MD index, levels from the entry</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>The same flow-graph MD index, levels from the exits</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>The same multiset of mnemonics</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>The same set of referenced strings</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>The same set of called imports</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>The same set of scalar constants</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>The same position in the call graph and the same flow-graph size</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>Called from the same call site of matched callers</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>Corresponding observed caller or callee roles of matched functions</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>The most similar remaining body by a clear margin</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>The same data-reference roles in independently matched functions</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>The same address-taking operand of independently matched functions</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>The same fixed-frame address-use roles; conflicting body alternatives require review</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>The same initialized function-pointer position among independently matched targets</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>The same initialized function-pointer position between independently paired data-address uses</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>The same call position in unique complete blocks of independently matched callers</translation>
     </message>
 </context>
 <context>

@@ -12,7 +12,8 @@
 #ifndef NEVERD_GUI_COMPARISONCOUNTERPARTDIALOG_H
 #define NEVERD_GUI_COMPARISONCOUNTERPARTDIALOG_H
 
-#include <QDialog>
+#include "WrappingDialog.h"
+
 #include <QString>
 #include <QTimer>
 
@@ -25,7 +26,7 @@ class QTableView;
 namespace neverd::gui {
 class ComparisonModel;
 class ComparisonSession;
-class ComparisonCounterpartDialog final : public QDialog {
+class ComparisonCounterpartDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   ComparisonCounterpartDialog(ComparisonSession &Session,

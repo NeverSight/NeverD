@@ -556,7 +556,7 @@ Dialog {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: Theme.content
+                    color: Theme.toolPaper
                     border.color: rows.activeFocus && rows.currentIndex < 0 ? Theme.quietFocus : "transparent"
                     PaneHint {
                         anchors.centerIn: rows
@@ -726,7 +726,7 @@ Dialog {
                             }
                             background: Rectangle {
                                 radius: Theme.iconFaceRadius
-                                color: entry.picked ? Theme.rowSelected : entry.hovered ? Theme.hover : "transparent"
+                                color: entry.picked ? Theme.toolRowSelected : entry.hovered ? Theme.hover : "transparent"
                                 border.color: entry.ListView.isCurrentItem && rows.activeFocus && (!entry.picked || rows.keyboardSelection || Theme.highContrast)
                                               ? Theme.quietFocus : "transparent"
                             }

@@ -79,7 +79,7 @@ Surface {
                     textFormat: TextEdit.PlainText; readOnly: true; selectByMouse: true
                     wrapMode: TextEdit.Wrap
                     color: Theme.text; font.family: "JetBrains Mono NL"; font.pointSize: Theme.smallPointSize
-                    background: Rectangle { radius: Theme.controlRadius; color: Theme.content }
+                    background: Rectangle { radius: Theme.controlRadius; color: Theme.toolPaper }
                     Accessible.name: qsTr("Path of the file to add")
                     onTextChanged: body.scrollToStart()
                 }

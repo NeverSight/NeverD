@@ -494,7 +494,7 @@ ColumnLayout {
                         padding: Theme.spaceSmall
                         font.family: "JetBrains Mono NL"
                         text: row.info.diff || ""
-                        background: Rectangle { color: Theme.content; radius: Theme.controlRadius }
+                        background: Rectangle { color: Theme.toolPaper; radius: Theme.controlRadius }
                     }
                 }
             }

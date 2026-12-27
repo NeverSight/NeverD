@@ -8187,6 +8187,10 @@ Target %1</source>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>每个十六进制函数地址只输入一次，后接 :arm 或 :thumb。各项之间用逗号分隔。</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>请选择加载此文件的格式。</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12293,6 +12297,102 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>通向 RETURN 操作数的同宽 COPY/PHI 路径。该操作数可能是控制目标；这不能确定 ABI 返回值或执行顺序。</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>分析人员手动配对了这两个函数</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>导入符号相同</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>符号、调试信息或库签名提供的名称相同</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>函数体的字节完全一致</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>将地址替换为所指对象后，指令完全一致</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>助记符序列和控制流图 MD 索引相同</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>函数本身、调用方和被调用方的控制流图 MD 索引均相同</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>从入口分层计算的控制流图 MD 索引相同</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>从出口分层计算的控制流图 MD 索引相同</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>助记符种类及各自出现的次数相同</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>引用的字符串集合相同</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>调用的导入函数集合相同</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>标量常量集合相同</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>在调用图中的位置相同，控制流图的规模也相同</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>在已匹配的调用方中由同一调用点调用</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>已匹配函数作为调用方或被调用方时，观察到的角色相对应</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>在剩余函数体中相似度最高，且明显高于其他候选</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>在独立匹配的函数中，数据引用所起的作用相同</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>独立匹配的函数使用相同的取址操作数</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>相似的函数体还包含未匹配的尾调用方的前导代码，无法确定整个函数是否相同</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>固定栈帧中的地址用途相同，需审阅相互冲突的函数体候选</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>在独立匹配的目标中，已初始化的函数指针位置相同</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>在独立配对的数据地址用途之间，已初始化的函数指针位置相同</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>在独立匹配的调用方中，调用在唯一且完整的基本块内的位置相同</translation>
     </message>
 </context>
 <context>

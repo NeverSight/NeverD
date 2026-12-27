@@ -52,6 +52,7 @@ public:
   void clear();
   void reload();
   QJsonObject row(int Index) const;
+  static QString matchExplanation(const QJsonObject &Evidence);
   static QString functionNamesText(const QJsonObject &Function);
   static QString callEffectText(const QJsonObject &Effect);
   static QString changeStateText(const QString &State);
@@ -62,6 +63,9 @@ public:
   };
   static std::span<const AssessmentChoice> assessments();
   static QString assessmentText(const QString &Value);
+  // An empty result still has a page. Only a cleared or failed query
+  // needs to be started again.
+  bool queryStarted() const { return !Pending.isEmpty() || !Pages.isEmpty(); }
   qsizetype cachedPages() const { return Pages.size(); }
 
 signals:

@@ -8187,6 +8187,10 @@ Target %1</source>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>各関数アドレスを 16 進数で一度だけ入力し、続けて :arm または :thumb を付けてください。エントリはコンマで区切ります。</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>このファイルを読み込む形式を選択してください。</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12293,6 +12297,102 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>RETURN オペランドに至る同じ幅の COPY/PHI 経路です。オペランドは制御先の場合があり、ABI の戻り値や実行順序は確定しません。</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>解析者が手動で対応付けた関数</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>同じインポートシンボル</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>シンボル、デバッグ情報、またはライブラリのシグネチャに由来する名前が一致</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>関数本体のバイト列が一致</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>アドレスを参照先に置き換えると命令が一致</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>ニーモニックの並びと制御フローグラフの MD インデックスが一致</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>関数本体、呼び出し元、呼び出し先の制御フローグラフの MD インデックスがすべて一致</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>入口から階層化した制御フローグラフの MD インデックスが一致</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>出口から階層化した制御フローグラフの MD インデックスが一致</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>ニーモニックの種類とそれぞれの出現回数が一致</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>参照する文字列の集合が一致</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>呼び出すインポート関数の集合が一致</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>スカラー定数の集合が一致</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>コールグラフ内の位置と制御フローグラフの大きさが一致</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>対応付け済みの呼び出し元の同じ位置から呼び出されている</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>対応付け済みの関数で観測された呼び出し元または呼び出し先の役割が対応</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>残る関数本体で類似度が最も高く、他の候補との差が明確</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>個別に対応付けた関数でデータ参照の役割が一致</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>個別に対応付けた関数でアドレスを取得するオペランドが一致</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>類似する本体に未対応の末尾呼び出し元の前置コードも含まれるため、関数全体が同一かは不明</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>固定スタックフレームのアドレスの用途が一致。競合する関数本体の候補を要確認</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>個別に対応付けたターゲット間で初期化済み関数ポインターの位置が一致</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>個別に対応付けたデータアドレスの使用箇所間で初期化済み関数ポインターの位置が一致</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>個別に対応付けた呼び出し元の一意かつ完全な基本ブロック内で呼び出し位置が一致</translation>
     </message>
 </context>
 <context>

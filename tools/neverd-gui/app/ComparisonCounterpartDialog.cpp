@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "ItemViewActivation.h"
 #include "ReportTable.h"
 #include "WorkbenchStyle.h"
 
@@ -28,23 +29,25 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <utility>
 
 namespace neverd::gui {
 ComparisonCounterpartDialog::ComparisonCounterpartDialog(
     ComparisonSession &S, const QString &Side, const QString &Address,
     const QString &Counterpart, QWidget *Parent)
-    : QDialog(Parent), Session(S), SourceSide(Side), SourceAddress(Address),
-      CurrentCounterpart(Counterpart), Revision(S.revision()) {
+    : WrappingDialog(Parent), Session(S), SourceSide(Side),
+      SourceAddress(Address), CurrentCounterpart(Counterpart),
+      Revision(S.revision()) {
   setObjectName("comparisonCounterpartDialog");
   setWindowTitle(tr("Choose counterpart — NeverD"));
   setWindowIcon(icon("compare"));
   setSizeGripEnabled(true);
   resize(::neverd::limits::gui::kComparisonCounterpartInitialWidth,
          ::neverd::limits::gui::kComparisonCounterpartInitialHeight);
-  setMinimumSize(::neverd::limits::gui::kComparisonCounterpartMinimumWidth,
-                 ::neverd::limits::gui::kComparisonCounterpartMinimumHeight);
+  setMinimumWidth(::neverd::limits::gui::kComparisonCounterpartMinimumWidth);
   auto *Root = new QVBoxLayout(this);
   const auto Label = [&](const char *Name) {
     auto *L = new QLabel(this);
@@ -88,16 +91,32 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
       tr("Search by function name or hexadecimal address"));
   Root->addWidget(Search);
   Status = Label("counterpartStatus");
+  Status->setProperty("statusLine", true);
   Candidates =
       new ComparisonModel(Session, ComparisonModel::Kind::Candidates, this);
   Table = new ReportTable(this, Candidates, "counterpartFunctions");
   Table->setAccessibleName(tr("Counterpart functions"));
+  navigateFromFilter(*Search, *Table);
   auto *Header = Table->horizontalHeader();
   Header->setResizeContentsPrecision(
       ::neverd::limits::gui::kComparisonPageSize);
   Header->setSectionResizeMode(QHeaderView::ResizeToContents);
   Header->setSectionResizeMode(1, QHeaderView::Stretch);
   Header->setSectionResizeMode(4, QHeaderView::Stretch);
+  // Leave the candidate and a neighbor visible when the review wraps.
+  // Reserve the scrollbar gutter even before filtering, so rows don't jump.
+  const auto FitRows = [View = Table, Header] {
+    const auto *Rows = View->verticalHeader();
+    const int Height =
+        std::max(Rows->defaultSectionSize(), Rows->minimumSectionSize());
+    constexpr int VisibleRows =
+        ::neverd::limits::gui::kComparisonCounterpartMinimumRows;
+    View->setMinimumHeight(Header->sizeHint().height() + VisibleRows * Height +
+                           View->horizontalScrollBar()->sizeHint().height() +
+                           2 * View->frameWidth());
+  };
+  connect(Header, &QHeaderView::geometriesChanged, Table, FitRows);
+  FitRows();
   Root->addWidget(Table, 1);
   Selection = Label("counterpartSelection");
   auto *Buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
@@ -116,14 +135,19 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
   Filter.setInterval(::neverd::limits::gui::kChooserViewFilterDebounceMs);
   connect(Search, &QLineEdit::textChanged, this, [this] {
     Candidates->clear();
+    setStatusTone(*Status, {});
     Status->setText(tr("Searching…"));
     updateSelection();
     Filter.start();
   });
   connect(&Filter, &QTimer::timeout, this,
           &ComparisonCounterpartDialog::reload);
-  connect(Search, &QLineEdit::returnPressed, this,
-          &ComparisonCounterpartDialog::reload);
+  connect(Search, &QLineEdit::returnPressed, this, [this] {
+    // Edits clear the list immediately. Flush a pending search or retry a
+    // failure, but don't discard a candidate already under review.
+    if (!Candidates->queryStarted())
+      reload();
+  });
   connect(Scope, &QComboBox::currentIndexChanged, this,
           &ComparisonCounterpartDialog::reload);
   connect(Sort, &QComboBox::currentIndexChanged, this,
@@ -144,6 +168,10 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
                                    Function["name"].toString(), SourceAddress));
         }
         const auto Total = Page["total"].toInteger();
+        const bool Filtered = !Search->text().isEmpty();
+        setStatusTone(*Status, !Total     ? QStringLiteral("miss")
+                               : Filtered ? QStringLiteral("match")
+                                          : QString());
         if (!Group.isEmpty() && !Group["active"].toBool())
           Status->setText(tr("This function has no retained ambiguity group. "
                              "Choose All functions to select a counterpart."));
@@ -159,7 +187,7 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
                  "your analysis.\n%3")
                   .arg(QLocale().toString(Total),
                        QLocale().toString(Group["candidate_total"].toInteger()),
-                       Group["explanation"].toString()));
+                       ComparisonModel::matchExplanation(Group)));
         else
           Status->setText(
               tr("%1 functions · Select a row to review its current pairing.")
@@ -169,6 +197,7 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
   connect(Candidates, &ComparisonModel::failed, this,
           [this](const QString &Message) {
             Candidates->clear();
+            setStatusTone(*Status, QStringLiteral("error"));
             Status->setText(tr("Could not load candidates. %1").arg(Message));
           });
   connect(&Session, &ComparisonSession::mappingChanged, this, [this] {
@@ -206,6 +235,7 @@ void ComparisonCounterpartDialog::reload() {
   Filter.stop();
   if (Invalid)
     return;
+  setStatusTone(*Status, {});
   Status->setText(tr("Loading functions…"));
   QJsonObject Query{{"side", SourceSide == "primary" ? "secondary" : "primary"},
                     {"search", Search->text()},
@@ -223,7 +253,7 @@ void ComparisonCounterpartDialog::updateSelection() {
   const bool Usable = !Invalid && Session.ready() && !Session.busy() &&
                       Session.revision() == Revision && !Address.isEmpty();
   Pair->setEnabled(Usable && Address != CurrentCounterpart);
-  if (Invalid) {
+  if (Invalid || !Candidates->rowCount()) {
     Selection->clear();
     return;
   }
@@ -243,7 +273,8 @@ void ComparisonCounterpartDialog::updateSelection() {
   }
   QString Text = tr("Pair %1 with %2 · %3.")
                      .arg(SourceAddress, Row["name"].toString(), Address);
-  const auto Reason = Row["pair_evidence"].toObject()["explanation"].toString();
+  const auto Reason =
+      ComparisonModel::matchExplanation(Row["pair_evidence"].toObject());
   if (!Reason.isEmpty())
     Text += '\n' + Reason;
   if (!CurrentCounterpart.isEmpty())
@@ -268,6 +299,7 @@ void ComparisonCounterpartDialog::invalidate(const QString &Message) {
   Search->setEnabled(false);
   Scope->setEnabled(false);
   Sort->setEnabled(false);
+  setStatusTone(*Status, QStringLiteral("error"));
   Status->setText(Message);
   updateSelection();
 }

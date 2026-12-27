@@ -42,6 +42,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPalette>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -1919,6 +1920,28 @@ private slots:
                      Pair->mapTo(Picker, QPoint()).x(),
                  qPrintable(Other->text()));
       }
+    // Clicking a candidate previews it without changing the mapping.
+    QTest::mouseClick(Table->viewport(), Qt::LeftButton, {},
+                      Table->visualRect(Model->index(0, 1)).center());
+    QCOMPARE(Table->currentIndex().row(), 0);
+    QVERIFY(Picker->isVisible());
+    QCOMPARE(Session.revision(), OriginalRevision);
+    // Browse the paged list without taking the keyboard out of the query.
+    Search->setFocus();
+    QTRY_VERIFY(Search->hasFocus());
+    QTest::keyClick(Search, Qt::Key_Down);
+    QCOMPARE(Table->currentIndex().row(), 1);
+    QTest::keyClick(Search, Qt::Key_Up);
+    QCOMPARE(Table->currentIndex().row(), 0);
+    QTest::keyClick(Search, Qt::Key_PageDown);
+    const int Page = Table->currentIndex().row();
+    QVERIFY(Page > 1);
+    QTest::keyClick(Search, Qt::Key_PageUp);
+    QVERIFY(Table->currentIndex().row() < Page);
+    QVERIFY(Search->hasFocus());
+    const auto &Colors = Theme::instance();
+    QCOMPARE(Status->palette().color(QPalette::WindowText),
+             Colors.chrome("SecondaryText"));
     const int Last = Model->rowCount() - 1;
     Table->scrollTo(Model->index(Last, 1));
     QTRY_VERIFY_WITH_TIMEOUT(!Model->row(Last).isEmpty(), Timeout);
@@ -1959,16 +1982,49 @@ private slots:
     QCoreApplication::processEvents();
     Search->setText("no matching function");
     QVERIFY(!Pair->isEnabled());
+    // The first Return runs the pending search; a second one must not
+    // restart the in-flight request or erase a completed empty result.
+    QTest::keyClick(Search, Qt::Key_Return);
+    QSignalSpy EmptyResets(Model, &QAbstractItemModel::modelReset);
+    QTest::keyClick(Search, Qt::Key_Return);
+    QCOMPARE(EmptyResets.count(), 0);
     QTRY_VERIFY_WITH_TIMEOUT(Status->text().contains("No ambiguity candidates"),
                              Timeout);
     QCOMPARE(Model->rowCount(), 0);
+    QTest::keyClick(Search, Qt::Key_Return);
+    QCOMPARE(EmptyResets.count(), 0);
+    QCOMPARE(Status->palette().color(QPalette::WindowText),
+             Colors.chrome("IconSearch"));
+    auto *Selection = Picker->findChild<QLabel *>("counterpartSelection");
+    QVERIFY(Selection->text().isEmpty());
+    QTest::keyClick(Search, Qt::Key_Down);
+    QVERIFY(!Table->currentIndex().isValid());
+    QVERIFY(!Pair->isEnabled());
     QCOMPARE(Session.revision(), OriginalRevision);
     Search->setText(LastAddress);
+    QCOMPARE(Status->palette().color(QPalette::WindowText),
+             Colors.chrome("SecondaryText"));
     QTRY_COMPARE_WITH_TIMEOUT(Model->rowCount(), 1, Timeout);
     QTRY_COMPARE_WITH_TIMEOUT(Model->row(0)["address"].toString(), LastAddress,
                               Timeout);
-    Table->selectRow(0);
+    QCOMPARE(Status->palette().color(QPalette::WindowText),
+             Colors.chrome("FilterMatch"));
+    Search->setFocus();
+    Search->setCursorPosition(2);
+    QTest::keyClick(Search, Qt::Key_Down);
     QTRY_VERIFY(Pair->isEnabled());
+    QCOMPARE(Search->cursorPosition(), 2);
+    QVERIFY(Search->hasFocus());
+    // Return can flush a pending query. It must not discard an inspected
+    // result, or pair it implicitly, once the query has settled.
+    QSignalSpy Resets(Model, &QAbstractItemModel::modelReset);
+    QTest::keyClick(Search, Qt::Key_Return);
+    QTest::keyClick(Search, Qt::Key_Enter, Qt::KeypadModifier);
+    QCOMPARE(Resets.count(), 0);
+    QCOMPARE(Table->currentIndex().row(), 0);
+    QVERIFY(Selection->text().contains(LastAddress));
+    QVERIFY(Pair->isEnabled());
+    QCOMPARE(Session.revision(), OriginalRevision);
     const auto Captures = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
     if (!Captures.isEmpty()) {
       QDir().mkpath(Captures);
@@ -2059,6 +2115,9 @@ private slots:
     QTest::keyClick(&Existing, Qt::Key_Escape);
     ComparisonCounterpartDialog Cancelled(Session, "secondary", "0x10", {},
                                           &View);
+    auto Large = Cancelled.font();
+    Large.setPixelSize(20);
+    Cancelled.setFont(Large);
     Cancelled.show();
     auto *ReverseTable =
         Cancelled.findChild<QTableView *>("counterpartFunctions");
@@ -2067,6 +2126,23 @@ private slots:
     QTRY_COMPARE_WITH_TIMEOUT(ReverseModel->row(0)["address"].toString(),
                               QString("0x1010"), Timeout);
     const auto BeforeCancel = Session.revision();
+    // At a narrow width, the pairing explanation must wrap without
+    // clipping the last line or crowding out the candidate and its neighbor.
+    Cancelled.resize(1, 1);
+    auto *ReverseSearch = Cancelled.findChild<QLineEdit *>("counterpartSearch");
+    QTest::keyClick(ReverseSearch, Qt::Key_Down);
+    auto *Review = Cancelled.findChild<QLabel *>("counterpartSelection");
+    QVERIFY(Review->text().contains("0x1010"));
+    // Allow for longer translations and notices about displaced pairings.
+    Review->setText(Review->text() + '\n' + Review->text());
+    QCoreApplication::processEvents();
+    QTRY_VERIFY(Review->height() >= Review->heightForWidth(Review->width()));
+    QTRY_VERIFY(ReverseTable->viewport()->height() >=
+                ReverseTable->rowHeight(0) + ReverseTable->rowHeight(1));
+    const int WithReview = Cancelled.minimumHeight();
+    ReverseSearch->setText("no matching function");
+    QTRY_VERIFY(Review->text().isEmpty());
+    QTRY_VERIFY(Cancelled.minimumHeight() < WithReview);
     QTest::keyClick(&Cancelled, Qt::Key_Escape);
     QVERIFY(!Cancelled.isVisible());
     QCOMPARE(Session.revision(), BeforeCancel);
@@ -2084,9 +2160,10 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
     QVERIFY(!StalePair->isEnabled());
     QCOMPARE(StaleModel->rowCount(), 0);
-    QVERIFY(Stale.findChild<QLabel *>("counterpartStatus")
-                ->text()
-                .contains("comparison changed"));
+    const auto *StaleStatus = Stale.findChild<QLabel *>("counterpartStatus");
+    QVERIFY(StaleStatus->text().contains("comparison changed"));
+    QCOMPARE(StaleStatus->palette().color(QPalette::WindowText),
+             Colors.chrome("IconError"));
     QCOMPARE(Failures.count(), 0);
 
     // A six-cycle of measured alternatives must reach the picker as six

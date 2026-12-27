@@ -303,7 +303,7 @@ SheetDialog {
                     padding: Theme.spaceSmall
                     background: Rectangle {
                         radius: Theme.controlRadius
-                        color: Theme.detailPaper
+                        color: Theme.toolPaper
                         border.width: Theme.highContrast ? 1 : 0
                         border.color: Theme.borderStrong
                     }

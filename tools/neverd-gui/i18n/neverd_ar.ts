@@ -8222,6 +8222,10 @@ Target %1</source>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>أدخل كل عنوان دالة بالنظام السداسي عشر مرة واحدة متبوعًا بـ :arm أو :thumb. افصل بين الإدخالات بفواصل.</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>اختر صيغة لتحميل هذا الملف.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12478,6 +12482,102 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>مسار COPY/PHI بالعرض نفسه إلى مُعامَل RETURN. قد يكون المُعامَل هدف تحكم؛ ولا يثبت ذلك قيمة إرجاع وفق ABI أو ترتيب التنفيذ.</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>طابق المحلّل الدالتين يدويًا</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>الرمز المستورَد نفسه</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>الاسم نفسه في الرموز أو معلومات تصحيح الأخطاء أو توقيع المكتبة</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>تطابق بايتات جسمَي الدالتين تمامًا</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>تتطابق التعليمات بعد استبدال العناوين بما تشير إليه</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>يتطابق تسلسل رموز التعليمات ومؤشر MD لمخطط تدفق التحكم</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>يتطابق مؤشر MD لمخطط تدفق التحكم للدالة نفسها وللدوال المستدعية لها والمستدعاة منها</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>يتطابق مؤشر MD لمخطط تدفق التحكم عند حساب المستويات من نقطة الدخول</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>يتطابق مؤشر MD لمخطط تدفق التحكم عند حساب المستويات من نقاط الخروج</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>رموز التعليمات نفسها وبعدد التكرارات نفسه لكل رمز</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>المجموعة نفسها من السلاسل النصية المشار إليها</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>المجموعة نفسها من الدوال المستورَدة التي يجري استدعاؤها</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>المجموعة نفسها من الثوابت القياسية</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>الموضع نفسه في مخطط الاستدعاءات والحجم نفسه لمخطط تدفق التحكم</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>يتم الاستدعاء من الموضع نفسه في الدوال المستدعية المتطابقة</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>تتقابل الأدوار المرصودة للدوال المتطابقة بصفتها مستدعية أو مستدعاة</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>الجسم الأكثر تشابهًا بين الأجسام المتبقية بفارق واضح</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>تتطابق أدوار الإشارات إلى البيانات في دوال طوبقت بشكل مستقل</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>المعامل نفسه لأخذ العنوان في دوال طوبقت بشكل مستقل</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>يتضمن جسم مشابه أيضًا مقدمة دالة غير مطابقة تُجري استدعاءً ذيليًا، لذا لا يمكن الجزم بتطابق الدالة بأكملها</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>تتطابق أدوار استخدام العناوين في إطار المكدس الثابت، ويجب مراجعة الأجسام المرشحة المتعارضة</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>الموضع نفسه لمؤشر الدالة المهيأ بين أهداف طوبقت بشكل مستقل</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>الموضع نفسه لمؤشر الدالة المهيأ بين استخدامات لعناوين البيانات طوبقت بشكل مستقل</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>موضع الاستدعاء نفسه في كتل أساسية فريدة ومكتملة ضمن دوال مستدعية طوبقت بشكل مستقل</translation>
     </message>
 </context>
 <context>

@@ -6886,6 +6886,19 @@ private:
       // gesture should move the application window or lose the selection.
       click("pickerEntry:alpha.txt");
       QTRY_COMPARE(selected().size(), 1);
+      const auto *palette =
+          engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+      QVERIFY(palette);
+      const auto *entries = find("pickerEntries");
+      QVERIFY(entries);
+      QCOMPARE(entries->parentItem()->property("color").value<QColor>(),
+               palette->property("toolPaper").value<QColor>());
+      const auto *face = find("pickerEntry:alpha.txt")
+                             ->property("background")
+                             .value<QQuickItem *>();
+      QVERIFY(face);
+      QCOMPARE(face->property("color").value<QColor>(),
+               palette->property("toolRowSelected").value<QColor>());
       const auto host = window->geometry();
       const auto initial = bounds();
       const auto title = [&] { return bounds().topLeft() + QPoint(90, 18); };
@@ -9377,6 +9390,22 @@ Icon {
                ink.red() == ink.blue();
       };
       QVERIFY(neutral(color("fieldActive")));
+      // A utility list sits on a sheet, not on the conversation. Its
+      // selected file must still stand out from a hovered neighbour.
+      const auto paper = color("toolPaper");
+      const auto selected = color("toolRowSelected");
+      if (appearance.light() || appearance.highContrast()) {
+        QCOMPARE(paper, color("content"));
+        QCOMPARE(selected, color("rowSelected"));
+      } else {
+        QVERIFY(neutral(paper) && paper.alpha() == 255);
+        QVERIFY(paper.lightness() > color("background").lightness());
+        QVERIFY(paper.lightness() < color("fieldActive").lightness());
+        const auto hover = color("hover");
+        const auto over =
+            paper.red() * (1 - hover.alphaF()) + hover.red() * hover.alphaF();
+        QVERIFY(neutral(selected) && selected.red() > over);
+      }
       // A full-height split must read more quietly than a selected row,
       // regardless of which window surface is behind it.
       const auto line = color("navigationLine");
@@ -11832,6 +11861,14 @@ Window {
     auto *details = visibleItem(window->contentItem(), "approvalDetails");
     QVERIFY(details &&
             details->property("contentHeight").toReal() > details->height());
+    auto *pathText = visibleItem(window->contentItem(), "approvalPath");
+    QVERIFY(pathText);
+    const auto *paper = pathText->property("background").value<QQuickItem *>();
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme && paper);
+    QCOMPARE(paper->property("color").value<QColor>(),
+             theme->property("toolPaper").value<QColor>());
     const auto body = rect("approvalDetails");
     const auto decline = rect("denyAnalysisObject");
     const auto allow = rect("approveAnalysisObject");
@@ -11875,7 +11912,10 @@ ApplicationWindow {
                 }
                 return {gateway: "", providers: [
                     {id: "local_documentation_collection_for_workspace_samples", type: "mcp",
-                     command: "/projects/tools/local_docs", enabled: true, agent: true, external: false}
+                     command: "/projects/tools/local_docs", enabled: true, agent: true, external: false},
+                    {id: "colors", type: "mcp", command: "/projects/tools/colors"},
+                    {id: "fonts", type: "mcp", command: "/projects/tools/fonts"},
+                    {id: "stencils", type: "mcp", command: "/projects/tools/stencils"}
                 ]}
             }
         }
@@ -11902,12 +11942,53 @@ ApplicationWindow {
     QVERIFY(item("toolSourceName0") &&
             item("toolSourceName0")->property("truncated").toBool());
 
+    // Truncating the ID must not turn adjacent sources into identical
+    // screen-reader actions. The cue includes the action and the whole ID.
+    const auto source = item("toolSourceName0")->property("text").toString();
+    for (auto *action : {ask, item("toolExternal0")}) {
+      const auto name =
+          QQmlExpression(qmlContext(action), action, "Accessible.name")
+              .evaluate()
+              .toString();
+      QVERIFY(name.contains(source));
+      QVERIFY(name.contains(action->property("text").toString()));
+    }
     const auto trigger = ask->mapRectToScene(ask->boundingRect());
     // Neither a second Space nor Escape should remove the source or close
     // the dialog. Return focus to the same row's non-destructive trigger.
     ask->forceActiveFocus(Qt::TabFocusReason);
+    const auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    auto prefs = appearance.preferences();
+    for (const auto *choice :
+         {"light", "hc-dark", "hc-light", "system", "dark"}) {
+      prefs["theme"] = choice;
+      QCOMPARE(appearance.save(prefs), QString{});
+      QCOMPARE(list->parentItem()->property("color").value<QColor>(),
+               theme->property("toolPaper").value<QColor>());
+      QVERIFY(ask->hasActiveFocus());
+    }
+    auto *hint =
+        item("toolSourceName0")->findChild<QObject *>("toolSourceHint0");
+    QVERIFY(hint);
+    QTRY_VERIFY(hint->property("visible").toBool());
+    QCOMPARE(hint->property("text").toString(), source);
+    // The popup lives above the list. Scrolling away its anchor must
+    // hide it even while a grant below the title retains keyboard focus.
+    const auto start = list->property("contentY").toReal();
+    auto *title = item("toolSourceName0");
+    const auto bottom =
+        title->mapRectToItem(list, title->boundingRect()).bottom();
+    list->setProperty("contentY", start + bottom + 1);
+    QTRY_VERIFY(!inside(list, title) && inside(list, ask));
+    QVERIFY(ask->hasActiveFocus());
+    QTRY_VERIFY(!hint->property("visible").toBool());
+    list->setProperty("contentY", start);
+    QTRY_VERIFY(inside(list, title) && hint->property("visible").toBool());
     for (const auto dismiss : {Qt::Key_Space, Qt::Key_Escape}) {
       QTest::keyClick(window, Qt::Key_Space);
+      QTRY_VERIFY(!hint->property("visible").toBool());
       QTRY_VERIFY(inside(list, item("cancelRemoveTool0")) &&
                   item("cancelRemoveTool0")->hasActiveFocus() &&
                   inside(list, item("removeTool0")));

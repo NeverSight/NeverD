@@ -1,10 +1,12 @@
 // Interface languages: bundled catalogs, the first-launch default and live
 // switching of the production window.
+#include "ComparisonModel.h"
 #include "ConnectionsDialog.h"
 #include "DiagnosticText.h"
 #include "Docking.h"
 #include "ExportDataDialog.h"
 #include "Language.h"
+#include "LoadFileDialog.h"
 #include "MainWindow.h"
 #include "PatchEditor.h"
 #include "Session.h"
@@ -14,6 +16,7 @@
 #include "mcp/McpConnectionManager.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QJsonArray>
@@ -32,6 +35,7 @@
 #include <QTest>
 #include <QTranslator>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
+#include <utility>
 
 using namespace neverd::gui;
 
@@ -99,6 +103,78 @@ private slots:
                  qPrintable(language.code + QStringLiteral(": ") +
                             QLatin1String(source)));
       }
+    }
+  }
+
+  void loadGroupsFitTranslatedOptions() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    const QJsonArray formats{QJsonObject{{"loader", "macho"},
+                                         {"processor", "arm"},
+                                         {"text", "Mach-O"},
+                                         {"loadable", true}}};
+    for (const auto &language : languages()) {
+      applyLanguage(language.code);
+      LoadFileDialog dialog("Canvas.o", formats);
+      const auto boxes = dialog.findChildren<QCheckBox *>();
+      QCOMPARE(boxes.size(), 3);
+      auto font = dialog.font();
+      font.setPixelSize(20);
+      for (auto *box : boxes)
+        box->setFont(font);
+      dialog.show();
+      dialog.resize(1, dialog.height());
+      QCoreApplication::processEvents();
+      for (const auto *box : boxes) {
+        QVERIFY2(box->width() >= box->minimumSizeHint().width(),
+                 qPrintable(language.code + ": " + box->objectName()));
+        QVERIFY(box->parentWidget()->rect().contains(box->geometry()));
+      }
+    }
+  }
+
+  void functionMatchReasonsFollowTheInterfaceLanguage() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    // Check the GUI keys against the engine's complete rule vocabulary,
+    // including steps with a semicolon inside the English sentence.
+    static constexpr std::pair<const char *, const char *> reasons[] = {
+#define NEVERD_DIFF_FUNCTION_STEP(Id, Name, Confidence, Description)           \
+  {Name, Description},
+#include "neverd/diff/MatchSteps.def"
+    };
+    for (const auto &language : languages()) {
+      applyLanguage(language.code);
+      QJsonArray steps;
+      QStringList english, translated;
+      for (const auto &[key, message] : reasons) {
+        const auto original = QString::fromLatin1(message);
+        const auto reason = ComparisonModel::matchExplanation(
+            {{"step", key}, {"explanation", original}});
+        if (language.code == QLatin1String("en"))
+          QCOMPARE(reason, original);
+        else
+          QVERIFY2(!reason.isEmpty() && reason != original, message);
+        steps.append(key);
+        english << original;
+        translated << reason;
+      }
+      const auto all = english.join("; ");
+      QCOMPARE(ComparisonModel::matchExplanation(
+                   {{"steps", steps}, {"explanation", all}}),
+               translated.join("; "));
+      QCOMPARE(ComparisonModel::matchExplanation(
+                   {{"step", "future"}, {"explanation", english.first()}}),
+               english.first());
+      steps.append("future");
+      QCOMPARE(ComparisonModel::matchExplanation(
+                   {{"steps", steps}, {"explanation", all}}),
+               all);
+      steps.removeLast();
+      const auto detail = all + " · extra";
+      QCOMPARE(ComparisonModel::matchExplanation(
+                   {{"steps", steps}, {"explanation", detail}}),
+               detail);
     }
   }
 

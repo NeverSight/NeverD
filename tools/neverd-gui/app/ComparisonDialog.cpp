@@ -1130,15 +1130,14 @@ void ComparisonDialog::showPage(const QJsonObject &Page) {
                "choose a pair manually.")
           : tr("Match: %1\n%2\n\nSimilarity: %3\nHeuristic confidence: "
                "%4%\nChanges: %5\nAnalyst confirmed: %6\nCoverage: %7")
-                .arg(E["step"].toString(), E["explanation"].toString())
-                .arg(E["identity_only"].toBool()
+                .arg(E["step"].toString(), ComparisonModel::matchExplanation(E),
+                     E["identity_only"].toBool()
                          ? tr("not applicable")
                          : QString::number(E["similarity"].toDouble() * 100,
                                            'f', 1) +
-                               "%")
-                .arg(E["confidence"].toDouble() * 100, 0, 'f', 1)
-                .arg(ChangeText)
-                .arg(E["confirmed"].toBool() ? tr("yes") : tr("no"),
+                               "%",
+                     QString::number(E["confidence"].toDouble() * 100, 'f', 1),
+                     ChangeText, E["confirmed"].toBool() ? tr("yes") : tr("no"),
                      E["identity_only"].toBool()
                          ? tr("identity only; no bodies available")
                      : E["analysis_complete"].toBool()

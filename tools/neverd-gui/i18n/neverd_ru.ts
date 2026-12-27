@@ -8201,6 +8201,10 @@ Target %1</source>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>Введите каждый шестнадцатеричный адрес функции один раз, а после него :arm или :thumb. Разделяйте записи запятыми.</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>Выберите формат для загрузки этого файла.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12367,6 +12371,102 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>Путь COPY/PHI одинаковой ширины к операнду RETURN. Операнд может быть целью передачи управления; это не устанавливает возвращаемое значение ABI или порядок выполнения.</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>Аналитик вручную сопоставил две функции</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>Один и тот же импортируемый символ</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>Совпадает имя из таблицы символов, отладочных данных или сигнатуры библиотеки</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>Тела функций побайтно совпадают</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>Инструкции совпадают после замены адресов объектами, на которые они указывают</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>Совпадают последовательность мнемоник и MD-индекс графа потока управления</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>Совпадают MD-индексы графов потока управления функции, её вызывающих и вызываемых функций</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>Совпадает MD-индекс графа потока управления с уровнями от входа</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>Совпадает MD-индекс графа потока управления с уровнями от выходов</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>Совпадают мнемоники и число вхождений каждой из них</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>Совпадает множество строк, на которые есть ссылки</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>Совпадает множество вызываемых импортированных функций</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>Совпадает множество скалярных констант</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>Совпадают положение в графе вызовов и размер графа потока управления</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>Вызов из одного и того же места в сопоставленных вызывающих функциях</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>Соответствуют наблюдаемые роли вызывающих или вызываемых функций в сопоставленных парах</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>Самое похожее из оставшихся тел функций с большим отрывом от других</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>Совпадают роли ссылок на данные в независимо сопоставленных функциях</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>Совпадает операнд взятия адреса в независимо сопоставленных функциях</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>Похожее тело также содержит начало несопоставленной функции с хвостовым вызовом. Совпадение функций целиком неоднозначно</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>Адреса в фиксированном кадре стека используются одинаково. Конкурирующие варианты тела функции требуют проверки</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>Совпадает позиция инициализированного указателя на функцию среди независимо сопоставленных целей</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>Совпадает позиция инициализированного указателя на функцию между независимо сопоставленными местами использования адресов данных</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>Совпадает позиция вызова в уникальных полных базовых блоках независимо сопоставленных вызывающих функций</translation>
     </message>
 </context>
 <context>

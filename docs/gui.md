@@ -1742,7 +1742,9 @@ the name and short code from the header instead of an inactive tree. The
 processor cannot be changed. Choosing **Binary file** expands the processor
 list and placement fields. Switching back hides them without discarding
 values typed into the fields. The optional ARM/Thumb modes field still
-appears for a 32-bit ARM image.
+appears for a 32-bit ARM image. If a value is invalid, the dialog marks
+the first field to fix and explains why **OK** is unavailable. Correcting
+the field clears the mark or moves it to the next error.
 
 ARM64 and RISC-V Linux boot images with EFI stubs appear as
 `Linux ARM64 Image (EFI)` and `Linux RISC-V Image (EFI)` in the load dialog,

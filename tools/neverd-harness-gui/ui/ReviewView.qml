@@ -83,7 +83,7 @@ ColumnLayout {
                     required property var modelData
                     Layout.fillWidth: true; implicitHeight: content.implicitHeight + 2 * inset
                     readonly property int inset: Theme.spaceSmall + Theme.spaceTiny
-                    color: Theme.content
+                    color: Theme.detailPaper
                     border.width: Theme.highContrast ? 1 : 0
                     ColumnLayout {
                         id: content

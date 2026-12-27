@@ -2741,6 +2741,11 @@ private slots:
     QVERIFY(!dialog.indicator());
     QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("ok"))->isEnabled());
 
+    loaders->clearSelection();
+    QCOMPARE(dialog.row(), -1);
+    QCOMPARE(dialog.findChild<QLabel *>("note")->text(),
+             QStringLiteral("Choose a format to load this file."));
+
     // A file no row can load offers nothing to accept, and says why.
     const QJsonArray mips{
         QJsonObject{{"loader", "elf"},
@@ -2760,8 +2765,24 @@ private slots:
     QCOMPARE(byName.row(), -1);
     auto *accept = byName.findChild<QPushButton *>(QStringLiteral("ok"));
     QVERIFY(!accept->isEnabled());
-    byName.findChild<QListWidget *>(QStringLiteral("loaders"))
-        ->setCurrentRow(0);
+    // The view may give the first row keyboard focus on show. A suggestion
+    // based only on the file name still needs an explicit choice.
+    auto *formats = byName.findChild<QListWidget *>("loaders");
+    byName.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&byName));
+    formats->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(formats->hasFocus());
+    QCOMPARE(byName.row(), -1);
+    QVERIFY(!accept->isEnabled());
+    QTest::mouseClick(formats->viewport(), Qt::LeftButton, {},
+                      formats->visualItemRect(formats->item(0)).center());
+    QCOMPARE(byName.row(), 0);
+    QVERIFY(accept->isEnabled());
+    QCOMPARE(byName.options().loader, QStringLiteral("evm"));
+    formats->clearSelection();
+    QCOMPARE(byName.row(), -1);
+    QVERIFY(!accept->isEnabled());
+    formats->setCurrentRow(0);
     QCOMPARE(byName.row(), 0);
     QVERIFY(accept->isEnabled());
 

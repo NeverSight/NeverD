@@ -1245,6 +1245,12 @@ plugin manager's own line of help names the import. So:
 | Dependency evidence | Trace inputs | Its line of help asks for it ("then trace its inputs or uses"); faint until an operation is chosen |
 | Offline package review | Preview file… | The step every review starts with |
 
+- In **Choose counterpart**, use arrows and Page Up/Down in the filter
+  without taking the caret. Return can finish a pending search, not
+  discard a reviewed row or pair by accident. Clear the old selection
+  hint when no results remain. Leave room for a candidate and its neighbor
+  below wrapped text. Translate known reasons by step and full message;
+  preserve unfamiliar details, including punctuation.
 - Five of these were first left without an accent, four of them shown to the
   user as renders of candidates to choose from. The same evening the user
   answered that every window keeps at least one accent button, on its key
@@ -1948,6 +1954,12 @@ replacement and deletion with Cancel as the default.
   after End, not the list's height or the unelided width of a row.
   In the processor tree give short codes their own trailing column and
   translated descriptions the remaining width.
+- In **Load as**, distinguish a focused row from an explicit choice.
+  A format inferred only from the name must not enable OK on open.
+  Mark the first invalid field's label and show a short reason with a
+  glyph. Keep the full value accessible. Correct it and change formats:
+  retire the marker without losing the draft. Test multiline feedback
+  next to real checkboxes, not just the height of their group box.
 - A processor stated by a header is a fact, not a choice. Use its translated
   tree label and short code in a single summary. Show the full processor list
   and the placement form for **Binary file**. Keep existing values on a round
@@ -3192,11 +3204,19 @@ the workbench.
   question and an empty selection. Clicking must not move the next
   target. Give both scroll areas a mirrored gutter and test the bottom
   action at reduced height. Opening the preview never creates a draft.
+- A dark reading page can look like a hole inside a small sheet. Use
+  `Theme.toolPaper` for the nested source list, path picker and read-only
+  previews, not the chat, sidebar or general editor. Compare a selected
+  row to a hovered neighbor **on that paper**. Use `toolRowSelected`
+  to keep the selected row stronger. Recheck live theme changes,
+  both contrast modes and the full window outside the sheet.
 - In **Tool Center**, use the workbench extension drawing for process
   plugins and the sliders for MCP servers, both in the form heading and
   the list. Keep the source type separate from the ID; truncate only
-  the middle of a long ID and reveal it on hover. Use text alone for
-  the empty list. Give neighboring Browse buttons file and list marks,
+  the middle of a long ID and reveal it on hover or keyboard focus
+  within its grants. Include the full ID in the accessible name of
+  each repeated action. Use text alone for the empty list. Give
+  neighboring Browse buttons file and list marks,
   with the target label in each accessible name. Check that they open
   the correct pickers without adding a source. Check both contrast
   themes, translated text and the list clip at fractional scale.

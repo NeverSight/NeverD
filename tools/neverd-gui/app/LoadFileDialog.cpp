@@ -3,9 +3,12 @@
 #include "../Config.h"
 #include "Address.h"
 #include "ElidedLabel.h"
+#include "IconLabel.h"
 #include "Icons.h"
+#include "Language.h"
 #include "LoadHeading.h"
 #include "ScreenRoom.h"
+#include "WorkbenchStyle.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -13,6 +16,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -80,10 +84,14 @@ std::optional<QJsonObject> parseArmModes(const QString &text) {
 
 LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
                                QWidget *parent)
-    : QDialog(parent), rows_(rows) {
+    : WrappingDialog(parent), rows_(rows) {
   setWindowTitle(tr("Load a new file"));
-  setMinimumWidth(::neverd::limits::gui_config::kLoadFileDialogDialogWidth);
   auto *layout = new QVBoxLayout(this);
+  // A window minimum would override wider, translated option groups.
+  // Give the layout its floor before polishing attaches the title bar.
+  const auto margins = layout->contentsMargins();
+  layout->addStrut(::neverd::limits::gui_config::kLoadFileDialogDialogWidth -
+                   margins.left() - margins.right());
 
   // A long folder must not displace the file name. Keep the name out of
   // the label with the access key: ampersands in a file are literal.
@@ -258,12 +266,18 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   groups->addWidget(optionsGroup);
   layout->addLayout(groups);
 
+  auto *feedback = new QHBoxLayout;
   note_ = new QLabel(this);
   note_->setObjectName(QStringLiteral("note"));
+  note_->setProperty("statusLine", true);
   note_->setWordWrap(true);
   note_->setTextFormat(Qt::PlainText);
-  note_->hide();
-  layout->addWidget(note_);
+  noteIcon_ = new IconLabel({}, this);
+  noteIcon_->setObjectName(QStringLiteral("loadNoteIcon"));
+  noteIcon_->setMinimumHeight(note_->fontMetrics().height());
+  feedback->addWidget(noteIcon_, 0, Qt::AlignTop);
+  feedback->addWidget(note_, 1);
+  layout->addLayout(feedback);
 
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -274,7 +288,7 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   layout->addWidget(buttons);
 
-  connect(loaders_, &QListWidget::currentRowChanged, this,
+  connect(loaders_, &QListWidget::itemSelectionChanged, this,
           &LoadFileDialog::select);
   connect(loaders_, &QListWidget::itemDoubleClicked, this,
           [this](QListWidgetItem *item) {
@@ -308,13 +322,14 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       offset_->setText(QStringLiteral("0x%1").arg(start, 0, 16));
     }
   }
-  select(loaders_->currentRow());
+  select();
 }
 
 int LoadFileDialog::row() const {
-  const auto *item = loaders_->currentItem();
-  return item && (item->flags() & Qt::ItemIsEnabled) ? loaders_->currentRow()
-                                                     : -1;
+  // Qt can give the first item keyboard focus without selecting it.
+  // Focus alone must not accept a format suggested only by the file name.
+  const auto *item = loaders_->selectedItems().value(0);
+  return item && (item->flags() & Qt::ItemIsEnabled) ? loaders_->row(item) : -1;
 }
 
 bool LoadFileDialog::binary() const {
@@ -383,7 +398,7 @@ void LoadFileDialog::setIndicator(bool shown) { indicator_->setChecked(shown); }
 
 void LoadFileDialog::setBinaryProcessor(const QString &processor) {
   binaryProcessor_ = processor;
-  select(loaders_->currentRow());
+  select();
 }
 
 void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
@@ -431,10 +446,11 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
                                 : QString());
   if (platform >= 0)
     platform_->setCurrentIndex(platform);
-  select(loaders_->currentRow());
+  select();
 }
 
-void LoadFileDialog::select(int row) {
+void LoadFileDialog::select() {
+  const int chosen = row();
   const bool raw = binary();
   // A header names the processor; a binary file's is the user's to pick.
   processorHeading_->setText(raw ? tr("Processor t&ype (double-click to set)")
@@ -454,8 +470,8 @@ void LoadFileDialog::select(int row) {
   const QString wanted =
       raw ? (detectedProcessor_.isEmpty() ? binaryProcessor_
                                           : detectedProcessor_)
-          : (row >= 0 && row < rows_.size()
-                 ? rows_[row].toObject().value("processor").toString()
+          : (chosen >= 0
+                 ? rows_[chosen].toObject().value("processor").toString()
                  : QString());
   const bool armImage = !raw && wanted == QLatin1String("arm");
   placement_->setRowVisible(armModes_, armImage);
@@ -496,9 +512,10 @@ void LoadFileDialog::select(int row) {
   // Keep the user's width and the format list in place when possible. On a
   // small display the expanded dialog may need to move up to keep OK in reach.
   if (isVisible() && changingMode && !isMaximized()) {
-    // Dropping the placement form and its note lowers the minimum height.
-    // Recompute it before resize() clamps the new size to the previous one.
+    // Release the previous form's height before resizing. WrappingDialog
+    // then fits any extra lines of feedback without squeezing the options.
     layout()->activate();
+    setMinimumHeight(layout()->totalMinimumSize().height());
     const auto room = screen()->availableGeometry();
     const auto wanted = fitToScreen(sizeHint(), room.size());
     resize(width(), wanted.height());
@@ -546,17 +563,33 @@ QString LoadFileDialog::identification() const {
 
 void LoadFileDialog::update() {
   QString note;
+  QLineEdit *invalid = nullptr;
+  bool unavailable = false;
   bool acceptable = false;
   const int chosen = row();
   if (chosen < 0) {
-    bool loadable = false;
-    for (int index = 0; index < loaders_->count(); ++index)
-      loadable |= bool(loaders_->item(index)->flags() & Qt::ItemIsEnabled);
-    const auto first = rows_.isEmpty() ? QJsonObject() : rows_[0].toObject();
-    note = loadable ? tr("Only the file's name suggests a format; choose a row "
-                         "to load the file that way")
-                    : tr("NeverD cannot load this file: %1")
-                          .arg(first.value("reason").toString());
+    bool onlyNames = true;
+    unavailable = true;
+    for (const auto &value : rows_) {
+      const auto format = value.toObject();
+      if (!format.value("loadable").toBool())
+        continue;
+      unavailable = false;
+      if (!format.value("by_name").toBool()) {
+        onlyNames = false;
+        break;
+      }
+    }
+    if (unavailable) {
+      const auto first = rows_.isEmpty() ? QJsonObject() : rows_[0].toObject();
+      note = tr("NeverD cannot load this file: %1")
+                 .arg(first.value("reason").toString());
+    } else if (onlyNames) {
+      note = tr("Only the file's name suggests a format; choose a row "
+                "to load the file that way");
+    } else {
+      note = tr("Choose a format to load this file.");
+    }
   } else if (binary()) {
     const QString identified = identification();
     if (chosenProcessor().isEmpty())
@@ -564,13 +597,13 @@ void LoadFileDialog::update() {
                  ? tr("Choose the processor the file's code runs on")
                  : identified;
     else if (!number(base_, 0))
-      note = tr("%1 is not a hexadecimal number").arg(base_->text());
+      invalid = base_;
     else if (!number(offset_, 0))
-      note = tr("%1 is not a hexadecimal number").arg(offset_->text());
+      invalid = offset_;
     else if (!number(size_, 0))
-      note = tr("%1 is not a hexadecimal number").arg(size_->text());
+      invalid = size_;
     else if (!entry_->text().trimmed().isEmpty() && !number(entry_))
-      note = tr("%1 is not a hexadecimal number").arg(entry_->text());
+      invalid = entry_;
     else {
       acceptable = true;
       note = identified;
@@ -584,11 +617,47 @@ void LoadFileDialog::update() {
       note = tr("Processor: %1").arg(processor);
   }
   if (!armModes_->isHidden() && !parseArmModes(armModes_->text())) {
+    invalid = armModes_;
     note = tr("Enter each hexadecimal function address once, followed by :arm "
               "or :thumb. Separate entries with commas.");
     acceptable = false;
   }
   ok_->setEnabled(acceptable);
+  showNote(note, invalid, unavailable);
+}
+
+void LoadFileDialog::showNote(QString note, QLineEdit *invalid,
+                              bool unavailable) {
+  // A format change can hide an invalid field without changing its text.
+  // The marker belongs to the field blocking this load, not to that draft.
+  const auto label = [this](QLineEdit *field) {
+    return static_cast<QLabel *>(placement_->labelForField(field));
+  };
+  if (invalidField_ && invalidField_ != invalid) {
+    setStatusTone(*label(invalidField_), {});
+    invalidField_->setAccessibleDescription({});
+  }
+  invalidField_ = invalid;
+  if (invalid) {
+    auto *caption = label(invalid);
+    setStatusTone(*caption, QStringLiteral("error"));
+    if (invalid == armModes_)
+      invalid->setAccessibleDescription(note);
+    else {
+      // Keep the reason readable even after pasting a long unbroken value.
+      const auto message = tr("%1 is not a hexadecimal number");
+      invalid->setAccessibleDescription(message.arg(invalid->text()));
+      const auto value = note_->fontMetrics().elidedText(
+          invalid->text(), Qt::ElideMiddle, invalid->sizeHint().width());
+      note = withoutMnemonic(caption->text()) + QStringLiteral(" · ") +
+             message.arg(value);
+    }
+  }
+  if (!note.isEmpty())
+    noteIcon_->setIcon(icon(invalid || unavailable
+                                ? QStringLiteral("message_critical")
+                                : QStringLiteral("message_information")));
+  noteIcon_->setVisible(!note.isEmpty());
   note_->setText(note);
   note_->setVisible(!note.isEmpty());
 }

@@ -185,6 +185,9 @@ QtObject {
     // Separate stacked fields from the rail by their fill, not a bright rim.
     readonly property color fieldPaper: highContrast ? raised : ink(light ? 0.105 : 0.076)
     readonly property color fieldActive: highContrast ? raised : light ? content : ink(0.117)
+    // A list or a preview inside a sheet sits just above its surroundings.
+    // The darker reading page belongs to the full workspace, not these insets.
+    readonly property color toolPaper: graphite ? ink(0.09) : content
     readonly property color draftLine: highContrast ? inputLine : composer
     readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.063 : 0.093)
     readonly property color assistantBubble: "transparent"
@@ -246,8 +249,13 @@ QtObject {
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
     // Project rows and moving keyboard selections share a neutral face.
     // In a picker the title and return glyph identify the current row.
-    readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked")
-                                         : graphite ? ink(0.112) : Qt.tint(content, tint(text, 0.126))
+    function selectionOn(paper) {
+        if (highContrast) return chrome("ToolButtonChecked")
+        return Qt.tint(paper, graphite ? tint(emphasis, 0.112) : tint(text, 0.126))
+    }
+    readonly property color rowSelected: selectionOn(content)
+    // Selection must remain stronger than hover on the lighter file list.
+    readonly property color toolRowSelected: selectionOn(toolPaper)
     readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : emphasis
     readonly property color navigationText: highContrast ? text : Qt.tint(text, tint(navigationSurface, light ? 0.08 : 0.044))
     readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis

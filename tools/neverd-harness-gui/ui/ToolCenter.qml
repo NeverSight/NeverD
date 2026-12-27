@@ -268,8 +268,8 @@ SheetDialog {
         selectionColor: Theme.selection; selectedTextColor: Theme.selectionText
         ContextMenu.menu: EditMenu { editor: gatewayText }
         background: InputSurface {
-            paper: Theme.content
-            activePaper: Theme.composer
+            paper: Theme.toolPaper
+            activePaper: Theme.graphite ? Theme.fieldActive : Theme.composer
             focused: gatewayText.activeFocus
             hovered: gatewayText.enabled && gatewayText.hovered
         }
@@ -400,6 +400,7 @@ SheetDialog {
                 Layout.alignment: Qt.AlignTop
                 hint: qsTr("Refresh")
                 glyph: "refresh"
+                glyphColor: Theme.resultInk
                 onClicked: dialog.manage(["list"])
             }
         }
@@ -408,7 +409,7 @@ SheetDialog {
             Layout.fillWidth: true; Layout.fillHeight: true
             implicitHeight: emptyHint.implicitHeight + 2 * Theme.spaceLarge
             radius: Theme.controlRadius
-            color: Theme.content
+            color: Theme.toolPaper
             border.color: Theme.paneLine
             PaneHint {
                 id: emptyHint
@@ -458,6 +459,8 @@ SheetDialog {
                         if (cancelRemoval.activeFocus || requestRemoval.activeFocus)
                             Qt.callLater(sources.revealControl)
                     }
+                    // A clipped ID still identifies the exact grant to a screen reader.
+                    function actionName(label) { return label + " · " + sourceName.text }
                     function askRemove(ask, keyboard) {
                         dialog.removing = ask ? row.source.id : ""
                         const target = ask ? cancelRemoval : requestRemoval
@@ -482,11 +485,22 @@ SheetDialog {
                             text: row.source.id || ""
                             // Keep Latin IDs next to the icon in mirrored layouts.
                             horizontalAlignment: Text.AlignLeft
-                            color: Theme.text
+                            color: Theme.emphasis
                             font.weight: Font.Medium
                             elide: Text.ElideMiddle
                             HoverHandler { id: nameHover }
-                            ThemedToolTip { visible: nameHover.hovered && sourceName.truncated; text: sourceName.text }
+                            ThemedToolTip {
+                                objectName: "toolSourceHint" + row.index
+                                // The popup lives outside the list clip. A grant can
+                                // keep keyboard focus after its title has scrolled out.
+                                readonly property real titleY: row.y + sourceName.parent.y + sourceName.y - sources.contentY
+                                visible: sourceName.truncated && grants.visible && !dialog.removing
+                                    && (nameHover.hovered || available.visualFocus || agent.visualFocus
+                                        || external.visualFocus || requestRemoval.visualFocus)
+                                    && !sources.scrolling && !sources.bar.pressed
+                                    && titleY >= 0 && titleY + sourceName.height <= sources.height
+                                text: sourceName.text
+                            }
                         }
                         Label {
                             textFormat: Text.PlainText
@@ -523,12 +537,14 @@ SheetDialog {
                         }
                         GrantField {
                             id: available
+                            Accessible.name: row.actionName(text)
                             text: qsTr("Enabled")
                             checked: !!row.source.enabled
                             onClicked: dialog.manage([checked ? "disable" : "enable", row.source.id])
                         }
                         GrantField {
                             id: agent
+                            Accessible.name: row.actionName(text)
                             text: qsTr("NeverD Harness")
                             checked: !!row.source.agent
                             onClicked: dialog.manage([checked ? "revoke" : "grant", row.source.id, "agent"])
@@ -536,6 +552,7 @@ SheetDialog {
                         GrantField {
                             id: external
                             objectName: "toolExternal" + row.index
+                            Accessible.name: row.actionName(text)
                             text: qsTr("External clients")
                             checked: !!row.source.external
                             onClicked: dialog.manage([checked ? "revoke" : "grant", row.source.id, "external"])
@@ -548,6 +565,7 @@ SheetDialog {
                             ActionButton {
                                 id: requestRemoval
                                 objectName: "askRemoveTool" + row.index
+                                Accessible.name: row.actionName(text)
                                 anchors.right: parent.right
                                 quiet: true; text: qsTr("Remove…")
                                 glyph: "trash"; glyphSize: Theme.iconSize - 2
@@ -577,7 +595,11 @@ SheetDialog {
                             spacing: Theme.spaceSmall
                             ActionButton {
                                 objectName: "removeTool" + row.index
+                                Accessible.name: row.actionName(text)
                                 text: qsTr("Remove")
+                                glyph: "trash"; glyphSize: Theme.iconSize - 2
+                                clipGlyph: Theme.clipsGlyph(this, sources)
+                                glyphColor: Theme.highContrast ? Theme.text : Theme.error
                                 onClicked: dialog.manage(["remove", row.source.id])
                             }
                             // Keep the trigger's whole trailing slot safe if a
@@ -585,6 +607,7 @@ SheetDialog {
                             ActionButton {
                                 id: cancelRemoval
                                 objectName: "cancelRemoveTool" + row.index
+                                Accessible.name: row.actionName(text)
                                 Layout.preferredWidth: Math.max(implicitWidth, requestRemoval.implicitWidth)
                                 text: qsTr("Cancel")
                                 onClicked: row.askRemove(false, visualFocus)

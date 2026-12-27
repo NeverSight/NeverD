@@ -8194,6 +8194,10 @@ Ziel %1</translation>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>Geben Sie jede hexadezimale Funktionsadresse einmal ein, gefolgt von :arm oder :thumb. Trennen Sie Einträge durch Kommas.</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>Wählen Sie ein Format zum Laden dieser Datei.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12330,6 +12334,102 @@ Jede Verwendung eines projizierten Parameters liest dieselben unteren Bits. Das 
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>Ein COPY-/PHI-Pfad gleicher Breite zu einem RETURN-Operanden. Dieser Operand kann ein Kontrollziel sein; dies belegt weder einen ABI-Rückgabewert noch eine Ausführungsreihenfolge.</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>Die Funktionen wurden manuell zugeordnet</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>Dasselbe importierte Symbol</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>Derselbe Name aus Symbolen, Debuginformationen oder einer Bibliothekssignatur</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>Bytegleiche Funktionskörper</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>Identische Befehle nach Ersetzen der Adressen durch ihre Bezugsobjekte</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>Gleiche Mnemonikfolge und gleicher MD-Index des Kontrollflussgraphen</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>Gleicher MD-Index der Kontrollflussgraphen für die Funktion, ihre Aufrufer und die aufgerufenen Funktionen</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>Gleicher MD-Index des Kontrollflussgraphen bei Ebenen ab dem Eingang</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>Gleicher MD-Index des Kontrollflussgraphen bei Ebenen ab den Ausgängen</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>Dieselben Mnemoniken mit denselben Häufigkeiten</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>Gleiche Menge referenzierter Zeichenketten</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>Gleiche Menge aufgerufener Importfunktionen</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>Gleiche Menge skalarer Konstanten</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>Gleiche Position im Aufrufgraphen und gleich großer Kontrollflussgraph</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>Aufruf an derselben Stelle in einander zugeordneten Aufrufern</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>Entsprechende beobachtete Rollen als Aufrufer oder aufgerufene Funktion bei zugeordneten Funktionen</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>Mit deutlichem Abstand der ähnlichste verbleibende Funktionskörper</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>Gleiche Rollen der Datenverweise in unabhängig zugeordneten Funktionen</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>Gleicher Operand zur Adressübernahme in unabhängig zugeordneten Funktionen</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>Ein ähnlicher Funktionskörper enthält auch den Anfang eines nicht zugeordneten Tail-Call-Aufrufers. Die Identität der gesamten Funktion ist unklar</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>Adressen im festen Stackframe werden gleich verwendet. Widersprüchliche Kandidaten für den Funktionskörper müssen geprüft werden</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>Gleiche Position eines initialisierten Funktionszeigers unter unabhängig zugeordneten Zielen</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>Gleiche Position eines initialisierten Funktionszeigers zwischen unabhängig zugeordneten Verwendungen von Datenadressen</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>Gleiche Aufrufposition in eindeutigen, vollständigen Basisblöcken unabhängig zugeordneter Aufrufer</translation>
     </message>
 </context>
 <context>

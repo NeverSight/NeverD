@@ -33,6 +33,7 @@
 #include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
 #include "Language.h"
+#include "LoadFileDialog.h"
 #include "LoadQuestionDialog.h"
 #include "ModelScanDialog.h"
 #include "NavigationBand.h"
@@ -1579,6 +1580,128 @@ private slots:
     QCOMPARE(QSettings().value(settings::RecentFiles).toStringList(), files);
     JumpDialog reopened(session, space, std::nullopt);
     QCOMPARE(reopened.findChild<QListWidget *>("jumpMatches")->count(), 0);
+  }
+
+  void loadModeFeedbackLeavesOptionsReadable() {
+    const QJsonArray rows{QJsonObject{{"loader", "binary"},
+                                      {"text", "Binary file"},
+                                      {"loadable", true},
+                                      {"detected", "x86_64"}},
+                          QJsonObject{{"loader", "macho"},
+                                      {"processor", "arm"},
+                                      {"text", "Mach-O"},
+                                      {"loadable", true}}};
+    LoadFileDialog dialog("/demo/Canvas.bin", rows);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    auto *modes = dialog.findChild<QLineEdit *>("armFunctionModes");
+    auto *note = dialog.findChild<QLabel *>("note");
+    QVERIFY(list && modes && note);
+    dialog.resize(1, dialog.height());
+    QTest::keyClick(list, Qt::Key_Down);
+    QTRY_VERIFY(modes->isVisible());
+    modes->setFocus();
+    QTest::keyClicks(modes, "0x200:arm, 0x200:thumb");
+    QTRY_VERIFY(note->isVisible());
+    QCoreApplication::processEvents();
+    // The custom title bar must not replace the form's width floor.
+    QVERIFY(dialog.width() >=
+            ::neverd::limits::gui_config::kLoadFileDialogDialogWidth);
+    for (const auto *box : dialog.findChildren<QCheckBox *>()) {
+      QVERIFY(box->width() >= box->minimumSizeHint().width());
+      QVERIFY(box->height() >= box->minimumSizeHint().height());
+      QVERIFY(box->parentWidget()->rect().contains(box->geometry()));
+    }
+    QVERIFY(note->height() >= note->heightForWidth(note->width()));
+    const auto size = dialog.size();
+    modes->setText("0x200:arm, 0x204:thumb");
+    QTRY_VERIFY(!note->isVisible());
+    QCoreApplication::processEvents();
+    QCOMPARE(dialog.focusWidget(), modes);
+    QCOMPARE(dialog.size(), size);
+  }
+
+  void loadingPointsToTheFirstInvalidField() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode::Dark);
+    const QJsonArray rows{QJsonObject{{"loader", "binary"},
+                                      {"text", "Binary file"},
+                                      {"loadable", true},
+                                      {"detected", "x86_64"},
+                                      {"guesses", QJsonArray()},
+                                      {"evidence", "AMD64"}},
+                          QJsonObject{{"loader", "macho"},
+                                      {"processor", "arm"},
+                                      {"text", "Mach-O"},
+                                      {"loadable", true}}};
+    LoadFileDialog dialog("canvas.bin", rows);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    auto *base = dialog.findChild<QLineEdit *>("base");
+    auto *entry = dialog.findChild<QLineEdit *>("entry");
+    auto *modes = dialog.findChild<QLineEdit *>("armFunctionModes");
+    auto *note = dialog.findChild<QLabel *>("note");
+    auto *ok = dialog.findChild<QPushButton *>("ok");
+    QVERIFY(list && base && entry && modes && note && ok && ok->isEnabled());
+    const auto hint = note->text();
+    const int width = dialog.width();
+    base->setFocus();
+    const QString pasted = QStringLiteral("0x") + QString(510, 'f') + u'!';
+    base->setText(pasted);
+    dialog.layout()->activate();
+    QVERIFY(!ok->isEnabled());
+    QCOMPARE(dialog.width(), width);
+    QVERIFY(base->accessibleDescription().contains(pasted));
+    QCOMPARE(dialog.focusWidget(), base);
+    auto *mark = dialog.findChild<QLabel *>("loadNoteIcon");
+    QVERIFY(mark && mark->isVisible());
+    QLabel *label = nullptr;
+    for (auto *candidate : dialog.findChildren<QLabel *>())
+      if (candidate->buddy() == base)
+        label = candidate;
+    QVERIFY(label);
+    QVERIFY(note->text().contains(withoutMnemonic(label->text())));
+    QVERIFY(note->text().contains("0x") && note->text().contains(u'!'));
+    QVERIFY(!note->text().contains(pasted));
+    QVERIFY(note->minimumSizeHint().width() <= note->width());
+    for (const auto mode :
+         {Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight, Theme::Mode::Dark}) {
+      theme.setMode(mode);
+      QCOMPARE(label->palette().color(QPalette::WindowText),
+               theme.chrome("IconError"));
+      const int side = mark->style()->pixelMetric(QStyle::PM_SmallIconSize);
+      QCOMPARE(mark->pixmap().toImage(),
+               icon("message_critical")
+                   .pixmap(QSize(side, side), mark->devicePixelRatioF())
+                   .toImage());
+    }
+
+    entry->setText("later");
+    QVERIFY(entry->accessibleDescription().isEmpty());
+    base->setText("0x20");
+    QCOMPARE(label->palette().color(QPalette::WindowText),
+             theme.chrome("WindowText"));
+    QVERIFY(base->accessibleDescription().isEmpty());
+    QVERIFY(entry->accessibleDescription().contains("later"));
+    list->setCurrentRow(1);
+    QVERIFY(entry->accessibleDescription().isEmpty());
+    QVERIFY(!mark->isVisible() && !note->isVisible() && ok->isEnabled());
+    modes->setText("invalid");
+    QVERIFY(!ok->isEnabled() && !modes->accessibleDescription().isEmpty());
+    list->setCurrentRow(0);
+    QVERIFY(modes->accessibleDescription().isEmpty());
+    QCOMPARE(entry->text(), QStringLiteral("later"));
+    QVERIFY(!ok->isEnabled());
+    entry->clear();
+    QVERIFY(ok->isEnabled() && entry->accessibleDescription().isEmpty());
+    QCOMPARE(note->text(), hint);
+    QCOMPARE(note->palette().color(QPalette::WindowText),
+             theme.chrome("SecondaryText"));
   }
 
   void loadQuestionKeepsItsAnswerAndIconAcrossThemes() {

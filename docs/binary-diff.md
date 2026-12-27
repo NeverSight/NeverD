@@ -370,7 +370,12 @@ possible correspondences or accepted matches.
 In the desktop, select a function and choose **Pair with…**. The resizable
 picker pages all retained ambiguity candidates and can switch to **All
 functions** for manual pairing. Search accepts names and hexadecimal addresses,
-including zero. Rows show current pairings; a selection explains its specific
+including zero. In the search field, use Up, Down, Page Up or Page Down
+to browse without moving the text cursor. Return runs a pending search
+without confirming a pair. Known matching reasons use the interface
+language; unfamiliar worker details are shown as received.
+
+Rows show current pairings; a selection explains its specific
 candidate evidence and which pairs will be replaced. Tooltips and accessible
 descriptions include that pair's evidence. **Pair functions** records the edit
 and **Undo** restores the previous pairs. Searching, browsing and cancelling do

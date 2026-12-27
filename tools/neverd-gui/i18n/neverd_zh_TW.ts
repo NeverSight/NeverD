@@ -8187,6 +8187,10 @@ Target %1</source>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>每個十六進位函式位址只輸入一次，後接 :arm 或 :thumb。各項之間以逗號分隔。</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>請選擇載入此檔案的格式。</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12293,6 +12297,102 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>通往 RETURN 運算元的同寬 COPY/PHI 路徑。該運算元可能是控制目標；這無法確定 ABI 回傳值或執行順序。</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>分析人員手動將這兩個函式配對</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>匯入符號相同</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>符號、偵錯資訊或程式庫簽章提供的名稱相同</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>函式本體的位元組完全相同</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>將位址替換為所指的物件後，指令完全相同</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>助記碼序列和控制流程圖 MD 索引相同</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>函式本身、呼叫端及被呼叫端的控制流程圖 MD 索引皆相同</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>從進入點分層計算的控制流程圖 MD 索引相同</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>從結束點分層計算的控制流程圖 MD 索引相同</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>助記碼種類及各自出現的次數相同</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>參照的字串集合相同</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>呼叫的匯入函式集合相同</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>純量常數集合相同</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>在呼叫圖中的位置相同，控制流程圖的規模也相同</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>在已配對的呼叫端中由相同的呼叫點呼叫</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>已配對函式間觀察到的呼叫端或被呼叫端角色相符</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>在其餘函式本體中相似度最高，且明顯高於其他候選項目</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>在獨立配對的函式中，資料參照的用途相同</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>獨立配對的函式使用相同的取址運算元</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>相似的函式本體還包含未配對之尾端呼叫端的前置程式碼，無法確定整個函式是否相同</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>固定堆疊框架的位址用途相同，須檢閱互相衝突的函式本體候選項目</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>在獨立配對的目標中，已初始化的函式指標位置相同</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>在獨立配對的資料位址用途之間，已初始化的函式指標位置相同</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>在獨立配對的呼叫端中，呼叫在唯一且完整的基本區塊內的位置相同</translation>
     </message>
 </context>
 <context>

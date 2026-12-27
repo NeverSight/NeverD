@@ -1,8 +1,8 @@
 #pragma once
 
 #include "Session.h"
+#include "WrappingDialog.h"
 
-#include <QDialog>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <optional>
@@ -17,18 +17,19 @@ class QPushButton;
 class QTreeWidget;
 
 namespace neverd::gui {
+class IconLabel;
 
 /// "Load a new file": how to load a binary NeverD keeps no project for yet,
 /// laid out as IDA's dialog.  The rows come from the worker's identify
 /// operation; a row NeverD cannot load is listed, greyed, with its reason.
 /// The binary file row reads the file as the processor and at the address
 /// the user names.
-class LoadFileDialog final : public QDialog {
+class LoadFileDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   LoadFileDialog(const QString &path, const QJsonArray &rows,
                  QWidget *parent = nullptr);
-  /// The chosen row's index in the rows; -1 when no row can be loaded.
+  /// Index of the selected loadable row, or -1 when none is selected.
   int row() const;
   LoadOptions options() const;
   /// Whether the status line shows the analysis indicator.
@@ -43,7 +44,7 @@ public:
   void setOptions(const QJsonObject &load, bool analysis, bool debugInfo);
 
 private:
-  void select(int row);
+  void select();
   /// Whether the chosen row reads the file as a binary file.
   bool binary() const;
   /// The binary file's processor, as the list's chosen item names it.
@@ -57,6 +58,7 @@ private:
   QString identification() const;
   /// Enable OK and explain what keeps it disabled.
   void update();
+  void showNote(QString note, QLineEdit *invalid, bool unavailable);
   QJsonArray rows_;
   QListWidget *loaders_;
   QLabel *processorHeading_, *processorSummary_;
@@ -65,6 +67,8 @@ private:
   QLineEdit *base_, *offset_, *size_, *entry_, *armModes_;
   QComboBox *platform_;
   QLabel *note_;
+  IconLabel *noteIcon_;
+  QLineEdit *invalidField_ = nullptr;
   QCheckBox *analysis_, *indicator_, *debugInfo_;
   QPushButton *ok_;
   QString binaryProcessor_;

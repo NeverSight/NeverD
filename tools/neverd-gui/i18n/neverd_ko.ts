@@ -8187,6 +8187,10 @@ Target %1</source>
         <source>Enter each hexadecimal function address once, followed by :arm or :thumb. Separate entries with commas.</source>
         <translation>각 함수 주소를 16진수로 한 번씩 입력하고 그 뒤에 :arm 또는 :thumb을 붙이세요. 항목은 쉼표로 구분합니다.</translation>
     </message>
+    <message>
+        <source>Choose a format to load this file.</source>
+        <translation>이 파일을 불러올 형식을 선택하세요.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -12293,6 +12297,102 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>A same-width COPY/PHI path to a RETURN operand. That operand may be a control target; this does not establish an ABI return value or execution order.</source>
         <translation>RETURN 피연산자로 이어지는 동일 너비의 COPY/PHI 경로입니다. 피연산자는 제어 대상일 수 있으며, ABI 반환값이나 실행 순서를 확정하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>An analyst paired the two functions</source>
+        <translation>분석자가 두 함수를 직접 연결함</translation>
+    </message>
+    <message>
+        <source>The same imported symbol</source>
+        <translation>가져온 기호가 같음</translation>
+    </message>
+    <message>
+        <source>The same name from symbols, debug information or a library signature</source>
+        <translation>기호, 디버그 정보 또는 라이브러리 시그니처에서 얻은 이름이 같음</translation>
+    </message>
+    <message>
+        <source>Byte-identical bodies</source>
+        <translation>함수 본문의 바이트가 모두 같음</translation>
+    </message>
+    <message>
+        <source>Identical instructions once addresses are replaced by what they refer to</source>
+        <translation>주소를 참조 대상으로 바꾸면 명령어가 일치함</translation>
+    </message>
+    <message>
+        <source>The same mnemonic sequence and flow-graph MD index</source>
+        <translation>니모닉 순서와 제어 흐름 그래프의 MD 인덱스가 같음</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index for the function, its callers and its callees</source>
+        <translation>함수와 해당 호출자 및 피호출자의 제어 흐름 그래프 MD 인덱스가 모두 같음</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the entry</source>
+        <translation>진입점부터 단계별로 계산한 제어 흐름 그래프 MD 인덱스가 같음</translation>
+    </message>
+    <message>
+        <source>The same flow-graph MD index, levels from the exits</source>
+        <translation>종료점부터 단계별로 계산한 제어 흐름 그래프 MD 인덱스가 같음</translation>
+    </message>
+    <message>
+        <source>The same multiset of mnemonics</source>
+        <translation>니모닉의 종류와 각 출현 횟수가 같음</translation>
+    </message>
+    <message>
+        <source>The same set of referenced strings</source>
+        <translation>참조한 문자열 집합이 같음</translation>
+    </message>
+    <message>
+        <source>The same set of called imports</source>
+        <translation>호출한 가져오기 함수 집합이 같음</translation>
+    </message>
+    <message>
+        <source>The same set of scalar constants</source>
+        <translation>스칼라 상수 집합이 같음</translation>
+    </message>
+    <message>
+        <source>The same position in the call graph and the same flow-graph size</source>
+        <translation>호출 그래프에서의 위치와 제어 흐름 그래프의 크기가 같음</translation>
+    </message>
+    <message>
+        <source>Called from the same call site of matched callers</source>
+        <translation>서로 대응하는 호출자의 동일한 호출 지점에서 호출됨</translation>
+    </message>
+    <message>
+        <source>Corresponding observed caller or callee roles of matched functions</source>
+        <translation>대응하는 함수에서 관찰된 호출자 또는 피호출자의 역할이 일치함</translation>
+    </message>
+    <message>
+        <source>The most similar remaining body by a clear margin</source>
+        <translation>남은 함수 본문 중 유사도가 가장 높고 다른 후보와의 차이가 뚜렷함</translation>
+    </message>
+    <message>
+        <source>The same data-reference roles in independently matched functions</source>
+        <translation>독립적으로 대응시킨 함수에서 데이터 참조의 역할이 같음</translation>
+    </message>
+    <message>
+        <source>The same address-taking operand of independently matched functions</source>
+        <translation>독립적으로 대응시킨 함수에서 주소를 얻는 피연산자가 같음</translation>
+    </message>
+    <message>
+        <source>A similar body also contains an unmatched tail caller's prelude; whole-function identity is ambiguous</source>
+        <translation>유사한 본문에 대응되지 않은 꼬리 호출자의 앞부분도 포함되어 있어 함수 전체가 같은지는 불명확함</translation>
+    </message>
+    <message>
+        <source>The same fixed-frame address-use roles; conflicting body alternatives require review</source>
+        <translation>고정 스택 프레임 주소의 용도가 같음. 서로 충돌하는 함수 본문 후보를 검토해야 함</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position among independently matched targets</source>
+        <translation>독립적으로 대응시킨 대상에서 초기화된 함수 포인터의 위치가 같음</translation>
+    </message>
+    <message>
+        <source>The same initialized function-pointer position between independently paired data-address uses</source>
+        <translation>별도로 짝지은 데이터 주소 사용 지점 사이에서 초기화된 함수 포인터의 위치가 같음</translation>
+    </message>
+    <message>
+        <source>The same call position in unique complete blocks of independently matched callers</source>
+        <translation>독립적으로 대응시킨 호출자의 고유하고 완전한 기본 블록에서 호출 위치가 같음</translation>
     </message>
 </context>
 <context>

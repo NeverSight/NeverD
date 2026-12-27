@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.141"
+  version: "1.142"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep the match count at an edge and the caret in the query. Show why a plugin matched. Keep validation local and scroll the focused control into view when actions wrap."
+  changelog: "Separate tool lists from the reading surface. Distinguish focus from a choice and keep explanations readable when translated or wrapped."
 ---
 # Qt UI Design
 
@@ -37,6 +37,9 @@ Page through a long saved table from both ends without having to scroll
 for the arrows. Search a shortcut with two alternatives by its second key.
 Compare Simplified Chinese on Traditional and Simplified Chinese desktops
 at the same scale.
+Check the darkest inset in a sheet against the sheet itself, not just
+the full window. Tab through a row with a shortened name. Can you tell
+which item an action affects without guessing or using the mouse?
 In the workbench chat, use **⋯** to detach, return, find, change text size
 and reopen the menu. Compare a long conversation and an empty card. Does
 the same draft survive? Try the chat's shortcut with focus inside, then

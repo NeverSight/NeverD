@@ -19,6 +19,8 @@
 #include <QJsonDocument>
 #include <QTextDocument>
 #include <QTimer>
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace neverd::gui {
@@ -62,6 +64,84 @@ ComparisonModel::assessments() {
       {QT_TR_NOOP("Reverted patch"), "reverted_patch"},
       {QT_TR_NOOP("Inconclusive"), "inconclusive"}};
   return Assessments;
+}
+QString ComparisonModel::matchExplanation(const QJsonObject &Evidence) {
+  const auto Original = Evidence["explanation"].toString();
+  if (Original.isEmpty())
+    return {};
+
+  // The SDK sends the stable step(s) as well as an English explanation.
+  // A single explanation can itself contain "; ". Never parse user data or
+  // split a sentence to recover the steps. Keep unknown worker text intact.
+  static constexpr struct {
+    const char *Id;
+    const char *Text;
+  } Reasons[] = {
+      {"manual", QT_TR_NOOP("An analyst paired the two functions")},
+      {"import_name", QT_TR_NOOP("The same imported symbol")},
+      {"symbol_name", QT_TR_NOOP("The same name from symbols, debug "
+                                 "information or a library signature")},
+      {"exact_bytes", QT_TR_NOOP("Byte-identical bodies")},
+      {"normalized_body", QT_TR_NOOP("Identical instructions once addresses "
+                                     "are replaced by what they refer to")},
+      {"mnemonics_graph",
+       QT_TR_NOOP("The same mnemonic sequence and flow-graph MD index")},
+      {"graph_neighborhood",
+       QT_TR_NOOP("The same flow-graph MD index for the function, its callers "
+                  "and its callees")},
+      {"graph_top_down",
+       QT_TR_NOOP("The same flow-graph MD index, levels from the entry")},
+      {"graph_bottom_up",
+       QT_TR_NOOP("The same flow-graph MD index, levels from the exits")},
+      {"prime_product", QT_TR_NOOP("The same multiset of mnemonics")},
+      {"string_references", QT_TR_NOOP("The same set of referenced strings")},
+      {"import_calls", QT_TR_NOOP("The same set of called imports")},
+      {"constants", QT_TR_NOOP("The same set of scalar constants")},
+      {"call_graph_position",
+       QT_TR_NOOP(
+           "The same position in the call graph and the same flow-graph size")},
+      {"call_site",
+       QT_TR_NOOP("Called from the same call site of matched callers")},
+      {"neighborhood", QT_TR_NOOP("Corresponding observed caller or callee "
+                                  "roles of matched functions")},
+      {"similarity",
+       QT_TR_NOOP("The most similar remaining body by a clear margin")},
+      {"data_reference",
+       QT_TR_NOOP(
+           "The same data-reference roles in independently matched functions")},
+      {"address_site", QT_TR_NOOP("The same address-taking operand of "
+                                  "independently matched functions")},
+      {"inlined_tail_call",
+       QT_TR_NOOP("A similar body also contains an unmatched tail caller's "
+                  "prelude; whole-function identity is ambiguous")},
+      {"stack_roles",
+       QT_TR_NOOP("The same fixed-frame address-use roles; conflicting body "
+                  "alternatives require review")},
+      {"initializer_context",
+       QT_TR_NOOP("The same initialized function-pointer position among "
+                  "independently matched targets")},
+      {"data_initializer",
+       QT_TR_NOOP("The same initialized function-pointer position between "
+                  "independently paired data-address uses")},
+      {"block_call_site",
+       QT_TR_NOOP("The same call position in unique complete blocks of "
+                  "independently matched callers")},
+  };
+  auto Steps = Evidence["steps"].toArray();
+  if (Steps.isEmpty())
+    Steps.append(Evidence["step"]);
+  QStringList English, Localized;
+  for (const auto &Step : Steps) {
+    const auto Id = Step.toString();
+    const auto *Reason = std::find_if(
+        std::begin(Reasons), std::end(Reasons),
+        [&](const auto &Item) { return Id == QLatin1String(Item.Id); });
+    if (Reason == std::end(Reasons))
+      return Original;
+    English << QLatin1String(Reason->Text);
+    Localized << tr(Reason->Text);
+  }
+  return English.join("; ") == Original ? Localized.join("; ") : Original;
 }
 QString ComparisonModel::assessmentText(const QString &Value) {
   for (const auto &[Title, Id] : assessments())
@@ -324,11 +404,11 @@ QVariant ComparisonModel::data(const QModelIndex &Index, int Role) const {
       if (!Counterpart.isEmpty())
         Names +=
             '\n' + tr("Counterpart: %1").arg(functionNamesText(Counterpart));
-      QString Reason = R["pair_evidence"].toObject()["explanation"].toString();
+      QString Reason = matchExplanation(R["pair_evidence"].toObject());
       if (!Reason.isEmpty())
         Reason += '\n';
       const auto Text =
-          Names + "\n\n" + Reason + E["explanation"].toString() + '\n' +
+          Names + "\n\n" + Reason + matchExplanation(E) + '\n' +
           tr("Heuristic confidence; structural similarity does not prove "
              "semantic equivalence.") +
           '\n' + R["identity"].toString();
