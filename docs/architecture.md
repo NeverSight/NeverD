@@ -26837,9 +26837,15 @@ observed through at most two low bits needs just the parity of its digit.
 
 If the low mask overlaps `S` or has a hole, `Y = L + S` no longer
 holds. The low row can still be written as `L (K L + C M + D H)`,
-keeping the original shift for `H`. Independently, the upper square
-contributes `J S^2` when its three weights match, including any absent
-terms. This path uses block comparisons of the complete literals, not
+keeping the original shift for `H` even when its offset differs from the
+upper cut. For example, the isolated sign bit of an even `L` vanishes
+from `L^2` but can still contribute to `L M`. Independently, the upper
+square contributes `J S^2` when its three weights match, including any
+absent terms. In a wide two-product upper row without a matching square,
+factor `M` directly instead of introducing a correction. Its high digit
+can use a different sign extension from the low row.
+
+The square check compares whole blocks of the literals rather than using
 the two borrow chains. A single differing wide coefficient can be
 retained on its original product. In subtracting the weights, equal
 leading and trailing bits cancel; one extra bit above the differing

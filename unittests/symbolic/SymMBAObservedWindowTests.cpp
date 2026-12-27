@@ -2864,6 +2864,70 @@ TEST(SymMBAObservedWindow, PreservesOffCutWeightsAcrossWideSquareLimbs) {
   }
 }
 
+TEST(SymMBAObservedWindow, SharesMiddleDigitWithoutMixingHighShifts) {
+  constexpr unsigned W = 65, A = 14, B = W - A - 1;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto K = [&](unsigned N) { return C.mkConst(W, N); };
+  auto Mask = llvm::APInt::getLowBitsSet(W, A + 1);
+  Mask.clearBit(A - 2);
+  auto L = C.mkAnd(Y, C.mkConst(Mask));
+  auto M = C.mkZExt(C.mkExtract(Y, A, B - A), W);
+  auto H = C.mkAShr(Y, K(B)), U = C.mkLShr(Y, K(B));
+  auto Sign = llvm::APInt::getOneBitSet(W, W - 1);
+  // A+B+1 reaches the word boundary. The actual M*U weight is odd,
+  // so this term is live even though the aligned cross weight is zero.
+  auto D = llvm::APInt(W, 7).shl(2 * A), Cross = Sign | 3;
+  auto Root =
+      C.mkAdd({C.mkMul({K(3), X, L, L}), C.mkMul({K(11), X, L, M}),
+               C.mkMul({K(5), X, L, H}), C.mkMul({C.mkConst(D), X, M, M}),
+               C.mkMul({C.mkConst(Cross), X, M, U})});
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  auto R = simplifyMBADeep(C, Root, Opts);
+  EXPECT_LE(R.SizeAfter, 40u);
+  EXPECT_LT(R.Work, Opts.MaxWork);
+  SymEvalPlan Plan(C, R.Expr);
+  for (const auto &V : {Mask, Mask | Sign, llvm::APInt::getAllOnes(W)}) {
+    auto Low = V & Mask, Mid = V.extractBits(B - A, A).zext(W);
+    auto Line = Low * 3 + Mid * 11 + V.ashr(B) * 5;
+    auto Expected = Low * Line + Mid * (D * Mid + Cross * V.lshr(B));
+    ASSERT_EQ(Plan.eval({llvm::APInt(W, 3), V}), Expected * 3);
+  }
+}
+
+TEST(SymMBAObservedWindow, PreservesAnIsolatedSignBitInOverlappingRows) {
+  constexpr unsigned W = 6;
+  SymContext C;
+  auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+  auto K = [&](unsigned N) { return C.mkConst(W, N); };
+  auto L = C.mkAnd(Y, K(34));
+  auto M = C.mkZExt(C.mkExtract(Y, 1, 4), W);
+  // The sign bit vanishes from L*L, but not from an odd L*M.
+  // An independent arithmetic shift need not follow the cut at bit 5.
+  for (unsigned Mixed : {62u, 63u}) {
+    const unsigned Offset = Mixed & 1 ? 4 : 5;
+    auto H = C.mkAShr(Y, K(Offset));
+    auto Root =
+        C.mkAdd({C.mkMul({K(15), X, L, L}), C.mkMul({K(Mixed), X, L, M}),
+                 C.mkMul({K(59), X, L, H}), C.mkMul({K(60), X, M, M})});
+    MBAOptions Opts;
+    Opts.VerifySamples = 0;
+    Opts.MaxWork = 128;
+    auto R = simplifyMBADeep(C, Root, Opts);
+    EXPECT_LE(R.SizeAfter, 29u);
+    SymEvalPlan Plan(C, R.Expr);
+    for (unsigned B = 0; B < 64; ++B) {
+      auto Low = B & 34, Mid = (B >> 1) & 15;
+      auto High = (B >> Offset) - ((B & 32) ? (64u >> Offset) : 0u);
+      auto P = Low * (15 * Low + Mixed * Mid + 59 * High) + 60 * Mid * Mid;
+      for (unsigned A = 0; A < 64; ++A)
+        ASSERT_EQ(Plan.evalU64({A, B}), (A * P) & 63);
+    }
+  }
+}
+
 TEST(SymMBAObservedWindow, ExhaustedRewriteWorkKeepsCompletedChildReductions) {
   SymContext C;
   auto High = C.mkVar("unobserved_high", 46);

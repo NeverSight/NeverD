@@ -2267,7 +2267,7 @@ struct SliceSum {
   // A missing product has zero weight. A single differing wide literal
   // can stay attached to its original product, with both H views intact.
   SymRef upperSquareWeight(const SquareProducts &Row, unsigned A, unsigned B,
-                           size_t Work, size_t Space,
+                           size_t Work, size_t Space, bool RequireExact,
                            llvm::SmallVectorImpl<SymRef> &Rest) {
     if (Width > 64) {
       Budget.consume(Work);
@@ -2285,7 +2285,7 @@ struct SliceSum {
       llvm::SmallVector<uint64_t, 0> Scratch;
       if (Band{}.matches(Unit, coefficient(T), {0, Offset, Width}, Scratch))
         return true;
-      if (!T || Width <= 64 || Correction)
+      if (!T || Width <= 64 || RequireExact || Correction)
         return false;
       Correction = T;
       Position = Offset;
@@ -2439,11 +2439,14 @@ struct SliceSum {
     SymRef Low = MaskedLow;
     if (!Low)
       Low = Ctx.mkAnd(Word, Ctx.mkConst(llvm::APInt::getLowBitsSet(Width, A)));
-    SymRef High;
+    SymRef High, CrossHigh;
     llvm::SmallVector<SymRef, 8> Rest;
+    auto IsShift = [&](SymRef V) {
+      return (Ctx.op(V) == SymOp::AShr || Ctx.op(V) == SymOp::LShr) &&
+             Ctx.operand(V, 0) == Word;
+    };
     auto IsHigh = [&](SymRef V) {
-      if ((Ctx.op(V) != SymOp::AShr && Ctx.op(V) != SymOp::LShr) ||
-          Ctx.operand(V, 0) != Word)
+      if (!IsShift(V))
         return false;
       auto Count = Ctx.operand(V, 1);
       return Ctx.isConst(Count) && Ctx.constWords(Count).front() == B;
@@ -2463,6 +2466,7 @@ struct SliceSum {
             if (!Row.MiddleHigh && ((Pair[0] == Middle && IsHigh(Pair[1])) ||
                                     (Pair[1] == Middle && IsHigh(Pair[0])))) {
               Row.MiddleHigh = T;
+              CrossHigh = Pair[0] == Middle ? Pair[1] : Pair[0];
               continue;
             }
             if (B < Width - B && !Row.HighSquare && IsHigh(Pair[0]) &&
@@ -2481,7 +2485,10 @@ struct SliceSum {
               Row.LowMiddle = T;
               continue;
             }
-            if (!Row.LowHigh && IsHigh(Other)) {
+            // Only the full-word reconstruction needs the L*H
+            // displacement. A separate L row keeps its literal view.
+            if (!Row.LowHigh &&
+                (SeparateLow ? IsShift(Other) : IsHigh(Other))) {
               Row.LowHigh = T;
               High = Other;
               continue;
@@ -2491,17 +2498,35 @@ struct SliceSum {
       }
       Rest.push_back(T);
     }
-    // For a shifted low square the ordinary projector can discard
-    // additional bits. Native tails can still share the original digits.
+    // Prefer a literal low row if its square is not shifted. When
+    // L also contains the isolated sign bit, it vanishes from L*L
+    // for even L, but an odd L*M still observes it. Leave parity
+    // squares and lone bits with no such cross term to the grid.
+    auto KeepLow = [&] {
+      const auto Mask = nativeUnits(MaskedLow);
+      if (Mask & 1)
+        return true;
+      if (Width > 64 || B + 1 != Width || !(Mask >> B) ||
+          2 * unsigned(std::countr_zero(Mask)) + 2 >= Width)
+        return false;
+      return std::popcount(Mask) > 2 ||
+             (Row.LowMiddle && (nativeUnits(Row.LowMiddle) & 1));
+    };
+    const bool Detached = SeparateLow && Row.LowSquare &&
+                          (Rest.empty() || Width > 64) &&
+                          (nativeUnits(Row.LowSquare) & 1) && KeepLow();
+    // Without H*H a correction repeats the middle digit. If the
+    // weights do not match, keep the two products in one M row.
+    const bool Pair = Detached && Width > 64 && Row.MiddleHigh &&
+                      !Row.HighSquare && Rest.empty();
     SymRef UpperWeight;
-    if (SeparateLow && Row.LowSquare && (Rest.empty() || Width > 64) &&
-        (nativeUnits(MaskedLow) & nativeUnits(Row.LowSquare) & 1))
-      UpperWeight = upperSquareWeight(Row, A, B, Work, Space, Rest);
+    if (Detached)
+      UpperWeight = upperSquareWeight(Row, A, B, Work, Space, Pair, Rest);
     auto Residual =
         Row.LowSquare && (Row.LowMiddle || !IsSigned) && !SeparateLow
             ? squareRow(A, B, Row, Work, Space, IsSigned)
             : std::nullopt;
-    if (!Residual && !UpperWeight) {
+    if (!Residual && !UpperWeight && !Pair) {
       // An incomplete row can still share its literal factors. Prefer
       // that reading when the general expansion cannot even budget one
       // coefficient per node. A missing common diagonal needs separate
@@ -2545,6 +2570,13 @@ struct SliceSum {
       auto Line =
           Ctx.mkAdd({Ctx.mkMul(Scale, First), Weighted(Row.LowMiddle, Middle),
                      Weighted(Row.LowHigh, Last)});
+      if (Pair && !UpperWeight) {
+        // M*H and L*H can observe different sign extensions.
+        auto Extra = Ctx.mkAdd(Weighted(Row.MiddleSquare, Middle),
+                               Weighted(Row.MiddleHigh, CrossHigh));
+        return joinSquareTail(Common, Rest, Ctx.mkMul(Middle, Extra), Low,
+                              Line);
+      }
       auto Axis = Middle;
       if (Weight)
         Axis = Ctx.mkAnd(
@@ -2579,7 +2611,7 @@ struct SliceSum {
       }
       return joinSquareTail(Common, Rest, Top, Low, Line);
     };
-    if (UpperWeight) {
+    if (UpperWeight || Pair) {
       const bool KeepPower =
           Width <= 64 && !Row.MiddleHigh && !Row.HighSquare &&
           Width - std::countr_zero(nativeUnits(Row.MiddleSquare)) <= 2;
