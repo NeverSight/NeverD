@@ -99,10 +99,8 @@ separate clean tree instead of trying to salvage the authoritative run in
 place. Inspect the CMake target and CTest inventory before selecting a test:
 specialized probe suites may be standalone executables rather than part of
 `NeverDSemanticTests`, and a `ctest -R` run that reports zero tests is no
-evidence. When NeverD and its LLVM fork evolve together, prefer the integrated
-fork build for authoritative validation; a cached prebuilt package is usable
-only after its API revision is proven compatible with the checked-out NeverD
-source.
+evidence. For authoritative validation, build NeverD with the LLVM submodule
+pinned by the same checkout.
 
 A long run counts only when the process exits normally and prints its final
 summary. Do not attach a debugger to the only authoritative suite process to

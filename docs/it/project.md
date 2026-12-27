@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
+<!-- i18n-source: 82411f5d745d5a486add29a26fc15eb54ff156e668fa979172193af88be23855 -->
 
 <div align="center">
 
@@ -174,7 +174,7 @@ In modalità interattiva, `neverd update` mostra lo stesso percorso sullo standa
 
 **Requisiti:** CMake ≥ 3.20 · Ninja · un compilatore C++20 · sottomoduli Git (inclusi il fork di LLVM e Capstone)
 
-La prima configurazione compila in locale il fork di LLVM e richiede spesso 30–60 minuti; le compilazioni successive sono incrementali. I preset in `CMakePresets.json` sono `release`, `relwithdebinfo` e `debug`. Per saltare la compilazione di LLVM, usa un [pacchetto LLVM precompilato](prebuilt-llvm.md) con `-DNEVERD_LLVM_PREBUILT=ON`.
+La prima build di NeverD compila anche il fork di LLVM dai sorgenti e richiede spesso 30–60 minuti; le compilazioni successive sono incrementali. I preset in `CMakePresets.json` sono `release`, `relwithdebinfo` e `debug`.
 
 | Output | Descrizione |
 |--------|-------------|
@@ -196,7 +196,6 @@ cmake --build build --target check-neverd
 
 | Opzione CMake | Default | Descrizione |
 |---------------|---------|-------------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | Usa un pacchetto LLVM precompilato invece di compilare il fork |
 | `NEVERD_BUILD_SHARED` | `ON` | Compila `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | Incorpora il supporto ai plugin CPython 3.10+ |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | Compila i plugin di esempio |

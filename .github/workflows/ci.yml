@@ -3,18 +3,13 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
-      use_prebuilt_llvm:
-        description: 'Use the published prebuilt NeverD LLVM packages'
-        required: true
-        type: boolean
-        default: false
       native_source_eh_only:
         description: 'Run native C++, Rust and Go exception-source fixtures on Windows x64 and macOS arm64'
         required: true
         type: boolean
         default: false
       native_cpu_only:
-        description: 'Run focused native CPU regressions with prebuilt LLVM'
+        description: 'Run focused native CPU regressions with the pinned LLVM sources'
         required: true
         type: boolean
         default: false
@@ -23,11 +18,11 @@ on:
         required: true
         type: boolean
         default: false
-      windows_eh_llvm_artifact_run:
-        description: 'Optional exact-revision LLVM build run for native PE32 rewrite execution'
+      windows_eh_rewrite:
+        description: 'Also run native PE32 rewrite execution using the integrated LLVM build'
         required: false
-        type: string
-        default: ''
+        type: boolean
+        default: false
       windows_eh_replay_artifact_run:
         description: 'Replay existing Windows EH evidence without rebuilding it'
         required: false
@@ -196,7 +191,6 @@ jobs:
     if: ${{ github.event.action != 'closed' && !inputs.native_cpu_only && !inputs.windows_eh_only && !inputs.native_source_eh_only }}
     runs-on: ${{ matrix.runner }}
     env:
-      NEVERD_LLVM_PREBUILT_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.use_prebuilt_llvm && 'ON' || 'OFF' }}
       SCCACHE_GHA_ENABLED: 'true'
       GOTOOLCHAIN: local
       NEVERD_SOURCE_DIALECT_CORPUS: ${{ github.workspace }}/build-ci/source-dialects/corpus
@@ -518,7 +512,6 @@ jobs:
             -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
             -DNEVERD_ENABLE_DRIVER_EMULATION=ON \
             -DPython3_EXECUTABLE="$PYTHON_EXECUTABLE" \
-            -DNEVERD_LLVM_PREBUILT="$NEVERD_LLVM_PREBUILT_MODE" \
             "${fixture_compiler_args[@]}"
         env:
           CC: ${{ matrix.cc }}
@@ -839,7 +832,7 @@ jobs:
     runs-on: ${{ inputs.native_cpu_backend == 'kvm' && 'ubuntu-24.04' || 'windows-latest' }}
     # A cold Windows build plus the full driver inventory can exceed one hour.
     # Per-test execution deadlines remain independently bounded.
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       NEVERD_NATIVE_CPU_BACKEND: ${{ inputs.native_cpu_backend }}
       NEVERD_NATIVE_DRIVER_TESTS: ${{ inputs.native_driver_tests && 'ON' || 'OFF' }}
@@ -853,7 +846,7 @@ jobs:
 
       - name: Initialize pinned native test dependencies
         shell: bash
-        run: git submodule update --init --depth 1 third_party/capstone
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
 
       - name: Enable the native compiler cache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -932,8 +925,7 @@ jobs:
             -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF \
             -DNEVERD_ENABLE_CPU_EMULATION=ON \
             -DNEVERD_ENABLE_DRIVER_EMULATION="$NEVERD_NATIVE_DRIVER_TESTS" \
-            -DNEVERD_EMULATION_BACKEND_UNICORN=OFF \
-            -DNEVERD_LLVM_PREBUILT=ON
+            -DNEVERD_EMULATION_BACKEND_UNICORN=OFF
 
       - name: Check native compiler cache availability
         shell: bash
@@ -1110,7 +1102,7 @@ jobs:
 
   windows-eh-native-resume-protocol:
     name: Windows EH (experimental x64 CRT continuation protocol)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && inputs.windows_eh_replay_artifact_run == '' && (inputs.windows_eh_protocol_only || inputs.windows_eh_llvm_artifact_run != '') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && inputs.windows_eh_replay_artifact_run == '' && (inputs.windows_eh_protocol_only || inputs.windows_eh_rewrite) }}
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -1187,72 +1179,30 @@ jobs:
           name: windows-eh-msvc-pe32-cxx-sources
           path: build-windows-eh/cxx-source-inputs
       - name: Fetch genuine MSVC nonlocal finally inputs
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: windows-eh-msvc-finally-continuations
           path: build-windows-eh/nonlocal-finally
       - name: Observe original x86 SEH and C++ EH across GS and optimization modes
         run: python scripts/check_windows_registration_eh.py --output build-windows-eh/evidence/original-runtime --wine-prefix "$RUNNER_TEMP/neverd-wine32"
-      - name: Fetch the exact compiler build for native registration reconstruction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LLVM_BUILD_RUN: ${{ inputs.windows_eh_llvm_artifact_run }}
+      - name: Check the pinned LLVM registration rewrite capabilities
+        if: ${{ inputs.windows_eh_rewrite }}
         run: |
-          python - <<'PY'
-          import hashlib, json, os, re, subprocess, tarfile
-          from pathlib import Path
-          run = os.environ['LLVM_BUILD_RUN']
-          assert re.fullmatch(r'[1-9][0-9]*', run), 'invalid compiler run ID'
-          repo = 'NeverSight/llvm-project'
-          info = json.loads(subprocess.check_output([
-              'gh', 'run', 'view', run, '--repo', repo,
-              '--json', 'headSha,status,conclusion']))
-          revision = subprocess.check_output([
-              'git', '-C', 'third_party/llvm-project', 'rev-parse', 'HEAD'], text=True).strip()
-          assert info == {'headSha': revision, 'status': 'completed',
-                          'conclusion': 'success'}, info
-          destination = Path(os.environ['RUNNER_TEMP']) / 'registration-llvm'
-          destination.mkdir()
-          subprocess.run(['gh', 'run', 'download', run, '--repo', repo,
-                          '--name', 'neverd-llvm-linux-x86_64',
-                          '--dir', str(destination)], check=True)
-          archive = destination / 'neverd-llvm-linux-x86_64.tar.xz'
-          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-          expected = archive.with_suffix('.xz.sha256').read_text().split()[0]
-          assert digest == expected, 'compiler archive hash differs'
-          with tarfile.open(archive) as package:
-              buildinfo = package.extractfile('neverd-llvm-linux-x86_64/BUILDINFO.txt').read().decode()
-              assert re.findall(r'^llvm_commit: (.+)$', buildinfo, re.M) == [revision], buildinfo
-              header = package.extractfile('neverd-llvm-linux-x86_64/include/llvm/MC/BinaryRewrite.h').read()
-              assert b'#define LLVM_NEVERD_X86_REGISTRATION_EH 1' in header
-              assert b'#define LLVM_NEVERD_X86_REGISTRATION_COOKIES 1' in header
-              assert b'#define LLVM_NEVERD_X86_REGISTRATION_GS 1' in header
-              assert b'#define LLVM_NEVERD_X86_CXX_HANDLER_RECEIPTS 1' in header
-          with open(os.environ['GITHUB_ENV'], 'a') as output:
-              output.write(f'REGISTRATION_LLVM_ARCHIVE_DIR={destination}\n')
-              output.write(f'REGISTRATION_LLVM_ARCHIVE_SHA256={digest}\n')
-          PY
+          header=third_party/llvm-project/llvm/include/llvm/MC/BinaryRewrite.h
+          for feature in REGISTRATION_EH REGISTRATION_COOKIES REGISTRATION_GS CXX_HANDLER_RECEIPTS; do
+            grep -Fx "#define LLVM_NEVERD_X86_${feature} 1" "$header"
+          done
       - name: Configure focused loader, IR and rewrite checks
         run: |
-          compiler_args=()
-          if [[ -n "${REGISTRATION_LLVM_ARCHIVE_DIR:-}" ]]; then
-            compiler_args+=(
-              "-DNEVERD_LLVM_PREBUILT_TAG=registration-ci-${GITHUB_RUN_ID}"
-              "-DNEVERD_LLVM_PREBUILT_BASE_URL=file://${REGISTRATION_LLVM_ARCHIVE_DIR}"
-              "-DNEVERD_LLVM_PREBUILT_SHA256=${REGISTRATION_LLVM_ARCHIVE_SHA256}"
-              "-DNEVERD_LLVM_PREBUILT_CACHE_DIR=${RUNNER_TEMP}/registration-llvm-cache")
-          fi
           cmake -S . -B build-windows-eh -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_BUILD_GUI=OFF \
+            -DNEVERD_BUILD_GUI=OFF \
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \
-            -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON \
-            "${compiler_args[@]}"
+            -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=ON
       - name: Build x86 and ARM32 exception owners
         run: |
           python scripts/build.py build-windows-eh --parallel 4 --target \
@@ -1323,14 +1273,14 @@ jobs:
             --gtest_filter='RegistrationMemberCallee.*' \
             --gtest_output=xml:build-windows-eh/evidence/member-contracts.xml
       - name: Verify source LLVM against native MSVC finally inputs
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           NEVERD_NONLOCAL_FINALLY_INPUTS: build-windows-eh/nonlocal-finally
         run: |
           build-windows-eh/bin/NeverDNativeFinallyInputTests \
             --gtest_output=xml:build-windows-eh/evidence/nonlocal-finally-source.xml
       - name: Reconstruct and execute native MSVC finally returns and jumps
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         run: |
           python -m unittest scripts.tests.test_windows_finally_image -v
           for profile in Od-no-gs Od-gs O2-no-gs O2-gs; do
@@ -1352,7 +1302,7 @@ jobs:
             --output build-windows-eh/evidence/callback-runtime \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Execute and relift realigned x86 catch callbacks
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         run: |
           python scripts/check_windows_registration_realigned.py \
             --test-binary build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
@@ -1375,7 +1325,7 @@ jobs:
             --output build-windows-eh/evidence/xcpt4-source \
             --wine-prefix "$RUNNER_TEMP/neverd-wine64-xcpt4"
       - name: Reconstruct and execute realigned value and reference catches
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         run: |
           python scripts/check_windows_registration_realigned_rewrite.py \
             --test-binary build-windows-eh/bin/NeverDWindowsRegistrationRealignedTests \
@@ -1384,7 +1334,7 @@ jobs:
             --output build-windows-eh/evidence/realigned-rewrite \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Reconstruct ordered value, reference and catch-all clauses
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1395,7 +1345,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/multiple-catch-rewrite
       - name: Reconstruct nested x86 tries, direct scalar throws and rethrows
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1406,7 +1356,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/nested-try-rewrite
       - name: Reconstruct trivial x86 C++ objects and reference rethrows
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1417,7 +1367,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/object-rewrite
       - name: Reconstruct x86 exception objects with observable destruction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1428,7 +1378,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/destructor-rewrite
       - name: Reconstruct x86 exception objects with destructor call graphs
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1439,7 +1389,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/destructor-graph-rewrite
       - name: Reconstruct x86 destructor graphs with scalar member results
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1450,7 +1400,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/destructor-result-rewrite
       - name: Reconstruct x86 members on live reference exception objects
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1461,7 +1411,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/reference-member-rewrite
       - name: Reconstruct x86 scalar stack arguments on live reference members
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1472,7 +1422,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/member-argument-rewrite
       - name: Reconstruct x86 exception objects with checked copy construction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1483,7 +1433,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/copy-rewrite
       - name: Reconstruct x86 throws with ordinary constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1494,7 +1444,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/initializer-rewrite
       - name: Reconstruct x86 throws through delegating constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1505,7 +1455,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/delegating-rewrite
       - name: Reconstruct x86 C++ entries across Microsoft calling conventions
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1516,7 +1466,7 @@ jobs:
             --runtime-libs build-windows-eh/cxx-source-inputs/runtime-libs \
             --output build-windows-eh/evidence/entry-rewrite
       - name: Re-lift trivial objects and reference rethrows
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1527,7 +1477,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/object-relift
       - name: Re-lift exception objects with observable destruction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1538,7 +1488,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/destructor-relift
       - name: Re-lift exception objects with destructor call graphs
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1549,7 +1499,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/destructor-graph-relift
       - name: Re-lift destructor graphs with scalar member results
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1560,7 +1510,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/destructor-result-relift
       - name: Re-lift x86 members on live reference exception objects
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1571,7 +1521,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/reference-member-relift
       - name: Re-lift x86 scalar stack arguments on live reference members
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1582,7 +1532,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/member-argument-relift
       - name: Re-lift exception objects with checked copy construction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1593,7 +1543,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/copy-relift
       - name: Re-lift x86 throws with ordinary constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1604,7 +1554,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/initializer-relift
       - name: Re-lift x86 throws through delegating constructors
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1615,7 +1565,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/delegating-relift
       - name: Re-lift and reconstruct generated x86 C++ entries
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1626,7 +1576,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/relift-rewrite
       - name: Re-lift generated catches with ordered local destruction
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         env:
           WINEARCH: win32
         run: |
@@ -1638,7 +1588,7 @@ jobs:
             --patch-binary build-windows-eh/bin/neverd \
             --output build-windows-eh/evidence/cleanup-relift
       - name: Execute strict generated EH4 and GS cookie contracts
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         run: |
           python scripts/check_windows_registration_cookie.py \
             --object build-windows-eh/evidence/eh4-cookie-frame.obj \
@@ -1677,7 +1627,7 @@ jobs:
             --gtest_filter=-WindowsRegistrationNative.InputPE32PreservesItsCheckedSourceContract:WindowsRegistrationCxxSource.*:RegistrationEntryABI.InputPE32*:RegistrationRelift.InputPE32* \
             --gtest_output=xml:build-windows-eh/evidence/native.xml
       - name: Reconstruct two generations of source C++ with ordered cleanups and reference effects
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         run: |
           python scripts/check_windows_registration_cxx_rewrite.py \
             --input-root build-windows-eh/cxx-source-inputs \
@@ -1686,7 +1636,7 @@ jobs:
             --output build-windows-eh/evidence/source-cxx \
             --wine-prefix "$RUNNER_TEMP/neverd-wine32"
       - name: Execute catch SavedESP overwrite and continuation-read probes
-        if: ${{ inputs.windows_eh_llvm_artifact_run != '' }}
+        if: ${{ inputs.windows_eh_rewrite }}
         run: |
           python scripts/check_windows_registration_cxx_rewrite.py \
             --input-root build-windows-eh/cxx-source-inputs \
@@ -1704,7 +1654,7 @@ jobs:
               result = ET.parse(root / (name + '.xml')).getroot()
               assert int(result.get('tests', '0')) > 0, name
               assert not result.findall('.//skipped'), name
-          if '${{ inputs.windows_eh_llvm_artifact_run }}':
+          if '${{ inputs.windows_eh_rewrite }}' == 'true':
               for profile in ('source-cxx', 'source-cxx-snapshot'):
                   for case in ('value', 'reference'):
                       result = ET.parse(root / profile / case / 'rewrite.xml').getroot()
@@ -1764,7 +1714,7 @@ jobs:
   windows-eh-native-replay:
     name: Windows EH (native PE32 replay)
     needs: windows-eh-focused
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && !inputs.windows_eh_protocol_only && (inputs.windows_eh_replay_artifact_run != '' || (needs.windows-eh-focused.result == 'success' && inputs.windows_eh_llvm_artifact_run != '')) }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.windows_eh_only && !inputs.windows_eh_protocol_only && (inputs.windows_eh_replay_artifact_run != '' || (needs.windows-eh-focused.result == 'success' && inputs.windows_eh_rewrite)) }}
     runs-on: windows-2025
     timeout-minutes: 25
     permissions:
@@ -1976,8 +1926,8 @@ jobs:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Initialize the decoder and production signatures
-        run: git submodule update --init --depth 1 third_party/capstone signatures
+      - name: Initialize LLVM, the decoder and production signatures
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone signatures
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -2013,7 +1963,7 @@ jobs:
           cmake -S . -B build-source-eh -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
             -DCMAKE_C_COMPILER_LAUNCHER="$COMPILER_LAUNCHER" -DCMAKE_CXX_COMPILER_LAUNCHER="$COMPILER_LAUNCHER" \
-            -DBUILD_TESTING=ON -DNEVERD_LLVM_PREBUILT=ON \
+            -DBUILD_TESTING=ON \
             -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF
           python scripts/build.py build-source-eh --config Release --parallel 4 \
             --target neverd copy_sigs "${{ matrix.owner }}" NeverDGoSourceEHTests

@@ -368,8 +368,7 @@ that names the same function.
 Prebuilt compilers without named-probe support diagnose that request in IR.
 Apple Clang's native-object profile can supply its own probe with an explicitly
 selected `--compiler-path`. The r6 compatibility profile pins its release tag
-and archive digest. Fresh builds use the source fork by default. Enabling
-`NEVERD_LLVM_PREBUILT` selects r7 unless the build pins another package.
+and archive digest. Current builds compile the LLVM submodule with NeverD.
 [Darwin stack probe and data-key lowering in the LLVM fork](https://github.com/NeverSight/llvm-project/pull/16).
 
 Direct calls through DA- and DB-signed function-pointer fields authenticate the

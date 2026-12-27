@@ -17,7 +17,7 @@ jobs:
   cef:
     name: Fixed CEF 120.2.7 resources (macOS arm64 reader)
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 150
     env:
       NEVERD_REQUIRE_CEF_RESOURCE_CORPUS: '1'
       NEVERD_CEF_REDIST_12027_X64: ${{ github.workspace }}/web-corpus/cef.redist.x64.120.2.7.nupkg
@@ -46,8 +46,6 @@ jobs:
         run: |
           cmake -S . -B build-web-qualification -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-            -DNEVERD_LLVM_PREBUILT=ON \
-            -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r4 \
             -DNEVERD_ENABLE_WEB_ANALYSIS=ON \
             -DNEVERD_ENABLE_WEB_JAVASCRIPT=ON \
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \

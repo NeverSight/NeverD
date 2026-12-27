@@ -20,7 +20,7 @@ jobs:
     name: C++ mobile (${{ matrix.os }})
     if: ${{ github.event.action != 'closed' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 150
     strategy:
       # Leave runner slots for the main builds in the shared organization pool.
       max-parallel: 1
@@ -76,7 +76,6 @@ jobs:
             -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DNEVERD_LLVM_PREBUILT=ON \
             -DNEVERD_BUILD_PLUGINS=OFF \
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DBUILD_TESTING=ON

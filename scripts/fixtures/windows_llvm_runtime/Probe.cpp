@@ -1,11 +1,11 @@
-//===- Probe.cpp - Prebuilt LLVM and host C++ runtime compatibility --------===//
+//===- Probe.cpp - Integrated LLVM and host C++ runtime compatibility ------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Link and execute the actual packaged LLVM consumers before a product build.
+/// Link and execute the integrated LLVM libraries before a product build.
 ///
 //===----------------------------------------------------------------------===//
 

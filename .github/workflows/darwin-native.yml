@@ -20,7 +20,7 @@ jobs:
   darwin-native:
     name: Darwin guests (${{ matrix.backend }}, x64)
     runs-on: ${{ matrix.backend == 'kvm' && 'ubuntu-24.04' || 'windows-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +34,7 @@ jobs:
 
       - name: Initialize the pinned decoder
         shell: bash
-        run: git submodule update --init --depth 1 third_party/capstone
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
 
       - name: Set up evidence tooling
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -81,7 +81,7 @@ jobs:
           cmake -S . -B build-darwin-native -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
-            -DNEVERD_LLVM_PREBUILT=ON -DBUILD_TESTING=ON \
+            -DBUILD_TESTING=ON \
             -DNEVERD_BUILD_SHARED=OFF -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DNEVERD_ENABLE_CPU_EMULATION=ON \
             -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \

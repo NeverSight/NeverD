@@ -21,7 +21,7 @@ test counts.
 ## NeverD-specific pitfalls
 
 - Trying `gh run download` for native binaries from `ci.yml`; none are uploaded.
-- Using prebuilt LLVM `ON` to declare an integrated-LLVM (`OFF`) failure fixed.
+- Using a different LLVM revision to declare a source-build failure fixed.
 - Reproducing only Debug when CI fails in optimized Release.
 - Varying CTest parallelism and `NEVERD_THREADS` together, then attributing the result to one.
 - Treating a Unicorn error as a host segfault, or treating in-process JIT code as a child program.

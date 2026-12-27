@@ -108,7 +108,7 @@ jobs:
         if: inputs.validation != 'probe'
         shell: bash
         run: |
-          git submodule update --init --depth 1 third_party/capstone
+          git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
       - name: Configure without Unicorn
         if: inputs.validation != 'probe'
         shell: bash
@@ -117,7 +117,6 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DNEVERD_LLVM_PREBUILT=ON \
             -DNEVERD_BUILD_SHARED=OFF -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DNEVERD_ENABLE_CPU_EMULATION=ON \
             -DNEVERD_ENABLE_DRIVER_EMULATION=OFF \

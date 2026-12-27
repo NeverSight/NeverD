@@ -203,7 +203,7 @@ Linux evidence from the development Mac uses Docker and an explicit Linux loader
 
 ```sh
 cmake -S . -B build-source -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON -DNEVERD_LLVM_PREBUILT=OFF \
+  -DBUILD_TESTING=ON \
   -DNEVERD_ENABLE_SEMANTIC_TESTS=ON \
   -DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=/path/to/clang
 cmake --build build-source --target NeverDSourcePatchTests \

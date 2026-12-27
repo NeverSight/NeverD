@@ -434,7 +434,6 @@ if(TARGET neverd_shared)
     ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
   target_compile_definitions(NeverDSourcePatchTests PRIVATE
     NEVERD_TEST_CLANG="${NEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE}"
-    NEVERD_TEST_PREBUILT_LLVM=$<BOOL:${NEVERD_LLVM_PREBUILT}>
     NEVERD_TEST_CLI="$<TARGET_FILE:neverd>")
   add_dependencies(NeverDSourcePatchTests neverd)
   add_neverd_unittest(NeverDObjCRuntimeSourceTests

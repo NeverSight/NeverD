@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
+<!-- i18n-source: 82411f5d745d5a486add29a26fc15eb54ff156e668fa979172193af88be23855 -->
 
 <div align="center">
 
@@ -174,7 +174,7 @@ macOS CLI 套件目前未簽署。如果 Gatekeeper 阻止執行 `neverd`，請�
 
 **環境需求：** CMake ≥ 3.20 · Ninja · 支援 C++20 的編譯器 · Git 子模組（包含 LLVM fork 與 Capstone）
 
-首次設定時會在本機建置 LLVM fork，通常耗時 30–60 分鐘，後續建置為增量建置。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 與 `debug` 三種預設組態。若要略過 LLVM 建置，請使用[預編譯 LLVM 套件](prebuilt-llvm.md)，並加上 `-DNEVERD_LLVM_PREBUILT=ON`。
+首次建置時，NeverD 會一併編譯 LLVM 子模組，通常耗時 30–60 分鐘，後續建置為增量建置。`CMakePresets.json` 提供 `release`、`relwithdebinfo` 與 `debug` 三種預設組態。
 
 | 產出 | 說明 |
 |------|------|
@@ -196,7 +196,6 @@ cmake --build build --target check-neverd
 
 | CMake 選項 | 預設值 | 說明 |
 |------------|--------|------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | 使用預編譯 LLVM 套件，而不是建置 LLVM fork |
 | `NEVERD_BUILD_SHARED` | `ON` | 建置 `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | 內嵌 CPython 3.10+ 的外掛支援 |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | 建置範例外掛 |

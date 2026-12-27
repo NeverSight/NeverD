@@ -1,6 +1,6 @@
 **Languages**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
+<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
 
 # NeverD への貢献
 
@@ -160,36 +160,12 @@ SDK を使用し、コンポーネントのアーカイブもリンクするク�
 
 ネイティブ検証、無効化比較、互換範囲は[高速化検証](../testing.md#acceleration-libraries)を参照してください。
 
-<!-- i18n-section: prebuilt-llvm -->
-### macOS のプリビルド LLVM
-
-Apple Silicon のコントリビューターは LLVM fork のローカルビルドを省略できます。
-
-```bash
-cmake -S . -B build-release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON \
-  -DNEVERD_LLVM_PREBUILT=ON
-python scripts/build.py build-release --parallel
-```
-
-CMake はリポジトリで設定されたリリースパッケージをダウンロードし、SHA-256 を
-検証して、以後のビルドで展開済みユーザーキャッシュを再利用します。プリビルド
-チャネルは macOS arm64 のみをサポートします。Intel Mac とユニバーサルビルドは
-デフォルトのローカル LLVM ビルドを使用してください。`NEVERD_LLVM_PREBUILT_TAG`、
-ミラー URL、キャッシュディレクトリ、明示的なチェックサムなどの高度な上書きは
-`cmake/NeverDLLVMPrebuilt.cmake` に記載されています。
-
-r6 を使い続けるには、`NEVERD_LLVM_PREBUILT_TAG` に `neverd-llvm-v23.0.0-r6` を、
-`NEVERD_LLVM_PREBUILT_SHA256` にホスト用アーカイブの SHA-256 ダイジェストを指定します。
-このパッケージは X86、ARM、AArch64 のコード生成に対応し、arm64e も扱えます。
-MIPS オブジェクトファイルの生成には、r8 などの MIPS バックエンドを含むパッケージか、
-ソースからビルドした LLVM が必要です。
+<!-- i18n-section: llvm-source -->
+### LLVM
 
 LLVM の修正は [NeverSight LLVM fork](https://github.com/NeverSight/llvm-project) で管理します。
 まず fork にコミットしてマージし、NeverD の LLVM サブモジュールのリビジョンを更新します。
 統合ビルドはそのソースを直接コンパイルします。NeverD に LLVM パッチファイルやビルドディレクトリのソース上書きを追加しないでください。
-同じ動作を検証するには、修正済み fork からプリビルドパッケージを再構築する必要があります。
 
 <!-- i18n-section: workflow -->
 ## ブランチとプルリクエストの流れ

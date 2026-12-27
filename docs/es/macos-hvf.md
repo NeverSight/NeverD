@@ -1,6 +1,6 @@
 **Idiomas**: [English](../macos-hvf.md) | [简体中文](../zh-CN/macos-hvf.md) | [繁體中文](../zh-TW/macos-hvf.md) | [日本語](../ja/macos-hvf.md) | [한국어](../ko/macos-hvf.md) | [Français](../fr/macos-hvf.md) | [Deutsch](../de/macos-hvf.md) | [Español](macos-hvf.md) | [Italiano](../it/macos-hvf.md) | [Русский](../ru/macos-hvf.md) | [العربية](../ar/macos-hvf.md)
 
-<!-- i18n-source: c6842dbcde7494478da5d1a0035e88fb073d2764b43e2a30400a470727685ec4 -->
+<!-- i18n-source: 10eb76a1b44729e1257cc6322db3c2bf41bd9cd67069728b3ddad316a8c5c126 -->
 
 [← Índice de documentación](README.md)
 
@@ -47,7 +47,7 @@ python3 scripts/run_native_cpu_ci.py --build build-hvf \
   --evidence build-hvf/native-evidence --require-hvf
 ```
 
-Apple Silicon puede usar `-DNEVERD_LLVM_PREBUILT=ON`. El [workflow HVF](../../.github/workflows/hvf.yml) ahora solo selecciona `self-hosted, macOS, ARM64, hvf` y verifica la arquitectura del anfitrión. Exige crear y destruir una VM/vCPU real antes de LLVM. `probe` comprueba disponibilidad, `transport` el transporte, `darwin` todas las cargas Darwin coincidentes y `full` transporte más validaciones completas de CPU y Darwin. Se eliminaron las opciones Intel; sus procedimientos posteriores son históricos y están suspendidos. Debe existir un runner ARM64 propio.
+El [workflow HVF](../../.github/workflows/hvf.yml) ahora solo selecciona `self-hosted, macOS, ARM64, hvf` y verifica la arquitectura del anfitrión. Exige crear y destruir una VM/vCPU real antes de LLVM. `probe` comprueba disponibilidad, `transport` el transporte, `darwin` todas las cargas Darwin coincidentes y `full` transporte más validaciones completas de CPU y Darwin. Se eliminaron las opciones Intel; sus procedimientos posteriores son históricos y están suspendidos. Debe existir un runner ARM64 propio.
 
 Se requieren 17 pruebas de transporte ARM64 o 14 Intel, y 29 o 22 comprobaciones obligatorias en la validación CPU completa. Se cubren estado completo, privilegios, permisos, cruces de página, alias, cambios de CPU, reversión, cancelación y reintentos. Intel prueba CR8 antes de la compilación grande. Los artefactos conservan inventario, revisión, anfitrión, resultados e intentos separados. [GitHub](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners) considera experimental la virtualización anidada; conviene mantener un Mac nativo dedicado.
 

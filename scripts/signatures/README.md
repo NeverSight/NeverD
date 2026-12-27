@@ -187,8 +187,7 @@ To install it:
    regenerated database attributable to a known generator.
 
 The workflow follows the producer/publisher shape the binary corpus uses. A
-`sigmaker` job builds the generator once against the published prebuilt LLVM
-package, so a signature run does not rebuild the compiler fork. A matrix of
+`sigmaker` job builds the generator and the LLVM submodule once. A matrix of
 `produce` jobs then builds each toolchain's unwinder — GCC's, LLVM's, the
 mingw cross runtime, Rust's — runs the driver, and uploads one `.pat` tree per
 leg as an artifact. A final `publish` job merges the trees and commits them,

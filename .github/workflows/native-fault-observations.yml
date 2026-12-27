@@ -39,7 +39,7 @@ jobs:
   windows-alignment:
     name: Temporary Windows alignment owner reproduction
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 150
     env:
       SCCACHE_GHA_ENABLED: 'true'
     steps:
@@ -49,7 +49,7 @@ jobs:
           submodules: false
       - name: Initialize pinned dependency
         shell: bash
-        run: git submodule update --init --depth 1 third_party/capstone
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
           version: 'v0.16.0'
@@ -70,8 +70,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
             -DBUILD_TESTING=ON -DNEVERD_BUILD_SHARED=OFF \
             -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_CPU_EMULATION=ON \
-            -DNEVERD_ENABLE_DRIVER_EMULATION=ON -DNEVERD_EMULATION_BACKEND_UNICORN=OFF \
-            -DNEVERD_LLVM_PREBUILT=ON
+            -DNEVERD_ENABLE_DRIVER_EMULATION=ON -DNEVERD_EMULATION_BACKEND_UNICORN=OFF
           python scripts/build.py build-alignment-probe --target NeverDWindowsProcessTests --parallel 4 --verbose > build-alignment-probe/build.txt 2>&1
       - name: Observe identical PE through native launch boundaries
         shell: python

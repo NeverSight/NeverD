@@ -65,7 +65,7 @@ ARCHITECTURE_CAPABILITY_TOKENS = {
 GUIDE_STEMS = ("evm", "sbf", "android", "ios")
 MACOS_GUIDE_STEMS = ("macos-hvf", "darwin-emulation")
 CONDENSED_GUIDE_STEMS = (
-    "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
+    "mips", "riscv-powerpc", "jvm-recovery", "signature-selection",
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "harness-tools",
     "harness-architecture", "analysis-sections",
@@ -741,7 +741,6 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "mips": ("README.md", "project.md"),
     "riscv-powerpc": ("project.md",),
     "jvm-recovery": ("README.md", "project.md"),
-    "prebuilt-llvm": ("project.md",),
     "signature-selection": ("project.md",),
     "process-plugin-sdk": ("README.md",),
     "lua-recovery": ("project.md",),
@@ -827,15 +826,6 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "neverd_free_string", "jvm_recover", "max_member_bytes", "max_expanded_bytes",
         "max_method_work",
         "max_job_items", "unittests/jvm/fixtures", "qualify.py", "qualify_behavior.py",
-    ),
-    "prebuilt-llvm": (
-        "-DNEVERD_LLVM_PREBUILT=ON", "neverd-llvm-v23.0.0-r26",
-        "cmake/NeverDLLVMPrebuilt.cmake", "NEVERD_LLVM_PREBUILT_CACHE_DIR",
-        "NEVERD_LLVM_PREBUILT_SHA256", "BUILDINFO.txt", ".sha256", "use_prebuilt_llvm",
-        "overwrite_existing_assets", "scripts/audit_prebuilt_llvm_release.py",
-        "neverd-llvm-macos-arm64.tar.xz", "neverd-llvm-linux-x86_64.tar.xz",
-        "neverd-llvm-windows-x64.zip", "gh workflow run neverd-release.yml",
-        "-f release_tag=neverd-llvm-v23.0.0-r27",
     ),
     "signature-selection": (
         "neverd sigs INPUT --auto --sig-base signatures", "SignatureDB", "--sig-file",

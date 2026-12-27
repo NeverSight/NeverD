@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
+<!-- i18n-source: 82411f5d745d5a486add29a26fc15eb54ff156e668fa979172193af88be23855 -->
 
 <div align="center">
 
@@ -174,7 +174,7 @@ macOS の CLI パッケージは現在署名されていません。Gatekeeper �
 
 **必要なもの：** CMake ≥ 3.20 · Ninja · C++20 コンパイラ · Git サブモジュール（LLVM フォークと Capstone を含む）
 
-最初の configure ではローカルで LLVM フォークをビルドするため、30〜60 分かかることがよくあります。以降のビルドは増分ビルドです。`CMakePresets.json` のプリセットは `release`、`relwithdebinfo`、`debug` です。LLVM のビルドを省くには、[ビルド済み LLVM パッケージ](prebuilt-llvm.md)を `-DNEVERD_LLVM_PREBUILT=ON` と組み合わせて使います。
+初回ビルドでは NeverD と一緒に LLVM フォークをソースからコンパイルするため、30〜60 分かかることがよくあります。以降のビルドは増分ビルドです。`CMakePresets.json` のプリセットは `release`、`relwithdebinfo`、`debug` です。
 
 | 成果物 | 説明 |
 |--------|------|
@@ -196,7 +196,6 @@ cmake --build build --target check-neverd
 
 | CMake オプション | 既定値 | 説明 |
 |------------------|--------|------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | LLVM フォークをビルドせず、ビルド済み LLVM パッケージを使う |
 | `NEVERD_BUILD_SHARED` | `ON` | `libneverd` をビルドする |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | CPython 3.10+ のプラグインサポートを組み込む |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | サンプルプラグインをビルドする |

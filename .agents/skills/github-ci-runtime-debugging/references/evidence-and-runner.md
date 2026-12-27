@@ -39,8 +39,8 @@ Core dumps may contain sensitive process data. Upload only what is needed and on
 appropriately protected workflow run.
 
 Keep sanitizer builds separate from `build-ci`. The documented SBF ASan/UBSan profile in
-`docs/testing.md` uses prebuilt LLVM, requires `-fno-rtti`, and has a stated integration-test
-packaging boundary; do not generalize it blindly to the integrated-LLVM Release shard.
+`docs/testing.md` instruments the LLVM submodule as well as NeverD. Do not generalize its
+results to the Release shard.
 
 ## Step 8: Use a real runner only when needed
 

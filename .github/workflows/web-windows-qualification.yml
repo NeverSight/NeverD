@@ -17,7 +17,7 @@ jobs:
   windows:
     name: Native Windows x64 and relocated product
     runs-on: windows-2025-vs2026
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       SCCACHE_GHA_ENABLED: 'true'
     defaults:
@@ -25,8 +25,8 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Select source dependencies for this prebuilt LLVM profile
-        run: git submodule update --init --depth 1 third_party/capstone
+      - name: Initialize the pinned LLVM and Capstone sources
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/capstone
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
@@ -36,7 +36,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $Pins = Get-Content cmake/web-product-dependencies.json -Raw | ConvertFrom-Json
           if ([version]$env:VCToolsVersion -lt [version]$Pins.toolchain.msvc_toolset_minimum) {
-            throw 'The selected MSVC runtime is older than the pinned LLVM producer'
+            throw 'The selected MSVC runtime is below the web product minimum'
           }
           $Frontend = & clang-cl --version
           $Frontend
@@ -91,12 +91,9 @@ jobs:
           $Candidates = @(Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64') -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'msvcp140.dll') })
           if ($Candidates.Count -ne 1) { throw 'Require one matching x64 CRT in the selected toolset' }
           $CRT = $Candidates[0].FullName
-          cmake -S . -B build-web-windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF -DNEVERD_ENABLE_Z3=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=ON -DNEVERD_BUILD_WEB_MCP=ON -DNEVERD_ENABLE_WEB_ANALYSIS=ON -DNEVERD_ENABLE_WEB_ASAR=ON -DNEVERD_ENABLE_WEB_JAVASCRIPT=ON -DNEVERD_BUILD_WEB_PRODUCT=ON -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "-DICU_ROOT=$ICU" "-DCMAKE_PREFIX_PATH=$Prefix" "-DNEVERD_WEB_BROTLI_ROOT=$Prefix" "-DNEVERD_MSVC_REDIST_DIRECTORY=$CRT" -DZLIB_USE_STATIC_LIBS=ON
-          $Cache = Get-Content build-web-windows/CMakeCache.txt
-          $LLVM = ($Cache | Select-String '^LLVM_DIR:PATH=').Line.Substring(14)
-          cmake -S scripts/fixtures/windows_llvm_runtime -B build-llvm-runtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl "-DLLVM_DIR=$LLVM"
-          cmake --build build-llvm-runtime --parallel 2
-          & "$PWD/build-llvm-runtime/neverd-llvm-runtime-probe.exe"
+          cmake -S . -B build-web-windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF -DNEVERD_ENABLE_Z3=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_DRIVER_EMULATION=OFF -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF -DNEVERD_ENABLE_BINARY_CORPUS_TESTS=OFF -DNEVERD_BUILD_GUI=OFF -DNEVERD_BUILD_WORKER=ON -DNEVERD_BUILD_WEB_MCP=ON -DNEVERD_ENABLE_WEB_ANALYSIS=ON -DNEVERD_ENABLE_WEB_ASAR=ON -DNEVERD_ENABLE_WEB_JAVASCRIPT=ON -DNEVERD_BUILD_WEB_PRODUCT=ON -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "-DICU_ROOT=$ICU" "-DCMAKE_PREFIX_PATH=$Prefix" "-DNEVERD_WEB_BROTLI_ROOT=$Prefix" "-DNEVERD_MSVC_REDIST_DIRECTORY=$CRT" -DZLIB_USE_STATIC_LIBS=ON
+          python scripts/build.py build-web-windows --target neverd-llvm-runtime-probe --parallel 4
+          & "$PWD/build-web-windows/bin/neverd-llvm-runtime-probe.exe"
           python scripts/build.py build-web-windows --target NeverDWebArtifactTests --parallel 4
           Copy-Item "$ICU/bin64/icuuc77.dll", "$ICU/bin64/icudt77.dll" build-web-windows/bin
           ctest --test-dir build-web-windows/unittests/web --output-on-failure --no-tests=error --parallel 4 -R '^Web(WindowsHost|PathPolicy|Artifacts|Asar)\.'

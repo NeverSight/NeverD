@@ -91,7 +91,7 @@ commit's list:
 ## Reading CI
 
 - `ci.yml` is dispatch-only. Dispatch on a `ci/` ref equal to the pushed
-  commit with `-f use_prebuilt_llvm=true`; never edit the workflow on a
+  commit; never edit the workflow on a
   throwaway branch.
 - Linux runners are AMD or Intel at random, and 21 x86 legacy native tests
   fail on AMD only; compare failing names with the last run on the same CPU

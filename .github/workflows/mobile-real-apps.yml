@@ -125,7 +125,7 @@ jobs:
     name: Build NeverD (linux-x86_64)
     needs: trigger
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -142,7 +142,6 @@ jobs:
           cmake -S . -B build-real-apps -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DNEVERD_LLVM_PREBUILT=ON \
             -DNEVERD_BUILD_PLUGINS=OFF \
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DBUILD_TESTING=OFF
@@ -195,7 +194,7 @@ jobs:
     name: Build NeverD (macos-arm64)
     needs: trigger
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -215,7 +214,6 @@ jobs:
           cmake -S . -B build-real-apps -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DNEVERD_LLVM_PREBUILT=ON \
             -DNEVERD_BUILD_PLUGINS=OFF \
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
             -DBUILD_TESTING=OFF

@@ -1,6 +1,6 @@
 **语言**: [English](../../CONTRIBUTING.md) | [简体中文](CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 98d2435667c558facf22279263ca5c8b59df90ec34bc10bb4de7a69aabbcd3d0 -->
+<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
 
 # 为 NeverD 做贡献
 
@@ -145,33 +145,12 @@ worker，检查其 8 MiB 栈，绝不构建或加载 `tbbmalloc` 及其分配器
 
 原生测试、关闭选项比较及调度器兼容范围见[加速验证](../testing.md#acceleration-libraries)。
 
-<!-- i18n-section: prebuilt-llvm -->
-### macOS 上的预编译 LLVM
-
-Apple Silicon 贡献者可以避免在本地编译 LLVM fork：
-
-```bash
-cmake -S . -B build-release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON \
-  -DNEVERD_LLVM_PREBUILT=ON
-python scripts/build.py build-release --parallel
-```
-
-CMake 会下载仓库配置的发布包，校验 SHA-256，并在后续构建中复用已解压的
-用户缓存。预编译通道仅支持 macOS arm64；Intel Mac 和通用二进制构建必须
-使用默认的本地 LLVM 构建。`NEVERD_LLVM_PREBUILT_TAG`、镜像 URL、缓存目录
-和显式校验和等高级覆盖项记录在 `cmake/NeverDLLVMPrebuilt.cmake` 中。
-
-要继续使用 r6，将 `NEVERD_LLVM_PREBUILT_TAG` 设为 `neverd-llvm-v23.0.0-r6`，
-并将 `NEVERD_LLVM_PREBUILT_SHA256` 设为对应主机发布包的 SHA-256 摘要。
-该包支持 X86、ARM 和 AArch64 代码生成，包括 arm64e。生成 MIPS 对象文件需要
-包含 MIPS 后端的发布包（如 r8），或从源码构建 LLVM。
+<!-- i18n-section: llvm-source -->
+### LLVM
 
 LLVM 修复应在 [NeverSight LLVM fork](https://github.com/NeverSight/llvm-project) 中维护。
 先将修复提交并合并到 fork，再更新 NeverD 的 LLVM 子模块版本。
 集成构建直接编译该源码，不要在 NeverD 中添加 LLVM patch 文件或构建目录源码覆盖层。
-预编译包需要从修正后的 fork 重新构建，才能验证相同的行为。
 
 <!-- i18n-section: workflow -->
 ## 分支与拉取请求流程

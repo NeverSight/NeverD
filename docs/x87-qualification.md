@@ -182,9 +182,8 @@ or arbitrary program, or complete architectural/formal equivalence.
 
 Use the commands in [testing](testing.md), the strict recorders under `scripts/`,
 and the manually dispatched `x87-portable-generated.yml` workflow. Builds use
-`scripts/build.py` with actual verified NeverSight fork snapshots. Linux AArch64
-builds the pinned repository LLVM revision from source because the pinned
-prebuilt package set has no ARM archive. Each record retains the actual compiler
+`scripts/build.py` with actual verified NeverSight fork snapshots. All hosts
+build the pinned LLVM submodule from source. Each record retains the actual compiler
 version and hashes, rather than assuming that a major-version label identifies
 one compiler binary.
 

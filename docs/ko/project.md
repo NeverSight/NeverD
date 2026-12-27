@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
+<!-- i18n-source: 82411f5d745d5a486add29a26fc15eb54ff156e668fa979172193af88be23855 -->
 
 <div align="center">
 
@@ -174,7 +174,7 @@ macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `n
 
 **요구 사항:** CMake ≥ 3.20 · Ninja · C++20 컴파일러 · Git 서브모듈(LLVM 포크와 Capstone 포함)
 
-처음 구성할 때 LLVM 포크를 로컬에서 빌드하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다. LLVM 빌드를 건너뛰려면 [사전 빌드된 LLVM 패키지](prebuilt-llvm.md)를 `-DNEVERD_LLVM_PREBUILT=ON`과 함께 사용하세요.
+NeverD를 처음 빌드할 때 LLVM 포크도 소스에서 함께 컴파일하며, 보통 30–60분이 걸립니다. 이후 빌드는 증분 빌드입니다. `CMakePresets.json`의 프리셋은 `release`, `relwithdebinfo`, `debug`입니다.
 
 | 산출물 | 설명 |
 |--------|------|
@@ -196,7 +196,6 @@ cmake --build build --target check-neverd
 
 | CMake 옵션 | 기본값 | 설명 |
 |------------|--------|------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | LLVM 포크를 빌드하는 대신 사전 빌드된 LLVM 패키지를 사용 |
 | `NEVERD_BUILD_SHARED` | `ON` | `libneverd` 빌드 |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | CPython 3.10+ 플러그인 지원 내장 |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | 예제 플러그인 빌드 |

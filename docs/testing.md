@@ -6662,8 +6662,7 @@ scalar functions unchanged; it does not establish that every Go pseudocode
 construct is directly compilable. Missing compilers remain explicit local
 skips and are failures in the main CI outcome audit.
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for clone, build-profile, and macOS
-prebuilt-LLVM guidance.
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for clone and build-profile guidance.
 
 ## Structural binary comparison
 
@@ -7118,9 +7117,9 @@ cmake --build build-compression --parallel 4
 ctest --test-dir build-compression --output-on-failure --no-tests=error
 ```
 
-Supply `-DLLVM_DIR=/path/to/lib/cmake/llvm` to include the real prebuilt LLVM
-consumer and `ProjectDatabaseTest.*`. Stale `ZLIB_LIBRARY_RELEASE` and
-`ZLIB_INCLUDE_DIR` cache entries must not replace the bundled provider. Also
+Run `ProjectDatabaseTest.*` through `NeverDProjectDatabaseTests` in the
+integrated build. Stale `ZLIB_LIBRARY_RELEASE` and `ZLIB_INCLUDE_DIR` cache
+entries must not replace the bundled provider. Also
 configure with `Ninja Multi-Config` and build/test both `--config Debug` and
 `--config Release` (`ctest -C` selects the test configuration). For integrated
 LLVM, verify that source configuration retains zlib and resolves its archive
@@ -12501,8 +12500,7 @@ runtime hashes, and retained raw state. On x64 it requires 5,760 original
 comparisons. The manual `x87-portable-generated.yml` workflow runs those hosts
 separately. This recorder supplies generated-program evidence; the workflow's
 separate translation, cross-host arithmetic and measurement steps have their
-own records. A pinned Linux AArch64 LLVM package is unavailable, so that lane
-builds the repository's exact LLVM revision from source.
+own records. Both hosts build the pinned LLVM submodule from source.
 
 `NeverDX87TranslationRuntimeTests` checks transactional named-extension import
 and export, full payload/provenance preservation, completion and scalar latches,
@@ -21032,9 +21030,8 @@ Original-corpus and callback-only runs remain distinct evidence. Missing Wine,
 compiler receipts or skipped reconstruction cannot count as a pass.
 
 The `ci.yml` `windows_eh_only` profile runs the x86 original/callback probes
-and ARM32 cross-target PE checks. Supplying `windows_eh_llvm_artifact_run` adds
-all source reconstruction runs using a successful compiler build whose commit,
-archive checksum and BUILDINFO match the checked-out LLVM submodule. It also
+and ARM32 cross-target PE checks. Setting `windows_eh_rewrite` to `true` adds
+all source reconstruction runs using the integrated LLVM submodule. It also
 executes strict EH4 cookie probes with and without GS, requiring rejection after
 cookie corruption. A dependent Windows job replays the same hashed EXEs with
 the native CRT. Wine callback execution and native Windows replay are recorded
@@ -21508,9 +21505,7 @@ remain deterministic and offline.
 ### Solana SBF sanitizer profile
 
 Use a separate build directory so sanitizer flags cannot contaminate the
-normal integrated-LLVM build. The prebuilt NeverD LLVM package has RTTI
-disabled, so standalone consumers must add `-fno-rtti` as well as the sanitizer
-flags:
+normal build. Compile the LLVM submodule with the same sanitizer flags as NeverD:
 
 ```bash
 cmake -S . -B build-sbf-asan-ubsan -G Ninja \
@@ -21518,9 +21513,8 @@ cmake -S . -B build-sbf-asan-ubsan -G Ninja \
   -DBUILD_TESTING=ON \
   -DNEVERD_BUILD_PLUGINS=OFF \
   -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF \
-  -DLLVM_DIR=/path/to/neverd-llvm/lib/cmake/llvm \
   -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \
-  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer -fno-rtti' \
+  -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \
   -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined' \
   -DCMAKE_SHARED_LINKER_FLAGS='-fsanitize=address,undefined'
 ```
@@ -21529,8 +21523,7 @@ Build and run the focused SBF targets listed below with
 `ASAN_OPTIONS=abort_on_error=1:detect_leaks=0:strict_string_checks=1` and
 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. macOS ASan does not support
 LeakSanitizer, hence the explicit `detect_leaks=0`; use a Linux sanitizer shard
-for leak coverage. The pinned, revisioned prebuilt package includes the NeverD
-LLVM fork's `llvm/MC/BinaryRewrite.h`, so `NeverDSBFIntegrationTests` runs in
+for leak coverage. The LLVM submodule includes `llvm/MC/BinaryRewrite.h`, so `NeverDSBFIntegrationTests` runs in
 the same fail-fast ASan/UBSan profile. Release evidence records named targets
 and their results rather than a brittle aggregate case count.
 
@@ -22612,7 +22605,7 @@ WHP host failures during capability queries, partition/virtual-CPU setup, regist
 
 `NEVERD_ENABLE_SEMANTIC_TESTS` defaults to `ON` and controls the test group in `unittests/semantic`, including its aggregate runners. To build native CPU tests without Unicorn, keep `BUILD_TESTING=ON` and set both `NEVERD_ENABLE_SEMANTIC_TESTS=OFF` and `NEVERD_EMULATION_BACKEND_UNICORN=OFF`. The native KVM/WHP tests remain available, including Windows ARM64/MSVC builds with suitable SDK headers. Enabling Unicorn on Windows ARM64 still requires an ARM64 LLVM-MinGW toolchain. This build separation does not establish native ARM64 runtime coverage.
 
-The native-only CI checkout initializes pinned Capstone sources and uses the verified prebuilt LLVM package. With `NEVERD_ENABLE_SEMANTIC_TESTS=OFF` and the Unicorn adapter disabled, its CPU owners configure, build and link without Unicorn sources. Signatures and the external corpus are not dependencies of these owners. Default CI keeps the complete semantic test group enabled.
+The native-only CI checkout initializes the pinned Capstone and LLVM sources and builds both with NeverD. With `NEVERD_ENABLE_SEMANTIC_TESTS=OFF` and the Unicorn adapter disabled, its CPU owners configure, build and link without Unicorn sources. Signatures and the external corpus are not dependencies of these owners. Default CI keeps the complete semantic test group enabled.
 
 The `ci.yml` manual profile `native_cpu_only` selects Windows x64 with `native_cpu_backend=whp` (the default), or Ubuntu x64 with `native_cpu_backend=kvm`. `NativeCPUTests.def` shares CPU/process requirements while declaring transport-specific owners and cases separately. `run_native_cpu_ci.py --require-whp` or `--require-kvm` validates the host, builds every owner before CTest and retains inventory, JUnit, logs and outcome counts. Missing or skipped mandatory cases fail even when CTest exits successfully. CI disables Unicorn; `--with-drivers` requires the same original/rebased corpus on the selected transport. Compilation and setup probes do not establish guest execution or ARM64 acceptance. The Ubuntu profile uses the signed upstream Clang/LLD 21 packages; Clang 18/19 CR8 declarations conflict with the pinned WDK headers. Native Linux acceptance uses CMake 4.2.3. `NeverDNativeDriverTests` selects `NO_PRETTY_VALUES` so CTest retains declared case names independently of diagnostic parameter rendering.
 

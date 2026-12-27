@@ -154,18 +154,18 @@ jobs:
             -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
             -DLLVM_PARALLEL_LINK_JOBS=1 "${args[@]}"
           cmake --build build-tools --parallel 4 --target clang llc llvm-mc llvm-ar llvm-objdump llvm-readobj lld
-      - name: Build the native CLI with the published fork SDK
+      - name: Build the native CLI with the pinned LLVM sources
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: |
-          git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
+          git submodule update --init --depth 1 third_party/llvm-project third_party/capstone signatures third_party/unicorn
           args=()
           if [[ "$RUNNER_OS" == Linux ]]; then
             args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14')
           fi
           cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_CPU_EMULATION=OFF \
+            -DBUILD_TESTING=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF \
             -DNEVERD_ENABLE_WEB_ANALYSIS=OFF "${args[@]}"
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
       - name: Relink and verify each ABI in both byte orders
@@ -175,6 +175,7 @@ jobs:
           mkdir -p products
           git rev-parse HEAD > products/neverd.txt
           git rev-parse HEAD:third_party/llvm-project > products/llvm.txt
+          test "$(git -C third_party/llvm-project rev-parse HEAD)" = "$(cat products/llvm.txt)"
           build-tools/bin/clang$suffix --version | tee products/clang.txt
           build-tools/bin/ld.lld$suffix --version | tee products/linker.txt
           grep -F "$LLVM_FORK_URL $(cat products/llvm.txt)" products/linker.txt
@@ -183,11 +184,6 @@ jobs:
           revision = Path("products/llvm.txt").read_text().strip()
           assert revision in Path("products/clang.txt").read_text()
           assert revision in Path("products/linker.txt").read_text()
-          cache = Path("build-check/CMakeCache.txt").read_text()
-          llvm_dir = next(row.split("=", 1)[1] for row in cache.splitlines() if row.startswith("LLVM_DIR:PATH="))
-          info = (Path(llvm_dir).parents[2] / "BUILDINFO.txt").read_text()
-          assert f"llvm_commit: {revision}" in info, info
-          Path("products/BUILDINFO.txt").write_text(info)
           PY
           live=()
           if [[ "$RUNNER_OS" == Linux ]]; then live+=(--live-programs); fi

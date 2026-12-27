@@ -178,36 +178,13 @@ as unsupported and discourages them for general use.
 See [acceleration validation](docs/testing.md#acceleration-libraries) for
 native tests, opt-out comparisons and the scheduler compatibility limits.
 
-<!-- i18n-section: prebuilt-llvm -->
-### Prebuilt LLVM on macOS
-
-Apple Silicon contributors can avoid compiling the LLVM fork locally:
-
-```bash
-cmake -S . -B build-release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=ON \
-  -DNEVERD_LLVM_PREBUILT=ON
-python scripts/build.py build-release --parallel
-```
-
-CMake downloads the repository's configured release package, verifies its
-SHA-256 checksum, and reuses the extracted user cache on later builds. The
-prebuilt channel supports macOS arm64 only. Intel Macs and universal builds
-must use the default local LLVM build. Advanced overrides such as
-`NEVERD_LLVM_PREBUILT_TAG`, mirror URL, cache directory, and an explicit
-checksum are documented in `cmake/NeverDLLVMPrebuilt.cmake`. To retain r6,
-set `NEVERD_LLVM_PREBUILT_TAG` to `neverd-llvm-v23.0.0-r6` and set
-`NEVERD_LLVM_PREBUILT_SHA256` to its archive digest for your host. This package
-supports X86, ARM and AArch64 code generation, including arm64e. MIPS object
-emission requires a package that includes the MIPS backend, such as r8, or
-a source build.
+<!-- i18n-section: llvm-source -->
+### LLVM
 
 LLVM fixes belong in the [NeverSight LLVM fork](https://github.com/NeverSight/llvm-project).
 Commit and merge them there, then update NeverD's LLVM submodule revision.
 Integrated builds compile that source directly; do not add LLVM patch files or
-build-directory source overlays to NeverD. Prebuilt packages must be rebuilt
-from the corrected fork before they can qualify the same behavior.
+build-directory source overlays to NeverD.
 
 <!-- i18n-section: workflow -->
 ## Branch and pull-request workflow

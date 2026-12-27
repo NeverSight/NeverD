@@ -172,7 +172,7 @@ An interactive `neverd update` prints the same path to stderr after the portable
 
 **Requirements:** CMake ≥ 3.20 · Ninja · a C++20 compiler · Git submodules (including the LLVM fork and Capstone)
 
-The first configure builds the LLVM fork locally, which often takes 30–60 minutes; later builds are incremental. The presets in `CMakePresets.json` are `release`, `relwithdebinfo` and `debug`. To skip the LLVM build, use a [prebuilt LLVM package](docs/prebuilt-llvm.md) with `-DNEVERD_LLVM_PREBUILT=ON`.
+The first build compiles the LLVM submodule together with NeverD and often takes 30–60 minutes. Later builds are incremental. The presets in `CMakePresets.json` are `release`, `relwithdebinfo` and `debug`.
 
 | Output | Description |
 |--------|-------------|
@@ -194,7 +194,6 @@ cmake --build build --target check-neverd
 
 | CMake option | Default | Description |
 |--------------|---------|-------------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | Use a prebuilt LLVM package instead of building the fork |
 | `NEVERD_BUILD_SHARED` | `ON` | Build `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | Embed CPython 3.10+ plugin support |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | Build the example plugins |

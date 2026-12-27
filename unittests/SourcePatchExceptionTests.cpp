@@ -182,12 +182,6 @@ extern "C" int replacement(int x) {
 };
 
 TEST_F(SourcePatchException, LLVMIRRetainsCrossBoundaryExceptionSemantics) {
-#if defined(__linux__) && NEVERD_TEST_PREBUILT_LLVM
-  if (!std::getenv("NEVERD_TEST_REQUIRE_FIXED_LLVM"))
-    GTEST_SKIP()
-        << "ELF cleanup libcalls require the corrected LLVM backend; "
-           "set NEVERD_TEST_REQUIRE_FIXED_LLVM for capability validation";
-#endif
   check();
 }
 TEST_F(SourcePatchException,

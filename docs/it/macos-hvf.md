@@ -1,6 +1,6 @@
 **Lingue**: [English](../macos-hvf.md) | [简体中文](../zh-CN/macos-hvf.md) | [繁體中文](../zh-TW/macos-hvf.md) | [日本語](../ja/macos-hvf.md) | [한국어](../ko/macos-hvf.md) | [Français](../fr/macos-hvf.md) | [Deutsch](../de/macos-hvf.md) | [Español](../es/macos-hvf.md) | [Italiano](macos-hvf.md) | [Русский](../ru/macos-hvf.md) | [العربية](../ar/macos-hvf.md)
 
-<!-- i18n-source: c6842dbcde7494478da5d1a0035e88fb073d2764b43e2a30400a470727685ec4 -->
+<!-- i18n-source: 10eb76a1b44729e1257cc6322db3c2bf41bd9cd67069728b3ddad316a8c5c126 -->
 
 [← Indice della documentazione](README.md)
 
@@ -47,7 +47,7 @@ python3 scripts/run_native_cpu_ci.py --build build-hvf \
   --evidence build-hvf/native-evidence --require-hvf
 ```
 
-Apple Silicon può usare `-DNEVERD_LLVM_PREBUILT=ON`. Il [workflow HVF](../../.github/workflows/hvf.yml) seleziona ora soltanto `self-hosted, macOS, ARM64, hvf` e controlla l’architettura host. Richiede la creazione e distruzione reali di VM/vCPU prima di LLVM. `probe` verifica la disponibilità, `transport` il trasporto, `darwin` tutti i carichi Darwin corrispondenti e `full` il trasporto più la validazione completa CPU e Darwin. Le opzioni Intel sono state rimosse; le procedure Intel successive sono storiche e sospese. Occorre un runner ARM64 dedicato disponibile.
+Il [workflow HVF](../../.github/workflows/hvf.yml) seleziona ora soltanto `self-hosted, macOS, ARM64, hvf` e controlla l’architettura host. Richiede la creazione e distruzione reali di VM/vCPU prima di LLVM. `probe` verifica la disponibilità, `transport` il trasporto, `darwin` tutti i carichi Darwin corrispondenti e `full` il trasporto più la validazione completa CPU e Darwin. Le opzioni Intel sono state rimosse; le procedure Intel successive sono storiche e sospese. Occorre un runner ARM64 dedicato disponibile.
 
 Il trasporto richiede 17 casi ARM64 o 14 Intel; la verifica CPU completa richiede rispettivamente 29 o 22 controlli obbligatori. Copertura: stato completo, privilegi, permessi, attraversamento di pagine, alias, cambio CPU, rollback, annullamento e ripresa. Intel controlla CR8 prima della compilazione estesa. Gli artefatti conservano inventario, revisione, host, risultati e tentativi distinti. [GitHub](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners) considera sperimentale la virtualizzazione annidata; resta utile un Mac nativo dedicato.
 

@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
+<!-- i18n-source: 82411f5d745d5a486add29a26fc15eb54ff156e668fa979172193af88be23855 -->
 
 <div align="center">
 
@@ -174,7 +174,7 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 **Требования:** CMake ≥ 3.20 · Ninja · компилятор C++20 · подмодули Git (включая форк LLVM и Capstone)
 
-При первой конфигурации форк LLVM собирается локально, что часто занимает 30–60 минут; последующие сборки инкрементальные. В `CMakePresets.json` есть пресеты `release`, `relwithdebinfo` и `debug`. Чтобы пропустить сборку LLVM, используйте [предсобранный пакет LLVM](prebuilt-llvm.md) с параметром `-DNEVERD_LLVM_PREBUILT=ON`.
+При первой сборке NeverD форк LLVM также собирается из исходного кода, что часто занимает 30–60 минут; последующие сборки инкрементальные. В `CMakePresets.json` есть пресеты `release`, `relwithdebinfo` и `debug`.
 
 | Результат | Описание |
 |-----------|----------|
@@ -196,7 +196,6 @@ cmake --build build --target check-neverd
 
 | Параметр CMake | По умолчанию | Описание |
 |----------------|--------------|----------|
-| `NEVERD_LLVM_PREBUILT` | `OFF` | Использовать предсобранный пакет LLVM вместо сборки форка |
 | `NEVERD_BUILD_SHARED` | `ON` | Собирать `libneverd` |
 | `NEVERD_ENABLE_PYTHON_PLUGINS` | `ON` | Встроить поддержку плагинов CPython 3.10+ |
 | `NEVERD_BUILD_PLUGINS` | `OFF` | Собирать примеры плагинов |

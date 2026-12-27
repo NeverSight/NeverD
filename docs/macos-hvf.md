@@ -118,8 +118,7 @@ python3 scripts/run_native_cpu_ci.py --build build-hvf \
   --evidence build-hvf/native-evidence --require-hvf
 ```
 
-Apple Silicon can additionally use `-DNEVERD_LLVM_PREBUILT=ON`; Intel uses the
-repository's pinned LLVM source build. The gate records the CTest inventory,
+The gate records the CTest inventory,
 every test result, skipped foreign transports, source revision and a summary.
 Required HVF tests must execute successfully; an all-skipped run cannot pass.
 The required inventory includes three native Darwin startup/service fixtures on

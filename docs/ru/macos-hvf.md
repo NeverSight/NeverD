@@ -1,6 +1,6 @@
 **Языки**: [English](../macos-hvf.md) | [简体中文](../zh-CN/macos-hvf.md) | [繁體中文](../zh-TW/macos-hvf.md) | [日本語](../ja/macos-hvf.md) | [한국어](../ko/macos-hvf.md) | [Français](../fr/macos-hvf.md) | [Deutsch](../de/macos-hvf.md) | [Español](../es/macos-hvf.md) | [Italiano](../it/macos-hvf.md) | [Русский](macos-hvf.md) | [العربية](../ar/macos-hvf.md)
 
-<!-- i18n-source: c6842dbcde7494478da5d1a0035e88fb073d2764b43e2a30400a470727685ec4 -->
+<!-- i18n-source: 10eb76a1b44729e1257cc6322db3c2bf41bd9cd67069728b3ddad316a8c5c126 -->
 
 [← Оглавление документации](README.md)
 
@@ -47,7 +47,7 @@ python3 scripts/run_native_cpu_ci.py --build build-hvf \
   --evidence build-hvf/native-evidence --require-hvf
 ```
 
-Apple Silicon может использовать `-DNEVERD_LLVM_PREBUILT=ON`. [Workflow HVF](../../.github/workflows/hvf.yml) теперь выбирает только `self-hosted, macOS, ARM64, hvf` и проверяет архитектуру хоста. До подготовки LLVM требуется реальное создание и уничтожение VM/vCPU. `probe` проверяет доступность, `transport` — транспорт, `darwin` — все подходящие нагрузки Darwin, а `full` — транспорт и полные проверки CPU и Darwin. Варианты Intel удалены; приведённые ниже процедуры Intel являются историческими и приостановлены. Выделенный ARM64 runner нужно предоставить отдельно.
+[Workflow HVF](../../.github/workflows/hvf.yml) теперь выбирает только `self-hosted, macOS, ARM64, hvf` и проверяет архитектуру хоста. До подготовки LLVM требуется реальное создание и уничтожение VM/vCPU. `probe` проверяет доступность, `transport` — транспорт, `darwin` — все подходящие нагрузки Darwin, а `full` — транспорт и полные проверки CPU и Darwin. Варианты Intel удалены; приведённые ниже процедуры Intel являются историческими и приостановлены. Выделенный ARM64 runner нужно предоставить отдельно.
 
 Транспорт требует 17 тестов ARM64 либо 14 Intel; полный CPU — соответственно 29 либо 22 обязательных результатов. Покрываются полное состояние, привилегии, права, границы страниц, алиасы, переключение CPU, откат, отмена и повторный запуск. Intel проверяет CR8 перед большой сборкой. Артефакты сохраняют инвентарь, ревизию, хост, результаты и отдельные попытки. [GitHub](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners) считает вложенную виртуализацию экспериментальной; для повторяемой приёмки полезен выделенный нативный Mac.
 

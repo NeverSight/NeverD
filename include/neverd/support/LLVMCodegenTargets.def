@@ -4,10 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Source builds and the default prebuilt release require every backend.
-/// An explicitly selected SDK may omit an IfAvailable entry. CMake copies
-/// the selected rows into a private include for target registration and
-/// architecture queries.
+/// CMake builds all of these backends and uses the same rows for target
+/// registration and architecture queries.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LLVM_CODEGEN_TARGET
@@ -17,6 +15,6 @@
 NEVERD_LLVM_CODEGEN_TARGET(X86, Required, A == Arch::X86 || A == Arch::X64)
 NEVERD_LLVM_CODEGEN_TARGET(ARM, Required, A == Arch::ARM)
 NEVERD_LLVM_CODEGEN_TARGET(AArch64, Required, A == Arch::AArch64)
-NEVERD_LLVM_CODEGEN_TARGET(Mips, IfAvailable, isMIPS(A))
+NEVERD_LLVM_CODEGEN_TARGET(Mips, Required, isMIPS(A))
 
 #undef NEVERD_LLVM_CODEGEN_TARGET

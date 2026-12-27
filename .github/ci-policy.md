@@ -15,9 +15,7 @@ macOS jobs. Workflow cancellation does not limit the jobs inside a matrix.
 - The mobile host matrix runs one job at a time; the desktop GUI and Python SDK
   matrices run at most two jobs at a time. Every existing matrix entry remains
   enabled. Source changes still exercise the full mobile regression matrix.
-- EVM Upstream Audit and Prebuilt LLVM Audit run on changes to their relevant
-  source, pins, scripts, or workflow definitions. Their existing scheduled and
-  manual triggers continue checking upstream drift independently of pushes.
+- EVM Upstream Audit checks for upstream drift on manual dispatch.
 - Lift, source-patch, allocator, and standalone Web resource/Windows
   qualifications also keep the newest run per PR or branch. The manual Swift
   toolchain acquisition keeps the newest request per ref.

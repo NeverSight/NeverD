@@ -1,6 +1,6 @@
 **اللغات**: [English](../macos-hvf.md) | [简体中文](../zh-CN/macos-hvf.md) | [繁體中文](../zh-TW/macos-hvf.md) | [日本語](../ja/macos-hvf.md) | [한국어](../ko/macos-hvf.md) | [Français](../fr/macos-hvf.md) | [Deutsch](../de/macos-hvf.md) | [Español](../es/macos-hvf.md) | [Italiano](../it/macos-hvf.md) | [Русский](../ru/macos-hvf.md) | [العربية](macos-hvf.md)
 
-<!-- i18n-source: c6842dbcde7494478da5d1a0035e88fb073d2764b43e2a30400a470727685ec4 -->
+<!-- i18n-source: 10eb76a1b44729e1257cc6322db3c2bf41bd9cd67069728b3ddad316a8c5c126 -->
 
 [← فهرس الوثائق](README.md)
 
@@ -47,7 +47,7 @@ python3 scripts/run_native_cpu_ci.py --build build-hvf \
   --evidence build-hvf/native-evidence --require-hvf
 ```
 
-يمكن لـ Apple Silicon إضافة `-DNEVERD_LLVM_PREBUILT=ON`. يختار [سير عمل HVF](../../.github/workflows/hvf.yml) الآن `self-hosted, macOS, ARM64, hvf` فقط ويتحقق من معمارية المضيف. يشترط إنشاء VM/vCPU فعليين وتدميرهما قبل LLVM. يفحص `probe` التوافر فقط، و`transport` طبقة النقل، و`darwin` جميع أعباء Darwin المطابقة، و`full` فحوص النقل والمعالج وDarwin الكاملة. لم تعد خيارات Intel متاحة؛ إجراءاتها أدناه تاريخية وموقوفة. يلزم توفير مشغّل ARM64 ذاتيًا.
+يختار [سير عمل HVF](../../.github/workflows/hvf.yml) الآن `self-hosted, macOS, ARM64, hvf` فقط ويتحقق من معمارية المضيف. يشترط إنشاء VM/vCPU فعليين وتدميرهما قبل LLVM. يفحص `probe` التوافر فقط، و`transport` طبقة النقل، و`darwin` جميع أعباء Darwin المطابقة، و`full` فحوص النقل والمعالج وDarwin الكاملة. لم تعد خيارات Intel متاحة؛ إجراءاتها أدناه تاريخية وموقوفة. يلزم توفير مشغّل ARM64 ذاتيًا.
 
 يتطلب النقل 17 حالة على ARM64 أو 14 على Intel؛ ويتطلب فحص المعالج الكامل 29 أو 22 نتيجة إلزامية على الترتيب. تشمل التغطية الحالة الكاملة والامتيازات والصلاحيات وحدود الصفحات والأسماء المستعارة وتبديل المعالجات والتراجع والإلغاء وإعادة المحاولة. يُختبر CR8 على Intel قبل البناء الكبير. تحفظ المخرجات قائمة الحالات ومراجعة المصدر والمضيف والنتائج والمحاولات المنفصلة. تصف [GitHub](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners) المحاكاة الافتراضية المتداخلة بأنها تجريبية؛ لذلك يبقى مسار Mac أصلي مخصص مناسباً للتحقق المتكرر.
 
