@@ -481,6 +481,17 @@ LLVM-to-C validates types and full memory effects before recognizing a call.
 Its port recognizer zero-extends a validated 8-bit immediate from the LLVM
 constant before rendering C. DX operands retain their full 16-bit value;
 the signed spelling of an instruction byte cannot choose a different port.
+The two C writers use short calls such as `__inbyte(port)`. They share
+`render/X86/X86ScalarSystem.h`, which emits typed adapters only for the
+operations and widths used by the unit. Each input is evaluated once,
+including a value split across two registers. Native calls use typed
+inline functions. The GNU fallback binds operands directly so that even
+unoptimized C needs no helper parameters on the stack. Compiler selection
+and volatile assembly with a memory clobber stay outside the function
+being read. Intrinsic aliases are scoped to the unit.
+Scalar port and REP assembly in exported C accepts either GNU assembler
+dialect. This does not change LLVM's owned templates or the GUI's
+independent spelling of an original instruction.
 
 `backend/llvm/X86/LLVMX86DivRem.h` owns the full-dividend native division
 signature and the earlier assembly contract. The LLVM emitter selects the

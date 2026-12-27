@@ -66,6 +66,7 @@
 namespace neverd {
 
 class RelocationProvenanceIndex;
+class X86ScalarSystemUses;
 
 namespace c_detail {
 struct WindowsPrintfCall;
@@ -195,7 +196,7 @@ public:
   /// (cNameOfLLVMName), but a declaration of an import by the name its
   /// import entry lists, which is already the C name on some formats.
   llvm::StringRef cNameOfGlobal(llvm::StringRef Name, bool Declaration) const;
-  void writeIncludes(llvm::Module &Mod);
+  void writeIncludes(llvm::Module &Mod, X86ScalarSystemUses &ScalarSystem);
   /// What writeModule writes after the includes.
   void writeModuleBody(llvm::Module &Mod);
   /// The program's records \p Text names, as its local types define them
