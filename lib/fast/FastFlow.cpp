@@ -2681,10 +2681,13 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   });
 
   analyzeResultSources(Graph, Body);
-  ResultBytes = StatedResult == Result::Integer ? StatedBytes
-                : StatedResult == Result::Unknown && !ReturnsNothing
-                    ? lowResult(Graph, Body, /*AnyResult=*/false)
-                    : 0;
+  if (StatedResult == Result::Integer)
+    ResultBytes = StatedBytes;
+  else if (StatedResult != Result::Unknown || ReturnsNothing)
+    ResultBytes = 0;
+  else
+    ResultBytes =
+        BytesFound ? BytesFound : lowResult(Graph, Body, /*AnyResult=*/false);
   UnreadStore.clear();
   Revised = false;
   // What is read, with every store taken to read what it stores; and once

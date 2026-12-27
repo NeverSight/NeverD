@@ -12,6 +12,7 @@ add_neverd_component_library(NeverDFast
   FastPrint.cpp
   FastPrototype.cpp
   FastRegisters.cpp
+  FastResultBytes.cpp
   FastStructure.cpp
   FastTextStore.cpp
   FastValue.cpp

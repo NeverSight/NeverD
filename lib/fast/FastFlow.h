@@ -266,9 +266,11 @@ public:
   /// cell carries its first argument too, which it may return as it is, and
   /// which cells it is passed its arguments in: it passes nothing on in
   /// another one it leaves alone. \p Read says that a caller reads what a
-  /// function that does not return nothing leaves there, whatever that is.
+  /// function that does not return nothing leaves there, whatever that is,
+  /// and \p Bytes how many bytes the result was found to have, or zero.
   void setReturns(bool Nothing, const CalleeFacts *Known = nullptr,
-                  bool Read = false) {
+                  bool Read = false, unsigned Bytes = 0) {
+    BytesFound = Bytes;
     ReturnsNothing = Nothing;
     ResultIsRead = Read && !Nothing;
     StatedResult =
@@ -569,6 +571,7 @@ private:
   /// What setReturns() was told.
   Result StatedResult = Result::Unknown;
   unsigned StatedBytes = 0;
+  unsigned BytesFound = 0;
   unsigned ResultBytes = 0;
   bool ReturnsArgument = false;
   /// The argument positions, as forwarded() numbers them, the function may

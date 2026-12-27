@@ -762,7 +762,7 @@ TEST(FastFloat, AComparisonLimitIsNotTheFloatingResult) {
   EXPECT_EQ(Limit.find("return 0x25;"), std::string::npos) << Text;
   EXPECT_TRUE(functionText(Text, "integer_test").starts_with("void ")) << Text;
   const auto Integer = functionText(Text, "integer_result");
-  EXPECT_TRUE(Integer.starts_with("uint64_t ")) << Text;
+  EXPECT_TRUE(Integer.starts_with("uint32_t ")) << Text;
   EXPECT_NE(Integer.find("return 2;"), std::string::npos) << Text;
 }
 

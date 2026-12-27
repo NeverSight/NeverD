@@ -18814,6 +18814,18 @@ a way out counts where the image does not show every caller, as for one
 whose address lies in data or is exported, and what a callee leaves on a
 way out is a result where that callee's is.
 
+How many bytes of the register a result has, where nothing states it, is
+told by what the ways out leave there (`fast::settledResultBytes`). A value
+computed four bytes wide is an `int`, one whose low byte alone was written a
+byte, and what a callee returned is as wide as that callee's result. A
+constant says nothing, for `return 0` leaves the same whatever the type, and
+neither does a byte widened to four; there the callers say it, by how much
+of the result they read (`fast::resultBytes`). Where the convention widens a
+result to the whole register by its sign (`RegisterModel::widensResults`),
+the bytes above it are evidence of nothing. The heading names a type of that
+width, while in a caller's text the call's result is the whole register. A
+bounded view answers only where no caller has a say in the width.
+
 Fast normally decides which register a return gives back from writes
 reaching that exit. In a fully tracked leaf, another exit can establish
 that an unwritten first argument is already the result. That needs an

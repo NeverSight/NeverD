@@ -240,6 +240,8 @@ public:
   /// The call of unknown effect on the stack pointer that the stack
   /// address \p V was made after, or zero.
   uint32_t stackAfter(Value V) const { return Nodes[V].C; }
+  /// Whether \p V is zero or one by what makes it.
+  bool isTruth(Value V) const;
   bool isOperation(Value V, NdOp Opcode) const {
     return Nodes[V].Kind == ValueKind::Operation && Nodes[V].Opcode == Opcode;
   }

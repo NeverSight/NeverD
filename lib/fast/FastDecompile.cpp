@@ -26,6 +26,7 @@
 #include "FastPrint.h"
 #include "FastPrototype.h"
 #include "FastRegisters.h"
+#include "FastResultBytes.h"
 #include "FastStructure.h"
 #include "FastSummary.h"
 #include "FastTextStore.h"
@@ -88,6 +89,14 @@ namespace {
 // Most per-function edge lists are empty. Keep a pointer and two compact
 // counts, with no inline elements in every summary and listing.
 using AddressList = llvm::SmallVector<va_t, 0>;
+
+/// Whether \p Image was made from a language that has numbers narrower than
+/// an int of its own, as C++ has its truth values, by its exception machinery.
+bool returnsNarrowNumbers(const BinaryImage &Image) {
+  const SourceLanguageRuntime Runtime = Image.ExceptionMetadata.Runtime.Runtime;
+  return Runtime != SourceLanguageRuntime::Unknown &&
+         Runtime != SourceLanguageRuntime::C;
+}
 
 /// What the first pass keeps of one function.
 struct Summary {
@@ -175,7 +184,12 @@ struct Summary {
   /// that is nothing it could return, and whether one leaves what a call
   /// returned that an instruction then read; and whether one hands back
   /// what nothing is known of, or a floating result.
-  AddressList ResultReads;
+  struct ResultRead {
+    va_t From;
+    /// The most bytes of it an instruction reads (Statement::ResultBytes).
+    uint8_t Bytes;
+  };
+  llvm::SmallVector<ResultRead, 0> ResultReads;
   AddressList SlotResultReads;
   /// The functions and stubs of whose calls it reads what they leave in the
   /// second integer result cell alone: a result where the one called writes
@@ -193,6 +207,11 @@ struct Summary {
   /// as well, which leaves it there.
   bool ResultSet = false;
   bool ResultConstant = false;
+  /// How many bytes the result has by what is written there to return, and
+  /// the functions of whose calls it may hand back the result after it read
+  /// it.
+  fast::ResultShape Shape;
+  AddressList ResultAgain;
   /// The integer results it passes on in a register to a call or a jump,
   /// as PassedHigh has them: a read where that callee takes the argument.
   llvm::SmallVector<PassedHigh, 0> ResultPassed;
@@ -376,6 +395,7 @@ public:
          size_t *InstructionBudget = nullptr, WalkStorage *Storage = nullptr)
       : Image(Image), Entries(Entries), Registers(Registers), Names(Names),
         NeverReturns(NeverReturns), Storage(Storage),
+        ReturnsNarrow(returnsNarrowNumbers(Image)),
         Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values, &Image),
         ParameterReader(Image, Registers, Values),
@@ -509,9 +529,12 @@ public:
   /// Write the text after analyzeReturns, mapping it to the current walk.
   void print(llvm::StringRef Name, std::string &Text, FastFunctionText *Page,
              FastViewPages::ShortMap *Map);
-  /// Analyze the final argument reads with the proposed return convention.
-  void analyzeReturns(const CallFacts &Facts, bool Nothing) {
-    Flow.setReturns(Nothing, Facts.stated(Function.Entry), /*Read=*/true);
+  /// Analyze the final argument reads with the proposed return convention:
+  /// \p Nothing is returned, or \p Bytes of the integer result cell, zero
+  /// where nothing says how many.
+  void analyzeReturns(const CallFacts &Facts, bool Nothing, unsigned Bytes) {
+    Flow.setReturns(Nothing, Facts.stated(Function.Entry), /*Read=*/true,
+                    Bytes);
     Flow.analyze(Graph, Body, &Facts);
     // What a block writes of a register for later ones is read as narrow as
     // they read it.
@@ -545,6 +568,11 @@ public:
   void pairEvidence(PairSummary &Out, va_t ThunkSlot) const;
   /// PairSummary::HighArguments of the function last read.
   uint16_t highArguments() const;
+  /// Fills in \p Out what \p V, which a way out leaves in the integer
+  /// result cell, shows of how many bytes the result has; and that one hands
+  /// back what \p Call returned, which the function read.
+  void resultShape(fast::Value V, Summary &Out) const;
+  void handsBackAgain(const Statement &Call, Summary &Out) const;
   /// Fills what \p Out says of whether the function returns anything, for
   /// a function summarize() read.
   void resultEvidence(Summary &Out);
@@ -654,6 +682,9 @@ private:
   const ImageNames &Names;
   const llvm::DenseSet<va_t> &NeverReturns;
   WalkStorage *Storage;
+  /// The program is of a language that has numbers narrower than an int of
+  /// its own, truth values first, and returns them as such.
+  const bool ReturnsNarrow;
   FunctionExplorer Explorer;
   ExploredFunction Function;
   FunctionGraph Graph;
@@ -2503,6 +2534,98 @@ void Worker::usedResults(const CallFacts &Facts,
   }
 }
 
+void Worker::handsBackAgain(const Statement &Call, Summary &Out) const {
+  if (Call.Kind == StatementKind::Call && Call.A == NoValue &&
+      !Call.ThroughSlot)
+    Out.ResultAgain.push_back(Call.Target);
+  else
+    Out.Shape.Open = true;
+}
+
+void Worker::resultShape(fast::Value V, Summary &Out) const {
+  const unsigned Cell = Registers.cellBytes(Registers.IntegerResult);
+  // C's int is as wide as the register, or its low half.
+  constexpr unsigned Int = 4;
+  fast::ResultShape &Shape = Out.Shape;
+  if (Cell < Int)
+    return;
+  if (const fast::Value Low = Values.lowOnly(V); Low != NoValue) {
+    Shape.Low = std::max(Shape.Low, Values.node(Low).Size);
+    return;
+  }
+  // Where the convention widens an int by its sign, a number so widened may be
+  // one.
+  const bool Widens = Registers.widensResults();
+  const ValueNode &N = Values.node(V);
+  if (Values.isConstant(V)) {
+    // An address, or a number no int holds. Any other may be of any type.
+    if (N.Aux != ValueGraph::NotAddress ||
+        (Values.constantBits(V) >> 32 &&
+         !(Widens && llvm::isInt<32>(Values.signedConstant(V)))))
+      Shape.Whole = std::max(Shape.Whole, N.Size);
+    else
+      Shape.leaves(Int, /*Zero=*/Values.constantBits(V) == 0);
+    return;
+  }
+  // All of what a call returned says as much of it as the one called does.
+  if (N.Kind == ValueKind::Result) {
+    if (N.B == 0)
+      handsBackAgain(Body.Statements[N.A], Out);
+    else
+      Shape.Open = true;
+    return;
+  }
+  // What a value is made of below the zeros it is widened with and the low
+  // bytes taken of it.
+  const auto Inside = [&](fast::Value Of) {
+    while (Values.isOperation(Of, NdOp::INT_ZEXT) ||
+           (Values.isOperation(Of, NdOp::SUBBYTES) &&
+            Values.asConstant(Values.node(Of).B) == 0))
+      Of = Values.node(Of).A;
+    return Of;
+  };
+  // The low bytes written over the rest of a value the function made are all
+  // of the result, but for those put where a shift made room for them and for
+  // bits of the value changed in place. A mask that also clears the highest
+  // of the bits below leaves nothing the value above them could mean.
+  fast::Value Old = NoValue, Low = NoValue;
+  if (Values.lowBytesWritten(V, Old, Low)) {
+    const ValueNode &L = Values.node(Low);
+    const bool InPlace =
+        L.Kind == ValueKind::Operation &&
+        (L.Opcode == NdOp::INT_AND || L.Opcode == NdOp::INT_OR ||
+         L.Opcode == NdOp::INT_XOR || L.Opcode == NdOp::INT_NOT) &&
+        (Inside(L.A) == Inside(Old) ||
+         (L.B != NoValue && Inside(L.B) == Inside(Old)));
+    const bool Part =
+        InPlace ? L.Opcode != NdOp::INT_AND || !Values.isConstant(L.B) ||
+                      Values.signedConstant(L.B) < 0
+                : Values.knownTrailingZeros(
+                      Old, fast::limits::kMaxAlignmentDepth) >= L.Size * 8u;
+    if (L.Size < Int && !Part) {
+      Shape.leaves(L.Size);
+      return;
+    }
+    V = Old;
+  }
+  while (Values.isOperation(V, NdOp::INT_ZEXT))
+    V = Values.node(V).A;
+  if (Widens && Values.isOperation(V, NdOp::INT_SEXT) &&
+      Values.node(Values.node(V).A).Size <= Int) {
+    Shape.Whole = std::max<uint8_t>(Shape.Whole, Int);
+    return;
+  }
+  const unsigned Bytes = Values.node(V).Size;
+  if (Bytes >= Int)
+    Shape.Whole = std::max<uint8_t>(
+        Shape.Whole, std::min<unsigned>(llvm::bit_ceil(Bytes), Cell));
+  // A number narrower than an int, widened to one: C widens a truth value it
+  // computes, and in a program with narrower types of its own a number read
+  // is returned as what it is.
+  else
+    Shape.leaves(ReturnsNarrow && !Values.isTruth(V) ? Bytes : Int);
+}
+
 void Worker::resultEvidence(Summary &Out) {
   Out.ResultReads.clear();
   Out.SlotResultReads.clear();
@@ -2512,6 +2635,8 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
+  Out.Shape = {};
+  Out.ResultAgain.clear();
   Out.ResultPassed.clear();
   Out.Addresses.clear();
   const auto Unique = [](AddressList &List) {
@@ -2548,15 +2673,26 @@ void Worker::resultEvidence(Summary &Out) {
         return Cells[K] != UINT32_MAX && B.ResultOf[K] == Index &&
                Flow.liveOut(Id, Cells[K]) && readsResultLater(Id, K);
       };
-      if (S.ResultRead || ReadLater(0))
-        (S.ThroughSlot ? Out.SlotResultReads : Out.ResultReads)
-            .push_back(S.Target);
-      else if (S.SecondRead || ReadLater(1))
+      if (S.ResultRead || ReadLater(0)) {
+        if (S.ThroughSlot)
+          Out.SlotResultReads.push_back(S.Target);
+        else
+          Out.ResultReads.push_back({S.Target, S.ResultBytes});
+      } else if (S.SecondRead || ReadLater(1))
         (S.ThroughSlot ? Out.SlotResultReads : Out.SecondReads)
             .push_back(S.Target);
     }
   }
-  Unique(Out.ResultReads);
+  // One of each function, with the most bytes of it read.
+  llvm::sort(Out.ResultReads, [](const auto &A, const auto &B) {
+    return A.From != B.From ? A.From < B.From : A.Bytes > B.Bytes;
+  });
+  Out.ResultReads.erase(std::unique(Out.ResultReads.begin(),
+                                    Out.ResultReads.end(),
+                                    [](const auto &A, const auto &B) {
+                                      return A.From == B.From;
+                                    }),
+                        Out.ResultReads.end());
   Unique(Out.SlotResultReads);
   Unique(Out.SecondReads);
   // A result left where it is, in a result cell that is also an argument
@@ -2642,9 +2778,10 @@ void Worker::resultEvidence(Summary &Out) {
   const auto From = [&](const Statement &S) {
     if (S.A != NoValue ||
         (S.Kind == StatementKind::ComputedJump && !S.ThroughSlot)) {
-      Out.ResultUnknown = true;
+      Out.ResultUnknown = Out.Shape.Open = true;
       return;
     }
+    Out.Shape.Open |= S.ThroughSlot;
     (S.ThroughSlot ? Out.SlotResultFrom : Out.ResultFrom).push_back(S.Target);
   };
   // What the ways out hand back is the same whichever return a block is
@@ -2704,6 +2841,8 @@ void Worker::resultEvidence(Summary &Out) {
         Out.ResultSet = true;
         Out.ResultConstant |= Values.isConstant(Left->V);
       }
+      // Where the function returns something, it returns this, read or not.
+      resultShape(Left->V, Out);
       continue;
     }
     if (B.ResultOf[0] != NoStatement) {
@@ -2712,10 +2851,13 @@ void Worker::resultEvidence(Summary &Out) {
       // another read was written for that one: it is left over, not handed
       // back. A function that tests what it got before it returns it leaves
       // the same.
-      if (Way == ReadLater || (B.ResultUses[0] & ResultReadSince))
+      const Statement &Call = Body.Statements[B.ResultOf[0]];
+      if (Way == ReadLater || (B.ResultUses[0] & ResultReadSince)) {
         Out.ResultUsed = true;
-      else
-        From(Body.Statements[B.ResultOf[0]]);
+        handsBackAgain(Call, Out);
+      } else {
+        From(Call);
+      }
       continue;
     }
     const Block &Node = Graph.Blocks[At];
@@ -2731,6 +2873,7 @@ void Worker::resultEvidence(Summary &Out) {
   }
   Unique(Out.ResultFrom);
   Unique(Out.SlotResultFrom);
+  Unique(Out.ResultAgain);
 }
 
 uint16_t Worker::highArguments() const {
@@ -4185,15 +4328,59 @@ llvm::Error run(const BinaryImage &Image,
     const CalleeFacts *Known = StatedOf(Entry, S);
     return Known ? Known->Stated->Returns : StatedFunction::Result::Unknown;
   };
-  const auto CannotInferVoid = [&](va_t Entry, const Summary &S) {
-    if (const auto Result = StatedResultOf(Entry, S);
-        Result != StatedFunction::Result::Unknown)
-      return Result != StatedFunction::Result::Nothing;
-    return S.ResultUnknown || (S.ResultSet && !S.ResultUnset) ||
-           Entry == Image.Entry ||
-           llvm::any_of(Image.Exports, [&](const Export &E) {
-             return !E.StaticOnly && E.Addr == Entry;
-           });
+  const auto StatesResultOf = [&](va_t Entry, const Summary &S) {
+    return StatedResultOf(Entry, S) != StatedFunction::Result::Unknown;
+  };
+  const auto Exported = [&](va_t Entry) {
+    return llvm::any_of(Image.Exports, [&](const Export &E) {
+      return !E.StaticOnly && E.Addr == Entry;
+    });
+  };
+  // Whether the whole image can find that the function at \p Entry returns
+  // nothing where its own code leaves nothing on some way out. \p Never says
+  // it cannot of a function this one hands back the result of.
+  const auto NeverNothing = [&](va_t Entry, const Summary &S,
+                                llvm::function_ref<bool(va_t)> Never) {
+    if (StatesResultOf(Entry, S))
+      return StatedResultOf(Entry, S) != StatedFunction::Result::Nothing;
+    return !S.Read || S.ResultFloats || Entry == Image.Entry ||
+           (S.ResultConstant && Exported(Entry)) ||
+           (!S.ResultAsFound && llvm::all_of(S.ResultFrom, [&](va_t Target) {
+             return Target == Entry || Never(Target);
+           }));
+  };
+  // Whether the function returns something though no caller the image shows
+  // reads it: \p Handed says that one hands it on that others may call, and
+  // \p Returns the same as this of what it hands back.
+  const auto ReturnsAnyway = [&](va_t Entry, const Summary &S, bool Handed,
+                                 llvm::function_ref<bool(va_t)> Returns) {
+    if (StatesResultOf(Entry, S))
+      return StatedResultOf(Entry, S) != StatedFunction::Result::Nothing;
+    if (Entry == Image.Entry)
+      return !Registers.EntryResultUnread;
+    if (!S.Read || S.ResultFloats)
+      return true;
+    const bool Known = !Exported(Entry);
+    if (Known && (S.ResultUnset || S.ResultUsed))
+      return false;
+    if (S.ResultSet)
+      return true;
+    return (!Known || Handed) && !S.ResultUnset &&
+           (S.ResultUnknown || !S.SlotResultFrom.empty() ||
+            (S.ResultFrom.empty() ? S.ResultUsed
+                                  : llvm::any_of(S.ResultFrom, Returns)));
+  };
+  // Whether how many bytes of the register the result has is known whoever
+  // calls the function, or it returns no integer. \p Bytes is how many its
+  // code says.
+  const bool NarrowsResults =
+      Registers.IntegerResult != UINT32_MAX &&
+      Registers.cellBytes(Registers.IntegerResult) >= sizeof(int32_t);
+  const auto WidthKnown = [&](va_t Entry, const Summary &S, unsigned Bytes) {
+    return Bytes != 0 || !NarrowsResults || StatesResultOf(Entry, S) ||
+           (S.ResultFloats && !S.ResultSet && !S.ResultUnset && !S.ResultUsed &&
+            !S.ResultUnknown && S.ResultFrom.empty() &&
+            S.SlotResultFrom.empty());
   };
   const unsigned Threads =
       CalledFunctions ? 1 : std::numeric_limits<unsigned>::max();
@@ -4302,22 +4489,26 @@ llvm::Error run(const BinaryImage &Image,
               W.exchangeBuffers(SpareWalkBuffers);
           }
           if (Read && IndependentOnly) {
-            // A visible leaf or one with an explicit scalar result on every
-            // return cannot be inferred void from callers. Exclude
-            // possible pair results and check the original transfers too,
-            // before relying on the statements the evaluator retained.
+            // The whole image finds the same result where callers have no
+            // say in it, and none in one that leaves its register alone.
+            // Exclude possible pair results and check the original
+            // transfers too, before relying on the statements the
+            // evaluator retained.
             const Summary &S = Summaries[I];
-            const bool Visible =
-                Entries[I] == Image.Entry ||
-                llvm::any_of(Image.Exports, [&](const Export &E) {
-                  return !E.StaticOnly && E.Addr == Entries[I];
-                });
-            const auto Result = StatedResultOf(Entries[I], S);
+            const va_t Entry = Entries[I];
+            const bool Untouched =
+                Registers.DedicatedIntegerResult && !S.ResultFloats &&
+                Registers.IntegerResult < 64 &&
+                !((S.Writes >> Registers.IntegerResult) & 1) &&
+                (Entry == Image.Entry || Exported(Entry));
             const bool Settled =
-                Result != StatedFunction::Result::Unknown
-                    ? Result != StatedFunction::Result::Nothing
-                    : (Visible || (S.ResultSet && !S.ResultUnset)) &&
-                          (High.empty() || !High[I].HighSet);
+                (StatesResultOf(Entry, S) || High.empty() ||
+                 !High[I].HighSet) &&
+                S.ResultFrom.empty() &&
+                (Untouched ||
+                 (NeverNothing(Entry, S, nullptr) &&
+                  ReturnsAnyway(Entry, S, /*Handed=*/false, nullptr) &&
+                  WidthKnown(Entry, S, S.Shape.settled())));
             Independent =
                 S.MayReturn && Settled && !S.CallsUnknown &&
                 S.Callees.empty() && S.SlotCallees.empty() &&
@@ -4491,10 +4682,82 @@ llvm::Error run(const BinaryImage &Image,
     }
     return true;
   };
+  // How many bytes each result has by the code of the functions, and the
+  // functions each one hands back the result of.
+  std::vector<fast::ResultShape> Shapes(Count);
+  fast::IndexLists HandsBack;
+  std::vector<uint8_t> ResultBytes(Count, 0);
+
+  // Of the functions a bounded view reads, those that return something
+  // whoever calls them.
+  std::vector<uint8_t> Returns(CalledFunctions ? Count : 0, 0);
   if (CalledFunctions) {
-    const Summary &Root = Summaries[IndexOf.find(*Only)->second];
-    if (!Root.Read || !Root.MayReturn || !CannotInferVoid(*Only, Root) ||
-        !SlotsSettled(Summaries))
+    // It cannot tell of any other that it returns nothing.
+    std::vector<size_t> Here;
+    for (size_t I = 0; I < Count; ++I)
+      if (Summaries[I].Read)
+        Here.push_back(I);
+    // Marks those that hold until none does that is not marked, and says
+    // whether it marked any.
+    const auto Grow = [&](std::vector<uint8_t> &Marked, auto Holds) {
+      bool Any = false;
+      for (bool Changed = true; Changed;) {
+        Changed = false;
+        for (const size_t I : Here)
+          if (!Marked[I] && Holds(I))
+            Marked[I] = Changed = Any = true;
+      }
+      return Any;
+    };
+    std::vector<uint8_t> Never(Count, 1);
+    for (const size_t I : Here)
+      Never[I] = 0;
+    const auto NeverOf = [&](va_t Target) {
+      const size_t I = Defined(Target);
+      return I == NoFunction || Never[I];
+    };
+    Grow(Never, [&](size_t I) {
+      return NeverNothing(Entries[I], Summaries[I], NeverOf);
+    });
+    // Those that return something where one that others may call hands their
+    // result on, and those that do without that.
+    std::vector<uint8_t> Shared(Count, 0), HandedOn(Count, 1);
+    for (const size_t I : Here) {
+      Shared[I] = Exported(Entries[I]);
+      HandedOn[I] = 0;
+    }
+    const auto ReturnsAs = [&](size_t I, bool Handed) {
+      return Never[I] &&
+             ReturnsAnyway(Entries[I], Summaries[I], Handed, [&](va_t Target) {
+               const size_t Source = Defined(Target);
+               return Source == NoFunction || !Summaries[Source].Read ||
+                      (Shared[I] ? HandedOn : Returns)[Source];
+             });
+    };
+    // Each of the two may add to the other.
+    do
+      Grow(HandedOn, [&](size_t I) { return ReturnsAs(I, /*Handed=*/true); });
+    while (Grow(Returns,
+                [&](size_t I) { return ReturnsAs(I, /*Handed=*/false); }));
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      if (S.Read &&
+          StatedResultOf(Entries[I], S) == StatedFunction::Result::Integer) {
+        Shapes[I].Low = Facts.stated(Entries[I])->Stated->ResultBytes;
+      } else if (S.Read && !StatesResultOf(Entries[I], S)) {
+        Shapes[I] = S.Shape;
+        for (const AddressList *From : {&S.ResultFrom, &S.ResultAgain})
+          for (const va_t Target : *From)
+            HandsBack.add(Defined(Target));
+      }
+      HandsBack.close();
+    }
+    ResultBytes =
+        fast::settledResultBytes(Shapes, HandsBack, HandsBack.inverted(Count));
+    const size_t Root = IndexOf.find(*Only)->second;
+    const Summary &S = Summaries[Root];
+    if (!S.Read || !S.MayReturn || !Returns[Root] ||
+        !WidthKnown(*Only, S, ResultBytes[Root]) || !SlotsSettled(Summaries))
       return llvm::Error::success();
   }
 
@@ -5434,10 +5697,24 @@ llvm::Error run(const BinaryImage &Image,
         Held[It->second] = 1;
     };
     llvm::DenseSet<va_t> SlotRead;
+    // The most bytes a caller reads of each result, and the functions that
+    // may hand back a result they read before.
+    std::vector<uint8_t> ReadBytes(Count, 0);
+    std::vector<size_t> ReadAndHandBack;
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
-      for (va_t Address : S.ResultReads)
-        KeepCell(Defined(Address), /*Second=*/false, SeenRead);
+      for (const Summary::ResultRead &Read : S.ResultReads)
+        if (const size_t From = Defined(Read.From); From != NoFunction) {
+          KeepCell(From, /*Second=*/false, SeenRead);
+          ReadBytes[From] = std::max(ReadBytes[From], Read.Bytes);
+        }
+      if (ResultOf(I) == StatedFunction::Result::Integer) {
+        Shapes[I].Low = Prototype[I]->ResultBytes;
+      } else if (!StatesResult(I) && S.Read) {
+        Shapes[I] = S.Shape;
+        if (!S.ResultAgain.empty())
+          ReadAndHandBack.push_back(I);
+      }
       for (va_t Address : S.SecondReads)
         KeepCell(Defined(Address), /*Second=*/true, SeenRead);
       SlotRead.insert(S.SlotResultReads.begin(), S.SlotResultReads.end());
@@ -5562,32 +5839,19 @@ llvm::Error run(const BinaryImage &Image,
     };
     // The functions each one hands back the result of, by index, looked up
     // once: the passes below go over them again.
-    std::vector<size_t> FromAt(Count + 1, 0), FromOf;
+    fast::IndexLists From;
     for (size_t I = 0; I < Count; ++I) {
       for (va_t Target : Summaries[I].ResultFrom)
-        FromOf.push_back(Defined(Target));
-      FromAt[I + 1] = FromOf.size();
+        From.add(Defined(Target));
+      From.close();
     }
-    const auto From = [&](size_t I) {
-      return llvm::ArrayRef(FromOf).slice(FromAt[I], FromAt[I + 1] - FromAt[I]);
-    };
     // Those that leave nothing in the cell on some way out: found from the
     // ones whose own code shows it to the ones that hand back what these
     // left. Where the one called does not write the cell, what stands there
     // is what was there before.
     std::vector<uint8_t> Nothing(Count, 0);
     {
-      std::vector<size_t> UsedAt(Count + 1, 0), UsedBy(FromOf.size());
-      for (size_t Source : FromOf)
-        if (Source != NoFunction)
-          ++UsedAt[Source + 1];
-      for (size_t I = 0; I < Count; ++I)
-        UsedAt[I + 1] += UsedAt[I];
-      std::vector<size_t> Next(UsedAt.begin(), UsedAt.end() - 1);
-      for (size_t I = 0; I < Count; ++I)
-        for (size_t Source : From(I))
-          if (Source != NoFunction)
-            UsedBy[Next[Source]++] = I;
+      const fast::IndexLists Users = From.inverted(Count);
       const uint32_t Cell = Registers.IntegerResult;
       const auto CanBeNothing = [&](size_t I) {
         const Summary &S = Summaries[I];
@@ -5609,8 +5873,8 @@ llvm::Error run(const BinaryImage &Image,
         Found.pop_back();
         if (Cell < 64 && !((Writes[Source] >> Cell) & 1))
           continue;
-        for (size_t At = UsedAt[Source]; At < UsedAt[Source + 1]; ++At)
-          if (const size_t I = UsedBy[At]; !Nothing[I] && CanBeNothing(I)) {
+        for (const size_t I : Users[Source])
+          if (!Nothing[I] && CanBeNothing(I)) {
             Nothing[I] = 1;
             Found.push_back(I);
           }
@@ -5631,7 +5895,7 @@ llvm::Error run(const BinaryImage &Image,
       if (Closed(I) || ResultOf(I) == StatedFunction::Result::Nothing ||
           ResultOf(I) == StatedFunction::Result::Floating)
         continue;
-      for (size_t Source : From(I))
+      for (size_t Source : From[I])
         if (Source != NoFunction)
           HandedOn[Source] = 1;
       for (va_t Slot : Summaries[I].SlotResultFrom)
@@ -5642,7 +5906,7 @@ llvm::Error run(const BinaryImage &Image,
     // nothing either: the way out has nothing there the function would
     // return.
     const auto Unset = [&](size_t I) {
-      return Summaries[I].ResultUnset || llvm::any_of(From(I), StatedNothing);
+      return Summaries[I].ResultUnset || llvm::any_of(From[I], StatedNothing);
     };
     // The image's entry where the processor reads nothing it hands back:
     // a result of it is one a call of it in the image reads.
@@ -5691,7 +5955,7 @@ llvm::Error run(const BinaryImage &Image,
         if (Void[I]) {
           const auto FromNothing = [&] {
             return !S.ResultUnknown && S.SlotResultFrom.empty() &&
-                   llvm::all_of(From(I), [&](size_t Source) {
+                   llvm::all_of(From[I], [&](size_t Source) {
                      return Source != NoFunction && Void[Source];
                    });
           };
@@ -5725,7 +5989,7 @@ llvm::Error run(const BinaryImage &Image,
         }
         if (ResultOf(I) == StatedFunction::Result::Floating)
           continue;
-        for (size_t Source : From(I))
+        for (size_t Source : From[I])
           Drop(Source);
         for (va_t Slot : S.SlotResultFrom)
           if (const auto Found = SlotOwns.find(Slot); Found != SlotOwns.end())
@@ -5738,7 +6002,51 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       if (Void[I])
         Facts.VoidResults.insert(Entries[I]);
+    // How many bytes the results have: by what callers read of them where the
+    // code of the functions does not say. One that returns nothing says
+    // nothing of what it hands on.
+    if (NarrowsResults) {
+      auto Again = ReadAndHandBack.begin();
+      for (size_t I = 0; I < Count; ++I) {
+        const bool Asked = Again != ReadAndHandBack.end() && *Again == I;
+        Again += Asked;
+        // What it hands back of a call of itself is one of the others.
+        const auto Hand = [&](size_t Source) {
+          if (Source != I)
+            HandsBack.add(Source);
+        };
+        if (Void[I]) {
+          Shapes[I] = {};
+        } else if (!StatesResult(I)) {
+          for (const size_t Source : From[I])
+            Hand(Source);
+          if (Asked)
+            for (const va_t Target : Summaries[I].ResultAgain)
+              Hand(Defined(Target));
+        }
+        HandsBack.close();
+      }
+      const fast::IndexLists Users = HandsBack.inverted(Count);
+      ResultBytes =
+          fast::resultBytes(Shapes, HandsBack, Users,
+                            fast::settledResultBytes(Shapes, HandsBack, Users),
+                            std::move(ReadBytes));
+      // One of two registers has all of both.
+      for (const va_t Entry : Facts.PairResults)
+        if (const auto It = IndexOf.find(Entry); It != IndexOf.end())
+          ResultBytes[It->second] = 0;
+    }
   } else {
+    // One read alone hands back no other's.
+    if (!CalledFunctions && Only) {
+      const size_t I = IndexOf.find(*Only)->second;
+      const Summary &S = Summaries[I];
+      if (ResultOf(I) == StatedFunction::Result::Integer)
+        Shapes[I].Low = Prototype[I]->ResultBytes;
+      else if (!StatesResult(I) && S.Read)
+        Shapes[I] = S.Shape;
+      ResultBytes[I] = Shapes[I].settled();
+    }
     for (size_t I = 0; I < Count; ++I)
       if (ResultOf(I) == StatedFunction::Result::Nothing)
         Facts.VoidResults.insert(Entries[I]);
@@ -5774,8 +6082,7 @@ llvm::Error run(const BinaryImage &Image,
       Summary &S = Summaries[I];
       const bool CanRefine =
           S.Read && !SavesAll[I] && !Declared[I] && S.ThunkSlot == InvalidVA;
-      const bool CheckVoid =
-          CalledFunctions && CanRefine && !CannotInferVoid(Entries[I], S);
+      const bool CheckVoid = CalledFunctions && CanRefine && !Returns[I];
       const bool CheckResults =
           !Facts.VoidResults.empty() &&
           (!S.Read || llvm::any_of(S.Callees, [&](va_t Target) {
@@ -5952,7 +6259,8 @@ llvm::Error run(const BinaryImage &Image,
           }
           W.finishWalk();
           W.analyzeReturns(Facts,
-                           Emit && Facts.VoidResults.contains(Entries[I]));
+                           Emit && Facts.VoidResults.contains(Entries[I]),
+                           ResultBytes[I]);
           if (Emit && !Defer) {
             // A large listing relinquishes its worker before the next
             // function. Build it in its destination and reuse that space
@@ -5992,7 +6300,7 @@ llvm::Error run(const BinaryImage &Image,
             // Outside callers may decide whether this body returns void.
             // Its callers only observe the argument refinement. Prove
             // both choices refine it identically before publishing.
-            W.analyzeReturns(Facts, true);
+            W.analyzeReturns(Facts, true, 0);
             ArgumentShape WithValue = Told, WithoutValue = Told;
             refineArguments(Registers, WithValue, Reads);
             refineArguments(Registers, WithoutValue, W.takes());
@@ -6002,7 +6310,7 @@ llvm::Error run(const BinaryImage &Image,
                 WithValue.FloatSkipped != WithoutValue.FloatSkipped ||
                 WithValue.Skipped != WithoutValue.Skipped ||
                 WithValue.ResultAddress != WithoutValue.ResultAddress;
-            W.analyzeReturns(Facts, false);
+            W.analyzeReturns(Facts, false, ResultBytes[I]);
           }
           Calls[I].Grew = refineArguments(Registers, Told, Reads);
           // Nor may the text read more bytes of a register than its

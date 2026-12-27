@@ -3076,7 +3076,7 @@ TEST(FastDecompile, ALoopWhoseLastTestHoldsWhereItIsEnteredOpensWithIt) {
   EXPECT_TRUE(Has("opened", "while (1) {")) << Text;
   // A parameter declared at its low half is no name for the whole value a
   // later block left in its register.
-  EXPECT_TRUE(Has("narrow", "uint64_t narrow(uint32_t rdi)")) << Text;
+  EXPECT_TRUE(Has("narrow", "uint32_t narrow(uint32_t rdi)")) << Text;
   EXPECT_TRUE(Has("narrow", "while (1) {")) << Text;
   EXPECT_TRUE(Has("narrow", "if (v1 == 0x12c) break;")) << Text;
 }
@@ -5253,7 +5253,7 @@ TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
   EXPECT_NE(Text.find("\nuint32_t _0add.one(uint64_t rdi)\n"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Text.find("\nuint64_t tail.cold(uint64_t rdi)\n"),
+  EXPECT_NE(Text.find("\nuint32_t tail.cold(uint64_t rdi)\n"),
             std::string::npos)
       << Text;
   EXPECT_NE(Text.find("return _0add.one(rdi + 5); // jumps there"),
@@ -7668,7 +7668,7 @@ TEST(FastDecompile, ASignedVariableIsCastWhereAnUnsignedOperationReadsIt) {
   Has("small", "uint32_t small(int8_t var_14 /* rdi */)\n");
   Has("small", "    int8_t var_1;\n");
   Has("small", "        return (uint8_t)var_1 == 0x80;\n");
-  Has("small", "    return (uint32_t)(var_1 + 1);\n");
+  Has("small", "    return var_1 + 1;\n");
 }
 
 // A function that widens its result by the sign of a narrower value gives

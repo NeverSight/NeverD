@@ -163,6 +163,9 @@ struct Statement {
   /// A call: an instruction of the function reads an integer result it
   /// returns.
   bool ResultRead : 1 = false;
+  /// The most bytes of it one of the call's own block reads, from the lowest
+  /// on; zero where none says how many the result has.
+  uint8_t ResultBytes : 4 = 0;
   /// Whether running it changes memory, which ends its memory order.
   bool ChangesMemory : 1 = false;
   /// A call where the convention passes arguments on the stack: how many
@@ -872,8 +875,11 @@ private:
     uint32_t Instruction = 0;
     uint32_t Reads = 0;
     uint32_t Reader = 0;
-    /// The call whose result was first read by it, or NoStatement.
+    /// The call whose result it is, or NoStatement; whether that was read
+    /// before, and its ResultBytes.
     uint32_t Call = NoStatement;
+    bool CallRead = false;
+    uint8_t CallBytes = 0;
     uint8_t Uses = 0;
     /// The cell's place in ResultUses.
     uint8_t Place = 0;
@@ -928,7 +934,12 @@ private:
   /// Brings the two operands of an integer operation to the width it
   /// works at.
   void level(const WalkOp &Op, Value &A, Value &B);
-  void noteRead(uint32_t Cell);
+  void noteRead(uint32_t Cell, unsigned Bytes);
+  /// The part of it of a result cell, at \p K of ResultUses.
+  void noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes);
+  /// How many bytes a result has as the current instruction reads \p Bytes
+  /// of its register, from the lowest on: zero where that says nothing.
+  uint8_t resultBytesRead(unsigned Bytes) const;
   void noteWrite(uint32_t Cell);
   /// What the other bytes of \p Cell are to an instruction about to write
   /// its low bytes alone: part of the value (ValueGraph::Whole) where the

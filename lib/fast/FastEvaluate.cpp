@@ -408,37 +408,64 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
                              ImportSlots->ImportStubs.end(), Address));
 }
 
-LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell) {
+uint8_t BlockEvaluator::resultBytesRead(unsigned Bytes) const {
+  if (Bytes > sizeof(int32_t) && Registers.widensResults())
+    return 0;
+  // A sum computed as an address, for its low bytes alone, reads whole
+  // registers. The one low byte is what a parity flag is of.
+  for (const WalkOp &Op : CurrentOps)
+    if (Op.Opcode == NdOp::SUBBYTES && Op.Inputs[0].isTemp() &&
+        Op.Inputs[0].Size == Bytes && Op.Output.Size > 1 &&
+        Op.Inputs[1].isConst() && Op.Inputs[1].Offset == 0)
+      Bytes = std::min<unsigned>(Bytes, Op.Output.Size);
+  return static_cast<uint8_t>(std::min(Bytes, 8u));
+}
+
+void BlockEvaluator::noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes) {
+  uint8_t &Use = ResultUses[K];
+  if (K != 1) {
+    if (BeforeRead.Instruction != Instruction)
+      BeforeRead = {.Instruction = Instruction,
+                    .Reader = ResultReader,
+                    .Uses = Use,
+                    .Place = K};
+    ++BeforeRead.Reads;
+  }
+  if (!(Use & (ResultWritten | ResultLeftByCall))) {
+    Use |= ResultReadFirst;
+  } else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction) {
+    if (K == 0 && !(Use & ResultReadSince))
+      ResultReader = Instruction;
+    Use |= ResultReadSince;
+  }
+  // An instruction reads an integer result a call left.
+  const uint32_t Lost = K != 1 ? lostTick(Cell) : 0;
+  if (Lost == 0 || (Cells[Cell].Touched && Cells[Cell].Stamp > Lost))
+    return;
+  Statement &Call = Body->Statements[lostBy(Cell)];
+  if (Call.Kind != StatementKind::Call)
+    return;
+  if (BeforeRead.Call == NoStatement) {
+    BeforeRead.Call = lostBy(Cell);
+    BeforeRead.CallRead = K == 0 ? Call.ResultRead : Call.SecondRead;
+    BeforeRead.CallBytes = Call.ResultBytes;
+  }
+  if (K != 0) {
+    Call.SecondRead = !Call.OneResult;
+    return;
+  }
+  Call.ResultRead = true;
+  if (Bytes > Call.ResultBytes)
+    Call.ResultBytes =
+        std::max<uint8_t>(Call.ResultBytes, resultBytesRead(Bytes));
+}
+
+LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::noteRead(uint32_t Cell,
+                                                           unsigned Bytes) {
   if (Cell == Registers.ResultAddress && AddressWriter != Instruction)
     AddressRead = true;
-  if (const uint8_t K = ResultPlace[Cell]; K != NoResult) {
-    uint8_t &Use = ResultUses[K];
-    if (K != 1) {
-      if (BeforeRead.Instruction != Instruction)
-        BeforeRead = {Instruction, 0, ResultReader, NoStatement, Use, K};
-      ++BeforeRead.Reads;
-    }
-    if (!(Use & (ResultWritten | ResultLeftByCall))) {
-      Use |= ResultReadFirst;
-    } else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction) {
-      if (K == 0 && !(Use & ResultReadSince))
-        ResultReader = Instruction;
-      Use |= ResultReadSince;
-    }
-    // An instruction reads an integer result a call left.
-    if (K != 1)
-      if (const uint32_t Lost = lostTick(Cell);
-          Lost != 0 && !(Cells[Cell].Touched && Cells[Cell].Stamp > Lost))
-        if (Statement &Call = Body->Statements[lostBy(Cell)];
-            Call.Kind == StatementKind::Call) {
-          if (!(K == 0 ? Call.ResultRead : Call.SecondRead))
-            BeforeRead.Call = lostBy(Cell);
-          if (K == 0)
-            Call.ResultRead = true;
-          else
-            Call.SecondRead = !Call.OneResult;
-        }
-  }
+  if (const uint8_t K = ResultPlace[Cell]; K != NoResult)
+    noteResultRead(K, Cell, Bytes);
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
     return;
@@ -463,12 +490,14 @@ void BlockEvaluator::forgetResultRead(uint8_t Place) {
     return;
   ResultUses[Place] = BeforeRead.Uses;
   ResultReader = BeforeRead.Reader;
-  if (BeforeRead.Call != NoStatement) {
-    if (Place == 0)
-      Body->Statements[BeforeRead.Call].ResultRead = false;
-    else
-      Body->Statements[BeforeRead.Call].SecondRead = false;
-  }
+  if (BeforeRead.Call == NoStatement)
+    return;
+  Statement &Call = Body->Statements[BeforeRead.Call];
+  Call.ResultBytes = BeforeRead.CallBytes;
+  if (Place == 0)
+    Call.ResultRead = BeforeRead.CallRead;
+  else
+    Call.SecondRead = BeforeRead.CallRead;
 }
 
 void BlockEvaluator::forgetIdleRead(const WalkOp &Op, Value A, Value B,
@@ -611,10 +640,10 @@ Value BlockEvaluator::readRegister(const NdVar &Var) {
   }
   const unsigned Width = Registers.cellBytes(Cell);
   if (Within + Var.Size <= Width && Var.Size)
-    noteRead(Cell);
+    noteRead(Cell, Within + Var.Size);
   else
     for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
-      noteRead(Cell + K);
+      noteRead(Cell + K, Width);
   // A duplicated stack value can have moved to another slot. Only the
   // original top may come from the entry, and only for a proven consumer.
   if (StackNamed && Cell >= Registers.StackCellBegin &&

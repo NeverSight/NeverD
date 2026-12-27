@@ -273,6 +273,15 @@ struct RegisterModel {
   /// function may then read more of the register than the argument has. Zero
   /// where the register's other bytes are unspecified.
   unsigned ExtendedArgumentBytes = 8;
+  /// Whether an int in the integer result register is widened to all of it by
+  /// its sign, as such a convention widens an argument: the bytes above the
+  /// int then say nothing of how wide the result is, whoever writes or reads
+  /// them.
+  bool widensResults() const {
+    constexpr unsigned Int = sizeof(int32_t);
+    return ExtendedArgumentBytes > Int && IntegerResult != UINT32_MAX &&
+           cellBytes(IntegerResult) > Int;
+  }
   /// Compilers push an argument register they have no use for, to keep the
   /// stack aligned or to make room there, or to save it where the convention
   /// also keeps it across calls, as the AVR's r8-r17. A push of an argument

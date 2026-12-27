@@ -122,10 +122,8 @@ void expectBody(const char *Name, const std::string &Body) {
 // The high half made of the low one by its sign, or cleared, is no part of
 // the number C divides.
 TEST(FastDivision, TheHighHalfOfTheDividendIsTheLowOnesSignOrZero) {
-  expectBody("divides",
-             "    return (uint32_t)((int32_t)rdi / (int32_t)rsi);\n");
-  expectBody("remains",
-             "    return (uint32_t)((int32_t)rdi % (int32_t)rsi);\n");
+  expectBody("divides", "    return (int32_t)rdi / (int32_t)rsi;\n");
+  expectBody("remains", "    return (int32_t)rdi % (int32_t)rsi;\n");
   expectBody("wide", "    return rdi / rsi;\n");
   expectBody("wide_signed", "    return (int64_t)rdi / (int64_t)rsi;\n");
   expectBody("both", "    return rdi / rsi + rdi % rsi;\n");

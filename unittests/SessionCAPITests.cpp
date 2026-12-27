@@ -4140,8 +4140,9 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
 TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
   constexpr size_t Capacity =
       neverd::fast::limits::kMaxIndependentViewFunctions;
-  // mov w0, #7; ret, at consecutive, explicitly listed entries.
-  const std::string Leaf("\xe0\x00\x80\x52\xc0\x03\x5f\xd6", 8);
+  // add w0, w0, #7; ret, at consecutive, explicitly listed entries: how wide
+  // a result of it is needs no caller, as that of a number alone does.
+  const std::string Leaf("\x00\x1c\x00\x11\xc0\x03\x5f\xd6", 8);
   std::string Bodies;
   for (size_t I = 0; I <= Capacity; ++I)
     Bodies += Leaf;
@@ -4161,8 +4162,7 @@ TEST_F(SessionCAPITest, BoundedFastPagesRemainAvailableAfterCacheEviction) {
   };
   const std::string FirstPage = page(First);
   for (size_t I = 1; I <= Capacity; ++I)
-    ASSERT_NE(page(First + I * Leaf.size()).find("return 7;"),
-              std::string::npos);
+    ASSERT_NE(page(First + I * Leaf.size()).find(" + 7;"), std::string::npos);
   const auto &View = *neverd::sdk::toSession(Session)->FastView;
   EXPECT_FALSE(View.Complete);
   EXPECT_EQ(View.ByEntry.size(), Capacity);

@@ -286,12 +286,66 @@ TEST(FastRISCV, AWorkRegisterLeftWithTheEntryStackPointerHidesNoStackWord) {
       << Out;
 }
 
+// The convention widens an int to the register by its sign, so a function
+// that fills the register with one may return an int, and so may one whose
+// caller reads all of the register: only an address or a number no int holds
+// says more.
+TEST(FastRISCV, AnIntWidenedByItsSignIsReturnedAsAnInt) {
+  constexpr uint32_t Words[] = {
+      0x00052503, // 0x401000 count: lw a0, 0(a0)
+      0x00008067, //   ret
+      0x00053503, // 0x401008 whole: ld a0, 0(a0)
+      0x00008067, //   ret
+      0x00054603, // 0x401010 find: lbu a2, 0(a0)
+      0x00b60663, //   beq a2, a1, 1f
+      0xfff00513, //   li a0, -1
+      0x00008067, //   ret
+      0x00700513, //   1: li a0, 7
+      0x00008067, //   ret
+      0xff010113, // 0x401028 calls: addi sp, sp, -16
+      0x00113423, //   sd ra, 8(sp)
+      0x00813023, //   sd s0, 0(sp)
+      0x00058413, //   mv s0, a1
+      0xfd9ff0ef, //   jal find
+      0x00054463, //   bltz a0, 1f
+      0x00a43023, //   sd a0, 0(s0)
+      0x00813083, //   1: ld ra, 8(sp)
+      0x00013403, //   ld s0, 0(sp)
+      0x01010113, //   addi sp, sp, 16
+      0x00008067, //   ret
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::RISCV64D;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401028;
+  Image.RISCV.Multiply = Image.RISCV.Atomic = Image.RISCV.Compressed = true;
+  Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "count"},
+                                                      {0x401008, "whole"},
+                                                      {0x401010, "find"},
+                                                      {0x401028, "calls"}});
+  EXPECT_NE(Out.find("uint32_t count("), std::string::npos) << Out;
+  EXPECT_NE(Out.find("uint64_t whole("), std::string::npos) << Out;
+  const std::string Find = functionText(Out, "find");
+  EXPECT_NE(Out.find("uint32_t find("), std::string::npos) << Out;
+  EXPECT_NE(Find.find("return 0xffffffff;"), std::string::npos) << Find;
+  EXPECT_NE(Find.find("return 7;"), std::string::npos) << Find;
+}
+
 TEST(FastRISCV, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
   EXPECT_NE(Function.find("add_one(uint32_t a0)"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("return (int32_t)(a0 + 1);"), std::string::npos)
-      << Function;
+  EXPECT_NE(Function.find("return a0 + 1;"), std::string::npos) << Function;
 }
 
 TEST(FastRISCV, LeavesTheSavedLinkRegisterOut) {

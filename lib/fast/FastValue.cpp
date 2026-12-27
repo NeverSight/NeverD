@@ -871,6 +871,8 @@ static bool isTruthValue(const ValueNode &N) {
   }
 }
 
+bool ValueGraph::isTruth(Value V) const { return isTruthValue(Nodes[V]); }
+
 unsigned ValueGraph::knownTrailingZeros(Value V, unsigned Depth) const {
   const ValueNode &N = Nodes[V];
   const unsigned Width = N.Size * 8u;

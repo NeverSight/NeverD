@@ -970,7 +970,8 @@ TEST(FastParameters, OneFunctionsPageReadsAsTheWholeListing) {
   for (const auto &[Entry, Name] : Listed)
     EXPECT_EQ(functionText(Text, Name), functionText(Again, Name)) << Name;
   // A page read with no more than the functions it depends on is the same
-  // text: those of its callees on AArch64, and elsewhere none.
+  // text: those of its callees on AArch64, and elsewhere none. How many bytes
+  // of a widened one a function returns its callers say, so it has no page.
   using Functions = std::vector<std::pair<va_t, std::string>>;
   const auto Pages = [](llvm::ArrayRef<uint8_t> Bytes, const Functions &All,
                         Arch Machine, bool Calls = false) {
@@ -995,14 +996,11 @@ TEST(FastParameters, OneFunctionsPageReadsAsTheWholeListing) {
     }
     return Read;
   };
-  EXPECT_EQ(Pages(Code, Listed, Arch::X64),
-            "reads walks copies replaces sometimes overwrites either swaps "
-            "indexed ");
+  EXPECT_EQ(Pages(Code, Listed, Arch::X64), "walks ");
   EXPECT_EQ(Pages(Evidence, Judged, Arch::X64),
-            "pick digits words record header before maker skips sums at counts "
-            "masks frames later ");
+            "words record maker counts masks frames ");
   EXPECT_EQ(Pages(PagedCode, Paged, Arch::AArch64),
-            "reads hands again record clears hands_clears marks ");
+            "hands again record clears hands_clears marks ");
   // Of these only one calls nothing: a slot it gives a written string.
   EXPECT_EQ(Pages(Described, DescribedAt, Arch::X64, /*Calls=*/true),
             "labels ");

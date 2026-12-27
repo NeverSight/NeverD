@@ -6863,7 +6863,14 @@ void FunctionPrinter::returnedInteger(Value Returned) {
   // gives back.
   if (ResultBytes != 0) {
     returned(ResultBytes);
-    numberOperand(lowPart(Returned, ResultBytes), PrecLowest);
+    const Value Low = lowPart(Returned, ResultBytes);
+    if (const ValueNode &L = Values.node(Low);
+        L.Kind == ValueKind::Constant && L.Aux == ValueGraph::NotAddress &&
+        L.Size > ResultBytes)
+      literal(Values.constantBits(Low) &
+              llvm::maskTrailingOnes<uint64_t>(ResultBytes * 8u));
+    else
+      numberOperand(Low, PrecLowest);
     return;
   }
   const ValueNode &N = Values.node(Returned);
@@ -6903,11 +6910,12 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
     return;
   }
   // A jump to another function hands back a register of what that one
-  // returns, whose type this function's text does not say.
-  const unsigned Called =
-      ReturnsCalled && ResultBytes == 0 && Registers.IntegerResult != UINT32_MAX
-          ? Registers.cellBytes(Registers.IntegerResult)
-          : 0;
+  // returns, whose type this function's text does not say: as much of it as
+  // is known to be a result.
+  unsigned Called = 0;
+  if (ReturnsCalled && Registers.IntegerResult != UINT32_MAX)
+    Called = ResultBytes ? ResultBytes
+                         : Registers.cellBytes(Registers.IntegerResult);
   const unsigned Bytes = std::max(ReturnedBytes, Called);
   // Unsigned as wide as the register, as every call of the function is read:
   // C converts a narrower signed return to it by its sign.
