@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import zipfile
 
 if __package__:
     from .release_digest import sha256_file
@@ -92,6 +93,17 @@ def parse_asset(value: str, base_url: str) -> dict:
     for mode in modes:
         if mode not in INSTALL_MODES:
             raise ValueError(f"unknown install mode {mode}")
+    if "WindowsCliZip" in modes or "WindowsPortableZip" in modes:
+        # Check the final release asset, not just the packager's staging tree.
+        # Older Windows clients cannot swap a versioned wrapper directory.
+        try:
+            with zipfile.ZipFile(path) as archive:
+                archive.getinfo("bin/neverd.exe")
+        except zipfile.BadZipFile as error:
+            raise ValueError(f"{path.name}: invalid Windows update ZIP: {error}") from error
+        except KeyError as error:
+            raise ValueError(
+                f"{path.name}: Windows updates require bin/neverd.exe at the ZIP root") from error
     url = f"{base_url.rstrip('/')}/{path.name}" if base_url else path.name
     return {
         "name": path.name,

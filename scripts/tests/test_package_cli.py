@@ -73,7 +73,7 @@ class PackageCliTests(unittest.TestCase):
             self.assertIn(f"{digest}  {archive.name}",
                           (output / "SHA256SUMS").read_text(encoding="utf-8"))
 
-    def test_windows_zip_uses_single_toplevel_directory(self):
+    def test_windows_zip_places_bin_at_the_root(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             prefix = root / "win"
@@ -86,9 +86,9 @@ class PackageCliTests(unittest.TestCase):
                 platform_id="windows-arm64", verify=False)
             with zipfile.ZipFile(archive) as zipped:
                 names = zipped.namelist()
-            self.assertTrue(all(name.startswith("neverd-3389.0.1-cli-windows-arm64/")
-                                for name in names))
-            self.assertIn("neverd-3389.0.1-cli-windows-arm64/bin/neverd.exe", names)
+            self.assertEqual({name.split("/")[0] for name in names},
+                             {"bin", "LICENSE", "NOTICE", "README.md"})
+            self.assertIn("bin/neverd.exe", names)
             self.assertFalse(any(name.endswith("neverd-gui.exe") for name in names))
 
     def test_staging_keeps_payload_and_filters_without_unused_source_probes(self):
@@ -221,12 +221,13 @@ class PackageCliTests(unittest.TestCase):
                     archive = pack.package_cli(source=prefix, release_id="test",
                                                output=root / "dist", platform_id=platform_id,
                                                verify=False)
-                    member = f"{pack.payload_root_name('test', platform_id)}/bin/{relative.as_posix()}"
+                    member = f"bin/{relative.as_posix()}"
                     if platform_id.startswith("windows-"):
                         with zipfile.ZipFile(archive) as zipped:
                             for path, data in content.items():
                                 self.assertEqual(zipped.read(f"{member}/{path.as_posix()}"), data)
                     else:
+                        member = f"{pack.payload_root_name('test', platform_id)}/{member}"
                         with tarfile.open(archive) as tar:
                             for path, data in content.items():
                                 self.assertEqual(tar.extractfile(f"{member}/{path.as_posix()}").read(), data)

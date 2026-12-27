@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
 
 <div align="center">
 
@@ -153,6 +153,8 @@ Instale o actualice la CLI independiente en Windows PowerShell:
 ```bash
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
+
+Los archivos ZIP de la CLI y de la versión de escritorio para Windows contienen `bin/` en la raíz. Para una instalación manual, extraiga todo el ZIP en una carpeta vacía exclusiva para NeverD. Las actualizaciones reemplazan esa carpeta.
 
 El canal predeterminado es nightly. Fije un canal o una etiqueta publicada con `NEVERD_CHANNEL=stable` o `NEVERD_VERSION=v3389.0.1`. Tras la instalación, `neverd update` descarga el archivo CLI correspondiente a esta instalación.
 

@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
 
 <div align="center">
 
@@ -153,6 +153,8 @@ curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh |
 ```bash
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
+
+Windows 的独立 CLI 包和完整桌面包都将 `bin/` 放在 ZIP 根目录。手动安装时，请将整个 ZIP 解压到 NeverD 专用的空文件夹中。更新时会替换整个文件夹。
 
 默认通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已发布标签。安装后，`neverd update` 会下载适用于此安装的 CLI 归档。
 

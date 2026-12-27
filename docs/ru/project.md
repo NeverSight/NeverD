@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
 
 <div align="center">
 
@@ -153,6 +153,8 @@ curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh |
 ```bash
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
+
+В ZIP-архивах CLI и настольной версии для Windows каталог `bin/` находится в корне архива. При ручной установке распакуйте весь архив в отдельную пустую папку для NeverD. При обновлении эта папка заменяется целиком.
 
 Канал по умолчанию — nightly. Закрепите канал или опубликованный тег через `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`. После установки `neverd update` загружает CLI-архив для этой установки.
 

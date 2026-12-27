@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
+<!-- i18n-source: 703a0931379f4e56d54f3d70ba9ed55379cb9c09027ddf6b4d9241485b5e5965 -->
 
 <div align="center" dir="rtl">
 
@@ -153,6 +153,8 @@ curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh |
 ```bash
 irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 ```
+
+يوجد المجلد `bin/` في جذر أرشيفَي ZIP لإصدارَي سطر الأوامر وسطح المكتب على Windows. للتثبيت اليدوي، فكّ ضغط الأرشيف بالكامل في مجلد فارغ مخصّص لـ NeverD، إذ يُستبدل هذا المجلد بالكامل عند التحديث.
 
 القناة الافتراضية هي nightly. ثبّت القناة أو وسمًا منشورًا عبر `NEVERD_CHANNEL=stable` أو `NEVERD_VERSION=v3389.0.1`. بعد التثبيت ينزّل `neverd update` أرشيف CLI المطابق لهذا التثبيت.
 

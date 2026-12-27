@@ -1,13 +1,21 @@
 """Unit tests for scripts/generate_update_manifest.py."""
 from __future__ import annotations
 
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 
 from scripts import generate_update_manifest as gen
+
+
+def write_windows_zip(path: Path, prefix: str = "") -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(prefix + "bin/neverd.exe", b"payload")
 
 
 class GenerateUpdateManifestTests(unittest.TestCase):
@@ -53,10 +61,32 @@ class GenerateUpdateManifestTests(unittest.TestCase):
             self.assertEqual(status, 1)
             self.assertFalse(output.exists())
 
+    def test_manifest_rejects_wrapped_windows_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "update-manifest.json"
+            for name in ("neverd-1.2.3-cli-windows-arm64.zip", "neverd-1.2.3-windows-x64.zip"):
+                with self.subTest(name=name):
+                    path = root / name
+                    write_windows_zip(path, path.stem + "/")
+                    with redirect_stderr(io.StringIO()) as errors:
+                        status = gen.main(["--channel", "stable", "--tag", "v1.2.3",
+                                           "--asset", str(path), "--output", str(output)])
+                    self.assertEqual(status, 1)
+                    self.assertIn("bin/neverd.exe", errors.getvalue())
+                    self.assertFalse(output.exists())
+
+    def test_explicit_windows_mode_requires_a_zip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "update.zip"
+            path.write_bytes(b"not a ZIP")
+            with self.assertRaisesRegex(ValueError, "ZIP"):
+                gen.parse_asset(f"{path}:WindowsCliZip", "")
+
     def test_absolute_path_resolves_with_or_without_explicit_modes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "NeverD.zip"
-            path.write_bytes(b"payload")
+            write_windows_zip(path)
             expected = gen.parse_asset(str(path), "")
             self.assertEqual(expected["install_modes"], ["WindowsPortableZip"])
             self.assertEqual(gen.parse_asset(f"{path}:WindowsPortableZip", ""), expected)
@@ -67,7 +97,7 @@ class GenerateUpdateManifestTests(unittest.TestCase):
     def test_colon_in_existing_asset_path_is_not_a_mode_separator(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "distribution:build.zip"
-            path.write_bytes(b"payload")
+            write_windows_zip(path)
             expected = gen.parse_asset(str(path), "")
             self.assertEqual(expected["name"], path.name)
             self.assertEqual(expected["install_modes"], ["WindowsPortableZip"])
