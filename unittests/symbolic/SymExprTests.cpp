@@ -362,6 +362,33 @@ TEST(SymExpr, SumsCollectLikeTerms) {
   EXPECT_EQ(Ctx.mkAdd(XY, XY), Ctx.mkMul(Ctx.mkConst(W32, 2), XY));
 }
 
+TEST(SymExpr, RemovingAScaleKeepsTheCanonicalProductSuffix) {
+  for (unsigned W : {8u, 65u, 257u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W);
+    auto Sum = C.mkAdd(X, Y);
+    llvm::APInt K(W, 5);
+    if (W > 64)
+      K.setBit(64);
+    auto Scale = C.mkConst(K);
+    for (unsigned N : {2u, 3u, 17u}) {
+      llvm::SmallVector<SymRef, 8> Tail(N, X);
+      Tail[0] = Y;
+      // The unscaled suffix does not exist when the add collects it.
+      Tail.push_back(Scale);
+      auto Scaled = C.mkMul(Tail);
+      auto Appended = C.mkAdd(Sum, Scaled);
+      Tail.pop_back();
+      auto Base = C.mkMul(Tail);
+      EXPECT_EQ(C.mkSub(Appended, C.mkMul(C.mkConst(K - 1), Base)),
+                C.mkAdd(Sum, Base));
+      EXPECT_EQ(C.mkAdd(Appended, C.mkNeg(Scaled)), Sum);
+      Sum = Appended;
+    }
+  }
+}
+
 TEST(SymExpr, AppendedProductsAreOrderedByTheirUnscaledBases) {
   for (unsigned W : {8u, 65u, 257u}) {
     SCOPED_TRACE(W);
