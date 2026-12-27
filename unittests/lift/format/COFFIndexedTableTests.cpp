@@ -32,6 +32,7 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <utility>
 
 using namespace neverd;
 
@@ -225,6 +226,34 @@ TEST(COFFIndexedTables, ShortCallTableKeepsAdjacentInstructionRelocations) {
     EXPECT_TRUE(Img.CodePtrRelocSlots.count(0x1100 + Img.getPointerSize()));
     EXPECT_TRUE(Img.CodeAddressRelocOperands.count(0x1112));
     EXPECT_FALSE(Img.CodePtrRelocSlots.count(0x1112));
+  }
+}
+
+// 64-bit code names a table by 32 bits it extends by their sign: one in the
+// lowest or the highest two gigabytes, and none in an image linked between.
+TEST(COFFIndexedTables, A64BitTableIsNamedByASignExtendedBase) {
+  constexpr va_t Between = 0x140000000;
+  for (const va_t Base : {va_t(0), Between, va_t(0xffffffff80000000)}) {
+    auto Img = tableImage(Arch::X64);
+    access(Img, 0xff, 0x14, false, 0x1000, Base + 0x1100);
+    Img.Entry += Base;
+    for (auto &Seg : Img.Segments)
+      Seg.VA += Base;
+    for (auto &Sec : Img.Sections)
+      Sec.VA += Base;
+    const std::pair<va_t, va_t> Slots[] = {{0x1100, 0x1080}, {0x1108, 0x1090}};
+    for (const auto &[Slot, Target] : Slots) {
+      writeLE<uint64_t>(Img.Segments[0].Data.data() + Slot - 0x1000,
+                        Base + Target);
+      recordAbsolutePointerRelocations(
+          Img, {{Base + Slot, Base + Target, InvalidVA}});
+    }
+    coff_loader::recordIndexedTableBasesInCode(Img);
+    for (const auto &[Slot, Target] : Slots) {
+      EXPECT_EQ(Img.CodePtrRelocSlots.count(Base + Slot), Base != Between);
+      EXPECT_EQ(Img.CodeAddressRelocOperands.count(Base + Slot),
+                Base == Between);
+    }
   }
 }
 

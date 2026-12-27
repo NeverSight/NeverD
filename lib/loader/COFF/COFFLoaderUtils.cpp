@@ -1040,6 +1040,22 @@ private:
   std::vector<Region> Regions;
 };
 
+/// Whether an instruction of \p Img can name the base of a table in it as
+/// recordIndexedTableBasesInCode() reads one: a displacement beside an index,
+/// or an immediate added to a register. 64-bit code has 32 bits for either,
+/// which it extends by their sign, so in an image linked above the first two
+/// gigabytes no code names a table so.
+bool mayNameTableBase(const BinaryImage &Img, uint32_t Width) {
+  if (Width != 8)
+    return true;
+  constexpr va_t LowEnd = va_t(1) << 31;
+  constexpr va_t HighBegin = ~(LowEnd - 1);
+  return llvm::any_of(Img.Sections, [](const Section &Sec) {
+    return Sec.VA < LowEnd || Sec.VA >= HighBegin ||
+           Sec.Size > HighBegin - Sec.VA;
+  });
+}
+
 /// Decodes the instruction at \p Cur as the walk of
 /// recordIndexedTableBasesInCode() takes it up: its size, or 0 where the walk
 /// takes up nothing there.
@@ -1163,7 +1179,7 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
       (Img.Arch != Arch::X86 && Img.Arch != Arch::X64))
     return;
   const uint32_t Width = Img.getPointerSize();
-  if (Width != 4 && Width != 8)
+  if ((Width != 4 && Width != 8) || !mayNameTableBase(Img, Width))
     return;
 
   size_t Remaining = limits::loader::kCOFFIndexedTableEvidenceWork;
