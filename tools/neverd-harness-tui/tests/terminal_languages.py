@@ -80,6 +80,12 @@ def exercise(tui, cli, root, server):
             view.expect(labels["Enter the API URL."])
             view.write(F1)
             view.expect(labels["Keyboard"], "F2")
+            desktop = desktop_catalog(code)
+            view.write(b"F1")
+            view.expect("F1▎", desktop["ShortcutGuide", "Keyboard shortcuts"])
+            editor = desktop["EditorWorkspace", "Code editor"]
+            view.write(b"\x15" + editor.encode() + b" Ctrl + S")
+            view.expect(editor, "Ctrl-S / F5", desktop["PathDialog", "Save"])
             # The unsaved provider form, including its focused field, survives.
             view.write(b"\x1b")
             view.expect(labels["Model ID"], "fixture")

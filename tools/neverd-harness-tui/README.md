@@ -95,7 +95,9 @@ Each literal tab in these inputs appears as `⇥`.
 ## Find an action
 
 Open **F1** to look up a key or action without leaving a draft, a form,
-a file or a review. Type part of its name or a shortcut such as `Ctrl+F`.
+a file or a review. Combine a group or action with a key, for example
+`editor Ctrl + S`. Spaces around `+` are optional. `Return` finds `Enter`, and
+`F1` finds the help shortcut without matching `F10`.
 Matching entries appear by area, with the current area first. Use the
 arrow keys or PgUp/PgDn to scroll, Ctrl-U to clear the filter and Esc
 to return to the same place. Keys shown in this guide are for reference.

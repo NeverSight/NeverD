@@ -400,6 +400,7 @@ void WorkspaceScreen::help() {
   ClickTargets.clear();
   auto &guide = Guide.emplace();
   const auto conversation =
+      "F1       " + guiText("ShortcutGuide", "Keyboard shortcuts") + "\n" +
       TerminalText::tr(
           "F2       Projects, conversations, objects and model settings\n"
           "F3       Live activity and queued messages\n"

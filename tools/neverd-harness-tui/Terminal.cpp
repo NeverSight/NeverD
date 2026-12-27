@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QTranslator>
@@ -2347,8 +2348,24 @@ Element WorkspaceScreen::guideView(int width, int height) {
   const auto filter = guide.Filter.isEmpty()
                           ? TerminalText::tr("Type to filter")
                           : guide.Filter + "▎";
-  const auto query = guide.Filter.simplified().replace('+', '-');
-  const auto words = query.split(' ', Qt::SkipEmptyParts);
+  static const QRegularExpression modifier(
+      R"(\b(Ctrl|Alt) *[-+] *)", QRegularExpression::CaseInsensitiveOption);
+  static const QRegularExpression key(
+      R"(^(?:F[0-9]+|(?:Ctrl|Alt)-[a-z])$)",
+      QRegularExpression::CaseInsensitiveOption);
+  auto words = guide.Filter.simplified()
+                   .replace(modifier, "\\1-")
+                   .split(' ', Qt::SkipEmptyParts);
+  for (auto &word : words) {
+    if (word.compare("Return", Qt::CaseInsensitive) == 0 || word == "↩" ||
+        word == "↵")
+      word = "Enter";
+    // Shortcut labels are space-delimited. A complete F1 must not match
+    // F10, even when a second term scopes the query to a group.
+    if (key.match(word).hasMatch())
+      word = " " + word + " ";
+  }
+  const auto query = words.join(' ').simplified();
   const int room = std::max(1, column - columns(title) - 1);
   Elements rows{
       hbox({label(title) | color(Accent) | bold, filler(),
@@ -2358,7 +2375,7 @@ Element WorkspaceScreen::guideView(int width, int height) {
   for (const auto &[name, entries] : guide.Groups) {
     bool first = true;
     for (const auto &entry : entries) {
-      const auto match = name + " " + entry;
+      const auto match = " " + name + " " + entry + " ";
       if (!std::all_of(words.begin(), words.end(), [&](const auto &word) {
             return match.contains(word, Qt::CaseInsensitive);
           }))
