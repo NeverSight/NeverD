@@ -2138,6 +2138,114 @@ TEST(SymExpr, ReusedWidePlansOverwriteShiftedAndWrappedLimbs) {
   }
 }
 
+TEST(SymExpr, InlineExtractPlansKeepOffsetCarriesPaddingAndSharedHighBits) {
+  constexpr unsigned Low = 13;
+  for (unsigned W : {128u, 193u}) {
+    SymContext C;
+    const auto X = C.mkVar("x", W), N = C.mkVar("count", W);
+    const auto Sum = C.mkAdd(X, C.mkOne(W));
+    // End the selected range just before, on and after the inline boundary.
+    for (unsigned Bits : {50u, 51u, 52u}) {
+      auto Fields = [&](SymRef Count) {
+        return C.mkConcat({C.mkExtract(Sum, Low, Bits),
+                           C.mkExtract(C.mkAShr(X, Count), Low, Bits),
+                           C.mkExtract(C.mkLShr(X, Count), Low, Bits)});
+      };
+      SymEvalPlan Dynamic(C, Fields(N));
+      for (unsigned Shift : {W - 65, W - 64, W - 63}) {
+        SCOPED_TRACE(::testing::Message() << W << '/' << Bits << '/' << Shift);
+        const llvm::APInt Count(W, Shift);
+        const auto Literal = C.mkConst(Count);
+        const auto Part = Fields(Literal);
+        // Force the very same sum and shift to retain their high bits.
+        const auto Full = C.mkConcat({Part, Sum, C.mkAShr(X, Literal)});
+        SymEvalPlan Fixed(C, Part), Shared(C, Full);
+        auto Read = [&](const llvm::APInt &V) {
+          return V.extractBits(Bits, Low);
+        };
+        for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                              llvm::APInt::getLowBitsSet(W, Low),
+                              llvm::APInt::getLowBitsSet(W, 63),
+                              llvm::APInt::getLowBitsSet(W, 64),
+                              llvm::APInt::getSignMask(W) | 7}) {
+          const auto A = V + 1, S = V.ashr(Shift);
+          const auto Expected =
+              Read(A).concat(Read(S)).concat(Read(V.lshr(Shift)));
+          EXPECT_EQ(Fixed.eval({V}), Expected);
+          EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
+          EXPECT_EQ(Shared.eval({V}), Expected.concat(A).concat(S));
+        }
+      }
+    }
+  }
+}
+
+TEST(SymExpr, RotationPlansOverwriteEveryWrappedWordAndKeepTheirSource) {
+  std::mt19937_64 Random(0x726f7461);
+  for (unsigned W : {192u, 193u, 256u, 257u, 513u, 1025u, 1026u, 1027u, 1152u,
+                     1153u, 4097u}) {
+    SymContext C;
+    const auto X = C.mkVar("x", W);
+    auto Both = [&](SymRef Count) {
+      return C.mkConcat({C.mkRol(X, Count), C.mkRor(X, Count), X});
+    };
+    SymEvalPlan Dynamic(C, Both(C.mkVar("count", W)));
+    for (unsigned N : {65u, W / 2 - 1, W / 2, W > 1025 ? 513u : 66u}) {
+      SCOPED_TRACE(::testing::Message() << W << '/' << N);
+      // W * (2^64 - 1) + N rotates by N even on a partial top limb.
+      const auto Count = llvm::APInt(W, W).shl(64) - (W - N);
+      const auto Root = Both(C.mkConst(Count));
+      SymEvalPlan Fixed(C, Root);
+      const auto Steps = C.dagSize(Root);
+      llvm::SmallVector<uint64_t, 16> Words(llvm::APInt::getNumWords(W));
+      for (auto &Word : Words)
+        Word = Random();
+      const llvm::APInt Pattern(W, Words);
+      for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                            Pattern, ~Pattern, llvm::APInt::getSignMask(W)}) {
+        // Build the two rotations by concatenation, independently of shifts.
+        const auto L = V.extractBits(W - N, 0).concat(V.extractBits(N, W - N));
+        const auto R = V.extractBits(N, 0).concat(V.extractBits(W - N, N));
+        const auto Expected = L.concat(R).concat(V);
+        unsigned Reads = 0;
+        EXPECT_EQ(Fixed.evalWith([&](uint32_t Id) {
+          ++Reads;
+          EXPECT_EQ(Id, C.varId(X));
+          return &V;
+        }),
+                  Expected);
+        EXPECT_EQ(Reads, 1u);
+        EXPECT_EQ(Fixed.numSteps(), Steps);
+        EXPECT_EQ(Dynamic.eval({V, Count}), Expected);
+      }
+    }
+  }
+}
+
+TEST(SymExpr, InlineFieldPreservesRotationWrapAndSharedFullWidth) {
+  constexpr unsigned W = 193, Low = 13, Bits = 64 - Low;
+  SymContext C;
+  const auto X = C.mkVar("x", W);
+  // The low 64 bits end before, at or one bit past the rotation seam.
+  for (unsigned Right : {W - 65, W - 64, W - 63}) {
+    SCOPED_TRACE(Right);
+    const auto Turn = C.mkRor(X, C.mkConst(W, Right));
+    // Keep the carry below the field observable. A direct slice of the
+    // rotation could be projected away by the expression builder.
+    const auto Part = C.mkExtract(C.mkAdd(Turn, C.mkOne(W)), Low, Bits);
+    SymEvalPlan Field(C, Part), Shared(C, C.mkConcat(Part, Turn));
+    for (const auto &V : {llvm::APInt::getAllOnes(W), llvm::APInt(W, 0),
+                          llvm::APInt(W, 1), llvm::APInt::getSignMask(W),
+                          llvm::APInt::getBitsSet(W, Right, Right + Low)}) {
+      const auto R =
+          V.extractBits(Right, 0).concat(V.extractBits(W - Right, Right));
+      const auto Expected = (R + 1).extractBits(Bits, Low);
+      EXPECT_EQ(Field.eval({V}), Expected);
+      EXPECT_EQ(Shared.eval({V}), Expected.concat(R));
+    }
+  }
+}
+
 TEST(SymExpr, WideConstantRotationCountsIncludeEveryActiveLimb) {
   SymContext C;
   for (unsigned W : {65u, 128u, 257u, 1024u}) {
