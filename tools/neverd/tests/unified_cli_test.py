@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run migrated commands through one real CLI, including from a relocated package."""
 
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -36,8 +37,8 @@ class UnifiedCLI(unittest.TestCase):
     def cli(self, *args, status=0):
         proc = subprocess.run([str(CLI), *map(str, args)], cwd=self.root,
                               capture_output=True, timeout=45, text=True, encoding="utf-8")
-        self.assertEqual(proc.returncode, status,
-                         f"{args}: {proc.stderr[:1000]} {proc.stdout[:300]}")
+        self.assertIn(proc.returncode, status if isinstance(status, tuple) else (status,),
+                      f"{args}: {proc.stderr[:1000]} {proc.stdout[:300]}")
         return proc
 
     def test_command_help_and_option_isolation(self):
@@ -63,27 +64,141 @@ class UnifiedCLI(unittest.TestCase):
         self.assertIn("usage: neverd bytecode-observe",
                       self.cli("bytecode-observe", status=2).stderr)
 
-    def test_bundled_examples_use_installed_commands_and_flags(self):
-        # Check the *staged* copy. Never execute code or arguments from Markdown.
+    def bundled_examples(self):
         bundle = CLI.parent / "skills/neverd-cli"
         self.assertTrue((bundle / "SKILL.md").is_file())
+        for document in bundle.rglob("*.md"):
+            content = document.read_text(encoding="utf-8")
+            for block in re.findall(r"(?ms)^```(?:sh|bash|shell)\n(.*?)^```$", content):
+                for line in block.splitlines():
+                    words = shlex.split(line, comments=True)
+                    if words:
+                        self.assertEqual(words[0], "neverd", f"{document.name}: {line}")
+                        yield tuple(words[1:])
+
+    def example(self, *args, status=0):
+        # Run trusted fixture arguments, never a command read from Markdown.
+        self.assertTrue(args in self.bundled_examples(), f"Missing staged example: {args}")
+
+        def inputs():
+            return {p: p.read_bytes() if p.is_file() else None for p in self.root.rglob("*")}
+
+        before = inputs()
+        proc = self.cli(*args, status=status)
+        self.assertEqual(inputs(), before, f"Read-only example changed the input tree: {args}")
+        return proc
+
+    def test_bundled_examples_use_installed_commands_and_flags(self):
         top = self.cli("--help").stdout
         commands = set(re.findall(r"(?m)^\s*([a-z][a-z0-9-]*)\s+- ", top))
         flags = {}
-        for reference in (bundle / "references").glob("*.md"):
-            for line in reference.read_text(encoding="utf-8").splitlines():
-                if not line.startswith("neverd "):
-                    continue
-                with self.subTest(reference=reference.name, example=line):
-                    _, command, *args = shlex.split(line)
-                    if command not in flags:
-                        self.assertIn(command, commands)
-                        usage = self.cli(command, "--help").stdout
-                        flags[command] = set(re.findall(r"(?m)^\s*(--[\w-]+)", usage))
-                    for arg in args:
-                        if arg.startswith("--"):
-                            self.assertIn(arg.partition("=")[0], flags[command])
+        # Even a metadata query can persist a loader choice beside the input.
+        writes = {"-o", "--save", "--extract", "--download-symbols", "--loader",
+                  "--cache-image", "--archive-member", "--macho-slice", "--hybrid-view"}
+        for command, *args in self.bundled_examples():
+            with self.subTest(command=command, args=args):
+                if command not in flags:
+                    self.assertIn(command, commands)
+                    usage = self.cli(command, "--help").stdout
+                    flags[command] = set(re.findall(r"(?m)^\s*(-{1,2}[\w-]+)", usage))
+                for arg in args:
+                    if arg.startswith("-") and arg != "-":
+                        option = arg.partition("=")[0]
+                        self.assertIn(option, flags[command])
+                        self.assertNotIn(option, writes)
         self.assertTrue({"wasm", "cil", "bytecode", "web"} <= flags.keys())
+
+    def test_bundled_native_pages_and_function_selection(self):
+        # Some releases serialize an input error without a nonzero exit.
+        missing = self.example("identify", "./hello", "--json", status=(0, 1))
+        self.assertTrue(json.loads(missing.stdout)["error"])
+        shutil.copyfile(ELF, self.root / "hello")
+        candidates = json.loads(self.example("identify", "./hello", "--json").stdout)
+        first = next(r for r in candidates["rows"] if r["loadable"] and not r["by_name"])
+        self.assertEqual(first["loader"], "elf")
+        page = json.loads(self.example("objdump", "./hello", "--sections", "--limit=2",
+                                       "--offset=0", "--json").stdout)
+        self.assertEqual((page["table"], page["offset"], len(page["rows"])), ("sections", 0, 2))
+        self.assertGreater(page["total"], len(page["rows"]))
+        functions = json.loads(self.example("funcs", "./hello", "--json").stdout)
+        main = next(f for f in functions if f["name"] == "main")
+        listing = json.loads(self.example("decompile", "./hello", "--func=main", "--json").stdout)
+        self.assertEqual([p["address"] for p in listing["pages"]], [main["addr"]])
+        self.assertTrue(listing["pages"][0]["text"])
+        source = json.loads(self.example("decompile", "./hello", "--func=main",
+                                         "--language=source", "--json").stdout)
+        view = source["pages"][0]
+        self.assertEqual((view["address"], view["representation"], view["dialect"]),
+                         (main["addr"], "source", "cpp"))
+
+    def test_bundled_jar_view_uses_selected_method(self):
+        fixtures = json.loads((FIXTURES / "jvm/fixtures/jars.json").read_bytes())
+        jar = next(row for row in fixtures["fixtures"] if row["id"] == "multi")
+        (self.root / "library.jar").write_bytes(base64.b64decode(jar["bytes"]))
+        report = json.loads(self.example("java", "./library.jar", "--inventory", "--release=17").stdout)
+        selected = next(c for c in report["components"] if c["kind"] == "class" and c["selected"])
+        self.assertEqual((report["evidence"]["runtime_release"], selected["release"]), (17, 11))
+        view = json.loads(self.example("java", "./library.jar", "--release=17", "--class=Sample",
+                                       "--method=arithmetic(II)I", "--view=bytecode").stdout)
+        self.assertEqual(view["class"], selected["inventory"]["class"])
+        self.assertEqual((view["name"], view["descriptor"]), ("arithmetic", "(II)I"))
+        self.assertIn((view["name"], view["descriptor"]),
+                      [(m["name"], m["descriptor"]) for m in selected["methods"]])
+        self.assertTrue(view["view"])
+
+    def test_bundled_python_function_stays_in_selected_component(self):
+        fixtures = json.loads((FIXTURES / "python/fixtures/artifacts.json").read_bytes())
+        package = next(row for row in fixtures["fixtures"] if row["name"] == "owned.pkg")
+        (self.root / "owned.pkg").write_bytes(base64.b64decode(package["data"]))
+        entry = json.loads(self.example("python", "./owned.pkg", "--json").stdout)
+        module = next(c for c in entry["components"] if c["name"] == "owned.child")
+        self.assertEqual((module["id"], module["status"]), (3, "available"))
+        selected = json.loads(self.example("python", "./owned.pkg", "--component=3", "--json").stdout)
+        child = next(f for f in selected["functions"] if f["id"] == 1)
+        other = next(f for f in entry["functions"] if f["id"] == 1)
+        self.assertEqual(child["component"], module["id"])
+        self.assertNotEqual(child["source"], other["source"])
+        text = self.example("python", "./owned.pkg", "--component=3", "--function=1").stdout
+        self.assertEqual(text.strip(), child["source"].strip())
+
+    def test_bundled_lua_prototype_uses_report_id(self):
+        fixtures = json.loads((FIXTURES / "lua/fixtures/dumps.json").read_bytes())
+        dump = next(row for row in fixtures["fixtures"] if row["id"] == "5.1.5/capture/debug")
+        (self.root / "module.luac").write_bytes(base64.b64decode(dump["bytes"]))
+        report = json.loads(self.example("lua", "./module.luac", "--json").stdout)
+        prototype = next(f for f in report["functions"] if f["id"] == 1)
+        self.assertNotEqual(prototype["id"], report["root"])
+        text = self.example("lua", "./module.luac", "--prototype=1").stdout
+        self.assertEqual(text.strip(), prototype["source"].strip())
+
+    def test_bundled_web_inline_selection_after_external_script(self):
+        caps = self.example("web", "capabilities", status=(0, 1))
+        report = json.loads(caps.stdout)
+        if caps.returncode:
+            self.assertEqual(report["error"]["code"], "capability_unavailable")
+            return
+        (self.root / "index.html").write_text(
+            '<script src="./external.js"></script>'
+            '<script type="module">import "./colors.mjs"; export const n=2</script>', encoding="utf-8")
+        inventory = self.example("web", "html", "./index.html", "0")
+        pages = [json.loads(line) for line in inventory.stdout.splitlines()]
+        scripts = [(p["offset"] + i, item["has_src"]) for p in pages
+                   if p.get("record_kind") == "scripts" for i, item in enumerate(p["items"])]
+        self.assertEqual(scripts, [(0, True), (1, False)])
+        refused = self.cli("web", "html-source", "./index.html", "0", "0", status=1)
+        self.assertIn("html_source_unavailable", refused.stderr)
+        if any(a["kind"] == "javascript_syntax_inventory" for a in report["analysis"]):
+            result = self.example("web", "html-source", "./index.html", "0", "1")
+            records = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(row["status"] == "ok" for row in records))
+            self.assertTrue(any(row.get("parse_status") == "parsed" and
+                                row.get("source_type") == "module" for row in records))
+            modules = self.example("web", "html-modules", "./index.html", "0", "1")
+            records = [json.loads(line) for line in modules.stdout.splitlines()]
+            requests = next(row for row in records if row.get("record_kind") == "requests")
+            self.assertEqual((requests["request_count"], requests["import_count"]), (1, 0))
+            self.assertEqual(requests["items"][0]["kind"], "esm_import")
+            self.assertFalse(requests["items"][0]["runtime_target_verified"])
 
     def test_wasm_inventory_selection_and_output(self):
         module = self.root / "math.wasm"
