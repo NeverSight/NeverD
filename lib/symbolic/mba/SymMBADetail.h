@@ -678,6 +678,11 @@ SymRef completeComplementarySums(SymContext &Ctx, SymRef Root,
 bool isDirectComplement(const SymContext &Ctx, SymRef A, SymRef B);
 bool isBitwiseComplement(const SymContext &Ctx, SymRef A, SymRef B);
 
+/// Reassemble homogeneous products in two masked words as powers
+/// of their sum. A shared source replaces only complementary masks.
+SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                           WorkBudget &Budget, ProductFold &Status);
+
 /// Complete a sum when its two terms partition a shared bit mask.
 SymRef foldPartitionedMaskSum(SymContext &Ctx, SymRef A, SymRef B,
                               const llvm::APInt &Offset);

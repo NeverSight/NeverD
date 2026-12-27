@@ -2138,8 +2138,15 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
   else if (Balanced == E &&
            (Ctx.op(E) == SymOp::Add ||
             (Ctx.op(E) == SymOp::Mul && Ctx.numOperands(E) >= 3 &&
-             Ctx.isConst(Ctx.operand(E, 0)))))
-    Folded = foldProductSlices(Ctx, E, Opts, Budget, Product);
+             Ctx.isConst(Ctx.operand(E, 0))))) {
+    if (Ctx.op(E) == SymOp::Add) {
+      const auto First = Ctx.operand(E, 0);
+      if (Ctx.op(First) == SymOp::Mul && Ctx.numOperands(First) >= 3)
+        Folded = foldPartitionPowers(Ctx, E, Opts, Budget, Product);
+    }
+    if (Folded == E)
+      Folded = foldProductSlices(Ctx, E, Opts, Budget, Product);
+  }
   if (Folded != E) {
     const bool CompleteProduct = Product != ProductFold::Partial;
     auto Inner = Opts;
