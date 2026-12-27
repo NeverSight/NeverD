@@ -18814,6 +18814,15 @@ a way out counts where the image does not show every caller, as for one
 whose address lies in data or is exported, and what a callee leaves on a
 way out is a result where that callee's is.
 
+An address in data is a caller the image does not show, except in a table
+that code goes through. A C runtime passes the ends of a table of
+initializers to a routine that calls each word of it and reads no result,
+and an ELF image lists its initializers and finalizers in arrays of their
+own. What stands only in such a table is called there, with its result
+unread. The first pass notes the tables a function passes on, and whether a
+function calls through a pointer and reads what that returns
+(`Summary::FunctionTable`).
+
 How many bytes of the register a result has, where nothing states it, is
 told by what the ways out leave there (`fast::settledResultBytes`). A value
 computed four bytes wide is an `int`, one whose low byte alone was written a

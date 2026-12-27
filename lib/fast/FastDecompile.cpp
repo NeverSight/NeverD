@@ -90,6 +90,19 @@ namespace {
 // counts, with no inline elements in every summary and listing.
 using AddressList = llvm::SmallVector<va_t, 0>;
 
+/// The \p Word bytes at \p At as a number.
+uint64_t wordAt(const uint8_t *At, unsigned Word, bool Little) {
+  using namespace llvm::support;
+  if (Word == 8)
+    return Little ? endian::read64le(At) : endian::read64be(At);
+  if (Word == 4)
+    return Little ? endian::read32le(At) : endian::read32be(At);
+  uint64_t Bits = 0;
+  for (unsigned K = 0; K < Word; ++K)
+    Bits |= uint64_t(At[K]) << (8 * (Little ? K : Word - 1 - K));
+  return Bits;
+}
+
 /// Whether \p Image was made from a language that has numbers narrower than
 /// an int of its own, as C++ has its truth values, by its exception machinery.
 bool returnsNarrowNumbers(const BinaryImage &Image) {
@@ -217,6 +230,17 @@ struct Summary {
   llvm::SmallVector<PassedHigh, 0> ResultPassed;
   /// The functions whose entries its values hold, as addresses.
   AddressList Addresses;
+  /// It calls through a pointer, and reads the result of such a call.
+  bool CallsPointer = false;
+  bool PointerResultRead = false;
+  /// The tables of functions it passes a function of the image, from the
+  /// first word to behind the last, as its first two arguments.
+  struct FunctionTable {
+    va_t Begin;
+    va_t End;
+    va_t PassedTo;
+  };
+  llvm::SmallVector<FunctionTable, 0> Tables;
   /// The register cells below 64 its own operations write, and whether it
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
@@ -568,6 +592,9 @@ public:
   void pairEvidence(PairSummary &Out, va_t ThunkSlot) const;
   /// PairSummary::HighArguments of the function last read.
   uint16_t highArguments() const;
+  /// Whether \p From and \p To are the ends of a table of functions of the
+  /// image, each word of which is one or empty.
+  bool isFunctionTable(fast::Value From, fast::Value To) const;
   /// Fills in \p Out what \p V, which a way out leaves in the integer
   /// result cell, shows of how many bytes the result has; and that one hands
   /// back what \p Call returned, which the function read.
@@ -2534,6 +2561,35 @@ void Worker::usedResults(const CallFacts &Facts,
   }
 }
 
+bool Worker::isFunctionTable(fast::Value From, fast::Value To) const {
+  const auto IsAddress = [&](fast::Value V) {
+    return V != NoValue && Values.isConstant(V) &&
+           Values.node(V).Aux == ValueGraph::IsAddress;
+  };
+  if (!IsAddress(From) || !IsAddress(To))
+    return false;
+  const va_t Begin = Values.constantBits(From), End = Values.constantBits(To);
+  const unsigned Word = Image.getPointerSize();
+  if (End <= Begin || (End - Begin) % Word != 0 ||
+      (End - Begin) / Word > fast::limits::kMaxFunctionTable)
+    return false;
+  const Segment *Seg = Image.getSegmentFor(Begin);
+  if (!Seg || End - Seg->VA > Seg->Data.size())
+    return false;
+  bool Any = false;
+  for (va_t At = Begin; At != End; At += Word) {
+    const uint64_t Bits = wordAt(Seg->Data.data() + (At - Seg->VA), Word,
+                                 archLittleEndian(Image.Arch));
+    if (Bits == 0)
+      continue;
+    if (!std::binary_search(Entries.begin(), Entries.end(),
+                            Bits & ~Registers.JumpClears))
+      return false;
+    Any = true;
+  }
+  return Any;
+}
+
 void Worker::handsBackAgain(const Statement &Call, Summary &Out) const {
   if (Call.Kind == StatementKind::Call && Call.A == NoValue &&
       !Call.ThroughSlot)
@@ -2639,6 +2695,8 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultAgain.clear();
   Out.ResultPassed.clear();
   Out.Addresses.clear();
+  Out.CallsPointer = Out.PointerResultRead = false;
+  Out.Tables.clear();
   const auto Unique = [](AddressList &List) {
     llvm::sort(List);
     List.erase(std::unique(List.begin(), List.end()), List.end());
@@ -2663,9 +2721,21 @@ void Worker::resultEvidence(Summary &Out) {
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     for (const Statement &S : Body.statements(B)) {
-      if (S.Kind != StatementKind::Call || S.A != NoValue)
+      if (S.Kind != StatementKind::Call)
         continue;
       const auto Index = static_cast<uint32_t>(&S - Body.Statements.data());
+      if (S.A != NoValue) {
+        Out.CallsPointer = true;
+        Out.PointerResultRead |= S.ResultRead || (B.ResultOf[0] == Index &&
+                                                  Flow.liveOut(Id, Result) &&
+                                                  readsResultLater(Id, 0));
+        continue;
+      }
+      if (const llvm::ArrayRef<fast::Value> Operands = Body.operands(S);
+          !S.ThroughSlot && Registers.IntegerArguments.size() >= 2 &&
+          Operands.size() >= 2 && isFunctionTable(Operands[0], Operands[1]))
+        Out.Tables.push_back({Values.constantBits(Operands[0]),
+                              Values.constantBits(Operands[1]), S.Target});
       // A floating result read says only that the callee returns one,
       // which its own returns say: compilers keep a floating register
       // across a call of a function they know leaves it alone.
@@ -5740,6 +5810,59 @@ llvm::Error run(const BinaryImage &Image,
       if (At >= Entries.front() && At <= Entries.back())
         KeepEntry(At);
     };
+    // Functions that code calls one after the other out of a table, reading
+    // no result of any, as a C runtime goes through the initializers of a
+    // program, and a platform's loader through those its format lists: the
+    // table is no place another caller takes them from.
+    std::vector<std::pair<va_t, va_t>> Walked;
+    const auto GoThrough = [&](va_t Begin, va_t End) {
+      const Segment *Seg = Image.getSegmentFor(Begin);
+      if (!Seg || End < Begin || End - Seg->VA > Seg->Data.size())
+        return;
+      Walked.emplace_back(Begin, End);
+      for (va_t At = Begin; End - At >= Word; At += Word)
+        if (const auto It = IndexOf.find(
+                wordAt(Seg->Data.data() + (At - Seg->VA), Word, Little) &
+                ~Registers.JumpClears);
+            It != IndexOf.end())
+          Called[It->second] = 1;
+    };
+    for (const Summary &S : Summaries)
+      for (const Summary::FunctionTable &T : S.Tables)
+        if (const size_t By = Defined(T.PassedTo);
+            By != NoFunction && Summaries[By].Read &&
+            Summaries[By].CallsPointer && !Summaries[By].PointerResultRead &&
+            !(ReadBy[By] && Summaries[By].ResultUnknown))
+          GoThrough(T.Begin, T.End);
+    if (Image.Format == BinaryFormat::ELF) {
+      for (const Section &Sec : Image.Sections)
+        if (elf_loader::runtimeArrayOf(Sec) != elf_loader::RuntimeArray::None)
+          Walked.emplace_back(Sec.VA, Sec.VA + Sec.Size);
+      for (const std::vector<va_t> *List :
+           {&Image.DynInfo.PreinitArray, &Image.DynInfo.InitArray,
+            &Image.DynInfo.FiniArray})
+        for (const va_t Address : *List)
+          if (const auto It = IndexOf.find(Address & ~Registers.JumpClears);
+              It != IndexOf.end())
+            Called[It->second] = 1;
+    }
+    // In order, and with no table inside another.
+    llvm::sort(Walked);
+    size_t Kept = 0;
+    for (const auto &Table : Walked)
+      if (Kept != 0 && Table.first <= Walked[Kept - 1].second)
+        Walked[Kept - 1].second =
+            std::max(Walked[Kept - 1].second, Table.second);
+      else
+        Walked[Kept++] = Table;
+    Walked.resize(Kept);
+    const auto InWalked = [&](va_t At) {
+      const auto After =
+          llvm::upper_bound(Walked, At, [](va_t A, const auto &Table) {
+            return A < Table.first;
+          });
+      return After != Walked.begin() && At < std::prev(After)->second;
+    };
     // Workers look up the entry indices in parallel. Merge their reads
     // only after every piece is finished.
     struct DataPiece {
@@ -5779,21 +5902,11 @@ llvm::Error run(const BinaryImage &Image,
         const std::vector<uint8_t> &Data = Piece.Seg->Data;
         for (size_t Off = Piece.Begin;
              Off < Piece.End && Off + Word <= Data.size(); Off += Word) {
-          const uint8_t *AtWord = Data.data() + Off;
-          using namespace llvm::support;
-          uint64_t Bits;
-          if (Word == 8)
-            Bits = Little ? endian::read64le(AtWord) : endian::read64be(AtWord);
-          else if (Word == 4)
-            Bits = Little ? endian::read32le(AtWord) : endian::read32be(AtWord);
-          else {
-            Bits = 0;
-            for (unsigned K = 0; K < Word; ++K)
-              Bits |= uint64_t(AtWord[K]) << (8 * (Little ? K : Word - 1 - K));
-          }
-          const va_t At = Bits & ~Registers.JumpClears;
+          const va_t At =
+              wordAt(Data.data() + Off, Word, Little) & ~Registers.JumpClears;
           if (At >= Entries.front() && At <= Entries.back())
-            if (auto It = IndexOf.find(At); It != IndexOf.end())
+            if (auto It = IndexOf.find(At);
+                It != IndexOf.end() && !InWalked(Piece.Seg->VA + Off))
               InData[P].push_back(It->second);
         }
       }
@@ -5802,9 +5915,10 @@ llvm::Error run(const BinaryImage &Image,
       for (size_t I : Found)
         Held[I] = 1;
     for (const RelocationEntry &Entry : Image.Relocations)
-      for (const va_t At :
-           {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})
-        TakenAt(At);
+      if (!InWalked(Entry.Address))
+        for (const va_t At :
+             {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})
+          TakenAt(At);
     // What callers read, and what a function they read the result of hands
     // back from its callees.
     llvm::DenseMap<va_t, size_t> SlotOwns;

@@ -208,23 +208,35 @@ void recordRuntimePointerArray(va_t Addr, uint64_t Size, std::vector<va_t> &Out,
   }
 }
 
+RuntimeArray runtimeArrayOf(const Section &Sec) {
+  if (Sec.Type == SHT_PREINIT_ARRAY ||
+      Sec.Name == section_names::elf::PreinitArray)
+    return RuntimeArray::Preinit;
+  if (Sec.Type == SHT_INIT_ARRAY || Sec.Name == section_names::elf::InitArray ||
+      Sec.Name == section_names::elf::Ctors)
+    return RuntimeArray::Init;
+  if (Sec.Type == SHT_FINI_ARRAY || Sec.Name == section_names::elf::FiniArray ||
+      Sec.Name == section_names::elf::Dtors)
+    return RuntimeArray::Fini;
+  return RuntimeArray::None;
+}
+
 void parseRuntimeSections(BinaryImage &Img) {
-  for (const Section &Sec : Img.Sections) {
-    std::vector<va_t> *Out = nullptr;
-    if (Sec.Type == SHT_PREINIT_ARRAY ||
-        Sec.Name == section_names::elf::PreinitArray)
-      Out = &Img.DynInfo.PreinitArray;
-    else if (Sec.Type == SHT_INIT_ARRAY ||
-             Sec.Name == section_names::elf::InitArray ||
-             Sec.Name == section_names::elf::Ctors)
-      Out = &Img.DynInfo.InitArray;
-    else if (Sec.Type == SHT_FINI_ARRAY ||
-             Sec.Name == section_names::elf::FiniArray ||
-             Sec.Name == section_names::elf::Dtors)
-      Out = &Img.DynInfo.FiniArray;
-    if (Out)
-      recordRuntimePointerArray(Sec.VA, Sec.Size, *Out, Img);
-  }
+  for (const Section &Sec : Img.Sections)
+    switch (runtimeArrayOf(Sec)) {
+    case RuntimeArray::None:
+      break;
+    case RuntimeArray::Preinit:
+      recordRuntimePointerArray(Sec.VA, Sec.Size, Img.DynInfo.PreinitArray,
+                                Img);
+      break;
+    case RuntimeArray::Init:
+      recordRuntimePointerArray(Sec.VA, Sec.Size, Img.DynInfo.InitArray, Img);
+      break;
+    case RuntimeArray::Fini:
+      recordRuntimePointerArray(Sec.VA, Sec.Size, Img.DynInfo.FiniArray, Img);
+      break;
+    }
 }
 
 bool isELFSlotBinding(Arch Target, uint32_t RelocType) {

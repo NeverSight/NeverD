@@ -16,6 +16,8 @@
 
 #include "neverd/loader/COFF/COFFException.h"
 
+#include "llvm/Support/Endian.h"
+
 #include <cstdint>
 #include <iterator>
 #include <string>
@@ -264,6 +266,141 @@ TEST(FastResult, TheSecondRegisterAloneIsNoResult) {
   expectVoid(Text, "some");
   EXPECT_EQ(functionText(Text, "some").find("return"), std::string::npos)
       << Text;
+}
+
+// Functions a runtime library goes through at the start or the end of a
+// program, whose table is what `start` passes to the one that calls them.
+// Win64, each on a boundary of 16 bytes:
+//
+//   0x00 walk:  pushq %rbx; pushq %rdi; subq $0x28, %rsp; movq %rcx, %rbx;
+//               movq %rdx, %rdi; 1: cmpq %rdi, %rbx; jae 2f;
+//               movq (%rbx), %rax; testq %rax, %rax; je 3f; callq *%rax;
+//               3: addq $8, %rbx; jmp 1b; 2: addq $0x28, %rsp; popq %rdi;
+//               popq %rbx; ret
+//   0x30 asks:  the same with xorl %eax, %eax before the loop, the function
+//               in %rcx, and testl %eax, %eax; jne 2b after the call
+//   0x60 start: subq $0x28, %rsp; leaq table(%rip), %rcx;
+//               leaq table+24(%rip), %rdx; callq walk; addq $0x28, %rsp; ret
+//   0x80 adds:  leal 1(%rcx), %eax; ret
+//   0x90 sets:  movl $7, %ecx; jmp adds
+//   0xa0 counts: movq %rdx, %rax; subq %rcx, %rax; sarq $3, %rax; ret
+//   0xb0 takes: as start, with testl %eax, %eax; setne %al after the call of
+//               walk
+constexpr va_t Table = WindowsBase + 0x2000;
+constexpr size_t CalledByStart = 0x73;
+constexpr uint8_t WalkCode[] = {
+    0x53, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xcb, 0x48, 0x89, 0xd7,
+    0x48, 0x39, 0xfb, 0x73, 0x10, 0x48, 0x8b, 0x03, 0x48, 0x85, 0xc0, 0x74,
+    0x02, 0xff, 0xd0, 0x48, 0x83, 0xc3, 0x08, 0xeb, 0xeb, 0x48, 0x83, 0xc4,
+    0x28, 0x5f, 0x5b, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x53, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xcb, 0x48, 0x89, 0xd7,
+    0x31, 0xc0, 0x48, 0x39, 0xfb, 0x73, 0x14, 0x48, 0x8b, 0x0b, 0x48, 0x85,
+    0xc9, 0x74, 0x06, 0xff, 0xd1, 0x85, 0xc0, 0x75, 0x06, 0x48, 0x83, 0xc3,
+    0x08, 0xeb, 0xe7, 0x48, 0x83, 0xc4, 0x28, 0x5f, 0x5b, 0xc3, 0x66, 0x90,
+    0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x0d, 0x95, 0x1f, 0x00, 0x00, 0x48,
+    0x8d, 0x15, 0xa6, 0x1f, 0x00, 0x00, 0xe8, 0x89, 0xff, 0xff, 0xff, 0x48,
+    0x83, 0xc4, 0x28, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x8d, 0x41, 0x01, 0xc3,
+    0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x66, 0x90,
+    0xb9, 0x07, 0x00, 0x00, 0x00, 0xeb, 0xe9, 0x0f, 0x1f, 0x80, 0x00, 0x00,
+    0x00, 0x00, 0x66, 0x90, 0x48, 0x89, 0xd0, 0x48, 0x29, 0xc8, 0x48, 0xc1,
+    0xf8, 0x03, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x83, 0xec, 0x28,
+    0x48, 0x8d, 0x0d, 0x45, 0x1f, 0x00, 0x00, 0x48, 0x8d, 0x15, 0x56, 0x1f,
+    0x00, 0x00, 0xe8, 0x39, 0xff, 0xff, 0xff, 0x85, 0xc0, 0x0f, 0x95, 0xc0,
+    0x48, 0x83, 0xc4, 0x28, 0xc3,
+};
+
+/// The text of these functions where `start` calls the one at \p Caller,
+/// \p Words being what the image has from the table on: its three words, and
+/// what follows them; and that of `takes` too, if \p Taken.
+std::string walkedText(uint8_t Caller, const std::vector<uint64_t> &Words,
+                       bool Taken = false) {
+  std::vector<uint8_t> Bytes(std::begin(WalkCode), std::end(WalkCode));
+  // The displacement counts from the end of the call.
+  llvm::support::endian::write32le(&Bytes[CalledByStart],
+                                   Caller - uint32_t(CalledByStart + 4));
+  std::vector<uint8_t> Data;
+  for (const uint64_t Word : Words)
+    for (unsigned I = 0; I < sizeof(Word); ++I)
+      Data.push_back(static_cast<uint8_t>(Word >> (8 * I)));
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = WindowsBase - 0x1000;
+  fasttest::mapBytes(Image, ".text", WindowsBase,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  fasttest::mapBytes(Image, ".rdata", Table, SegmentFlags::Readable,
+                     Data.data(), Data.data() + Data.size());
+  fasttest::setFormat(Image, BinaryFormat::COFF);
+  std::vector<std::pair<va_t, std::string>> Listed = {
+      {WindowsBase + 0x00, "walk"},  {WindowsBase + 0x30, "asks"},
+      {WindowsBase + 0x60, "start"}, {WindowsBase + 0x80, "adds"},
+      {WindowsBase + 0x90, "sets"},  {WindowsBase + 0xa0, "counts"}};
+  if (Taken)
+    Listed.emplace_back(WindowsBase + 0xb0, "takes");
+  return fasttest::decompile(Image, Listed);
+}
+
+// A function that is only in a table another goes through, reading no result
+// of any it calls, returns nothing: what it leaves is what the last function
+// it called returned.
+TEST(FastResult, WhatIsOnlyGoneThroughInATableReturnsNothing) {
+  constexpr uint64_t Sets = WindowsBase + 0x90;
+  expectVoid(walkedText(0x00, {0, Sets, 0}), "sets");
+  // The other tests what it called for zero.
+  const std::string Asked = walkedText(0x30, {0, Sets, 0});
+  EXPECT_NE(Asked.find("uint32_t sets("), std::string::npos) << Asked;
+  // A word after the table holds the function too, and whoever reads it may
+  // call it for its result.
+  const std::string Elsewhere = walkedText(0x00, {0, Sets, 0, 1, Sets});
+  EXPECT_NE(Elsewhere.find("uint32_t sets("), std::string::npos) << Elsewhere;
+  // So may one that is told where the table is and calls none of them, one
+  // that takes what the last of them left, and whoever reads a table that has
+  // something else beside them.
+  for (const std::string &Text :
+       {walkedText(0xa0, {0, Sets, 0}), walkedText(0x00, {0, Sets, 5}),
+        walkedText(0x00, {0, Sets, 0}, /*Taken=*/true)})
+    EXPECT_NE(Text.find("uint32_t sets("), std::string::npos) << Text;
+}
+
+// The arrays of an ELF image its loader goes through are such tables.
+//
+//   0x00 adds:    leal 1(%rdi), %eax; ret
+//   0x10 sets:    leaq 0x405000(%rip), %rdi; jmp adds
+//   0x20 handler: the same
+TEST(FastResult, AnInitializerReturnsNothing) {
+  constexpr uint8_t Bytes[] = {
+      0x8d, 0x47, 0x01, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x66, 0x90, 0x48, 0x8d, 0x3d, 0xe9, 0x3f, 0x00,
+      0x00, 0xeb, 0xe7, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00, 0x48,
+      0x8d, 0x3d, 0xd9, 0x3f, 0x00, 0x00, 0xeb, 0xd7};
+  constexpr uint8_t First[] = {0x10, 0x10, 0x40, 0, 0, 0, 0, 0};
+  constexpr uint8_t Second[] = {0x20, 0x10, 0x40, 0, 0, 0, 0, 0};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = Base - 0x1000;
+  fasttest::mapBytes(Image, ".text", Base,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  fasttest::mapBytes(Image, ".init_array", Base + 0x2000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(First), std::end(First));
+  fasttest::mapBytes(Image, ".data", Base + 0x3000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Second), std::end(Second));
+  fasttest::setFormat(Image, BinaryFormat::ELF);
+  Image.DynInfo.InitArray = {Base + 0x10};
+  // What the loader puts there is no other mention of the function.
+  RelocationEntry Relative;
+  Relative.Address = Base + 0x2000;
+  Relative.Addend = Base + 0x10;
+  Image.Relocations.push_back(Relative);
+  const std::string Text = fasttest::decompile(
+      Image,
+      {{Base + 0x00, "adds"}, {Base + 0x10, "sets"}, {Base + 0x20, "handler"}});
+  expectVoid(Text, "sets");
+  EXPECT_NE(Text.find("uint32_t handler("), std::string::npos) << Text;
 }
 
 // A result used more than once has a name in the text, declared as wide as the

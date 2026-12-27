@@ -59,6 +59,11 @@ void recordRuntimePointerArray(va_t Addr, uint64_t Size, std::vector<va_t> &Out,
 /// .ctors/.dtors spellings that are not necessarily described by PT_DYNAMIC.
 void parseRuntimeSections(BinaryImage &Img);
 
+/// The kind of array of functions a section is that the dynamic linker or
+/// the start-up code calls one after another, reading no result of any.
+enum class RuntimeArray : uint8_t { None, Preinit, Init, Fini };
+RuntimeArray runtimeArrayOf(const Section &Sec);
+
 /// Whether ELF relocation \p RelocType stores a symbol's address in a GOT
 /// slot the dynamic linker binds (GLOB_DAT, JUMP_SLOT).
 bool isELFSlotBinding(Arch Target, uint32_t RelocType);

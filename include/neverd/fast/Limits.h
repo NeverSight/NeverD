@@ -325,6 +325,10 @@ inline constexpr unsigned kTestedArgumentPositions = 3;
 /// frame than that is written as taking a variable number.
 inline constexpr unsigned kMaxStackArguments = 32;
 
+/// Words of a table whose ends one function passes another that are read to
+/// find it holds nothing but functions.
+inline constexpr unsigned kMaxFunctionTable = 1u << 16;
+
 /// Bytes of a string in read-only memory that the text quotes where its
 /// address is used; a longer one is cut there.
 inline constexpr size_t kMaxQuotedString = 48;
