@@ -100,19 +100,23 @@ void Lexer::advance() {
         Pos += 2;
     }
     size_t Start = Pos;
-    if (Radix == 16) {
-      // Scan complete blocks of a wide literal. The scalar tail stops at the
-      // first invalid byte, including a delimiter inside a partial block.
+    // Scan complete blocks of a wide literal. On a partial or invalid
+    // block the scalar tail locates the exact token boundary.
+    auto ScanBlocks = [&](auto ValidDigit) {
       constexpr size_t Block = 16;
       while (Text.size() - Pos >= Block) {
         bool Valid = true;
         for (size_t I = 0; I < Block; ++I)
-          Valid &= isHexDigit(static_cast<unsigned char>(Text[Pos + I]));
+          Valid &= ValidDigit(Text[Pos + I]);
         if (!Valid)
           break;
         Pos += Block;
       }
-    }
+    };
+    if (Radix == 16)
+      ScanBlocks(isHexDigit);
+    else if (Radix == 10)
+      ScanBlocks(isDigit);
     while (Pos < Text.size() && isRadixDigit(Text[Pos], Radix))
       ++Pos;
     Cur.K = Token::Number;
