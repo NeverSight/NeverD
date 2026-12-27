@@ -21,6 +21,7 @@
 
 #include <array>
 #include <bit>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <unicorn/unicorn.h>
@@ -56,7 +57,12 @@ TEST(PowerPCConditionalBranches, TransferAndRegisterStateMatchUnicorn) {
     ASSERT_EQ(uc_reg_write(Engine, UC_PPC_REG_MSR, &MSR), UC_ERR_OK);
     ASSERT_EQ(uc_mem_map(Engine, 0x1000, 0x1000, UC_PROT_ALL), UC_ERR_OK);
     uint64_t PC = 0x1800;
-    for (auto Form : ConditionalBranches) {
+    std::vector<ConditionalBranch> Forms(std::begin(ConditionalBranches),
+                                         std::end(ConditionalBranches));
+    if (!Wide)
+      Forms.insert(Forms.end(), std::begin(PredictedBranches),
+                   std::end(PredictedBranches));
+    for (const ConditionalBranch &Form : Forms) {
       SCOPED_TRACE(::testing::Message()
                    << int(A) << " word " << std::hex << Form.Word);
       uint8_t Bytes[4];

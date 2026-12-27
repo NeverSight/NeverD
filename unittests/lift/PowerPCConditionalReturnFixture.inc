@@ -19,10 +19,18 @@ constexpr uint32_t LinkBack = 0x4182fff9;     // bcl 12,2,.-8
 constexpr uint32_t AbsoluteBack = 0x4182fffb; // bcla 12,2,-8
 constexpr uint32_t Unsupported[] = {
     0x4d821020, // bclr with reserved BH=2.
-    0x4da20020, // bclr with reserved CR prediction.
     0x4d820c20, // bcctr with reserved BH=1.
     0x4d821421, // bcctrl with reserved BH=2.
     0x4c020420, // bcctr cannot decrement CTR.
     0x4e000421, // bcctrl cannot test CTR.
     0x4d824021, // bclrl with a reserved XL bit.
+};
+// Conditional transfers with the prediction bit 32-bit processors have, which
+// 64-bit ones reserve, each beside the same transfer without it.
+constexpr std::pair<uint32_t, uint32_t> Predicted[] = {
+    {0x4da20020, 0x4d820020}, // beqlr
+    {0x4ca20020, 0x4c820020}, // bnelr
+    {0x41a20008, 0x41820008}, // beq .+8
+    {0x40a2fff8, 0x4082fff8}, // bne .-8
+    {0x4da20420, 0x4d820420}, // beqctr
 };
