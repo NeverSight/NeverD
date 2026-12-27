@@ -93,7 +93,8 @@ class CodeLayoutSelection(unittest.TestCase):
         self.assertEqual(output.read_text(), "previous artifact\n")
         with patch.object(layouts.subprocess, "run") as verify:
             report = layouts.publish(selection, output, producer)
-        self.assertEqual(verify.call_args.args[0][1], "--verify")
+        self.assertEqual(verify.call_args.args[0][:3],
+                         [str(producer.resolve()), "sigmaker", "--verify"])
         self.assertEqual(report["records"], 1)
         self.assertEqual(report["global_byte_records"], 0)
         self.assertEqual(report["output"]["sha256"], layouts.sha(output))

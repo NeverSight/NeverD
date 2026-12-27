@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from scripts.signatures.build_eh_signatures import parse_pattern_line
+from scripts.signatures.build_eh_signatures import parse_pattern_line, run_sigmaker
 
 
 class PatternCoverageTests(unittest.TestCase):
+    def test_uses_main_cli_and_passes_archive_as_one_argument(self) -> None:
+        with patch("scripts.signatures.build_eh_signatures.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run_sigmaker(Path("neverd"), Path("a b.a"), 32, 65535)
+        command = run.call_args.args[0]
+        self.assertEqual(command[:4], ["neverd", "sigmaker", "a b.a", "-o"])
+        self.assertEqual(command[5:], ["--leading", "32", "--tail", "65535"])
+
     def test_wildcard_padded_short_function_is_fully_covered(self) -> None:
         pattern = parse_pattern_line(
             "AABB.... 00 0000 0002 :0000 __gxx_personality_v0"

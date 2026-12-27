@@ -2,15 +2,22 @@
 
 # .NET（CLI）程序集反编译
 
-`neverd-cil` 把 CLI 程序集（ECMA-335，即 .NET 的 DLL 或 EXE）中的方法反编译为 C。它们走与原生代码相同的流水线：读取元数据和 CIL，降级为 LowIR，再经过 MedIR、HighIR 和 HighC。
+`neverd cil` 把 CLI 程序集（ECMA-335，即 .NET 的 DLL 或 EXE）中的方法反编译为 C。它们走与原生代码相同的流水线：读取元数据和 CIL，降级为 LowIR，再经过 MedIR、HighIR 和 HighC。
 
 ```sh
-cmake --build build-release --target neverd-cil
-build-release/bin/neverd-cil Library.dll -o Library.c
-build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
+python3 scripts/build.py build-release --target neverd
+build-release/bin/neverd cil Library.dll --json
+build-release/bin/neverd cil Library.dll -o Library.c
+build-release/bin/neverd cil Library.dll --reference bin/Release/net10.0 \
     --reference /usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.0 \
     -o Library.c
 ```
+
+`--json` 输出无会话接口 `neverd_cil_recover_json_v1(path, options)` 的报告。
+`options` 可为 `NULL` 或 `{"references":["dir1","dir2"]}`。成功时，
+`source` 为生成的 C；`methods` 按元数据顺序列出名称、完整名称、令牌、入口和
+`has_body`。没有方法体不同于无法还原；后者会注明 `refusal`。即使退出码为 0，
+也要检查这些字段。调用方用 `neverd_free_string` 释放报告。
 
 `--reference DIR`（可重复）指定一个目录，其中以 `Name.dll` 的形式存放输入所引用的程序集：它们说明其他程序集的枚举和类是什么样的（见[引用](#引用)）。
 
@@ -109,7 +116,7 @@ build-release/bin/neverd-cil Library.dll --reference bin/Release/net10.0 \
 
 ## 被略去的方法
 
-降级无法读取的方法会从 C 中略去，程序集的其余部分照常反编译。`neverd-cil` 在输出单元的开头列出每个被略去的方法，包括其名字、令牌和原因：
+降级无法读取的方法会从 C 中略去，程序集的其余部分照常反编译。`neverd cil` 在输出单元的开头列出每个被略去的方法，包括其名字、令牌和原因：
 
 ```c
 /* neverd.not-decompiled: L__Same (L::Same, token 0x0600003D): CIL lowering: a generic method is not lowered yet */

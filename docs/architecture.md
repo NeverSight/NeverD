@@ -13769,7 +13769,7 @@ contract when image bytes or analysis policy change. Work limits belong to
 `pipeline/Limits.h`. These projections do not infer arbitrary framed/VM state
 inputs, floating types, or an external calling convention.
 
-The `neverd-bytecode` tool and C/Python plugins accept externally specified
+The `neverd bytecode` command and C/Python plugins accept externally specified
 instruction languages through the shared recovery pipeline. C/Python callers
 can supply a static profile or a synchronous per-instruction decoder callback.
 `lib/pipeline/BytecodeRecovery.cpp` owns request validation and source orchestration;
@@ -15156,18 +15156,26 @@ nor is a slot the loader fills, such as a Control Flow Guard dispatch slot: a
 GOT slot names its PLT stub until the dynamic linker binds it, and the stub's
 jump through it stays a tail call.
 
-The CLI parses commands in `tools/neverd`, creates a `neverd_session_t`, and
-calls the public API in `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in
-`lib/sdk/SessionImpl.h`; `neverd_session_load` selects a loader and builds a
+The CLI parses commands once in `tools/neverd`. Session-based commands
+create a `neverd_session_t` and call the public API in
+`include/neverd/sdk/NeverDCAPI.h`. Engine state lives in `lib/sdk/SessionImpl.h`;
+`neverd_session_load` selects a loader and builds a
 `BinaryImage`, while IR-backed operations run `lib/pipeline/Pipeline.cpp`
-lazily. The `neverd` executable links `neverd_shared`; the component archives
-and their LLVM/Capstone dependencies are private implementation details of
-that shared library. The CLI uses LLVM Support for its command-line UI,
-but it does not bypass the C API to drive the engine. A session lists what
-the image names until function discovery has run; `funcs` and
-`export --format=funcs` run it first, so they list the functions the
-decompile commands read, which in a stripped image are mostly ones no
-symbol names.
+lazily. The `neverd` executable links `neverd_shared`. Commands that accept
+non-native input dispatch before the shared native load. For example, `wasm`,
+`cil` and `bytecode` use the session-free recovery reports; they do not
+guess a native loader. `bench` times its own session and `emulate` submits the
+same process request whether options came from a file or an argument.
+
+Two offline producers also use component helpers in-process: `sigmaker` uses
+the pattern generator and parser, and `bytecode-observe` supplies bounded
+traversal and input contracts to the shared decoder, symbolic engine and
+solver. Neither shells out to a companion program. Keep LLVM command-line
+registration in one place, including when linking archive members on macOS.
+
+A session initially lists only functions named by the image. Both `funcs`
+and `export --format=funcs` run discovery first, so they list the functions
+the decompile commands read, including unnamed functions in stripped images.
 
 ARM32 ELF code mode is taken from defined executable function symbols,
 ARM/Thumb mapping symbols and an executable entry point, before normalizing

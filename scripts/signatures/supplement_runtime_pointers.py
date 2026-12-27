@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Join unpruned source configuration, pointer and function declarations.
 
-Input comes from neverd-sigmaker --runtime-pointer-evidence, with every selected
+Input comes from neverd sigmaker --runtime-pointer-evidence, with every selected
 pointer and its proposed default included as --evidence-symbol. Existing bodies
 are refined in copied packs; this tool never duplicates them or lowers the
-ordinary caller floor. Verify emitted .npat files with neverd-sigmaker --verify.
+ordinary caller floor. Verify emitted .npat files with neverd sigmaker --verify.
 """
 
 from __future__ import annotations

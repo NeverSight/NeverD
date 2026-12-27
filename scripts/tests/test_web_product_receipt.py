@@ -67,6 +67,19 @@ class ProductReceiptTests(unittest.TestCase):
                 "artifact_storage": "windows-private-unlinked-spool-v1",
                 "checks": sorted(receipt.INSTALLED_CHECKS)}
 
+    def test_requires_matching_cli_skill_including_references(self):
+        source = Path(receipt.__file__).resolve().parents[1] / "resources/skills/neverd-cli"
+        files = [{"path": "bin/skills/neverd-cli/" + item.relative_to(source).as_posix(),
+                  "sha256": receipt.digest(item)} for item in source.rglob("*.md")]
+        receipt.audit_cli_skill(files)
+        for item in files:
+            with self.subTest(document=item["path"]):
+                rest = [f for f in files if f != item]
+                with self.assertRaisesRegex(ValueError, "CLI skill document"):
+                    receipt.audit_cli_skill(rest)
+                with self.assertRaisesRegex(ValueError, "CLI skill document"):
+                    receipt.audit_cli_skill(rest + [item | {"sha256": "0" * 64}])
+
     def test_installed_checks_require_all_six_consumers_and_native_storage(self):
         path = self.root / "installed.json"
         path.write_text(json.dumps(self.installed()), encoding="utf-8-sig")

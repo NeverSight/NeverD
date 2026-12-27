@@ -6,7 +6,10 @@ import hashlib
 import json
 from pathlib import Path
 import struct
-from test_android_dex_runtime import run
+if __package__:
+    from .test_android_dex_runtime import neverd_cli, run, run_android, sdk_library
+else:
+    from test_android_dex_runtime import neverd_cli, run, run_android, sdk_library
 
 
 def main():
@@ -55,12 +58,13 @@ def main():
     (args.output / "sequence.oracle.txt").write_text(sequence)
     dex = (dex_dir / "classes.dex").read_bytes().hex()
     (fixture,) = args.build.rglob("jni-O2-relr.so")
-    probe = args.build / "bin/neverd-process-probe"
+    cli = neverd_cli(args.build)
     records = []
     inputs = [
         *sorted(source.glob("*.java")),
         dex_dir / "classes.dex",
-        probe,
+        cli,
+        sdk_library(cli),
         fixture,
         Path(__file__),
         root / "unittests/emulation/fixtures/android_jni.c",
@@ -102,8 +106,7 @@ def main():
         request = args.output / f"{label}.request.json"
         report = args.output / f"{label}.report.json"
         request.write_text(json.dumps(options))
-        run([probe, fixture, "android-aarch64-api28-v1", request, report])
-        result = json.loads(report.read_text())
+        result = run_android(cli, fixture, request, report, stop)
         if result["stop_reason"] != stop or (
             stop == "returned" and int(result["return_value"], 16) != expected
         ):
@@ -156,8 +159,7 @@ def main():
             request = args.output / f"{label}.request.json"
             report = args.output / f"{label}.report.json"
             request.write_text(json.dumps(options))
-            run([probe, fixture, "android-aarch64-api28-v1", request, report])
-            result = json.loads(report.read_text())
+            result = run_android(cli, fixture, request, report)
             if result["stop_reason"] != "returned" or int(result["return_value"], 16):
                 raise AssertionError(
                     (
@@ -188,8 +190,7 @@ def main():
     request = args.output / "nonvirtual-mismatch.request.json"
     report = args.output / "nonvirtual-mismatch.report.json"
     request.write_text(json.dumps(options))
-    run([probe, fixture, "android-aarch64-api28-v1", request, report])
-    result = json.loads(report.read_text())
+    result = run_android(cli, fixture, request, report, "runtime_failure")
     if result[
         "stop_reason"
     ] != "runtime_failure" or "nonvirtual intrinsic ID" not in result.get(

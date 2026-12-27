@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
 
 <div align="center">
 
@@ -173,8 +173,7 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 | `build/bin/sdk/` | Каноничный корневой каталог заголовков C SDK; сохраняйте иерархию `neverd/sdk/`, как в `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Типизированный пакет плагинов Python и примеры |
 | `build/bin/signature/` | Входящие в комплект библиотеки сигнатур |
-| `build/bin/neverd-bench` | Стенд для бенчмарков (замеры в JSON) |
-| `build/bin/neverd-sigmaker` | Генератор `.pat` из статических библиотек |
+| `build/bin/skills/neverd-cli/SKILL.md` | Автономный навык CLI и локальные справочные материалы |
 
 Запустите тесты так:
 
@@ -227,6 +226,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Через LLVM IR и оптимизатор |
 | `decompile --devirtualize` | `.c` + необязательный JSON | Экспериментальное восстановление интерпретаторов x64; требует `--func`; см. [контракт и примеры](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Быстрый псевдокод для чтения; не перекомпилируется |
+| `wasm` | `.c` / JSON | [Двоичные модули WebAssembly](../wasm.md) |
+| `cil` | `.c` / JSON | [Управляемые сборки .NET](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [Внешние профили декодирования и наблюдения с ограничениями](../bytecode-profiles.md) |
+| `web` | JSON | [Локальный анализ JavaScript, карт исходного кода, архивов и пакетов](web-analysis.md) |
 | `java` | Java / IR JVM / байткод / JSON | [Файлы class и multi-release JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / нативные компоненты | [Восстановление артефактов CPython и PyInstaller](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Восстановление исходного кода Lua, LuaJIT и Luau](lua-recovery.md) |
@@ -290,6 +293,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | Таблицы |
 | `segments` / `sections` / `entrypoints` | Структура |
 | `diff` | Сравнение двух бинарных файлов (`-a` / `-b`) |
+| `bench` | Стенд для бенчмарков (замеры в JSON) |
+| `sigmaker` / `sigmaker --verify` | Генератор `.pat` из статических библиотек |
+| `emulate` | [Эмуляция гостевых процессов](process-emulation.md) |
 | `sigs` | Шаблоны сигнатур (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Аннотации сеанса |
 | `export` | Экспорт результатов |

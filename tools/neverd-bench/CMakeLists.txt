@@ -1,10 +1,3 @@
-add_neverd_tool(neverd-bench
-  neverd-bench.cpp
-
-  LINK_LIBS
-  neverd_shared
-)
-
 add_neverd_tool(neverd-signature-bench
   signature-bench.cpp
   LINK_COMPONENTS Sigs)
@@ -55,6 +48,9 @@ if(NEVERD_BUILD_SOLVER_BENCH)
     solver-bench.cpp
     LINK_COMPONENTS Solver Symbolic
   )
+  # An explicit opt-in still participates in the default build even if the
+  # other qualification tools are excluded from a non-test configuration.
+  set_property(TARGET neverd-solver-bench PROPERTY EXCLUDE_FROM_ALL FALSE)
   if(NEVERD_ENABLE_Z3)
     add_custom_command(TARGET neverd-solver-bench POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E make_directory

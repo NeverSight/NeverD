@@ -27,6 +27,7 @@
 #include "neverd/sdk/NeverDCAPI.h"
 #include "neverd/support/NumericInput.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Error.h"
@@ -140,6 +141,12 @@ using SignedNumericOption =
 //===----------------------------------------------------------------------===//
 // Shared helpers
 //===----------------------------------------------------------------------===//
+
+/// Stream to stdout for an empty path or "-". For a path, replace the
+/// destination only after the producer and all writes have succeeded.
+bool writeCommandOutput(llvm::StringRef Path,
+                        llvm::function_ref<bool(llvm::raw_ostream &)> Emit);
+bool writeCommandOutput(llvm::StringRef Path, llvm::StringRef Text);
 
 /// Scope guard that destroys a neverd_session_t on exit, so every command
 /// handler can return on any path without repeating -- or forgetting --
@@ -283,6 +290,36 @@ extern llvm::cl::SubCommand ItemsCmd;
 extern llvm::cl::SubCommand LuaCmd;
 extern llvm::cl::opt<std::string> LuaProfile;
 extern llvm::cl::opt<unsigned> LuaPrototype;
+extern llvm::cl::SubCommand WasmCmd, CILCmd, BytecodeCmd, BytecodeObserveCmd;
+extern llvm::cl::SubCommand SigmakerCmd, BenchCmd;
+extern llvm::cl::opt<bool> WasmInventory;
+extern llvm::cl::list<std::string> WasmFunctions;
+extern llvm::cl::list<std::string> CILReferences;
+extern llvm::cl::opt<std::string> BytecodeProfilePath, BytecodeFunctionsPath,
+    BytecodeBindingsPath, BytecodeObservationsPath, BytecodeSourceContractsPath;
+extern llvm::cl::opt<uint64_t> BytecodeBase;
+extern llvm::cl::opt<bool> BytecodeOptimize, BytecodeUnalignedPointers,
+    BytecodeWithContext, BytecodeCheck;
+extern llvm::cl::opt<bool> BytecodeObserveAnnotateC;
+extern llvm::cl::list<std::string> BytecodeObserveFiles;
+extern llvm::cl::list<std::string> SigmakerInputs, SigmakerEvidenceSymbols,
+    SigmakerLocalDataAnchors;
+extern llvm::cl::opt<std::string> SigmakerLibName, SigmakerMachine;
+extern llvm::cl::opt<unsigned> SigmakerLeadingLen, SigmakerMinFuncSize,
+    SigmakerTailLen;
+extern llvm::cl::opt<bool> SigmakerReferences, SigmakerContextual,
+    SigmakerCallerContext, SigmakerCollisionEvidence,
+    SigmakerCodeLayoutEvidence, SigmakerVTableEvidence,
+    SigmakerRuntimePointerEvidence, SigmakerDataReferences,
+    SigmakerLocalDataLayout, SigmakerVerify;
+extern const std::string SigmakerMachineNames;
+extern llvm::cl::opt<std::string> BenchOutDir;
+extern llvm::cl::opt<bool> BenchQuiet, BenchDecodeOnly;
+int runModuleRecovery();
+int runBytecodeRecovery();
+int runBytecodeObserve();
+int runSigmaker();
+int runBench();
 extern llvm::cl::SubCommand JavaCmd;
 extern llvm::cl::opt<unsigned> JavaRelease;
 extern llvm::cl::opt<int> JavaComponent;
@@ -851,6 +888,7 @@ extern llvm::cl::opt<bool> CPUProbeHost;
 extern llvm::cl::opt<std::string> ProcessInput;
 extern llvm::cl::opt<std::string> ProcessProfile;
 extern llvm::cl::opt<std::string> ProcessOptions;
+extern llvm::cl::opt<std::string> ProcessOptionsFile;
 extern llvm::cl::opt<std::string> UnpackInput;
 extern llvm::cl::opt<std::string> UnpackOutput;
 extern llvm::cl::opt<std::string> UnpackOptions;

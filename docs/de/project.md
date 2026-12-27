@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
 
 <div align="center">
 
@@ -173,8 +173,7 @@ Die erste Konfiguration baut den LLVM-Fork lokal, was oft 30–60 Minuten dauert
 | `build/bin/sdk/` | Kanonisches Include-Stammverzeichnis des C-SDK; behalten Sie die Hierarchie `neverd/sdk/` bei, etwa in `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Typisiertes Python-Plugin-Paket mit Beispielen |
 | `build/bin/signature/` | Mitgelieferte Signaturbibliotheken |
-| `build/bin/neverd-bench` | Benchmark-Harness (JSON-Zeitmessungen) |
-| `build/bin/neverd-sigmaker` | Erzeugt `.pat`-Dateien aus statischen Bibliotheken |
+| `build/bin/skills/neverd-cli/SKILL.md` | Offline-Skill für die CLI und lokale Referenzen |
 
 Tests führen Sie so aus:
 
@@ -227,6 +226,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Über LLVM IR und den Optimierer |
 | `decompile --devirtualize` | `.c` + optionales JSON | Experimentelle x64-Interpreter-Rekonstruktion; erfordert `--func`; siehe [Vertrag und Beispiele](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Schneller Pseudocode zum Lesen; nicht rekompilierbar |
+| `wasm` | `.c` / JSON | [WebAssembly-Binärmodule](../wasm.md) |
+| `cil` | `.c` / JSON | [Verwaltete .NET-Assemblys](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [Externe Dekodierprofile und begrenzte Beobachtungen](../bytecode-profiles.md) |
+| `web` | JSON | [Offline-Analyse von JavaScript, Source Maps, Archiven und Paketen](web-analysis.md) |
 | `java` | Java / JVM-IR / Bytecode / JSON | [Class-Dateien und Multi-Release-JARs](jvm-recovery.md) |
 | `python` | `.py` / JSON / native Komponenten | [Rekonstruktion von CPython- und PyInstaller-Artefakten](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Quelltextrekonstruktion für Lua, LuaJIT und Luau](lua-recovery.md) |
@@ -290,6 +293,9 @@ Eine Angabe, die den verifizierten Metadaten der Binärdatei widerspricht, läss
 | `imports` / `exports` / `symbols` / `relocs` | Tabellen |
 | `segments` / `sections` / `entrypoints` | Layout |
 | `diff` | Zwei Binärdateien vergleichen (`-a` / `-b`) |
+| `bench` | Benchmark-Harness (JSON-Zeitmessungen) |
+| `sigmaker` / `sigmaker --verify` | Erzeugt `.pat`-Dateien aus statischen Bibliotheken |
+| `emulate` | [Emulation von Gastprozessen](process-emulation.md) |
 | `sigs` | Signaturmuster (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Sitzungsannotationen |
 | `export` | Ergebnisse exportieren |

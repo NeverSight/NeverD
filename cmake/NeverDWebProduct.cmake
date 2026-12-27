@@ -34,6 +34,8 @@ install(TARGETS neverd neverd_shared neverd-worker neverd-web-mcp
   RUNTIME DESTINATION bin COMPONENT WebProduct
   LIBRARY DESTINATION bin COMPONENT WebProduct
   ARCHIVE DESTINATION lib COMPONENT WebProduct)
+include("${CMAKE_CURRENT_LIST_DIR}/NeverDCliSkill.cmake")
+neverd_install_cli_skill(COMPONENT WebProduct)
 install(RUNTIME_DEPENDENCY_SET neverd_web_product_runtime
   DIRECTORIES "${_neverd_product_icu_root}/bin64" "${_neverd_product_redist}"
   PRE_EXCLUDE_REGEXES "[Aa][Pp][Ii]-[Mm][Ss]-.*" "[Ee][Xx][Tt]-[Mm][Ss]-.*"

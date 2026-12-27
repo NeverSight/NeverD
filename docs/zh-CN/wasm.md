@@ -4,12 +4,19 @@
 
 # WebAssembly 反编译
 
-`neverd-wasm` 把 WebAssembly 二进制模块中的函数反编译为 C。它们走与原生代码相同的流水线：先读取并校验，降级为 LowIR，再经过 MedIR、HighIR 和 HighC。
+`neverd wasm` 把 WebAssembly 二进制模块中的函数反编译为 C。它们走与原生代码相同的流水线：先读取并校验，降级为 LowIR，再经过 MedIR、HighIR 和 HighC。
 
 ```sh
-cmake --build build-release --target neverd-wasm
-build-release/bin/neverd-wasm module.wasm -o module.c
+python3 scripts/build.py build-release --target neverd
+build-release/bin/neverd wasm module.wasm --inventory
+build-release/bin/neverd wasm module.wasm --function=add --function=1 --json
+build-release/bin/neverd wasm module.wasm -o module.c
 ```
+
+`--inventory` 只列出函数和数据段，以 JSON 输出，不读取函数体。还原时可重复使用
+`--function` 指定清单中的 C 名称或十进制索引，不可与 `--inventory` 混用。
+`--json` 输出下述 SDK 报告。未选中（`selected: false`）不等于拒绝还原
+（`refusal`）。即使退出码为 0，也应检查每个选中函数的结果。
 
 不开会话时，`neverd_wasm_recover_json_v1`（`neverd/sdk/NeverDCAPISession.h`）以 JSON 报告给出同样的 C：源码；模块定义的每个函数的索引、名称、文件偏移以及可能的 `refusal`；每个数据段的字节在文件中的位置，以及活动段放入内存的地址。选项可以只读取按 C 名称或索引指定的函数，也可以只列出函数而不读取任何代码。取消探针在函数之间轮询。
 
@@ -95,7 +102,7 @@ build-release/bin/neverd-wasm module.wasm -o module.c
 
 ## 未反编译的函数
 
-降级无法读取的函数不会出现在 C 中，模块的其余部分照常反编译。`neverd-wasm` 在输出开头逐一列出这些函数，包括函数索引、代码的文件偏移和原因：
+降级无法读取的函数不会出现在 C 中，模块的其余部分照常反编译。`neverd wasm` 在输出开头逐一列出这些函数，包括函数索引、代码的文件偏移和原因：
 
 ```c
 /* neverd.not-decompiled: init (function 7, code at file offset 0x1A3): WebAssembly lowering: memory.init (FC08) is not lowered yet */

@@ -344,6 +344,32 @@ TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
   EXPECT_EQ(runCLIRequest(Path, LinuxELF64, Options, Output),
             process_cli::GuestFailure);
   ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Expected));
+
+  // File transport must preserve the same large request, guest status and
+  // report as the inline form, without relying on response-file quoting.
+  const auto Input = (Root / "request with spaces.json").string();
+  std::error_code EC;
+  {
+    llvm::raw_fd_ostream File(Input, EC);
+    ASSERT_FALSE(EC) << EC.message();
+    File << Options;
+  }
+  ASSERT_FALSE(llvm::sys::fs::remove(Output));
+  const std::string Profile = "--" + std::string(process_cli::ProfileOption);
+  const std::string File = "--" + std::string(process_cli::OptionsFileOption);
+  const llvm::StringRef Args[] = {NEVERD_PROCESS_CLI,
+                                  process_cli::Command,
+                                  Path,
+                                  Profile,
+                                  LinuxELF64,
+                                  File,
+                                  Input,
+                                  "-o",
+                                  Output};
+  EXPECT_EQ(
+      llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {}, 30),
+      process_cli::GuestFailure);
+  ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Expected));
 }
 
 TEST_F(ProcessPublic, WindowsPE64RunsThroughSDKAndCLIWithoutAnalysisState) {

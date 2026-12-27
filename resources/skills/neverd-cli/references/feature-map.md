@@ -49,9 +49,9 @@ from filename extensions. Coverage is operation- and version-dependent.
 | `neverd python` | Python source, CPython PYC and marshalled code with version evidence, PyInstaller onefile/onedir/CArchive/PYZ, and native-extension metadata; selected Ren'Py Python artifacts. | Producer fixtures span early CPython 0.9.x to 3.15; that does not guarantee complete reconstruction for every release. Ren'Py RPYc containers are not supported by this profile. Cython/Nuitka native images are distinct native artifacts. |
 | `neverd lua` | PUC Lua bytecode profiles from 2.4 through 5.5, LuaJIT 1.x/2.x, and stock Luau bytecode profiles. | Headers and profile evidence determine the reader; Luau is not identified by its filename alone. Unqualified versions and custom encodings can be refused. |
 | `neverd mobile` | Android APK, DEX and smali; iOS IPA, app bundles and native Mach-O artifacts; source and metadata views. | Experimental; an admitted container does not imply that every contained component can be recovered. |
-| `neverd-wasm` | Documented companion WebAssembly binary-module reader and C renderer. | Separate executable; instruction and module-feature coverage is partial. |
-| `neverd-cil` | Documented companion ECMA-335/.NET DLL and EXE reader with C rendering. | Separate executable; recognition and decoding do not guarantee complete lowering. |
-| `neverd-bytecode` | Separate bytecode-analysis build target. | Not a unified CLI subcommand; do not assume its executable is in a distributed package. |
+| `neverd wasm` | WebAssembly binary modules: function/data inventory, selected functions and C with refusal notes. | A valid module can contain bodies the renderer does not lower. |
+| `neverd cil` | ECMA-335 managed DLLs and EXEs: methods, tokens, C and ordered local reference directories. | Not a C# source extractor. Some methods have no body; others may be refused. |
+| `neverd bytecode` | A raw stream with a supplied version-1 decoder profile and function ranges. | Does not infer an instruction set. `bytecode-observe` is a separate subcommand for conditional evidence, not proof of equivalence. |
 
 Java, Python and Lua recovery use a common language-recovery report vocabulary.
 Distinguish original source retained in the input (`extracted_source`) from
@@ -61,17 +61,19 @@ Never label generated source as the original authoring file.
 
 ## Distribution and interface availability
 
-The `web`, `java`, `python`, `lua` and `mobile` entries belong to the unified
-`neverd` CLI. The companion `neverd-wasm`, `neverd-cil` and `neverd-bytecode`
-executables are separate developer/qualification build targets, not product CLI entrypoints; the standard standalone CLI archive
-does not currently include them by default, and the complete desktop install
-does not independently guarantee them. Do not invent matching subcommands or
-pretend a missing executable is installed.
+These commands run inside `neverd`. Do not search for separate language,
+signature or benchmark executables. Use the installed help to confirm each
+entry; builds can omit backends even if the dispatcher knows their names.
+The main executable is not a self-contained installation: keep its libraries
+and this entire skill directory together. The CLI and desktop distributions
+are different update channels. A portable update replaces the matching
+package, not just the executable. Installer-managed copies use their installer
+or package manager. Do not update as a side effect of analysis.
 
-Always distinguish a feature described here from a feature actually available
-in this package. The installed version's help and the files next to the CLI
-are the only runtime discovery required for this skill. No source checkout,
-repository links, SDK source tree, or internet access are required.
+The worker, plugin host and MCP services run in separate processes. They
+may be packaged alongside the CLI, but a CLI-only build need not include
+them. Check the installed files before claiming an integration is available.
+Their presence does not authorize a service, desktop UI or Harness session.
 
 ## Support is granular
 

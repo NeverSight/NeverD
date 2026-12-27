@@ -6,18 +6,16 @@ add_neverd_unittest(NeverDBytecodeAnalysisTests
 target_compile_definitions(NeverDBytecodeAnalysisTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
-  NEVERD_BYTECODE_BINARY="$<TARGET_FILE:neverd-bytecode>"
   TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}/unittests/lift"
 )
-add_dependencies(NeverDBytecodeAnalysisTests neverd-bytecode)
+add_dependencies(NeverDBytecodeAnalysisTests neverd)
 
 add_test(NAME NeverDBytecodeObservation
   COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/scripts/tests/test_bytecode_observer.py"
-    "$<TARGET_FILE:neverd-bytecode-observe>")
+    "$<TARGET_FILE:neverd>")
 set_tests_properties(NeverDBytecodeObservation PROPERTIES
   LABELS "NeverDBytecodeAnalysisTests;NeverDBytecodeObservation" TIMEOUT 120)
-add_dependencies(NeverDBytecodeAnalysisTests neverd-bytecode-observe)
 
 add_neverd_unittest(NeverDBytecodeCAPITests
   BytecodeCAPITests.cpp

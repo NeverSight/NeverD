@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -112,43 +113,42 @@ class PackageCliTests(unittest.TestCase):
                                      "libsample.dylib", "sdk/marker", "licenses/marker",
                                      "skills/neverd-cli/SKILL.md",
                                      "skills/neverd-cli/references/feature-map.md",
-                                     "skills/neverd-cli/references/local-workflows.md"})
+                                     "skills/neverd-cli/references/local-workflows.md",
+                                     "skills/neverd-cli/references/language-recovery.md",
+                                     "skills/neverd-cli/references/offline-web.md"})
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
-    def test_all_cli_targets_exclude_harness_and_qt_network(self):
-        excluded = ("neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe",
-                    "ndh.cmd", "QtNetwork.framework", "QtNetwork",
-                    "libQt6Network.so", "Qt6Network.dll",
-                    "neverd-wasm", "neverd-cil", "neverd-bytecode",
-                    "neverd-bytecode-observe", "neverd-process-probe",
-                    "neverd-sbf-corpus", "neverd-wasm.exe", "neverd-cil.exe",
-                    "neverd-bytecode.exe", "neverd-bytecode-observe.exe",
-                    "neverd-process-probe.exe", "neverd-sbf-corpus.exe")
+    def test_cli_packages_keep_available_services_but_not_retired_programs(self):
+        services = ("neverd-worker", "neverd-mcp", "neverd-web-mcp", "neverd-plugin-host")
+        excluded = ("neverd-harness", "ndh", "neverd-wasm", "neverd-cil",
+                    "neverd-bytecode", "neverd-bytecode-observe", "neverd-process-probe",
+                    "neverd-sigmaker", "neverd-bench", "neverd-sbf-corpus")
         for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
                             "windows-x64", "windows-arm64"):
-            with self.subTest(platform_id=platform_id), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                source = root / "stage" / "bin"
-                source.mkdir(parents=True)
-                cli = "neverd.exe" if platform_id.startswith("windows-") else "neverd"
-                write_exe(source / cli)
-                for name in excluded:
-                    if name.endswith(".framework"):
-                        (source / name).mkdir()
-                    else:
+            windows = platform_id.startswith("windows-")
+            suffix = ".exe" if windows else ""
+            alias = "nd.cmd" if windows else "nd"
+            for available in ((), services[:1], services):
+                with self.subTest(platform=platform_id, services=available), \
+                        tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    source = root / "stage" / "bin"
+                    expected = {name + suffix for name in ("neverd", *available)} | {alias}
+                    for name in expected:
                         write_exe(source / name)
-                write_exe(source / "nd")
-                write_exe(source / "nd.cmd")
-                payload = root / "payload"
-                payload.mkdir()
-                pack.stage_payload(source.parent, payload, platform_id)
-                names = {path.name for path in (payload / "bin").iterdir()}
-                self.assertTrue({cli, "nd", "nd.cmd"} <= names)
-                self.assertFalse(names.intersection(excluded), names)
-                # Verify package contents without executing a foreign-target fixture.
-                with mock.patch.object(pack.os, "access", return_value=False):
-                    pack.verify_standalone(payload, platform_id)
+                    for name in excluded:
+                        write_exe(source / (name + suffix))
+                    for name in ("ndh.cmd", "QtNetwork", "libQt6Network.so", "Qt6Network.dll"):
+                        write_exe(source / name)
+                    (source / "QtNetwork.framework").mkdir()
+                    payload = root / "payload"
+                    pack.stage_payload(source.parent, payload, platform_id)
+                    names = {p.name for p in (payload / "bin").iterdir()}
+                    self.assertEqual(names, expected | {"skills"})
+                    # Do not execute a simulated foreign-target program.
+                    with mock.patch.object(pack.os, "access", return_value=False):
+                        pack.verify_standalone(payload, platform_id)
 
     def test_skill_local_references_exist(self):
         bundle = Path(pack.__file__).resolve().parents[1] / "resources/skills/neverd-cli"
@@ -166,10 +166,25 @@ class PackageCliTests(unittest.TestCase):
             with self.subTest(document=document.relative_to(bundle)):
                 content = document.read_text(encoding="utf-8")
                 self.assertNotRegex(content, r"https?://|github\.com")
+                self.assertNotRegex(content, r"\b(?:docs|unittests|tools/neverd|lib/sdk|include/neverd)/|CMakeLists\.txt")
+                self.assertNotRegex(content, r"\bneverd-(?:bench|bytecode|cil|process-probe|sigmaker|wasm)\b")
                 for target in re.findall(r"\]\(([^)]+)\)", content):
                     local = (document.parent / target.split("#", 1)[0]).resolve()
                     self.assertTrue(local.is_relative_to(bundle.resolve()), target)
                     self.assertTrue(local.is_file(), target)
+
+    def test_packaged_skill_routes_to_the_main_executable(self):
+        refs = (Path(pack.__file__).resolve().parents[1] /
+                "resources/skills/neverd-cli/references")
+        for name, commands in (
+            ("language-recovery", ("java", "python", "lua", "mobile", "wasm", "cil", "bytecode")),
+            ("offline-web", ("web capabilities", "web packages", "web source", "web map")),
+            ("local-workflows", ("sigmaker --verify", "identify", "objdump", "funcs",
+                                 "decompile", "isa", "ir")),
+        ):
+            content = (refs / f"{name}.md").read_text(encoding="utf-8")
+            for command in commands:
+                self.assertIn("neverd " + command, content)
 
     def test_all_cli_archives_contain_the_skill(self):
         relative = Path("skills/neverd-cli")
@@ -179,6 +194,8 @@ class PackageCliTests(unittest.TestCase):
         self.assertIn(Path("SKILL.md"), expected)
         self.assertIn(Path("references/feature-map.md"), expected)
         self.assertIn(Path("references/local-workflows.md"), expected)
+        self.assertIn(Path("references/language-recovery.md"), expected)
+        self.assertIn(Path("references/offline-web.md"), expected)
         for platform_id in ("linux-x86_64", "linux-arm64", "macos-arm64",
                             "windows-x64", "windows-arm64"):
             for staged in ("none", "complete", "legacy"):
@@ -237,9 +254,12 @@ class PackageCliTests(unittest.TestCase):
                 'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n'
                 "add_executable(neverd main.c)\n"
                 "include(cmake/NeverDCliSkill.cmake)\n"
-                "neverd_stage_cli_skill(neverd)\n"
+                'neverd_stage_cli_skill(neverd "$<TARGET_FILE_DIR:neverd>")\n'
+                "add_custom_target(imported-engine)\n"
+                'neverd_stage_cli_skill(imported-engine "${CMAKE_BINARY_DIR}/imported")\n'
                 "install(TARGETS neverd RUNTIME DESTINATION bin)\n"
-                "neverd_install_cli_skill()\n")
+                "neverd_install_cli_skill()\n"
+                "neverd_install_cli_skill(COMPONENT WebProduct)\n")
 
             def cmake(*args):
                 result = subprocess.run(["cmake", *map(str, args)],
@@ -256,6 +276,8 @@ class PackageCliTests(unittest.TestCase):
                     cmake("--build", build, "--config", "Release", "--target", "neverd")
                     staged = build / "bin" / config_dir / relative
                     self.assertEqual(staged.read_bytes(), expected)
+                    cmake("--build", build, "--config", "Release", "--target", "imported-engine")
+                    self.assertEqual((build / "imported" / relative).read_bytes(), expected)
                     staged_reference = staged.parent / "references/feature-map.md"
                     self.assertEqual(staged_reference.read_bytes(), expected_reference)
                     changed = expected + b"\n<!-- updated -->\n"
@@ -272,27 +294,77 @@ class PackageCliTests(unittest.TestCase):
                     self.assertEqual((install / "bin" / relative).read_bytes(), changed)
                     self.assertEqual(staged_reference.read_bytes(), changed)
                     self.assertEqual((install / "bin" / relative.parent / "references/feature-map.md").read_bytes(), changed)
+                    web = install / "web"
+                    cmake("--install", build, "--config", "Release", "--prefix", web,
+                          "--component", "WebProduct")
+                    for item in skill.parent.rglob("*.md"):
+                        self.assertEqual((web / "bin" / relative.parent /
+                                          item.relative_to(skill.parent)).read_bytes(), item.read_bytes())
 
-    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"),
-                         "CMake and Ninja are required")
-    def test_developer_tools_excluded_only_from_default_product_build(self):
+    @unittest.skipUnless(shutil.which("cmake"), "CMake is required")
+    def test_desktop_archive_requires_all_cli_skill_documents(self):
         repo = Path(pack.__file__).resolve().parents[1]
-        dev_tools = ("neverd-bytecode", "neverd-wasm", "neverd-cil", "neverd-sbf-corpus")
-        regular_tools = ("neverd-bench", "neverd-plugin-host", "neverd", "neverd-sigmaker")
+        with tempfile.TemporaryDirectory() as directory:
+            product = Path(directory)
+            for entry in ("bin/neverd", "bin/neverd-gui", "share/neverd/dependency-audit.txt"):
+                write_exe(product / entry)
+            for entry in ("features/rules", "pe", "elf", "macho", "linux-kernel/arm/64",
+                          "linux-kernel/x86/64", "linux-kernel/x86/32"):
+                (product / "bin/signature" / entry).mkdir(parents=True)
+            bundle = product / "bin/skills/neverd-cli"
+            shutil.copytree(repo / "resources/skills/neverd-cli", bundle)
+            command = ["cmake", "-DCPACK_INSTALL_CMAKE_PROJECTS=fixture",
+                       f"-DCPACK_TEMPORARY_DIRECTORY={product}",
+                       f"-DCPACK_NEVERD_PYTHON={sys.executable}",
+                       f"-DCPACK_NEVERD_SOURCE={repo}", f"-DCPACK_NEVERD_BUILD={repo / 'build'}",
+                       "-P", str(repo / "cmake/NeverDCheckDesktopArchive.cmake")]
+            subprocess.run(command, check=True)
+            for document in bundle.rglob("*.md"):
+                with self.subTest(document=document.name):
+                    original = document.read_bytes()
+                    document.unlink()
+                    rejected = subprocess.run(command, text=True, capture_output=True)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertIn(document.name, rejected.stderr)
+                    document.write_bytes(original)
+            (bundle / "SKILL.md").write_text("previous release", encoding="utf-8")
+            stale = subprocess.run(command, text=True, capture_output=True)
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertIn("SKILL.md", stale.stderr)
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja")
+                         and (shutil.which("c++") or shutil.which("cl")),
+                         "CMake, Ninja and a C++ compiler are required")
+    def test_only_qualification_tools_remain_outside_the_unified_cli(self):
+        repo = Path(pack.__file__).resolve().parents[1]
+        dev_tools = {"neverd-signature-bench", "neverd-signature-context-bench",
+                     "neverd-med-bench", "neverd-fast-check", "neverd-sbf-corpus"}
+        regular_tools = {"neverd-plugin-host", "neverd"}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "tools").mkdir()
             shutil.copy2(repo / "tools/CMakeLists.txt", root / "tools/CMakeLists.txt")
+            # Use the real developer target lists, substituting only the source
+            # and link dependencies so the packaging test needs no LLVM build.
+            (root / "main.cpp").write_text("int main() { return 0; }\n")
             (root / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
-                "project(ToolScope NONE)\n"
+                "project(ToolScope CXX)\n"
+                "function(add_neverd_tool name)\n"
+                '  add_executable(${name} "${CMAKE_SOURCE_DIR}/main.cpp")\n'
+                '  add_custom_command(TARGET ${name} POST_BUILD COMMAND "${CMAKE_COMMAND}" '
+                '-E touch "${CMAKE_BINARY_DIR}/${name}.built")\n'
+                "endfunction()\n"
                 "add_subdirectory(tools)\n")
-            for tool in (*regular_tools, *dev_tools):
+            for tool in regular_tools:
                 subdir = root / "tools" / tool
                 subdir.mkdir()
-                (subdir / "CMakeLists.txt").write_text(
-                    f'add_custom_target({tool} ALL COMMAND "${{CMAKE_COMMAND}}" '
-                    f'-E touch "${{CMAKE_BINARY_DIR}}/{tool}.built")\n')
+                (subdir / "CMakeLists.txt").write_text(f"add_neverd_tool({tool})\n")
+            for tool in ("neverd-bench", "neverd-sbf-corpus"):
+                subdir = root / "tools" / tool
+                subdir.mkdir()
+                shutil.copy2(repo / "tools" / tool / "CMakeLists.txt", subdir)
+            shutil.copy2(root / "main.cpp", root / "tools/neverd-bench/mips-bench.cpp")
             for relative in ("tools/common/transport", "tools/common/reading",
                              "lib/plugin", "lib/tools"):
                 subdir = root / relative
@@ -304,23 +376,22 @@ class PackageCliTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-            for name, options, expect_dev in (
-                ("product", ["-DBUILD_TESTING=OFF", "-DNEVERD_BUILD_TESTS=OFF"], False),
-                ("ctest", ["-DBUILD_TESTING=ON"], True),
-                ("legacy-tests", ["-DNEVERD_BUILD_TESTS=ON"], True),
+            for name, options, extra in (
+                ("product", ["-DBUILD_TESTING=OFF", "-DNEVERD_BUILD_TESTS=OFF"], set()),
+                ("solver", ["-DNEVERD_BUILD_SOLVER_BENCH=ON"], {"neverd-solver-bench"}),
+                ("ctest", ["-DBUILD_TESTING=ON"], dev_tools),
+                ("legacy-tests", ["-DNEVERD_BUILD_TESTS=ON"], dev_tools),
             ):
                 with self.subTest(configuration=name):
                     build = root / name
                     cmake("-S", root, "-B", build, "-G", "Ninja", *options)
                     cmake("--build", build)
-                    self.assertTrue(all((build / f"{tool}.built").is_file()
-                                        for tool in regular_tools))
-                    self.assertEqual({tool for tool in dev_tools
-                                      if (build / f"{tool}.built").is_file()},
-                                     set(dev_tools) if expect_dev else set())
-                    for tool in dev_tools:
-                        cmake("--build", build, "--target", tool)
-                        self.assertTrue((build / f"{tool}.built").is_file())
+                    self.assertEqual({item.stem for item in build.glob("*.built")},
+                                     regular_tools | extra)
+                    if name == "product":
+                        cmake("--build", build, "--target", *sorted(dev_tools))
+                        self.assertEqual({item.stem for item in build.glob("*.built")},
+                                         regular_tools | dev_tools)
 
     def test_verify_rejects_harness_aliases_and_qt_network(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -499,12 +570,12 @@ class LinuxDependencyTests(unittest.TestCase):
             build_bin = root / "build" / "bin"
             for name in ("neverd", "neverd-mcp", "neverd-harness", "ndh"):
                 write_elf(build_bin / name, machine=62)
-            for name in ("libneverd.so", "libicudata.so.73.2", "libicuuc.so.73.2",
+            for name in ("libneverd.so", "libservice.so", "libicudata.so.73.2", "libicuuc.so.73.2",
                          "libicui18n.so.73.2"):
                 write_elf(build_bin / name, machine=62)
             needed = {
                 "neverd": ["libneverd.so", "libc.so.6"],
-                "neverd-mcp": ["libneverd.so", "libc.so.6"],
+                "neverd-mcp": ["libneverd.so", "libservice.so", "libc.so.6"],
                 "libneverd.so": ["libpython3.12.so.1.0", "libc.so.6"],
             }
 
@@ -532,6 +603,8 @@ class LinuxDependencyTests(unittest.TestCase):
                     mock.patch.object(pack, "elf_search_dirs", side_effect=search_dirs):
                 pack.stage_payload(build_bin.parent, payload, "linux-x86_64")
             names = {path.name for path in (payload / "bin").iterdir()}
+            self.assertIn("neverd-mcp", names)
+            self.assertIn("libservice.so", names)
             self.assertIn("libneverd.so", names)
             self.assertIn("libpython3.12.so.1.0", names)
             self.assertFalse({n for n in names if "icu" in n}, names)

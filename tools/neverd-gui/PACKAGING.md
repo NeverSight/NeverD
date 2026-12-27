@@ -136,6 +136,15 @@ A standalone CLI archive without Qt, Harness GUI or `signature/` is
 `python3 scripts/package_cli.py --source build-release --release-id <version> --output dist`,
 or the `neverd-cli-archive` target. Those archives are named
 `neverd-<release_id>-cli-<platform>.tar.xz` or `.zip`.
+The archive target builds `neverd` (`neverd.exe` on Windows), with the optional
+`nd` shortcut. If the input already contains `neverd-worker`, `neverd-mcp`,
+`neverd-web-mcp` or `neverd-plugin-host`, the packager keeps those independent
+programs and their dependencies. It does not require them in a CLI-only build.
+Both distributions include `bin/skills/neverd-cli/SKILL.md` and its local
+references. The `wasm`, `cil`, `bytecode`, `bytecode-observe`, `sigmaker` and
+`bench` commands are part of `neverd`. Use `emulate --options-file` for a
+file-based process request. Keep the matching runtime libraries and the skill
+tree when moving or updating an installation.
 Windows CLI archives include the MSVC runtime DLLs imported by their binaries,
 matched to the target x64 or ARM64 architecture. The CMake target passes the
 compiler's redistributable directories to the packager. Direct invocation on

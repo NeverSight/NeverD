@@ -19,6 +19,20 @@ REPO = Path(__file__).resolve().parents[2]
 INSTALLER = REPO / "install.sh"
 
 
+def cli_companions() -> tuple[str, ...]:
+    return ("bin/libneverd.dylib" if os.uname().sysname == "Darwin" else "bin/libneverd.so",
+            "bin/neverd-worker", "bin/neverd-mcp", "bin/neverd-web-mcp", "bin/neverd-plugin-host",
+            "bin/skills/neverd-cli/SKILL.md",
+            "bin/skills/neverd-cli/references/language-recovery.md")
+
+
+def make_previous_install(prefix: Path) -> None:
+    for name in ("bin/neverd", "bin/neverd-cil", *cli_companions()):
+        target = prefix / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"old")
+
+
 def host_asset(release_id: str) -> str:
     machine = os.uname().machine.lower()
     arch = "arm64" if machine in {"arm64", "aarch64"} else "x86_64"
@@ -36,10 +50,11 @@ def make_cli_archive(path: Path, release_id: str) -> None:
         info.size = len(payload)
         info.mode = 0o755
         archive.addfile(info, io.BytesIO(payload))
-        readme = b"cli\n"
-        readme_info = tarfile.TarInfo(f"{root}/README.md")
-        readme_info.size = len(readme)
-        archive.addfile(readme_info, io.BytesIO(readme))
+        content = release_id.encode()
+        for name in ("README.md", *cli_companions()):
+            member = tarfile.TarInfo(f"{root}/{name}")
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
 
 
 class InstallShTests(unittest.TestCase):
@@ -92,6 +107,7 @@ class InstallShTests(unittest.TestCase):
             origin = self.serve(Handler)
             Handler.origin = origin
             install_dir = root / "prefix"
+            make_previous_install(install_dir)
             (install_dir / "plugins").mkdir(parents=True)
             (install_dir / "plugins" / "keep.txt").write_text("keep\n", encoding="utf-8")
             env = os.environ.copy()
@@ -105,7 +121,10 @@ class InstallShTests(unittest.TestCase):
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue((install_dir / "bin" / "neverd").is_file())
+            self.assertIn(b"neverd-cli", (install_dir / "bin/neverd").read_bytes())
+            self.assertFalse((install_dir / "bin/neverd-cil").exists())
+            for name in cli_companions():
+                self.assertEqual((install_dir / name).read_bytes(), release_id.encode(), name)
             self.assertEqual((install_dir / "plugins" / "keep.txt").read_text(encoding="utf-8"),
                              "keep\n")
             self.assertIn("Checksum verified.", result.stdout)
@@ -151,7 +170,9 @@ class InstallShTests(unittest.TestCase):
             env = os.environ.copy()
             env["HOME"] = str(root / "home")
             Path(env["HOME"]).mkdir()
-            env["NEVERD_INSTALL_DIR"] = str(root / "prefix")
+            install_dir = root / "prefix"
+            make_previous_install(install_dir)
+            env["NEVERD_INSTALL_DIR"] = str(install_dir)
             env["NEVERD_NO_MODIFY_PATH"] = "1"
             env["NEVERD_UPDATE_MANIFEST_URL"] = f"{origin}/update-manifest.json"
             result = subprocess.run(["sh", str(INSTALLER)], env=env,
@@ -159,6 +180,8 @@ class InstallShTests(unittest.TestCase):
                                     text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("checksum verification failed", result.stderr)
+            for name in ("bin/neverd", "bin/neverd-cil", *cli_companions()):
+                self.assertEqual((install_dir / name).read_bytes(), b"old", name)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 89385b241a604cff5c50a62d92fb7c47b6f1ec92c9c47451881f8005f3d7a6ad -->
 
 <div align="center">
 
@@ -173,8 +173,7 @@ macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `n
 | `build/bin/sdk/` | 표준 C SDK include 루트입니다. `neverd/sdk/` 계층 구조를 유지하세요(예: `<neverd/sdk/NeverDCAPI.h>`) |
 | `build/bin/sdk/python/` | 타입 힌트를 갖춘 Python 플러그인 패키지와 예제 |
 | `build/bin/signature/` | 함께 제공되는 시그니처 라이브러리 |
-| `build/bin/neverd-bench` | 벤치마크 도구(측정값을 JSON으로 출력) |
-| `build/bin/neverd-sigmaker` | 정적 라이브러리에서 `.pat` 생성 |
+| `build/bin/skills/neverd-cli/SKILL.md` | 오프라인 CLI 스킬 및 로컬 참고 자료 |
 
 테스트 실행:
 
@@ -227,6 +226,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
+| `wasm` | `.c` / JSON | [WebAssembly 바이너리 모듈](../wasm.md) |
+| `cil` | `.c` / JSON | [관리형 .NET 어셈블리](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [외부 디코더 프로필과 범위가 제한된 관찰](../bytecode-profiles.md) |
+| `web` | JSON | [JavaScript, 소스 맵, 아카이브 및 패키지 오프라인 분석](web-analysis.md) |
 | `java` | Java / JVM IR / 바이트코드 / JSON | [클래스 파일과 멀티 릴리스 JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / 네이티브 구성 요소 | [CPython 및 PyInstaller 산출물 복원](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원](lua-recovery.md) |
@@ -290,6 +293,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | 각종 테이블 |
 | `segments` / `sections` / `entrypoints` | 레이아웃 |
 | `diff` | 두 바이너리 비교(`-a` / `-b`) |
+| `bench` | 벤치마크 도구(측정값을 JSON으로 출력) |
+| `sigmaker` / `sigmaker --verify` | 정적 라이브러리에서 `.pat` 생성 |
+| `emulate` | [게스트 프로세스 에뮬레이션](process-emulation.md) |
 | `sigs` | 시그니처 패턴(`--auto`) |
 | `rename` / `annotate` / `bookmarks` | 세션 주석 |
 | `export` | 결과 내보내기 |
