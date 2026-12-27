@@ -2,6 +2,7 @@
 
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
+#include "BidiText.h"
 #include "GraphView.h"
 #include "ListingView.h"
 #include "Session.h"
@@ -76,6 +77,10 @@ DisassemblyView::DisassemblyView(Session &session, const AddressSpace &space,
   };
   applyFont();
   connect(&Theme::instance(), &Theme::changed, this, applyFont);
+  connect(listing_, &ListingView::cursorChanged, this, [this] {
+    if (listing_->displaysBytecode())
+      updateStatus();
+  });
   connect(listing_, &ListingView::locationChanged, this, [this](Address a) {
     updateStatus();
     emit locationChanged(a);
@@ -311,12 +316,34 @@ QString DisassemblyView::copyText() const {
   return graphMode() ? graph_->copyText() : listing_->copyText();
 }
 
+void DisassemblyView::addDocumentBar(QWidget *bar) {
+  static_cast<QVBoxLayout *>(layout())->insertWidget(0, bar);
+}
+
 void DisassemblyView::addressSpaceChanged() {
   listing_->viewport()->update();
   updateStatus();
 }
 
 void DisassemblyView::updateStatus() {
+  if (listing_->displaysBytecode()) {
+    const auto *line = listing_->cursorLine();
+    if (!line) {
+      status_->clear();
+      return;
+    }
+    const auto &instruction = line->row;
+    QString text =
+        leftToRight(QStringLiteral("PC %1").arg(instruction["pc"].toInteger()));
+    if (instruction["offset"].isDouble())
+      text +=
+          tr(" · Offset %1")
+              .arg(leftToRight(hexAddress(instruction["offset"].toInteger())));
+    if (const int original = instruction["original_line"].toInt(); original > 0)
+      text += tr(" · Original line %1").arg(original);
+    status_->setText(text);
+    return;
+  }
   const auto address = currentAddress();
   if (!address) {
     status_->clear();

@@ -30,9 +30,12 @@
 #include "neverd/pass/Limits.h"
 #include "neverd/remote/Limits.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/sigs/PatternGenerator.h"
 #include "neverd/support/Limits.h"
 #include "neverd/unpack/UnpackCLIStrings.h"
 #include "neverd/unpack/UnpackStrings.h"
+
+#include "llvm/ADT/StringExtras.h"
 
 using namespace llvm;
 
@@ -153,6 +156,181 @@ cl::SubCommand PatchBytesCmd("patch-bytes",
                              "Preview, apply, revert and export byte patches");
 cl::SubCommand PatchCmd("patch", "Patch binary with modified IR");
 cl::SubCommand InfoCmd("info", "Show binary metadata summary");
+cl::SubCommand WasmCmd("wasm", "List WebAssembly functions or recover C");
+cl::SubCommand CILCmd("cil", "Recover C from a .NET assembly's CIL methods");
+cl::SubCommand
+    BytecodeCmd("bytecode",
+                "Check or recover C from bytecode with an external profile");
+cl::SubCommand
+    BytecodeObserveCmd("bytecode-observe",
+                       "Collect bounded bytecode observations or annotate C");
+cl::SubCommand SigmakerCmd("sigmaker",
+                           "Generate or verify library signature patterns");
+cl::SubCommand BenchCmd("bench",
+                        "Measure decode and analysis and write JSON reports");
+
+cl::opt<bool> WasmInventory(
+    "inventory",
+    cl::desc("List functions and data as JSON without reading code"),
+    cl::sub(WasmCmd));
+cl::list<std::string>
+    WasmFunctions("function",
+                  cl::desc("Recover only this function (repeatable)"),
+                  cl::value_desc("name or decimal index"), cl::sub(WasmCmd));
+cl::list<std::string> CILReferences(
+    "reference", cl::value_desc("dir"), cl::sub(CILCmd),
+    cl::desc("Look up referenced assemblies as Name.dll in this directory "
+             "(repeatable, in search order)"));
+
+cl::opt<std::string>
+    BytecodeProfilePath("profile", cl::Required,
+                        cl::desc("External decoder profile JSON"),
+                        cl::sub(BytecodeCmd));
+cl::opt<std::string> BytecodeFunctionsPath("functions", cl::Required,
+                                           cl::desc("Function ranges JSON"),
+                                           cl::sub(BytecodeCmd));
+cl::opt<std::string>
+    BytecodeBindingsPath("bindings", cl::init(""),
+                         cl::desc("External state-call declarations JSON"),
+                         cl::sub(BytecodeCmd));
+cl::opt<std::string> BytecodeObservationsPath(
+    "observations", cl::init(""),
+    cl::desc("Input-bound observations to associate with C call sites"),
+    cl::sub(BytecodeCmd));
+cl::opt<std::string> BytecodeSourceContractsPath(
+    "source-contracts", cl::init(""),
+    cl::desc("Explicit isolated-state and imported-call source contracts"),
+    cl::sub(BytecodeCmd));
+cl::opt<uint64_t> BytecodeBase("base", cl::init(0),
+                               cl::desc("Logical address of the first byte"),
+                               cl::sub(BytecodeCmd));
+cl::opt<bool> BytecodeOptimize(
+    "optimize",
+    cl::desc("Optimize LLVM IR before C emission (requires --llvm)"),
+    cl::sub(BytecodeCmd));
+cl::opt<bool> BytecodeUnalignedPointers(
+    "unaligned-pointers",
+    cl::desc("Use Clang/GCC unaligned aliasing scalar pointers in C"),
+    cl::sub(BytecodeCmd));
+cl::opt<bool> BytecodeWithContext(
+    "with-context",
+    cl::desc(
+        "Pass an opaque context pointer through source functions and calls"),
+    cl::sub(BytecodeCmd));
+cl::opt<bool> BytecodeCheck("check",
+                            cl::desc("Check CFG decoding without emitting C"),
+                            cl::sub(BytecodeCmd));
+
+cl::opt<bool> BytecodeObserveAnnotateC(
+    "annotate-c", cl::sub(BytecodeObserveCmd),
+    cl::desc("Annotate C instead: source.c observations.json annotated.c"));
+cl::list<std::string> BytecodeObserveFiles(
+    cl::Positional, cl::ZeroOrMore,
+    cl::desc("code.bin profile.json functions.json inputs.json output.json"),
+    cl::sub(BytecodeObserveCmd));
+
+cl::list<std::string> SigmakerInputs(cl::Positional,
+                                     cl::desc("<library|object|pattern>..."),
+                                     cl::OneOrMore, cl::sub(SigmakerCmd));
+cl::opt<std::string>
+    SigmakerLibName("name", cl::desc("Library name for the generation summary"),
+                    cl::init(""), cl::sub(SigmakerCmd));
+cl::opt<unsigned>
+    SigmakerLeadingLen("leading", cl::desc("Leading pattern bytes"),
+                       cl::init(sigs::PatternGeneratorOptions().LeadingLen),
+                       cl::sub(SigmakerCmd));
+cl::opt<unsigned>
+    SigmakerMinFuncSize("min-size", cl::desc("Minimum function size"),
+                        cl::init(sigs::PatternGeneratorOptions().MinFuncSize),
+                        cl::sub(SigmakerCmd));
+cl::opt<unsigned> SigmakerTailLen(
+    "tail",
+    cl::desc("Trailing pattern bytes to emit after the CRC span; "
+             "0 emits none, a value at least as large as the function "
+             "covers it to its end"),
+    cl::init(sigs::PatternGeneratorOptions().TailLen), cl::sub(SigmakerCmd));
+/// The names --machine takes, as its help and its diagnostic list them.
+const std::string SigmakerMachineNames = join(sigs::targetMachineNames(), ", ");
+static const std::string SigmakerMachineHelp =
+    "Keep only COFF, ELF and Mach-O objects for this architecture (" +
+    SigmakerMachineNames + "); others are skipped and counted";
+cl::opt<std::string> SigmakerMachine("machine", cl::desc(SigmakerMachineHelp),
+                                     cl::init(""), cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerReferences(
+    "references",
+    cl::desc("State direct branch targets and canonical COFF import pointers "
+             "as ^offset name references, which matching checks "
+             "against the image; loaders older than the references reject "
+             "such lines"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerContextual(
+    "contextual",
+    cl::desc("Require verified references for referenced functions, "
+             "including short functions; emits whole-function "
+             "NeverD !refs patterns and implies --references"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerCallerContext(
+    "caller-context",
+    cl::desc("Emit whole-function patterns with !caller; only a verified "
+             "caller may request them by name; implies --references"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerCollisionEvidence(
+    "collision-evidence",
+    cl::desc("Emit complete offline collision evidence, including short and "
+             "unreferenced functions; !evidence records cannot be loaded as "
+             "signatures and imply --references"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerCodeLayoutEvidence(
+    "code-layout-evidence",
+    cl::desc("Emit offline complete non-COMDAT COFF x64 code contributions"),
+    cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerVTableEvidence(
+    "vtable-evidence",
+    cl::desc(
+        "Emit offline JSONL primary x64 COFF table declarations, including "
+        "incomplete counterclaims; this is not a signature pack"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerRuntimePointerEvidence(
+    "runtime-pointer-evidence",
+    cl::desc("Emit offline JSONL load-configuration and "
+             "selected source definitions"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::list<std::string> SigmakerEvidenceSymbols(
+    "evidence-symbol",
+    cl::desc("Exact pointer or function definition to audit"),
+    cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerDataReferences(
+    "data-references",
+    cl::desc("Include typed external-data operands in contextual or collision "
+             "evidence output; requires a complete contextual output mode"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::list<std::string> SigmakerLocalDataAnchors(
+    "local-data-anchor",
+    cl::desc("Typed function anchoring same-object static data operands; "
+             "repeat as needed; requires --data-references"),
+    cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerLocalDataLayout(
+    "local-data-layout",
+    cl::desc("Include checked address deltas within one non-COMDAT data "
+             "section; requires --local-data-anchor"),
+    cl::init(false), cl::sub(SigmakerCmd));
+cl::opt<bool> SigmakerVerify(
+    "verify",
+    cl::desc("Parse the positional .pat files with the signature "
+             "loader's parser instead of generating"),
+    cl::init(false), cl::sub(SigmakerCmd));
+
+cl::opt<std::string>
+    BenchOutDir("out-dir",
+                cl::desc("Output directory (default: alongside binary)"),
+                cl::sub(BenchCmd));
+cl::opt<bool> BenchQuiet("q", cl::desc("Quiet (warnings only)"),
+                         cl::sub(BenchCmd));
+cl::opt<bool> BenchDecodeOnly(
+    "decode-only",
+    cl::desc("Only measure raw decode throughput (skip lift and decompile)"),
+    cl::sub(BenchCmd));
+
 cl::SubCommand JavaCmd("java", "Inspect JVM classes and multi-release JARs");
 cl::opt<unsigned>
     JavaRelease("release",
@@ -373,6 +551,7 @@ cl::opt<std::string> InputFile(
     cl::Positional, cl::desc("<binary>"), cl::Required, cl::sub(PatchBytesCmd),
     cl::sub(ObjeditCmd), cl::sub(LiftCmd), cl::sub(DecompileCmd),
     cl::sub(PatchCmd), cl::sub(InfoCmd), cl::sub(LuaCmd), cl::sub(PythonCmd),
+    cl::sub(WasmCmd), cl::sub(CILCmd), cl::sub(BytecodeCmd), cl::sub(BenchCmd),
     cl::sub(JavaCmd), cl::sub(IdentifyCmd), cl::sub(NECmd), cl::sub(StringsCmd),
     cl::sub(XrefsCmd), cl::sub(PathsCmd), cl::sub(CallTreeCmd),
     cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd),
@@ -389,14 +568,14 @@ cl::opt<std::string> InputFile(
 cl::opt<std::string> SigsInput(cl::Positional, cl::desc("[binary]"),
                                cl::Optional, cl::sub(SigsCmd));
 
-cl::opt<std::string> OutputFile("o", cl::sub(ObjdumpCmd), cl::sub(ObjeditCmd),
-                                cl::sub(LuaCmd), cl::sub(PythonCmd),
-                                cl::sub(JavaCmd), cl::desc("Output file"),
-                                cl::init(""), cl::sub(PatchBytesCmd),
-                                cl::sub(LiftCmd), cl::sub(DecompileCmd),
-                                cl::sub(PatchCmd), cl::sub(ScanCmd),
-                                cl::sub(MobileCmd), cl::sub(TypesCmd),
-                                cl::sub(FastDecompileCmd));
+cl::opt<std::string>
+    OutputFile("o", cl::sub(ObjdumpCmd), cl::sub(ObjeditCmd), cl::sub(WasmCmd),
+               cl::sub(CILCmd), cl::sub(BytecodeCmd), cl::sub(SigmakerCmd),
+               cl::sub(EmulateProcessCmd), cl::sub(LuaCmd), cl::sub(PythonCmd),
+               cl::sub(JavaCmd), cl::desc("Output file"), cl::init(""),
+               cl::sub(PatchBytesCmd), cl::sub(LiftCmd), cl::sub(DecompileCmd),
+               cl::sub(PatchCmd), cl::sub(ScanCmd), cl::sub(MobileCmd),
+               cl::sub(TypesCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<bool>
     Verbose("v", cl::desc("Verbose output"), cl::sub(LiftCmd),
@@ -943,7 +1122,7 @@ cl::opt<size_t> MaxFunc("max-func", cl::desc("Limit to first N functions"),
                         cl::init(::neverd::limits::cli::kDefaultMaxFunc),
                         cl::sub(LiftCmd), cl::sub(DecompileCmd),
                         cl::sub(PatchCmd), cl::sub(MobileCmd),
-                        cl::sub(ExportCmd));
+                        cl::sub(ExportCmd), cl::sub(BenchCmd));
 
 //===----------------------------------------------------------------------===//
 // Lift-specific options
@@ -959,7 +1138,7 @@ cl::opt<bool> DumpHigh("dump-high", cl::desc("Dump HighIR"), cl::sub(LiftCmd));
 
 cl::opt<bool>
     LlvmRoute("llvm", cl::desc("Emit LLVM-to-C (goto-style) instead of HighC"),
-              cl::sub(DecompileCmd), cl::sub(ExportCmd));
+              cl::sub(DecompileCmd), cl::sub(ExportCmd), cl::sub(BytecodeCmd));
 
 cl::opt<std::string> SupportDir(
     "support-dir",
@@ -1706,19 +1885,20 @@ cl::opt<std::string>
 
 cl::opt<bool> JsonOutput(
     "json", cl::desc("Output as JSON"), cl::sub(DebugCmd), cl::sub(ObjdumpCmd),
-    cl::sub(InfoCmd), cl::sub(LuaCmd), cl::sub(PythonCmd), cl::sub(JavaCmd),
-    cl::sub(IdentifyCmd), cl::sub(NECmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
-    cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd),
-    cl::sub(PathsCmd), cl::sub(CallTreeCmd), cl::sub(ImportsCmd),
-    cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(PluginsCmd),
-    cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
-    cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
-    cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
-    cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
-    cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
-    cl::sub(SigsCmd), cl::sub(ScanCmd), cl::sub(MobileCmd),
-    cl::sub(DecompileCmd), cl::sub(TypesCmd), cl::sub(PathsCmd),
-    cl::sub(CallTreeCmd), cl::sub(AnalysisSectionsCmd));
+    cl::sub(WasmCmd), cl::sub(CILCmd), cl::sub(BytecodeCmd), cl::sub(InfoCmd),
+    cl::sub(LuaCmd), cl::sub(PythonCmd), cl::sub(JavaCmd), cl::sub(IdentifyCmd),
+    cl::sub(NECmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd),
+    cl::sub(HexCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
+    cl::sub(CallTreeCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
+    cl::sub(SegmentsCmd), cl::sub(PluginsCmd), cl::sub(BookmarksCmd),
+    cl::sub(AnnotateCmd), cl::sub(CallGraphCmd), cl::sub(RenameCmd),
+    cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd), cl::sub(OperandsCmd),
+    cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
+    cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
+    cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
+    cl::sub(ScanCmd), cl::sub(MobileCmd), cl::sub(DecompileCmd),
+    cl::sub(TypesCmd), cl::sub(PathsCmd), cl::sub(CallTreeCmd),
+    cl::sub(AnalysisSectionsCmd));
 
 //===----------------------------------------------------------------------===//
 // Plugins-specific options
@@ -2960,6 +3140,10 @@ cl::opt<std::string>
                    cl::value_desc(process_cli::OptionsValue),
                    cl::init(emulation::process_report::EmptyOptions),
                    cl::sub(EmulateProcessCmd));
+cl::opt<std::string> ProcessOptionsFile(process_cli::OptionsFileOption,
+                                        cl::desc(process_cli::OptionsFileHelp),
+                                        cl::value_desc("path"),
+                                        cl::sub(EmulateProcessCmd));
 cl::opt<std::string> UnpackInput(cl::Positional, cl::desc(unpack_cli::Input),
                                  cl::Required, cl::sub(UnpackCmd));
 cl::opt<std::string> UnpackOutput(unpack_cli::OutputOption,

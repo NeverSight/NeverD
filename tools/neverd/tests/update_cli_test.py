@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Check and download NeverD updates from a local HTTP fixture."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import errno
 import hashlib
 import json
 import os
 import platform
+import select
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
+import time
 import unittest
 
 
@@ -41,6 +45,140 @@ class UpdateCli(unittest.TestCase):
         env["NEVERD_UPDATE_HEADLESS"] = "1"
         env["NEVERD_UPDATE_CHANNEL"] = "stable"
         return env
+
+    def terminal(self, exe, args, env, redirect=None):
+        # Reap the CLI while draining its terminal: the detached update helper
+        # waits for that process to exit before replacing the install.
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        streams = dict(stdin=slave, stdout=slave, stderr=slave)
+        if redirect:
+            streams[redirect] = subprocess.DEVNULL
+        try:
+            proc = subprocess.Popen([exe, *args], env=env, **streams)
+        finally:
+            os.close(slave)
+        output = bytearray()
+        deadline = time.monotonic() + 15
+        with proc:
+            while time.monotonic() < deadline:
+                proc.poll()
+                if not select.select([master], [], [], 0.05)[0]:
+                    continue
+                try:
+                    data = os.read(master, 8192)
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    break
+                if not data:
+                    break
+                output.extend(data)
+            else:
+                proc.kill()
+                self.fail(f"update terminal did not close: {output!r}")
+        self.assertEqual(proc.returncode, 0, output)
+        return output.decode().replace("\r\n", "\n")
+
+    def portable_fixture(self):
+        temp = tempfile.TemporaryDirectory(prefix="neverd hint ' ")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        feed = root / "feed"
+        feed.mkdir()
+
+        class Handler(SimpleHTTPRequestHandler):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, directory=str(feed), **kwargs)
+
+            def log_message(self, *args):
+                pass
+
+        origin = self.serve(Handler)
+        env = self.fixture_env(root, origin)
+        env.pop("CI", None)
+        env.pop("NEVERD_UPDATE_HEADLESS")
+        env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
+        lib_path = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+        paths = [str(CLI.parent), str(CLI.parent.parent / "lib")]
+        if env.get(lib_path):
+            paths.append(env[lib_path])
+        env[lib_path] = os.pathsep.join(paths)
+        exe = root / "installation/bin/neverd"
+        exe.parent.mkdir(parents=True)
+        shutil.copy2(CLI, exe)
+        skill = exe.parent / "skills/neverd-cli/SKILL.md"
+        platform_id = ("macos-arm64" if sys.platform == "darwin" else
+                       "linux-arm64" if platform.machine().lower() in ("arm64", "aarch64")
+                       else "linux-x86_64")
+        (feed / "update-manifest.json").write_text(
+            json.dumps({"release_id": "9999.0.0", "assets": []}))
+        check = self.run_cli(["--check-update"], env, exe)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        release = check.stdout.split("Release ID: ")[1].splitlines()[0]
+        return exe, skill, env, feed, origin, f"neverd-{release}-cli-{platform_id}.tar.xz"
+
+    @unittest.skipUnless(hasattr(os, "openpty"), "requires a pseudo-terminal")
+    def test_legacy_upgrade_only_notifies_the_first_human_session(self):
+        exe, skill, env, _, _, name = self.portable_fixture()
+        skill.parent.mkdir(parents=True)
+        skill.write_text("skill")
+        self.assertNotIn("AI skill:", self.terminal(exe, ["--version"], env))
+        # Older helpers retain the matching archive but have no hint receipt.
+        cache = Path(env["NEVERD_UPDATE_CACHE_DIR"])
+        archive = cache / name
+        archive.write_bytes(b"cached release")
+        skill.unlink()
+        self.assertNotIn("AI skill:", self.terminal(exe, ["--version"], env))
+        skill.write_text("skill")
+        for fd in ("stdin", "stdout", "stderr"):
+            self.assertNotIn("AI skill:", self.terminal(exe, ["--version"], env, fd))
+        for flag in ("CI", "NEVERD_UPDATE_HEADLESS"):
+            self.assertNotIn("AI skill:", self.terminal(exe, ["--version"], dict(env, **{flag: "1"})))
+        for args in (["--check-update"], ["update", "--check"]):
+            self.assertNotIn("AI skill:", self.terminal(exe, args, env))
+        for args in (["identify", exe, "--json"], ["isa", "--arch=x86_64", "mov", "--json"],
+                     ["objdump", "--capabilities"]):
+            json.loads(self.terminal(exe, args, env))
+        first = self.terminal(exe, ["identify", exe], env)
+        self.assertEqual(first.count(f"AI skill: {skill}\n"), 1, first)
+        self.assertNotIn("AI skill:", self.terminal(exe, ["--version"], env))
+
+    @unittest.skipUnless(hasattr(os, "openpty"), "requires a pseudo-terminal")
+    def test_update_announces_only_the_installed_skill_after_the_swap(self):
+        exe, skill, env, feed, origin, name = self.portable_fixture()
+        # Advertise a newer synthetic release but use the running build's
+        # archive name so the next launch sees the same legacy evidence.
+        archive = feed / name
+        payload = feed / "release/bin"
+        payload.mkdir(parents=True)
+        (payload / "neverd").write_bytes(b"new executable")
+        for args, has_skill, show in ((["update", "--yes"], True, False),
+                                      (["update"], True, True),
+                                      (["update"], False, False)):
+            entry = payload / "skills/neverd-cli/SKILL.md"
+            if has_skill:
+                entry.parent.mkdir(parents=True, exist_ok=True)
+                entry.write_text("updated")
+            else:
+                entry.unlink()
+            with tarfile.open(archive, "w:xz", preset=0) as tar:
+                tar.add(payload, arcname="release/bin")
+            manifest = {"release_id": "9999.0.0", "assets": [{
+                "name": archive.name, "url": f"{origin}/{archive.name}",
+                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            }]}
+            (feed / "update-manifest.json").write_text(json.dumps(manifest))
+            output = self.terminal(exe, args, env)
+            self.assertIn("Applying the portable update", output)
+            self.assertEqual(exe.read_bytes(), b"new executable", output)
+            self.assertEqual(skill.is_file(), has_skill, output)
+            self.assertEqual(output.count("AI skill:"), int(show), output)
+            if show:
+                self.assertIn(f"AI skill: {skill}\n", output)
+            shutil.copy2(CLI, exe)
+            if show:
+                self.assertNotIn("AI skill:", self.terminal(exe, ["--version"], env))
 
     def test_check_update_defaults_to_nightly_on_dev_builds(self):
         self.assertIsNotNone(CLI)

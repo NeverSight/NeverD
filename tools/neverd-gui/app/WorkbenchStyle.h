@@ -4,7 +4,9 @@
 #include <QProxyStyle>
 #include <initializer_list>
 
+class QDialogButtonBox;
 class QHeaderView;
+class QLayoutItem;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -57,6 +59,10 @@ QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol);
 /// An icon and a verb identify a secondary command in a strip. Keep the
 /// existing button, including its text, menu, shortcuts and Return behavior.
 void styleCommandButton(QPushButton &button, const QString &iconName);
+
+/// Place a leading flat reset command on the content edge. Insert the
+/// returned item into the dialog layout instead of adding the box again.
+QLayoutItem *resetCommandRow(QDialogButtonBox &box, QPushButton &reset);
 
 /// The workbench's widget style: Fusion, which renders the palette faithfully
 /// on every platform, with keyboard cues as on Windows and GNOME.  Menus,

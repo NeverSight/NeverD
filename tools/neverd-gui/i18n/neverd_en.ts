@@ -5781,6 +5781,14 @@ Double-click to go to the declaration.</translation>
         <source> (Synchronized with %1)</source>
         <translation> (Synchronized with %1)</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · Offset %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · Original line %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7198,6 +7206,10 @@ After:
         <source>Update channel:</source>
         <translation>Update channel:</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>Bytecode</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8059,6 +8071,14 @@ Target %1</translation>
         <source>Preparing the decompiler</source>
         <translation>Preparing the decompiler</translation>
     </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>Cannot open %1: %2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>Opened %1 · %2 · read-only</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::LoadFileDialog</name>
@@ -8724,10 +8744,6 @@ Target %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>Load DWARF debug information?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8738,10 +8754,6 @@ Target %1</translation>
     <message>
         <source>Load the symbol table?</source>
         <translation>Load the symbol table?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1: %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9506,10 +9518,6 @@ Target %1</translation>
     <message>
         <source>Load the MAP file?</source>
         <translation>Load the MAP file?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>
@@ -16569,6 +16577,112 @@ Install with: %2</translation></message></context>
     <message>
         <source>Download</source>
         <translation>Download</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>Component</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>Filter functions</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>No matching functions</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>Function</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>Copy source</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>Save source as…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>No source could be recovered.</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>No readable code was found.</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>Main chunk</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>Prototype %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 of %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Loading…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>Original source</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>Recovered source</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>Partial recovery</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>Metadata only</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>Bytecode only</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>Source file · no bytecode</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>This function has no bytecode.</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>Choose a different file to keep the input unchanged.</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>Copy disassembly</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Cancelled</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>Instructions: %1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>No readable code was found.</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>The file changed. Reload it before choosing another component.</translation>
     </message>
 </context>
 </TS>

@@ -119,7 +119,7 @@ TEST(FastSystemInstruction, KeepsAResultBesideACounterApart) {
   expectHas(Text, "counter_and_core",
             {("uint64_t " + Counter + " = ").c_str(),
              ("uint32_t " + Core + " = ").c_str(),
-             ("*(uint32_t *)rcx = " + Core + ";").c_str(),
+             ("*rcx = " + Core + ";").c_str(),
              ("return " + Counter + ";").c_str()});
 }
 

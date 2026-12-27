@@ -4,9 +4,11 @@
 
 # Recuperación de artefactos de Python
 
+Arrastre el archivo al [banco de trabajo](gui.md) para ver el código fuente junto a las instrucciones originales.
+
 > Esta página resume la [guía en inglés](../python-recovery.md). Conserva los comandos, las entradas admitidas, la tabla de versiones de CPython, los campos y límites del informe y los comandos de calificación; el detalle de la cobertura de cada fixture queda en la guía en inglés.
 
-Use **Archivo → Recuperar código fuente Python…** o `neverd python` para inspeccionar un archivo o un directorio de PyInstaller. Ambos usan el mismo lector C++ sin conexión y el mismo informe `language-recovery-v1`. El lector trata los objetos de código como datos, así que la recuperación no necesita un intérprete de Python ni un empaquetador.
+Use **Paleta de comandos → Recuperar código fuente Python…** o `neverd python` para inspeccionar un archivo o un directorio de PyInstaller. Ambos usan el mismo lector C++ sin conexión y el mismo informe `language-recovery-v1`. El lector trata los objetos de código como datos, así que la recuperación no necesita un intérprete de Python ni un empaquetador.
 
 ```sh
 neverd python module.pyc

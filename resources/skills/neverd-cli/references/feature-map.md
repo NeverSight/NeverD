@@ -1,90 +1,76 @@
-# NeverD product capability map
+# NeverD capability map
 
-This is a product orientation, not a command recipe. NeverD is a semantics-first
-C++/LLVM binary and artifact analysis suite. CLI and desktop workbench share
-the engine, with SDK and plugin interfaces for integration. Support varies
-by product build, platform, input and architecture.
+Use this map for “can my copy do this?” questions. For a task, go directly
+to the relevant reference linked from the skill entry. The CLI, desktop
+workbench and C/Python SDKs share an engine, not necessarily every interface
+or optional component.
 
-| Family | What it covers |
+## What counts as support?
+
+1. **Interface:** `neverd --help` lists top-level commands in this copy.
+   A GUI action or SDK function is not necessarily a CLI command.
+2. **Profile:** check the requested operation, input kind, version, processor
+   and backend. `objdump --capabilities` describes artifact profiles; match
+   `container`, `architecture`, `profile` and `scope`. Its `inspect`, `extract`,
+   `edit-preview` and `write` flags are separate, not decompilation support.
+   `web capabilities` is a different matrix for offline Web analysis.
+3. **Evidence:** distinguish a recognized container from a selected, decoded
+   and rendered body. Report the most specific confirmed result. An
+   experimental profile may cover only a subset. If support is absent or
+   unverified, say which part is missing rather than substituting another mode.
+
+## Find the right interface
+
+These are names under `neverd`, not additional executables. Use the local
+help for options; do not carry flags from one command to another.
+
+| Question | Relevant interface and distinction |
 | --- | --- |
-| Native executable objects | PE/COFF, ELF, Mach-O, libraries, embedded objects, headers, sections and structured metadata. The `identify`, `info` and `objdump` interfaces respectively describe loader candidates, loaded-object summary and stored structure. |
-| Native architectures | x86-64, i386, AArch64 and ARM32; additional MIPS, RISC-V, PowerPC, SPARC, Xtensa and AVR profiles have differing coverage. |
-| Native intermediate representations | LowIR, MedIR, HighIR and LLVM IR are distinct representations; the fast pseudocode view is for reading, not a guarantee of compilable source. |
-| Language and runtime artifacts | JVM, CPython, Lua, CIL, WebAssembly and other bytecode; mobile Android and iOS artifacts. Source recovery is not equivalent to the original source. |
-| Contract and embedded programs | EVM and Solana SBF; firmware and embedded image formats, mobile packages and selected console/disc formats. |
-| Web and model artifacts | Web and desktop application archives, package metadata and model-file structure, including GGUF. Model metadata alone cannot establish model safety. |
-| Engineering and analysis | Built-in `isa` and `ir` instructional references (no input artifact or external model required), symbolic reasoning and equivalence, comparison and reporting, translation, rewriting, emulation and debugging. Availability is not authorization; some paths are experimental or unsupported. |
-| Integration | CLI, GUI, SDK, plugins and separate components such as Harness and MCP. A standalone CLI archive need not contain the separate GUI or Harness applications. |
+| Recognized, stored or loaded? | `identify` lists loader candidates, `objdump` inspects physical structures, `info` summarizes the load and `dashboard` gives an overview. |
+| Image layout or linkage? | `headers`, `sections`, `segments`, `entrypoints`, `imports`, `exports`, `relocs` and `symbols` describe the loaded image. `ne` covers 16-bit NE; `modules` inspects explicit binary/debug resources. |
+| Bytes, text or types? | `hex`, `strings`, `search` and `types` show different evidence. A string is not proof that a path ran. |
+| Functions and relationships? | `funcs` discovers functions; `disasm` shows instructions. `cfg` and `switches` concern local flow; `xrefs`, `callgraph`, `calltree` and `paths` describe references or call relationships. |
+| Source view, IR or a definition? | `decompile`, `fast-decompile` and `lift` produce different representations. `isa` and `ir` explain built-in entries without an input program. |
+| Managed, scripted, packaged or mobile? | `java`, `python`, `lua`, `wasm`, `cil`, `bytecode` and `mobile` have distinct selectors and reports. `web` handles offline Web artifacts, not Web MCP. |
+| Compare builds or inspect local models? | `diff` compares two builds, `lineage` uses retained comparisons. Only the model mode `scan --gguf` is covered here. |
+| Library patterns or past runs? | `sigmaker` creates or verifies patterns; `sigs` manages matching. `bench` writes performance reports. `bytecode-observe` records conditional observations or annotates a listing. |
+| CPU support? | `cpu-capabilities` describes a requested CPU configuration, not workload compatibility. It can be listed but exit with `CPU emulation is disabled` and no JSON. `x87-capabilities` covers specific x87 semantics. |
 
-## Offline web and desktop application artifacts
+## Format and version boundaries
 
-The unified CLI registers the `web` command and dispatches it to the offline
-web engine. This is a distinct feature family, not a native executable-only
-mode. The web engine handles the following documented profiles:
-
-| Artifact family | Documented scope |
+| Family | Scope to confirm |
 | --- | --- |
-| JavaScript and HTML | Script, module and CommonJS syntax; source structure, lexical bindings, static module evidence and local HTML script/import-map records. |
-| Source maps and bundles | Source Map v3 (including selected indexed maps), stored source locations and basic webpack 5 bundle profiles; discarded names and unmapped ranges remain unknown. |
-| Desktop web applications | Electron ASAR and manifest evidence; selected NW.js, VSIX, Tauri, Wails, CEF and WebView resource layouts. |
-| Standalone JavaScript distributions | Selected Bun, Node SEA, nexe and pkg producer/container profiles; stored JavaScript and assets, not a general V8 cache or native-code recovery guarantee. |
-| Local archives and packages | ZIP32, selected tar/gzip layouts, npm manifests and lockfile versions 1–3, stored bytes, checksums and declared provenance. |
-| Local evidence reports | Source structure and already captured observations, with explicit coverage and unresolved fields; no live network access implied. |
+| Native | PE/COFF, ELF, Mach-O, libraries and selected embedded objects. Main profiles include x86-64, i386, AArch64 and ARM32. MIPS, RISC-V, PowerPC, SPARC, Xtensa and AVR coverage varies. A firmware, console or disc table does not imply executable code recovery. |
+| Representations | LowIR, MedIR, HighIR and LLVM IR are distinct. C, C++, Go, Rust and program-language views depend on the route. EVM can render Solidity; Solana SBF ELF v0–v4 can render Rust. These are reconstructions. |
+| JVM | Class files (qualified samples from 45.x through major 71), JARs, attached Java source and selected Kotlin metadata. A class major is not proof of a compiler version or preview support. |
+| Python | Source, PYC, versioned marshal, PyInstaller onefile/onedir, CArchive and PYZ. CPython samples span 0.9.x–3.15, not full recovery of every version. Selected Ren'Py Python artifacts are distinct from unsupported `.rpyc` containers. Cython/Nuitka images are native. |
+| Lua | Selected PUC Lua 2.4–5.5, LuaJIT 1.x/2.x and stock Luau layouts. Header, ABI and producer matter; arbitrary custom encodings are not implied. |
+| Other bytecode | Wasm binary modules and ECMA-335 managed assemblies have dedicated C renderers. External bytecode requires a supplied decoder and ranges. |
+| Mobile | Experimental APK, DEX, smali, IPA, app bundle and Mach-O workflows. Inventory, direct references and source export are different operations. |
+| Web | JS/HTML, source maps, webpack, npm and archives; selected Electron, Bun, Node SEA, nexe, pkg, NW.js, VSIX, CEF, WebView, DataPack, Wails and Tauri profiles. Container support does not recover arbitrary native code or cached bytecode. |
+| Models | GGUF, supported safetensors, ONNX and local package structure. Metadata and coverage evidence, not inference. |
 
-These are offline, profile-specific capabilities. Recognition of a GUI framework
-or JavaScript container does not establish universal support for that framework.
-Static source and package declarations do not establish browser activation,
-runtime routing, effective configuration, publisher authenticity, or original
-unminified source. A source view or readable copy is not a proof of runtime
-equivalence. The installed version determines which profiles are present.
+## Recognize other commands without running them
 
-## Script, bytecode and managed-runtime interfaces
+- Project state and collaboration: `analysis-sections`, `annotate`,
+  `bookmarks`, `function-edits`, `items`, `operands`, `rename`,
+  `merge-project` and `setup-git` can involve persistent state.
+- Output, transformation and editing: `export`, `objedit`, `optimize-ir`,
+  `patch`, `patch-bytes` and `translate-object` are not inspection fallbacks.
+- Specialized analysis and execution: `simplify`, `sym-explore`, `concolic`,
+  `emulate`, `emulate-driver`, `execution`, `debug` and `unpack` have separate
+  contracts. Do not run them, load `plugins` or perform automated vulnerability
+  discovery as part of this skill.
 
-The following are actual command or product entrypoint names, not inferred
-from filename extensions. Coverage is operation- and version-dependent.
+## Distribution boundaries
 
-| Interface | Accepted or documented artifact families | Limits |
-| --- | --- | --- |
-| `neverd java` | JVM class files, JARs including multi-release archives, and attached Java source; Java rendering, bytecode and IR views. Class-file format coverage is documented from early 45.x through major 71, with qualified Kotlin metadata. | Format recognition, instruction decoding and successful source reconstruction are distinct. Preview releases and unsupported semantics can refuse. |
-| `neverd python` | Python source, CPython PYC and marshalled code with version evidence, PyInstaller onefile/onedir/CArchive/PYZ, and native-extension metadata; selected Ren'Py Python artifacts. | Producer fixtures span early CPython 0.9.x to 3.15; that does not guarantee complete reconstruction for every release. Ren'Py RPYc containers are not supported by this profile. Cython/Nuitka native images are distinct native artifacts. |
-| `neverd lua` | PUC Lua bytecode profiles from 2.4 through 5.5, LuaJIT 1.x/2.x, and stock Luau bytecode profiles. | Headers and profile evidence determine the reader; Luau is not identified by its filename alone. Unqualified versions and custom encodings can be refused. |
-| `neverd mobile` | Android APK, DEX and smali; iOS IPA, app bundles and native Mach-O artifacts; source and metadata views. | Experimental; an admitted container does not imply that every contained component can be recovered. |
-| `neverd-wasm` | Documented companion WebAssembly binary-module reader and C renderer. | Separate executable; instruction and module-feature coverage is partial. |
-| `neverd-cil` | Documented companion ECMA-335/.NET DLL and EXE reader with C rendering. | Separate executable; recognition and decoding do not guarantee complete lowering. |
-| `neverd-bytecode` | Separate bytecode-analysis build target. | Not a unified CLI subcommand; do not assume its executable is in a distributed package. |
+Keep `bin/skills/neverd-cli/`, its references, the CLI and matching libraries
+together. Portable `update` replaces the corresponding CLI-only or full
+package, not just one executable. This package choice is distinct from the
+stable/nightly channel. Installer-managed copies use their installer or
+package manager. Do not check for updates or change the installation here.
 
-Java, Python and Lua recovery use a common language-recovery report vocabulary.
-Distinguish original source retained in the input (`extracted_source`) from
-generated source (`reconstructed_source`), decoded evidence
-(`disassembly_only`), and inventory-only results (`metadata_only`).
-Never label generated source as the original authoring file.
-
-## Distribution and interface availability
-
-The `web`, `java`, `python`, `lua` and `mobile` entries belong to the unified
-`neverd` CLI. The companion `neverd-wasm`, `neverd-cil` and `neverd-bytecode`
-executables are separate developer/qualification build targets, not product CLI entrypoints; the standard standalone CLI archive
-does not currently include them by default, and the complete desktop install
-does not independently guarantee them. Do not invent matching subcommands or
-pretend a missing executable is installed.
-
-Always distinguish a feature described here from a feature actually available
-in this package. The installed version's help and the files next to the CLI
-are the only runtime discovery required for this skill. No source checkout,
-repository links, SDK source tree, or internet access are required.
-
-## Support is granular
-
-- **Supported** refers to the documented operation and its scope, not all
-  instructions, file variants, platforms or outputs.
-- **Experimental** means limitations remain; a successful example does not
-  establish complete coverage.
-- **Unsupported** means do not assume the functionality exists or silently
-  substitute another operation.
-- A capability listing describes declared availability; an exit status and
-  actual output describe a specific invocation. Neither proves complete semantic
-  equivalence, native execution correctness or absence of vulnerabilities.
-
-Use the packaged references and the installed CLI's local help to confirm
-capabilities. This skill is intentionally self-contained and does not rely on
-source files, external documentation, or a network connection.
+Worker, MCP, Web MCP and the plugin host are separate processes. Depending
+on the package, they may be present alongside the CLI. Do not require them,
+Qt, a desktop workbench or Harness for the examples, or start a service
+because its executable exists.

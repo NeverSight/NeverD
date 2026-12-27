@@ -39,6 +39,21 @@ inline constexpr Release Releases[] = {
     {313, "3.13", 0x0a0d0df3}, {314, "3.14", 0x0a0d0e2b},
     {315, "3.15", 0x0a0d0e52},
 };
+
+/// File magic, including the historical aliases the reader accepts.
+inline constexpr unsigned versionFromMagic(uint32_t Signature,
+                                           unsigned Requested = 0) {
+  // 3.5.2 changed argument packing for BUILD_MAP_UNPACK_WITH_CALL.
+  // Both encodings have the same instruction width and code-object layout.
+  if (Signature == 0x0a0d0d16 && (!Requested || Requested == 305))
+    return 305;
+  for (const auto &R : Releases)
+    if ((Signature == R.Signature || (R.Version >= 106 && R.Version <= 207 &&
+                                      Signature == R.Signature + 1)) &&
+        (!Requested || R.Version == Requested))
+      return R.Version;
+  return 0;
+}
 } // namespace neverd::python
 
 #endif // NEVERD_ANALYSIS_PYTHONVERSIONS_H

@@ -4,6 +4,7 @@
 #include "AnalysisService.h"
 #include "EngineClient.h"
 #include "HighlightLocks.h"
+#include "InputFormat.h"
 #include "QueryService.h"
 #include "UnwindInfoWords.h"
 
@@ -75,6 +76,8 @@ struct LoadOptions {
   /// {"mode":"none"} when the user declined the image's static symbol table,
   /// which loads it as if stripped; empty reads it.
   QJsonObject symbols;
+  /// A read-only script document, not a native image or database.
+  BytecodeKind bytecode = BytecodeKind::None;
 };
 
 struct SessionTestAccess;
@@ -504,6 +507,8 @@ signals:
   void bytePatchesChanged();
   void stateChanged();
   void opened();
+  /// A script does not create a native project or publish image addresses.
+  void bytecodeOpened(const QString &path, const QJsonObject &report);
   /// A file did not open, and no other waits to.
   void openFailed();
   void unloaded();
@@ -573,6 +578,7 @@ private:
   void applyBackgroundSnapshot(const QJsonObject &snapshot);
   void startWorker();
   void openPending();
+  void openBytecode(const QString &path, BytecodeKind kind);
   void sendOpen(const QString &requested, const QString &path,
                 const QString &database,
                 const QHash<QString, QByteArray> &state,

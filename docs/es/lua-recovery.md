@@ -4,9 +4,11 @@
 
 # Recuperación de código fuente de Lua
 
+Arrastre el archivo al [banco de trabajo](gui.md) para ver el código fuente junto a las instrucciones originales.
+
 > Esta página resume la [guía en inglés](../lua-recovery.md). Conserva los comandos, la tabla de versiones y perfiles, los estados del resultado, los límites de seguridad y los comandos de verificación; los detalles de formato y de emisión de cada versión quedan en la guía en inglés.
 
-Ejecute `neverd lua` o elija **Archivo → Reconstruir código Lua…**. Ambos usan el mismo lector C++ sin conexión, y el banco de trabajo envía la solicitud a su worker de análisis. Elija **Luau oficial** para un artefacto de un compilador estándar, o **Luau oficial 0.659** para exigir las versiones de bytecode y de tipos de esa versión. El bytecode de Luau no tiene una firma que lo identifique, así que un nombre de archivo por sí solo no basta para determinar la codificación de sus opcodes.
+Ejecute `neverd lua` o elija **Paleta de comandos → Reconstruir código Lua…**. Ambos usan el mismo lector C++ sin conexión, y el banco de trabajo envía la solicitud a su worker de análisis. Elija **Luau oficial** para un artefacto de un compilador estándar, o **Luau oficial 0.659** para exigir las versiones de bytecode y de tipos de esa versión. El bytecode de Luau no tiene una firma que lo identifique, así que un nombre de archivo por sí solo no basta para determinar la codificación de sus opcodes.
 
 ```sh
 neverd lua sample.luac

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Select missing primary table metadata from unpruned source declarations.
 
-Use neverd-sigmaker --vtable-evidence for both candidate and evidence inputs.
+Use neverd sigmaker --vtable-evidence for both candidate and evidence inputs.
 Every declaration for a requested type participates, including incomplete ones.
 Existing files must be the packs selected for the intended image profile.
 """

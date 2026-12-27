@@ -6,9 +6,9 @@
 #include "HoverFade.h"
 #include "IconLabel.h"
 #include "Icons.h"
+#include "InputFormat.h"
 #include "ItemViewActivation.h"
 #include "Language.h"
-#include "ProjectDatabase.h"
 #include "ScreenRoom.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
@@ -18,7 +18,6 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QFontMetricsF>
 #include <QHBoxLayout>
@@ -42,7 +41,6 @@
 #include <cmath>
 #include <functional>
 #include <utility>
-#include <vector>
 
 namespace neverd::gui {
 namespace {
@@ -59,8 +57,6 @@ constexpr int KeyPixels = 11;
 constexpr int BadgePixels = 10;
 /// Keep the two lines of an action or file closer than neighboring rows.
 constexpr int LineGap = 2;
-/// How many bytes of a recent file its format is read from.
-constexpr qint64 MagicBytes = 8;
 
 enum RecentRole {
   PathRole = Qt::UserRole,
@@ -69,57 +65,6 @@ enum RecentRole {
   WhenRole,
   MissingRole,
 };
-
-struct RecentFormat {
-  QByteArray Magic;
-  QString Label;
-  QString Badge;
-};
-
-const std::vector<RecentFormat> &recentFormats() {
-  static const std::vector<RecentFormat> Formats = {
-#define NEVERD_RECENT_FORMAT(Magic, Label, Badge)                              \
-  {QByteArray(Magic, sizeof(Magic) - 1), QStringLiteral(Label),                \
-   QStringLiteral(#Badge)},
-#include "RecentFormats.def"
-  };
-  return Formats;
-}
-
-RecentFormat specialFormat(int which) {
-  enum { Database, Binary, Missing };
-  switch (which) {
-#define NEVERD_RECENT_DATABASE(Label, Badge)                                   \
-  case Database:                                                               \
-    return {{}, QStringLiteral(Label), QStringLiteral(#Badge)};
-#define NEVERD_RECENT_BINARY(Label, Badge)                                     \
-  case Binary:                                                                 \
-    return {{}, QStringLiteral(Label), QStringLiteral(#Badge)};
-#define NEVERD_RECENT_MISSING(Label, Badge)                                    \
-  case Missing:                                                                \
-    return {{}, QStringLiteral(Label), QStringLiteral(#Badge)};
-#include "RecentFormats.def"
-  }
-  return {};
-}
-
-/// How the dialog labels \p path: a database, a format its first bytes
-/// name, a plain binary file, or a file that is gone.
-RecentFormat formatOf(const QString &path) {
-  enum { Database, Binary, Missing };
-  if (!QFileInfo::exists(path))
-    return specialFormat(Missing);
-  if (ProjectDatabase::isDatabase(path))
-    return specialFormat(Database);
-  QFile file(path);
-  if (file.open(QIODevice::ReadOnly)) {
-    const QByteArray head = file.read(MagicBytes);
-    for (const RecentFormat &format : recentFormats())
-      if (head.startsWith(format.Magic))
-        return format;
-  }
-  return specialFormat(Binary);
-}
 
 QColor chrome(const char *name) {
   return Theme::instance().chrome(QLatin1String(name));
@@ -1049,7 +994,7 @@ void QuickStartDialog::fillRecent() {
   const QVariantMap opened = store.value(settings::RecentOpened).toMap();
   for (const QString &path :
        store.value(settings::RecentFiles).toStringList()) {
-    const RecentFormat format = formatOf(path);
+    const InputFormat format = inputFormat(path);
     const bool missing = !QFileInfo::exists(path);
     auto *item = new QListWidgetItem(QFileInfo(path).fileName(), recent_);
     item->setData(PathRole, path);

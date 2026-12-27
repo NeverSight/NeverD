@@ -3390,11 +3390,27 @@ class RepositoryCapabilityTests(unittest.TestCase):
         no_surfaces = {"c": [], "python": [], "cli": [], "json": []}
         expected_surfaces = {
             **dict.fromkeys(expected_mips, no_surfaces),
-            "analysis.cil-source-recovery": no_surfaces,
+            "analysis.cil-source-recovery": {
+                "c": ["neverd_cil_recover_json_v1"],
+                "python": [],
+                "cli": [
+                    "neverd cil",
+                    "neverd cil --json",
+                    "neverd cil --o",
+                    "neverd cil --reference",
+                ],
+                "json": ["neverd_cil_recover_json_v1"],
+            },
             "analysis.wasm-source-recovery": {
                 "c": ["neverd_wasm_recover_json_v1"],
                 "python": [],
-                "cli": [],
+                "cli": [
+                    "neverd wasm",
+                    "neverd wasm --function",
+                    "neverd wasm --inventory",
+                    "neverd wasm --json",
+                    "neverd wasm --o",
+                ],
                 "json": ["neverd_wasm_recover_json_v1"],
             },
             "analysis.ne-module-structure": {
@@ -3549,7 +3565,13 @@ class RepositoryCapabilityTests(unittest.TestCase):
             "emulation.darwin-process": {
                 "c": ["neverd_emulate_process_json"],
                 "python": ["Session.emulate_process"],
-                "cli": ["neverd emulate", "neverd emulate --profile", "neverd emulate --options"],
+                "cli": [
+                    "neverd emulate",
+                    "neverd emulate --profile",
+                    "neverd emulate --options",
+                    "neverd emulate --options-file",
+                    "neverd emulate --o",
+                ],
                 "json": ["neverd_emulate_process_json"],
             },
             "emulation.linux-process": {
@@ -3564,7 +3586,9 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "cli": [
                     "neverd emulate",
                     "neverd emulate --profile",
-                    "neverd emulate --options"
+                    "neverd emulate --options",
+                    "neverd emulate --options-file",
+                    "neverd emulate --o",
                 ],
                 "json": [
                     "neverd_emulate_process_json",
@@ -3591,7 +3615,24 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "c": ["neverd_bytecode_recover_json_v1",
                       "neverd_bytecode_recover_decoder_json_v1"],
                 "python": ["recover_bytecode", "recover_bytecode_with_decoder"],
-                "cli": [],
+                "cli": [
+                    "neverd bytecode",
+                    "neverd bytecode --base",
+                    "neverd bytecode --bindings",
+                    "neverd bytecode --check",
+                    "neverd bytecode --functions",
+                    "neverd bytecode --json",
+                    "neverd bytecode --llvm",
+                    "neverd bytecode --o",
+                    "neverd bytecode --observations",
+                    "neverd bytecode --optimize",
+                    "neverd bytecode --profile",
+                    "neverd bytecode --source-contracts",
+                    "neverd bytecode --unaligned-pointers",
+                    "neverd bytecode --with-context",
+                    "neverd bytecode-observe",
+                    "neverd bytecode-observe --annotate-c",
+                ],
                 "json": ["neverd_bytecode_recover_json_v1",
                       "neverd_bytecode_recover_decoder_json_v1"],
             },

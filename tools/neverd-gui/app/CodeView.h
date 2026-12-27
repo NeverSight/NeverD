@@ -111,6 +111,11 @@ public:
   /// The options a function opens with in this representation.
   QJsonObject defaultSourceOptions() const;
   void clear();
+  /// Replace the document without a native function, edit metadata or
+  /// addresses.
+  void showRecovered(const QString &language, const QString &source);
+  /// A language change must not discard the current cursor or scroll position.
+  void setRecoveryStatus(const QString &status);
   /// Stop obsolete requests/pages, including an in-flight analysis process
   /// when no other view still subscribes to its result.
   void cancel(bool finishRunning = false);
@@ -719,6 +724,8 @@ public:
   CodeText *text() const { return text_; }
   void showFunction(Address function, bool refresh = false);
   void setRepresentation(const QString &representation);
+  /// A read-only language document has no native optimization controls.
+  void setDocumentBar(QWidget *bar);
   void addSourceActions(QMenu &menu);
   /// Offer the toolbar's Optimization commands in a fresh context submenu.
   void addOptimizationMenu(QMenu &parent);
@@ -767,6 +774,7 @@ private:
   void updateRepresentations();
   Session &session_;
   QComboBox *selector_;
+  QWidget *documentBar_ = nullptr;
   QToolButton *fast_, *fold_, *lock_, *optimize_;
   QLabel *status_;
   CodeText *text_;

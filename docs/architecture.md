@@ -13775,7 +13775,7 @@ contract when image bytes or analysis policy change. Work limits belong to
 `pipeline/Limits.h`. These projections do not infer arbitrary framed/VM state
 inputs, floating types, or an external calling convention.
 
-The `neverd-bytecode` tool and C/Python plugins accept externally specified
+The `neverd bytecode` command and C/Python plugins accept externally specified
 instruction languages through the shared recovery pipeline. C/Python callers
 can supply a static profile or a synchronous per-instruction decoder callback.
 `lib/pipeline/BytecodeRecovery.cpp` owns request validation and source orchestration;
@@ -15162,18 +15162,26 @@ nor is a slot the loader fills, such as a Control Flow Guard dispatch slot: a
 GOT slot names its PLT stub until the dynamic linker binds it, and the stub's
 jump through it stays a tail call.
 
-The CLI parses commands in `tools/neverd`, creates a `neverd_session_t`, and
-calls the public API in `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in
-`lib/sdk/SessionImpl.h`; `neverd_session_load` selects a loader and builds a
+The CLI parses commands once in `tools/neverd`. Session-based commands
+create a `neverd_session_t` and call the public API in
+`include/neverd/sdk/NeverDCAPI.h`. Engine state lives in `lib/sdk/SessionImpl.h`;
+`neverd_session_load` selects a loader and builds a
 `BinaryImage`, while IR-backed operations run `lib/pipeline/Pipeline.cpp`
-lazily. The `neverd` executable links `neverd_shared`; the component archives
-and their LLVM/Capstone dependencies are private implementation details of
-that shared library. The CLI uses LLVM Support for its command-line UI,
-but it does not bypass the C API to drive the engine. A session lists what
-the image names until function discovery has run; `funcs` and
-`export --format=funcs` run it first, so they list the functions the
-decompile commands read, which in a stripped image are mostly ones no
-symbol names.
+lazily. The `neverd` executable links `neverd_shared`. Commands that accept
+non-native input dispatch before the shared native load. For example, `wasm`,
+`cil` and `bytecode` use the session-free recovery reports; they do not
+guess a native loader. `bench` times its own session and `emulate` submits the
+same process request whether options came from a file or an argument.
+
+Two offline producers also use component helpers in-process: `sigmaker` uses
+the pattern generator and parser, and `bytecode-observe` supplies bounded
+traversal and input contracts to the shared decoder, symbolic engine and
+solver. Neither shells out to a companion program. Keep LLVM command-line
+registration in one place, including when linking archive members on macOS.
+
+A session initially lists only functions named by the image. Both `funcs`
+and `export --format=funcs` run discovery first, so they list the functions
+the decompile commands read, including unnamed functions in stripped images.
 
 ARM32 ELF code mode is taken from defined executable function symbols,
 ARM/Thumb mapping symbols and an executable entry point, before normalizing
@@ -18986,7 +18994,11 @@ function is a dispatcher of the image itself, and the text names the slot.
 An M-profile processor leaves reset for the image's entry with a return
 address that faults, and reads nothing the entry leaves in the result
 registers (`RegisterModel::EntryResultUnread`): the entry returns nothing
-unless a call of it in the image reads its result.
+unless a call of it in the image reads its result. It calls the handlers its
+vector table names itself (`cortexMVectorTables`,
+`RegisterModel::HandlerTables`) and restores r0 to r3 when one returns: a
+handler returns nothing either, unless a call of it reads its result or
+something other than the table holds its address.
 
 An x86 ELF image whose GNU property note says its code was built with
 indirect branch tracking (`elfX86FeatureAnd`, GNU_PROPERTY_X86_FEATURE_1_IBT)
@@ -19465,7 +19477,12 @@ gives that text and whether C reads it as the value zero-extended,
 sign-extended or only in its low bytes. It inserts a cast only where C would
 otherwise compute something else: a 64-bit operation on two narrower texts, a
 comparison that needs the other signedness, or a value narrower than `int`
-whose carry C would keep. Registers are variables under their own names and
+whose carry C would keep. Of a sum, a product or a bitwise operation only the
+low bytes of which are taken (`ValueGraph::lowOfLow`), C computes no more than
+those, in a type no narrower than `int`: `lea 0x20(%rdi), %eax` is `x + 0x20`
+for a 32-bit `x`, not `(uint32_t)((uint64_t)x + 0x20)`. A shift stays as wide
+as the machine's where its count is no constant below that type's width.
+Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
 is read and written at. A register the text assigns is declared at the top
 of the body too, with the other registers of its width on one line, unless
@@ -19498,7 +19515,11 @@ cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
 text may assign such a register, since everything after reads only those
 bytes of it; a test that ends the block and reads the whole value just
 assigned is written with the value, where it would otherwise name the
-register that now holds it. A read of the whole register, as in an address
+register that now holds it. Arithmetic on the whole register of which only
+low bytes are taken reads as many of it, but no fewer than the four an `int`
+has: a compiler adds and multiplies narrower numbers with the instruction
+that forms addresses, `lea (%rdi,%rdi,8), %eax`, whose operands are whole
+registers whatever they hold. A read of the whole register, as in an address
 or a copy another block reads, or a read of other bytes of it
 keeps the register's width; so does a register the function is not
 entered with a value in, which the heading lists only for its position.
@@ -19589,6 +19610,18 @@ own parameters on to it, taking it for as narrow, is written again, like a
 function whose text takes more arguments than its callers were told. How a
 function reaches memory through a register only decides how a caller's own
 parameter is declared and is not checked again.
+
+A compiler that sees a function and what it calls keeps values across the
+call in registers the convention lets any function change, and code may then
+jump through one: `mov %rdx, %r10; call compare; jmp *%r10`. For the first
+pass the call loses the register, so where the jump goes is not known and the
+function is left out. One left out for that alone
+(`ResolvedJump::LeftByCall`) is read once more when what each function writes
+is known: a call then loses only what its callee, and whatever that calls,
+writes (`CallFacts::LaterWrites`). That reading is taken where it says of the
+function what its callers were read with: that it returns, what it takes off
+the stack, and whether it takes or leaves anything there. No other round
+follows.
 
 The search costs little where it finds nothing. The value graph records
 each first read of the low bytes of what a block was entered with, so a
@@ -19743,6 +19776,62 @@ routine of the C library takes a pointer to anything, as `free` and
 `memcpy` do, is declared `void *` too; one that is also a string to
 another routine, with nothing but bytes read through it, stays a pointer
 to bytes.
+
+Where all a function reads and writes through such a variable, a register
+parameter or a slot of the frame, is of one width, each time at what it
+points to or a number of whole elements of that width on, the variable
+points to such numbers. It is declared `uint16_t *`, `uint32_t *` or
+`uint64_t *`, and `float *` or `double *` where one of them is read or
+written as a floating number. What it points to is `*p` and an element
+`p[i]`, `p[i + 1]`, written out wherever its address is used, with the index
+as wide as an address where a number is added to it, and the variable moves
+by elements, `p = p + 1`, or as the number it is where it moves by no whole
+one. `elementAddress` reads an address so for the analysis and the text
+alike: one pointer, a count multiplied by the width, and a number of bytes
+the width divides. What tells of a record keeps the variable a `void *`, or
+a number in 32-bit code: another width, a field, which is a number of
+elements on that nothing counts, unless others are counted, a count that is
+itself a multiple, as `i * 3` words of a record of three, and elements that
+only start further on, those of an array the record holds: `p[i + 8]` where
+the 8 is added to the address, or to an index already as wide as one. A field
+may be read there, written, or passed to a function by its address. A routine
+that takes the variable as a string, or a function that reads bytes through
+it, keeps it one too. A number the code itself writes there tells its width,
+and no more for being one the function computes with elsewhere. A word as
+wide as an address at the pointer itself lies there as the first field of a
+record does too: only elements counted from it make an array of them.
+
+Such words may be pointers in turn. Those a function reads there are judged
+as the variables of slots are, by what it reads through them and where it
+passes them, and those it writes there by what it writes. The variable is
+declared `uint8_t **` where they are strings or bytes are read through them,
+and `void **` where they are other pointers and the function counts to them.
+A word read through it is a pointer as a variable declared one is:
+`strlen(p[i])`, `**p`, `*p = *p + 1`.
+
+Code compiled without optimization keeps each variable in a slot of its own,
+and may do no more with one than set it and pass it on. Such a slot points to
+what it is given (`findGivenPointers`). Every value the function stores in it
+has to be the null pointer, what the slot itself held, moved, or a pointer of
+one type, itself or whole elements of that type on: a variable declared as
+one, a word read through a pointer to pointers, a string literal, or what a
+routine of the C library returns. A pointer to anything speaks against no
+other type. Any other value, as a number or one the function was passed and
+says nothing of, keeps the slot a number, and so do pointers to different
+things, and an index made of it. A slot declared so says the same of one its
+value is stored in, `kMaxPointerMoves` slots on at most.
+
+A function tells its callers what it reads and writes where a parameter
+points (`ElementFact`) beside what it does with the parameter: how wide the
+numbers there are, whether it counts to any, whether one is a floating
+number, and what it does with words as wide as an address. A variable passed
+on to it is then what the parameter is there, by the same rules and through
+any number of functions, together with what the caller itself reads through
+it: where two of them read different widths it points to a record. A string,
+and what the caller's own code reads as an array of bytes, stays that. The
+first pass, which finds these facts, does not follow floating values. In a
+function that computes with such, it tells of numbers four or eight bytes
+wide only where a floating operation reads or makes one of them.
 
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +

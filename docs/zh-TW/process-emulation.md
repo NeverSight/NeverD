@@ -17,13 +17,16 @@
 ```bash
 neverd emulate guest.elf --profile=linux-elf64-v1 \
   --options='{"backend":"auto","arguments":["guest","argument"],"environment":["MODE=test"],"instruction_limit":100000}'
+neverd emulate guest.elf --profile=linux-elf64-v1 --options-file request.json -o report.json
 ```
+
+以 `--options-file` 取代 `--options`，從檔案讀取一份 JSON 請求。指定 `-o` 時，報告寫入該檔案而非標準輸出，客體執行失敗或未完成時亦然。請求或寫入錯誤傳回 1。
 
 相符的 Linux 主機選擇 KVM，相符的 Windows 主機選擇 WHP；其他主機／客體 ISA 組合使用 Unicorn。使用 `auto` 時優先使用主機的硬體虛擬化；主機無法提供時（無裝置存取權限、API 版本過舊、缺少能力或建置未包含），同一請求改由 Unicorn 執行，`backend_selection_reason` 寫明哪個虛擬化後端不可用及原因。明確指定的後端不會被替換：它不可用時即報錯。在 Windows 執行 ELF 時仍使用 Linux 程序模型。CPU 指令範圍與限制請見[CPU 執行](cpu-execution.md)。
 
 Linux 設定檔執行與映像指令集對應的受檢使用者契約；`execution_contract` 指定其他契約時，會在任何客體程式碼執行前被拒絕。客體的 `CPUID`、`RDTSC` 與 `RDSSP` 讀取[受檢使用者處理器](cpu-execution.md)，因此 C 函式庫在每個後端上都選擇基線 SSE2 路徑。
 
-CLI 輸出一份 JSON 報告。客體狀態為 0 時 CLI 回傳 0，其他狀態回傳 2，執行未完成（含故障與限制）回傳 3，設定/API 無效回傳 1。實際客體狀態位於 `exit_status`。新增 C 入口 [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 接受 session、非空輸入路徑、明確設定檔與選用 options JSON。使用 `neverd_free_string` 釋放結果；NULL 表示設定失敗，可由 `neverd_last_error` 取得原因。客體故障或資源停止都會回傳報告。session 已載入的分析映像不需要，也不會被變更。
+CLI 輸出一份 JSON 報告。客體函式正常返回或客體程序以狀態 0 結束時，CLI 回傳 0；程序以非零狀態結束時回傳 2，執行未完成（含故障與限制）回傳 3，設定/API 無效回傳 1。實際客體狀態位於 `exit_status`。新增 C 入口 [`neverd_emulate_process_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 接受 session、非空輸入路徑、明確設定檔與選用 options JSON。使用 `neverd_free_string` 釋放結果；NULL 表示設定失敗，可由 `neverd_last_error` 取得原因。客體故障或資源停止都會回傳報告。session 已載入的分析映像不需要，也不會被變更。
 
 [`neverd_elf_dependencies_json`](../../include/neverd/sdk/NeverDCAPIProcess.h) 在不載入、不執行的情況下回報 ELF 檔案的 Linux 動態連結需要什麼：架構、`PT_INTERP` 路徑（沒有則為 null）以及依檔案順序排列的 `DT_NEEDED` 名稱。呼叫端依自己的規則解析這些名稱，再透過 `linux_files` 提供檔案；引擎不讀取其他任何檔案。名稱不是合法 UTF-8 時會失敗，因為 interpreter 會逐位元組開啟它們。Python 中對應 `Session.elf_dependencies`。
 

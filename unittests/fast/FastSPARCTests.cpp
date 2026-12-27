@@ -170,7 +170,7 @@ std::string decompile() {
 TEST(FastSPARC, ALeafRunsTheDelaySlotOfItsReturn) {
   const std::string Out = decompile();
   const std::string Text = functionText(Out, "add");
-  EXPECT_NE(Text.find("return (uint32_t)(o1 + o0);"), std::string::npos) << Out;
+  EXPECT_NE(Text.find("return o1 + o0;"), std::string::npos) << Out;
 }
 
 // An annulled branch runs its slot only where it is taken: the path that

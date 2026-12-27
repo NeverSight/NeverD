@@ -208,8 +208,7 @@ void WorkspaceScreen::gitDiff() {
             picker(heading);
             Back = [this] { gitDiff(); };
             const auto file = QDir(Git.directory()).absoluteFilePath(path);
-            const bool dirty =
-                Buffers.contains(file) && Buffers[file].modified();
+            const bool dirty = gitFileModified();
             const bool allowed = !history && (staged || !dirty);
             if (allowed) {
               const auto button = staged ? guiText("GitPanel", "Unstage file")
@@ -269,12 +268,20 @@ void WorkspaceScreen::gitHunks() {
   }
 }
 
+bool WorkspaceScreen::gitFileModified() const {
+  // Buffer keys keep the path the user opened. Git resolves directory
+  // aliases (including /var on macOS). Use the root captured at open time.
+  const auto root = Git.directory();
+  const auto path = Git.diffPath();
+  return std::any_of(Buffers.cbegin(), Buffers.cend(), [&](const auto &file) {
+    return file.Document.canonicalRoot() == root &&
+           file.Document.relativePath() == path && file.modified();
+  });
+}
+
 bool WorkspaceScreen::gitCanEdit() const {
-  if (!Git.canStageHunk() || !Git.diffCommit().isEmpty())
-    return false;
-  const auto path = QDir(Git.directory()).absoluteFilePath(Git.diffPath());
-  const auto buffer = Buffers.constFind(path);
-  return Git.diffStaged() || buffer == Buffers.cend() || !buffer->modified();
+  return Git.canStageHunk() && Git.diffCommit().isEmpty() &&
+         (Git.diffStaged() || !gitFileModified());
 }
 
 // Only project a working-tree patch onto the saved file it describes.
@@ -285,7 +292,7 @@ bool WorkspaceScreen::matchesPatch(const OpenFile &file) const {
       !Git.diffCommit().isEmpty() || file.Document.newFile() ||
       file.Document.conflict() ||
       file.Document.relativePath() != Git.diffPath() ||
-      file.Document.root() != Git.directory())
+      file.Document.canonicalRoot() != Git.directory())
     return false;
 
   const auto saved = QString::fromStdString(file.Saved);
@@ -336,7 +343,7 @@ void WorkspaceScreen::previewFileChange(bool previous) {
 void WorkspaceScreen::fileGitActions() {
   const auto &file = Buffers[BufferPath];
   if (Git.busy() || GitRoot.isEmpty() || GitRoot != Git.directory() ||
-      file.Document.root() != GitRoot || Git.canInitialize())
+      file.Document.canonicalRoot() != GitRoot || Git.canInitialize())
     return;
   if (reviewingFile()) {
     choose("F7  " + guiText("CodeEditor", "Next change"),

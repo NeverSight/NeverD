@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Run migrated commands through one real CLI, including from a relocated package."""
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+CLI = Path(sys.argv.pop(1)).resolve()
+FIXTURES = Path(__file__).resolve().parents[3] / "unittests"
+CIL = FIXTURES / "Inputs/cil"
+OBJECT = FIXTURES / "types/fixtures/dwarf_types.clang.o"
+ELF = FIXTURES / "Inputs/source-patch/neverc-linux/x64/original-callback.elf"
+
+# Two exported functions, add and sub, sharing one type.
+MODULE = bytes.fromhex(
+    "0061736d01000000 01070160027f7f017f 0303020000 "
+    "070d02036164640000037375620001 0a11020700200020016a0b0700200020016b0b"
+)
+
+
+class UnifiedCLI(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix="neverd cli ")
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.output = self.root / "out file"
+
+    def cli(self, *args, status=0):
+        proc = subprocess.run([str(CLI), *map(str, args)], cwd=self.root,
+                              capture_output=True, timeout=45, text=True, encoding="utf-8")
+        self.assertIn(proc.returncode, status if isinstance(status, tuple) else (status,),
+                      f"{args}: {proc.stderr[:1000]} {proc.stdout[:300]}")
+        return proc
+
+    def test_command_help_and_option_isolation(self):
+        commands = {
+            "wasm": ["--inventory", "--function", "--json"],
+            "cil": ["--reference", "--json"],
+            "bytecode": ["--profile", "--functions", "--llvm", "--check", "--json"],
+            "bytecode-observe": ["--annotate-c"],
+            "sigmaker": ["--verify", "--machine", "--references"],
+            "bench": ["--decode-only", "--out-dir", "--max-func"],
+            "emulate": ["--options-file", "--profile"],
+        }
+        top = self.cli("--help").stdout
+        for command, flags in commands.items():
+            with self.subTest(command=command):
+                self.assertRegex(top, rf"(?m)^\s*{command}\s+-")
+                help_text = self.cli(command, "--help").stdout
+                for flag in flags:
+                    self.assertIn(flag, help_text)
+        self.assertNotIn("--options-file", self.cli("bytecode", "--help").stdout)
+        self.assertNotIn("--verify", self.cli("wasm", "--help").stdout)
+        self.assertNotIn("--annotate-c", self.cli("cil", "--help").stdout)
+        self.assertIn("usage: neverd bytecode-observe",
+                      self.cli("bytecode-observe", status=2).stderr)
+
+    def bundled_examples(self):
+        bundle = CLI.parent / "skills/neverd-cli"
+        self.assertTrue((bundle / "SKILL.md").is_file())
+        for document in bundle.rglob("*.md"):
+            content = document.read_text(encoding="utf-8")
+            for block in re.findall(r"(?ms)^```(?:sh|bash|shell)\n(.*?)^```$", content):
+                for line in block.splitlines():
+                    words = shlex.split(line, comments=True)
+                    if words:
+                        self.assertEqual(words[0], "neverd", f"{document.name}: {line}")
+                        yield tuple(words[1:])
+
+    def example(self, *args, status=0):
+        # Run trusted fixture arguments, never a command read from Markdown.
+        self.assertTrue(args in self.bundled_examples(), f"Missing staged example: {args}")
+
+        def inputs():
+            return {p: p.read_bytes() if p.is_file() else None for p in self.root.rglob("*")}
+
+        before = inputs()
+        proc = self.cli(*args, status=status)
+        self.assertEqual(inputs(), before, f"Read-only example changed the input tree: {args}")
+        return proc
+
+    def test_bundled_examples_use_installed_commands_and_flags(self):
+        top = self.cli("--help").stdout
+        commands = set(re.findall(r"(?m)^\s*([a-z][a-z0-9-]*)\s+- ", top))
+        flags = {}
+        # Even a metadata query can persist a loader choice beside the input.
+        writes = {"-o", "--save", "--extract", "--download-symbols", "--loader",
+                  "--cache-image", "--archive-member", "--macho-slice", "--hybrid-view"}
+        for command, *args in self.bundled_examples():
+            with self.subTest(command=command, args=args):
+                if command not in flags:
+                    self.assertIn(command, commands)
+                    usage = self.cli(command, "--help").stdout
+                    flags[command] = set(re.findall(r"(?m)^\s*(-{1,2}[\w-]+)", usage))
+                for arg in args:
+                    if arg.startswith("-") and arg != "-":
+                        option = arg.partition("=")[0]
+                        self.assertIn(option, flags[command])
+                        self.assertNotIn(option, writes)
+        self.assertTrue({"wasm", "cil", "bytecode", "web"} <= flags.keys())
+
+    def test_bundled_native_pages_and_function_selection(self):
+        # Some releases serialize an input error without a nonzero exit.
+        missing = self.example("identify", "./hello", "--json", status=(0, 1))
+        self.assertTrue(json.loads(missing.stdout)["error"])
+        shutil.copyfile(ELF, self.root / "hello")
+        candidates = json.loads(self.example("identify", "./hello", "--json").stdout)
+        first = next(r for r in candidates["rows"] if r["loadable"] and not r["by_name"])
+        self.assertEqual(first["loader"], "elf")
+        page = json.loads(self.example("objdump", "./hello", "--sections", "--limit=2",
+                                       "--offset=0", "--json").stdout)
+        self.assertEqual((page["table"], page["offset"], len(page["rows"])), ("sections", 0, 2))
+        self.assertGreater(page["total"], len(page["rows"]))
+        functions = json.loads(self.example("funcs", "./hello", "--json").stdout)
+        main = next(f for f in functions if f["name"] == "main")
+        listing = json.loads(self.example("decompile", "./hello", "--func=main", "--json").stdout)
+        self.assertEqual([p["address"] for p in listing["pages"]], [main["addr"]])
+        self.assertTrue(listing["pages"][0]["text"])
+        source = json.loads(self.example("decompile", "./hello", "--func=main",
+                                         "--language=source", "--json").stdout)
+        view = source["pages"][0]
+        self.assertEqual((view["address"], view["representation"], view["dialect"]),
+                         (main["addr"], "source", "cpp"))
+
+    def test_bundled_jar_view_uses_selected_method(self):
+        fixtures = json.loads((FIXTURES / "jvm/fixtures/jars.json").read_bytes())
+        jar = next(row for row in fixtures["fixtures"] if row["id"] == "multi")
+        (self.root / "library.jar").write_bytes(base64.b64decode(jar["bytes"]))
+        report = json.loads(self.example("java", "./library.jar", "--inventory", "--release=17").stdout)
+        selected = next(c for c in report["components"] if c["kind"] == "class" and c["selected"])
+        self.assertEqual((report["evidence"]["runtime_release"], selected["release"]), (17, 11))
+        view = json.loads(self.example("java", "./library.jar", "--release=17", "--class=Sample",
+                                       "--method=arithmetic(II)I", "--view=bytecode").stdout)
+        self.assertEqual(view["class"], selected["inventory"]["class"])
+        self.assertEqual((view["name"], view["descriptor"]), ("arithmetic", "(II)I"))
+        self.assertIn((view["name"], view["descriptor"]),
+                      [(m["name"], m["descriptor"]) for m in selected["methods"]])
+        self.assertTrue(view["view"])
+
+    def test_bundled_python_function_stays_in_selected_component(self):
+        fixtures = json.loads((FIXTURES / "python/fixtures/artifacts.json").read_bytes())
+        package = next(row for row in fixtures["fixtures"] if row["name"] == "owned.pkg")
+        (self.root / "owned.pkg").write_bytes(base64.b64decode(package["data"]))
+        entry = json.loads(self.example("python", "./owned.pkg", "--json").stdout)
+        module = next(c for c in entry["components"] if c["name"] == "owned.child")
+        self.assertEqual((module["id"], module["status"]), (3, "available"))
+        selected = json.loads(self.example("python", "./owned.pkg", "--component=3", "--json").stdout)
+        child = next(f for f in selected["functions"] if f["id"] == 1)
+        other = next(f for f in entry["functions"] if f["id"] == 1)
+        self.assertEqual(child["component"], module["id"])
+        self.assertNotEqual(child["source"], other["source"])
+        text = self.example("python", "./owned.pkg", "--component=3", "--function=1").stdout
+        self.assertEqual(text.strip(), child["source"].strip())
+
+    def test_bundled_lua_prototype_uses_report_id(self):
+        fixtures = json.loads((FIXTURES / "lua/fixtures/dumps.json").read_bytes())
+        dump = next(row for row in fixtures["fixtures"] if row["id"] == "5.1.5/capture/debug")
+        (self.root / "module.luac").write_bytes(base64.b64decode(dump["bytes"]))
+        report = json.loads(self.example("lua", "./module.luac", "--json").stdout)
+        prototype = next(f for f in report["functions"] if f["id"] == 1)
+        self.assertNotEqual(prototype["id"], report["root"])
+        text = self.example("lua", "./module.luac", "--prototype=1").stdout
+        self.assertEqual(text.strip(), prototype["source"].strip())
+
+    def test_bundled_web_inline_selection_after_external_script(self):
+        caps = self.example("web", "capabilities", status=(0, 1))
+        report = json.loads(caps.stdout)
+        if caps.returncode:
+            self.assertEqual(report["error"]["code"], "capability_unavailable")
+            return
+        (self.root / "index.html").write_text(
+            '<script src="./external.js"></script>'
+            '<script type="module">import "./colors.mjs"; export const n=2</script>', encoding="utf-8")
+        inventory = self.example("web", "html", "./index.html", "0")
+        pages = [json.loads(line) for line in inventory.stdout.splitlines()]
+        scripts = [(p["offset"] + i, item["has_src"]) for p in pages
+                   if p.get("record_kind") == "scripts" for i, item in enumerate(p["items"])]
+        self.assertEqual(scripts, [(0, True), (1, False)])
+        refused = self.cli("web", "html-source", "./index.html", "0", "0", status=1)
+        self.assertIn("html_source_unavailable", refused.stderr)
+        if any(a["kind"] == "javascript_syntax_inventory" for a in report["analysis"]):
+            result = self.example("web", "html-source", "./index.html", "0", "1")
+            records = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(row["status"] == "ok" for row in records))
+            self.assertTrue(any(row.get("parse_status") == "parsed" and
+                                row.get("source_type") == "module" for row in records))
+            modules = self.example("web", "html-modules", "./index.html", "0", "1")
+            records = [json.loads(line) for line in modules.stdout.splitlines()]
+            requests = next(row for row in records if row.get("record_kind") == "requests")
+            self.assertEqual((requests["request_count"], requests["import_count"]), (1, 0))
+            self.assertEqual(requests["items"][0]["kind"], "esm_import")
+            self.assertFalse(requests["items"][0]["runtime_target_verified"])
+
+    def test_wasm_inventory_selection_and_output(self):
+        module = self.root / "math.wasm"
+        module.write_bytes(MODULE)
+        inventory = json.loads(self.cli("wasm", module, "--inventory").stdout)
+        self.assertNotIn("source", inventory)
+        self.assertEqual([(f["index"], f["name"]) for f in inventory["functions"]],
+                         [(0, "add"), (1, "sub")])
+        report = json.loads(self.cli("wasm", module, "--json", "--function=add").stdout)
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["functions"][1]["selected"])
+        self.assertIn("int32_t add(", report["source"])
+        self.assertNotIn("int32_t sub(", report["source"])
+        whole = self.cli("wasm", module, "-o", "-").stdout
+        self.assertIn("int32_t sub(", whole)
+        self.assertEqual(self.cli("wasm", module, "--function", "add",
+                                  "--function", "1", "-o", self.output).stdout, "")
+        self.assertEqual(self.output.read_text(), whole)
+        for flags in [("--function", "absent"), ("--function", "0", "--inventory")]:
+            self.cli("wasm", module, *flags, "-o", self.output, status=1)
+            self.assertEqual(self.output.read_text(), whole)
+
+    def test_wasm_partial_keeps_reason_and_valid_function(self):
+        module = self.root / "partial.wasm"
+        module.write_bytes(MODULE[:-2] + b"\xff\x0b")
+        report = json.loads(self.cli("wasm", module, "--json").stdout)
+        self.assertTrue(report["ok"])
+        refusal = report["functions"][1]["refusal"]
+        self.assertTrue(refusal)
+        text = self.cli("wasm", module).stdout
+        self.assertIn("neverd.not-decompiled: sub (function 1, code at file offset", text)
+        self.assertIn(refusal, text)
+        self.assertIn("int32_t add(", text)
+        self.assertNotIn("int32_t sub(", text)
+
+    def test_cil_partial_and_reference_directories(self):
+        methods = CIL / "Methods.dll"
+        text = self.cli("cil", methods).stdout
+        self.assertIn("int32_t L__Add(", text)
+        self.assertIn("neverd.not-decompiled: L__Guarded (L::Guarded, token 0x06", text)
+        refs = CIL / "references"
+        assembly = refs / "Uses.dll"
+        report = json.loads(self.cli("cil", assembly, "--json").stdout)
+        up = next(m for m in report["methods"] if m["full_name"] == "U::Up")
+        self.assertTrue(up["has_body"])
+        self.assertIn("another assembly", up["refusal"])
+        self.cli("cil", assembly, "--reference", self.root, "--reference", refs,
+                 "--json", "-o", self.output)
+        resolved = json.loads(self.output.read_bytes())
+        self.assertIn("uint8_t U__Up(uint8_t a0)", resolved["source"])
+        self.assertNotIn("refusal", next(m for m in resolved["methods"]
+                                         if m["token"] == up["token"]))
+
+    def test_bytecode_check_source_and_observations(self):
+        code = self.root / "input.bin"
+        code.write_bytes(b"\xe7")
+        profile = self.root / "profile.json"
+        profile.write_text(json.dumps({
+            "version": 1, "register_bytes": 8, "byte_order": "little",
+            "encodings": [{"size": 1, "match": [{"offset": 0, "value": 231}],
+                           "operations": [{"op": "RETURN", "inputs": []}]}],
+        }))
+        ranges = self.root / "ranges.json"
+        ranges.write_text('[{"entry":0,"end":1,"name":"example"}]')
+        inputs = self.root / "inputs.json"
+        inputs.write_text("{}")
+        args = ("bytecode", code, "--profile", profile, "--functions", ranges)
+        self.assertEqual(self.cli(*args, "--check").stdout, "")
+        checked = json.loads(self.cli(*args, "--check", "--json").stdout)
+        self.assertEqual(checked["decoded_bytes"], 1)
+        self.assertEqual(checked["scope"], "cfg")
+        self.assertEqual(checked["source"], "")
+        self.assertIn("example(", self.cli(*args).stdout)
+        self.cli(*args, "--llvm", "--json", "-o", self.output)
+        self.assertIn("example(", json.loads(self.output.read_bytes())["source"])
+        report = self.root / "observations.json"
+        self.cli("bytecode-observe", code, profile, ranges, inputs, report)
+        observations = json.loads(report.read_bytes())
+        self.assertEqual(observations["input_sha256"], hashlib.sha256(code.read_bytes()).hexdigest())
+        self.assertEqual(observations["functions"][0]["name"], "example")
+        self.cli("bytecode-observe", "--annotate-c", code, report, status=2)
+
+    def test_sigmaker_generates_and_verifies_the_same_patterns(self):
+        args = ("sigmaker", OBJECT, "--machine", "x64", "--tail", "65535")
+        generated = self.cli(*args, "--name=sample", "-o", self.output)
+        self.assertIn("sample:", generated.stdout)
+        self.assertIn("signatures", generated.stdout)
+        self.assertIn("use", self.output.read_text())
+        self.assertRegex(self.cli("sigmaker", "--verify", self.output).stdout, r": [1-9]\d* modules")
+        self.assertEqual(self.cli(*args, "-o", "-").stdout, self.output.read_text())
+        self.cli("sigmaker", "--verify", "missing.pat", status=1)
+
+    def test_bench_writes_named_reports_including_relative_input(self):
+        shutil.copyfile(ELF, self.root / "sample.elf")
+        self.cli("bench", "sample.elf", "--decode-only", "-q")
+        decode = json.loads((self.root / "sample.nd.decode.json").read_bytes())
+        self.assertGreater(decode["exec_bytes"], 0)
+        self.assertFalse((self.root / "sample.nd.bench.json").exists())
+        out = self.root / "bench results"
+        self.cli("bench", "sample.elf", "--max-func=1", "-q", "--out-dir", out)
+        for suffix in ("bench", "imports", "strings", "decode"):
+            json.loads((out / f"sample.nd.{suffix}.json").read_bytes())
+        self.cli("bench", "sample.elf", "--decode-only", "--out-dir", "sample.elf", status=1)
+        self.cli("bench", "sample.elf", "--max-func=2147483648", status=1)
+
+    def test_rejected_input_keeps_previous_output_and_discards_temporary(self):
+        bad = self.root / "invalid"
+        bad.write_bytes(b"not an object")
+        self.output.write_bytes(b"keep")
+        for command in ("cil", "wasm", "sigmaker"):
+            with self.subTest(command=command):
+                self.cli(command, bad, "-o", self.output, status=1)
+                self.assertEqual(self.output.read_bytes(), b"keep")
+        # A late failure after the first object has already produced output.
+        self.cli("sigmaker", OBJECT, bad, "-o", self.output, status=1)
+        self.assertEqual(self.output.read_bytes(), b"keep")
+        self.assertFalse(list(self.root.glob("*.tmp")))
+        self.cli("cil", CIL / "Methods.dll", "-o", self.root / "missing" / "out", status=1)
+
+    def test_process_request_validation_precedes_guest_execution(self):
+        request = self.root / "options file.json"
+        request.write_bytes(b"{}\x00junk")
+        self.output.write_bytes(b"keep")
+        args = ("emulate", "no-guest", "--profile=linux-elf64-v1",
+                "--options-file", request, "-o", self.output)
+        self.assertIn("embedded NUL", self.cli(*args, status=1).stderr)
+        self.assertIn("--options-file", self.cli(*args, "--options={}", status=1).stderr)
+        request.unlink()
+        self.assertIn(request.name, self.cli(*args, status=1).stderr)
+        self.assertEqual(self.output.read_bytes(), b"keep")
+
+
+if __name__ == "__main__":
+    unittest.main()

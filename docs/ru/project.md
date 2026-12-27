@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -158,6 +158,14 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 Пакет CLI для macOS сейчас не подписан. Если Gatekeeper блокирует `neverd`, снимите атрибут карантина командой `xattr -dr com.apple.quarantine ~/.neverd` или укажите путь к распакованному каталогу. `install.sh` также выполняет эту команду `xattr` в macOS, если доступна `xattr`.
 
+**Работа с ИИ-ассистентом:** скопируйте путь, указанный после `AI skill:`, и вставьте его в запрос, например:
+
+> Прочитай `<path-to-SKILL.md>` и покажи, как с помощью NeverD определить формат и архитектуру двоичного файла.
+
+Если вы распаковали архив вручную, используйте `bin/skills/neverd-cli/SKILL.md` в каталоге распаковки. Оставьте папку `references/` рядом с этим файлом. Установщик не регистрирует навык и не меняет настройки ассистента.
+
+В интерактивном режиме `neverd update` выводит тот же путь в стандартный поток ошибок после успешной замены переносной установки. Если обновление выполнила старая версия CLI, первая интерактивная команда с текстовым выводом покажет путь один раз, пока соответствующий архив CLI хранится в кеше обновлений. При выводе JSON, перенаправлении потоков, в CI и при автоматическом обновлении (`--yes` или `--apply`) напоминание не выводится и не отмечается как показанное.
+
 <!-- i18n-section: building -->
 
 ## Сборка
@@ -173,8 +181,7 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 | `build/bin/sdk/` | Каноничный корневой каталог заголовков C SDK; сохраняйте иерархию `neverd/sdk/`, как в `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Типизированный пакет плагинов Python и примеры |
 | `build/bin/signature/` | Входящие в комплект библиотеки сигнатур |
-| `build/bin/neverd-bench` | Стенд для бенчмарков (замеры в JSON) |
-| `build/bin/neverd-sigmaker` | Генератор `.pat` из статических библиотек |
+| `build/bin/skills/neverd-cli/SKILL.md` | Автономный навык CLI и локальные справочные материалы |
 
 Запустите тесты так:
 
@@ -227,6 +234,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Через LLVM IR и оптимизатор |
 | `decompile --devirtualize` | `.c` + необязательный JSON | Экспериментальное восстановление интерпретаторов x64; требует `--func`; см. [контракт и примеры](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Быстрый псевдокод для чтения; не перекомпилируется |
+| `wasm` | `.c` / JSON | [Двоичные модули WebAssembly](../wasm.md) |
+| `cil` | `.c` / JSON | [Управляемые сборки .NET](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [Внешние профили декодирования и наблюдения с ограничениями](../bytecode-profiles.md) |
+| `web` | JSON | [Локальный анализ JavaScript, карт исходного кода, архивов и пакетов](web-analysis.md) |
 | `java` | Java / IR JVM / байткод / JSON | [Файлы class и multi-release JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / нативные компоненты | [Восстановление артефактов CPython и PyInstaller](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Восстановление исходного кода Lua, LuaJIT и Luau](lua-recovery.md) |
@@ -290,6 +301,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | Таблицы |
 | `segments` / `sections` / `entrypoints` | Структура |
 | `diff` | Сравнение двух бинарных файлов (`-a` / `-b`) |
+| `bench` | Стенд для бенчмарков (замеры в JSON) |
+| `sigmaker` / `sigmaker --verify` | Генератор `.pat` из статических библиотек |
+| `emulate` | [Эмуляция гостевых процессов](process-emulation.md) |
 | `sigs` | Шаблоны сигнатур (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Аннотации сеанса |
 | `export` | Экспорт результатов |

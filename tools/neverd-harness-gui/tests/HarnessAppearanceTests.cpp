@@ -3254,6 +3254,30 @@ ChatComposer {
     QCOMPARE(child({"symbolic-ref", "--short", "HEAD"}), "existing\n");
   }
 
+  void projectGitRejectsDifferentWorktreeRoot() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    QDir parent(sandbox.path());
+    QVERIFY(parent.mkdir("sibling"));
+    // A working tree above the project gives a nonempty prefix. A sibling
+    // can have an empty prefix even though the project is outside the tree.
+    for (const auto &tree : {parent.path(), parent.filePath("sibling")}) {
+      QTemporaryDir project(parent.filePath("project-XXXXXX"));
+      QVERIFY(project.isValid());
+      const GitFixture git{QDir(project.path())};
+      git.init();
+      QCOMPARE(git({"config", "core.worktree", tree}), "");
+      ProjectGit repo;
+      repo.trust(git.root.path());
+      QTRY_VERIFY(!repo.busy());
+      QVERIFY(!repo.problem().isEmpty());
+      QVERIFY(repo.branch().isEmpty());
+      QVERIFY(!repo.canInitialize());
+    }
+  }
+
   void projectGitRejectsAdministrativeFolders() {
     if (QStandardPaths::findExecutable("git").isEmpty())
       QSKIP("Git not installed");
@@ -14134,6 +14158,105 @@ FormScrollView {
     QCOMPARE(y(form), input->property("step").toReal());
     wheel(120, 10);
     QCOMPARE(y(view), bottom - 10);
+  }
+
+  void contextPickerKeepsAttachmentsInView() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    auto prefs = appearance.preferences();
+    prefs["language"] = "en";
+    prefs["interfacePx"] = 22;
+    QCOMPARE(appearance.save(prefs), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow {
+    visible: true; width: 760; height: 336
+    font: appearance.interfaceFont
+    ContextPicker {
+        id: sheet
+        previewLabel: "reports/" + "archive-".repeat(8) + "/Review.md"
+        backend: QtObject {
+            property string previewTitle: "Review.md"
+            property var evidence: ({id: "record"})
+            property var activeProject: ({objects: [{id: "one", name: "Canvas"}]})
+        }
+    }
+    Component.onCompleted: sheet.open()
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/ContextPicker.qml"))
+            .resolved(QUrl("ContextTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && QTest::qWaitForWindowActive(window));
+    QTRY_VERIFY(
+        window->activeFocusItem() &&
+        window->activeFocusItem()->property("placeholderText").isValid());
+    auto *address = window->activeFocusItem();
+    auto *attach = visibleItem(window->contentItem(), "attachContextObject");
+    auto *bar = visibleItem(window->contentItem(), "formScrollBar");
+    QVERIFY(attach && bar);
+    const auto inView = [&](QQuickItem *item) {
+      const auto bounds =
+          item->mapRectToItem(bar, QRectF(QPointF(), item->size()));
+      return bounds.top() >= 0 && bounds.bottom() <= bar->height();
+    };
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(attach->hasActiveFocus() && inView(attach));
+
+    // Shrink only the width. A rewrapped paragraph must not push the
+    // focused command out of the unchanged vertical viewport.
+    window->resize(370, window->height());
+    QVERIFY(waitForFrame(*window));
+    QTRY_VERIFY(inView(attach));
+    const auto readable = [](QQuickItem *button) {
+      auto *body = button->property("contentItem").value<QQuickItem *>();
+      QVERIFY(body && !body->childItems().isEmpty());
+      auto *label = body->childItems().last();
+      QVERIFY(!label->property("truncated").toBool());
+      QVERIFY(button->boundingRect().contains(
+          label->mapRectToItem(button, label->boundingRect())));
+    };
+    readable(attach);
+    QTest::keyClick(window, Qt::Key_Tab);
+    auto *evidence = window->activeFocusItem();
+    QVERIFY(evidence);
+    QCOMPARE(evidence->property("text").toString(),
+             "Attach the evidence being viewed");
+    QTRY_VERIFY(inView(evidence));
+    readable(evidence);
+    QTest::keyClick(window, Qt::Key_Tab);
+    auto *file = window->activeFocusItem();
+    QVERIFY(file && file->property("text").toString().endsWith("Review.md"));
+    QTRY_VERIFY(inView(file));
+    auto *hint = file->findChild<QObject *>("filePathHint");
+    QVERIFY(hint);
+    QTRY_VERIFY(hint->property("visible").toBool());
+    const auto directoryName = QStringLiteral("reports/") +
+                               QStringLiteral("archive-").repeated(8) + '/';
+    QCOMPARE(hint->property("text").toString(), directoryName + "Review.md");
+    QCOMPARE(hint->property("directory").toString(), directoryName);
+    QCOMPARE(hint->property("pathLeaf").toString(), "Review.md");
+    QTest::keyClick(window, Qt::Key_Backtab);
+    QTRY_VERIFY(!hint->property("visible").toBool());
+    QTRY_VERIFY(evidence->hasActiveFocus() && inView(evidence));
+    window->resize(760, window->height());
+    QVERIFY(waitForFrame(*window));
+    for (auto *row : {evidence, file}) {
+      QCOMPARE(row->width(), address->width());
+      QCOMPARE(row->mapToScene(QPointF()).x(),
+               address->mapToScene(QPointF()).x());
+    }
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!visibleItem(window->contentItem(), "attachContextObject"));
   }
 
   void sessionModelSearchKeepsTheDraftVisible() {

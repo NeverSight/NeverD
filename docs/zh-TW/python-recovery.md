@@ -4,9 +4,11 @@
 
 # Python 產物還原
 
+直接將檔案拖進[工作台](gui.md)，即可比對原始碼與原始指令。
+
 > 本頁是[英文指南](../python-recovery.md)的精簡版，保留指令、支援的輸入、CPython 版本表、報告欄位與限制，以及驗證指令；各測試樣本的涵蓋細節請見英文指南。
 
-使用 **檔案 → 還原 Python 原始碼…** 或 `neverd python` 檢查單一檔案或 PyInstaller 目錄。兩者使用同一個離線 C++ 讀取器，產生同一份 `language-recovery-v1` 報告。讀取器把程式碼物件當作資料處理，因此還原過程不需要 Python 直譯器或封裝工具。
+使用 **命令選擇區 → 還原 Python 原始碼…** 或 `neverd python` 檢查單一檔案或 PyInstaller 目錄。兩者使用同一個離線 C++ 讀取器，產生同一份 `language-recovery-v1` 報告。讀取器把程式碼物件當作資料處理，因此還原過程不需要 Python 直譯器或封裝工具。
 
 ```sh
 neverd python module.pyc

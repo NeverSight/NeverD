@@ -4,9 +4,11 @@
 
 # Recupero del sorgente Lua
 
+Trascina il file nell’[ambiente di lavoro](gui.md) per confrontare il sorgente con le istruzioni originali.
+
 > Questa pagina riassume la [guida in inglese](../lua-recovery.md). Mantiene i comandi, la tabella di versioni e profili, gli stati del risultato, i limiti di sicurezza e i comandi di verifica; i dettagli di layout ed emissione di ogni versione restano nella guida in inglese.
 
-Esegui `neverd lua` oppure scegli **File → Ricostruisci sorgente Lua…**. Entrambi usano lo stesso lettore C++ offline, e l’ambiente desktop invia la richiesta al proprio worker di analisi. Scegli **Luau ufficiale** per un artefatto di un compilatore standard, oppure **Luau ufficiale 0.659** per richiedere le versioni di bytecode e di tipi di quella release. Il bytecode Luau non ha una firma identificativa: un nome di file da solo non basta quindi a stabilire la codifica degli opcode.
+Esegui `neverd lua` oppure scegli **Palette dei comandi → Ricostruisci sorgente Lua…**. Entrambi usano lo stesso lettore C++ offline, e l’ambiente desktop invia la richiesta al proprio worker di analisi. Scegli **Luau ufficiale** per un artefatto di un compilatore standard, oppure **Luau ufficiale 0.659** per richiedere le versioni di bytecode e di tipi di quella release. Il bytecode Luau non ha una firma identificativa: un nome di file da solo non basta quindi a stabilire la codifica degli opcode.
 
 ```sh
 neverd lua sample.luac

@@ -4,6 +4,8 @@
 
 # Wiederherstellung von Java-Klassen und JARs
 
+Ziehen Sie die Datei in die [Arbeitsumgebung](gui.md), um Quelltext und Originalbefehle nebeneinander zu lesen.
+
 > Diese Seite fasst den [englischen Leitfaden](../jvm-recovery.md) zusammen. Sie behält die Befehle, die Versionsabdeckung, die Mitgliederauswahl, die Ergebniszustände, die SDK-Einstiegspunkte und die Grenzen bei; versionsspezifische Nachweise, Qualifizierungsabläufe und Messwerte bleiben im englischen Leitfaden.
 
 `neverd java` liest Klassendateien, JARs und beigefügten UTF-8-Java-Quelltext. Die Engine folgt der Klassendateiversion der Eingabe und benötigt keine JVM-Installation. CLI, C-SDK, Worker und Desktop-Arbeitsumgebung teilen sich den Bericht `language-recovery-v1` und dieselben Diagnosen pro Methode.
@@ -39,7 +41,7 @@ Eine Klassendateiversion bezeichnet ein Format, kein Sprach-Release: Ein 45.3-He
 - Die Bytecode-Ansicht zeigt dekodierte Instruktionen, Konstantenpool-Verweise, Handler in Dispatch-Reihenfolge und ursprüngliche Positionen. Die typisierte IR verfolgt lokale Variablen, Allokations- und Konstruktoridentitäten, Zusammenführungen sowie normale und exzeptionelle Nachfolger. Eine fehlerhafte oder nicht unterstützte Methode behält ihre eigene Diagnose und die zuletzt verfügbare Ansicht, andere Methoden bleiben zugänglich.
 - Der Java-Renderer behandelt qualifizierte Ausdrücke, Feldeffekte, Konstruktoren, strukturierte Verzweigungen und Schleifen, switch-Bereiche, einzelne typisierte catch-Blöcke sowie unterstützte ganzzahlige SAM-Lambdas und Zeichenkettenverkettung. Allgemeine Monitorbereiche, ältere Subroutinen, komplexe Zusammenführungen, Cleanup mit mehreren Handlern, try-with-resources und nicht unterstützte dynamische Aufrufe bleiben durch Bytecode oder IR abgedeckt.
 - Eine `reconstructed_source`-Zeile enthält das erzeugte Java für eine Methode, `extracted_source` den beigefügten Originaltext und `disassembly_only` die dekodierten Nachweise, gegebenenfalls mit typisierter IR. Eine Komponente oder ein Job kann `partial_reconstruction`, `malformed`, `budget_exceeded`, `unsupported` oder `cancelled` melden, soweit verfügbar mit Grund und Eingabe-Offset. Kotlin-Annotationen behalten ihre eigene Metadatenversion und ihre Werte; siehe die [Kotlin-Metadatendokumentation](https://kotlinlang.org/docs/metadata-jvm.html).
-- Öffnen Sie in der Desktop-Arbeitsumgebung **Datei → JVM-Klassen und JAR-Dateien untersuchen…**, wählen Sie ein Release und dann ein physisches Mitglied und einen rohen Methodenschlüssel. Die Tabs zeigen Java, Bytecode, typisierte IR und Artefaktnachweise. Die Auswahl einer Instruktion springt zu ihrer Quellzeile, die Auswahl einer Quellzeile hebt ihre Instruktionen hervor. Kopieren wirkt auf den aktiven Tab, Exporte legen eine neue Datei an, und ein vollständiger Berichtsexport enthält auch ungeöffnete Tabs.
+- Öffnen Sie in der Desktop-Arbeitsumgebung **Befehlspalette → JVM-Klassen und JAR-Dateien untersuchen…**, wählen Sie ein Release und dann ein physisches Mitglied und einen rohen Methodenschlüssel. Die Tabs zeigen Java, Bytecode, typisierte IR und Artefaktnachweise. Die Auswahl einer Instruktion springt zu ihrer Quellzeile, die Auswahl einer Quellzeile hebt ihre Instruktionen hervor. Kopieren wirkt auf den aktiven Tab, Exporte legen eine neue Datei an, und ein vollständiger Berichtsexport enthält auch ungeöffnete Tabs.
 
 ## SDK und Grenzen
 

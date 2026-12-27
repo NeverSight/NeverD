@@ -4,9 +4,11 @@
 
 # Lua-Quelltext-Rekonstruktion
 
+Ziehen Sie die Datei in die [Arbeitsumgebung](gui.md), um Quelltext und Originalbefehle nebeneinander zu lesen.
+
 > Diese Seite fasst den [englischen Leitfaden](../lua-recovery.md) zusammen. Sie enthält die Befehle, die Tabelle der Versionen und Profile, die Ergebniszustände, die Sicherheitsgrenzen und die Prüfbefehle; Layout- und Ausgabedetails zu den einzelnen Releases stehen im englischen Leitfaden.
 
-Führen Sie `neverd lua` aus oder wählen Sie **Datei → Lua-Quelltext rekonstruieren…**. Beide nutzen denselben Offline-C++-Reader, und die Desktop-Arbeitsumgebung schickt die Anfrage an ihren Analyse-Worker. Wählen Sie **Upstream-Luau** für das Artefakt eines Standard-Compilers oder **Upstream-Luau 0.659**, um Bytecode- und Typversionen genau dieses Releases zu verlangen. Luau-Bytecode trägt keine Erkennungssignatur; ein Dateiname allein kann deshalb seine Opcode-Kodierung nicht festlegen.
+Führen Sie `neverd lua` aus oder wählen Sie **Befehlspalette → Lua-Quelltext rekonstruieren…**. Beide nutzen denselben Offline-C++-Reader, und die Desktop-Arbeitsumgebung schickt die Anfrage an ihren Analyse-Worker. Wählen Sie **Upstream-Luau** für das Artefakt eines Standard-Compilers oder **Upstream-Luau 0.659**, um Bytecode- und Typversionen genau dieses Releases zu verlangen. Luau-Bytecode trägt keine Erkennungssignatur; ein Dateiname allein kann deshalb seine Opcode-Kodierung nicht festlegen.
 
 ```sh
 neverd lua sample.luac

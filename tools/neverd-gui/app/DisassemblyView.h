@@ -26,6 +26,8 @@ public:
                   QWidget *parent = nullptr);
 
   ListingView *listing() const { return listing_; }
+  /// A document can install a header above both representations.
+  void addDocumentBar(QWidget *bar);
   GraphView *graph() const { return graph_; }
   bool graphMode() const;
   void setGraphMode(bool graph);

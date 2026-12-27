@@ -4,9 +4,11 @@
 
 # Python 산출물 복원
 
+파일을 [워크벤치](gui.md)에 끌어 놓으면 소스와 원래 명령어를 나란히 볼 수 있습니다.
+
 > 이 페이지는 [영문 가이드](../python-recovery.md)의 요약본으로, 명령, 지원하는 입력, CPython 버전 표, 보고서 필드와 한도, 검증 명령을 담고 있습니다. 픽스처별 적용 범위의 세부 사항은 영문 가이드를 참고하세요.
 
-**파일 → Python 소스 복원…** 메뉴나 `neverd python`으로 파일 또는 PyInstaller 디렉터리를 검사합니다. 두 방법 모두 같은 오프라인 C++ 리더와 같은 `language-recovery-v1` 보고서를 사용합니다. 리더는 코드 객체를 데이터로만 다루므로, 복원에 Python 인터프리터나 패키저는 필요하지 않습니다.
+**명령 팔레트 → Python 소스 복원…** 메뉴나 `neverd python`으로 파일 또는 PyInstaller 디렉터리를 검사합니다. 두 방법 모두 같은 오프라인 C++ 리더와 같은 `language-recovery-v1` 보고서를 사용합니다. 리더는 코드 객체를 데이터로만 다루므로, 복원에 Python 인터프리터나 패키저는 필요하지 않습니다.
 
 ```sh
 neverd python module.pyc

@@ -5781,6 +5781,14 @@ Double-cliquez pour aller à la déclaration.</translation>
         <source> (Synchronized with %1)</source>
         <translation> (synchronisée avec %1)</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · Décalage %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · Ligne d’origine %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7198,6 +7206,10 @@ Après :
         <source>Update channel:</source>
         <translation>Canal de mise à jour :</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>Bytecode</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8059,6 +8071,14 @@ Cible %1</translation>
         <source>Preparing the decompiler</source>
         <translation>Préparation du décompilateur</translation>
     </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>Impossible d’ouvrir %1 : %2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>%1 ouvert · %2 · lecture seule</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::LoadFileDialog</name>
@@ -8724,10 +8744,6 @@ Cible %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>Charger les informations de débogage DWARF ?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8738,10 +8754,6 @@ Cible %1</translation>
     <message>
         <source>Load the symbol table?</source>
         <translation>Charger la table des symboles ?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1 : %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9506,10 +9518,6 @@ Cible %1</translation>
     <message>
         <source>Load the MAP file?</source>
         <translation>Charger le fichier MAP ?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>
@@ -16569,6 +16577,112 @@ Installer avec : %2</translation></message></context>
     <message>
         <source>Download</source>
         <translation>Télécharger</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>Composant</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>Filtrer les fonctions</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>Aucune fonction correspondante</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>Fonction</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>Copier le code source</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>Enregistrer le code source sous…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>Le code source n’a pas pu être reconstitué.</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>Aucun code lisible trouvé.</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>Bloc principal</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>Prototype %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 sur %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Chargement…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>Source d’origine</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>Source reconstituée</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>Reconstitution partielle</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>Métadonnées uniquement</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>Bytecode uniquement</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>Fichier source · aucun bytecode</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>Cette fonction ne contient pas de bytecode.</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>Choisissez un autre fichier pour ne pas modifier le fichier d’entrée.</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>Copier le désassemblage</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Annulé</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>Instructions : %1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>Aucun code lisible trouvé.</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>Le fichier a changé. Rechargez-le avant de choisir un autre composant.</translation>
     </message>
 </context>
 </TS>

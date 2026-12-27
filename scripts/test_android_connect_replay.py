@@ -4,8 +4,12 @@ import argparse
 import json
 from pathlib import Path
 import struct
-import subprocess
 from tempfile import TemporaryDirectory
+
+if __package__:
+    from .test_android_dex_runtime import neverd_cli, run_android
+else:
+    from test_android_dex_runtime import neverd_cli, run_android
 
 
 def check_prefix(before, after, operation, result):
@@ -47,7 +51,7 @@ def insufficient_send(offset, requested, remaining, index):
             f"bytes remaining {remaining}, connection index {index})")
 
 
-def replay(probe, fixture, backend, directory):
+def replay(cli, fixture, backend, directory):
     # network_connect_failures opens loopback sockets on ports 9001 through
     # 9003. The counted error occupies the second attempt, not a peer slot.
     peers = [
@@ -80,12 +84,8 @@ def replay(probe, fixture, backend, directory):
         if observe is not None:
             options["android"]["observe_execution"] = observe
         request.write_text(json.dumps(options), encoding="utf-8")
-        proc = subprocess.run([probe, fixture, "android-aarch64-api28-v1", request, report],
-                              stderr=subprocess.PIPE, text=True)
-        if proc.returncode:
-            raise RuntimeError(f"{fixture.name}: probe exited {proc.returncode}: {proc.stderr}")
-        data = json.loads(report.read_bytes())
         stop = ("unsupported_service", None) if diagnostic else ("returned", f"{returned:x}")
+        data = run_android(cli, fixture, request, report, stop[0])
         if (data["stop_reason"], data["return_value"]) != stop or diagnostic != data["diagnostic"]:
             raise AssertionError(f"{fixture.name}: {entry}({mode}): expected {stop} {diagnostic}, "
                                  f"got {data['stop_reason']} {data['return_value']} {data['diagnostic']}")
@@ -228,13 +228,13 @@ def main():
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--backend", default="unicorn", choices=("unicorn", "hvf", "kvm", "whp"))
     args = parser.parse_args()
-    probe = args.build / "bin" / "neverd-process-probe"
+    cli = neverd_cli(args.build)
     fixtures = args.build / "unittests" / "emulation" / "android-fixtures"
     with TemporaryDirectory() as temp:
         for optimization in ("O0", "O2"):
             for packing in ("none", "android", "relr"):
                 fixture = fixtures / f"network-{optimization}-{packing}.so"
-                replay(probe, fixture, args.backend, Path(temp))
+                replay(cli, fixture, args.backend, Path(temp))
                 print(f"{args.backend}: {fixture.name} passed")
 
 

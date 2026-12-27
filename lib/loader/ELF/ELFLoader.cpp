@@ -30,6 +30,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/ARMEHABI.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
+#include "neverd/loader/ELF/ELFObjectSections.h"
 #include "neverd/loader/ELF/EhFrameHdr.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -160,40 +161,13 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
     return ShStrTabOr.takeError();
   llvm::StringRef ShStrTab = *ShStrTabOr;
 
-  // Relocatable .o files often use sh_addr==0 for every SHF_ALLOC section.
-  // sh_offset is a file position, not a VMA — map each section to a unique
-  // base.
   std::vector<va_t> SecBase(SectionsOr->size(), 0);
   if (IsRelocatable) {
-    va_t Next = 0;
-    for (uint32_t I = 0; I < SectionsOr->size(); ++I) {
-      Progress.check();
-      const Elf_Shdr &SH = (*SectionsOr)[I];
-      if (!(SH.sh_flags & SHF_ALLOC) || SH.sh_size == 0)
-        continue;
-      if (SH.sh_addr != 0) {
-        SecBase[I] = static_cast<va_t>(SH.sh_addr);
-        if (SH.sh_size > InvalidVA - SecBase[I])
-          return llvm::make_error<llvm::StringError>(
-              "elf: section address range overflows",
-              llvm::inconvertibleErrorCode());
-        va_t End = SecBase[I] + static_cast<va_t>(SH.sh_size);
-        if (End > Next)
-          Next = End;
-      } else {
-        uint64_t A = SH.sh_addralign ? SH.sh_addralign : 1;
-        if ((A & (A - 1)) != 0 || Next > InvalidVA - (A - 1))
-          return llvm::make_error<llvm::StringError>(
-              "elf: invalid section alignment", llvm::inconvertibleErrorCode());
-        Next = (Next + A - 1) & ~(A - 1);
-        if (SH.sh_size > InvalidVA - Next)
-          return llvm::make_error<llvm::StringError>(
-              "elf: synthesized section range overflows",
-              llvm::inconvertibleErrorCode());
-        SecBase[I] = Next;
-        Next += static_cast<va_t>(SH.sh_size);
-      }
-    }
+    Progress.check();
+    auto Placed = elfObjectSectionAddresses<ELFT>(*SectionsOr);
+    if (!Placed)
+      return Placed.takeError();
+    SecBase = std::move(*Placed);
   }
 
   // The undefined and common symbols of a relocatable object take addresses

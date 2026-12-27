@@ -266,6 +266,9 @@ struct Summary {
   /// on past a call that is not yet known never to return, into whatever
   /// follows the call, which need not be code.
   bool WalkFailed = false;
+  /// It was not read because a computed jump of it reads a register a call
+  /// was taken to leave anything in (ResolvedJump::LeftByCall).
+  bool JumpLost = false;
   bool MayReturn = true;
   /// It may return, but only by a path through a call of itself: once
   /// that call is taken never to return, nothing of it does. Then it never
@@ -732,7 +735,7 @@ private:
   /// destinations are not all known, which may read anything.
   ParameterReads ParameterReader;
   std::vector<uint8_t> ParameterBytes;
-  std::vector<std::pair<Value, uint8_t>> ParameterAccesses;
+  std::vector<MemoryAccess> ParameterAccesses;
   std::vector<uint32_t> NamedTransfers;
   bool OpaqueBody = false;
   /// Finds NamedTransfers and OpaqueBody for the body last analyzed.
@@ -773,6 +776,7 @@ private:
   /// from that may hold a constant there; false when there are none new.
   bool assume(Value Destination);
   bool WalkFailed = false;
+  bool JumpLost = false;
   ReturnStackFailure FailedReturn = ReturnStackFailure::None;
   /// The function returns a value on the register stack, as its reading
   /// of that stack found.
@@ -1118,7 +1122,7 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
 bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
                         const JumpFindings *Known, const JumpFindings *Settled,
                         const std::string *FloatingFailure) {
-  FailedFloating = false;
+  FailedFloating = JumpLost = false;
   JumpsSettled = FollowedEnds = false;
   FailedReturn = ReturnStackFailure::None;
   ReturnsOnStack = false;
@@ -1323,6 +1327,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
         }
         Function.Refusal = "the computed jump at 0x" +
                            llvm::utohexstr(S.Address) + ": " + Jump.Why;
+        JumpLost = Jump.LeftByCall;
         break;
       }
       // Another entry is not a local case. Keep its original selector
@@ -1514,6 +1519,7 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   if (High)
     *High = PairSummary();
   Out.WalkFailed = WalkFailed;
+  Out.JumpLost = JumpLost;
   // A function the evaluator left out may still show what it calls or takes
   // off the stack. A failed walk supplies no such first-pass facts.
   if (WalkFailed) {
@@ -2063,17 +2069,36 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
         Registers.cellBytes(Cell) == Registers.AddressBytes &&
         Flow.liveIn(Graph.Entry, Cell))
       Candidates.push_back({Cell, 0, false, 0});
+  // What it does with the words as wide as an address one points to.
+  llvm::SmallVector<ParameterReads::Candidate, kParameterFacts> Words(
+      Candidates.size(), {ParameterReads::NoCell, 0, true, 0});
   if (!Candidates.empty()) {
     ParameterReader.accesses(Candidates, ParameterAccesses);
     ParameterReader.pointers(Candidates, ParameterAccesses, {}, 0, {},
                              Registers.AddressBytes > 4);
+    if (Function.Floating || Body.ReadIntrinsics)
+      ParameterReader.floatingElements(Candidates);
+    ParameterReader.words(
+        Candidates, Words,
+        [&](const ParameterReads::Candidate &W) {
+          return W.mayPointToWords(Registers.AddressBytes) &&
+                 !(W.Seen & ParameterFact::IsIndex);
+        },
+        [&](Value V) -> uint8_t {
+          return Values.isStack(V) ? uint8_t(ParameterFact::IsPointer)
+                                   : ParameterReader.givenResult(V);
+        },
+        ParameterAccesses, {});
   }
   for (unsigned P = 0; P < Integers; ++P) {
     const uint32_t Cell = Registers.IntegerArguments[P];
     unsigned Uses = 0;
+    ElementFact At;
     for (const ParameterReads::Candidate &W : Candidates)
       if (W.Cell == Cell) {
         Uses = W.Seen;
+        At =
+            W.told(Words[&W - Candidates.begin()].Seen, Registers.AddressBytes);
         // A pointer to bytes by what the function does itself is one to its
         // callers, whatever a destination it is passed on to does with it.
         if (Passes && W.isBytes())
@@ -2081,7 +2106,7 @@ void Worker::readParameters(ParameterFacts &Own, uint8_t *OnlyPassed,
             if (Pass.From == P)
               Pass.Certain = false;
       }
-    Own[P] = ParameterFact(ParameterBytes[Cell], Uses);
+    Own[P] = ParameterFact(ParameterBytes[Cell], Uses, At);
   }
 }
 
@@ -4159,7 +4184,8 @@ llvm::Error run(const BinaryImage &Image,
                                        : 0,
                         Fact.Uses | (Shape == 's'   ? ParameterFact::IsString
                                      : Shape == 'v' ? ParameterFact::IsPointer
-                                                    : 0));
+                                                    : 0),
+                        Fact.At);
     }
     return Known;
   };
@@ -4401,6 +4427,14 @@ llvm::Error run(const BinaryImage &Image,
   const auto StatesResultOf = [&](va_t Entry, const Summary &S) {
     return StatedResultOf(Entry, S) != StatedFunction::Result::Unknown;
   };
+  // What the processor calls itself reads no result.
+  llvm::DenseSet<va_t> Handlers;
+  for (const auto &[Begin, End] : Registers.HandlerTables)
+    if (const uint8_t *Words = Image.readVA(Begin, End - Begin))
+      for (va_t At = 0; At < End - Begin; At += Image.getPointerSize())
+        Handlers.insert(wordAt(Words + At, Image.getPointerSize(),
+                               archLittleEndian(Image.Arch)) &
+                        ~Registers.JumpClears);
   const auto Exported = [&](va_t Entry) {
     return llvm::any_of(Image.Exports, [&](const Export &E) {
       return !E.StaticOnly && E.Addr == Entry;
@@ -4428,6 +4462,8 @@ llvm::Error run(const BinaryImage &Image,
       return StatedResultOf(Entry, S) != StatedFunction::Result::Nothing;
     if (Entry == Image.Entry)
       return !Registers.EntryResultUnread;
+    if (Handlers.contains(Entry))
+      return false;
     if (!S.Read || S.ResultFloats)
       return true;
     const bool Known = !Exported(Entry);
@@ -4739,6 +4775,104 @@ llvm::Error run(const BinaryImage &Image,
                return Changed.contains(Callee);
              });
     });
+  }
+
+  // The register cells below 64 each function or what it calls may write.
+  std::vector<uint64_t> Writes(Count);
+  const auto ResolveWrites = [&] {
+    // A callee that never returns cannot change the registers the caller
+    // sees on return. Keep the edge for argument and reachability analysis
+    // but exclude it from the transitive write set. The caller's code may
+    // still go on after a call of one: what it finds in the result register
+    // is then what the last of the callee's own calls left there.
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      Writes[I] = S.Read && !S.CallsUnknown && S.ThunkSlot == InvalidVA
+                      ? S.Writes
+                      : ~uint64_t(0);
+      if ((!S.MayReturn || S.ReturnsOnlyThroughItself) && !S.Callees.empty() &&
+          Registers.IntegerResult < 64)
+        Writes[I] |= uint64_t(1) << Registers.IntegerResult;
+    }
+    // The functions each one calls, found once; one that calls something
+    // not known may write anything.
+    std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
+    for (size_t I = 0; I < Count; ++I) {
+      if (Writes[I] == ~uint64_t(0)) {
+        CalleeFrom[I + 1] = CalleeOf.size();
+        continue;
+      }
+      for (va_t Callee : Summaries[I].Callees) {
+        if (NeverReturns.contains(Callee))
+          continue;
+        const auto Index = IndexOf.find(Callee);
+        if (Index == IndexOf.end()) {
+          Writes[I] = ~uint64_t(0);
+          break;
+        }
+        CalleeOf.push_back(Index->second);
+      }
+      CalleeFrom[I + 1] = CalleeOf.size();
+    }
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      for (size_t I = 0; I < Count; ++I) {
+        uint64_t Mask = Writes[I];
+        if (Mask == ~uint64_t(0))
+          continue;
+        for (size_t K = CalleeFrom[I]; K < CalleeFrom[I + 1]; ++K)
+          Mask |= Writes[CalleeOf[K]];
+        if (Mask != Writes[I]) {
+          Writes[I] = Mask;
+          Changed = true;
+        }
+      }
+    }
+  };
+  // A compiler that sees a function and what it calls keeps values across
+  // the call in registers the convention lets any function change. One left
+  // out because a computed jump reads such a register is read once more, now
+  // that what each function writes is known. What its callers were read with
+  // stays as it was: a reading that says otherwise of the function is not
+  // taken.
+  for (size_t I = 0; I < Count; ++I)
+    if (Summaries[I].JumpLost) {
+      Todo.push_back(I);
+      TodoWeight.push_back(Weight[I]);
+    }
+  if (!Todo.empty()) {
+    ResolveWrites();
+    const auto WritesOf = [&](va_t Callee) {
+      const auto Index = IndexOf.find(Callee);
+      return Index == IndexOf.end() ? ~uint64_t(0) : Writes[Index->second];
+    };
+    Facts.LaterWrites = WritesOf;
+    Schedule([&](auto Claim, size_t Total) {
+      ReadOnlyBytesScope Reads(Fixups);
+      Worker W(Image, Listed, Owners, NoReturn, Registers, Names, NeverReturns,
+               Budget, &Walks);
+      for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
+        const size_t I = Todo[Slot];
+        Summary Again;
+        PairSummary AgainHigh;
+        const Summary &Was = Summaries[I];
+        if (!W.readSummary(Entries[I], Facts, Again,
+                           High.empty() ? nullptr : &AgainHigh,
+                           JumpsFound[I].get()) ||
+            !Again.MayReturn || Again.ReturnsOnlyThroughItself ||
+            Again.OwnPops != Was.OwnPops ||
+            Again.ReturnsOnStack != Was.ReturnsOnStack ||
+            Again.TakesStackInput != Was.TakesStackInput)
+          continue;
+        Summaries[I] = std::move(Again);
+        if (!High.empty())
+          High[I] = std::move(AgainHigh);
+        JumpsFound[I] = W.findings();
+      }
+    });
+    Facts.LaterWrites = nullptr;
+    Todo.clear();
+    TodoWeight.clear();
   }
 
   // An unseen thunk of an import may bind its slot to the argument shape
@@ -5154,57 +5288,6 @@ llvm::Error run(const BinaryImage &Image,
                 {I, Index->second, Summaries[I].StackPassedOn});
     }
   };
-  std::vector<uint64_t> Writes(Count);
-  const auto ResolveWrites = [&] {
-    // A callee that never returns cannot change the registers the caller
-    // sees on return. Keep the edge for argument and reachability analysis
-    // but exclude it from the transitive write set. The caller's code may
-    // still go on after a call of one: what it finds in the result register
-    // is then what the last of the callee's own calls left there.
-    for (size_t I = 0; I < Count; ++I) {
-      const Summary &S = Summaries[I];
-      Writes[I] = S.Read && !S.CallsUnknown && S.ThunkSlot == InvalidVA
-                      ? S.Writes
-                      : ~uint64_t(0);
-      if ((!S.MayReturn || S.ReturnsOnlyThroughItself) && !S.Callees.empty() &&
-          Registers.IntegerResult < 64)
-        Writes[I] |= uint64_t(1) << Registers.IntegerResult;
-    }
-    // The functions each one calls, found once; one that calls something
-    // not known may write anything.
-    std::vector<size_t> CalleeFrom(Count + 1, 0), CalleeOf;
-    for (size_t I = 0; I < Count; ++I) {
-      if (Writes[I] == ~uint64_t(0)) {
-        CalleeFrom[I + 1] = CalleeOf.size();
-        continue;
-      }
-      for (va_t Callee : Summaries[I].Callees) {
-        if (NeverReturns.contains(Callee))
-          continue;
-        const auto Index = IndexOf.find(Callee);
-        if (Index == IndexOf.end()) {
-          Writes[I] = ~uint64_t(0);
-          break;
-        }
-        CalleeOf.push_back(Index->second);
-      }
-      CalleeFrom[I + 1] = CalleeOf.size();
-    }
-    for (bool Changed = true; Changed;) {
-      Changed = false;
-      for (size_t I = 0; I < Count; ++I) {
-        uint64_t Mask = Writes[I];
-        if (Mask == ~uint64_t(0))
-          continue;
-        for (size_t K = CalleeFrom[I]; K < CalleeFrom[I + 1]; ++K)
-          Mask |= Writes[CalleeOf[K]];
-        if (Mask != Writes[I]) {
-          Writes[I] = Mask;
-          Changed = true;
-        }
-      }
-    }
-  };
   const auto Bounds = [&] {
     collectResultBounds(Summaries, Entries, IndexOf, Facts.ResultBounds);
   };
@@ -5408,14 +5491,17 @@ llvm::Error run(const BinaryImage &Image,
   // What each function does with the integer argument registers it takes:
   // what its own body does with one, and what each destination does with
   // one the function passes on to it whole, to a fixed point. The low bytes
-  // read only widen and the ways memory is reached only add up, so this
-  // ends; a register only passed around a cycle is read by nothing.
+  // read only widen and the ways memory is reached, with what lies there,
+  // only add up, so this ends; a register only passed around a cycle is
+  // read by nothing.
   {
     // By function and position: the low bytes read, zero while nothing
-    // reads the register and Whole for all of it; and the uses seen.
+    // reads the register and Whole for all of it; the uses seen; and what
+    // lies where it points.
     constexpr uint8_t Whole = 8;
     struct Seen {
       std::array<uint8_t, kParameterFacts> Low, Uses;
+      std::array<ElementFact, kParameterFacts> At;
     };
     std::vector<Seen> Of(Count);
     // The bytes a prototype gives the argument at position P.
@@ -5445,15 +5531,19 @@ llvm::Error run(const BinaryImage &Image,
                                                   : Bytes ? Bytes
                                                           : Whole);
         Of[I].Uses[P] = S.Parameters[P].Uses;
+        Of[I].At[P] = S.Parameters[P].At;
       }
       for (const ParameterPass &Pass : S.Passes) {
-        const auto Reads = [&](unsigned Bytes, unsigned Uses) {
+        const auto Reads = [&](unsigned Bytes, unsigned Uses,
+                               const ElementFact &At = {}) {
           uint8_t &Low = Of[I].Low[Pass.From];
           if (!Prototype[I])
             Low = std::max<uint8_t>(
                 Low, static_cast<uint8_t>(Bytes ? Bytes : Whole));
-          if (Pass.Certain)
-            Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
+          if (!Pass.Certain)
+            return;
+          Of[I].Uses[Pass.From] |= static_cast<uint8_t>(Uses);
+          Of[I].At[Pass.From].add(At, Registers.AddressBytes);
         };
         size_t Callee = NoFunction;
         if (!Pass.ThroughSlot)
@@ -5488,7 +5578,8 @@ llvm::Error run(const BinaryImage &Image,
           // A routine of the library, by its declaration.
           if (Takes(Known->Arguments, Pass.To))
             Reads(Known->Parameters[Pass.To].bytes(),
-                  Known->Parameters[Pass.To].Uses);
+                  Known->Parameters[Pass.To].Uses,
+                  Known->Parameters[Pass.To].At);
           else if (Known->Variadic)
             Reads(Whole, 0);
         } else {
@@ -5505,19 +5596,24 @@ llvm::Error run(const BinaryImage &Image,
           Low = Read;
           Changed = true;
         }
+        if (!E.Certain)
+          continue;
         uint8_t &Uses = Of[E.From].Uses[E.FromPosition];
-        if (const uint8_t Read = E.Certain ? Of[E.To].Uses[E.ToPosition] : 0;
-            Read & ~Uses) {
+        if (const uint8_t Read = Of[E.To].Uses[E.ToPosition]; Read & ~Uses) {
           Uses |= Read;
           Changed = true;
         }
+        ElementFact &At = Of[E.From].At[E.FromPosition];
+        const ElementFact Was = At;
+        At.add(Of[E.To].At[E.ToPosition], Registers.AddressBytes);
+        Changed |= !(At == Was);
       }
     }
     const auto Settled = [&](size_t I) {
       ParameterFacts Told{};
       for (unsigned P = 0; P < kParameterFacts; ++P)
         Told[P] = ParameterFact(Of[I].Low[P] == Whole ? 0 : Of[I].Low[P],
-                                Of[I].Uses[P]);
+                                Of[I].Uses[P], Of[I].At[P]);
       return Told;
     };
     // A prototype's widths are told with it, a function that was not read
@@ -5812,8 +5908,9 @@ llvm::Error run(const BinaryImage &Image,
     };
     // Functions that code calls one after the other out of a table, reading
     // no result of any, as a C runtime goes through the initializers of a
-    // program, and a platform's loader through those its format lists: the
-    // table is no place another caller takes them from.
+    // program, a platform's loader through those its format lists, and a
+    // processor through the handlers of its interrupts: the table is no
+    // place another caller takes them from.
     std::vector<std::pair<va_t, va_t>> Walked;
     const auto GoThrough = [&](va_t Begin, va_t End) {
       const Segment *Seg = Image.getSegmentFor(Begin);
@@ -5834,6 +5931,8 @@ llvm::Error run(const BinaryImage &Image,
             Summaries[By].CallsPointer && !Summaries[By].PointerResultRead &&
             !(ReadBy[By] && Summaries[By].ResultUnknown))
           GoThrough(T.Begin, T.End);
+    for (const auto &[Begin, End] : Registers.HandlerTables)
+      GoThrough(Begin, End);
     if (Image.Format == BinaryFormat::ELF) {
       for (const Section &Sec : Image.Sections)
         if (elf_loader::runtimeArrayOf(Sec) != elf_loader::RuntimeArray::None)
@@ -6022,12 +6121,14 @@ llvm::Error run(const BinaryImage &Image,
     const auto Unset = [&](size_t I) {
       return Summaries[I].ResultUnset || llvm::any_of(From[I], StatedNothing);
     };
-    // The image's entry where the processor reads nothing it hands back:
-    // a result of it is one a call of it in the image reads.
+    // The image's entry where the processor reads nothing it hands back,
+    // and a handler nothing but the processor and calls of it take the
+    // address of: a result of one is what a call of it in the image reads.
     const auto Unread = [&](size_t I) {
       return ResultOf(I) == StatedFunction::Result::Nothing ||
-             (Registers.EntryResultUnread && Entries[I] == Image.Entry &&
-              !StatesResult(I));
+             (!StatesResult(I) &&
+              ((Registers.EntryResultUnread && Entries[I] == Image.Entry) ||
+               (Handlers.contains(Entries[I]) && Closed(I))));
     };
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
@@ -6440,7 +6541,7 @@ llvm::Error run(const BinaryImage &Image,
                 Bytes == FunctionPrinter::NoBytesRead ||
                 (Bytes && Bytes <= Before))
               continue;
-            Was = ParameterFact(Bytes, Was.Uses);
+            Was = ParameterFact(Bytes, Was.Uses, Was.At);
             Calls[I].Widened = true;
           }
         }

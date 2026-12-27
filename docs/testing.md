@@ -6111,7 +6111,7 @@ Windows ARM64; x64 emulation needs a separately built ARM64EC allocator and is
 not covered by this integration.
 
 For performance comparisons, build the same revision and Release configuration
-with `NEVERD_ENABLE_MIMALLOC=OFF` and `ON`. Use `neverd-bench` on identical inputs
+with `NEVERD_ENABLE_MIMALLOC=OFF` and `ON`. Use `neverd bench` on identical inputs
 and `--max-func` settings, separate `--out-dir` directories, and the same
 `NEVERD_SIGNATURE_CACHE` setting. Warm up both binaries, alternate several runs,
 and compare median wall time, peak RSS and the per-stage `*.nd.bench.json`
@@ -6555,6 +6555,46 @@ cmake -S . -B build-optimized -G Ninja -DCMAKE_BUILD_TYPE=Release \
 Neither option changes output; an optimized build passes the same tests and
 prints the same C. A profile recorded before a source change still optimizes
 the functions it saw. Train on inputs other than those a benchmark measures.
+
+## Unified CLI commands
+
+For local scripts that used the old development binaries, build the `neverd`
+target once. Pass the command as its own argument, not as part of the
+executable path. The former targets and wrapper programs are gone.
+
+| Former executable | Invocation now |
+| --- | --- |
+| `neverd-wasm` | `neverd wasm` ([selection and inventory](wasm.md)) |
+| `neverd-cil` | `neverd cil` ([reference directories](cil.md)) |
+| `neverd-bytecode` | `neverd bytecode` ([profiles and ranges](bytecode-profiles.md)) |
+| `neverd-bytecode-observe` | `neverd bytecode-observe` (same positional files, including `--annotate-c` mode) |
+| `neverd-sigmaker` | `neverd sigmaker` (pass the path to `neverd` to the generation scripts' `--sigmaker`) |
+| `neverd-bench` | `neverd bench` (pass the path to `neverd` to the benchmark runner's `--bench`) |
+| `neverd-process-probe IMAGE PROFILE REQUEST REPORT` | `neverd emulate IMAGE --profile PROFILE --options-file REQUEST -o REPORT` |
+
+Unlike the probe, `emulate` distinguishes guest failures and incomplete stops
+from a successful return. Keep the JSON report for exits 2 and 3; see
+[process exit codes](process-emulation.md). No separate probe is required.
+
+With a Release test build, exercise the real executable without any sibling
+language, signature, benchmark or probe drivers:
+
+```sh
+python3 scripts/build.py build-release --target neverd NeverDBytecodeAnalysisTests NeverDSemanticCAPITests --parallel 4
+ctest --test-dir build-release --build-config Release -R 'NeverDUnifiedCLI|NeverDBytecodeObservation|BytecodeCLI\.|NeverDSemanticCAPI\.(CIL|Wasm)' --output-on-failure
+python3 -m unittest scripts.tests.test_package_cli
+```
+
+The CLI test checks discoverability, staged skill examples, per-command flags, C and JSON output,
+refusal notes, reference resolution, pattern verification, benchmark files
+and preservation of earlier output on failure. To repeat it after packaging,
+pass the extracted executable to `tools/neverd/tests/unified_cli_test.py`.
+The package tests check the whole offline skill tree, including component
+installs. Only the retired entrypoints are removed from the CLI allowlist;
+independent worker, MCP, Web MCP and plugin-host programs remain optional.
+The tests cover a CLI alone, a CLI with a worker, and all four services.
+With CPU emulation enabled, `NeverDProcessPublicTests` compares file-based
+and inline requests against the process SDK, including a nonzero guest exit.
 
 ## Configure a test build
 
@@ -7698,6 +7738,15 @@ missing, truncated or modified source artifacts.
 <!-- i18n-section: desktop-gui-workflow -->
 ## Desktop GUI checks on Windows, Linux and macOS
 
+With GUI tests and `NEVERD_WORKER_REAL_ENGINE_TESTS` enabled, build
+`neverd-gui-bytecode-tests` and run `ctest -R '^NeverDGuiBytecode$'`.
+The test drops local Lua, LuaJIT, Java and Python fixtures on Quick Start
+and the workbench, including files with renamed extensions. It checks the
+listing and pseudocode together, switches archive members, verifies exports
+and reopens a native file. No sample is executed. Set
+`NEVERD_APPEARANCE_CAPTURES` to an empty directory to inspect the paired
+views in all five themes.
+
 For the compact workbench chat, build `neverd-gui-native-ui-tests`,
 `NeverDHarnessHandoffTests`, `NeverDHarnessMarkdownTests`,
 `NeverDHarnessInteractionTests` and `NeverDHarnessAppearanceTests`.
@@ -7991,8 +8040,13 @@ the same control in Lua, Python and JVM windows, including a disabled
 path and no empty result selector. The three recovery suites cover the
 populated selectors. `NeverDGuiPlugins` exercises the icon field in a table
 cell and `NeverDGuiAnalysisSections` the section file field beside OK.
+In plugin menu settings, compare the visible reset arrow with the error
+mark. The hit area starts before the glyph. Return on Restore Defaults
+must reset the draft without accepting the dialog.
 The IR reference, x87 and Unwind information tests check that Copy,
-Reload and Refresh stay secondary to Close. The model dialog checks Tab
+Reload and Refresh stay secondary to Close. In `NeverDGuiUnwindInfo`,
+`sourcePanelsTrackThemeAndKeyboardFocus` checks each source after Tab
+and a click in all five theme choices. The model dialog checks Tab
 from each path to its own file picker. Check on Cocoa too: an offscreen
 pass does not establish native tab order.
 
@@ -26638,7 +26692,7 @@ of malformed handlers or unknown opcodes.
 mobile recovery and JNI execution share those owners.
 
 For an independent Java compiler/runtime oracle, prepare the JNI fixtures and
-`neverd-process-probe`, then run:
+`neverd` (with CPU emulation), then run:
 
 ```sh
 python3 scripts/test_android_dex_runtime.py --build build-release \
@@ -26705,7 +26759,7 @@ Integer formatting regressions verify full-width values, all admitted radices, e
 ### KGSL object storage and lifetime
 
 Build `NeverDMemoryLifecycleTests`, `NeverDLinuxProcessTests`,
-`NeverDAndroidNativeTests`, `NeverDProcessPublicTests` and `neverd-process-probe`.
+`NeverDAndroidNativeTests`, `NeverDProcessPublicTests` and `neverd`.
 Run `ctest -R 'UnmappedBacking|GPUObject|GPUCommands|RejectedGPU|StatefulDevices|StatefulDescriptorsPages'`.
 The original C fixture checks zeroed allocation, unaligned-size rounding, full
 query records, shared independent opens/dup, CPU/PM4 coherence, remapping,
@@ -28076,7 +28130,7 @@ compares complete SDK/CLI reports and guarded memory across O0/O2 callers,
 large finite counts, recovery at an exact IPv6 peer, exhausted inputs and
 failed-description reuse.
 
-With `NeverDAndroidFixtures` and `neverd-process-probe` built, run
+With `NeverDAndroidFixtures` and `neverd` built, run
 `python3 scripts/test_android_connect_replay.py --build build-release`.
 This offline check extends the [counted TCP input](linux-network-contracts.md#counted-tcp-failures)
 one peer at a time. It checks the complete native and raw call prefixes and

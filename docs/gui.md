@@ -91,6 +91,14 @@ view. File drops use the same open workflow. Drop one existing file at a time;
 directories and web URLs are not opened. Opening by drag and drop leaves the
 source file in place.
 
+Drag a [Lua](lua-recovery.md), [Java](jvm-recovery.md) or
+[Python](python-recovery.md) file onto Quick Start or the workbench. For a JAR
+or Python package, choose a member above the listing. Select a function on the
+left to read the original VM instructions in **Bytecode** and the recovered
+body in **Pseudocode**. Where the reader supplies a line mapping, selecting a
+line in either pane follows it in the other. Source files open as written,
+without invented bytecode. Closing the document restores the native layout.
+
 **File → New instance** starts another workbench, a process of its own with its
 own worker from the same path, as IDA's command does. It starts as a start
 without a file does, with Quick Start unless **Display at startup** is off, and
@@ -167,11 +175,11 @@ the desktop locale.
 
 A saved code font overrides the default. Start `neverd-gui --default-code-font`
 to try the bundled face for one session without changing your saved choice.
-In **Options → Font**, choose **Restore Defaults** (the undo arrow) to
-preview the default. Choose **OK** to save it or **Cancel** to keep your
-previous font. At large sizes the preview gives the instruction and its
-operands priority over the bytes and address. Text fields follow the chosen
-family at the normal reading size.
+In **Options → Font**, choose **Restore Defaults** to preview the default.
+Choose **OK** to save it or **Cancel** to keep your previous font.
+At large sizes the preview gives the instruction and its operands priority
+over the bytes and address. Text fields follow the chosen family at the
+normal reading size.
 Reset font size restores the workbench's reading size and keeps the chosen
 family and style. Zoom preserves fractional point sizes and accepts fonts
 specified in logical pixels.
@@ -513,7 +521,8 @@ to see columns beyond the field name, or drag the divider beside the
 structure tree.
 
 **Unwind information** opens with a short status message for the selected
-address. A report expands the window to show its sources. If just one
+address. A report expands the window to show its sources. Use **Tab** to
+move between the read-only sections and scroll each one separately. If just one
 source is absent, its section says so alongside the available information.
 
 **Disassembly** is the whole image as one address-ordered listing in the classic
@@ -2787,8 +2796,9 @@ Hover over a shortened command to see its name and ID. Use **Tab** and
 **Shift+Tab** to move between the placement, icon path and browse button.
 Enter a built-in icon name or browse for an image to preview it beside the
 command. If the icon is unavailable, pressing **OK** scrolls to the field
-and selects the path.
-No changes take effect until you confirm the settings.
+and selects the path. **Restore Defaults** resets the placement and icon
+for every command. Choose **OK** to apply the changes or **Cancel** to
+keep the previous settings.
 The task pane starts hidden and opens on invocation. Providers run outside the
 GUI; their shared task runtime survives closing and recreating that pane.
 

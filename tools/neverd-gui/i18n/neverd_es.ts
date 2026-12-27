@@ -5781,6 +5781,14 @@ Haga doble clic para ir a la declaración.</translation>
         <source> (Synchronized with %1)</source>
         <translation> (Sincronizada con %1)</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · Desplazamiento %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · Línea original %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7198,6 +7206,10 @@ Después:
         <source>Update channel:</source>
         <translation>Canal de actualización:</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>Bytecode</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8059,6 +8071,14 @@ Destino %1</translation>
         <source>Preparing the decompiler</source>
         <translation>Preparando el descompilador</translation>
     </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>No se puede abrir %1: %2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>Se abrió %1 · %2 · solo lectura</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::LoadFileDialog</name>
@@ -8724,10 +8744,6 @@ Destino %1</translation>
         <source>Load DWARF debug information?</source>
         <translation>¿Cargar la información de depuración DWARF?</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8738,10 +8754,6 @@ Destino %1</translation>
     <message>
         <source>Load the symbol table?</source>
         <translation>¿Cargar la tabla de símbolos?</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>(%1: %2)</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9506,10 +9518,6 @@ Destino %1</translation>
     <message>
         <source>Load the MAP file?</source>
         <translation>¿Cargar el archivo MAP?</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>(%1)</translation>
     </message>
 </context>
 <context>
@@ -16569,6 +16577,112 @@ Instalar con: %2</translation></message></context>
     <message>
         <source>Download</source>
         <translation>Descargar</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>Componente</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>Filtrar funciones</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>No hay funciones coincidentes</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>Función</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>Copiar código fuente</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>Guardar código fuente como…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>No se pudo recuperar el código fuente.</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>No se encontró código legible.</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>Bloque principal</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>Prototipo %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 de %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Cargando…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>Código fuente original</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>Código fuente recuperado</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>Recuperación parcial</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>Solo metadatos</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>Solo bytecode</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>Archivo fuente · sin bytecode</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>Esta función no contiene bytecode.</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>Elige otro archivo para no modificar el archivo de entrada.</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>Copiar desensamblado</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Cancelado</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>Instrucciones: %1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>No se encontró código legible.</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>El archivo ha cambiado. Vuelve a cargarlo antes de elegir otro componente.</translation>
     </message>
 </context>
 </TS>

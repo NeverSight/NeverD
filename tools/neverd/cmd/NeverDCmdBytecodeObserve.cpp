@@ -1,4 +1,4 @@
-//===- BytecodeObserve.cpp - Bounded LowIR observations ------------------===//
+//===- NeverDCmdBytecodeObserve.cpp - Bounded LowIR observations ---------===//
 //
 // NeverD Decompiler
 //
@@ -9,7 +9,8 @@
 /// \file
 /// Traverse bytecode with shared symbolic semantics and emit bounded evidence.
 
-#include "ResourceLimits.h"
+#include "../NeverDCLI.h"
+#include "../ResourceLimits.h"
 
 #include "neverd/analysis/BytecodeDecoder.h"
 #include "neverd/solver/BitVectorSolver.h"
@@ -25,7 +26,6 @@
 
 #include <chrono>
 #include <deque>
-#include <fstream>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -40,8 +40,7 @@ std::string readFile(llvm::StringRef Path) {
   auto B = llvm::MemoryBuffer::getFile(Path);
   if (!B)
     throw std::runtime_error("cannot read " + Path.str());
-  if ((*B)->getBufferSize() > ::neverd::limits::bytecode_tool::
-                                  kBytecodeObserveReadFileBGetBufferSizeLimit)
+  if ((*B)->getBufferSize() > ::neverd::limits::cli::kBytecodeMaxInputBytes)
     throw std::runtime_error("input exceeds 64 MiB");
   return (*B)->getBuffer().str();
 }
@@ -173,10 +172,10 @@ class Observer {
   std::map<uint64_t, const J::Object *> Calls;
   std::map<uint64_t, std::string> InitialMemory;
   J::Array Results;
-  uint64_t MaxSteps = ::neverd::limits::bytecode_tool::kBytecodeObserveMaxSteps,
+  uint64_t MaxSteps = ::neverd::limits::cli::kBytecodeObserveMaxSteps,
            MaxPaths = 32, MaxVisits = 64;
   uint64_t MaxMilliseconds =
-      ::neverd::limits::bytecode_tool::kBytecodeObserveMaxMilliseconds;
+      ::neverd::limits::cli::kBytecodeObserveMaxMilliseconds;
   unsigned Queries = 0;
   std::string InputSHA256;
   std::string ProfileSHA256;
@@ -209,14 +208,12 @@ class Observer {
     // Truncating after rendering is too late for a compact DAG whose printed
     // tree is exponential. Keep identity and width without expanding it.
     if (C.readabilityCost(R) >
-        ::neverd::limits::bytecode_tool::
-            kBytecodeObserveDescribeCReadabilityCostRLimit)
+        ::neverd::limits::cli::kBytecodeObserveDescribeCReadabilityCostRLimit)
       return J::Object{{"expression_ref", R.index()},
                        {"bits", C.width(R)},
                        {"rendering_omitted", "expression budget"}};
     auto S = C.toString(R);
-    if (S.size() >
-        ::neverd::limits::bytecode_tool::kBytecodeObserveDescribeSSizeLimit)
+    if (S.size() > ::neverd::limits::cli::kBytecodeObserveDescribeSSizeLimit)
       S = S.substr(0, 300) + "...";
     return J::Object{{"expression", S}};
   }
@@ -225,8 +222,7 @@ class Observer {
     auto &C = P.State.context();
     std::string S;
     for (unsigned I = 0;
-         I < ::neverd::limits::bytecode_tool::kBytecodeObserveStringILimit;
-         ++I) {
+         I < ::neverd::limits::cli::kBytecodeObserveStringILimit; ++I) {
       if (Address > UINT64_MAX - I)
         return {};
       auto N = value(C, P.State.load(C.mkConst(64, Address + I), 1));
@@ -251,8 +247,8 @@ class Observer {
       return {};
     std::string Text;
     for (; Offset < I->second.size() &&
-           Text.size() < ::neverd::limits::bytecode_tool::
-                             kBytecodeObserveInputStringTextSizeLimit;
+           Text.size() <
+               ::neverd::limits::cli::kBytecodeObserveInputStringTextSizeLimit;
          ++Offset) {
       unsigned char B = I->second[Offset];
       if (!B)
@@ -269,13 +265,12 @@ class Observer {
     solver::SolverOptions O;
     O.BuildModel = false;
     O.Sat.MaxConflicts =
-        ::neverd::limits::bytecode_tool::kBytecodeObserveFeasibleMaxConflicts;
-    O.Sat.MaxPropagations = ::neverd::limits::bytecode_tool::
-        kBytecodeObserveFeasibleMaxPropagations;
+        ::neverd::limits::cli::kBytecodeObserveFeasibleMaxConflicts;
+    O.Sat.MaxPropagations =
+        ::neverd::limits::cli::kBytecodeObserveFeasibleMaxPropagations;
     O.Sat.MaxWatchVisits =
-        ::neverd::limits::bytecode_tool::kBytecodeObserveFeasibleMaxWatchVisits;
-    O.Blast.MaxGates =
-        ::neverd::limits::bytecode_tool::kBytecodeObserveFeasibleMaxGates;
+        ::neverd::limits::cli::kBytecodeObserveFeasibleMaxWatchVisits;
+    O.Blast.MaxGates = ::neverd::limits::cli::kBytecodeObserveFeasibleMaxGates;
     ++Queries;
     auto R = solver::checkSat(C, Pred, nullptr, O);
     if (R == solver::SatResult::Invalid)
@@ -497,8 +492,9 @@ class Observer {
   bool applyMemoryEffect(Path &P, const J::Object &Spec, const LowOp &Op) {
     auto &C = P.State.context();
     auto Count = value(C, readRegister(P, field(Spec, "size_register")));
-    if (!Count || *Count > ::neverd::limits::bytecode_tool::
-                               kBytecodeObserveApplyMemoryEffectCountLimit)
+    if (!Count ||
+        *Count >
+            ::neverd::limits::cli::kBytecodeObserveApplyMemoryEffectCountLimit)
       return false;
     auto Destination = readRegister(P, field(Spec, "destination_register"));
     auto Kind = Spec.getString("continuation");
@@ -582,8 +578,8 @@ public:
         const auto &O = object(V);
         auto Bytes = readFile(textField(O, "path"));
         auto Address = field(O, "address");
-        if (Bytes.size() > ::neverd::limits::bytecode_tool::
-                               kBytecodeObserverBytesSizeLimit ||
+        if (Bytes.size() >
+                ::neverd::limits::cli::kBytecodeObserverBytesSizeLimit ||
             Address > UINT64_MAX - Bytes.size())
           throw std::runtime_error("invalid memory seed");
         auto Next = InitialMemory.lower_bound(Address);
@@ -630,17 +626,14 @@ public:
     if (auto *V = config().get("max_milliseconds"))
       MaxMilliseconds = number(*V);
     if (!MaxSteps ||
-        MaxSteps >
-            ::neverd::limits::bytecode_tool::kBytecodeObserverMaxStepsLimit ||
+        MaxSteps > ::neverd::limits::cli::kBytecodeObserverMaxStepsLimit ||
         !MaxPaths ||
-        MaxPaths >
-            ::neverd::limits::bytecode_tool::kBytecodeObserverMaxPathsLimit ||
+        MaxPaths > ::neverd::limits::cli::kBytecodeObserverMaxPathsLimit ||
         !MaxVisits ||
-        MaxVisits >
-            ::neverd::limits::bytecode_tool::kBytecodeObserverMaxVisitsLimit ||
+        MaxVisits > ::neverd::limits::cli::kBytecodeObserverMaxVisitsLimit ||
         !MaxMilliseconds ||
-        MaxMilliseconds > ::neverd::limits::bytecode_tool::
-                              kBytecodeObserverMaxMillisecondsLimit)
+        MaxMilliseconds >
+            ::neverd::limits::cli::kBytecodeObserverMaxMillisecondsLimit)
       throw std::runtime_error("analysis budget out of range");
     if (auto *A = config().getArray("calls"))
       for (auto &V : *A) {
@@ -687,8 +680,8 @@ public:
             break;
           }
           if (++P.Steps > MaxSteps || ++Steps > MaxSteps * 4 ||
-              C.numNodes() > ::neverd::limits::bytecode_tool::
-                                 kBytecodeObserveRunCNumNodesLimit) {
+              C.numNodes() >
+                  ::neverd::limits::cli::kBytecodeObserveRunCNumNodesLimit) {
             Stop = "step_or_expression_budget";
             break;
           }
@@ -713,7 +706,7 @@ public:
               }
               if (Functions.count(*Target)) {
                 if (P.Frames.size() ==
-                    ::neverd::limits::bytecode_tool::
+                    ::neverd::limits::cli::
                         kBytecodeObserveRunPFramesSizeLimit) {
                   Stop = "call_depth_budget";
                   break;
@@ -757,7 +750,7 @@ public:
                     break;
                   }
                   if (P.Frames.size() ==
-                      ::neverd::limits::bytecode_tool::
+                      ::neverd::limits::cli::
                           kBytecodeObserveRunPFramesSizeLimit) {
                     Stop = "call_depth_budget";
                     break;
@@ -857,7 +850,7 @@ public:
                                   describe(C, Exec.operandValue(Op.Inputs[0])))
                         .str();
                 if (SymbolFlows.size() <
-                        ::neverd::limits::bytecode_tool::
+                        ::neverd::limits::cli::
                             kBytecodeObserveRunSymbolFlowsSizeLimit &&
                     SeenSymbolFlows.insert(Key).second)
                   SymbolFlows.push_back(std::move(Flow));
@@ -970,7 +963,7 @@ std::string commentText(llvm::StringRef Text) {
   std::string Out;
   for (size_t I = 0;
        I < Text.size() &&
-       I < ::neverd::limits::bytecode_tool::kBytecodeObserveCommentTextILimit;
+       I < ::neverd::limits::cli::kBytecodeObserveCommentTextILimit;
        ++I) {
     unsigned char C = Text[I];
     if (C == '*' && I + 1 < Text.size() && Text[I + 1] == '/')
@@ -1021,8 +1014,7 @@ std::string annotate(llvm::StringRef Source, const J::Value &Report) {
             }
         if (auto N = Call.getInteger("prior_opaque_calls"); N && *N)
           Line += " [after abstracted calls]";
-        if (Seen.size() <
-                ::neverd::limits::bytecode_tool::kMaxAnnotatedCallComments &&
+        if (Seen.size() < ::neverd::limits::cli::kMaxAnnotatedCallComments &&
             Seen.insert(Line).second)
           Text += commentText(Line) + "\n";
       }
@@ -1035,8 +1027,8 @@ std::string annotate(llvm::StringRef Source, const J::Value &Report) {
                              llvm::formatv("{0}", J::Value(*String)).str();
           if (S.getString("provenance") == "initial_image_reference")
             Line += " [initial image reference only]";
-          if (Seen.size() < ::neverd::limits::bytecode_tool::
-                                kMaxAnnotatedEvidenceComments &&
+          if (Seen.size() <
+                  ::neverd::limits::cli::kMaxAnnotatedEvidenceComments &&
               Seen.insert(Line).second)
             Text += commentText(Line) + "\n";
         }
@@ -1061,41 +1053,38 @@ std::string annotate(llvm::StringRef Source, const J::Value &Report) {
   }
   return Out;
 }
+
 } // namespace
 
-int main(int Argc, char **Argv) {
-  if (Argc == 5 && llvm::StringRef(Argv[1]) == "--annotate-c") {
-    try {
-      auto Source = annotate(readFile(Argv[2]), parse(readFile(Argv[3])));
-      std::ofstream Out(Argv[4], std::ios::binary);
-      Out << Source;
-      Out.close();
-      if (!Out)
-        throw std::runtime_error("output write failed");
-      return 0;
-    } catch (const std::exception &E) {
-      llvm::errs() << E.what() << '\n';
-      return 1;
-    }
-  }
-  if (Argc != 6) {
-    llvm::errs() << "usage: neverd-bytecode-observe code.bin profile.json "
-                    "functions.json inputs.json output.json\n";
-    llvm::errs() << "   or: neverd-bytecode-observe --annotate-c source.c "
+int neverd::cli::runBytecodeObserve() {
+  if (BytecodeObserveFiles.size() != (BytecodeObserveAnnotateC ? 3u : 5u)) {
+    llvm::errs() << "usage: neverd bytecode-observe code.bin profile.json "
+                    "functions.json inputs.json output.json\n"
+                    "   or: neverd bytecode-observe --annotate-c source.c "
                     "observations.json annotated.c\n";
     return 2;
   }
   try {
-    Observer O(readFile(Argv[1]), readFile(Argv[2]), parse(readFile(Argv[3])),
-               parse(readFile(Argv[4])));
+    if (BytecodeObserveAnnotateC) {
+      auto Source = annotate(readFile(BytecodeObserveFiles[0]),
+                             parse(readFile(BytecodeObserveFiles[1])));
+      return writeCommandOutput(BytecodeObserveFiles[2], Source) ? 0 : 1;
+    }
+    Observer O(readFile(BytecodeObserveFiles[0]),
+               readFile(BytecodeObserveFiles[1]),
+               parse(readFile(BytecodeObserveFiles[2])),
+               parse(readFile(BytecodeObserveFiles[3])));
     O.run();
-    std::ofstream Out(Argv[5]);
-    Out << llvm::formatv("{0:2}", O.result()).str() << '\n';
-    if (!Out)
-      throw std::runtime_error("output write failed");
+    auto Result = O.result();
+    return writeCommandOutput(BytecodeObserveFiles[4],
+                              [&](llvm::raw_ostream &Out) {
+                                Out << llvm::formatv("{0:2}", Result) << '\n';
+                                return true;
+                              })
+               ? 0
+               : 1;
   } catch (const std::exception &E) {
     llvm::errs() << E.what() << '\n';
     return 1;
   }
-  return 0;
 }

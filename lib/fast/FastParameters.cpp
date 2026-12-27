@@ -417,6 +417,13 @@ void ParameterReads::widths(
   };
   for (Value Whole : Values.lowEntryReads())
     Opens(Values.node(Whole).A);
+  // And so is one read by arithmetic something takes only the low bytes of.
+  for (Value Of : Values.lowArithmetic())
+    if (const uint64_t Leaves = Flow->leaves(Of))
+      for (uint32_t Cell : Registers.IntegerArguments)
+        if (const unsigned Index = Flow->indexOf(Cell);
+            Index < 64 && ((Leaves >> Index) & 1))
+          Opens(Cell);
   // The registers something reads the low bytes of: the others that are
   // looked at below are read whole by whatever reads them.
   uint64_t LowMask = OpenMask;
@@ -649,6 +656,20 @@ void ParameterReads::widths(
             Shown[N.A] |= static_cast<uint8_t>(N.Size << 1);
           break;
         }
+        // The low bytes of a sum come of the low bytes of its terms, which C
+        // computes in a type no narrower than an int.
+        if (!(Marks & Whole) && ValueGraph::lowOfLow(N.Opcode)) {
+          const auto Low = [&](Value X) {
+            if (X != NoValue && (Flow->leaves(X) & OpenMask & LowMask))
+              Shown[X] |= 4 << 1;
+          };
+          Low(N.A);
+          if (N.Opcode == NdOp::INT_LEFT)
+            Mark(N.B);
+          else
+            Low(N.B);
+          break;
+        }
         Mark(N.A);
         Mark(N.B);
         Mark(N.C);
@@ -691,8 +712,296 @@ uint64_t ParameterReads::places(const Candidate &W, bool &Unplaced) const {
   return Mask;
 }
 
+/// Reads \p V as a number of times some other value, and that value.
+static std::pair<Value, uint64_t> multipleOf(const ValueGraph &Values, Value V,
+                                             unsigned Depth = 0) {
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Operation || N.B == NoValue ||
+      Depth == fast::limits::kMaxStrideDepth)
+    return {V, 1};
+  if (N.Opcode == NdOp::INT_MULT || N.Opcode == NdOp::INT_LEFT) {
+    const std::optional<uint64_t> By = Values.asConstant(N.B);
+    if (!By || (N.Opcode == NdOp::INT_LEFT && *By >= 64))
+      return {V, 1};
+    const auto [Of, Times] = multipleOf(Values, N.A, Depth + 1);
+    return {Of, N.Opcode == NdOp::INT_MULT ? Times * *By : Times << *By};
+  }
+  if (N.Opcode == NdOp::INT_ADD || N.Opcode == NdOp::INT_SUB) {
+    const auto [Left, Lefts] = multipleOf(Values, N.A, Depth + 1);
+    const auto [Right, Rights] = multipleOf(Values, N.B, Depth + 1);
+    if (Left == Right)
+      return {Left,
+              N.Opcode == NdOp::INT_ADD ? Lefts + Rights : Lefts - Rights};
+  }
+  return {V, 1};
+}
+
+std::optional<ElementAddress>
+fast::elementAddress(const ValueGraph &Values, Value Address,
+                     llvm::function_ref<unsigned(Value)> Width,
+                     llvm::function_ref<bool(Value)> Opaque) {
+  if (Width(Address))
+    return ElementAddress{Address};
+  // The terms of the sum the address is: the pointer, the bytes of the
+  // elements counted, and a number of bytes.
+  ElementAddress At;
+  unsigned Size = 0;
+  Value Scaled = NoValue;
+  uint64_t Bytes = 0;
+  llvm::SmallVector<Value, 4> Terms{Address};
+  for (unsigned Looked = 0; !Terms.empty(); ++Looked) {
+    const Value Term = Terms.pop_back_val();
+    const ValueNode &N = Values.node(Term);
+    if (Looked == fast::limits::kMaxAddressTerms) {
+      return std::nullopt;
+    } else if (const unsigned Each = Width(Term)) {
+      if (At.Base != NoValue)
+        return std::nullopt;
+      At.Base = Term;
+      Size = Each;
+    } else if (Values.isConstant(Term)) {
+      if (N.Size > 8 || N.Aux != ValueGraph::NotAddress)
+        return std::nullopt;
+      Bytes += static_cast<uint64_t>(Values.signedConstant(Term));
+    } else if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+               N.B != NoValue && !Opaque(Term)) {
+      Terms.push_back(N.A);
+      Terms.push_back(N.B);
+    } else if (Scaled == NoValue) {
+      Scaled = Term;
+    } else {
+      return std::nullopt;
+    }
+  }
+  const int64_t Distance = static_cast<int64_t>(Bytes);
+  if (At.Base == NoValue || Distance % int64_t(Size) != 0)
+    return std::nullopt;
+  At.Distance = Distance / int64_t(Size);
+  if (Scaled == NoValue || Size == 1) {
+    At.Index = Scaled;
+    return At;
+  }
+  // As many bytes as so many elements take.
+  const ValueNode &By = Values.node(Scaled);
+  if (By.Kind != ValueKind::Operation || By.B == NoValue || Opaque(Scaled))
+    return std::nullopt;
+  const std::optional<uint64_t> Factor = Values.asConstant(By.B);
+  if (!Factor ||
+      !(By.Opcode == NdOp::INT_MULT ? *Factor == Size
+        : By.Opcode == NdOp::INT_LEFT
+            ? llvm::isPowerOf2_32(Size) && *Factor == llvm::Log2_32(Size)
+            : false))
+    return std::nullopt;
+  At.Index = By.A;
+  return At;
+}
+
+void ParameterReads::addElement(Candidate &W, const MemoryAccess &Access,
+                                Value Read) {
+  if (W.Element == Candidate::Unlike)
+    return;
+  std::optional<ElementAddress> At;
+  if (Access.Size > 1)
+    At = elementAddress(
+        Values, Access.Address,
+        [&](Value V) { return V == Read ? unsigned(Access.Size) : 0u; },
+        [](Value) { return false; });
+  // Code may name the number of elements before those counted in the count
+  // itself, as wide as an address: `(uint64_t)i + 8`.
+  Value Index = At ? At->Index : NoValue;
+  int64_t Distance = At ? At->Distance : 0;
+  if (Index != NoValue)
+    if (const ValueNode &N = Values.node(Index);
+        N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+        N.B != NoValue && Values.isConstant(N.B)) {
+      Distance += Values.signedConstant(N.B);
+      Index = N.A;
+    }
+  // Counted by a number of them at a time, the elements are records of that
+  // many: `x * 3` numbers beside each other for each x.
+  if (Index != NoValue && multipleOf(Values, Index).second != 1)
+    At = std::nullopt;
+  W.reaches(Access.Size, Access.Size == 1 || At);
+  if (!At)
+    return;
+  // Elements that only start further on are those of an array a record holds.
+  const bool Counted = Index != NoValue;
+  W.Array |= Counted && Distance <= 0;
+  W.Beside |= Counted ? Distance > 0 : Distance != 0;
+  Elements.push_back({Access.Data, &W, Access.Written});
+}
+
+void ElementFact::add(const ElementFact &Other, unsigned AddressBytes) {
+  if (Of == Unlike)
+    return;
+  if (Of == None || Other.Of == None) {
+    const bool Further =
+        (Of == None && Beside) || (Other.Of == None && Other.Beside);
+    if (Of == None)
+      *this = Other;
+    // A word as wide as an address may be the first of several pointers, the
+    // next of which code passes on in the same way.
+    if (Further && (bytes() != AddressBytes || isFloating()))
+      Beside = true;
+    return;
+  }
+  if (Other.bytes() != bytes()) {
+    *this = Unlike;
+    return;
+  }
+  // Of two of one width a floating one says more.
+  Of = std::max(Of, Other.Of);
+  Array |= Other.Array;
+  Beside |= Other.Beside;
+  Strings |= Other.Strings;
+  Others |= Other.Others;
+  Pointers |= Other.Pointers;
+}
+
+ElementFact ParameterReads::Candidate::told(unsigned Words,
+                                            unsigned AddressBytes) const {
+  if (Element <= 1) {
+    ElementFact At;
+    At.Beside = Further;
+    return At;
+  }
+  if (Element == Unlike)
+    return ElementFact::Unlike;
+  ElementFact At = Element == 2 ? ElementFact::Integer2
+                   : Element == 4
+                       ? Floating ? ElementFact::Float4 : ElementFact::Integer4
+                   : Floating ? ElementFact::Float8
+                              : ElementFact::Integer8;
+  At.Array = Array;
+  At.Beside = Beside || (Further && (Element != AddressBytes || Floating));
+  At.Strings =
+      (Words & (ParameterFact::ReadsByte | ParameterFact::IsString)) != 0;
+  At.Others = (Words & ParameterFact::ReadsOther) != 0;
+  At.Pointers =
+      (Words & (ParameterFact::IsBase | ParameterFact::IsPointer)) != 0;
+  return At;
+}
+
+void ParameterReads::Candidate::addTold(const ElementFact &Told) {
+  if (Told.Of == ElementFact::None) {
+    Further |= Told.Beside;
+    return;
+  }
+  reaches(Told.bytes(), Told.Of != ElementFact::Unlike);
+  Array |= Told.Array;
+  Beside |= Told.Beside;
+  Floating |= Told.isFloating();
+  Words |= (Told.Strings ? ParameterFact::ReadsByte : 0) |
+           (Told.Others ? ParameterFact::ReadsOther : 0) |
+           (Told.Pointers ? ParameterFact::IsPointer : 0);
+}
+
+ParameterReads::Candidate *ParameterReads::word(Value V) const {
+  if (Values.node(V).Kind != ValueKind::Load)
+    return nullptr;
+  const auto Known = llvm::lower_bound(
+      ReadWords, V, [](const auto &Each, Value V) { return Each.first < V; });
+  return Known != ReadWords.end() && Known->first == V ? Known->second
+                                                       : nullptr;
+}
+
+bool ParameterReads::words(llvm::ArrayRef<Candidate> Of,
+                           llvm::MutableArrayRef<Candidate> Words,
+                           llvm::function_ref<bool(const Candidate &)> May,
+                           llvm::function_ref<uint8_t(Value)> Uses,
+                           llvm::ArrayRef<MemoryAccess> Accesses,
+                           llvm::ArrayRef<uint8_t> LeftOut) {
+  ReadWords.clear();
+  bool Any = false;
+  for (const Element &Each : Elements) {
+    if (!May(*Each.Of))
+      continue;
+    Any = true;
+    Candidate &Word = Words[Each.Of - Of.begin()];
+    if (Each.Written)
+      Word.Seen |= Uses(Each.Data);
+    else
+      ReadWords.emplace_back(Each.Data, &Word);
+  }
+  if (!ReadWords.empty()) {
+    llvm::sort(ReadWords, llvm::less_first());
+    reached(Words, [&](Value V) { return word(V); }, Accesses, LeftOut);
+  }
+  return Any;
+}
+
+void ParameterReads::floatingElements(llvm::MutableArrayRef<Candidate> Of) {
+  const auto Asks = [](const Candidate &W) {
+    return W.Element == 4 || W.Element == 8;
+  };
+  if (llvm::none_of(Of, Asks))
+    return;
+  // How the function's operations take each element they read, or make it. A
+  // constant written there is one value with every other use of its number,
+  // which say nothing of it.
+  enum : uint8_t { AsFloat = 1, AsInteger = 2 };
+  const auto IsConstant = [&](Value V) {
+    return V == NoValue || Values.isConstant(V);
+  };
+  llvm::SmallVector<std::pair<Value, uint8_t>, 16> Data;
+  for (const Element &Each : Elements)
+    if (!IsConstant(Each.Data) && Asks(*Each.Of))
+      Data.push_back({Each.Data, 0});
+  llvm::sort(Data);
+  const auto Known = [&](Value V) {
+    return llvm::lower_bound(
+        Data, V, [](const auto &Each, Value V) { return Each.first < V; });
+  };
+  // By the low bits of a value: most are none of them.
+  uint64_t MayBe = 0;
+  const auto Bit = [](Value V) { return uint64_t(1) << (V % 64); };
+  for (const auto &[V, How] : Data)
+    MayBe |= Bit(V);
+  const auto Takes = [&](Value V, uint8_t How) {
+    if (!(MayBe & Bit(V)))
+      return;
+    if (const auto At = Known(V); At != Data.end() && At->first == V)
+      At->second |= How;
+  };
+  bool Any = false;
+  const llvm::ArrayRef<ValueNode> Nodes = Values.nodes();
+  for (Value V = 1; V < Nodes.size(); ++V) {
+    const ValueNode &N = Nodes[V];
+    if (N.Kind != ValueKind::Operation)
+      continue;
+    // One of constants alone, as code clears the x87 stack with, says
+    // nothing.
+    const uint8_t Numbers = numbersOf(N.Opcode);
+    if (!Numbers || (IsConstant(N.A) && IsConstant(N.B) && IsConstant(N.C)))
+      continue;
+    if (Numbers & ProducesFloat)
+      Takes(V, AsFloat);
+    if (Numbers & (ReadsFloat | ReadsInteger)) {
+      const uint8_t How = Numbers & ReadsFloat ? AsFloat : AsInteger;
+      Takes(N.A, How);
+      Takes(N.B, How);
+      Takes(N.C, How);
+    }
+    Any |= (Numbers & (ProducesFloat | ReadsFloat)) != 0;
+  }
+  // Without such an operation none of the function's numbers is floating.
+  if (!Any)
+    return;
+  llvm::SmallVector<const Candidate *, kParameterFacts> Integers;
+  for (const Element &Each : Elements)
+    if (!IsConstant(Each.Data) && Asks(*Each.Of)) {
+      const uint8_t How = Known(Each.Data)->second;
+      Each.Of->Floating |= (How & AsFloat) != 0;
+      if (How & AsInteger)
+        Integers.push_back(Each.Of);
+    }
+  for (Candidate &W : Of)
+    if (Asks(W) && !W.Floating && !llvm::is_contained(Integers, &W))
+      W.Element = Candidate::Unlike;
+}
+
 void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
-                              std::vector<std::pair<Value, uint8_t>> &Out) {
+                              std::vector<MemoryAccess> &Out) {
   Out.clear();
   findHomes();
   uint64_t Mask = 0;
@@ -709,13 +1018,13 @@ void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
   for (const Statement &S : Body->Statements)
     if (S.Kind == StatementKind::Store && S.Space == 0 &&
         !Values.isStack(S.A) && Reads(S.A))
-      Out.emplace_back(S.A, S.Size);
+      Out.push_back({S.A, S.B, static_cast<uint8_t>(S.Size), true});
   if (!(Flow->loadLeaves() & Mask) && Homes.empty())
     return;
   for (const Value V : Values.loads())
     if (const ValueNode &N = Values.node(V);
         N.Aux == 0 && !Values.isStack(N.A) && Reads(N.A))
-      Out.emplace_back(N.A, N.Size);
+      Out.push_back({N.A, V, N.Size, false});
 }
 
 DeclaredResult ParameterReads::declaredResult(Value V) const {
@@ -1014,18 +1323,19 @@ bool ParameterReads::isNumber(Value Asked) {
   return Is;
 }
 
+bool ParameterReads::isImageAddress(Value V) const {
+  const ValueNode &N = Values.node(V);
+  return N.Kind == ValueKind::Constant &&
+         (N.Aux != ValueGraph::NotAddress ||
+          (Image.containsVA(Values.constantBits(V)) && !Image.containsVA(0)));
+}
+
 void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
-                           llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
+                           llvm::ArrayRef<MemoryAccess> Accesses,
                            llvm::ArrayRef<uint32_t> Stores,
                            llvm::ArrayRef<uint8_t> LeftOut) {
   if (Slots.empty())
     return;
-  enum : uint8_t {
-    Byte = ParameterFact::ReadsByte,
-    Other = ParameterFact::ReadsOther,
-    Based = ParameterFact::IsBase,
-    Indexed = ParameterFact::IsIndex,
-  };
   // The values stored whole in a slot, which the text reads as the slot
   // where they are read after the store. Slots and stores are few: a list
   // is looked through faster than a table.
@@ -1034,13 +1344,6 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
       if (W.Home == Offset)
         return &W;
     return nullptr;
-  };
-  const auto Image = [&](Value V) {
-    const ValueNode &N = Values.node(V);
-    return N.Kind == ValueKind::Constant &&
-           (N.Aux != ValueGraph::NotAddress ||
-            (this->Image.containsVA(Values.constantBits(V)) &&
-             !this->Image.containsVA(0)));
   };
   // A value stored in the slot is read as it wherever it is read, for it is
   // the same address there: but a number is no address, and the same
@@ -1052,47 +1355,85 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
   for (const uint32_t I : Stores)
     if (const Statement &S = Body->Statements[I];
         !(I < LeftOut.size() && LeftOut[I]) &&
-        (!Values.isConstant(S.B) || Image(S.B)))
+        (!Values.isConstant(S.B) || isImageAddress(S.B)))
       if (Candidate *W = Home(Values.stackOffset(S.A))) {
         StoredIn.emplace_back(S.B, W);
         MayBeStored |= Bit(S.B);
         W->Seen |= givenResult(S.B);
       }
   // The slot whose variable the text names \p V as: a read of the slot,
-  // or a value stored in it.
+  // or a value stored in it, as one read from memory is.
   const auto SlotOf = [&](Value V) -> Candidate * {
-    const ValueNode &N = Values.node(V);
-    if (N.Kind == ValueKind::Load)
-      return N.Aux == 0 && N.Size == Registers.AddressBytes &&
-                     Values.isStack(N.A)
-                 ? Home(Values.stackOffset(N.A))
-                 : nullptr;
+    if (const ValueNode &N = Values.node(V);
+        N.Kind == ValueKind::Load && N.Aux == 0 &&
+        N.Size == Registers.AddressBytes && Values.isStack(N.A))
+      if (Candidate *W = Home(Values.stackOffset(N.A)))
+        return W;
     if (MayBeStored & Bit(V))
       for (const auto &[Stored, W] : StoredIn)
         if (Stored == V)
           return W;
     return nullptr;
   };
-  // Memory read or written at a slot's variable, a number of bytes from it,
-  // or a variable number of elements from it, is what it points to; added
-  // to an address of the image it is an index into what lies there.
-  for (const auto &[Address, Size] : Accesses) {
-    Candidate *W = SlotOf(Address);
+  reached(Slots, SlotOf, Accesses, LeftOut);
+}
+
+template <typename NamedFn>
+void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
+                             NamedFn Named,
+                             llvm::ArrayRef<MemoryAccess> Accesses,
+                             llvm::ArrayRef<uint8_t> LeftOut) {
+  enum : uint8_t {
+    Byte = ParameterFact::ReadsByte,
+    Other = ParameterFact::ReadsOther,
+    Based = ParameterFact::IsBase,
+    Indexed = ParameterFact::IsIndex,
+  };
+  // Memory read or written at a variable, a number of bytes from it, or a
+  // variable number of elements from it, is what it points to; added to an
+  // address of the image it is an index into what lies there.
+  for (const MemoryAccess &Access : Accesses) {
+    const Value Address = Access.Address;
+    const unsigned Size = Access.Size;
+    Candidate *W = Named(Address);
+    // What of the address is read as the variable.
+    Value Read = Address;
     // Whether the address is more than a number of bytes from it.
     bool Counted = !W;
     if (const ValueNode &Sum = Values.node(Address);
         !W && Sum.Kind == ValueKind::Operation && Sum.Opcode == NdOp::INT_ADD &&
         Sum.B != NoValue) {
-      Candidate *Left = SlotOf(Sum.A), *Right = SlotOf(Sum.B);
-      // Of the variables of two slots one that is a number counts from the
-      // other.
+      Candidate *Left = Named(Sum.A), *Right = Named(Sum.B);
+      // Of two variables one that is a number counts from the other.
       if (Left && Right && isNumber(Sum.A) != isNumber(Sum.B))
         (isNumber(Sum.A) ? Left : Right) = nullptr;
-      if ((Left != nullptr) == (Right != nullptr))
+      if ((Left != nullptr) == (Right != nullptr)) {
+        // In a longer sum it is no more than one of the terms: what lies
+        // there is an element of it, or nothing said of it is.
+        llvm::SmallVector<Value, 8> Terms;
+        const auto Look = [&](Value Term, Candidate *In) {
+          if (In) {
+            addElement(*In, Access, Term);
+          } else if (const ValueNode &N = Values.node(Term);
+                     N.Kind == ValueKind::Operation &&
+                     N.Opcode == NdOp::INT_ADD && N.B != NoValue) {
+            Terms.push_back(N.A);
+            Terms.push_back(N.B);
+          }
+        };
+        Look(Sum.A, Left);
+        Look(Sum.B, Right);
+        for (unsigned Looked = 2;
+             !Terms.empty() && Looked != limits::kMaxAddressTerms; ++Looked) {
+          const Value Term = Terms.pop_back_val();
+          Look(Term, Named(Term));
+        }
         continue;
+      }
       W = Left ? Left : Right;
+      Read = Left ? Sum.A : Sum.B;
       const Value Beside = Left ? Sum.B : Sum.A;
-      if (Image(Beside)) {
+      if (isImageAddress(Beside)) {
         W->Seen |= Indexed;
         continue;
       }
@@ -1105,8 +1446,10 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         }
         W->Seen |= Based;
         Counted = false;
-      } else if (!Values.isConstant(Beside) && !isNumber(Beside)) {
-        continue;
+      } else if (!Values.isConstant(Beside)) {
+        if (!isNumber(Beside))
+          continue;
+        W->Seen |= Based;
       }
     } else if (W) {
       W->Seen |= Based;
@@ -1114,20 +1457,26 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
     if (W) {
       W->Seen |= Size == 1 ? Byte : Other;
       W->Indexed |= Size == 1 && Counted;
+      addElement(*W, Access, Read);
     }
   }
-  // What each destination a slot's variable is passed to does with it, as
-  // the facts know it.
-  llvm::SmallVector<uint8_t, 16> Told(Slots.size(), 0);
+  askDestinations(Variables, Named,
+                  [&](uint32_t I) { return I < LeftOut.size() && LeftOut[I]; });
+}
+
+template <typename NamedFn, typename SkippedFn>
+void ParameterReads::askDestinations(llvm::MutableArrayRef<Candidate> Variables,
+                                     NamedFn Named, SkippedFn Skipped) {
+  llvm::SmallVector<ToldUses, 16> Told(Variables.size());
   const auto Tell = llvm::scope_exit([&] {
-    for (size_t K = 0; K != Slots.size(); ++K)
-      addTold(Slots[K], Told[K]);
+    for (size_t K = 0; K != Variables.size(); ++K)
+      addTold(Variables[K], Told[K]);
   });
   if (!Flow->facts() || Registers.ArgumentsOnStack)
     return;
   const unsigned Integers = Registers.IntegerArguments.size();
   for (uint32_t I : Transfers) {
-    if (I < LeftOut.size() && LeftOut[I])
+    if (Skipped(I))
       continue;
     const Statement &S = Body->Statements[I];
     const llvm::ArrayRef<Value> Operands = Body->operands(S);
@@ -1137,29 +1486,44 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
     std::array<uint8_t, kParameterFacts> Formatted{};
     for (unsigned K = 0;
          K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
-      Candidate *W = SlotOf(Operands[K]);
+      Candidate *W = Named(Operands[K]);
+      // What the destination is passed may be the address of what lies a
+      // number of bytes further on.
+      bool Further = false;
+      if (const ValueNode &N = Values.node(Operands[K]);
+          !W && N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+          N.B != NoValue && Values.isConstant(N.B) &&
+          Values.node(N.B).Aux == ValueGraph::NotAddress) {
+        W = Named(N.A);
+        Further = true;
+      }
       if (!W)
         continue;
       if (!Asked) {
         Asked = true;
-        if ((Callee = destination(S))) {
-          Listed = Settled ? Flow->listed(S) : Flow->passed(S);
+        Callee = destination(S);
+        Listed = Settled ? Flow->listed(S) : Flow->passed(S);
+        if (Callee)
           Formatted = formatUses(S, *Callee);
-        }
       }
-      if (!Callee)
-        break;
-      if ((Listed >> K) & 1)
-        Told[W - Slots.begin()] |= Callee->Parameters[K].Uses | Formatted[K];
+      if (!((Listed >> K) & 1))
+        continue;
+      if (Further) {
+        W->Further = true;
+      } else if (Callee) {
+        ToldUses &By = Told[W - Variables.begin()];
+        By.Uses |= Callee->Parameters[K].Uses | Formatted[K];
+        By.At.add(Callee->Parameters[K].At, Registers.AddressBytes);
+      }
     }
   }
 }
 
-void ParameterReads::pointers(
-    llvm::MutableArrayRef<Candidate> Candidates,
-    llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
-    llvm::ArrayRef<uint8_t> ValueBits, uint8_t MemoryBit,
-    llvm::ArrayRef<uint8_t> LeftOut, bool Records) {
+void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
+                              llvm::ArrayRef<MemoryAccess> Accesses,
+                              llvm::ArrayRef<uint8_t> ValueBits,
+                              uint8_t MemoryBit,
+                              llvm::ArrayRef<uint8_t> LeftOut, bool Records) {
   if (Candidates.empty())
     return;
   findHomes();
@@ -1225,14 +1589,19 @@ void ParameterReads::pointers(
   // Nothing more is asked of one that is no pointer to bytes once nothing
   // more can be told of it: an index is a number whatever else is read
   // through it, and so is one kept in a slot, or one of code whose
-  // addresses say nothing of what holds them.
+  // addresses say nothing of what holds them. But every access has a say in
+  // the width of what lies there.
+  const auto Undecided = [&](const Candidate &W) {
+    return !(W.Seen & Other) ||
+           (!(W.Seen & Indexed) && W.Element != Candidate::Unlike);
+  };
   const auto Settle = [&](Candidate &W) {
-    if (!(W.Seen & Other) || (Records && !W.Kept && !(W.Seen & Indexed)))
+    if (Undecided(W) || (Records && !W.Kept && !(W.Seen & Indexed)))
       return;
     InRegisters &= ~Places(W);
     if (W.Kept)
-      InSlots = llvm::any_of(Candidates, [](const Candidate &Each) {
-        return Each.Kept && !(Each.Seen & Other);
+      InSlots = llvm::any_of(Candidates, [&](const Candidate &Each) {
+        return Each.Kept && Undecided(Each);
       });
   };
   // The values memory is reached at by themselves, or a number of bytes
@@ -1303,7 +1672,9 @@ void ParameterReads::pointers(
   // what it points to: a byte, or something else. More than a byte at the
   // sum of two of them, or anything at one of more terms than are looked at,
   // says of each only that it is no plain pointer to bytes.
-  for (const auto &[Address, Size] : Accesses) {
+  for (const MemoryAccess &Access : Accesses) {
+    const Value Address = Access.Address;
+    const unsigned Size = Access.Size;
     if (!MayName(Address))
       continue;
     llvm::SmallVector<Candidate *, 2> Found;
@@ -1355,6 +1726,7 @@ void ParameterReads::pointers(
           First != isNumber(ReadAs[1])) {
         Beside = ReadAs[First ? 0 : 1];
         Found.erase(Found.begin() + (First ? 0 : 1));
+        ReadAs.erase(ReadAs.begin() + (First ? 0 : 1));
         Offsets = false;
       }
     const bool Counted = Beside != NoValue && Terms.empty() &&
@@ -1372,14 +1744,15 @@ void ParameterReads::pointers(
                            : Beside != NoValue && !Counted))
       continue;
     const bool Plain = Terms.empty() && Found.size() == 1 && !Indexes;
-    for (Candidate *W : Found) {
+    for (const auto &[W, Read] : llvm::zip_equal(Found, ReadAs)) {
       if (Indexes)
         W->Seen |= Indexed;
       // Memory at the variable itself, or a number of bytes from it, is
       // what it points to: it is the address, and nothing it is counted
-      // from.
-      if (Plain && Offsets)
+      // from. So it is where all that is added to it is a number.
+      if (Plain && (Offsets || Counted))
         W->Seen |= Based;
+      addElement(*W, Access, Read);
       // In front of what it points to lies nothing of that, as the header an
       // allocator keeps there: it is a pointer, to nothing told.
       if (Records && Plain && Offsets && Distance < 0) {
@@ -1395,48 +1768,13 @@ void ParameterReads::pointers(
       Settle(*W);
     }
   }
-  // What each destination it is passed on to does with it, as far as the
-  // facts know the destination: the routine's own declaration, for a
-  // routine of the C library, and what was settled of its body for a
-  // function of the image.
-  llvm::SmallVector<uint8_t, 16> Told(Candidates.size(), 0);
-  const auto Tell = llvm::scope_exit([&] {
-    for (size_t K = 0; K != Candidates.size(); ++K)
-      addTold(Candidates[K], Told[K]);
-  });
-  if (!Flow->facts() || Registers.ArgumentsOnStack)
-    return;
-  const unsigned Integers = Registers.IntegerArguments.size();
-  for (uint32_t I : Transfers) {
-    const Statement &S = Body->Statements[I];
-    // A block whose statements read none of their registers passes none
-    // of those.
-    if ((!InSlots && !Unplaced && Homes.empty() &&
-         !(Flow->reads(S.Block) & InRegisters)) ||
-        (I < LeftOut.size() && LeftOut[I]))
-      continue;
-    const llvm::ArrayRef<Value> Operands = Body->operands(S);
-    const CalleeFacts *Callee = nullptr;
-    bool Asked = false;
-    uint16_t Listed = 0;
-    std::array<uint8_t, kParameterFacts> Formatted{};
-    for (unsigned K = 0;
-         K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
-      Candidate *W = MayName(Operands[K]) ? Variable(Operands[K]) : nullptr;
-      if (!W)
-        continue;
-      if (!Asked) {
-        Asked = true;
-        if ((Callee = destination(S))) {
-          Listed = Settled ? Flow->listed(S) : Flow->passed(S);
-          Formatted = formatUses(S, *Callee);
-        }
-      }
-      if (!Callee)
-        break;
-      if ((Listed >> K) & 1)
-        Told[W - Candidates.begin()] |=
-            Callee->Parameters[K].Uses | Formatted[K];
-    }
-  }
+  // A block whose statements read none of their registers passes none of
+  // those.
+  askDestinations(
+      Candidates, [&](Value V) { return MayName(V) ? Variable(V) : nullptr; },
+      [&](uint32_t I) {
+        return (!InSlots && !Unplaced && Homes.empty() &&
+                !(Flow->reads(Body->Statements[I].Block) & InRegisters)) ||
+               (I < LeftOut.size() && LeftOut[I]);
+      });
 }

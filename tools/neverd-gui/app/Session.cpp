@@ -1,6 +1,7 @@
 #include "Session.h"
 
 #include "../ResourceLimits.h"
+#include "BytecodeReader.h"
 #include "DiagnosticText.h"
 #include "PluginServices.h"
 #include "ProjectDatabase.h"
@@ -653,6 +654,24 @@ void Session::open(const QString &path, LoadOptions options) {
 }
 
 namespace {
+void rememberFile(const QString &requested) {
+  QSettings store;
+  auto recent = store.value(settings::RecentFiles).toStringList();
+  recent.removeAll(requested);
+  recent.prepend(requested);
+  while (recent.size() > ::neverd::limits::gui::kSessionMaxRecentFiles)
+    recent.removeLast();
+  store.setValue(settings::RecentFiles, recent);
+  // When each was last opened, for the quick start.
+  QVariantMap openedAt;
+  const QVariantMap known = store.value(settings::RecentOpened).toMap();
+  for (const QString &file : recent)
+    if (known.contains(file))
+      openedAt.insert(file, known.value(file));
+  openedAt.insert(requested, QDateTime::currentDateTime());
+  store.setValue(settings::RecentOpened, openedAt);
+}
+
 /// What opening a path needs once databases are unpacked or consulted.
 struct PreparedOpen {
   QString input, database, error;
@@ -761,7 +780,7 @@ PreparedOpen prepareOpen(const QString &requested, const QString &heldInput) {
 } // namespace
 
 void Session::openPending() {
-  if (pendingFile_.isEmpty() || opening_ || !connected_)
+  if (pendingFile_.isEmpty() || opening_ || !connected_ || restartPending_)
     return;
   const auto requested = std::exchange(pendingFile_, {});
   const auto options = std::exchange(pendingOptions_, {});
@@ -770,6 +789,10 @@ void Session::openPending() {
   error_.clear();
   emit message(tr("Loading %1…").arg(QFileInfo(requested).fileName()), 0);
   emit stateChanged();
+  if (options.bytecode != BytecodeKind::None) {
+    openBytecode(requested, options.bytecode);
+    return;
+  }
   auto *watcher = new QFutureWatcher<PreparedOpen>(this);
   connect(watcher, &QFutureWatcherBase::finished, this,
           [this, watcher, requested, options] {
@@ -797,6 +820,35 @@ void Session::openPending() {
       QtConcurrent::run([requested, held = loaded_ ? filePath_ : QString()] {
         return prepareOpen(requested, held);
       }));
+}
+
+void Session::openBytecode(const QString &path, BytecodeKind kind) {
+  // Like a native open this must finish even if view reads are cancelled.
+  BytecodeReader{path, kind, -1, {}}.read(
+      queries_, &reads_,
+      [this, path](const QJsonObject &report, const QString &error) {
+        opening_ = false;
+        if (!pendingFile_.isEmpty()) {
+          openPending();
+          return;
+        }
+        if (!error.isEmpty()) {
+          setError(
+              tr("Cannot open %1: %2").arg(QFileInfo(path).fileName(), error));
+          emit openFailed();
+          return;
+        }
+        // Keep the old image intact until the new document is ready.
+        if (loaded_)
+          closeFile();
+        rememberFile(path);
+        emit message(
+            tr("Opened %1 · %2 · read-only")
+                .arg(QFileInfo(path).fileName(), report["language"].toString()),
+            0);
+        emit bytecodeOpened(path, report);
+        emit stateChanged();
+      });
 }
 
 void Session::sendOpen(const QString &requested, const QString &path,
@@ -906,21 +958,7 @@ void Session::sendOpen(const QString &requested, const QString &path,
                            .toString()
                            .left(12)),
               1);
-        QSettings store;
-        auto recent = store.value(settings::RecentFiles).toStringList();
-        recent.removeAll(requested);
-        recent.prepend(requested);
-        while (recent.size() > ::neverd::limits::gui::kSessionMaxRecentFiles)
-          recent.removeLast();
-        store.setValue(settings::RecentFiles, recent);
-        // When each was last opened, for the quick start.
-        QVariantMap openedAt;
-        const QVariantMap known = store.value(settings::RecentOpened).toMap();
-        for (const QString &file : recent)
-          if (known.contains(file))
-            openedAt.insert(file, known.value(file));
-        openedAt.insert(requested, QDateTime::currentDateTime());
-        store.setValue(settings::RecentOpened, openedAt);
+        rememberFile(requested);
         for (const auto &warning : payload.value("warnings").toArray())
           emit message(warning.toString(), 1);
         if (const auto matches = payload.value("signature_matches");

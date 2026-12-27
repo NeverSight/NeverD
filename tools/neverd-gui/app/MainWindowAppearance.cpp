@@ -320,6 +320,9 @@ void MainWindow::chooseFont() {
   QFontDialog dialog(commandWindow());
   dialog.setOptions(QFontDialog::MonospacedFonts |
                     QFontDialog::DontUseNativeDialog);
+  for (auto *list :
+       dialog.findChildren<QAbstractItemView *>(Qt::FindDirectChildrenOnly))
+    list->setProperty("readPanel", true);
   // The initial font populates the list. Filter it before that happens.
   dialog.setCurrentFont(Theme::instance().codeFont());
   dialog.setWindowTitle(tr("Code font"));
@@ -329,7 +332,6 @@ void MainWindow::chooseFont() {
   auto *buttons = dialog.findChild<QDialogButtonBox *>();
   if (grid && buttons && grid->indexOf(buttons) >= 0) {
     auto *restore = buttons->addButton(QDialogButtonBox::RestoreDefaults);
-    styleCommandButton(*restore, QStringLiteral("undo"));
     connect(restore, &QPushButton::clicked, &dialog,
             [&dialog] { dialog.setCurrentFont(Theme::defaultCodeFont()); });
     const int originalHeight = grid->sizeHint().height();
@@ -346,7 +348,7 @@ void MainWindow::chooseFont() {
     preview->addWidget(sample);
     grid->addLayout(preview, row, 0, 1, -1);
     grid->setRowMinimumHeight(row + 1, config::kWorkbenchStyleDialogSpacing);
-    grid->addWidget(buttons, row + 2, 0, 1, -1);
+    grid->addItem(resetCommandRow(*buttons, *restore), row + 2, 0, 1, -1);
     // Grow by the actual extra height so the lists keep their visible rows.
     const int extraHeight = grid->sizeHint().height() - originalHeight;
     dialog.resize(config::kWorkbenchStyleFontDialogSize +

@@ -13,8 +13,10 @@
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/Wasm/WasmModule.h"
 #include "neverd/model/Artifact.h"
+#include "neverd/pipeline/CILRecovery.h"
 #include "neverd/pipeline/WasmRecovery.h"
 #include "neverd/sdk/NeverDCAPISession.h"
+#include "neverd/support/FilePath.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Error.h"
@@ -25,9 +27,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <string>
+#include <vector>
 
 namespace {
+std::string reportText(llvm::json::Object Report) {
+  std::string Out;
+  llvm::raw_string_ostream(Out) << llvm::json::Value(std::move(Report));
+  return Out;
+}
+
 template <class Build> const char *ownedReport(Build Make) {
   try {
     auto Text = Make();
@@ -94,16 +104,10 @@ const char *neverd_wasm_recover_json_v1(const char *Path, const char *Options,
                                         void *Context) {
   return ownedReport([&] {
     llvm::json::Object Report;
-    const auto Text = [&] {
-      std::string Out;
-      llvm::raw_string_ostream Stream(Out);
-      Stream << llvm::json::Value(std::move(Report));
-      return Out;
-    };
     const auto Failed = [&](std::string Message) {
       Report["ok"] = false;
       Report["error"] = std::move(Message);
-      return Text();
+      return reportText(std::move(Report));
     };
     // {"functions": [name or index, ...], "source": bool}, all optional.
     neverd::WasmRecoveryOptions Recovery;
@@ -197,7 +201,65 @@ const char *neverd_wasm_recover_json_v1(const char *Path, const char *Options,
       Report["source"] = std::move(Result->Source);
     Report["functions"] = std::move(Functions);
     Report["data"] = std::move(Data);
-    return Text();
+    return reportText(std::move(Report));
+  });
+}
+
+const char *neverd_cil_recover_json_v1(const char *Path, const char *Options) {
+  return ownedReport([&] {
+    const auto Failed = [](std::string Message) {
+      return reportText(
+          llvm::json::Object{{"ok", false}, {"error", std::move(Message)}});
+    };
+    std::vector<std::filesystem::path> References;
+    if (Options && *Options) {
+      auto Parsed = llvm::json::parse(Options);
+      if (!Parsed)
+        return Failed("options: " + llvm::toString(Parsed.takeError()));
+      const auto *Object = Parsed->getAsObject();
+      if (!Object)
+        return Failed("options must be a JSON object");
+      for (const auto &[Key, Value] : *Object) {
+        if (Key != "references")
+          return Failed("options: unknown key '" + Key.str() + "'");
+        const auto *Dirs = Value.getAsArray();
+        if (!Dirs)
+          return Failed("options: references must be an array");
+        for (const auto &Dir : *Dirs) {
+          auto Name = Dir.getAsString();
+          if (!Name || Name->empty() || Name->contains('\0'))
+            return Failed("options: each reference must be a directory path");
+          References.push_back(neverd::pathFromUTF8(*Name));
+        }
+      }
+    }
+    auto Buffer = llvm::MemoryBuffer::getFile(Path ? Path : "",
+                                              /*IsText=*/false,
+                                              /*RequiresNullTerminator=*/false);
+    if (!Buffer)
+      return Failed(Buffer.getError().message());
+    if ((*Buffer)->getBufferSize() >
+        neverd::limits::loader::kMaxCILAssemblyBytes)
+      return Failed("larger than the assembly size NeverD reads");
+    auto Result = neverd::recoverCILSource(
+        llvm::arrayRefFromStringRef((*Buffer)->getBuffer()), References);
+    if (!Result)
+      return Failed(llvm::toString(Result.takeError()));
+    llvm::json::Array Methods;
+    for (const auto &M : Result->Methods) {
+      llvm::json::Object Item{
+          {"name", M.Name},
+          {"full_name", M.FullName},
+          {"token", "0x" + llvm::utohexstr(0x06000000u | M.Row, false, 8)},
+          {"entry", "0x" + llvm::utohexstr(M.Entry, true)},
+          {"has_body", M.HasBody}};
+      if (!M.Refusal.empty())
+        Item["refusal"] = M.Refusal;
+      Methods.push_back(std::move(Item));
+    }
+    return reportText(llvm::json::Object{{"ok", true},
+                                         {"source", std::move(Result->Source)},
+                                         {"methods", std::move(Methods)}});
   });
 }
 

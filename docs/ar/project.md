@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center" dir="rtl">
 
@@ -158,6 +158,14 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 حزمة CLI لنظام macOS غير موقّعة حاليًا. إذا منع Gatekeeper تشغيل `neverd`، فامسح سمة الحجر بالأمر `xattr -dr com.apple.quarantine ~/.neverd` أو استخدم مسار المجلد المستخرج. يشغّل `install.sh` أمر `xattr` نفسه على macOS عندما يتوفر `xattr`.
 
+**استخدام مساعد الذكاء الاصطناعي:** انسخ المسار الذي يظهر بعد `AI skill:` والصقه في طلب مثل هذا:
+
+> اقرأ `<path-to-SKILL.md>` واشرح لي كيف أحدد تنسيق ملف ثنائي ومعماريته باستخدام NeverD.
+
+إذا فككت ضغط الأرشيف يدويًا، فاستخدم `bin/skills/neverd-cli/SKILL.md` في مجلد الاستخراج. أبقِ مجلد `references/` بجانب هذا الملف. لا يسجّل برنامج التثبيت المهارة تلقائيًا ولا يغيّر إعدادات المساعد.
+
+في الوضع التفاعلي يعرض `neverd update` المسار نفسه في مخرجات الخطأ القياسية بعد نجاح استبدال النسخة المحمولة. إذا نفّذ التحديث إصدار قديم من CLI، يعرض أول أمر نصي تفاعلي المسار مرة واحدة ما دام أرشيف CLI المطابق موجودًا في ذاكرة التخزين المؤقت للتحديثات. لا يظهر التذكير عند إخراج JSON أو إعادة توجيه التدفقات أو في بيئات CI أو أثناء التحديث غير التفاعلي (`--yes` أو `--apply`)، ولا يُعدّ التذكير معروضًا في هذه الحالات.
+
 <!-- i18n-section: building -->
 
 ## البناء
@@ -173,8 +181,7 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 | `build/bin/sdk/` | جذر ملفات C SDK الرأسية المعتمد؛ أبقِ التسلسل الهرمي `neverd/sdk/` كما في `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | حزمة إضافات Python المنمّطة وأمثلتها |
 | `build/bin/signature/` | مكتبات التواقيع المرفقة |
-| `build/bin/neverd-bench` | أداة قياس الأداء (أزمنة بصيغة JSON) |
-| `build/bin/neverd-sigmaker` | مولّد `.pat` من المكتبات الثابتة |
+| `build/bin/skills/neverd-cli/SKILL.md` | مهارة سطر الأوامر دون اتصال ومراجع محلية |
 
 شغّل الاختبارات بالأوامر التالية:
 
@@ -227,6 +234,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
+| `wasm` | `.c` / JSON | [وحدات WebAssembly الثنائية](../wasm.md) |
+| `cil` | `.c` / JSON | [تجميعات ‎.NET المُدارة](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [ملفات تعريف خارجية لفك الترميز وملاحظات محدودة النطاق](../bytecode-profiles.md) |
+| `web` | JSON | [تحليل JavaScript وخرائط المصدر والأرشيفات والحزم دون اتصال](web-analysis.md) |
 | `java` | Java / IR لـJVM / بايت كود / JSON | [ملفات class وأرشيفات JAR متعددة الإصدارات](jvm-recovery.md) |
 | `python` | `.py` / JSON / مكوّنات أصلية | [استعادة مخرجات CPython وPyInstaller](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [استعادة مصدر Lua وLuaJIT وLuau](lua-recovery.md) |
@@ -290,6 +301,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | الجداول |
 | `segments` / `sections` / `entrypoints` | التخطيط |
 | `diff` | مقارنة ثنائيين (`-a` / `-b`) |
+| `bench` | أداة قياس الأداء (أزمنة بصيغة JSON) |
+| `sigmaker` / `sigmaker --verify` | مولّد `.pat` من المكتبات الثابتة |
+| `emulate` | [محاكاة عمليات الضيف](process-emulation.md) |
 | `sigs` | أنماط التواقيع (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | تعليقات الجلسة وعلاماتها |
 | `export` | تصدير النتائج |

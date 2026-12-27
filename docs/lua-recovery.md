@@ -2,7 +2,10 @@
 
 # Lua source recovery
 
-Run `neverd lua` or choose **File → Recover Lua source…**. Both use the same
+Drop a file into the [workbench](gui.md) to read its source beside the
+original instructions.
+
+Run `neverd lua` or choose **Command palette → Recover Lua source…**. Both use the same
 offline C++ reader. The workbench sends the request to its analysis worker.
 Select **Upstream Luau** for a stock compiler artifact or **Upstream Luau 0.659** to require that release’s bytecode and type versions. Luau
 bytecode has no identifying signature. A filename alone cannot establish its

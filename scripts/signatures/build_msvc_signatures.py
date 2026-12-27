@@ -20,7 +20,7 @@ land in the same file, and so do all Windows SDK versions.
 
 Four rules decide what a file holds:
 
-  * Lines come from `neverd-sigmaker` with `--machine` set to the asset's
+  * Lines come from `neverd sigmaker` with `--machine` set to the asset's
     architecture, so an object for another target that shares a library
     directory can never be filed under the wrong one, and with a tail long
     enough to state every byte of every function.  A match is then agreement
@@ -47,7 +47,7 @@ Four rules decide what a file holds:
     The counts are reported.
 
   * Lines state the routines they branch to as `^offset name` references,
-    which the matcher checks in the image (`neverd-sigmaker --references`).
+    which the matcher checks in the image (`neverd sigmaker --references`).
     Several references at one offset name the routines one branch may reach,
     of which any confirms it: the alternate name a COFF link resolves an
     undefined symbol to, or the routine another build of the same bytes
@@ -57,13 +57,13 @@ Four rules decide what a file holds:
     stands: the Rich header loads one release's file, where such a line would
     have no rival.
 
-Every file written is read back through `neverd-sigmaker --verify`, the
+Every file written is read back through `neverd sigmaker --verify`, the
 loader's own parser: the loader rejects a whole directory for one bad line.
 
 Usage:
 
     python3 scripts/signatures/build_msvc_signatures.py \\
-        --sigmaker build/bin/neverd-sigmaker \\
+        --sigmaker build/bin/neverd \\
         --assets release-assets/ \\
         --output signatures
 """
@@ -89,7 +89,7 @@ from pathlib import Path
 FULL_COVERAGE_TAIL = 65535
 
 # The collector's architecture names, the directory the loader searches for
-# that architecture, and the COFF machine neverd-sigmaker keeps.
+# that architecture, and the COFF machine neverd sigmaker keeps.
 ARCHITECTURES = {
     "x86": (Path("x86/32"), "x86"),
     "x64": (Path("x86/64"), "x64"),
@@ -127,7 +127,7 @@ def pattern_files(directory: Path) -> list[Path]:
 # state them; see settle_directory.
 MIN_PREFIX_BYTES = 4
 
-# neverd-sigmaker's leading pattern, and the size of a candidate range worth
+# neverd sigmaker's leading pattern, and the size of a candidate range worth
 # indexing rather than scanning.
 LEAD_BYTES = 32
 SMALL_RANGE = 64
@@ -620,7 +620,7 @@ def parse_line(text: str, *, evidence: bool = False) -> PatternLine | None:
                 any(kind == 2 for kind in kinds.values()):
             raise BuildError("invalid complete source code layout")
         # Canonical operand and budget validation belongs to the native reader.
-        # Dedicated layout publication requires neverd-sigmaker --verify.
+        # Dedicated layout publication requires neverd sigmaker --verify.
     normalized = " ".join([*tokens[:4], *tokens[5:]]) if raw_evidence else stripped
     return PatternLine(normalized, " ".join(rest), tuple(names), tuple(sorted(refs)), required, caller,
                        frozenset(offset for offset, is_data in kinds.items() if is_data), vtable,
@@ -866,6 +866,7 @@ def run_sigmaker(
         raise BuildError("no libraries to read")
     command = [
         str(sigmaker),
+        "sigmaker",
         *map(str, libraries),
         "-o",
         str(output),
@@ -879,13 +880,13 @@ def run_sigmaker(
     if result.stderr.strip():
         print(result.stderr.strip(), file=sys.stderr)
     if result.returncode != 0:
-        raise BuildError(f"neverd-sigmaker failed ({result.returncode})")
+        raise BuildError(f"neverd sigmaker failed ({result.returncode})")
     return result.stdout.strip()
 
 
 def verify(sigmaker: Path, path: Path) -> None:
     result = subprocess.run(
-        [str(sigmaker), "--verify", str(path)], capture_output=True, text=True
+        [str(sigmaker), "sigmaker", "--verify", str(path)], capture_output=True, text=True
     )
     if result.returncode != 0:
         raise BuildError(
@@ -896,7 +897,7 @@ def verify(sigmaker: Path, path: Path) -> None:
 def generate(
     args: argparse.Namespace, members: list[Asset], work_root: Path
 ) -> tuple[list[str], int, list[dict]]:
-    """Every distinct line neverd-sigmaker writes for one file's assets, how
+    """Every distinct line neverd sigmaker writes for one file's assets, how
     many copies of those lines it wrote besides, and the assets' sources.
 
     The builds of a library an asset collects -- hundreds of glibc package
@@ -1046,7 +1047,8 @@ def build(args: argparse.Namespace) -> int:
 
 def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--sigmaker", type=Path, required=True)
+    parser.add_argument("--sigmaker", type=Path, required=True,
+                        help="path to the neverd executable (runs its sigmaker command)")
     parser.add_argument("--assets", type=Path, required=True,
                         help="directory holding <asset>.tar.zst and <asset>.json")
     parser.add_argument("--asset", action="append", default=[],

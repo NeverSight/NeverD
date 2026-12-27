@@ -914,6 +914,11 @@ can add the file without leaving the reference picker, then decide whether
 to attach the whole object or a function. Import alone does not send a
 message. Project memory is available without an object.
 
+When evidence or a file preview is open, each has a separate attachment
+button. Hover over a shortened file name or focus the button with **Tab**
+to see its full name above the project folder path. Narrowing the picker
+keeps the focused action in view.
+
 In **Memory**, choose **Show source** or focus it and press **Space**.
 The quote opens below that entry. Press **Space** again to fold it without
 leaving the row. Long references wrap; in a narrow sidebar the controls

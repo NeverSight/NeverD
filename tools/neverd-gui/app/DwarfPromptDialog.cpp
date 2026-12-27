@@ -12,6 +12,8 @@
 
 #include "DwarfPromptDialog.h"
 
+#include "BidiText.h"
+
 #include <QDir>
 
 namespace neverd::gui {
@@ -38,7 +40,7 @@ DwarfPromptDialog::textFor(const QJsonObject &reference) {
     // to fit and the whole of it in the tooltip.
     const QString shown =
         QDir::toNativeSeparators(reference.value("path").toString());
-    text.detail = tr("(%1)").arg(shown);
+    text.detail = leftToRight(shown);
     text.detailName = QStringLiteral("path");
     text.elide = Qt::ElideMiddle;
     text.detailToolTip = shown;

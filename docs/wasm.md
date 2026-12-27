@@ -2,14 +2,22 @@
 
 # WebAssembly decompilation
 
-`neverd-wasm` decompiles the functions of a WebAssembly binary module to C.
+`neverd wasm` decompiles the functions of a WebAssembly binary module to C.
 They go through the same pipeline as native code: they are read and validated,
 lowered to LowIR, then go through MedIR, HighIR and HighC.
 
 ```sh
-cmake --build build-release --target neverd-wasm
-build-release/bin/neverd-wasm module.wasm -o module.c
+python3 scripts/build.py build-release --target neverd
+build-release/bin/neverd wasm module.wasm --inventory
+build-release/bin/neverd wasm module.wasm --function=add --function=1 --json
+build-release/bin/neverd wasm module.wasm -o module.c
 ```
+
+`--inventory` lists functions and data as JSON without reading bodies.
+For recovery, repeat `--function` with C names or decimal indexes from the
+inventory. It cannot be combined with `--inventory`. `--json` emits the SDK
+report below. A function with `selected: false` was not requested; a function
+with a `refusal` could not be recovered. Check these even on exit 0.
 
 Without a session, `neverd_wasm_recover_json_v1` (in
 `neverd/sdk/NeverDCAPISession.h`) returns the same C as a JSON report: the
@@ -148,7 +156,7 @@ Each function's `neverd.entry` comment gives the address the carrier gave it:
 ## Functions left out
 
 A function the lowering cannot read is left out of the C. The rest of the
-module is still decompiled. `neverd-wasm` names each function it leaves out
+module is still decompiled. `neverd wasm` names each function it leaves out
 at the head of the unit, with its index, its code's file offset and the
 reason:
 

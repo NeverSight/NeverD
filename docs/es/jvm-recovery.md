@@ -4,6 +4,8 @@
 
 # Recuperación de clases Java y JAR
 
+Arrastre el archivo al [banco de trabajo](gui.md) para ver el código fuente junto a las instrucciones originales.
+
 > Esta página resume la [guía en inglés](../jvm-recovery.md). Conserva los comandos, la cobertura por versión, la selección de miembros, los estados de resultado, los puntos de entrada del SDK y los límites; las pruebas por versión, los procedimientos de cualificación y las mediciones permanecen en la guía en inglés.
 
 `neverd java` lee archivos class, JAR y código fuente Java UTF-8 adjunto. El motor sigue la versión de formato de clase de la entrada y no requiere instalar una JVM. La CLI, el SDK de C, el worker y el banco de trabajo de escritorio comparten el informe `language-recovery-v1` y los mismos diagnósticos por método.
@@ -39,7 +41,7 @@ Una versión de archivo class identifica un formato, no una versión del lenguaj
 - La vista de bytecode muestra las instrucciones decodificadas, las referencias del pool de constantes, los manejadores en orden de despacho y las ubicaciones originales. El IR tipado sigue las variables locales, las identidades de asignación y de constructor, las fusiones y los sucesores normales y excepcionales. Un método mal formado o no admitido conserva su propio diagnóstico y la última vista disponible, y los demás métodos siguen accesibles.
 - El renderizador de Java maneja expresiones cualificadas, efectos sobre campos, constructores, ramas y bucles estructurados, regiones switch, catch tipados únicos, y lambdas SAM enteras y concatenación de cadenas admitidas. Las regiones de monitor generales, las subrutinas heredadas, las uniones complejas, la limpieza con varios manejadores, try-with-resources y las llamadas dinámicas no admitidas siguen cubiertas por el bytecode o el IR.
 - Una fila `reconstructed_source` contiene el Java generado para un método, `extracted_source` el texto original adjunto y `disassembly_only` la evidencia decodificada, posiblemente con IR tipado. Un componente o trabajo puede informar `partial_reconstruction`, `malformed`, `budget_exceeded`, `unsupported` o `cancelled`, con el motivo y el desplazamiento de entrada cuando existen. Las anotaciones de Kotlin conservan su propia versión de metadatos y sus valores; véase la [documentación de metadatos de Kotlin](https://kotlinlang.org/docs/metadata-jvm.html).
-- En el banco de trabajo, abra **Archivo → Inspeccionar clases JVM y archivos JAR…**, elija una versión y después un miembro físico y una clave de método sin procesar. Las pestañas muestran Java, bytecode, IR tipado y evidencia del artefacto. Seleccionar una instrucción localiza su línea de código fuente, y seleccionar una línea resalta sus instrucciones. Copiar actúa sobre la pestaña activa, las exportaciones crean un archivo nuevo y la exportación de un informe completo incluye las pestañas no abiertas.
+- En el banco de trabajo, abra **Paleta de comandos → Inspeccionar clases JVM y archivos JAR…**, elija una versión y después un miembro físico y una clave de método sin procesar. Las pestañas muestran Java, bytecode, IR tipado y evidencia del artefacto. Seleccionar una instrucción localiza su línea de código fuente, y seleccionar una línea resalta sus instrucciones. Copiar actúa sobre la pestaña activa, las exportaciones crean un archivo nuevo y la exportación de un informe completo incluye las pestañas no abiertas.
 
 ## SDK y límites
 

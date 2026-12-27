@@ -23,6 +23,8 @@ ToolButton {
     property string hint: text
     // Only file captions disclose a clipped name on keyboard focus.
     property bool pathHint: false
+    // A command can name a file without being its basename.
+    property string hintLeaf: text
     property bool primary: false
     property bool quiet: false
     // A glyph in a disc, for Send and Jump to latest.
@@ -80,7 +82,7 @@ ToolButton {
                  && ((control.hovered && (control.hint !== control.text || caption.truncated))
                      || (control.pathHint && control.visualFocus && caption.truncated))
         text: control.hint
-        pathLeaf: control.pathHint && (control.hovered || control.visualFocus) ? control.text : ""
+        pathLeaf: control.pathHint && (control.hovered || control.visualFocus) ? control.hintLeaf : ""
     }
     contentItem: RowLayout {
         spacing: 8

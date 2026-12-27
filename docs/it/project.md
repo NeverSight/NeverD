@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -158,6 +158,14 @@ Il canale predefinito è nightly. Fissare un canale o un tag pubblicato con `NEV
 
 Il pacchetto CLI per macOS non è ancora firmato. Se Gatekeeper blocca `neverd`, rimuovere l’attributo di quarantena con `xattr -dr com.apple.quarantine ~/.neverd` oppure usare il percorso della directory estratta. `install.sh` esegue lo stesso comando `xattr` su macOS quando `xattr` è disponibile.
 
+**Con un assistente IA:** inserire il percorso visualizzato dopo `AI skill:` in una richiesta come questa:
+
+> Leggi `<path-to-SKILL.md>` e mostrami come identificare il formato e l’architettura di un file binario con NeverD.
+
+Se l’archivio è stato estratto manualmente, usare `bin/skills/neverd-cli/SKILL.md` nella directory di estrazione. Lasciare `references/` accanto al file. Il programma di installazione non registra la skill né modifica le impostazioni dell’assistente.
+
+In modalità interattiva, `neverd update` mostra lo stesso percorso sullo standard error dopo aver sostituito l’installazione portatile. Se l’aggiornamento è stato eseguito con una versione precedente della CLI, il primo comando interattivo in modalità testo mostra il percorso una sola volta, purché l’archivio CLI corrispondente sia ancora nella cache degli aggiornamenti. L’output JSON, i reindirizzamenti, la CI e gli aggiornamenti non presidiati (`--yes` o `--apply`) non mostrano l’avviso né lo contrassegnano come già visualizzato.
+
 <!-- i18n-section: building -->
 
 ## Compilazione
@@ -173,8 +181,7 @@ La prima configurazione compila in locale il fork di LLVM e richiede spesso 30�
 | `build/bin/sdk/` | Radice canonica degli include dell’SDK C; mantieni la gerarchia `neverd/sdk/`, come in `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | Pacchetto di plugin Python tipizzato ed esempi |
 | `build/bin/signature/` | Librerie di firme incluse |
-| `build/bin/neverd-bench` | Harness di benchmark (tempi in JSON) |
-| `build/bin/neverd-sigmaker` | Generatore di `.pat` da librerie statiche |
+| `build/bin/skills/neverd-cli/SKILL.md` | Skill offline per la CLI e riferimenti locali |
 
 Esegui i test con:
 
@@ -227,6 +234,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | Tramite LLVM IR e l’ottimizzatore |
 | `decompile --devirtualize` | `.c` + JSON opzionale | Recupero sperimentale di interpreti x64; richiede `--func`; vedi il [contratto e gli esempi](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudocodice veloce per la lettura; non ricompilabile |
+| `wasm` | `.c` / JSON | [Moduli binari WebAssembly](../wasm.md) |
+| `cil` | `.c` / JSON | [Assembly .NET gestiti](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [Profili di decodifica esterni e osservazioni limitate](../bytecode-profiles.md) |
+| `web` | JSON | [Analisi offline di JavaScript, mappe dei sorgenti, archivi e pacchetti](web-analysis.md) |
 | `java` | Java / IR JVM / bytecode / JSON | [File class e JAR multi-release](jvm-recovery.md) |
 | `python` | `.py` / JSON / componenti nativi | [Recupero di artefatti CPython e PyInstaller](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Recupero del sorgente Lua, LuaJIT e Luau](lua-recovery.md) |
@@ -290,6 +301,9 @@ Una dichiarazione in conflitto con i metadati verificati del binario fa fallire 
 | `imports` / `exports` / `symbols` / `relocs` | Tabelle |
 | `segments` / `sections` / `entrypoints` | Layout |
 | `diff` | Confronta due binari (`-a` / `-b`) |
+| `bench` | Harness di benchmark (tempi in JSON) |
+| `sigmaker` / `sigmaker --verify` | Generatore di `.pat` da librerie statiche |
+| `emulate` | [Emulazione dei processi guest](process-emulation.md) |
 | `sigs` | Pattern di firme (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Annotazioni di sessione |
 | `export` | Esporta i risultati |

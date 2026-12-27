@@ -4,9 +4,11 @@
 
 # Recupero degli artefatti Python
 
+Trascina il file nell’[ambiente di lavoro](gui.md) per confrontare il sorgente con le istruzioni originali.
+
 > Questa pagina riassume la [guida in inglese](../python-recovery.md). Mantiene i comandi, gli input supportati, la tabella delle versioni di CPython, i campi e i limiti del report e i comandi di qualifica; il dettaglio della copertura di ogni fixture resta nella guida in inglese.
 
-Usa **File → Recupera il sorgente Python…** oppure `neverd python` per esaminare un file o una directory PyInstaller. Entrambi usano lo stesso lettore C++ offline e lo stesso report `language-recovery-v1`. Il lettore tratta gli oggetti codice come dati, quindi il recupero non richiede un interprete Python né un packager.
+Usa **Palette dei comandi → Recupera il sorgente Python…** oppure `neverd python` per esaminare un file o una directory PyInstaller. Entrambi usano lo stesso lettore C++ offline e lo stesso report `language-recovery-v1`. Il lettore tratta gli oggetti codice come dati, quindi il recupero non richiede un interprete Python né un packager.
 
 ```sh
 neverd python module.pyc

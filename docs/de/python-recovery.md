@@ -4,9 +4,11 @@
 
 # Python-Artefakte wiederherstellen
 
+Ziehen Sie die Datei in die [Arbeitsumgebung](gui.md), um Quelltext und Originalbefehle nebeneinander zu lesen.
+
 > Diese Seite fasst den [englischen Leitfaden](../python-recovery.md) zusammen. Sie enthält die Befehle, die unterstützten Eingaben, die CPython-Versionstabelle, die Berichtsfelder samt Grenzen und die Qualifizierungsbefehle; Einzelheiten zur Fixture-Abdeckung stehen im englischen Leitfaden.
 
-Mit **Datei → Python-Quelltext rekonstruieren…** oder `neverd python` untersuchen Sie eine Datei oder ein PyInstaller-Verzeichnis. Beide nutzen denselben Offline-C++-Reader und denselben `language-recovery-v1`-Bericht. Der Reader behandelt Codeobjekte als Daten, daher braucht die Wiederherstellung weder einen Python-Interpreter noch einen Packager.
+Mit **Befehlspalette → Python-Quelltext rekonstruieren…** oder `neverd python` untersuchen Sie eine Datei oder ein PyInstaller-Verzeichnis. Beide nutzen denselben Offline-C++-Reader und denselben `language-recovery-v1`-Bericht. Der Reader behandelt Codeobjekte als Daten, daher braucht die Wiederherstellung weder einen Python-Interpreter noch einen Packager.
 
 ```sh
 neverd python module.pyc

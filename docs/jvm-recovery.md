@@ -2,6 +2,9 @@
 
 # Java class and JAR recovery
 
+Drop a file into the [workbench](gui.md) to read its source beside the
+original instructions.
+
 `neverd java` reads class files, JARs and attached UTF-8 Java source. The engine uses the class-file version in the input. Analyzing a file requires no JVM installation. The CLI, C SDK, worker and workbench share the `language-recovery-v1` report and the same per-method diagnostics.
 
 ```sh
@@ -42,7 +45,7 @@ The Java renderer handles qualified expressions, field effects, constructors, st
 
 A `reconstructed_source` row contains generated Java for one method. An `extracted_source` row contains the original attached text. Abstract and native methods have declaration metadata. A `disassembly_only` row can also have typed IR. A component or job can report `partial_reconstruction`, `malformed`, `budget_exceeded`, `unsupported` or `cancelled`, with a reason and input offset where available. Kotlin annotations retain their own metadata version, kind and available values. Their interpretation follows the [Kotlin metadata documentation](https://kotlinlang.org/docs/metadata-jvm.html).
 
-In the workbench, open **File → Inspect JVM classes and JARs**, select a release and inspect the inventory. Choose a physical member and a raw method key to analyze. The tabs show Java, bytecode, typed IR and artifact evidence. On the first visit for a method, a detail tab formats its report and opens at the top. Revisiting it keeps the selection and scroll position. For ASCII JSON, each tab can reuse a previous document with the same number of lines. It compares every line with the current report. Changing the artifact path, target release or dependency paths clears these documents. The fixed-width editors display ASCII source and JSON character by character. Source or details containing Unicode use the editor's normal font shaping. A full report export includes data from unopened tabs. The instruction list shows each method-relative PC, physical offset and JVM mnemonic. Selecting an instruction locates its source line. Selecting a source line highlights its mapped instructions. Copy operates on the active tab. View and report exports create a new file.
+In the workbench, open **Command palette → Inspect JVM classes and JARs…**, select a release and inspect the inventory. Choose a physical member and a raw method key to analyze. The tabs show Java, bytecode, typed IR and artifact evidence. On the first visit for a method, a detail tab formats its report and opens at the top. Revisiting it keeps the selection and scroll position. For ASCII JSON, each tab can reuse a previous document with the same number of lines. It compares every line with the current report. Changing the artifact path, target release or dependency paths clears these documents. The fixed-width editors display ASCII source and JSON character by character. Source or details containing Unicode use the editor's normal font shaping. A full report export includes data from unopened tabs. The instruction list shows each method-relative PC, physical offset and JVM mnemonic. Selecting an instruction locates its source line. Selecting a source line highlights its mapped instructions. Copy operates on the active tab. View and report exports create a new file.
 
 ## SDK, limits and qualification
 

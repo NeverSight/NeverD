@@ -6,6 +6,8 @@
 
 #include "DWARFReaderPool.h"
 
+#include "DWARFContexts.h"
+
 #include "neverd/debug/Limits.h"
 #include "neverd/support/Parallel.h"
 
@@ -39,7 +41,7 @@ struct DWARFReaderPool::Reader {
   void startOver() {
     Units.clear();
     UnitBytes = 0;
-    Context = Object ? llvm::DWARFContext::create(*Object) : nullptr;
+    Context = Object ? openDWARF(*Object) : nullptr;
   }
 
   llvm::DWARFDie dieAt(uint64_t Offset) {

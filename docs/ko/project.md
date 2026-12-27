@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -158,6 +158,14 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `neverd` 실행을 막으면 `xattr -dr com.apple.quarantine ~/.neverd`로 격리 속성을 지우거나 압축을 푼 디렉터리 경로를 사용하십시오. `xattr`가 있으면 `install.sh`도 macOS에서 같은 `xattr` 명령을 실행합니다.
 
+**AI 어시스턴트 사용:** 설치가 끝나면 `AI skill:` 뒤에 표시된 경로를 다음과 같은 프롬프트에 붙여 넣으세요.
+
+> `<path-to-SKILL.md>`를 읽고 NeverD로 바이너리의 형식과 아키텍처를 확인하는 방법을 알려 주세요.
+
+압축을 직접 풀었다면 압축을 푼 디렉터리의 `bin/skills/neverd-cli/SKILL.md`를 사용하세요. `references/`는 이 파일과 같은 디렉터리에 두세요. 설치 프로그램은 스킬을 자동으로 등록하거나 AI 어시스턴트의 설정을 변경하지 않습니다.
+
+대화형 터미널에서 `neverd update`를 실행하면 포터블 버전 교체에 성공한 후 같은 경로를 표준 오류로 출력합니다. 이전 CLI로 업데이트한 경우 업데이트 캐시에 해당 CLI 압축 파일이 남아 있으면 첫 대화형 텍스트 명령에서 경로를 한 번만 표시합니다. JSON 출력, 입출력 리디렉션, CI 및 무인 업데이트(`--yes` 또는 `--apply`)에서는 안내를 표시하지 않으며 표시한 것으로 기록하지도 않습니다.
+
 <!-- i18n-section: building -->
 
 ## 빌드
@@ -173,8 +181,7 @@ macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `n
 | `build/bin/sdk/` | 표준 C SDK include 루트입니다. `neverd/sdk/` 계층 구조를 유지하세요(예: `<neverd/sdk/NeverDCAPI.h>`) |
 | `build/bin/sdk/python/` | 타입 힌트를 갖춘 Python 플러그인 패키지와 예제 |
 | `build/bin/signature/` | 함께 제공되는 시그니처 라이브러리 |
-| `build/bin/neverd-bench` | 벤치마크 도구(측정값을 JSON으로 출력) |
-| `build/bin/neverd-sigmaker` | 정적 라이브러리에서 `.pat` 생성 |
+| `build/bin/skills/neverd-cli/SKILL.md` | 오프라인 CLI 스킬 및 로컬 참고 자료 |
 
 테스트 실행:
 
@@ -227,6 +234,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
+| `wasm` | `.c` / JSON | [WebAssembly 바이너리 모듈](../wasm.md) |
+| `cil` | `.c` / JSON | [관리형 .NET 어셈블리](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [외부 디코더 프로필과 범위가 제한된 관찰](../bytecode-profiles.md) |
+| `web` | JSON | [JavaScript, 소스 맵, 아카이브 및 패키지 오프라인 분석](web-analysis.md) |
 | `java` | Java / JVM IR / 바이트코드 / JSON | [클래스 파일과 멀티 릴리스 JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / 네이티브 구성 요소 | [CPython 및 PyInstaller 산출물 복원](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Lua, LuaJIT, Luau 소스 복원](lua-recovery.md) |
@@ -290,6 +301,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | 각종 테이블 |
 | `segments` / `sections` / `entrypoints` | 레이아웃 |
 | `diff` | 두 바이너리 비교(`-a` / `-b`) |
+| `bench` | 벤치마크 도구(측정값을 JSON으로 출력) |
+| `sigmaker` / `sigmaker --verify` | 정적 라이브러리에서 `.pat` 생성 |
+| `emulate` | [게스트 프로세스 에뮬레이션](process-emulation.md) |
 | `sigs` | 시그니처 패턴(`--auto`) |
 | `rename` / `annotate` / `bookmarks` | 세션 주석 |
 | `export` | 결과 내보내기 |

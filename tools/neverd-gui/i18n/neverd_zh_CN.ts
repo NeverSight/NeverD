@@ -5776,6 +5776,14 @@ Double-click to go to the declaration.</source>
         <source> (Synchronized with %1)</source>
         <translation>（与 %1 同步）</translation>
     </message>
+    <message>
+        <source> · Offset %1</source>
+        <translation> · 偏移 %1</translation>
+    </message>
+    <message>
+        <source> · Original line %1</source>
+        <translation> · 原始行号 %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::Expression</name>
@@ -7192,6 +7200,10 @@ After:
         <source>Update channel:</source>
         <translation>更新通道：</translation>
     </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>字节码</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -8052,6 +8064,14 @@ Target %1</source>
         <source>Preparing the decompiler</source>
         <translation>正在准备反编译器</translation>
     </message>
+    <message>
+        <source>Cannot open %1: %2</source>
+        <translation>无法打开 %1：%2</translation>
+    </message>
+    <message>
+        <source>Opened %1 · %2 · read-only</source>
+        <translation>已打开 %1 · %2 · 只读</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::LoadFileDialog</name>
@@ -8716,10 +8736,6 @@ Target %1</source>
         <source>Load DWARF debug information?</source>
         <translation>是否加载 DWARF 调试信息？</translation>
     </message>
-    <message>
-        <source>(%1)</source>
-        <translation>（%1）</translation>
-    </message>
 </context>
 <context>
     <name>neverd::gui::SymbolTablePromptDialog</name>
@@ -8730,10 +8746,6 @@ Target %1</source>
     <message>
         <source>Load the symbol table?</source>
         <translation>是否加载符号表？</translation>
-    </message>
-    <message>
-        <source>(%1: %2)</source>
-        <translation>（%1：%2）</translation>
     </message>
     <message>
         <source>(%1)</source>
@@ -9487,10 +9499,6 @@ Target %1</source>
     <message>
         <source>Load the MAP file?</source>
         <translation>是否加载 MAP 文件？</translation>
-    </message>
-    <message>
-        <source>(%1)</source>
-        <translation>（%1）</translation>
     </message>
 </context>
 <context>
@@ -16532,6 +16540,112 @@ Install with: %2</source><translation>已下载的软件包：%1
     <message>
         <source>Download</source>
         <translation>下载</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::BytecodeView</name>
+    <message>
+        <source>Component</source>
+        <translation>组件</translation>
+    </message>
+    <message>
+        <source>Filter functions</source>
+        <translation>筛选函数</translation>
+    </message>
+    <message>
+        <source>No matching functions</source>
+        <translation>没有匹配的函数</translation>
+    </message>
+    <message>
+        <source>Function</source>
+        <translation>函数</translation>
+    </message>
+    <message>
+        <source>Copy source</source>
+        <translation>复制源码</translation>
+    </message>
+    <message>
+        <source>Save source as…</source>
+        <translation>源码另存为…</translation>
+    </message>
+    <message>
+        <source>No source could be recovered.</source>
+        <translation>未能恢复源码。</translation>
+    </message>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>未找到可读取的代码。</translation>
+    </message>
+    <message>
+        <source>Main chunk</source>
+        <translation>主代码块</translation>
+    </message>
+    <message>
+        <source>Prototype %1</source>
+        <translation>函数原型 %1</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>正在加载…</translation>
+    </message>
+    <message>
+        <source>Original source</source>
+        <translation>原始源码</translation>
+    </message>
+    <message>
+        <source>Recovered source</source>
+        <translation>恢复的源码</translation>
+    </message>
+    <message>
+        <source>Partial recovery</source>
+        <translation>部分恢复</translation>
+    </message>
+    <message>
+        <source>Metadata only</source>
+        <translation>仅元数据</translation>
+    </message>
+    <message>
+        <source>Bytecode only</source>
+        <translation>仅字节码</translation>
+    </message>
+    <message>
+        <source>Source file · no bytecode</source>
+        <translation>源文件中没有字节码</translation>
+    </message>
+    <message>
+        <source>This function has no bytecode.</source>
+        <translation>此函数没有字节码。</translation>
+    </message>
+    <message>
+        <source>Choose a different file to keep the input unchanged.</source>
+        <translation>请选择其他文件，以免覆盖输入文件。</translation>
+    </message>
+    <message>
+        <source>Copy disassembly</source>
+        <translation>复制反汇编</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>Instructions: %1</source>
+        <translation>指令数：%1</translation>
+    </message>
+</context>
+<context>
+    <name>BytecodeReader</name>
+    <message>
+        <source>No readable code was found.</source>
+        <translation>未找到可读取的代码。</translation>
+    </message>
+    <message>
+        <source>The file changed. Reload it before choosing another component.</source>
+        <translation>文件已更改。请重新加载文件，再选择其他组件。</translation>
     </message>
 </context>
 </TS>

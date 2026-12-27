@@ -51,6 +51,7 @@
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QStyleOptionButton>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -1692,6 +1693,39 @@ raise SystemExit(run(handler))
       QVERIFY(hint->toolTip().contains(missing));
       QCOMPARE(field->accessibleDescription(), hint->toolTip());
 
+      // A flat command's leading edge is its glyph, not its hit area.
+      auto *restore = buttons->button(QDialogButtonBox::RestoreDefaults);
+      QVERIFY(restore && restore->isFlat() && !restore->icon().isNull());
+      QStyleOptionButton option;
+      option.initFrom(restore);
+      const auto contents = restore->style()->subElementRect(
+          QStyle::SE_PushButtonContents, &option, restore);
+      const auto logical = [&](QWidget *widget, QRect rect) {
+        rect.moveTopLeft(widget->mapTo(dialog, rect.topLeft()));
+        return QStyle::visualRect(dialog->layoutDirection(), dialog->rect(),
+                                  rect);
+      };
+      const int edge = logical(table, table->rect()).left();
+      const int side = dialog->style()->pixelMetric(QStyle::PM_SmallIconSize);
+      QCOMPARE(logical(restore, contents).left(), edge);
+      QCOMPARE(restore->iconSize().height(), side);
+      QVERIFY(logical(restore, restore->rect()).left() < edge);
+      QCOMPARE(logical(hint, hint->rect()).left(),
+               edge + restore->iconSize().width() + 2);
+      // The wider slot is for the caption gap. Inspect the ink too:
+      // centering or stretching the artwork in that slot shifts it right.
+      const auto glyph =
+          restore->icon().pixmap(restore->iconSize(), 1.0).toImage();
+      QRect ink;
+      for (int y = 0; y < glyph.height(); ++y)
+        for (int x = 0; x < glyph.width(); ++x)
+          if (qAlpha(glyph.pixel(x, y)))
+            ink |= QRect(x, y, 1, 1);
+      QVERIFY(!ink.isEmpty());
+      ink = QStyle::visualRect(dialog->layoutDirection(), glyph.rect(), ink);
+      QVERIFY(ink.right() < side);
+      QVERIFY(qAbs(ink.center().x() - side / 2) <= 1);
+
       other->setText("builtin:open");
       QVERIFY(!hint->text().isEmpty());
       field->setText("builtin:bytes");
@@ -1702,7 +1736,12 @@ raise SystemExit(run(handler))
       field->setText("missing.svg");
       buttons->button(QDialogButtonBox::Ok)->click();
       QVERIFY(!hint->text().isEmpty());
-      buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+      restore->setFocus(Qt::TabFocusReason);
+      QCOMPARE(dialog->focusWidget(), restore);
+      QVERIFY(!restore->isDefault());
+      QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
+      QTest::keyClick(restore, Qt::Key_Return);
+      QVERIFY(dialog->isVisible());
       QCOMPARE(field->text(), QStringLiteral("builtin:graph"));
       QCOMPARE(command->icon().cacheKey(), original);
       QVERIFY(hint->text().isEmpty());

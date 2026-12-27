@@ -751,9 +751,8 @@ TEST(FastPowerPC, LeavesOutASaveOfOneFieldOfTheConditionRegister) {
 
 TEST(FastPowerPC, ReadsAFloatingArgumentOf32BitCode) {
   const std::string Function = functionText(decompile32(), "stores_double");
-  EXPECT_NE(Function.find("stores_double(uint32_t r3, uint64_t f1)"),
+  EXPECT_NE(Function.find("stores_double(uint64_t *r3, uint64_t f1)"),
             std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("*(uint64_t *)r3 = f1;"), std::string::npos)
-      << Function;
+  EXPECT_NE(Function.find("    *r3 = f1;\n"), std::string::npos) << Function;
 }

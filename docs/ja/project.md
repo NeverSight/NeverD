@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -158,6 +158,14 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 macOS の CLI パッケージは現在署名されていません。Gatekeeper が `neverd` の実行を止める場合は、`xattr -dr com.apple.quarantine ~/.neverd` で隔離属性を解除するか、展開したディレクトリのパスを指定してください。`xattr` がある macOS では `install.sh` も同じ `xattr` コマンドを実行します。
 
+**AI アシスタントを使う場合：** インストール完了時に `AI skill:` の後に表示されるパスを、次のようなプロンプトに貼り付けます。
+
+> `<path-to-SKILL.md>` を読んで、NeverD でバイナリの形式とアーキテクチャを確認する方法を教えてください。
+
+手動で展開した場合は、展開先の `bin/skills/neverd-cli/SKILL.md` を指定します。`references/` はこのファイルと同じディレクトリに置いたままにしてください。インストーラーはスキルの自動登録や AI アシスタントの設定変更を行いません。
+
+対話端末で `neverd update` を実行すると、ポータブル版の置き換えに成功した後に同じパスが標準エラー出力に表示されます。旧版の CLI で更新した場合は、対応する CLI アーカイブが更新キャッシュに残っていれば、最初の対話式テキストコマンドで一度だけパスを表示します。JSON 出力、入出力のリダイレクト、CI、無人更新（`--yes` または `--apply`）では通知を表示せず、表示済みにもしません。
+
 <!-- i18n-section: building -->
 
 ## ビルド
@@ -173,8 +181,7 @@ macOS の CLI パッケージは現在署名されていません。Gatekeeper �
 | `build/bin/sdk/` | 正規の C SDK インクルードルート。`neverd/sdk/` の階層は維持してください（例：`<neverd/sdk/NeverDCAPI.h>`） |
 | `build/bin/sdk/python/` | 型付き Python プラグインパッケージとサンプル |
 | `build/bin/signature/` | 同梱のシグネチャライブラリ |
-| `build/bin/neverd-bench` | ベンチマークハーネス（JSON で計測結果を出力） |
-| `build/bin/neverd-sigmaker` | 静的ライブラリから `.pat` を生成 |
+| `build/bin/skills/neverd-cli/SKILL.md` | オフラインの CLI スキルとローカルリファレンス |
 
 テストの実行：
 
@@ -227,6 +234,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
+| `wasm` | `.c` / JSON | [WebAssembly バイナリモジュール](../wasm.md) |
+| `cil` | `.c` / JSON | [マネージド .NET アセンブリ](../cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [外部デコーダープロファイルと上限付きの観測](../bytecode-profiles.md) |
+| `web` | JSON | [JavaScript、ソースマップ、アーカイブ、パッケージのオフライン分析](web-analysis.md) |
 | `java` | Java / JVM IR / バイトコード / JSON | [クラスファイルとマルチリリース JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / ネイティブコンポーネント | [CPython と PyInstaller 成果物の復元](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT、Luau のソース復元](lua-recovery.md) |
@@ -290,6 +301,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | 各種テーブル |
 | `segments` / `sections` / `entrypoints` | レイアウト |
 | `diff` | 2 つのバイナリを比較（`-a` / `-b`） |
+| `bench` | ベンチマークハーネス（JSON で計測結果を出力） |
+| `sigmaker` / `sigmaker --verify` | 静的ライブラリから `.pat` を生成 |
+| `emulate` | [ゲストプロセスのエミュレーション](process-emulation.md) |
 | `sigs` | シグネチャパターン（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | セッションの注釈 |
 | `export` | 結果のエクスポート |

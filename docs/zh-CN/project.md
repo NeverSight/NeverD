@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 134596d764912a76d1f91d1e62c98db8ff96fa730562501527b5cdd76ff348b0 -->
+<!-- i18n-source: 1c2c116f9acde3f1b3e0c738b0768723b26c884d58d1ee5a0fe980a9ffca4ea0 -->
 
 <div align="center">
 
@@ -158,6 +158,14 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，请用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔离属性，或改用解压目录路径。当系统提供 `xattr` 时，`install.sh` 也会在 macOS 上执行该 `xattr` 命令。
 
+**使用 AI 助手：** 安装成功后，用 `AI skill:` 一行中的路径替换下方的占位符：
+
+> 请阅读 `<path-to-SKILL.md>`，告诉我如何用 NeverD 查看二进制文件的格式和架构。
+
+如果手动解压了安装包，请使用解压目录下的 `bin/skills/neverd-cli/SKILL.md`，并保留同级的 `references/` 目录。安装脚本不会自动注册 Skill，也不会修改 AI 助手的设置。
+
+在交互式终端中，`neverd update` 成功替换便携版后才会将同一路径写入标准错误。用旧版 CLI 升级后，如果更新缓存中仍有对应的 CLI 归档，首次交互式运行文本命令时会补充提示一次。JSON 输出、输入输出重定向、CI 和无人值守更新（`--yes` 或 `--apply`）都不会显示提示，也不会占用这次提醒。
+
 <!-- i18n-section: building -->
 
 ## 构建
@@ -173,8 +181,7 @@ macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，�
 | `build/bin/sdk/` | C SDK 的标准 include 根目录；请保持 `neverd/sdk/` 目录层级不变，如 `<neverd/sdk/NeverDCAPI.h>` |
 | `build/bin/sdk/python/` | 带类型标注的 Python 插件包及示例 |
 | `build/bin/signature/` | 随附的签名库 |
-| `build/bin/neverd-bench` | 基准测试工具（以 JSON 输出耗时） |
-| `build/bin/neverd-sigmaker` | 从静态库生成 `.pat` 文件 |
+| `build/bin/skills/neverd-cli/SKILL.md` | CLI 离线 Skill 和本地参考资料 |
 
 运行测试：
 
@@ -227,6 +234,10 @@ neverd <command> [options] <binary>
 | `decompile --llvm` | `.c` | 经由 LLVM IR 和优化器 |
 | `decompile --devirtualize` | `.c` + 可选 JSON | 实验性的 x64 解释器恢复；需要 `--func`；见[约定与示例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供阅读的快速伪代码；不可重新编译 |
+| `wasm` | `.c` / JSON | [WebAssembly 二进制模块](wasm.md) |
+| `cil` | `.c` / JSON | [托管 .NET 程序集](cil.md) |
+| `bytecode` / `bytecode-observe` | `.c` / JSON | [外部解码配置与有界观察](../bytecode-profiles.md) |
+| `web` | JSON | [离线分析 JavaScript、Source Map、归档和软件包](web-analysis.md) |
 | `java` | Java / JVM IR / 字节码 / JSON | [Class 文件与多版本 JAR](jvm-recovery.md) |
 | `python` | `.py` / JSON / 原生组件 | [CPython 与 PyInstaller 产物恢复](python-recovery.md) |
 | `lua` | `.lua` / `.luau` / JSON | [Lua、LuaJIT 与 Luau 源码恢复](lua-recovery.md) |
@@ -290,6 +301,9 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `imports` / `exports` / `symbols` / `relocs` | 各类表 |
 | `segments` / `sections` / `entrypoints` | 布局 |
 | `diff` | 比较两个二进制文件（`-a` / `-b`） |
+| `bench` | 基准测试工具（以 JSON 输出耗时） |
+| `sigmaker` / `sigmaker --verify` | 从静态库生成 `.pat` 文件 |
+| `emulate` | [来宾进程模拟](process-emulation.md) |
 | `sigs` | 签名模式（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | 会话标注 |
 | `export` | 导出结果 |

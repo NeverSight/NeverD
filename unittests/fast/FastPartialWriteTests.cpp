@@ -321,7 +321,7 @@ TEST(FastPartialWrite, AByteKeptOverACallIsNoArgumentOfIt) {
   const std::string Text = lowText();
   expectHas(Text, "tests_byte",
             {"uint32_t tests_byte(void *rdi, uint64_t rsi)\n", "marks(rdi);"});
-  expectHas(Text, "marks", {"void marks(void *rdi)\n"});
+  expectHas(Text, "marks", {"void marks(uint32_t *rdi)\n"});
 }
 
 // The byte moved up is made of the byte; a mask of a masked byte adds

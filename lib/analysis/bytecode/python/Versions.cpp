@@ -27,16 +27,7 @@ unsigned neverd::python::profileVersion(StringRef Profile) {
 }
 
 unsigned neverd::python::pythonVersion(uint32_t Signature, unsigned Requested) {
-  // 3.5.2 changed argument packing for BUILD_MAP_UNPACK_WITH_CALL.
-  // Both encodings have the same instruction width and code-object layout.
-  if (Signature == 0x0a0d0d16 && (!Requested || Requested == 305))
-    return 305;
-  for (const auto &R : Releases)
-    if ((Signature == R.Signature || (R.Version >= 106 && R.Version <= 207 &&
-                                      Signature == R.Signature + 1)) &&
-        (!Requested || R.Version == Requested))
-      return R.Version;
-  return 0;
+  return versionFromMagic(Signature, Requested);
 }
 
 bool neverd::python::knownVersion(unsigned Version) {

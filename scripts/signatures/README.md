@@ -35,7 +35,7 @@ in the feature coverage receipt. See [library recognition](../../docs/library-re
 
 ## What a signature line says
 
-Every line is produced by `neverd-sigmaker` from a real library, and states
+Every line is produced by `neverd sigmaker` from a real library, and states
 the bytes of one function with a wildcard wherever the linker may rewrite
 them. The tail starts where the CRC span ends. A function whose line would
 state fewer than sixteen bytes exactly is not written at all. `neverd::sigs::PatternGenerator` owns those rules, including the bytes
@@ -108,12 +108,15 @@ installed it.
 
 ## Running it locally
 
-Build the signature maker, then point the driver at whatever the host has:
+Build the CLI, then point the driver at whatever the host has. Pass the path to
+the main executable (not a shell command) as `--sigmaker` or `--producer`;
+the scripts append the `sigmaker` subcommand. Keep the CLI's companion libraries
+beside it when moving the generator between machines:
 
 ```bash
-cmake --build build --target neverd-sigmaker
+python3 scripts/build.py build --target neverd
 python3 scripts/signatures/build_eh_signatures.py \
-    --sigmaker build/bin/neverd-sigmaker \
+    --sigmaker build/bin/neverd \
     --from-toolchain gcc --from-toolchain clang \
     --output signatures --name host-eh
 ```
@@ -135,7 +138,7 @@ unwinder from source:
 
 ```bash
 python3 scripts/signatures/build_eh_signatures.py \
-    --sigmaker build/bin/neverd-sigmaker \
+    --sigmaker build/bin/neverd \
     --archive build-libunwind/lib/libunwind.a \
     --archive build-libcxxabi/lib/libc++abi.a \
     --name llvm-unwind --output signatures
@@ -180,7 +183,7 @@ To install it:
    so the publish job can commit. The workflow requests write permission on
    the publish job only.
 3. Set `NEVERD_REF` in the workflow's `env` to the NeverD revision whose
-   `neverd-sigmaker` should generate the database. Pinning it is what keeps a
+   `neverd sigmaker` should generate the database. Pinning it is what keeps a
    regenerated database attributable to a known generator.
 
 The workflow follows the producer/publisher shape the binary corpus uses. A
@@ -216,7 +219,7 @@ their original build and can reintroduce known ambiguities. The supplement
 retains source-proven aliases and reference distinctions, checks covering
 patterns, skips claims already owned by an existing pack, and writes new
 numbered parts plus input/output hashes. It never replaces an existing part.
-Verify the output with `neverd-sigmaker --verify`, then evaluate ordinary
+Verify the output with `neverd sigmaker --verify`, then evaluate ordinary
 `sigs --auto --no-debug` recognition, candidate errors and performance before
 updating the submodule. Source-corpus collision checks do not establish
 universal uniqueness or replace held-out program evaluation.
@@ -258,7 +261,7 @@ does not supply omitted calls. Jointly necessary sites remain in a full clause.
 For primary x64 COFF table context, generate separate unpruned declarations:
 
 ```sh
-neverd-sigmaker runtime.lib --machine x64 --vtable-evidence -o runtime.tables.jsonl
+neverd sigmaker runtime.lib --machine x64 --vtable-evidence -o runtime.tables.jsonl
 python3 scripts/signatures/supplement_vtable_context.py \
   --candidate runtime.tables.jsonl --evidence runtime.tables.jsonl \
   --existing signatures/pe/x86/64/runtime.npat \
@@ -294,10 +297,10 @@ keeps in a release:
   as Ubuntu's `libc6-dev` builds, as `elf` library assets.
 
 ```bash
-cmake --build build --target neverd-sigmaker
+python3 scripts/build.py build --target neverd
 gh release download <tag> --repo NeverSight/signatures --dir assets
 python3 scripts/signatures/build_msvc_signatures.py \
-    --sigmaker build/bin/neverd-sigmaker \
+    --sigmaker build/bin/neverd \
     --assets assets --output signatures
 ```
 
@@ -350,7 +353,7 @@ requirements. Existing ordinary generation is unchanged unless this option is
 explicitly selected with a complete contextual mode.
 
 Each line also names, as `^offset name`, the routines its function branches
-to directly (`neverd-sigmaker --references`), in COFF and ELF objects alike:
+to directly (`neverd sigmaker --references`), in COFF and ELF objects alike:
 the rel32 field of an x86 or x64 `call` or `jmp`, the ARM64 `B`/`BL` or
 Thumb-2 `B.W`/`BL`/`BLX` instruction, or one byte past an ARM-state
 `B`/`BL`/`BLX` instruction, an odd offset. Several references at one offset
@@ -390,7 +393,7 @@ at 100 MB refuses, is written as parts of even size: `<name>.pat`, then
 their matches name it as theirs, and the Rich header chooses a release's
 parts together.
 
-Every file written is read back through `neverd-sigmaker --verify`, which uses
+Every file written is read back through `neverd sigmaker --verify`, which uses
 the loader's parser, because one bad line makes the loader reject its whole
 directory. A `<name>.sources.json` file next to each `.pat` records the assets
 it was built from, with their archive digests and toolset or SDK versions, and
@@ -400,7 +403,7 @@ registry serves the bottle.
 
 ### Source runtime pointer defaults
 
-`neverd-sigmaker --runtime-pointer-evidence --evidence-symbol NAME` emits offline
+`neverd sigmaker --runtime-pointer-evidence --evidence-symbol NAME` emits offline
 JSONL configuration, pointer and actual function definitions for x64 COFF. Repeat
 `--evidence-symbol` for every selected pointer and proposed default function, and
 include all unpruned source versions as evidence. Undefined declarations do not
@@ -410,7 +413,7 @@ establish a function type; unsupported definitions remain incomplete counterclai
 complete caller bodies. `--pointer` selects source variables; `--updated-dir`
 receives copied packs with proved outgoing references added to their existing
 records. `--output` receives only missing `!loadcfg` metadata. Review those copies
-and run `neverd-sigmaker --verify` before publication. Conflicting or incomplete
+and run `neverd sigmaker --verify` before publication. Conflicting or incomplete
 source declarations veto selection. Ordinary caller strength limits are unchanged.
 Runtime matching uses loader-recorded immutable relocated slots and validates every
 body wildcard against independently bound storage. These are candidates, not
@@ -419,7 +422,7 @@ source identity or a prediction of a pointer's value after the OS loads an image
 
 ### Complete source code contributions
 
-`neverd-sigmaker --code-layout-evidence --machine x64 LIBRARY -o source.jsonl`
+`neverd sigmaker --code-layout-evidence --machine x64 LIBRARY -o source.jsonl`
 collects complete non-COMDAT COFF code contributions and explicit refusals.
 The source must own every function offset and canonical import/data relocation;
 no target program or evaluation names participate. COMDAT fragments cannot
@@ -428,7 +431,7 @@ establish fixed relative positions across functions.
 ```sh
 python3 scripts/signatures/supplement_code_layouts.py \
   --evidence source.jsonl --existing signatures/pe/x86/64 \
-  --producer build-signatures/bin/neverd-sigmaker \
+  --producer build-signatures/bin/neverd \
   --output library.npat --report layout-selection.json
 ```
 

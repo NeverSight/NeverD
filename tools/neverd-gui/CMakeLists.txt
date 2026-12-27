@@ -456,6 +456,22 @@ if(BUILD_TESTING)
     add_script_recovery_dialog_test(Lua dumps.json)
     add_script_recovery_dialog_test(Python artifacts.json)
   endif()
+  if(NEVERD_WORKER_REAL_ENGINE_TESTS)
+    qt_add_executable(neverd-gui-bytecode-tests tests/BytecodeTests.cpp)
+    target_link_libraries(neverd-gui-bytecode-tests PRIVATE neverd_gui_app Qt6::Test)
+    set_target_properties(neverd-gui-bytecode-tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    if(NEVERD_TRANSLATIONS)
+      qt_add_resources(neverd-gui-bytecode-tests "bytecode_test_translations" PREFIX /i18n
+        BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${NEVERD_QM_FILES})
+    endif()
+    target_compile_definitions(neverd-gui-bytecode-tests PRIVATE
+      TEST_WORKER="$<TARGET_FILE:neverd-worker>"
+      TEST_MANIFESTS="${CMAKE_CURRENT_SOURCE_DIR}/../../unittests")
+    add_dependencies(neverd-gui-bytecode-tests neverd-worker)
+    add_test(NAME NeverDGuiBytecode COMMAND neverd-gui-bytecode-tests)
+    set_tests_properties(NeverDGuiBytecode PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 LABELS "GUI;Bytecode")
+  endif()
   qt_add_executable(neverd-gui-safety-scan-tests tests/SafetyScanDialogTests.cpp)
   target_link_libraries(neverd-gui-safety-scan-tests PRIVATE neverd_gui_app Qt6::Test)
   set_target_properties(neverd-gui-safety-scan-tests PROPERTIES WIN32_EXECUTABLE FALSE)

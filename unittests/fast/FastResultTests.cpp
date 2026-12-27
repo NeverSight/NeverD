@@ -107,8 +107,7 @@ std::string windowsText(bool Checked) {
 TEST(FastResult, AValueStandsAcrossTheCookieCheck) {
   const std::string Guarded = functionText(windowsText(true), "guarded");
   EXPECT_NE(Guarded.find("uint32_t guarded("), std::string::npos) << Guarded;
-  EXPECT_NE(Guarded.find("uint32_t v1 = *(uint32_t *)rcx;"), std::string::npos)
-      << Guarded;
+  EXPECT_NE(Guarded.find("uint32_t v1 = *rcx;"), std::string::npos) << Guarded;
   EXPECT_NE(Guarded.find("return v1;"), std::string::npos) << Guarded;
   EXPECT_EQ(Guarded.find("return check("), std::string::npos) << Guarded;
 }

@@ -554,7 +554,8 @@ NEVERD_PROCESS_REPORT_TEXT(
 NEVERD_PROCESS_REPORT_TEXT(SessionFailed,
                            "could not create process emulation session")
 NEVERD_PROCESS_REPORT_TEXT(InvalidReport, "invalid process emulation report")
-NEVERD_PROCESS_REPORT_TEXT(DependencyFailed, "reading ELF dependencies failed: ")
+NEVERD_PROCESS_REPORT_TEXT(DependencyFailed,
+                           "reading ELF dependencies failed: ")
 NEVERD_PROCESS_REPORT_TEXT(DependencyNames,
                            "ELF dependency names must be valid UTF-8")
 #endif
@@ -578,6 +579,9 @@ NEVERD_PROCESS_CLI_STRING(OptionsHelp,
                           "clocks/files, Android native "
                           "or Windows module options")
 NEVERD_PROCESS_CLI_STRING(OptionsValue, "json")
+NEVERD_PROCESS_CLI_STRING(OptionsFileOption, "options-file")
+NEVERD_PROCESS_CLI_STRING(
+    OptionsFileHelp, "Read the JSON request from a file instead of --options")
 #endif
 #ifdef NEVERD_PROCESS_CLI_STATUS
 NEVERD_PROCESS_CLI_STATUS(Success, 0)

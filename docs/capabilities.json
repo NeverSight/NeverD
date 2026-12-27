@@ -538,6 +538,11 @@
           "neverd annotate --symbol-path",
           "neverd annotate --text",
           "neverd annotate --v",
+          "neverd bench",
+          "neverd bench --decode-only",
+          "neverd bench --max-func",
+          "neverd bench --out-dir",
+          "neverd bench --q",
           "neverd bookmarks",
           "neverd bookmarks --add",
           "neverd bookmarks --archive-member",
@@ -1449,6 +1454,25 @@
           "neverd segments --symbol-path",
           "neverd segments --v",
           "neverd setup-git",
+          "neverd sigmaker",
+          "neverd sigmaker --caller-context",
+          "neverd sigmaker --code-layout-evidence",
+          "neverd sigmaker --collision-evidence",
+          "neverd sigmaker --contextual",
+          "neverd sigmaker --data-references",
+          "neverd sigmaker --evidence-symbol",
+          "neverd sigmaker --leading",
+          "neverd sigmaker --local-data-anchor",
+          "neverd sigmaker --local-data-layout",
+          "neverd sigmaker --machine",
+          "neverd sigmaker --min-size",
+          "neverd sigmaker --name",
+          "neverd sigmaker --o",
+          "neverd sigmaker --references",
+          "neverd sigmaker --runtime-pointer-evidence",
+          "neverd sigmaker --tail",
+          "neverd sigmaker --verify",
+          "neverd sigmaker --vtable-evidence",
           "neverd sigs",
           "neverd sigs --archive-member",
           "neverd sigs --arm-function-mode",
@@ -8960,7 +8984,9 @@
         "cli": [
           "neverd emulate",
           "neverd emulate --profile",
-          "neverd emulate --options"
+          "neverd emulate --options",
+          "neverd emulate --options-file",
+          "neverd emulate --o"
         ],
         "json": [
           "neverd_emulate_process_json",
@@ -15307,7 +15333,24 @@
           "recover_bytecode",
           "recover_bytecode_with_decoder"
         ],
-        "cli": [],
+        "cli": [
+          "neverd bytecode",
+          "neverd bytecode --base",
+          "neverd bytecode --bindings",
+          "neverd bytecode --check",
+          "neverd bytecode --functions",
+          "neverd bytecode --json",
+          "neverd bytecode --llvm",
+          "neverd bytecode --o",
+          "neverd bytecode --observations",
+          "neverd bytecode --optimize",
+          "neverd bytecode --profile",
+          "neverd bytecode --source-contracts",
+          "neverd bytecode --unaligned-pointers",
+          "neverd bytecode --with-context",
+          "neverd bytecode-observe",
+          "neverd bytecode-observe --annotate-c"
+        ],
         "json": [
           "neverd_bytecode_recover_json_v1",
           "neverd_bytecode_recover_decoder_json_v1"
@@ -15535,7 +15578,13 @@
           "neverd_wasm_recover_json_v1"
         ],
         "python": [],
-        "cli": [],
+        "cli": [
+          "neverd wasm",
+          "neverd wasm --function",
+          "neverd wasm --inventory",
+          "neverd wasm --json",
+          "neverd wasm --o"
+        ],
         "json": [
           "neverd_wasm_recover_json_v1"
         ]
@@ -17133,13 +17182,33 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.CILRecoveryReportsMissingAndResolvedReferences",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
-        "c": [],
+        "c": [
+          "neverd_cil_recover_json_v1"
+        ],
         "python": [],
-        "cli": [],
-        "json": []
+        "cli": [
+          "neverd cil",
+          "neverd cil --json",
+          "neverd cil --o",
+          "neverd cil --reference"
+        ],
+        "json": [
+          "neverd_cil_recover_json_v1"
+        ]
       }
     },
     {
@@ -26732,7 +26801,9 @@
         "cli": [
           "neverd emulate",
           "neverd emulate --profile",
-          "neverd emulate --options"
+          "neverd emulate --options",
+          "neverd emulate --options-file",
+          "neverd emulate --o"
         ],
         "json": [
           "neverd_emulate_process_json"

@@ -230,8 +230,17 @@ std::string unixHelperScript(const PortableApplyRequest &Request,
       << "  mv \"$BACKUP\" \"$INSTALL_ROOT\"\n"
       << "  echo 'portable swap failed; restored the previous install' >&2\n"
       << "  exit 1\n"
-      << "fi\n"
-      << "if [ -n \"$RELAUNCH\" ]; then\n"
+      << "fi\n";
+  if (Request.ShowCliSkillHint) {
+    const auto Receipt =
+        cliSkillHintReceipt(Request.HelperDirectory, Request.InstallRoot);
+    Out << "SKILL=\"$INSTALL_ROOT/bin/skills/neverd-cli/SKILL.md\"\n"
+        << "if [ -t 2 ] && [ -f \"$SKILL\" ]; then\n"
+        << "  mkdir " << shellQuote(Receipt) << " 2>/dev/null || :\n"
+        << "  printf 'AI skill: %s\\n' \"$SKILL\" >&2 || :\n"
+        << "fi\n";
+  }
+  Out << "if [ -n \"$RELAUNCH\" ]; then\n"
       << "  if [ -d \"$RELAUNCH\" ]; then\n"
       << "    open \"$RELAUNCH\"\n"
       << "  else\n"
@@ -271,17 +280,20 @@ std::string windowsHelperScript(const PortableApplyRequest &Request,
          "-ErrorAction SilentlyContinue }\n"
       << "Get-Process -Name 'neverd-worker' -ErrorAction SilentlyContinue | "
          "Wait-Process -ErrorAction SilentlyContinue\n"
-      << "$Actual = (Get-FileHash -Algorithm SHA256 -Path $Archive).Hash."
+      << "$Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath "
+         "$Archive).Hash."
          "ToLowerInvariant()\n"
       << "if ($Actual -ne $Expected.ToLowerInvariant()) { throw 'archive "
          "digest "
          "mismatch' }\n"
-      << "if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }\n"
-      << "New-Item -ItemType Directory -Path $Staging | Out-Null\n"
-      << "Expand-Archive -LiteralPath $Archive -DestinationPath $Staging "
-         "-Force\n"
+      << "if (Test-Path -LiteralPath $Staging) { Remove-Item -Recurse -Force "
+         "-LiteralPath $Staging }\n"
+      // As in install.ps1, keep the destination literal. Expand-Archive
+      // interprets square brackets in -DestinationPath as wildcards.
+      << "Add-Type -AssemblyName System.IO.Compression.FileSystem\n"
+      << "[IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Staging)\n"
       << "$Payload = $Staging\n"
-      << "if (-not (Test-Path (Join-Path $Staging 'bin'))) {\n"
+      << "if (-not (Test-Path -LiteralPath (Join-Path $Staging 'bin'))) {\n"
       << "  $Children = @(Get-ChildItem -LiteralPath $Staging)\n"
       << "  if ($Children.Count -eq 1 -and $Children[0].PSIsContainer) { "
          "$Payload = $Children[0].FullName }\n"
@@ -296,28 +308,38 @@ std::string windowsHelperScript(const PortableApplyRequest &Request,
       << "    }\n"
       << "  }\n"
       << "}\n"
-      << "if (Test-Path $Backup) { Remove-Item -Recurse -Force $Backup }\n"
+      << "if (Test-Path -LiteralPath $Backup) { Remove-Item -Recurse -Force "
+         "-LiteralPath $Backup }\n"
       << "Rename-Item -LiteralPath $InstallRoot -NewName (Split-Path $Backup "
          "-Leaf)\n"
       << "try {\n"
-      << "  Rename-Item -LiteralPath $Payload -NewName (Split-Path "
-         "$InstallRoot "
-         "-Leaf)\n"
-      << "  if ((Split-Path $Payload -Parent) -ne (Split-Path $InstallRoot "
-         "-Parent)) {\n"
-      << "    Move-Item -LiteralPath $Payload -Destination $InstallRoot\n"
-      << "  }\n"
+      // The payload may be nested in staging. Move it directly: renaming
+      // first invalidates the source path for the subsequent move.
+      << "  [IO.Directory]::Move($Payload, $InstallRoot)\n"
       << "} catch {\n"
-      << "  if (Test-Path $InstallRoot) { Remove-Item -Recurse -Force "
-         "$InstallRoot }\n"
+      << "  if (Test-Path -LiteralPath $InstallRoot) { Remove-Item -Recurse "
+         "-Force -LiteralPath $InstallRoot }\n"
       << "  Rename-Item -LiteralPath $Backup -NewName (Split-Path $InstallRoot "
          "-Leaf)\n"
       << "  throw\n"
-      << "}\n"
-      << "if (-not [string]::IsNullOrWhiteSpace($Relaunch)) { "
+      << "}\n";
+  if (Request.ShowCliSkillHint) {
+    const auto Receipt =
+        cliSkillHintReceipt(Request.HelperDirectory, Request.InstallRoot);
+    Out << "$Skill = Join-Path $InstallRoot 'bin/skills/neverd-cli/SKILL.md'\n"
+        << "if (-not [Console]::IsErrorRedirected -and "
+           "[IO.File]::Exists($Skill)) {\n"
+        << "  try { [void][IO.Directory]::CreateDirectory("
+        << powershellQuote(Receipt) << ") } catch {}\n"
+        << "  [Console]::Error.WriteLine(\"AI skill: $Skill\")\n"
+        << "}\n";
+  }
+  Out << "if (-not [string]::IsNullOrWhiteSpace($Relaunch)) { "
          "Start-Process -FilePath $Relaunch }\n"
-      << "if (Test-Path $Backup) { Remove-Item -Recurse -Force $Backup }\n"
-      << "if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }\n";
+      << "if (Test-Path -LiteralPath $Backup) { Remove-Item -Recurse -Force "
+         "-LiteralPath $Backup }\n"
+      << "if (Test-Path -LiteralPath $Staging) { Remove-Item -Recurse -Force "
+         "-LiteralPath $Staging }\n";
   return Out.str();
 }
 #endif
@@ -332,6 +354,12 @@ std::string defaultUpdateCacheDirectory() {
   if (Root.empty())
     return {};
   return pathToUTF8(Root / "updates");
+}
+
+std::string cliSkillHintReceipt(std::string_view Cache,
+                                std::string_view InstallRoot) {
+  return pathToUTF8(pathFromUTF8(Cache) /
+                    ("cli-skill-shown-" + support::sha256Hex(InstallRoot)));
 }
 
 std::string portableInstallRoot(std::string_view ExecutablePath,
@@ -479,6 +507,10 @@ writePortableApplyHelper(const PortableApplyRequest &Request,
     setError(Error, "cannot write helper script");
     return std::nullopt;
   }
+#ifdef _WIN32
+  // Windows PowerShell 5.1 assumes the system code page without a UTF-8 BOM.
+  Out << "\xEF\xBB\xBF";
+#endif
   Out << Script;
   Out.close();
 #ifndef _WIN32
