@@ -1065,7 +1065,10 @@ SymRef SymContext::mkIte(SymRef C, SymRef T, SymRef E) {
     if (Yes && No)
       return mkZExt(mkIte(C, Yes, No), width(T));
   }
-  return intern(SymOp::Ite, width(T), {C, T, E}, 0);
+  const auto Selection = intern(SymOp::Ite, width(T), {C, T, E}, 0);
+  if (!FirstIte || Selection < FirstIte)
+    FirstIte = Selection;
+  return Selection;
 }
 
 //===----------------------------------------------------------------------===//

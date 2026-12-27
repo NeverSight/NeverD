@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <vector>
 
 using namespace neverd::symbolic;
@@ -36,6 +37,78 @@ MBAOptions options() {
   return O;
 }
 } // namespace
+
+TEST(SymMBAFiniteSelection, OnlyInternedChoicesCanEndTheSelectionFreePrefix) {
+  SymContext C;
+  const auto P = C.mkVar("p", 1), X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  EXPECT_EQ(C.mkIte(P, X, X), X);
+  EXPECT_EQ(C.mkIte(P, C.mkOne(8), C.mkZero(8)), C.mkZExt(P, 8));
+  const auto Old = C.mkAdd(X, Y);
+  EXPECT_FALSE(C.mayContainIte(Old));
+
+  const auto Wide = C.mkIte(P, C.mkZExt(X, 16), C.mkZExt(Y, 16));
+  ASSERT_EQ(C.op(Wide), SymOp::ZExt);
+  const auto Choice = C.operand(Wide, 0);
+  ASSERT_EQ(C.op(Choice), SymOp::Ite);
+  EXPECT_TRUE(C.mayContainIte(Choice));
+  EXPECT_TRUE(C.mayContainIte(Wide));
+  EXPECT_FALSE(C.mayContainIte(Old));
+  const auto Other = C.mkIte(P, Y, X);
+  EXPECT_TRUE(C.mayContainIte(Other));
+  EXPECT_TRUE(C.mayContainIte(Choice));
+  EXPECT_EQ(C.mkIte(P, X, Y), Choice);
+
+  auto Copy = C;
+  auto Moved = std::move(Copy);
+  EXPECT_TRUE(Moved.mayContainIte(Choice));
+  EXPECT_FALSE(Moved.mayContainIte(Old));
+  const auto Flag = Copy.mkVar("flag", 1);
+  const auto A = Copy.mkVar("a", 8), B = Copy.mkVar("b", 8);
+  const auto NewChoice = Copy.mkIte(Flag, A, B);
+  EXPECT_TRUE(Copy.mayContainIte(NewChoice));
+  auto Parent = Wide;
+  for (unsigned I = 0; I != 1100; ++I)
+    Parent = Moved.mkUDiv(Parent, Moved.mkZExt(Y, 16));
+  EXPECT_TRUE(Moved.mayContainIte(Parent));
+  EXPECT_TRUE(Moved.mayContainIte(Choice));
+}
+
+TEST(SymMBAFiniteSelection, ABlendCanCreateAChoiceUnderAnOpaqueParent) {
+  SymContext C;
+  const auto P = C.mkVar("p", 1), X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  const auto Blend = C.mkXor(X, C.mkAnd(C.mkSExt(P, 8), C.mkXor(X, Y)));
+  const auto Root = C.mkZExt(Blend, 16);
+  ASSERT_FALSE(C.mayContainIte(Root));
+  auto O = options();
+  O.VerifySamples = 0;
+  const auto R = simplifyMBADeep(C, Root, O);
+  ASSERT_TRUE(R.Changed);
+  EXPECT_FALSE(C.mayContainIte(Root));
+  EXPECT_TRUE(C.mayContainIte(R.Expr));
+  EXPECT_EQ(R.Expr, C.mkZExt(C.mkIte(P, Y, X), 16));
+  neverd::solver::BitVectorSolver Proof(C);
+  EXPECT_EQ(Proof.check(C.mkNe(Root, R.Expr)),
+            neverd::solver::SatResult::Unsat);
+}
+
+TEST(SymMBAFiniteSelection, ReportedWorkPaysForTheFinalTableReading) {
+  SymContext C;
+  const auto Low = C.mkAnd(C.mkVar("index", 8), C.mkConst(8, 7));
+  const auto Original = table(C, Low, 32);
+  auto Replay = C;
+  auto O = options();
+  O.VerifySamples = 0;
+  const auto Full = simplifyMBADeep(C, Original, O);
+  ASSERT_TRUE(Full.Changed);
+  ASSERT_LT(Full.Work, O.MaxWork);
+  O.MaxWork = Full.Work;
+  const auto Paid = simplifyMBADeep(Replay, Original, O);
+  EXPECT_LE(Paid.Work, O.MaxWork);
+  EXPECT_EQ(Replay.readability(Paid.Expr), C.readability(Full.Expr));
+  for (unsigned I = 0; I < 256; ++I)
+    EXPECT_EQ(Replay.eval(Paid.Expr, {llvm::APInt(8, I)}).getZExtValue(),
+              0x80 | Codes[I & 7]);
+}
 
 TEST(SymMBAFiniteSelection, ExactFieldsKeepEveryUnmatchedInputAtTheDefault) {
   for (unsigned Width : {8u, 64u, 128u})

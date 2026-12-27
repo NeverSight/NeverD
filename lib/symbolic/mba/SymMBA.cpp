@@ -910,10 +910,14 @@ SymRef finishLocalReadings(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
 SymRef finishFiniteSelections(SymContext &Ctx, SymRef Root, SymRef Original,
                               const MBAOptions &Opts, SymKnownBits &Known,
                               WorkBudget &Budget, size_t &Storage) {
+  // A rewritten descendant can introduce a selection, even when the
+  // original contained none. The original root is also a table candidate.
+  bool AnySelection = Ctx.op(Original) == SymOp::Ite;
+  if (!AnySelection && !Ctx.mayContainIte(Root))
+    return Root;
   llvm::SmallVector<SymRef, 16> Pending{Root};
   llvm::DenseSet<uint32_t> Seen;
   llvm::SmallVector<uint32_t, 16> Order;
-  bool AnySelection = Ctx.op(Original) == SymOp::Ite;
   while (!Pending.empty()) {
     auto R = Pending.pop_back_val();
     if (Seen.contains(R.index()))
@@ -2842,7 +2846,6 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     Result.NumAtoms = std::max(Result.NumAtoms, Parity.NumAtoms);
     Skipped |= Parity.BudgetExhausted;
   }
-  Result.Work = Budget.used() - WorkStart;
 
   // A locally shorter child can make the composed spelling longer. Retain
   // the independently proved whole-root candidate as an alternative even
@@ -2862,6 +2865,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     if (readingScore(Ctx, Finite) < readingScore(Ctx, Out))
       Out = Finite;
   }
+  Result.Work = Budget.used() - WorkStart;
 
   // Every layer refused to grow and every layer was checked on its own, but
   // what the caller receives is the composition of all of them, and that is
