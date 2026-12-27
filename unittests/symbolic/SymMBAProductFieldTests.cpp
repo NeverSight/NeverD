@@ -942,3 +942,47 @@ TEST(SymMBAProductField, RestoringDigitsReservesTheOriginalSum) {
     EXPECT_LE(Budget.used(), 6u);
   }
 }
+
+TEST(SymMBAProductField, SharesParityOnlyWithClippedBooleanPeers) {
+  MBAOptions Opts;
+  Opts.VerifySamples = 0;
+  Opts.MaxWork = 128;
+  auto Check = [&](unsigned P, unsigned Bits, unsigned Scale, unsigned PeerBits,
+                   bool Repeated) {
+    SymContext C;
+    auto X = C.mkVar("x", 5), Y = C.mkVar("y", 5), Z = C.mkVar("z", 5);
+    auto K = [&](unsigned V) { return C.mkConst(5, V); };
+    auto One = K(1);
+    auto U = C.mkExtract(Repeated ? X : Z, 0, 1);
+    auto Bit = C.mkAnd(C.mkSExt(U, 5), One);
+    auto Low = C.mkMul(
+        {K(16), Bit, C.mkAnd(X, K(7)), C.mkAnd(Y, One), C.mkAnd(Z, One)});
+    const unsigned Mask = (1u << Bits) - 1, Peer = (1u << PeerBits) - 1;
+    auto D = C.mkAnd(C.mkLShr(X, K(P)), K(Mask));
+    auto V = C.mkAnd(C.mkZExt(C.mkExtract(Y, 0, PeerBits), 5), K(Peer));
+    auto High = C.mkMul({K(Scale), D, C.mkAnd(Z, One), V, Bit});
+    auto Input = C.mkAdd(Low, High);
+    SCOPED_TRACE(C.toString(Input));
+    auto R = simplifyMBADeep(C, Input, Opts);
+    EXPECT_LE(R.Work, Opts.MaxWork);
+    if (Repeated && PeerBits == 1) {
+      // For the first case: (1 & x & y & z) * (16 + 4 * (x & 2)).
+      EXPECT_LE(R.SizeAfter, 15u);
+      EXPECT_LT(R.Work, Opts.MaxWork);
+      EXPECT_EQ(R.Evidence, MBAEvidence::Derivation);
+    }
+    SymEvalPlan Plan(C, R.Expr);
+    for (unsigned A = 0; A < 32; ++A)
+      for (unsigned B = 0; B < 32; ++B)
+        for (unsigned J = 0; J < 32; ++J) {
+          unsigned Gate = (Repeated ? A : J) & J & 1;
+          unsigned Origin = 16 * (A & 7) * (B & 1);
+          unsigned Digit = Scale * ((A >> P) & Mask) * (B & Peer);
+          ASSERT_EQ(Plan.evalU64({A, B, J}), (Gate * (Origin + Digit)) & 31);
+        }
+  };
+  Check(1, 1, 8, 1, true);
+  Check(2, 2, 2, 1, true);  // Only one of the two shifts is paid.
+  Check(1, 1, 8, 2, true);  // Bit one of the peer is still observable.
+  Check(1, 1, 8, 1, false); // The gate no longer implies an odd X.
+}

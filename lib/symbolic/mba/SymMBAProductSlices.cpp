@@ -1480,8 +1480,43 @@ struct SliceSum {
     auto X = Axes[I];
     const unsigned Live = Width - unsigned(Zeros);
     const bool Repeated = llvm::count(Axes, X) > 1;
-    if (High.End[I] - High.Begin[I] < Live)
-      return {};
+    if (High.End[I] - High.Begin[I] < Live) {
+      // A clipped digit does not include the rest of the shifted
+      // word. When every peer is a single low bit, multiply their
+      // conjunction by exactly that digit. A repeated X in the gate
+      // already supplies the origin's low X bit.
+      if (!Repeated || High.NeedsAlignment || Width > 64 ||
+          !llvm::all_of(Axes, [&](SymRef V) { return Ctx.isVar(V); }))
+        return {};
+      llvm::SmallVector<SymRef, Band::Degree> Gate;
+      for (auto [J, V] : llvm::enumerate(Axes)) {
+        if (I == J)
+          continue;
+        if (High.End[J] != 1)
+          return {};
+        Gate.push_back(V);
+      }
+      const size_t Needed = Cost + Gate.size() + 8;
+      if (Bytes - Storage < (Gate.size() + 9) * sizeof(SymRef) ||
+          !Budget.canConsume(Needed))
+        return {};
+      Budget.consume(Needed);
+      Gate.push_back(Ctx.mkOne(Width));
+      auto K = Ctx.operand(High.Term, 0);
+      auto C = Ctx.isConst(K) ? Ctx.constValue(K) : llvm::APInt(Width, 1);
+      C <<= unsigned(High.Padding);
+      const unsigned P = High.Begin[I], End = High.End[I];
+      // Pay as much of the displacement as the coefficient permits.
+      unsigned Offset = std::min(P, C.countr_zero());
+      C.lshrInPlace(Offset);
+      auto Source =
+          P == Offset ? X : Ctx.mkLShr(X, Ctx.mkConst(Width, P - Offset));
+      auto M = llvm::APInt::getBitsSet(Width, Offset, End - P + Offset);
+      auto Digit = Ctx.mkAnd(Source, Ctx.mkConst(M));
+      auto Top = Ctx.mkConst(llvm::APInt::getSignMask(Width));
+      return Ctx.mkMul(Ctx.mkAnd(Gate),
+                       Ctx.mkAdd(Top, Ctx.mkMul(Ctx.mkConst(C), Digit)));
+    }
     if (Ctx.op(X) == SymOp::Xor && Ctx.numOperands(X) > Band::Degree)
       return {};
     size_t WorkNeeded = Cost;
