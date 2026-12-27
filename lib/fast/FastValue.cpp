@@ -1219,9 +1219,12 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
   const auto Generic = [&] {
     return make(ValueKind::Operation, Opcode, Size, 0, A, B, C);
   };
-  if (A == NoValue || Opcode == NdOp::COPY)
+  if (A == NoValue)
     return Generic();
   const unsigned ASize = Nodes[A].Size;
+  // A copy to fewer bytes keeps the low ones, one to more adds zeros.
+  if (Opcode == NdOp::COPY)
+    return Size < ASize ? bytes(A, 0, Size) : zeroExtended(A, Size);
   const std::optional<uint64_t> KA = asConstant(A);
   const std::optional<uint64_t> KB =
       B == NoValue ? std::nullopt : asConstant(B);

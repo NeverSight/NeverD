@@ -1958,20 +1958,24 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent,
   case NdOp::FLOAT_LESSEQUAL: {
     // C's comparisons of floating numbers are these: false for a NaN,
     // but != true.
-    const unsigned SizeL = Values.node(N.A).Size;
-    const unsigned SizeR = Values.node(N.B).Size;
-    if (!isFloatFormat(SizeL) || !isFloatFormat(SizeR))
-      break;
     const bool Equality =
         N.Opcode == NdOp::FLOAT_EQUAL || N.Opcode == NdOp::FLOAT_NOTEQUAL;
+    // The graph has the older of two values first, whichever is a number.
+    const bool Turned =
+        Equality && Values.isConstant(N.A) && !Values.isConstant(N.B);
+    const Value Left = Turned ? N.B : N.A, Right = Turned ? N.A : N.B;
+    const unsigned SizeL = Values.node(Left).Size;
+    const unsigned SizeR = Values.node(Right).Size;
+    if (!isFloatFormat(SizeL) || !isFloatFormat(SizeR))
+      break;
     const unsigned Prec = Equality ? PrecEquality : PrecRelational;
     const bool Wrapped = Open(Prec);
-    floatValue(N.A, Prec, SizeL);
+    floatValue(Left, Prec, SizeL);
     Out->append(N.Opcode == NdOp::FLOAT_EQUAL      ? " == "
                 : N.Opcode == NdOp::FLOAT_NOTEQUAL ? " != "
                 : N.Opcode == NdOp::FLOAT_LESS     ? " < "
                                                    : " <= ");
-    floatValue(N.B, Prec + 1, SizeR);
+    floatValue(Right, Prec + 1, SizeR);
     return Close(Wrapped, Prec, typed(1, Prec));
   }
   case NdOp::FLOAT_ISNAN: {

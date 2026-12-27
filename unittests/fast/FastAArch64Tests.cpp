@@ -644,6 +644,33 @@ TEST(FastAArch64, ALoopWhoseLastTestHoldsWhereItIsEnteredOpensWithIt) {
   EXPECT_NE(Upto.find("    return (uint32_t)x9;\n"), std::string::npos) << Text;
 }
 
+// is_ten:  fmov d1, #10.0; fcmp d1, d0; cset w0, eq; ret
+// is_wide: mov x8, #0x7ffffff; cmp w8, w0; cset w0, lt; ret
+TEST(FastAArch64, ANumberCopiedToAWiderRegisterIsThatNumber) {
+  static constexpr uint32_t Code[] = {0x1e649001, 0x1e602020, 0x1a9f17e0,
+                                      0xd65f03c0, 0xb2406be8, 0x6b00011f,
+                                      0x1a9fa7e0, 0xd65f03c0};
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  const auto *Bytes = reinterpret_cast<const uint8_t *>(Code);
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable, Bytes,
+                     Bytes + sizeof(Code));
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "is_ten"}, {0x401010, "is_wide"}});
+  // A comparison has its number on the right, whichever register held it.
+  const std::string Ten = functionText(Text, "is_ten");
+  EXPECT_NE(Ten.find("    return q0_0 == 1e+01;\n"), std::string::npos) << Text;
+  const std::string Wide = functionText(Text, "is_wide");
+  EXPECT_NE(Wide.find("    return (int32_t)x0 > 0x7ffffff;\n"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(FastAArch64, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
   EXPECT_NE(Function.find("add_one(uint32_t x0)"), std::string::npos)
