@@ -398,7 +398,7 @@ void WorkspaceScreen::help() {
                 "Enter    Send or queue in chat; select in lists\n")
           : TerminalText::tr("Enter    New line in chat; select in lists\n");
   ClickTargets.clear();
-  auto &guide = Guide.emplace();
+  auto &guide = Guide.emplace(GuidePage{});
   const auto conversation =
       "F1       " + guiText("ShortcutGuide", "Keyboard shortcuts") + "\n" +
       TerminalText::tr(
