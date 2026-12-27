@@ -11844,3 +11844,219 @@ TEST(Win64CallContract, WhatServedSomethingElseProvesNoArgumentBelowIt) {
     EXPECT_EQ(pointerCallArguments(body(Source, "copied")), 1) << Source;
   }
 }
+
+TEST(Win64CallContract, WhatServedSomethingElseIsNoDispatchersArgument) {
+  // Through the Control Flow Guard dispatcher too.  port() is the kernel's
+  // ReadPortWithIndex32: it loads its port through R9, which is no argument,
+  // for nothing set R8 below it.  method() tests the flags it passes behind
+  // its own object.  stale()'s second call no longer has its second parameter
+  // in RDX, below the count it added; own() still does.  proved() sets RDX for
+  // the call alone, so the call takes the RCX below too, which is lost, and
+  // stops for it.  In mixed() a double holds that position: until the call
+  // takes one, it stops as well.
+  // features() is FsRtlGetSupportedFeatures: it writes through its second
+  // parameter and hands on both, the first of which it never reads.  handed()
+  // is SeCompareSigningLevels: whether it hands on the two registers below its
+  // pointer's nothing says, so the call stops.  maybe() has written RCX on one
+  // way, and behind() called something before, so neither does.
+  constexpr va_t Slot = 0x140004000, Other = Slot + 8, Flag = Slot + 16;
+  constexpr va_t Reads = Text, Dispatch = Text + 0x10, Port = Text + 0x20,
+                 Method = Text + 0x50, Stale = Text + 0x80,
+                 ForCall = Text + 0xC0, Features = Text + 0x100,
+                 Handed = Text + 0x140, Maybe = Text + 0x170,
+                 Behind = Text + 0x1A0, Spoil = Text + 0x1E0,
+                 Own = Text + 0x1F0, Proved = Text + 0x220,
+                 Mixed = Text + 0x260;
+  std::vector<uint8_t> Code(0x2A0, 0xCC);
+  put(Code, Reads, {0x8D, 0x41, 0x01, 0xC3}); // lea eax, [rcx+1]; ret
+  put(Code, Dispatch, {0xFF, 0xE0});          // jmp rax
+  // Appends an instruction that names Address at its end.
+  const auto Append = [&](va_t At, std::vector<uint8_t> &Body,
+                          std::vector<uint8_t> Instruction, va_t Address) {
+    Body.insert(Body.end(), Instruction.begin(), Instruction.end());
+    for (uint8_t B : rel32(At + Body.size() + 4, Address))
+      Body.push_back(B);
+  };
+  // Appends a load of the pointer and the call of the dispatcher.
+  const auto Through = [&](va_t At, std::vector<uint8_t> &Body, va_t Pointer) {
+    if (Pointer)
+      Append(At, Body, {0x48, 0x8B, 0x05}, Pointer); // mov rax, [Pointer]
+    Append(At, Body, {0xE8}, Dispatch);
+  };
+  std::vector<uint8_t> Body = {0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+                               0x49, 0x89, 0xC9,       // mov r9, rcx
+                               0x0F, 0xB6, 0xC2,       // movzx eax, dl
+                               0x0F, 0xB6, 0x49, 0x08, // movzx ecx, [rcx+8]
+                               0x0F, 0xAF, 0xC8,       // imul ecx, eax
+                               0x49, 0x03, 0x09};      // add rcx, [r9]
+  Through(Port, Body, Slot);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Port, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28, // sub rsp, 28h
+          0x8B, 0x51, 0x08,       // mov edx, [rcx+8]
+          0x31, 0xC0,             // xor eax, eax
+          0x85, 0xD2,             // test edx, edx
+          0x74, 0x08,             // je past the call
+          0x48, 0x8B, 0x01};      // mov rax, [rcx]
+  Through(Method, Body, 0);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Method, Body);
+  Body = {0x53, 0x48, 0x83, 0xEC, 0x20, // push rbx; sub rsp, 20h
+          0x48, 0x89, 0xCB,             // mov rbx, rcx
+          0x01, 0x51, 0x08};            // add [rcx+8], edx
+  Through(Stale, Body, Slot);
+  Body.insert(Body.end(), {0x44, 0x8B, 0x43, 0x08, // mov r8d, [rbx+8]
+                           0x44, 0x01, 0xC0,       // add eax, r8d
+                           0x89, 0xC1});           // mov ecx, eax
+  Through(Stale, Body, Slot);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3});
+  put(Code, Stale, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28,       // sub rsp, 28h
+          0x41, 0xB8, 5,    0,    0, 0, // mov r8d, 5
+          0x8B, 0x52, 0x08};            // mov edx, [rdx+8]
+  Through(ForCall, Body, Slot);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, ForCall, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28,  // sub rsp, 28h
+          0x31, 0xC0,              // xor eax, eax
+          0x89, 0x02,              // mov [rdx], eax
+          0x4C, 0x8B, 0x42, 0x08,  // mov r8, [rdx+8]
+          0x4D, 0x85, 0xC0,        // test r8, r8
+          0x74, 0x09,              // je past the call
+          0x49, 0x8B, 0x40, 0x10}; // mov rax, [r8+10h]
+  Through(Features, Body, 0);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Features, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28};                 // sub rsp, 28h
+  Append(Handed, Body, {0x4C, 0x8B, 0x05}, Other); // mov r8, [Other]
+  Body.insert(Body.end(), {0x31, 0xC0,             // xor eax, eax
+                           0x4D, 0x85, 0xC0,       // test r8, r8
+                           0x74, 0x08,             // je past the call
+                           0x4C, 0x89, 0xC0});     // mov rax, r8
+  Through(Handed, Body, 0);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Handed, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28};                   // sub rsp, 28h
+  Append(Maybe, Body, {0x44, 0x8B, 0x0D}, Flag);     // mov r9d, [Flag]
+  Body.insert(Body.end(), {0x45, 0x85, 0xC9,         // test r9d, r9d
+                           0x74, 0x0A,               // je past the store
+                           0x41, 0x8D, 0x49, 0x01}); // lea ecx, [r9+1]
+  Append(Maybe, Body, {0x89, 0x0D}, Flag);           // mov [Flag], ecx
+  Through(Maybe, Body, Other);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Maybe, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+  Through(Behind, Body, Other);
+  Append(Behind, Body, {0x8B, 0x15}, Flag); // mov edx, [Flag]
+  Body.insert(Body.end(), {0x01, 0xC2});    // add edx, eax
+  Append(Behind, Body, {0x89, 0x15}, Flag); // mov [Flag], edx
+  Through(Behind, Body, Other);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Behind, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28,  // sub rsp, 28h
+          0x4C, 0x8B, 0x41, 0x08,  // mov r8, [rcx+8]
+          0x4D, 0x85, 0xC0,        // test r8, r8
+          0x74, 0x10,              // je past the call
+          0x48, 0x8B, 0x09,        // mov rcx, [rcx]
+          0x41, 0x01, 0x50, 0x18,  // add [r8+18h], edx
+          0x49, 0x8B, 0x40, 0x10}; // mov rax, [r8+10h]
+  Through(Own, Body, 0);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Own, Body);
+  Body.clear();
+  Append(Spoil, Body, {0x8B, 0x0D}, Flag); // mov ecx, [Flag]
+  Body.push_back(0xC3);
+  put(Code, Spoil, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+  Append(Proved, Body, {0xE8}, Spoil);
+  Append(Proved, Body, {0x44, 0x8B, 0x05}, Flag); // mov r8d, [Flag]
+  Append(Proved, Body, {0x44, 0x01, 0x05}, Flag); // add [Flag], r8d
+  Body.insert(Body.end(), {0xBA, 5, 0, 0, 0});    // mov edx, 5
+  Through(Proved, Body, Other);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Proved, Body);
+  Body = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+  Append(Mixed, Body, {0xE8}, Spoil);
+  Append(Mixed, Body, {0xF2, 0x0F, 0x10, 0x05}, Slot); // movsd xmm0, [Slot]
+  Append(Mixed, Body, {0x8B, 0x15}, Flag);             // mov edx, [Flag]
+  Append(Mixed, Body, {0x01, 0x15}, Flag);             // add [Flag], edx
+  Through(Mixed, Body, Other);
+  Body.insert(Body.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Mixed, Body);
+  BinaryImage Img = makeImage(Code,
+                              {{Reads, "reads"},
+                               {Dispatch, "_guard_dispatch_icall"},
+                               {Port, "port"},
+                               {Method, "method"},
+                               {Stale, "stale"},
+                               {ForCall, "for_call"},
+                               {Features, "features"},
+                               {Handed, "handed"},
+                               {Maybe, "maybe"},
+                               {Behind, "behind"},
+                               {Spoil, "spoil"},
+                               {Own, "own"},
+                               {Proved, "proved"},
+                               {Mixed, "mixed"}},
+                              {});
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 24;
+  Data.Data.resize(24);
+  writeLE<uint64_t>(Data.Data.data(), Reads);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.CodePtrRelocSlots.insert(Slot);
+  Img.Segments.push_back(std::move(Data));
+  for (const auto &[View, Source] :
+       bothViews(Img, {Handed, Spoil, Proved, Mixed}))
+    for (const auto &[Name, Arguments] :
+         {std::pair("handed", 3), std::pair("proved", 3),
+          std::pair("mixed", 2)}) {
+      const std::string Call = body(Source, Name);
+      EXPECT_NE(Call.find("__builtin_trap"), std::string::npos)
+          << View << Source;
+      EXPECT_EQ(pointerCallArguments(Call), Arguments) << View << Source;
+    }
+  for (const auto &[View, Source] :
+       bothViews(Img, {Reads, Port, Method, Stale, ForCall, Features, Maybe,
+                       Behind, Own})) {
+    SCOPED_TRACE(View);
+    EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "port")), 1) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "method")), 2) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "for_call")), 3) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "maybe")), 0) << Source;
+    EXPECT_EQ(pointerCallArguments(body(Source, "own")), 3) << Source;
+    source_call_execution_test::compileAndRun(
+        Source + R"(
+static uint64_t sum(uint32_t a, uint32_t b) { return a * 10u + b; }
+static uint64_t give(uint32_t a, uint32_t *place) { return *place = a + 1; }
+static uint64_t join(uint64_t a, uint32_t b, uint32_t *c) {
+  return c[7] = a * 100 + b * 10 + c[6];
+}
+#define ASK(F, ...) (uint32_t)((uint64_t (*)())(void *)F)(__VA_ARGS__)
+int main(void) {
+  void *table[3] = {0, 0, (void *)give};
+  void *supported[2] = {0, table};
+  if (ASK(features, 7, supported) != 8 || *(uint32_t *)supported != 8)
+    return 5;
+  uint64_t place[2] = {40, 3};
+  if (ASK(port, place, 2) != 47) return 1;
+  struct { void *routine; uint32_t flags; } object = {(void *)sum, 4};
+  if (ASK(method, &object) != (uint32_t)((uintptr_t)&object * 10u + 4))
+    return 2;
+  object.flags = 0;
+  if (ASK(method, &object)) return 3;
+  object.flags = 6;
+  if (ASK(stale, &object, 2) != (uint32_t)((uintptr_t)&object + 10)) return 4;
+  struct { uint64_t unused[2]; void *routine; uint32_t count, seen; } held = {
+      {0}, (void *)join, 1, 0};
+  void *pair[2] = {(void *)2, &held};
+  ((void (*)())(void *)own)(pair, 3);
+  return held.seen == 234 ? 0 : 6;
+}
+)",
+        {"-std=gnu17", "-Wno-deprecated-non-prototype"});
+  }
+}

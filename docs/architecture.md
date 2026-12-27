@@ -8110,7 +8110,15 @@ which `forwarderEntryReads` checks against the dispatchers the solve knows).
 The kernel's verifier thunks are `sub rsp,38h; mov rax,[rsp+60h]; call
 _guard_dispatch_icall; add rsp,38h; ret`. A dispatcher's call counts the
 registers the function set before it, by the byte where `mov dl, 1` or `sete
-dl` sets no more of what another call left, and such a thunk sets none: its
+dl` sets no more of what another call left. One that served something else
+first, as the R9 `ReadPortWithIndex32` loads its port through, counts only
+where each position below it holds something: what the function set there, or
+a parameter of its own left in place, up to the last register it reads
+(`FsRtlGetSupportedFeatures` hands on the RCX it never touches below the RDX
+it stores through). A function that sets no register for the call and leaves
+those below in place, as `SeCompareSigningLevels` does below the R8 it loads
+its pointer through, may hand them on. Nothing says how many, so its call
+stops in both views. A verifier thunk sets none: its
 call passed nothing, or, where it copied stack arguments, the wrong registers
 beside them. Call recovery hands on the registers the thunk's own read
 summary names and takes the stack arguments from what the thunk stores,

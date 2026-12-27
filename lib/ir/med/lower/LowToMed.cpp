@@ -2077,9 +2077,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
     return Bytes == 1 || Bytes == 2 ? Bytes : TRI.PointerSize;
   };
   // An indirect-call dispatcher calls the function in its target register.
-  // Its arguments are the registers this function set before the call, the
-  // rule IDA uses; a register only passed through from this function's
-  // entry is not taken as an argument.
+  // Its arguments are the registers this function set for it, below the last
+  // of which those passed through from this function's entry count too.
   if (!MOp.IntegerCallSignature && Convention &&
       Convention->DispatcherTargetRegister && CallDispatchThunks &&
       MOp.NumInputs == 1 && LOp.Inputs[0].isConst() &&
@@ -2914,8 +2913,12 @@ MedFunc LowToMedConverter::convertFunction(
     CallSetupBytes Bytes{};
     // Bit I: above them the Ith may hold what an earlier call left.
     uint8_t Leftover = 0;
+    // Bit I: some path writes the Ith.
+    uint8_t Written = 0;
 
     static CallSetupState behindCall() { return {{}, uint8_t(~0u)}; }
+    /// Whether the Ith holds what the function was entered with.
+    bool untouched(size_t I) const { return !((Leftover | Written) >> I & 1); }
     bool operator==(const CallSetupState &) const = default;
   };
   static_assert(kTrackedArgSlots <= 8);
@@ -2953,6 +2956,7 @@ MedFunc LowToMedConverter::convertFunction(
     for (size_t I = 0; I < ArgSlots; ++I)
       if (V.Offset >= ArgRegs[I] &&
           V.Offset < ArgRegs[I] + ConventionRegs.FullRegWidth) {
+        Setup.Written |= static_cast<uint8_t>(1u << I);
         // `sete dl` keeps the rest of RDX: the call passes that of the
         // function's own parameter, but not what a call left there.
         uint64_t Written = V.Size;
@@ -2997,6 +3001,7 @@ MedFunc LowToMedConverter::convertFunction(
           for (size_t I = 0; I < ArgSlots; ++I)
             In.Bytes[I] = std::min(In.Bytes[I], Out.Bytes[I]);
           In.Leftover |= Out.Leftover;
+          In.Written |= Out.Written;
           AnyPred = true;
         }
         if (B != 0 && !AnyPred)
@@ -3008,9 +3013,63 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
   }
-  // What is set for a call through a variable that may change, for the few
-  // functions that make one.
+  // What is set for a call through a variable that may change, or through a
+  // dispatcher, for the few functions that make one.
   std::optional<CallArgumentSetups> ArgumentSetups;
+  const auto SetupAt = [&](const LowBlock &Block, size_t Index) {
+    if (!ArgumentSetups)
+      ArgumentSetups.emplace(
+          Low.Blocks, ConventionRegs, Fmt, [&](const LowOp &Call) {
+            if (!CallMayWriteGPRs || !Call.Inputs[0].isConst())
+              return false;
+            const auto Writes = CallMayWriteGPRs->find(Call.Inputs[0].Offset);
+            return Writes != CallMayWriteGPRs->end() &&
+                   !(Writes->second & kFPReturnWriteBit);
+          });
+    return ArgumentSetups->at(Block, Index);
+  };
+  // Leaves in DispatchCallSetup the arguments of the dispatcher call at op
+  // Index of Block, whose registers hold what State says.  A register set for
+  // the call alone is one, and so are the positions below it.  One that served
+  // something else first, as the R9 a caller loads its port number through, is
+  // one only where each position below holds something: what this function set
+  // there, or a parameter of its own it left in place.  Those reach up to the
+  // last register it reads.
+  const auto KeepDispatcherArguments = [&](const LowBlock &Block, size_t Index,
+                                           const CallSetupState &State) {
+    const auto End = DispatchCallSetup.begin() + ArgSlots;
+    const auto Gap = std::find(DispatchCallSetup.begin(), End, 0);
+    if (std::all_of(Gap, End, [](uint8_t Bytes) { return Bytes == 0; }))
+      return;
+    size_t Parameters = ArgSlots;
+    if (CallEntryReadGPRs)
+      if (const auto Reads = CallEntryReadGPRs->find(Low.Entry);
+          Reads != CallEntryReadGPRs->end())
+        while (Parameters && !Reads->second[ArgRegs[Parameters - 1] / 8])
+          --Parameters;
+    const CallArgumentSetup Setup = SetupAt(Block, Index);
+    size_t Count = 0;
+    bool Filled = true;
+    for (size_t I = 0; I < ArgSlots; ++I)
+      if (!DispatchCallSetup[I]) {
+        Filled &= (I < Parameters && ((Setup.Held >> I) & 1)) ||
+                  (Convention->PositionalArgumentSlots &&
+                   I < Setup.Vectors.size() && Setup.Vectors[I]);
+      } else if (Filled || ((Setup.SetForCall >> I) & 1)) {
+        Count = I + 1;
+        Filled = true;
+      }
+    // Setting none, it may hand on the registers it was entered with below the
+    // first it wrote, and nothing says how many: the call stops at them.
+    if (!Count) {
+      size_t First = 0;
+      while (First < ArgSlots && State.untouched(First))
+        ++First;
+      if (First == ArgSlots || DispatchCallSetup[First])
+        return;
+    }
+    std::fill(DispatchCallSetup.begin() + Count, DispatchCallSetup.end(), 0);
+  };
   size_t LowBlockIndex = 0;
   size_t CallTargetWork = limits::ir::kSourceFrameAnalysisRemaining;
   size_t CallbackWork = limits::ir::kConstantRegisterCallOperations;
@@ -3662,6 +3721,11 @@ MedFunc LowToMedConverter::convertFunction(
         }
       }
       DispatchCallSetup = CallSetup.Bytes;
+      if (Convention && Convention->DispatcherTargetRegister &&
+          CallDispatchThunks && LOp.Opcode == NdOp::CALL &&
+          LOp.NumInputs >= 1 && LOp.Inputs[0].isConst() &&
+          CallDispatchThunks->count(LOp.Inputs[0].Offset))
+        KeepDispatcherArguments(LB, LowOpIndex, CallSetup);
       // A register an indirect call goes through, loaded from an import's
       // slot, names that import as the slot would (`mov rax, [rip+slot];
       // test rax, rax; je; jmp rax` in register_tm_clones).
@@ -3702,19 +3766,8 @@ MedFunc LowToMedConverter::convertFunction(
               importCalleeName(*Image, Variable->first).empty() &&
               !Image->readOnlyAfterRelocations(Variable->first,
                                                ConventionRegs.PointerSize);
-          if (MayCallAnotherRoutine) {
-            if (!ArgumentSetups)
-              ArgumentSetups.emplace(
-                  Low.Blocks, ConventionRegs, Fmt, [&](const LowOp &Call) {
-                    if (!CallMayWriteGPRs || !Call.Inputs[0].isConst())
-                      return false;
-                    const auto Writes =
-                        CallMayWriteGPRs->find(Call.Inputs[0].Offset);
-                    return Writes != CallMayWriteGPRs->end() &&
-                           !(Writes->second & kFPReturnWriteBit);
-                  });
-            VariableCallSetup = ArgumentSetups->at(LB, LowOpIndex);
-          }
+          if (MayCallAnotherRoutine)
+            VariableCallSetup = SetupAt(LB, LowOpIndex);
         }
       if (LOp.Opcode == NdOp::CALL && LOp.NumInputs >= 1 &&
           LOp.Inputs[0].isConst() && Image)
