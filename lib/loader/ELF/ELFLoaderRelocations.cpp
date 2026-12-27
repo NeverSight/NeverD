@@ -249,6 +249,16 @@ void collectRelocations(const llvm::object::ELFFile<ELFT> &ELF,
       Img.Relocations.push_back(std::move(RE));
     };
 
+    // The records are large, and growing into them moves each about once more.
+    // An object file has a section of them for each of its own, which are
+    // small: those grow as any do.
+    if (!IsAndroidPacked)
+      if (const size_t Needed =
+              Img.Relocations.size() + SH.sh_size / SH.sh_entsize;
+          Needed > Img.Relocations.capacity())
+        Img.Relocations.reserve(
+            std::max(Needed, 2 * Img.Relocations.capacity()));
+
     if (IsAndroidPacked) {
       auto RelasOr = ELF.android_relas(SH);
       if (!RelasOr) {

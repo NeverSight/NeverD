@@ -25,6 +25,7 @@
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <iterator>
 #include <tuple>
 #include <utility>
 
@@ -234,6 +235,7 @@ ParseResult parseFrameSection(const BinaryImage &Img, const FrameSection &Sec,
 
   size_t Offset = 0;
   size_t Entries = 0;
+  std::vector<CFIInstruction> Program;
   while (Offset + 4 <= Size) {
     if (++Entries > Limits.MaxEntries) {
       Result.ParseStatus = mergeExceptionParseStatus(
@@ -381,13 +383,15 @@ ParseResult parseFrameSection(const BinaryImage &Img, const FrameSection &Sec,
     if (DecodeCFI) {
       PointerBases FDEBases = Bases;
       FDEBases.Func = FDE.InitialLocation;
+      Program.clear();
       detail::decodeCFIProgram(Buf, Size, ProgramStart, EntryEnd, *CIE,
                                Encoding, Sec.VA, FDEBases, PtrSize, &FDE, &Img,
-                               Limits, FDE.Instructions, FDE.ParseStatus,
+                               Limits, Program, FDE.ParseStatus,
                                Result.Diagnostics, VisitOpcode);
-      // The image keeps every frame's program as long as it lives: none of
-      // them keeps more room than its instructions take.
-      FDE.Instructions.shrink_to_fit();
+      // The image keeps every frame's program as long as it lives: each is
+      // read into the same room, and takes only what its instructions need.
+      FDE.Instructions.assign(std::make_move_iterator(Program.begin()),
+                              std::make_move_iterator(Program.end()));
     }
     Result.ParseStatus =
         mergeExceptionParseStatus(Result.ParseStatus, FDE.ParseStatus);

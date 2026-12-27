@@ -270,6 +270,32 @@ bool isColdPartName(llvm::StringRef Name) {
   return Name.ends_with(".cold") || Name.contains(".cold.");
 }
 
+/// Visit the offset of each byte \p Opcode of \p Seg's data that at least
+/// \p Size bytes start at.  An image's code is read whole for a handful of
+/// opcodes: the C library's search passes over what lies between them.
+template <typename VisitT>
+void forEachOpcode(const Segment &Seg, uint8_t Opcode, size_t Size,
+                   VisitT Visit) {
+  const uint8_t *D = Seg.Data.data();
+  if (Seg.Data.size() < Size)
+    return;
+  const uint8_t *const End = D + (Seg.Data.size() - Size + 1);
+  for (const uint8_t *At = D; At != End; ++At) {
+    At = static_cast<const uint8_t *>(
+        std::memchr(At, Opcode, static_cast<size_t>(End - At)));
+    if (!At)
+      return;
+    Visit(static_cast<size_t>(At - D));
+  }
+}
+
+/// The address the four bytes at \p At name relative to \p Next.
+va_t relativeTarget(const uint8_t *At, va_t Next) {
+  int32_t Rel;
+  std::memcpy(&Rel, At, sizeof(Rel));
+  return static_cast<va_t>(Next + static_cast<int64_t>(Rel));
+}
+
 /// Visit each code address \p Img's executable code names other than as a
 /// jump target: x86 `call rel32` and a RIP-relative `lea`, matched at every
 /// offset.  A misaligned match can only add an address, and an address keeps
@@ -280,19 +306,15 @@ void forEachNamedCodeAddress(const BinaryImage &Img, VisitT Visit) {
     if (!Seg.isExecutable())
       continue;
     const uint8_t *D = Seg.Data.data();
-    const size_t N = Seg.Data.size();
-    for (size_t I = 0; I + 5 <= N; ++I) {
-      int32_t Rel;
-      if (D[I] == 0xE8) {
-        std::memcpy(&Rel, D + I + 1, sizeof(Rel));
-        Visit(static_cast<va_t>(Seg.VA + I + 5 + static_cast<int64_t>(Rel)));
-      } else if (D[I] == 0x8D && I + 6 <= N && (D[I + 1] & 0xC7) == 0x05) {
-        // `lea disp32(%rip), r` ends after its displacement, with or without
-        // the REX prefix before the opcode.
-        std::memcpy(&Rel, D + I + 2, sizeof(Rel));
-        Visit(static_cast<va_t>(Seg.VA + I + 6 + static_cast<int64_t>(Rel)));
-      }
-    }
+    forEachOpcode(Seg, 0xE8, 5, [&](size_t I) {
+      Visit(relativeTarget(D + I + 1, Seg.VA + I + 5));
+    });
+    // `lea disp32(%rip), r` ends after its displacement, with or without
+    // the REX prefix before the opcode.
+    forEachOpcode(Seg, 0x8D, 6, [&](size_t I) {
+      if ((D[I + 1] & 0xC7) == 0x05)
+        Visit(relativeTarget(D + I + 2, Seg.VA + I + 6));
+    });
   }
 }
 
@@ -305,21 +327,13 @@ void forEachDirectBranch(const BinaryImage &Img, VisitT Visit) {
     if (!Seg.isExecutable())
       continue;
     const uint8_t *D = Seg.Data.data();
-    const size_t N = Seg.Data.size();
-    for (size_t I = 0; I + 5 <= N; ++I) {
-      size_t Length = 0;
-      if (D[I] == 0xE9)
-        Length = 5;
-      else if (D[I] == 0x0F && I + 6 <= N && (D[I + 1] & 0xF0) == 0x80)
-        Length = 6;
-      if (!Length)
-        continue;
-      int32_t Rel;
-      std::memcpy(&Rel, D + I + Length - 4, sizeof(Rel));
-      const va_t Source = Seg.VA + I;
-      Visit(Source,
-            static_cast<va_t>(Source + Length + static_cast<int64_t>(Rel)));
-    }
+    forEachOpcode(Seg, 0xE9, 5, [&](size_t I) {
+      Visit(Seg.VA + I, relativeTarget(D + I + 1, Seg.VA + I + 5));
+    });
+    forEachOpcode(Seg, 0x0F, 6, [&](size_t I) {
+      if ((D[I + 1] & 0xF0) == 0x80)
+        Visit(Seg.VA + I, relativeTarget(D + I + 2, Seg.VA + I + 6));
+    });
   }
 }
 
@@ -341,23 +355,15 @@ void forEachTableRead(const BinaryImage &Img, VisitT Visit) {
     if (!Seg.isExecutable())
       continue;
     const uint8_t *D = Seg.Data.data();
-    const size_t N = Seg.Data.size();
-    for (size_t I = 0; I + 7 <= N; ++I) {
-      int32_t Displacement;
-      if (D[I] == 0x8D && (D[I + 1] & 0xC7) == 0x05) {
-        std::memcpy(&Displacement, D + I + 2, sizeof(Displacement));
-        Visit(TableRead{Seg.VA + I,
-                        static_cast<va_t>(Seg.VA + I + 6 +
-                                          static_cast<int64_t>(Displacement)),
+    forEachOpcode(Seg, 0x8D, 7, [&](size_t I) {
+      if ((D[I + 1] & 0xC7) == 0x05)
+        Visit(TableRead{Seg.VA + I, relativeTarget(D + I + 2, Seg.VA + I + 6),
                         false});
-      } else if (D[I] == 0xFF && D[I + 1] == 0x24 &&
-                 (D[I + 2] & 0xC7) == 0xC5) {
-        std::memcpy(&Displacement, D + I + 3, sizeof(Displacement));
-        Visit(TableRead{Seg.VA + I,
-                        static_cast<va_t>(static_cast<int64_t>(Displacement)),
-                        true});
-      }
-    }
+    });
+    forEachOpcode(Seg, 0xFF, 7, [&](size_t I) {
+      if (D[I + 1] == 0x24 && (D[I + 2] & 0xC7) == 0xC5)
+        Visit(TableRead{Seg.VA + I, relativeTarget(D + I + 3, 0), true});
+    });
   }
 }
 
@@ -440,9 +446,13 @@ void bindColdFragments(BinaryImage &Img) {
           Sym.Name != Symbol::makeFunc(Sym.Addr).Name &&
           !isColdPartName(Sym.Name))
         TrapParts.erase(Sym.Addr);
-    if (!TrapParts.empty())
-      forEachNamedCodeAddress(Img,
-                              [&](va_t Target) { TrapParts.erase(Target); });
+    if (!TrapParts.empty()) {
+      const va_t First = *TrapParts.begin(), Last = *TrapParts.rbegin();
+      forEachNamedCodeAddress(Img, [&](va_t Target) {
+        if (Target >= First && Target <= Last)
+          TrapParts.erase(Target);
+      });
+    }
     for (va_t Slot : Img.CodePtrRelocSlots)
       if (const std::optional<va_t> Target =
               normalizedRelocatedCodeTarget(Img, Slot))
@@ -465,7 +475,11 @@ void bindColdFragments(BinaryImage &Img) {
   // Each fragment's parents: the frames a direct branch enters it from with
   // the frame the fragment's rules describe at the target.
   std::map<const Frame *, std::set<const Frame *>> Parents;
+  const va_t FirstPart = Fragments.front()->Function->CodeRange.Begin;
   forEachDirectBranch(Img, [&](va_t Source, va_t Target) {
+    // GCC puts the parts it splits off together, far from most targets.
+    if (Target < FirstPart)
+      return;
     const Frame *Fragment = frameContaining(Fragments, Target);
     if (!Fragment)
       return;
