@@ -14114,6 +14114,23 @@ index is the low half of `x`. MIPS code scales in the delay slot of the branch
 that checks the index; the slot runs on both ways, so its operations belong to
 the check (`unitAt`).
 
+A walk that looks for the origin of a value ends at a depth limit. In a large
+function a table's address can sit in a register through hundreds of blocks
+that never write it, and those blocks are no steps of a computation.
+`resolverValueSources` finds for every block the end of the last block that may
+write the register, or the start of the block where different values meet, and
+the walk continues there at once. Only queries that pay for their work from an
+account do so. The others end by their depth alone, and each block costs them a
+step. The base of a table may also sit in the register the platform uses as
+frame pointer; where every path gives it one address, it is that constant, and
+the frame's evidence is not consulted.
+
+A compiler may copy the range check onto every way into the dispatch. Each copy
+then compares with its own number, or with a register that holds it. The largest
+number found proposes the bound, and the joined domain of all the ways proves it.
+A bound that reaches the comparison through several joins counts as a number
+only when each path brings the same one (`constantOnEveryPath`).
+
 The compact table (`tryCompactTable`) traces the shifted entry
 back to its byte or halfword load through copies, zero and sign extensions and
 low-byte views, and reads each entry as that chain leaves it: the entry itself,

@@ -88,8 +88,8 @@ struct Machine {
   /// Where the jump starts in them.
   unsigned Jump;
   /// What the first entry is for: the selector itself, or the selector less
-  /// 10 where the code keeps that in the frame and reads it back or its
-  /// entries count instructions.
+  /// 10 where the code keeps that in the frame and reads it back, its entries
+  /// count instructions, or more than one way brings it.
   uint64_t First = 10;
   unsigned SelectorBits = 32;
   InstructionMode Mode = InstructionMode::Default;
@@ -301,6 +301,22 @@ const Machine Machines[] = {
       0xa6, 0x04, 0x02, 0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00,
       0x93, 0x87, 0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85},
      28},
+    // li a5,8; 1: addi a3,a3,-1; bnez a3,1b; beqz a1,2f; addiw a0,a0,-10;
+    // bgeu a5,a0,3f; j default; 2: addiw a0,a2,-10; bltu a5,a0,default;
+    // 3: and the rest of the first of these. Each way brings an index of its
+    // own and checks it, with a bound that a loop only keeps.
+    {"64-bit RISC-V with a check on each way",
+     Arch::RISCV64,
+     Bitness::Bits64,
+     4,
+     returnRISCV,
+     {0xa1, 0x47, 0xfd, 0x16, 0xfd, 0xfe, 0x89, 0xc5, 0x59, 0x35, 0x63,
+      0xf7, 0xa7, 0x00, 0x99, 0xa0, 0x1b, 0x05, 0x66, 0xff, 0x63, 0xe0,
+      0xa7, 0x04, 0x02, 0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00, 0x93,
+      0x87, 0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85},
+     40,
+     /*First=*/0,
+     /*SelectorBits=*/64},
 };
 
 const Machine &machine(llvm::StringRef Name) {
@@ -490,6 +506,129 @@ TEST(JumpTableFixedAddress, ABoundOfAnEarlierBlockHoldsOnEveryWay) {
   const LowFunc Low = lift(fixedAddressSwitch(M));
   ASSERT_EQ(Low.JumpTables.size(), 1U);
   EXPECT_EQ(Low.JumpTables.front().Targets, M.targets());
+}
+
+TEST(JumpTableFixedAddress, EveryWayIntoTheJumpChecksTheIndex) {
+  Machine M = machine("64-bit RISC-V with a check on each way");
+  auto Resolves = [&](std::vector<uint8_t> Head) {
+    M.Jump = Head.size() - 2;
+    M.Head = std::move(Head);
+    return !lift(fixedAddressSwitch(M)).JumpTables.empty();
+  };
+  EXPECT_TRUE(Resolves(M.Head));
+  // beqz a1,.+4; addi a2,a2,1 behind the loop: two ways bring the bound, and
+  // it is the same number on both.
+  auto WithTwoWays = [&](std::vector<uint8_t> OnOneWay) {
+    std::vector<uint8_t> Head =
+        machine("64-bit RISC-V with a check on each way").Head;
+    OnOneWay.insert(OnOneWay.begin(), {0x91, 0xc1});
+    Head.insert(Head.begin() + 6, OnOneWay.begin(), OnOneWay.end());
+    return Head;
+  };
+  EXPECT_TRUE(Resolves(WithTwoWays({0x05, 0x06})));
+  // li a5,20 on one of them.
+  EXPECT_FALSE(Resolves(WithTwoWays({0xd1, 0x47})));
+  // The first way sets the bound to 20 before its check.
+  EXPECT_FALSE(Resolves({0xa1, 0x47, 0xfd, 0x16, 0xfd, 0xfe, 0x91, 0xc5, 0x59,
+                         0x35, 0xd1, 0x47, 0x63, 0xf7, 0xa7, 0x00, 0x99, 0xa0,
+                         0x1b, 0x05, 0x66, 0xff, 0x63, 0xe0, 0xa7, 0x04, 0x02,
+                         0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00, 0x93, 0x87,
+                         0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85}));
+  // The loop adds one to the bound in every turn.
+  EXPECT_FALSE(Resolves({0xa1, 0x47, 0xfd, 0x16, 0x85, 0x07, 0xf5, 0xfe, 0x89,
+                         0xc5, 0x59, 0x35, 0x63, 0xf7, 0xa7, 0x00, 0x99, 0xa0,
+                         0x1b, 0x05, 0x66, 0xff, 0x63, 0xe0, 0xa7, 0x04, 0x02,
+                         0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00, 0x93, 0x87,
+                         0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85}));
+  // The first way goes to the jump with an index it did not check.
+  EXPECT_FALSE(
+      Resolves({0xa1, 0x47, 0xfd, 0x16, 0xfd, 0xfe, 0x99, 0xc1, 0x59, 0x35,
+                0x29, 0xa0, 0x1b, 0x05, 0x66, 0xff, 0x63, 0xe0, 0xa7, 0x04,
+                0x02, 0x15, 0x79, 0x81, 0xb7, 0x27, 0x40, 0x00, 0x93, 0x87,
+                0x07, 0x01, 0x3e, 0x95, 0x08, 0x41, 0x02, 0x85}));
+}
+
+TEST(JumpTableFixedAddress, ALargeFunctionKeepsTheTableAddressInARegister) {
+  using Bytes = std::vector<uint8_t>;
+  // lui s1,0x402; addi s1,s1,0x10; 1: addi a3,a3,-1; bnez a3,1b; then much
+  // other code and addiw a0,a0,-10; li a5,8; bltu a5,a0,default;
+  // slli a0,a0,32; srli a0,a0,30; add a0,a0,s1; lw a0,0(a0); jr a0.
+  Machine M = machine("64-bit RISC-V");
+  auto Targets = [&](bool InFrameRegister, Bytes Front, const Bytes &Unit,
+                     unsigned Count) {
+    M.Head = std::move(Front);
+    // The two instructions that set s1, or the same ones for s0.
+    llvm::append_range(M.Head,
+                       InFrameRegister
+                           ? Bytes{0x37, 0x24, 0x40, 0x00, 0x13, 0x04, 0x04}
+                           : Bytes{0xb7, 0x24, 0x40, 0x00, 0x93, 0x84, 0x04});
+    llvm::append_range(M.Head, Bytes{0x01, 0xfd, 0x16, 0xfd, 0xfe});
+    for (unsigned I = 0; I < Count; ++I)
+      llvm::append_range(M.Head, Unit);
+    llvm::append_range(M.Head, Bytes{0x59, 0x35, 0xa1, 0x47, 0x63, 0xec, 0xa7,
+                                     0x02, 0x02, 0x15, 0x79, 0x81,
+                                     uint8_t(InFrameRegister ? 0x22 : 0x26),
+                                     0x95, 0x08, 0x41, 0x02, 0x85});
+    M.Jump = M.Head.size() - 2;
+    const LowFunc Low = lift(fixedAddressSwitch(M));
+    return Low.JumpTables.empty() ? std::vector<va_t>()
+                                  : Low.JumpTables.front().Targets;
+  };
+  // s0 is the frame pointer of a function that keeps one. This one does not.
+  for (bool InFrameRegister : {false, true}) {
+    SCOPED_TRACE(InFrameRegister);
+    // beqz a1,.+4; addi a2,a2,1: two blocks that leave the register alone.
+    EXPECT_EQ(Targets(InFrameRegister, {}, {0x91, 0xc1, 0x05, 0x06}, 400),
+              M.targets());
+    // addi a2,a2,1
+    EXPECT_EQ(Targets(InFrameRegister, {}, {0x05, 0x06}, 1900), M.targets());
+  }
+  // The same with a frame, to which much of the code writes:
+  // addi sp,sp,-32; sd ra,24(sp) in front, then beqz a1,.+4; sd a2,8(sp).
+  EXPECT_EQ(
+      Targets(true, {0x01, 0x11, 0x06, 0xec}, {0x91, 0xc1, 0x32, 0xe4}, 600),
+      M.targets());
+}
+
+TEST(JumpTableFixedAddress, ABranchTableBehindTheJumpHasNoAddressInARegister) {
+  using Bytes = std::vector<uint8_t>;
+  // cmp r0,#3; bhi default; tbb [pc,r0] with the distances of the code for
+  // 0 to 2 and of the default. The table is where the jump ends, so what r0
+  // holds is no question, however much code answers it.
+  auto TargetsAreRead = [](Bytes Code, Bytes First) {
+    const va_t Jump = Entry + Code.size() + 4;
+    llvm::append_range(Code, Bytes{0x03, 0x28, 0x09, 0xd8, 0xdf, 0xe8, 0x00,
+                                   0xf0, 2, 4, 6, 8});
+    llvm::append_range(Code, First);
+    for (uint8_t Value : {101, 102, 99})
+      llvm::append_range(Code, returnThumb(Value));
+    BinaryImage Image = fixedAddressSwitch(machine("Thumb"));
+    Segment &Text = Image.Segments.front();
+    Text.Data = Code;
+    Text.Size = Text.FileSz = Code.size();
+    Section &Section = Image.Sections.front();
+    Section.Size = Section.FileSz = Code.size();
+    Image.Symbols.front().Size = Code.size();
+    const LowFunc Low = lift(Image);
+    ASSERT_EQ(Low.JumpTables.size(), 1U);
+    EXPECT_EQ(Low.JumpTables.front().InsnAddr, Jump);
+    const va_t Cases = Jump + 8;
+    EXPECT_EQ(Low.JumpTables.front().Targets,
+              (std::vector<va_t>{Cases, Cases + 4, Cases + 8, Cases + 12}));
+  };
+  // adds r0,#1, 100 times
+  Bytes Sum;
+  for (unsigned I = 0; I < 100; ++I)
+    llvm::append_range(Sum, Bytes{0x01, 0x30});
+  TargetsAreRead(Sum, returnThumb(100));
+  // A loop over characters: cbz r3,.+4; adds r2,#1 200 times, then
+  // ldrb r0,[r1]; adds r1,#1. The code for 0 goes back to its start.
+  Bytes Loop;
+  for (unsigned I = 0; I < 200; ++I)
+    llvm::append_range(Loop, Bytes{0x03, 0xb1, 0x01, 0x32});
+  llvm::append_range(Loop, Bytes{0x08, 0x78, 0x01, 0x31});
+  const uint16_t Back = 0xe000 | (-int(Loop.size() + 16) / 2 & 0x7ff);
+  TargetsAreRead(Loop, {uint8_t(Back), uint8_t(Back >> 8), 0x00, 0xbf});
 }
 
 TEST(JumpTableFixedAddress, ACheckOfAByteBoundsNoWiderIndex) {

@@ -88,6 +88,27 @@ uint64_t signExtendTo64(uint64_t Value, uint16_t Bytes) {
   return Value;
 }
 
+// The number Ops[At] leaves in a register, where the instruction does nothing
+// else: a copy of it, or its sum with zero (RISC-V's `li`).
+std::optional<uint64_t> numberSetInRegister(const std::vector<LowOp> &Ops,
+                                            int At) {
+  const LowOp &Set = Ops[At];
+  if (Set.Opcode != NdOp::COPY || Set.NumInputs != 1 || !Set.Output.isReg())
+    return std::nullopt;
+  if (Set.Inputs[0].isConst())
+    return scalarConstantBits(Set.Inputs[0]);
+  if (!Set.Inputs[0].isTemp())
+    return std::nullopt;
+  const int Def = reachingDefIdx(Ops, At - 1, Set.Inputs[0]);
+  if (Def < 0 || Ops[Def].Opcode != NdOp::INT_ADD || Ops[Def].NumInputs != 2)
+    return std::nullopt;
+  const auto Left = scalarConstantBits(Ops[Def].Inputs[0]);
+  const auto Right = scalarConstantBits(Ops[Def].Inputs[1]);
+  if (!Left || !Right)
+    return std::nullopt;
+  return truncateToWidth(*Left + *Right, Ops[Def].Output.Size);
+}
+
 } // namespace
 
 std::optional<uint64_t>
@@ -4637,12 +4658,24 @@ alias_done:
   auto tryJoinedPredecessorDomain = [&]() -> JoinedPrefix {
     if (GuardedGroupProofContext || Info.IndexValueDefinedAtUse)
       return JoinedPrefix::Skipped;
+    // A machine that compares registers only (RISC-V) sets the number of a
+    // check in an instruction of its own.
+    std::map<uint64_t, uint64_t> NumbersSet;
+    std::set<uint64_t> ComparedRegisters;
     for (const auto &[Addr, Insn] : Insns) {
       if (!consumeCandidateEvidence())
         return JoinedPrefix::BudgetExhausted;
-      for (const LowOp &Op : Insn.Ops) {
+      for (int At = 0; At < static_cast<int>(Insn.Ops.size()); ++At) {
+        const LowOp &Op = Insn.Ops[At];
         if (!consumeCandidateEvidence())
           return JoinedPrefix::BudgetExhausted;
+        if (const auto Number = numberSetInRegister(Insn.Ops, At);
+            Number && *Number < limits::kMaxJumpTableJoinedDomainValues) {
+          if (!consumeCandidateEvidence())
+            return JoinedPrefix::BudgetExhausted;
+          uint64_t &Largest = NumbersSet[Op.Output.Offset];
+          Largest = std::max(Largest, *Number);
+        }
         if (Op.Opcode != NdOp::INT_SUB && Op.Opcode != NdOp::INT_EQUAL &&
             Op.Opcode != NdOp::INT_NOTEQUAL && Op.Opcode != NdOp::INT_LESS &&
             Op.Opcode != NdOp::INT_LESSEQUAL && Op.Opcode != NdOp::INT_SLESS &&
@@ -4661,8 +4694,16 @@ alias_done:
               Value.Offset < limits::kMaxJumpTableJoinedDomainValues)
             ProposedJoinedBound =
                 std::max(ProposedJoinedBound, Value.Offset + 1);
+          else if (Value.isReg())
+            ComparedRegisters.insert(Value.Offset);
         }
       }
+    }
+    for (const uint64_t Register : ComparedRegisters) {
+      if (!consumeCandidateEvidence())
+        return JoinedPrefix::BudgetExhausted;
+      if (const auto Set = NumbersSet.find(Register); Set != NumbersSet.end())
+        ProposedJoinedBound = std::max(ProposedJoinedBound, Set->second + 1);
     }
     // Provisional group graphs keep their separate universal guard proof;
     // their hypothesized edges cannot seed an existential finite domain.

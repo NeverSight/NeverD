@@ -668,9 +668,28 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   const bool BaseHoldsConstant =
       BaseReg != InvalidVA && LoadIdx > 0 &&
       lastWriteMakesConstant(BlockOps, LoadIdx, BaseReg, Img.getPointerSize());
-  bool BaseIsFrame =
-      BaseReg != InvalidVA && !BaseHoldsConstant && TRIcg.isFrameReg(BaseReg);
-  if (!BaseIsFrame && !BaseHoldsConstant && !FixedBase) {
+  const bool DispIsDataVA = Disp != 0 && Img.getSegmentFor(Disp) != nullptr;
+  // Where numbers are addresses the load reads at the sum, and the low half of
+  // an address is no address even if something is mapped there.
+  const bool DispNamesData =
+      DispIsDataVA && (Img.Arch == Arch::X86 || !Img.numbersAreAddresses());
+  // An earlier block may set the base, before a loop of dispatches for one, and
+  // code without a frame pointer keeps it in that register as in any other
+  // (RISC-V's s0). An address that is one constant on every path is no frame
+  // address, and in a large function that costs less to prove than following
+  // the frame does.
+  std::optional<va_t> ConstantBase;
+  if (BaseReg != InvalidVA && !BaseHoldsConstant && !FixedBase && !Unscaled &&
+      !DispNamesData) {
+    bool ConstantComplete = false;
+    ConstantBase = queryConstantAddressAtUse(Img, FrameRuntimeBase.Use,
+                                             CandidateEvidenceBudget,
+                                             ConstantComplete, &AddressScope);
+  }
+  const bool MayBeFrame =
+      BaseReg != InvalidVA && !BaseHoldsConstant && !ConstantBase;
+  bool BaseIsFrame = MayBeFrame && TRIcg.isFrameReg(BaseReg);
+  if (MayBeFrame && !BaseIsFrame && !FixedBase) {
     // AArch64/ARM commonly materialise a local table base in a scratch
     // register (`add x8, sp, #off`) before combining it with the scaled index.
     // This preflight only decides whether the full all-path stack-table
@@ -803,7 +822,6 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   if (StackTableEvidenceIncompleteBranches.count(Rec.Addr))
     return false;
 
-  const bool DispIsDataVA = Disp != 0 && Img.getSegmentFor(Disp) != nullptr;
   // Only i386 ELF legitimately reuses a nominal frame register as its GOT
   // base.  A data-looking displacement must not redirect a derived ARM frame
   // base away from the all-path stack proof.
@@ -814,11 +832,7 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
   // in the displacement field.  Accept that interpretation only when the
   // displacement itself names mapped data; an unmapped PE RVA must instead be
   // added to its authenticated image-base occurrence below.
-  // Where numbers are addresses the load reads at the sum, and the low half of
-  // an address is no address even if something is mapped there.
-  const bool GotOff = Disp != 0 && DispIsDataVA &&
-                      (!BaseIsFrame || FrameMayBeI386GOT) &&
-                      (Img.Arch == Arch::X86 || !Img.numbersAreAddresses());
+  const bool GotOff = DispNamesData && (!BaseIsFrame || FrameMayBeI386GOT);
   if (FixedBase) {
     TableAddr = *FixedBase;
   } else if (Unscaled) {
@@ -874,12 +888,14 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
       // than dispatching on the now-stale index->target map.
       Info.MutatedUnsafe = StackTableMutated;
     } else {
-      bool BaseComplete = false;
-      auto RelBaseOpt = foldTableAddressAtUse(
-          Img, Rec, FrameRuntimeBase.Use, BaseReg, FoldAt,
-          CandidateEvidenceBudget, BaseComplete,
-          /*AllowUnmappedCOFFImageBase=*/Disp != 0 && Img.isCOFF(),
-          &AddressScope);
+      bool BaseComplete = ConstantBase.has_value();
+      std::optional<va_t> RelBaseOpt = ConstantBase;
+      if (!RelBaseOpt)
+        RelBaseOpt = foldTableAddressAtUse(
+            Img, Rec, FrameRuntimeBase.Use, BaseReg, FoldAt,
+            CandidateEvidenceBudget, BaseComplete,
+            /*AllowUnmappedCOFFImageBase=*/Disp != 0 && Img.isCOFF(),
+            &AddressScope);
       if (!BaseComplete) {
         Info.IncompleteGuardDomain = true;
         return false;
@@ -1449,9 +1465,32 @@ bool CFGBuilder::tryCrossInstrRelativeTable(
         }
         return std::nullopt;
       };
+      // The entry is no anchor, and asking where it leads means asking for
+      // every index the table was read with.
+      auto isLoadedEntry = [&](NdVar V, int From) {
+        for (int G = 0; G < limits::kMaxSliceDepth; ++G) {
+          if (!V.isReg() && !V.isTemp())
+            return false;
+          const int D = reachingDefIdx(BlockOps, From, V);
+          if (D < 0)
+            return false;
+          if (D == LoadIdx)
+            return true;
+          const LowOp &O = BlockOps[D];
+          if ((O.Opcode != NdOp::COPY && O.Opcode != NdOp::INT_ZEXT &&
+               O.Opcode != NdOp::INT_SEXT && O.Opcode != NdOp::SUBBYTES) ||
+              O.NumInputs < 1)
+            return false;
+          V = O.Inputs[0];
+          From = D - 1;
+        }
+        return false;
+      };
       const std::optional<va_t> I386GOT = Img.linkedI386GlobalOffsetTable();
       for (int W = 0; W < 2; ++W) {
         const NdVar &Input = BlockOps[AddD].Inputs[W];
+        if (isLoadedEntry(Input, AddD - 1))
+          continue;
         auto Anchor = traceConstAnchor(Input, AddD - 1);
         if (Info.IncompleteGuardDomain)
           return false;

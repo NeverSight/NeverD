@@ -162,6 +162,12 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
     int UseSeq = -1;
     std::optional<va_t> Folded;
   } Candidate[2];
+  // Where the instruction reads the table behind itself, the other input is
+  // the selector, whatever it holds.
+  const bool TableAtPC = llvm::any_of(
+      llvm::ArrayRef(Ops[AddrAddIdx].Inputs, 2), [&](const NdVar &V) {
+        return traceToRegister(Ops, AddrAddIdx - 1, V) == armreg::PC;
+      });
   ResolverQueryScope AddressScope(*this);
   for (int Side = 0; Side < 2; ++Side) {
     const NdVar &V = Ops[AddrAddIdx].Inputs[Side];
@@ -177,7 +183,7 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
     }
     // For a dispatch by value, both bases must be the instruction's PC.
     // No reaching register constant or index domain is needed in this case.
-    if (InlinePCOnly && Candidate[Side].Reg != armreg::PC)
+    if ((InlinePCOnly || TableAtPC) && Candidate[Side].Reg != armreg::PC)
       continue;
     if (Candidate[Side].Reg != InvalidVA) {
       bool Complete = true;

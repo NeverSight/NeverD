@@ -14517,6 +14517,14 @@ the shape alone, without an image.
 `ABoundOfAnEarlierBlockHoldsOnEveryWay` sets the bound in front of a branch and
 changes, moves or replaces it on one way. A check of a byte in front of a wider
 index, and an index scaled on one way only, leave the jump unresolved.
+`EveryWayIntoTheJumpChecksTheIndex` copies the check onto each way;
+one way that does not check, checks another register or allows more refuses the
+table. `ALargeFunctionKeepsTheTableAddressInARegister` puts hundreds of blocks,
+long straight code and a frame between the base and the load.
+`ResolverValueSources.*` checks the source of a register for each block of small
+graphs with branches, loops and several roots, and
+`ResolverValueQueryCache.BlocksThatLeaveTheRegisterAloneCostNoDepth` that only
+queries with a work account skip blocks.
 
 `ResolverGraphCache.*` in `NeverDJumpTableTests` compares hot and cold answers
 and remaining budgets at every small-fixture budget boundary. Equal-size

@@ -549,13 +549,15 @@ struct ResolverGraphCacheTestAccess {
       R.Ops[I].Seq = int(I);
   }
 
+  /// A value set in the first of \p Length blocks and read in the last. The
+  /// blocks between leave its register alone, or each moves it to another one.
   static Query seedPredecessorLane(CFGBuilder &B, const BinaryImage &Image,
-                                   unsigned Length) {
+                                   unsigned Length, bool EachMovesIt = false) {
     B.CurrentImg = &Image;
     B.CurrentFuncEntry = 0x100;
     B.JumpTableProofContextComplete = true;
     B.PersistentCFGRoots = {0x100};
-    const auto Lane = NdVar::reg(0, 8);
+    auto Lane = NdVar::reg(0, 8);
     for (unsigned I = 0; I <= Length; ++I) {
       const va_t Address = 0x100 + I;
       CFGBuilder::InsnRecord R{};
@@ -572,6 +574,16 @@ struct ResolverGraphCacheTestAccess {
         Op.Opcode = NdOp::RETURN;
         Op.addInput(Lane);
       } else {
+        if (EachMovesIt) {
+          LowOp Move;
+          Move.Addr = Address;
+          Move.Opcode = NdOp::COPY;
+          Move.Output = NdVar::reg(I % 2 ? 8 : 0, 8);
+          Move.addInput(Lane);
+          Lane = Move.Output;
+          R.Ops.push_back(Move);
+          Op.Seq = 1;
+        }
         R.IsBranch = true;
         R.BranchTarget = Address + 1;
         Op.Opcode = NdOp::BRANCH;
@@ -5147,10 +5159,12 @@ TEST(ResolverQueryScope, RefusalsAndOversizedKeysKeepTheOrdinaryPath) {
 
 TEST(ResolverValueQueryCache, ExpandedValueDepthKeepsTheDefaultGuardCap) {
   const auto Image = image();
-  for (unsigned Length : {80u, 160u}) {
+  // A block that moves the value costs two levels: the move and the edge.
+  for (unsigned Length : {40u, 80u}) {
     SCOPED_TRACE(Length);
     CFGBuilder Builder;
-    const auto Query = Access::seedPredecessorLane(Builder, Image, Length);
+    const auto Query = Access::seedPredecessorLane(Builder, Image, Length,
+                                                   /*EachMovesIt=*/true);
     const auto Default = Access::batch(Builder, {Query});
     EXPECT_FALSE(Default.Complete);
     EXPECT_EQ(Default.QueryComplete, (std::vector<bool>{false}));
@@ -5158,11 +5172,11 @@ TEST(ResolverValueQueryCache, ExpandedValueDepthKeepsTheDefaultGuardCap) {
     EXPECT_GT(Default.Remaining, 0u); // Depth, not aggregate work exhaustion.
     const auto Expanded = Access::batch(
         Builder, {Query}, 1000000, limits::kMaxJumpTableExpandedResolverDepth);
-    EXPECT_EQ(Expanded.Complete, Length == 80);
-    EXPECT_EQ(Expanded.QueryComplete, (std::vector<bool>{Length == 80}));
-    EXPECT_EQ(Expanded.Values, (std::vector<bool>{Length == 80}));
+    EXPECT_EQ(Expanded.Complete, Length == 40);
+    EXPECT_EQ(Expanded.QueryComplete, (std::vector<bool>{Length == 40}));
+    EXPECT_EQ(Expanded.Values, (std::vector<bool>{Length == 40}));
     EXPECT_GT(Expanded.Remaining, 0u);
-    if (Length == 80) {
+    if (Length == 40) {
       const auto Hits = Access::stats(Builder)[0];
       EXPECT_EQ(Access::batch(Builder, {Query}, 1000000,
                               limits::kMaxJumpTableExpandedResolverDepth),
@@ -5172,6 +5186,30 @@ TEST(ResolverValueQueryCache, ExpandedValueDepthKeepsTheDefaultGuardCap) {
     // A successful expanded query cannot turn a later default-depth request
     // into evidence, including when both requests use the same graph cache.
     EXPECT_EQ(Access::batch(Builder, {Query}), Default);
+  }
+}
+
+TEST(ResolverValueQueryCache, BlocksThatLeaveTheRegisterAloneCostNoDepth) {
+  // The depth cap bounds how far a value is taken apart. A value that a large
+  // function only carries to its use is as near there as in the next block.
+  const auto Image = image();
+  for (unsigned Length : {80u, 160u, 1000u}) {
+    SCOPED_TRACE(Length);
+    CFGBuilder Builder;
+    const auto Query = Access::seedPredecessorLane(Builder, Image, Length);
+    const auto Result = Access::batch(Builder, {Query});
+    EXPECT_TRUE(Result.Complete);
+    EXPECT_EQ(Result.QueryComplete, (std::vector<bool>{true}));
+    EXPECT_EQ(Result.Values, (std::vector<bool>{true}));
+    auto Other = Query;
+    Other.Alternatives.front().Value = NdVar::cst(8, 8);
+    const auto Mismatch = Access::batch(Builder, {Other});
+    EXPECT_TRUE(Mismatch.Complete);
+    EXPECT_EQ(Mismatch.Values, (std::vector<bool>{false}));
+    // Nothing but the depth ends a walk that no account pays for.
+    const auto Unmetered = Access::unmeteredBatch(Builder, {Query});
+    EXPECT_FALSE(Unmetered.Complete);
+    EXPECT_EQ(Unmetered.Values, (std::vector<bool>{false}));
   }
 }
 

@@ -349,6 +349,12 @@ constexpr uint32_t kMaxJumpTableLargeExpressionRoleResolverDepth = 256;
 static_assert(kMaxJumpTableLargeExpressionRoleResolverDepth >=
               kMaxJumpTableExpandedResolverDepth);
 
+/// The part of those levels a value may spend on blocks that only pass its
+/// register on.  Each such block still lets its condition narrow the value.
+/// The levels after it are for the operations that made the value, however
+/// many blocks lie between them.
+constexpr uint32_t kJumpTablePassedBlockDepthDivisor = 2;
+
 /// Deterministic resource ceilings for the exact bit-domain query used to
 /// validate a reconstructed jump-table guard.  Exhaustion means "no proof"
 /// and therefore rejects that guard; it never falls back to sampled values.

@@ -27,6 +27,7 @@
 #include "ResolverMemoryDefinitionCache.h"
 #include "ResolverPendingWalks.h"
 #include "ResolverPointLookup.h"
+#include "ResolverValueSources.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -6356,6 +6357,76 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
             independentCallPop(Call) == 0);
   };
 
+  // Whether a write reaches the queried lane: with its own bytes, or with the
+  // ones above them that it clears.
+  auto writesLane = [&](const LowOp &Def, const LaneView &Output,
+                        const LaneView &Query) {
+    if (!sameContainer(Output, Query))
+      return false;
+    const uint32_t OBegin = Output.Begin;
+    const uint32_t OEnd = OBegin + Output.Size;
+    const uint32_t QBegin = Query.Begin;
+    const uint32_t QEnd = QBegin + Query.Size;
+    const bool ZeroWrite =
+        Def.Output.isReg() &&
+        TRI.writeZeroExtends(Def.Output.Offset, Def.Output.Size);
+    return (OBegin < QEnd && QBegin < OEnd) ||
+           (ZeroWrite && QBegin >= OEnd && QEnd <= Output.ContainerSize) ||
+           (ZeroWrite && OBegin == 0 && QBegin == 0 &&
+            QEnd == Output.ContainerSize);
+  };
+
+  // A large function has more blocks than a walk has levels, and most of them
+  // only pass a register on.  Past this depth those blocks cost no level: the
+  // walk goes on where the value was set or where two of them meet.  The
+  // conditions on the way narrow the value no longer.  Only the depth ends a
+  // walk that no account pays for, so there every block costs one.
+  const uint32_t PassedBlockDepth =
+      MaxResolverDepth / limits::kJumpTablePassedBlockDepthDivisor;
+  std::optional<std::vector<int>> BlockOrder;
+  std::map<std::pair<uint64_t, uint16_t>,
+           std::vector<detail::ResolverValueSource>>
+      ValueSources;
+  auto valueSource =
+      [&](int Block, const NdVar &V,
+          const LaneView &Query) -> std::optional<detail::ResolverValueSource> {
+    if (!consumeEvidence(orderedSetLookupWork(ValueSources.size())))
+      return std::nullopt;
+    const std::pair<uint64_t, uint16_t> Lane{V.Offset, V.Size};
+    auto Known = ValueSources.find(Lane);
+    if (Known == ValueSources.end()) {
+      if (!BlockOrder)
+        BlockOrder = detail::resolverBlockOrder(Graph.Blocks, Graph.RootBlocks,
+                                                consumeEvidence);
+      if (!BlockOrder)
+        return std::nullopt;
+      const auto Writes = [&](int At) -> std::optional<bool> {
+        const std::vector<LowOp> &Ops = Graph.Blocks[At].Ops;
+        for (int I = static_cast<int>(Ops.size()); I > 0;) {
+          const std::optional<int> Previous = Graph.Definitions.previous(
+              At, Ops, I, V, Query, TRI, LaneViews, consumeEvidence);
+          if (!Previous)
+            return std::nullopt;
+          I = *Previous;
+          if (I < 0)
+            break;
+          const LowOp &Def = Ops[I];
+          if (writesLane(Def, viewOf(Def.Output), Query) ||
+              ((Def.Opcode == NdOp::CALL || Def.Opcode == NdOp::INDIR_CALL) &&
+               !callPreservesLane(Def, Query)))
+            return true;
+        }
+        return false;
+      };
+      auto Sources = detail::resolverValueSources(
+          Graph.Blocks, *BlockOrder, IsRootBlock, Writes, consumeEvidence);
+      if (!Sources)
+        return std::nullopt;
+      Known = ValueSources.emplace(Lane, std::move(*Sources)).first;
+    }
+    return Known->second[Block];
+  };
+
   using LaneKey = std::tuple<int, int, uint8_t, uint64_t, uint16_t>;
   constexpr size_t LaneKeyWork = 5;
   using ValueKey =
@@ -6691,6 +6762,45 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     return Left && Right ? std::optional<bool>(!Absorbing) : std::nullopt;
   };
 
+  // The constant a value is on every path. A register set before a loop is a
+  // merge of merges of that one constant wherever paths of the loop meet.
+  auto constantOnEveryPath = [&](const ResolverValue &Value) -> ResolverValue {
+    if (!Value || Value->K == ResolverValueExpr::Kind::Constant)
+      return Value;
+    if (Value->K != ResolverValueExpr::Kind::Merge ||
+        Value->ContainsUnresolvedDependencies)
+      return {};
+    ResolverValue Constant;
+    std::set<const ResolverValueExpr *> Seen;
+    std::vector<const ResolverValueExpr *> Pending{Value.get()};
+    while (!Pending.empty()) {
+      const ResolverValueExpr *Merge = Pending.back();
+      Pending.pop_back();
+      if (!consumeEvidence(orderedSetLookupWork(Seen.size()) + 1))
+        return {};
+      if (!Seen.insert(Merge).second)
+        continue;
+      if (Merge->Inputs.empty() || !consumeEvidence(Merge->Inputs.size()))
+        return {};
+      for (const ResolverValue &Arm : Merge->Inputs) {
+        if (Arm && Arm->K == ResolverValueExpr::Kind::Merge) {
+          Pending.push_back(Arm.get());
+          continue;
+        }
+        if (!Arm || Arm->K != ResolverValueExpr::Kind::Constant ||
+            (Constant &&
+             (Arm->Constant != Constant->Constant ||
+              Arm->Size != Constant->Size ||
+              Arm->Provenance != Constant->Provenance ||
+              Arm->AddressOwnerVA != Constant->AddressOwnerVA ||
+              Arm->ScalarModelOrigin != Constant->ScalarModelOrigin)))
+          return {};
+        Constant = Arm;
+      }
+    }
+    return Constant;
+  };
+
   std::function<ResolverResult(ResolverResult, ResolverResult, bool, unsigned)>
       constrainPredicate;
   constrainPredicate = [&](ResolverResult Value, ResolverResult Condition,
@@ -6771,6 +6881,15 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
     } else if (Right && Right->K == ResolverValueExpr::Kind::Constant) {
       Constant = Right;
       Compared = Left;
+    } else if (JoinedGuard) {
+      // RISC-V compares registers only, and a loop keeps the number of its
+      // checks in one it sets once.
+      if ((Constant = constantOnEveryPath(Left))) {
+        Compared = Right;
+        ConstantOnLeft = true;
+      } else if ((Constant = constantOnEveryPath(Right))) {
+        Compared = Left;
+      }
     }
     // Integer predicates compare at the common input width, as in
     // symbolizeJumpTableIntegerOperation. Extend only the scalar immediate;
@@ -8627,22 +8746,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       const LaneView Output = viewOf(Def.Output);
       if ((Def.Opcode == NdOp::CALL || Def.Opcode == NdOp::INDIR_CALL) &&
           V.isReg()) {
-        const bool CallDefinesQuery = [&] {
-          if (!sameContainer(Output, Query))
-            return false;
-          const uint32_t OBegin = Output.Begin;
-          const uint32_t OEnd = OBegin + Output.Size;
-          const uint32_t QBegin = Query.Begin;
-          const uint32_t QEnd = QBegin + Query.Size;
-          const bool ZeroWrite =
-              Def.Output.isReg() &&
-              TRI.writeZeroExtends(Def.Output.Offset, Def.Output.Size);
-          return (OBegin < QEnd && QBegin < OEnd) ||
-                 (ZeroWrite && QBegin >= OEnd &&
-                  QEnd <= Output.ContainerSize) ||
-                 (ZeroWrite && OBegin == 0 && QBegin == 0 &&
-                  QEnd == Output.ContainerSize);
-        }();
+        const bool CallDefinesQuery = writesLane(Def, Output, Query);
         const bool QueryPreserved = callPreservesLane(Def, Query);
         // CALL LowIR only names explicit results.  Every other caller-saved
         // byte lane is an implicit definition and therefore a hard reaching-
@@ -8655,7 +8759,7 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           break;
         }
       }
-      if (!sameContainer(Output, Query))
+      if (!writesLane(Def, Output, Query))
         continue;
       const uint32_t OBegin = Output.Begin;
       const uint32_t OEnd = OBegin + Output.Size;
@@ -8665,12 +8769,6 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           Def.Output.isReg() &&
           TRI.writeZeroExtends(Def.Output.Offset, Def.Output.Size);
       const bool Overlaps = OBegin < QEnd && QBegin < OEnd;
-      const bool DefinesZeroLane =
-          ZeroWrite && QBegin >= OEnd && QEnd <= Output.ContainerSize;
-      const bool DefinesFullWide = ZeroWrite && OBegin == 0 && QBegin == 0 &&
-                                   QEnd == Output.ContainerSize;
-      if (!Overlaps && !DefinesZeroLane && !DefinesFullWide)
-        continue;
       Found = true;
       if (Def.Opcode != NdOp::COPY && Def.Opcode != NdOp::INT_ZEXT &&
           Def.Opcode != NdOp::INT_SEXT && Def.Opcode != NdOp::SUBBYTES &&
@@ -9628,7 +9726,20 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
       // Each disconnected CFG root has a distinct incoming register state.
       // The canonical function entry also retains its initial state when a
       // loop back-edge targets it.
-      if (V.isReg() && IsRootBlock[Block]) {
+      detail::ResolverValueSource Source{Block, false};
+      if (GraphWorkBudget && V.isReg() && Depth > PassedBlockDepth)
+        if (const auto Set = valueSource(Block, V, Query))
+          Source = *Set;
+      const bool MeetsHere =
+          Source == detail::ResolverValueSource{Block, false};
+      if (!MeetsHere)
+        Incoming.push_back(resolveValue(
+            Source.Block,
+            Source.AtEnd
+                ? static_cast<int>(Graph.Blocks[Source.Block].Ops.size())
+                : 0,
+            V, Depth + 1));
+      if (MeetsHere && V.isReg() && IsRootBlock[Block]) {
         ResolverValue EntryRoot =
             namedResolverRoot(V.Size, "L", {B.Start, V.Offset, V.Size});
         if (!EntryRoot || !consumeEvidence()) {
@@ -9637,7 +9748,8 @@ std::vector<bool> CFGBuilder::tableValuesMatchAtUses(
           Incoming.push_back(resolverValue(std::move(EntryRoot)));
         }
       }
-      for (int Pred : B.Preds) {
+      for (int Pred :
+           MeetsHere ? llvm::ArrayRef<int>(B.Preds) : llvm::ArrayRef<int>()) {
         if (!consumeEvidence(2)) {
           Incoming.clear();
           break;
@@ -13761,6 +13873,15 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
     JumpTableValueOccurrence DynamicIndex;
     std::vector<size_t> QueryIndices;
   };
+  auto overlaps = [](const NdVar &A, const NdVar &B) {
+    if (A.Space != B.Space || A.Size == 0 || B.Size == 0)
+      return false;
+    const uint64_t AEnd = A.Offset + A.Size;
+    const uint64_t BEnd = B.Offset + B.Size;
+    if (AEnd < A.Offset || BEnd < B.Offset)
+      return true;
+    return A.Offset < BEnd && B.Offset < AEnd;
+  };
   auto localCopyChainMatchesUse = [&](const JumpTableValueOccurrence &Source,
                                       const NdVar &UseValue, const LowOp &Use) {
     if (!Source.DefinedAtPoint || Source.Addr != Use.Addr || Source.Seq < 0 ||
@@ -13779,15 +13900,6 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
     if (!ensureAppendCapacity(Equivalent) || !consumeWork())
       return false;
     Equivalent.push_back(guestAddressView(Source.Value));
-    auto overlaps = [](const NdVar &A, const NdVar &B) {
-      if (A.Space != B.Space || A.Size == 0 || B.Size == 0)
-        return false;
-      const uint64_t AEnd = A.Offset + A.Size;
-      const uint64_t BEnd = B.Offset + B.Size;
-      if (AEnd < A.Offset || BEnd < B.Offset)
-        return true;
-      return A.Offset < BEnd && B.Offset < AEnd;
-    };
     for (const LowOp &Op : InsnIt->second.Ops) {
       if (Op.Seq <= Source.Seq)
         continue;
@@ -15023,10 +15135,50 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
       return true;
     };
 
-    // Prove the exact instruction-local producer first. A successful proof
-    // already covers this LOAD on every path, so unrelated ADDs cannot add
-    // evidence for its address. Failed local proofs retain the complete
-    // function-wide discovery below, including aliases and CFG merges.
+    // The ADD of the LOAD's own block that gives its address, where the
+    // instruction set has no address of two registers.  Nothing in between
+    // may be skipped or call, so the LOAD never reads another one's result.
+    // Nothing is returned when the work ran out, and null when there is none.
+    auto blockProducer = [&]() -> std::optional<const LowOp *> {
+      if (!consumeWork(2 * orderedSetLookupWork(Insns.size()) + 4))
+        return std::nullopt;
+      auto Unit = Insns.upper_bound(State.Load->Addr);
+      const auto Block = BlockStarts.upper_bound(State.Load->Addr);
+      if (Unit == Insns.begin() || Block == BlockStarts.begin())
+        return nullptr;
+      const va_t Start = *std::prev(Block);
+      NdVar Address = GuestLoadAddress;
+      bool BeforeLoad = false;
+      do {
+        --Unit;
+        const InsnRecord &Insn = Unit->second;
+        if (!consumeProduct(Insn.Ops.size(), 9) || !consumeWork(3))
+          return std::nullopt;
+        if (Insn.IsInstructionGuard || Insn.IsCall)
+          return nullptr;
+        for (const LowOp &Op : llvm::reverse(Insn.Ops)) {
+          if (!BeforeLoad) {
+            BeforeLoad =
+                Op.Addr == State.Load->Addr && Op.Seq == State.Load->Seq;
+            continue;
+          }
+          const NdVar Output = guestAddressView(Op.Output);
+          if (!overlaps(Output, Address))
+            continue;
+          if (!sameVar(Output, Address))
+            return nullptr;
+          if (Op.Opcode != NdOp::COPY || Op.NumInputs < 1)
+            return canFormLoadAddress(Op) ? &Op : nullptr;
+          Address = guestAddressView(Op.Inputs[0]);
+        }
+      } while (BeforeLoad && Unit != Insns.begin() && Unit->first > Start);
+      return nullptr;
+    };
+
+    // Prove the exact local producer first. A successful proof already covers
+    // this LOAD on every path, so unrelated ADDs cannot add evidence for its
+    // address. Failed local proofs retain the complete function-wide discovery
+    // below, including aliases and CFG merges.
     bool HasLocalProof = false;
     if (!Role.HasBaseSelect && !Role.HasBaseMaskBlend) {
       std::vector<JumpTableValueQuery> LocalQueries;
@@ -15048,6 +15200,12 @@ bool CFGBuilder::tableLoadAddressesMatchRole(
           if (!collectAddressProofs(Add, LocalQueries, LocalProofs))
             return false;
         }
+      }
+      if (LocalProofs.empty()) {
+        const std::optional<const LowOp *> Add = blockProducer();
+        if (!Add ||
+            (*Add && !collectAddressProofs(**Add, LocalQueries, LocalProofs)))
+          return false;
       }
       if (!LocalQueries.empty()) {
         bool LocalComplete = true;
