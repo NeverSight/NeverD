@@ -200,6 +200,52 @@ TEST_P(LinuxPoll, QuietDurationStartsAtConnectAndIsSharedByAliases) {
                                "(TCP connection index 1, read readiness), "
                                "receive quiet through 4000072 ns elapsed");
 }
+TEST_P(LinuxPoll, PendingPollStopsAtFirstUncoveredDescriptor) {
+  auto &Connections = Options.LinuxNetwork->Connections;
+  Connections.front().Receive.clear();
+  Connections.front().ReceiveEOF = false;
+  Connections.front().ReceiveQuietAfterConnectNS = 50;
+  Connections.resize(2, Connections.front());
+  Connections[0].ReceiveEvents = {{{0x5a}, 0, 0, 24}};
+  Connections[1].ReceiveQuietAfterConnectNS = 7;
+  ASSERT_TRUE(Kernel->clock().advanceTo(17, Report));
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(socket(), 4u);
+  ASSERT_EQ(call(ServiceKind::Dup, 4), 5u);
+  ASSERT_EQ(call(ServiceKind::Close, 4), 0u);
+
+  // At the exact deadline the short interval still covers FD 5, while the
+  // other socket's declared arrival wins over timeout.
+  entry(0, 5, 1);
+  entry(1, 3, 1);
+  word(Base + 104, 7);
+  ASSERT_EQ(poll(Base + 256, 2), 1u);
+  EXPECT_EQ(events(0), 0u);
+  EXPECT_EQ(events(1), 1u);
+  ASSERT_EQ(Kernel->clock().elapsed(), 24u);
+  ASSERT_EQ(call(ServiceKind::Read, 3, Base + 128, 1), 1u);
+
+  // The first descriptor is known quiet past the wait's deadline, but the
+  // second stops being covered on the very next nanosecond.
+  entry(0, 3, 1);
+  entry(1, 5, 1);
+  word(Base + 104, 3);
+  linux_model::ThreadContext Thread;
+  ASSERT_FALSE(poll(Base + 256, 2, Base + 96, &Thread));
+  ASSERT_TRUE(Thread.Pending);
+  EXPECT_FALSE(Thread.Pending->ready());
+  ASSERT_EQ(Thread.Pending->nextWake(), 25u);
+  ASSERT_TRUE(Kernel->clock().advanceTo(25, Report));
+  EXPECT_TRUE(Thread.Pending->ready());
+  EXPECT_FALSE(require(Thread.Pending->resume(Report)));
+  EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
+                               "(TCP connection index 1, read readiness), "
+                               "receive quiet through 24 ns elapsed");
+  EXPECT_EQ(events(0), 0xa5a5u);
+  EXPECT_EQ(events(1), 0xa5a5u);
+  EXPECT_EQ(word(Base + 104), 3u);
+}
+
 TEST_P(LinuxPoll, StreamIOKeepsTheConnectRelativeQuietEnd) {
   auto &C = Options.LinuxNetwork->Connections.front();
   C.ReceiveEvents = {{C.Receive, 0, 0, 1000000}};
