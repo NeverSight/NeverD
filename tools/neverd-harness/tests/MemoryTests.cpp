@@ -527,6 +527,39 @@ private slots:
     QVERIFY(!hit.contains("source"));
     QCOMPARE(note["text"], body);
   }
+  void preferAWindowContainingAllMatchedBodyTerms() {
+    const QString gap(500, 'z');
+    const QString isolated = "GetMessageW in another example";
+    const QString pair = "Atlas checks GetMessageW 返回值";
+    const QJsonObject note{{"id", uid()},
+                           {"title", "GetMessageW"},
+                           {"text", isolated + gap + " Atlas " + gap + pair}};
+    const QString query = "Atlas GetMessageW返回值";
+    const auto hits = MemoryStore::search({note}, query, 2048);
+    QCOMPARE(hits.size(), 1);
+    const auto window = hits.first().toObject()["text"].toString();
+    QVERIFY(window.contains(pair));
+    QVERIFY(!window.contains(isolated));
+    QVERIFY(window.size() <= kMemoryIndexExcerptCharacters);
+    QVERIFY(MemoryStore::recall({note}, query, 2048).contains(pair));
+
+    // Adding terms already present in the preview should not crop a
+    // different passage (or unexpectedly spend more of the byte budget).
+    auto together = note;
+    together["text"] =
+        gap + "GetMessageW " + QString(80, 'x') + " Atlas 返回值" + gap;
+    const auto one = MemoryStore::search({together}, "GetMessageW", 2048);
+    QCOMPARE(MemoryStore::search({together}, query, 2048), one);
+
+    // With no common window keep the earliest longest match. Do not join
+    // distant passages into a sentence the source never contained.
+    auto apart = note;
+    apart["text"] = isolated + gap + "Atlas 返回值";
+    const auto fallback = MemoryStore::search({apart}, query, 2048);
+    QCOMPARE(fallback.size(), 1);
+    QVERIFY(
+        fallback.first().toObject()["text"].toString().startsWith(isolated));
+  }
   void overlappingHitsCountOnceAndKeepTheirOriginalCase() {
     // Five overlapping body terms outrank one title term, even when that
     // title repeats in the body and scope. Repeated occurrences score once.

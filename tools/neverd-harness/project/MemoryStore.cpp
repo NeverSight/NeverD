@@ -22,8 +22,11 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <limits>
+#include <queue>
 #include <utility>
+#include <vector>
 
 namespace neverd::harness {
 namespace {
@@ -648,14 +651,14 @@ QSet<QString> queryTerms(const QString &query) {
   return terms;
 }
 
+// Reserve both ellipses. Keep a hit close to either edge in the window.
+constexpr qsizetype kExcerptWidth = kMemoryIndexExcerptCharacters - 2;
 QString excerpt(const QString &text, qsizetype at = 0, qsizetype length = 0) {
   if (text.size() <= kMemoryIndexExcerptCharacters)
     return text;
-  // Reserve both ellipses. Keep a hit close to either edge in the window.
-  constexpr qsizetype width = kMemoryIndexExcerptCharacters - 2;
-  const auto padding = qMax<qsizetype>(0, width - length) / 2;
-  auto start = qBound<qsizetype>(0, at - padding, text.size() - width);
-  auto end = start + width;
+  const auto padding = qMax<qsizetype>(0, kExcerptWidth - length) / 2;
+  auto start = qBound<qsizetype>(0, at - padding, text.size() - kExcerptWidth);
+  auto end = start + kExcerptWidth;
   if (text[start].isLowSurrogate())
     ++start;
   if (text[end - 1].isHighSurrogate())
@@ -667,6 +670,53 @@ QString excerpt(const QString &text, qsizetype at = 0, qsizetype length = 0) {
     result.append(u'…');
   return result;
 }
+
+// Prefer a passage containing all the terms that matched the body. The first
+// mention of a symbol may be far from the code the question is about.
+struct BodyWindow {
+  using Hit = std::pair<qsizetype, QStringView>;
+  std::vector<Hit> Hits;
+  qsizetype End = 0, Anchor = 0, Longest = 0;
+
+  void add(QStringView word, qsizetype pos) {
+    Hits.emplace_back(pos, word);
+    End = qMax(End, pos + word.size());
+    if (word.size() > Longest || (word.size() == Longest && pos < Anchor)) {
+      Anchor = pos;
+      Longest = word.size();
+    }
+  }
+
+  QString take(const QString &text, QStringView folded) {
+    // Keep the original excerpt (and its byte cost) if it already suffices.
+    const auto original = excerpt(text, Anchor, Longest);
+    if (Hits.size() < 2 || Longest > kExcerptWidth)
+      return original;
+    const auto preview = original.toCaseFolded();
+    if (std::all_of(Hits.begin(), Hits.end(), [&](const Hit &hit) {
+          return preview.contains(hit.second);
+        }))
+      return original;
+
+    // One cursor per term. End never decreases, so a hit left of End - width
+    // cannot participate in any fitting window. Skip straight to that bound.
+    std::priority_queue<Hit, std::vector<Hit>, std::greater<>> starts(
+        std::greater<>{}, std::move(Hits));
+    while (true) {
+      const auto [first, word] = starts.top();
+      if (End - first <= kExcerptWidth)
+        return excerpt(text, first, End - first);
+      const auto next = folded.indexOf(word, End - kExcerptWidth);
+      if (next < 0)
+        break;
+      starts.pop();
+      starts.emplace(next, word);
+      End = qMax(End, next + word.size());
+    }
+    // Never stitch distant hits into a relationship absent from the source.
+    return original;
+  }
+};
 
 // A completed answer can contain thousands of same-width symbols. Do not
 // rescan the entire notebook for each one. A direct search costs a pass per
@@ -718,31 +768,30 @@ QJsonArray matchingIndex(const QJsonArray &records, const QString &query,
                           .normalized(QString::NormalizationForm_KC)
                           .simplified();
     const auto folded = text.toCaseFolded();
-    qsizetype score = 0, at = 0, longest = 0;
+    qsizetype score = 0;
+    BodyWindow window;
     // The views borrow from the query or these three fields for this row.
     // Count a term once at its strongest weight, even across multiple fields.
-    QSet<QStringView> seen;
+    QHash<QStringView, qsizetype> weights;
     auto consider = [&](QStringView field, qsizetype weight, bool body) {
       visitHits(groups, field, [&](QStringView term, qsizetype pos) {
-        if (!seen.contains(term)) {
-          seen.insert(term);
-          score += weight;
-        }
-        // Keep the earliest longest body hit, even for a title match.
-        if (body &&
-            (term.size() > longest || (term.size() == longest && pos < at))) {
-          at = pos;
-          longest = term.size();
-        }
+        auto &credited = weights[term];
+        if (credited >= weight)
+          return;
+        score += weight - credited;
+        credited = weight;
+        if (body && text.size() > kMemoryIndexExcerptCharacters)
+          window.add(term, pos);
       });
     };
-    consider(title, kMemoryTitleMatchWeight, false);
+    // Capture each term's first body hit before applying any title bonus.
     consider(folded, 1, true);
+    consider(title, kMemoryTitleMatchWeight, false);
     consider(scope, 1, false);
     // An unrelated standing preference can fill space left over by real hits.
     if (score || terms.isEmpty() ||
         (includePreferences && record["category"] == "preference"))
-      ranked.append({score, record, excerpt(text, at, longest)});
+      ranked.append({score, record, window.take(text, folded)});
   }
   std::stable_sort(
       ranked.begin(), ranked.end(),

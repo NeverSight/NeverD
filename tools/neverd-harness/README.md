@@ -2993,8 +2993,11 @@ contradictory exchange still goes to review.
 
 Harness searches the **whole note** before choosing a short excerpt. For example,
 asking about `GetMessageW` can surface a call site at the end of a long note,
-even when the API name touches Chinese text. The initial memory block fits
-within 6,000 UTF-8 bytes including instructions and JSON. Standing preferences
+even when the API name touches Chinese text. When possible, one passage
+shows all the terms found in the body, even if a symbol was mentioned
+earlier in isolation. Otherwise it shows the earliest longest hit, never
+splicing separate passages together. The initial memory block fits within
+6,000 UTF-8 bytes including instructions and JSON. Standing preferences
 can fill space left after matches. A targeted `search_memory` returns only matches;
 `read_memory` opens a note by ID with its original quote and evidence identities
 when available. These are historical leads, not fresh ND evidence. Project
