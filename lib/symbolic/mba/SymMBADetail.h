@@ -580,6 +580,13 @@ struct MaskSumView {
   SymRef apply(SymContext &Ctx, SymRef Word) const;
 };
 
+/// Recover a binary operation's two word-sized variables when both
+/// arguments are extracts. Require low extracts unless the caller
+/// requests both offsets. Return an empty pair for any other shape.
+std::array<SymRef, 2>
+projectedVariables(const SymContext &Ctx, SymRef Low, unsigned Width,
+                   std::array<unsigned, 2> *Offsets = nullptr);
+
 /// Pick a word-sized representative congruent to Low modulo its own width.
 SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
                        llvm::DenseMap<uint32_t, SymRef> &Widened,

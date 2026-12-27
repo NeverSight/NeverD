@@ -26743,6 +26743,45 @@ For identical low fields in a power `n`, agreement on `d > 0` low bits
 extends to `d + countr_zero(n)` bits of the power. Each squaring
 adds at least one bit because the sum of the two bases is even.
 
+A complete suffix can absorb a shift in one step. A shorter suffix
+uses its original endpoints, not the entire word. For a right shift
+by `p` masked to `n` low bits, retain at most `width-p` data bits.
+If an arithmetic shift contributes sign fill, extend those data bits
+to `n` before zero extension to the result width.
+
+When the origin of a two-row grid contributes only to the top bit,
+the other row can select a different bit of one coordinate. If it
+also contributes only to the top bit, add the two selected bits by
+parity. An input shared with the remaining factors must be odd for
+the product to contribute. If the second row has more live bits,
+keep its full coefficient and require enough data from every field.
+Idempotence of a bit does not extend to a word, but the square of a
+word agrees with its low bit modulo four.
+For a product with one bit live, a conjunction of all the operands
+has the same low bit and can absorb duplicate operands.
+
+For two adjacent fields of one coordinate, require the other fields
+in each row to cover that row's live precision. Once the weight pays
+for the high shift, write the sum as `K low + Q high` with both fields
+in place. The alternatives `K X + (Q-K) high` and `Q X + (K-Q) low`
+are exact. Only a coefficient attached to the high field may discard
+bits above the field's observable precision. In particular, if the
+weights agree there, keep the full low coefficient for the whole word.
+
+For a masked multiple of a native word, a right shift can consume
+trailing zeros in the multiplier. Require the visible mask to exclude
+the sign fill. Put any remaining low zeros in the outer coefficient
+and adjust the mask by the same shift. A low literal added before the
+mask is removable only when it cannot carry into the multiple and no
+selected bit of it remains. Projected binary operations retain both
+extract offsets, sharing a right shift only when the offsets agree.
+If the extension is still observable, zero extension needs an explicit
+mask and sign extension stays intact.
+
+A provisional whole row must agree with the coordinates used to
+compute its residual. If projection falls back to the row itself, it
+must not return the damaged input and subtract the correction again.
+
 For a direct product only, a separate check expands the actual
 coefficients into suffix products and subtracts the proposed result.
 It reconstructs the selection by projecting a bit mask back through the
@@ -26768,6 +26807,12 @@ The coefficient `D` of `M^2` must be divisible by `2^(2a)`. It fixes
 weight zero. Either right shift gives the same aligned high digit.
 A signed middle digit keeps the equal-weight check and its separate
 borrow correction.
+
+A separate term in the sum can make factoring the original digits
+cheaper. If the weight of `L H` is precisely `K << b` modulo the word
+width, then `K L^2 + (K << b) L H` is `K L` times the original word
+with its middle bits cleared. Any sign fill from the high shift
+disappears on realignment. An unmatched weight stays in the row.
 
 The row check reads the weights together, one limb at a time. It checks
 every bit of a reused low mask and carries two independent borrows when
