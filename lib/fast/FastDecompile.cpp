@@ -3388,12 +3388,10 @@ bool refineArguments(const RegisterModel &Registers, ArgumentShape &Told,
   // A cell its callers leave out as padding stays left out only
   // while the text does not read it.
   const uint8_t Skipped =
-      Told.Skipped &
-      (Reads.Skipped | static_cast<uint8_t>(~((1u << Reads.Integers) - 1)));
+      leftOutStill(Told.Skipped, Reads.Skipped, Reads.Integers);
   // So does the floating cell of a position an integer argument takes.
   const uint8_t FloatSkipped =
-      Told.FloatSkipped &
-      (Reads.FloatSkipped | static_cast<uint8_t>(~((1u << Reads.Floats) - 1)));
+      leftOutStill(Told.FloatSkipped, Reads.FloatSkipped, Reads.Floats);
   ArgumentShape Refined = Told;
   Refined.Integers = std::max(Told.Integers, Reads.Integers);
   Refined.Floats = std::max(Told.Floats, Reads.Floats);

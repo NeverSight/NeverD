@@ -43,6 +43,13 @@ inline uint8_t floatingSkips(const RegisterModel &Registers,
   return Shape.FloatSkipped | (((1u << Both) - 1) & ~Shape.Skipped);
 }
 
+/// The argument cells a function's callers leave out: the ones \p Told says,
+/// but for those the function turns out to read, which are the ones among its
+/// first \p Count that \p Read does not leave out.
+inline uint8_t leftOutStill(uint8_t Told, uint8_t Read, unsigned Count) {
+  return Told & (Read | static_cast<uint8_t>(~((1u << Count) - 1)));
+}
+
 inline void sharedArgumentPositions(const RegisterModel &Registers,
                                     ArgumentShape &Shape) {
   Shape.FloatSkipped = floatingSkips(Registers, Shape);

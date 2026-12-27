@@ -7985,13 +7985,18 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   bool Unprototyped = false;
   if (Known) {
     Variadic = Known->Variadic;
+    // What its callers leave out is what the facts say, as long as the text
+    // does not read it: what it does read its callers are told of next.
+    // Where each position has one register, the floating argument the facts
+    // found there keeps its place in the heading.
+    Takes.Skipped = Registers.SharesArgumentPositions
+                        ? Known->Arguments.Skipped
+                        : leftOutStill(Known->Arguments.Skipped, Takes.Skipped,
+                                       Takes.Integers);
+    Takes.FloatSkipped = Known->Arguments.FloatSkipped;
     Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
     Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
     Takes.ResultAddress |= Known->Arguments.ResultAddress;
-    // What its callers leave out is what the facts say: a cell it passes
-    // on to a callee that reads it is not left out.
-    Takes.Skipped = Known->Arguments.Skipped;
-    Takes.FloatSkipped = Known->Arguments.FloatSkipped;
     sharedArgumentPositions(Registers, Takes);
     // A prototype says all it takes, whatever else its body reads.
     if (Known->Declared)

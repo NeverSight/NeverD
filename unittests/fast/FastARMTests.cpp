@@ -428,6 +428,26 @@ TEST(FastARM, LeavesOutThePaddingBeforeANamedArgumentOfTwoRegisters) {
       << Caller;
 }
 
+// A register below one that is read, itself read only past a call, looks
+// like the padding before an argument of two registers until the call is
+// known to leave it alone: the heading names it once the text reads it.
+//
+//   0x00 next:   add r0, r0, #4; bx lr
+//   0x08 stores: push {r4, r5, r6, lr}; mov r5, r2; bl next; cmp r0, #8;
+//                beq 1f; str r1, [r0]; str r5, [r0, #4];
+//                1: pop {r4, r5, r6, pc}
+TEST(FastARM, NamesARegisterReadPastACallThatLeavesItAlone) {
+  const std::string Text = fasttest::decompile(
+      armWordsImage({0xe2800004, 0xe12fff1e, 0xe92d4070, 0xe1a05002, 0xebfffffa,
+                     0xe3500008, 0x0a000001, 0xe5801000, 0xe5805004,
+                     0xe8bd8070}),
+      {{0x401000, "next"}, {0x401008, "stores"}});
+  const std::string Function = functionText(Text, "stores");
+  EXPECT_NE(Function.find("stores(uint32_t r0, uint32_t r1, uint32_t r2)"),
+            std::string::npos)
+      << Function;
+}
+
 // AAPCS passes the floating arguments of a variable argument list in the
 // integer registers: a function that reads all eight floating argument
 // registers takes eight arguments, and none of them is such a list's.
