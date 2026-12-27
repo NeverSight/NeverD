@@ -6306,8 +6306,12 @@ bool isNamedPointerDisplay(const TypeRef &Ty) {
 
 TypeRef HighCWriter::displayCallArgType(const HighExpr &Call,
                                         size_t Index) const {
+  // A type debug information states leaves a special member's own rule
+  // nothing to say: a constructor's second argument may be an integer.
+  bool Stated = false;
   auto FromFS = [&](const FunctionSym &FS) -> TypeRef {
     TypeRef Ty = (expectedDebugCallArgType(FS, Index, &Call));
+    Stated |= Ty != nullptr;
     return isNamedPointerDisplay(Ty) && !headerTypeOfCallee(Call, Ty)
                ? Ty
                : TypeRef{};
@@ -6323,7 +6327,7 @@ TypeRef HighCWriter::displayCallArgType(const HighExpr &Call,
     if (TypeRef Ty = FromFS(It->second))
       return Ty;
   if (const MsvcCallee *Msvc = msvcMember(Name);
-      Msvc && !calledDefinition(Call)) {
+      Msvc && !Stated && !calledDefinition(Call)) {
     if (Index == 0 || msvcTypesCallArgAsPointer(*Msvc, Index) ||
         (Msvc->Kind == MsvcCalleeKind::Ctor && Index == 1)) {
       TypeRef Ty = (msvcSyntheticThis(msvcMemberStem(Name), *Msvc));
@@ -11493,12 +11497,6 @@ std::string HighCWriter::printedForwardedVar(const std::string &Name,
       *PrintedFrom = Fwd->second;
     if (auto Text = localArgumentConstant(Name, *Fwd->second))
       return "(" + *Text + ")";
-    return exprStr(*Fwd->second, ParentPrec);
-  }
-  if (auto Fwd = CtorThisForward.find(Name);
-      Fwd != CtorThisForward.end() && Fwd->second) {
-    if (PrintedFrom)
-      *PrintedFrom = Fwd->second;
     return exprStr(*Fwd->second, ParentPrec);
   }
   if (auto It = CallResultNames.find(Name); It != CallResultNames.end())

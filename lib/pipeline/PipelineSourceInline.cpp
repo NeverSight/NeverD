@@ -293,7 +293,7 @@ SourceInlineResult specializeUnavailableSourceCalls(
     Names.insert_or_assign(Entry, Name);
     Imports.emplace_back(Entry, Name);
   }
-  recoverModuleCallAbi(Image, Recovered, Names, true, true);
+  recoverModuleCallAbi(Image, Recovered, Names, true, true, Debug);
   prepareRecoveredSourceStackAccesses(Image, Recovered, Recovered.LowFuncs);
   if (!projectGoMixedResultFrames(Image, Recovered, /*FailsRun=*/true, Debug))
     return {};

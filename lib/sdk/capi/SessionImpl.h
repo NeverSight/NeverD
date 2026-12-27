@@ -1403,7 +1403,7 @@ struct Session {
       Recovery.CalleeSignatureMemo = PipeResult.CalleeSignatureMemo;
       recoverModuleCallAbi(Img, Recovery, FuncNames,
                            /*SourceDeclarations=*/true,
-                           /*SourceParameterReads=*/true);
+                           /*SourceParameterReads=*/true, decompileDebug());
       // Recovery rebuilds CallInfos. Reapply the same source observation
       // proof as module emission before caching these single-function views.
       prepareRecoveredSourceStackAccesses(Img, Recovery, PipeResult.LowFuncs);

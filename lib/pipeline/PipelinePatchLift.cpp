@@ -338,7 +338,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   recoverModuleCallAbi(Img, Result, AllFuncNames,
                        Opts.SourceProjection && !Opts.PatchMode,
-                       Opts.SourceProjection && !Opts.PatchMode);
+                       Opts.SourceProjection && !Opts.PatchMode, Dbg);
   for (MedFunc &MF : Result.MedFuncs)
     foldGuardedUndefinedArms(MF, Img.Arch);
 

@@ -1003,8 +1003,7 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         return std::string();
     if (FrameAliases.count(Name) || IsStorageSlotName(Name) ||
         FieldForward.count(Name) || ValueForward.count(Name) ||
-        CtorThisForward.count(Name) || CatchAliasTemps.count(Name) ||
-        UnknownOnlyNames.count(Name))
+        CatchAliasTemps.count(Name) || UnknownOnlyNames.count(Name))
       return std::string();
     if (auto It = CallResultNames.find(Name); It != CallResultNames.end())
       return It->second;
@@ -5831,47 +5830,6 @@ void HighCWriter::collectValueForward(
   }
 }
 
-void HighCWriter::aliasCtorReturnThis(const HighFunc &Func) {
-  CtorThisForward.clear();
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (Analysis.DeadStmts.count(&S) || stmtHiddenFromC(S))
-      return;
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      return;
-    if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
-      return;
-    if (S.Val->Kind != ExprKind::Call || S.Val->IntrinsicId != Intrinsic::None)
-      return;
-    const std::string Callee = callIdentifier(*S.Val);
-    const MsvcCallee *Msvc =
-        msvcCallee(Callee, Opts.Format, Opts.ItaniumCxxABI);
-    if (!Msvc || Msvc->Kind != MsvcCalleeKind::Ctor)
-      return;
-    if (S.Val->Operands.empty() || !S.Val->Operands[0])
-      return;
-    const HighExpr *This = S.Val->Operands[0].get();
-    if (isUnknownCallOperand(This))
-      return;
-    const std::string Dest = varName(S.Dst->Var);
-    if (Dest.empty() || ValueForward.count(Dest) || FieldForward.count(Dest) ||
-        CtorThisForward.count(Dest))
-      return;
-    std::function<bool(const HighExpr &)> Mentions = [&](const HighExpr &E) {
-      if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-          varName(E.Var) == Dest)
-        return true;
-      for (const ExprPtr &Op : E.Operands)
-        if (Op && Mentions(*Op))
-          return true;
-      return false;
-    };
-    if (Mentions(*This))
-      return;
-    CtorThisForward[Dest] = This;
-    Analysis.OmittedCallResults.insert(&S);
-  });
-}
-
 void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
   std::set<std::string> Assigned;
   walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -7586,7 +7544,6 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   std::vector<ExprPtr> CaptureConversions;
   collectValueForward(Func, CaptureConversions);
   hideCleanupSlotCopyIntoCall(Func);
-  aliasCtorReturnThis(Func);
   collectFieldLoadForward(Func);
   collectTypedPointerArgDests(Func);
   foldCxxThrowConstructors(Func);

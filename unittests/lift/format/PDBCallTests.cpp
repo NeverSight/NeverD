@@ -24,6 +24,173 @@ namespace {
 class PDBCallTest : public PDBViewTest {};
 } // namespace
 
+TEST_F(PDBCallTest, AConstructorsResultIsItsObject) {
+  // C++ declares a constructor without a result, but the machine's returns the
+  // object, which Microsoft's compiler goes on with.  The object stands for the
+  // result also after a join with another one, and after the memory its address
+  // came from holds another.  Each function runs on the host as its view alone
+  // gives it.
+  const std::string Common = R"(
+struct Item {
+  int A, B;
+  Item(int X);
+};
+extern "C" __declspec(noinline) void note(int X) {
+  static volatile int Last;
+  Last = X;
+}
+__declspec(noinline) Item::Item(int X) : A(X), B(X * 2) { note(X); }
+#define API extern "C" __declspec(dllexport) __attribute__((naked))
+)";
+  struct Machine {
+    const char *Target, *Name, *Functions, *Symbol;
+  };
+  const Machine Machines[] = {{"x86_64-pc-windows-msvc", "x64", R"(
+#define CONSTRUCT "callq \"??0Item@@QEAA@H@Z\"\n"
+API Item *pick(void *M, Item *N, int C) {
+  __asm__("subq $40, %rsp\n"
+          "movq %rdx, %rax\n"
+          "testl %r8d, %r8d\n"
+          "je 1f\n"
+          "movl %r8d, %edx\n" CONSTRUCT
+          "1: movl $5, 4(%rax)\n"
+          "addq $40, %rsp\n"
+          "retq");
+}
+API Item *moves(void **M, int C) {
+  __asm__("pushq %rbx\n"
+          "subq $32, %rsp\n"
+          "movq %rcx, %rbx\n"
+          "movq (%rcx), %rcx\n" CONSTRUCT
+          "movq $0, (%rbx)\n"
+          "movl $7, 4(%rax)\n"
+          "addq $32, %rsp\n"
+          "popq %rbx\n"
+          "retq");
+}
+API Item *make(void *M, int C) {
+  __asm__("testq %rcx, %rcx\n"
+          "je 1f\n"
+          "jmp \"??0Item@@QEAA@H@Z\"\n"
+          "1: xorl %eax, %eax\n"
+          "retq");
+}
+API Item *twice(void *M, int C) {
+  __asm__("subq $40, %rsp\n" CONSTRUCT
+          "movl 4(%rax), %edx\n"
+          "leaq 8(%rax), %rcx\n" CONSTRUCT
+          "addq $40, %rsp\n"
+          "retq");
+}
+)",
+                               "??0Item@@QEAA@H@Z"},
+                              {"i686-pc-windows-msvc", "x86", R"(
+#define CONSTRUCT "calll \"??0Item@@QAE@H@Z\"\n"
+API Item *pick(void *M, Item *N, int C) {
+  __asm__("movl 8(%esp), %eax\n"
+          "movl 12(%esp), %edx\n"
+          "testl %edx, %edx\n"
+          "je 1f\n"
+          "movl 4(%esp), %ecx\n"
+          "pushl %edx\n" CONSTRUCT
+          "1: movl $5, 4(%eax)\n"
+          "retl");
+}
+API Item *moves(void **M, int C) {
+  __asm__("pushl %esi\n"
+          "movl 8(%esp), %esi\n"
+          "movl (%esi), %ecx\n"
+          "pushl 12(%esp)\n" CONSTRUCT
+          "movl $0, (%esi)\n"
+          "movl $7, 4(%eax)\n"
+          "popl %esi\n"
+          "retl");
+}
+API Item *make(void *M, int C) {
+  __asm__("movl 4(%esp), %ecx\n"
+          "testl %ecx, %ecx\n"
+          "je 1f\n"
+          "pushl 8(%esp)\n" CONSTRUCT
+          "retl\n"
+          "1: xorl %eax, %eax\n"
+          "retl");
+}
+API Item *twice(void *M, int C) {
+  __asm__("movl 4(%esp), %ecx\n"
+          "pushl 8(%esp)\n" CONSTRUCT
+          "leal 8(%eax), %ecx\n"
+          "pushl 4(%eax)\n" CONSTRUCT
+          "retl");
+}
+)",
+                               "??0Item@@QAE@H@Z"}};
+  const std::string Main = R"(
+typedef struct { int A, B; } Item;
+void construct(Item *I, int X) __asm__(SYMBOL);
+void construct(Item *I, int X) { I->A = X; I->B = X * 2; }
+Item *pick(void *, Item *, int), *moves(void **, int), *make(void *, int),
+    *twice(void *, int);
+int main(void) {
+  Item One, Other = {1, 2}, Two[2];
+  void *Where = &One;
+  if (pick(&One, &Other, 0) != &Other || Other.A != 1 || Other.B != 5)
+    return 1;
+  if (pick(&One, &Other, 3) != &One || One.A != 3 || One.B != 5)
+    return 2;
+  if (moves(&Where, 4) != &One || Where || One.A != 4 || One.B != 7)
+    return 3;
+  if (make(0, 5) || make(&One, 5) != &One || One.A != 5 || One.B != 10)
+    return 4;
+  if (twice(Two, 6) != &Two[1] || Two[0].B != 12 || Two[1].B != 24)
+    return 5;
+  return 0;
+}
+)";
+  for (const Machine &M : Machines) {
+    build(Common + M.Functions, {}, M.Target, M.Name);
+    if (HasFailure())
+      return;
+    for (const std::string Route : Routes) {
+      SCOPED_TRACE(std::string(M.Name) + Route);
+      runViews({"pick", "moves", "make", "twice"}, Main, Route,
+               {"-DSYMBOL=\"" + std::string(M.Symbol) + "\""});
+    }
+  }
+}
+
+TEST_F(PDBCallTest, AConstructorTakesWhatItsTypeStates) {
+  // A constructor's second argument copies an object only where its type is
+  // one: here it is a number, and so is what holds it.
+  build(R"(
+struct Item {
+  long long A, B;
+  Item(long long X);
+};
+__declspec(noinline) Item::Item(long long X) : A(X), B(X * 2) {}
+__declspec(noinline) long long next(long long X) { return X * 7 % 5; }
+extern "C" __declspec(dllexport) long long merged(long long *From) {
+  long long V = From[0];
+  if (From[1])
+    V = next(V);
+  Item I(V);
+  return I.B + V;
+}
+extern "C" __declspec(dllexport) long long called(long long *From) {
+  long long V = next(From[0]);
+  Item I(V);
+  From[1] = V;
+  return I.B * V;
+}
+)");
+  for (const std::string Route : Routes)
+    for (const std::string Function : {"merged", "called"}) {
+      SCOPED_TRACE(Function + Route);
+      const std::string Text = body(view(Function, Route));
+      EXPECT_NE(Text.find("Item_ctor("), std::string::npos) << Text;
+      EXPECT_EQ(Text.find("Item* v"), std::string::npos) << Text;
+    }
+}
+
 TEST_F(PDBCallTest, FloatArgumentsArriveAsFloats) {
   // C passes a float as a double where the callee's declaration lists no
   // parameters or ends in `...`, which the callee would read half of.  Records

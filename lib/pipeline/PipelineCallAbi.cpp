@@ -3097,7 +3097,8 @@ void bindKernelPointerArguments(const BinaryImage &Img, PipelineResult &Result,
 
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
-                          bool SourceDeclarations, bool SourceParameterReads) {
+                          bool SourceDeclarations, bool SourceParameterReads,
+                          const DebugContext *Dbg) {
   Result.OmittedCalleeDeclarations.clear();
   const CallArgumentConvention *Convention =
       callArgumentConvention(Img.Arch, Img.abiFormat());
@@ -3949,6 +3950,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
 
   if (!SourceParameterReads)
     return;
+  readReturnedArguments(Img, Result, AllFuncNames,
+                        Memo ? &Memo->functionNames() : nullptr, Dbg);
   if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
       isLinuxKernelTypeImage(Img))
     for (auto &F : Result.MedFuncs)

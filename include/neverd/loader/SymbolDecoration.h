@@ -33,6 +33,18 @@ inline bool isMsvcDestructorName(llvm::StringRef Name) {
          Name.front() == MsvcDestructorDecoration;
 }
 
+/// The complete constructor decoration in a Microsoft C++ link name.
+inline constexpr char MsvcConstructorDecoration = '0';
+
+/// Whether \p Name is a constructor's Microsoft C++ link name, `??0T@@...`, or
+/// a constructor template's, `??$?0H@T@@...`.
+inline bool isMsvcConstructorName(llvm::StringRef Name) {
+  if (!Name.consume_front("??"))
+    return false;
+  Name.consume_front("$?");
+  return !Name.empty() && Name.front() == MsvcConstructorDecoration;
+}
+
 /// Whether \p Format on \p Target links a C name with one added leading
 /// underscore.
 inline bool hasABIUnderscore(BinaryFormat Format, Arch Target) {

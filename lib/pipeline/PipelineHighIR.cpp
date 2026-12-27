@@ -1154,7 +1154,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   if (SetupArguments || NeedsCallSetup || GoArguments) {
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
-                         /*SourceParameterReads=*/true);
+                         /*SourceParameterReads=*/true, Dbg);
     propagateForwardedPointerParams(Result.MedFuncs, Img.Arch);
   } else if (KernelSetup) {
     // No full call recovery here: the direct operands are already final.
